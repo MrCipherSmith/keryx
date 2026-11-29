@@ -1,0 +1,9 @@
+[pr_reviewer]
+persistent_comment = true
+enable_help_text = false
+require_score_review = false
+require_estimate_contribution_time_cost = false
+extra_instructions = """\
+Review for defects only: logic errors, missing error handling at boundaries, security issues, and tests that cannot fail.
+Do not comment on style, naming or formatting; the repository lints those.
+"""
