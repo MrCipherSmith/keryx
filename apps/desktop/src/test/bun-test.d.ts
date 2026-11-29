@@ -25,5 +25,7 @@ declare module "bun:test" {
   export function afterAll(fn: TestFn): void;
   export function beforeEach(fn: TestFn): void;
   export function expect(actual: unknown): Matchers;
+  /** Pins `Date.now()` and `new Date()` to one instant; no argument restores the real clock. */
+  export function setSystemTime(now?: Date | number): void;
   export const mock: { module(path: string, factory: () => Record<string, unknown>): void };
 }
