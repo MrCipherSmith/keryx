@@ -823,7 +823,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} s={s} cwd={cwd} host={host} projectName={projectName} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
+        <SessionView ref={composer} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />

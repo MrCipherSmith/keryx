@@ -18,6 +18,7 @@ import { acpStart, acpTransport, acpStop, listenBridge, versionCheck } from "../
 import { isTauri } from "../platform/backend";
 import { buildUserPrompt, type UserPromptContext } from "./userPrompt";
 import { onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
+import { notifyWorktreeChanged } from "../panels/useWorktreeRefresh";
 import { closeTerminalTab, onTabClosed, setRunTracker, showTerminalTab } from "../panels/panelBus";
 import { notifyDelegateChange, setDelegateApi } from "./delegateBus";
 import { createDelegateTerminals, type DelegateLaunch } from "./delegateTerminals";
@@ -46,7 +47,7 @@ import {
   type SessionSubject,
   type SessionUpdate,
 } from "../acp/types";
-import { initialState, pendingQueueSend, reducer, sessionMarks, shownView, type Action, type RoutedUpdate, type WindowState } from "./reducer";
+import { initialState, pendingQueueSend, reducer, sessionMarks, shownView, type Action, type QueueEdit, type RoutedUpdate, type WindowState } from "./reducer";
 import { desktopReviewCommands, runCommandLine, type RunOptions, type UiActions } from "./commandRunner";
 import { DialogQueue, type PendingAsk, type PendingPermission } from "./dialogQueue";
 import { readSubagentHistory, subagentHistoryWriter } from "./subagentHistory";
@@ -390,6 +391,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (turn?.phase === "started" && !current) reg.telegramTurns.set(u.sessionId, turn);
         if (turn?.phase === "finished" && current?.generation === turn.generation && current.updateId === turn.updateId) {
           reg.telegramTurns.delete(u.sessionId);
+          notifyWorktreeChanged(cwd);
           dialogs.dropSession(u.sessionId);
         }
       }
@@ -401,7 +403,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       enqueueUpdate(u);
       if (u.update.sessionUpdate === "session_info_update") void refreshSessions();
     },
-    [dialogs, dispatch, enqueueUpdate, refreshSessions],
+    [cwd, dialogs, dispatch, enqueueUpdate, refreshSessions],
   );
 
   /** Every session/update goes to the session it names, shown or not. */
@@ -464,6 +466,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             // keryx sends no request for a turn after its prompt reply: anything still queued is stale.
             if (!busyRefusal) dialogs.dropSession(sessionId);
             dispatch({ t: "busy", sessionId, busy: false });
+            notifyWorktreeChanged(cwd);
             // One flags write at a time: the flow link first, then the subject binding.
             void applyPendingFlow(sessionId).then(() => subjects.apply(sessionId)).finally(() => void refreshSessions());
           }
@@ -471,7 +474,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       })();
       return turn.done;
     },
-    [dialogs, dispatch, refreshSessions, applyPendingFlow, subjects],
+    [cwd, dialogs, dispatch, refreshSessions, applyPendingFlow, subjects],
   );
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
@@ -1329,6 +1332,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     notify: (level: "info" | "warn" | "error", text: string) => {
       const sessionId = live.current.reg.shown;
       if (sessionId) dispatch({ t: "notice", sessionId, level, text });
+    },
+    editQueued: (id: number, edit: QueueEdit) => {
+      const sessionId = live.current.reg.shown;
+      if (sessionId) dispatch({ t: "queueEdit", sessionId, id, edit });
     },
     removeQueued: (index: number) => {
       const sessionId = live.current.reg.shown;

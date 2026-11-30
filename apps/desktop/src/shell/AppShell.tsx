@@ -1,7 +1,8 @@
+import { useWindowWidth } from "../lib/useWindowWidth";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
 import { basename } from "../lib/format";
-import { fitSidePanelWidth, getPrefs, MOD, setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
+import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, getPrefs, MOD, setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
 import { SidePanel } from "../panels/SidePanel";
 import { slotRef, useActivityRunning } from "../panels/sideSlots";
 import { ConsentDialog } from "../panels/ConsentDialog";
@@ -132,17 +133,6 @@ function useSidePanelShortcuts(openPalette: () => void): void {
   }, []);
 }
 
-/** The window's inner width, following resizes. */
-function useWindowWidth(): number {
-  const [width, setWidth] = useState(() => (typeof window === "undefined" ? 0 : window.innerWidth));
-  useEffect(() => {
-    const on = () => setWidth(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return width;
-}
-
 /** The session sidebar shows beside the chat in a window at least this wide (`useNarrow` in App). */
 const SIDEBAR_WINDOW_MIN = 1000;
 
@@ -185,7 +175,7 @@ export function AppShell(p: ShellProps) {
         )}
         <div className="project-content">{p.children}</div>
       </main>
-      <SidePanel cwd={p.cwd} remoteHost={p.host} visible={p.view !== "settings"} />
+      <SidePanel minWidth={fitSidePanelWidth(SIDE_PANEL_MIN, windowWidth, sidebar)} maxWidth={fitSidePanelWidth(SIDE_PANEL_MAX, windowWidth, sidebar)} cwd={p.cwd} remoteHost={p.host} visible={p.view !== "settings"} />
       <ConsentDialog />
     </div>
   );

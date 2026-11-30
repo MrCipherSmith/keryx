@@ -241,6 +241,20 @@ pub fn require_flow_dir(cwd: &Path, package: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn flows_create(app: AppHandle, view: Webview, cwd: String, title: String) -> Result<actions::ActionResult, String> {
+    let argv = actions::create_argv(&title)?;
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(&app, &view)? {
+        remote.require_cwd(&cwd)?;
+        return tauri::async_runtime::spawn_blocking(move || remote.run_flow(&argv)).await.map_err(|e| e.to_string())?;
+    }
+    let root = app.state::<crate::panels::PanelRoots>().require_project(view.label(), &cwd)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let env = app.state::<AppState>().environment().clone();
+        actions::run_action(&root.to_string_lossy(), argv, env, &settings::load_settings(&app))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn flows_list(view: Webview, cwd: String) -> Result<Vec<FlowCard>, String> {
     if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
         remote.require_cwd(&cwd)?;

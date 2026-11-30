@@ -113,6 +113,50 @@ test("the Connected tab lists connected providers; Add lists the rest and shows 
   expect(document.querySelector('[data-provider="anthropic"] button')!.textContent).toBe("Reconnect");
 });
 
+for (const name of ["connect", "search-provider"]) {
+  test(`a failed ${name} list offers Retry and shows loading only while waiting`, async () => {
+    const search = name === "search-provider";
+    const method = search ? "_keryx/search_providers/list" : "_keryx/providers/list";
+    handlers[method] = () => { throw new Error("Provider service offline"); };
+    await open(name);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Provider service offline");
+    expect(document.querySelector(".loading-row")).toBeNull();
+    if (!search) {
+      await click(tab("Add"));
+      expect(document.querySelector(".loading-row")).toBeNull();
+    }
+    let resolve!: (result: unknown) => void;
+    handlers[method] = () => new Promise(r => { resolve = r; });
+    await click(button("Retry"));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector(".loading-row")).not.toBeNull();
+    await act(async () => resolve({ providers: search ? [] : PROVIDERS }));
+    expect(document.querySelector(".providers-list")).not.toBeNull();
+    expect(document.querySelector(".loading-row")).toBeNull();
+  });
+}
+
+test("local form validation retains the key until either connection request is sent", async () => {
+  const callsToConnect = () => calls.filter(c => c.method === "_keryx/providers/connect");
+  await open("connect", "local");
+  const localKey = document.querySelector<HTMLInputElement>('[name="provider-api-key"]')!;
+  const localUrl = document.querySelector<HTMLInputElement>('input[placeholder^="https://"]')!;
+  localKey.value = "test-input";
+  await setValue(localUrl, "");
+  await submit(localKey);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Enter the base URL.");
+  expect(callsToConnect()).toHaveLength(0);
+  expect(localKey.value).toBe("test-input");
+  await click(button("All providers"));
+  await click(document.querySelector('[data-provider="__custom__"] button')!);
+  const customKey = document.querySelector<HTMLInputElement>('[name="custom-api-key"]')!;
+  customKey.value = "test-input";
+  await submit(customKey);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("A name and a base URL are required.");
+  expect(callsToConnect()).toHaveLength(0);
+  expect(customKey.value).toBe("test-input");
+});
+
 test("Test reports the result; Disconnect confirms and notes a shared environment variable", async () => {
   handlers["_keryx/providers/test"] = () => ({ ok: true, models: 12 });
   handlers["_keryx/providers/disconnect"] = () => ({ sharedEnvWith: ["openai"] });

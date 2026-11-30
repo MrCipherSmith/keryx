@@ -111,6 +111,7 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
   );
 
   const c = detail?.card ?? card;
+  const prUrl = c.prUrl;
   const criteriaCount = detail?.criteria.length ?? 0;
   const actions = stateActions(c, criteriaCount);
   const step = detail ? nextStepHint(c, criteriaCount) : null;
@@ -153,15 +154,18 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
               <dd className="mono">{c.baseBranch}</dd>
             </div>
           ) : null}
-          {c.prUrl ? (
+          {prUrl ? (
             <div>
               <dt>
                 <Icon name="pr" size={13} />
                 <span className="sr-only">Pull request</span>
               </dt>
               <dd>
-                <button className="link-btn" onClick={() => void copyText(c.prUrl ?? "").then(() => toast({ level: "info", title: "PR link copied" }))} title={`${c.prUrl} (click to copy)`}>
-                  {prLabel(c.prUrl)}
+                <button className="link-btn" onClick={async () => {
+                  if (await copyText(prUrl)) toast({ level: "info", title: "PR link copied" });
+                  else toast({ level: "error", title: "Could not copy PR link", detail: prUrl });
+                }} title={`${prUrl} (click to copy)`}>
+                  {prLabel(prUrl)}
                 </button>
               </dd>
             </div>
@@ -646,19 +650,20 @@ function Journal({ d }: { d: FlowDetail }) {
   return (
     <div className="journal">
       {d.journal.slice(0, limit).map((j, i) => {
-        const day = j.at.slice(0, 10);
+        const at = new Date(j.at);
+        const day = at.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
         const header = day !== lastDay ? day : null;
         lastDay = day;
         return (
           <div key={`${j.at}-${i}`}>
             {header ? (
               <div className="journal-day">
-                {new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+                {header}
               </div>
             ) : null}
             <div className="journal-entry">
               <time className="journal-time" dateTime={j.at} title={absoluteTime(j.at)}>
-                {new Date(j.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+                {at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
               </time>
               <div className="journal-main">
                 <span className="journal-event">{j.event}</span>
@@ -772,7 +777,7 @@ function Gates({ d }: { d: FlowDetail }) {
 
 // ---- forms ------------------------------------------------------------------
 
-function TextFormDialog({
+export function TextFormDialog({
   title,
   icon,
   label,
@@ -809,10 +814,10 @@ function TextFormDialog({
       title={title}
       icon={icon}
       tone={tone}
-      onClose={onCancel}
+      onClose={sending ? null : onCancel}
       footer={
         <>
-          <button className="btn" onClick={onCancel}>
+          <button className="btn" disabled={sending} onClick={onCancel}>
             Cancel
           </button>
           <button className={`btn ${tone === "danger" ? "btn-danger" : "btn-primary"}`} onClick={() => void submitNow()} disabled={sending}>
@@ -835,7 +840,7 @@ function TextFormDialog({
             }}
           />
         ) : (
-          <input data-autofocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void submitNow()} />
+          <input data-autofocus disabled={sending} aria-invalid={touched && !!err} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void submitNow()} />
         )}
         {touched && err ? <span className="field-error">{err}</span> : hint ? <span className="field-hint">{hint}</span> : null}
       </label>
@@ -965,6 +970,7 @@ function AttemptDialog({
 }
 
 function CommandsDialog({ card, onClose }: { card: FlowCard; onClose: () => void }) {
+  const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   useEffect(() => () => void (timer.current && window.clearTimeout(timer.current)), []);
@@ -994,10 +1000,15 @@ function CommandsDialog({ card, onClose }: { card: FlowCard; onClose: () => void
             <code className="command-code">{c.command}</code>
             <button
               className="icon-btn"
-              aria-label={`Copy: ${c.command}`}
+              aria-label={`${copied === c.command ? "Copied" : "Copy"}: ${c.command}`}
               title="Copy"
               onClick={() =>
-                void copyText(c.command).then(() => {
+                void copyText(c.command).then((ok) => {
+                  if (!ok) {
+                    setCopied(null);
+                    toast({ level: "error", title: "Could not copy command", body: "Select the command and copy it manually." });
+                    return;
+                  }
                   setCopied(c.command);
                   if (timer.current) window.clearTimeout(timer.current);
                   timer.current = window.setTimeout(() => setCopied(null), 1200);

@@ -1,9 +1,10 @@
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { FlowCard } from "../platform/commands";
-import { prLabel, relativeTime, absoluteTime } from "../lib/format";
+import { flowsCreate, type FlowCard } from "../platform/commands";
+import { prLabel, relativeTime, absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { EmptyState, Kbd, Spinner } from "../components/ui";
-import { FlowDetailSheet, type LinkedSession } from "./FlowDetail";
+import { useToast } from "../components/Toasts";
+import { FlowDetailSheet, TextFormDialog, type LinkedSession } from "./FlowDetail";
 import { LANES, STATUS_LABEL, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
 import type { useFlows } from "./useFlows";
 
@@ -26,6 +27,8 @@ const DONE_CAP = 20;
 const LIST_CAP = 150;
 
 export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession }: Props) {
+  const toast = useToast();
+  const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState<string>("");
   const [view, setView] = useState<"board" | "list">(() => {
@@ -160,12 +163,11 @@ export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, lin
       ) : null}
 
       {flows.empty && !flows.loading && !flows.error ? (
-        <EmptyState icon="board" title="No flows in this project">
-          <p>
-            Flows live in <code>.metaproject/flows/</code>. Start one from a terminal with <code>keryx flow init</code>, or ask
-            keryx in a session to plan a piece of work as a flow.
-          </p>
-        </EmptyState>
+        <EmptyState icon="board" title="No flows in this project" actions={
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={14} /> Create flow
+          </button>
+        } />
       ) : visible.length === 0 && !flows.loading && flows.cards.length > 0 ? (
         <EmptyState icon="search" title="No flows match">
           <button
@@ -184,6 +186,27 @@ export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, lin
         <ListView onOpenSession={onOpenSession} cards={visible} onOpen={setOpenDir} openDir={openDir} />
       )}
 
+      {creating ? (
+        <TextFormDialog
+          title="Create flow"
+          icon="board"
+          label="Title"
+          submit="Create flow"
+          onCancel={() => setCreating(false)}
+          onSubmit={async title => {
+            try {
+              const result = await flowsCreate(cwd, title.trim());
+              if (!result.ok) throw new Error(result.stderr.trim() || result.stdout.trim() || "The command failed.");
+              setCreating(false);
+              setQuery("");
+              setOwner("");
+              await flows.refresh();
+            } catch (e) {
+              toast({ level: "error", title: "Could not create flow", body: errMessage(e) });
+            }
+          }}
+        />
+      ) : null}
       {openCard ? (
         <FlowDetailSheet
           key={openCard.dir}

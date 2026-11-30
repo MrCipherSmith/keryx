@@ -171,11 +171,15 @@ export interface CommandItem {
 
 /** A prompt typed while the turn runs; sent in order when it ends. */
 export interface QueuedPrompt {
+  /** While present, this message stays in its queue position and waits for Save or Cancel. */
+  editDraft?: string;
   issueLaunchId?: string;
   resumeIssueQuestions?: true;
   id: number;
   text: string;
 }
+
+export type QueueEdit = "begin" | "save" | "cancel" | { draft: string };
 
 export interface Banner {
   id: number;
@@ -624,7 +628,8 @@ export function applyUpdates(conv: ConvState, updates: readonly QueuedUpdate[]):
  */
 export function pendingQueueSend(conv: ConvState, turnRunning: boolean): QueuedPrompt | null {
   if (conv.busy || conv.telegramTurn || turnRunning || !conv.held || conv.replaying) return null;
-  return conv.queue[0] ?? null;
+  const first = conv.queue[0];
+  return first && first.editDraft === undefined ? first : null;
 }
 
 // ---- the window -----------------------------------------------------------
@@ -690,6 +695,7 @@ export type Action =
   | { t: "terminalUnsent"; sessionId: string }
   | { t: "command"; sessionId: string; card: Omit<CommandItem, "kind" | "id">; replaceId?: number }
   | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true }
+  | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
   /** The prompt at the front was sent. */
   | { t: "queueShift"; sessionId: string }
@@ -881,6 +887,25 @@ export function reducer(state: WindowState, a: Action): WindowState {
         const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}) };
         return { ...c, nextId: c.nextId + 1, queue: [...c.queue, prompt] };
       });
+    case "queueEdit":
+      return withConv(state, a.sessionId, (c) => {
+        const index = c.queue.findIndex(entry => entry.id === a.id);
+        const entry = c.queue[index];
+        if (!entry || entry.issueLaunchId || entry.resumeIssueQuestions) return c;
+        const queue = c.queue.slice();
+        if (a.edit === "begin") {
+          if (entry.editDraft !== undefined) return c;
+          queue[index] = { ...entry, editDraft: entry.text };
+        } else {
+          const { editDraft, ...original } = entry;
+          if (editDraft === undefined) return c;
+          if (typeof a.edit === "object") queue[index] = { ...entry, editDraft: a.edit.draft };
+          else if (a.edit === "cancel") queue[index] = original;
+          else if (editDraft.trim()) queue[index] = { ...original, text: editDraft };
+          else return c;
+        }
+        return { ...c, queue };
+      });
     case "queueRemove":
       return withConv(state, a.sessionId, (c) => (a.index >= 0 && a.index < c.queue.length ? { ...c, queue: c.queue.filter((_, i) => i !== a.index) } : c));
     case "queueShift":
@@ -922,17 +947,19 @@ export function reducer(state: WindowState, a: Action): WindowState {
     case "loadDone": {
       const replayed = state.loading[a.sessionId];
       if (!replayed) return state;
-      const loaded = keepLiveRuns(replayed, state.convs[a.sessionId]?.items ?? []);
+      const held = state.convs[a.sessionId];
+      const loaded = keepLiveRuns(replayed, held?.items ?? []);
       const conv: ConvState = {
         ...loaded,
         replaying: false,
         held: true,
         lostReason: null,
         // A reload (after /compact or /rewind) keeps what the window itself holds.
-        queue: state.convs[a.sessionId]?.queue ?? [],
-        subagents: mergeArchivedSubagents(loaded.subagents, state.convs[a.sessionId]?.subagents ?? a.archive ?? []),
-        parentTurn: Math.max(loaded.parentTurn, state.convs[a.sessionId]?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0)),
-        tasks: state.convs[a.sessionId]?.tasks ?? [],
+        queue: held?.queue ?? [],
+        nextId: Math.max(loaded.nextId, held?.nextId ?? 0),
+        subagents: mergeArchivedSubagents(loaded.subagents, held?.subagents ?? a.archive ?? []),
+        parentTurn: Math.max(loaded.parentTurn, held?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0)),
+        tasks: held?.tasks ?? [],
         modes: a.modes ?? loaded.modes,
         configOptions: a.configOptions ?? loaded.configOptions,
       };

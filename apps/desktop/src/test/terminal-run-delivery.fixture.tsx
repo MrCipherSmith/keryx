@@ -282,7 +282,7 @@ async function noResults(): Promise<void> {
 
 async function refusals(): Promise<void> {
   useTestClock();
-  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {}, fillComposer() {} };
+  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
   await inbound({ method: "session/update", params: { sessionId: "s1", update: {
     sessionUpdate: "available_commands_update",
     availableCommands: [{ name: "compact", description: "Compact the history", _meta: { keryx: { surface: "text", busy: "refuse" } } }],
@@ -511,7 +511,7 @@ async function loadOrder(): Promise<void> {
   // compaction replays the session while the turn runs): when the turn finishes, the queued resume goes before
   // the result that waited for the load, as it does when it is sent at once.
   loadAnswer = {};
-  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {}, fillComposer() {} };
+  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
   await inbound({ method: "session/update", params: { sessionId: "s1", update: {
     sessionUpdate: "available_commands_update",
     availableCommands: [{ name: "compact", description: "Compact the history", _meta: { keryx: { surface: "text" } } }],
@@ -581,7 +581,7 @@ async function reviewHold(): Promise<void> {
   // R5-DG-001: keryx answers the review's mode switch only once the load that holds s1 again has rendered and the
   // window's arbiter has run. The review's load holds the slot: the result and a prompt the user queued wait, the
   // review goes first and is not refused as busy, and they go once the review's turn ends, the result first.
-  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {}, fillComposer() {} };
+  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
   await exit(await run("echo r"), 0);
   const r = await next("r's prompt");
   await React.act(async () => { await session.runCommand("Queued after r", ui); });

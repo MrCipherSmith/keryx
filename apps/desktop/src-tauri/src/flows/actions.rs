@@ -94,6 +94,11 @@ fn one_of<'a>(what: &str, value: &'a str, allowed: &[&str]) -> Result<&'a str, S
     }
 }
 
+pub fn create_argv(title: &str) -> Result<Vec<String>, String> {
+    let title = validate_text("title", title)?;
+    Ok(vec!["flow".into(), "init".into(), "--title".into(), title.into()])
+}
+
 /// Validate and turn an action on the flow package `package` into the `keryx`
 /// argv (without the program).
 pub fn build_argv(package: &str, action: &FlowAction) -> Result<Vec<String>, String> {
@@ -186,6 +191,14 @@ mod tests {
 
     fn act(v: serde_json::Value) -> FlowAction {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn new_flow_requires_a_valid_title_passed_as_one_argument() {
+        assert_eq!(create_argv("  First working flow  ").unwrap(), ["flow", "init", "--title", "First working flow"]);
+        for invalid in [" ", "--help", "bad\0title"] {
+            assert!(create_argv(invalid).is_err());
+        }
     }
 
     /// A real package name, as keryx creates it.

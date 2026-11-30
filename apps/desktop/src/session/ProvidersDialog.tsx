@@ -19,7 +19,6 @@ import {
   type ProviderInfo,
   type ProviderLoginResult,
   type ProviderTestResult,
-  type ProvidersListResult,
   type SearchProviderInfo,
 } from "../acp/providers";
 import { Icon } from "../components/Icon";
@@ -60,6 +59,40 @@ type Tab = "connected" | "add" | "search";
 
 const UPDATE_KERYX = "This keryx does not offer this yet. Update keryx to use it.";
 
+function useProviderList<T>(api: ProvidersApi, method: string, enabled = true) {
+  const [list, setList] = useState<T[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const generation = useRef(0);
+  const refresh = useCallback(async () => {
+    if (!enabled) return;
+    const requestId = ++generation.current;
+    setList(null);
+    setError(null);
+    try {
+      const result = await api.request<{ providers: T[] }>(method, {});
+      if (requestId === generation.current) setList(Array.isArray(result?.providers) ? result.providers : []);
+    } catch (e) {
+      if (requestId === generation.current) setError(errText(e) || "Could not load providers.");
+    }
+  }, [api, method, enabled]);
+  useEffect(() => {
+    void refresh();
+    return () => { generation.current++; };
+  }, [refresh]);
+  return { list, error, refresh };
+}
+
+function ProviderListStatus({ error, refresh, search = false }: { error: string | null; refresh: () => Promise<void>; search?: boolean }) {
+  if (error) return (
+    <div className="notice notice-error" role="alert">
+      <Icon name="alert" size={14} />
+      <span>{error}</span>
+      <button type="button" className="btn btn-sm" onClick={() => void refresh()}>Retry</button>
+    </div>
+  );
+  return <div className="loading-row" role="status"><Spinner /> {search ? "Loading search providers…" : "Loading providers…"}</div>;
+}
+
 export function ProvidersDialog({ request, api, onClose }: { request: ProvidersRequest; api: ProvidersApi; onClose: () => void }) {
   const hasProviders = supportsProviders(api.extensions);
   const hasSearch = supportsSearchProviders(api.extensions);
@@ -69,38 +102,22 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
   const active: Tab | null = tabs.includes(tab) ? tab : (tabs[0] ?? null);
   const missing = wantsSearch ? !hasSearch : !hasProviders;
 
-  const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { list: providers, error: loadError, refresh } = useProviderList<ProviderInfo>(api, PROVIDERS_LIST, hasProviders);
   const [note, setNote] = useState<string | null>(null);
   const [presel, setPresel] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (!hasProviders) return;
-    try {
-      const r = await api.request<ProvidersListResult>(PROVIDERS_LIST, {});
-      setProviders(Array.isArray(r?.providers) ? r.providers : []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(errText(e));
-    }
-  }, [api, hasProviders]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
   // `/connect openai` goes straight to that provider's form.
   const argId = request.name === "connect" ? request.args.trim().toLowerCase() : "";
+  const openedFor = useRef<ProvidersRequest | null>(null);
   useEffect(() => {
-    if (!argId || !providers) return;
+    if (!argId || !providers || openedFor.current === request) return;
+    openedFor.current = request;
     const hit = providers.find((p) => p.id.toLowerCase() === argId);
     if (hit && !hit.connected) {
       setPresel(hit.id);
       setTab("add");
     }
-    // only when the list first arrives
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [providers === null]);
+  }, [providers, argId, request]);
 
   return (
     <Dialog
@@ -136,14 +153,9 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
           <span>{note}</span>
         </div>
       ) : null}
-      {loadError && active !== "search" ? (
-        <div className="notice notice-error" role="alert">
-          <Icon name="alert" size={14} />
-          <span>{loadError}</span>
-        </div>
-      ) : null}
-      {active === "connected" ? <ConnectedTab providers={providers} api={api} onChanged={refresh} setNote={setNote} /> : null}
-      {active === "add" ? (
+      {(active === "connected" || active === "add") && providers === null ? <ProviderListStatus error={loadError} refresh={refresh} /> : null}
+      {active === "connected" && providers ? <ConnectedTab providers={providers} api={api} onChanged={refresh} setNote={setNote} /> : null}
+      {active === "add" && providers ? (
         <AddTab
           providers={providers}
           api={api}
@@ -169,7 +181,7 @@ function ConnectedTab({
   onChanged,
   setNote,
 }: {
-  providers: ProviderInfo[] | null;
+  providers: ProviderInfo[];
   api: ProvidersApi;
   onChanged: () => Promise<void>;
   setNote: (t: string | null) => void;
@@ -178,13 +190,6 @@ function ConnectedTab({
   const [tests, setTests] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [confirm, setConfirm] = useState<ProviderInfo | null>(null);
 
-  if (providers === null) {
-    return (
-      <div className="loading-row">
-        <Spinner /> Loading providers…
-      </div>
-    );
-  }
   const connected = providers.filter((p) => p.connected);
   const labelOf = (id: string) => providers.find((p) => p.id === id)?.label ?? id;
 
@@ -276,16 +281,9 @@ function ConnectedTab({
 
 const CUSTOM = "__custom__";
 
-function AddTab({ providers, api, presel, onConnected }: { providers: ProviderInfo[] | null; api: ProvidersApi; presel: string | null; onConnected: (label: string) => void }) {
+function AddTab({ providers, api, presel, onConnected }: { providers: ProviderInfo[]; api: ProvidersApi; presel: string | null; onConnected: (label: string) => void }) {
   const [picked, setPicked] = useState<string | null>(presel);
   useEffect(() => setPicked(presel), [presel]);
-  if (providers === null) {
-    return (
-      <div className="loading-row">
-        <Spinner /> Loading providers…
-      </div>
-    );
-  }
   const p = picked && picked !== CUSTOM ? providers.find((x) => x.id === picked) : undefined;
   if (picked === CUSTOM) {
     return (
@@ -365,7 +363,6 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
   const submit = async () => {
     const el = keyRef.current;
     const key = el?.value ?? "";
-    if (el) el.value = "";
     if (hasKey && !key) {
       setError("Enter the API key.");
       return;
@@ -375,6 +372,7 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
       setError("Enter the base URL.");
       return;
     }
+    if (el) el.value = "";
     const scrub = (t: string): string => (key ? t.split(key).join("•••") : t);
     setBusy(true);
     setError(null);
@@ -435,11 +433,11 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
   const submit = async () => {
     const el = keyRef.current;
     const key = el?.value ?? "";
-    if (el) el.value = "";
     if (!name.trim() || !baseUrl.trim()) {
       setError("A name and a base URL are required.");
       return;
     }
+    if (el) el.value = "";
     const scrub = (t: string): string => (key ? t.split(key).join("•••") : t);
     setBusy(true);
     setError(null);
@@ -603,23 +601,10 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
 // ---- search providers --------------------------------------------------------------------------------
 
 function SearchTab({ api, setNote }: { api: ProvidersApi; setNote: (t: string | null) => void }) {
-  const [list, setList] = useState<SearchProviderInfo[] | null>(null);
+  const { list, error: loadError, refresh } = useProviderList<SearchProviderInfo>(api, SEARCH_PROVIDERS_LIST);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const keys = useRef<Record<string, HTMLInputElement | null>>({});
-
-  const refresh = useCallback(async () => {
-    try {
-      const r = await api.request<{ providers?: SearchProviderInfo[] }>(SEARCH_PROVIDERS_LIST, {});
-      setList(Array.isArray(r?.providers) ? r.providers : []);
-      setError(null);
-    } catch (e) {
-      setError(errText(e));
-    }
-  }, [api]);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
 
   const connect = async (p: SearchProviderInfo) => {
     const el = keys.current[p.id];
@@ -658,18 +643,7 @@ function SearchTab({ api, setNote }: { api: ProvidersApi; setNote: (t: string | 
     }
   };
 
-  if (list === null) {
-    return error ? (
-      <div className="notice notice-error" role="alert">
-        <Icon name="alert" size={14} />
-        <span>{error}</span>
-      </div>
-    ) : (
-      <div className="loading-row">
-        <Spinner /> Loading search providers…
-      </div>
-    );
-  }
+  if (list === null) return <ProviderListStatus error={loadError} refresh={refresh} search />;
   return (
     <>
       {error ? <div className="field-error" role="alert">{error}</div> : null}

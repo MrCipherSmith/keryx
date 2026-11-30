@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import type { FlowCard } from "../platform/commands";
 import { flowRef, terminalCommands, workPrompt } from "./model";
@@ -92,4 +94,9 @@ describe("workPrompt", () => {
   test("without a safe reference it names no package", () => {
     expect(workPrompt(card({ dir: "012-x;y", commandRef: null }))).toBe('Continue flow #487 "Shell review": take the next task.');
   });
+});
+
+test("empty board creates a flow, clipboard feedback follows the write, and the journal groups by local day", () => {
+  const fixture = fileURLToPath(new URL("../test/flows-board.fixture.tsx", import.meta.url));
+  execFileSync(process.execPath, [fixture], { env: { ...process.env, TZ: "Asia/Muscat" }, timeout: 8000 });
 });

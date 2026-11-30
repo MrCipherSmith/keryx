@@ -75,7 +75,6 @@ function rig(over: Partial<RunDeps> = {}, reply: (method: string, params: unknow
       mode: (a) => log.push(`mode:${a}`),
       model: (a) => log.push(`model:${a}`),
       openProviders: (n, a) => log.push(`providers:${n}:${a}`),
-      fillComposer: (t) => log.push(`fill:${t}`),
     },
     ...over,
   };
@@ -356,12 +355,12 @@ describe("/queue", () => {
     expect(r.win().convs.s1!.queue.map((q) => q.text)).toEqual(["b"]);
   });
 
-  test("edit N moves the text into the composer and out of the queue", async () => {
+  test("edit N opens the queued message in place and leaves the composer alone", async () => {
     const r = rig({ busy: true });
     await runCommandLine("a", r.deps);
     await runCommandLine("/queue edit 1", { ...r.deps, queue: r.win().convs.s1!.queue });
-    expect(r.log).toEqual(["fill:a"]);
-    expect(r.win().convs.s1!.queue).toHaveLength(0);
+    expect(r.log).toEqual([]);
+    expect(r.win().convs.s1!.queue[0]).toMatchObject({ text: "a", editDraft: "a" });
   });
 
   test("force N makes it next and cancels the running turn", async () => {
@@ -403,6 +402,32 @@ describe("queue state", () => {
     expect(pendingQueueSend(w.convs.s1!, false)).toBeNull();
     w = reducer(w, { t: "busy", sessionId: "s1", busy: false });
     expect(pendingQueueSend(w.convs.s1!, false)?.text).toBe("second");
+  });
+
+  test("a queued edit survives the end of a turn and only a saved revision can go out", () => {
+    let w = busyConv();
+    const apply = (a: Action) => { w = reducer(w, a); };
+    apply({ t: "queueAdd", sessionId: "s1", text: "first" });
+    apply({ t: "queueAdd", sessionId: "s1", text: "next" });
+    const id = w.convs.s1!.queue[0]!.id;
+    const edit = (edit: import("./reducer").QueueEdit) => apply({ t: "queueEdit", sessionId: "s1", id, edit });
+    edit("begin");
+    edit({ draft: "revised" });
+    apply({ t: "busy", sessionId: "s1", busy: false });
+    expect(pendingQueueSend(w.convs.s1!, false)).toBeNull();
+    edit("begin");
+    expect(w.convs.s1!.queue[0]?.editDraft).toBe("revised");
+    edit("save");
+    expect(pendingQueueSend(w.convs.s1!, false)?.text).toBe("revised");
+    edit("begin");
+    edit({ draft: "   " });
+    edit("save");
+    expect(pendingQueueSend(w.convs.s1!, false)).toBeNull();
+    edit("cancel");
+    expect(pendingQueueSend(w.convs.s1!, false)?.text).toBe("revised");
+    apply({ t: "queueShift", sessionId: "s1" });
+    edit("begin");
+    expect(pendingQueueSend(w.convs.s1!, false)?.text).toBe("next");
   });
 
   test("Flow preparation queued during a conversation retains its launch ID once", () => {

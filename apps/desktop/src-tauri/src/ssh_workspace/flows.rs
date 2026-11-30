@@ -53,7 +53,11 @@ impl RemoteProject {
     pub fn flow_action(&self, name: &str, action: &FlowAction) -> Result<ActionResult, String> {
         let args = actions::build_argv(name, action)?;
         self.read_flow("exists", Some(name))?;
-        self.run("keryx", &args, actions::ACTION_TIMEOUT)
+        self.run_flow(&args)
+    }
+
+    pub fn run_flow(&self, args: &[String]) -> Result<ActionResult, String> {
+        self.run("keryx", args, actions::ACTION_TIMEOUT)
             .map(|stdout| ActionResult { ok: true, exit_code: Some(0), stdout, stderr: String::new() })
     }
 }

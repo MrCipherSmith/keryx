@@ -1,8 +1,10 @@
 import { ExternalBadge } from "./ExternalBadge";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState, useId, useRef } from "react";
 import { sessionFlags, type SessionInfo } from "../acp/types";
 import { absoluteTime, relativeTime } from "../lib/format";
-import { MOD, setPrefs, usePrefs } from "../lib/prefs";
+import { MOD, setPrefs, usePrefs, SESSION_SIDEBAR_MIN, SESSION_SIDEBAR_MAX } from "../lib/prefs";
+import { useWindowWidth } from "../lib/useWindowWidth";
+import { WidthResizer } from "../components/WidthResizer";
 import { Icon } from "../components/Icon";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Dialog, Spinner } from "../components/ui";
@@ -28,8 +30,8 @@ interface Props {
   onShowSubagent: (sessionId: string, subagentId: string) => void;
   onOpenArchive: (sessionId: string, title: string) => void;
   onCollapse: () => void;
-  /** Starts dragging the docked sidebar's right edge; absent where it floats. */
-  onResizeStart?: (e: React.PointerEvent) => void;
+  /** The docked sidebar is resizable; the floating sidebar is fixed. */
+  resizable?: boolean;
   onSetFlags: (
     id: string,
     change: { archived?: boolean; pinned?: boolean },
@@ -100,7 +102,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   onShowSubagent,
   onOpenArchive,
   onCollapse,
-  onResizeStart,
+  resizable,
   onSetFlags,
   onTrash,
 }: Props) {
@@ -112,6 +114,10 @@ export const SessionSidebar = memo(function SessionSidebar({
   const [confirm, setConfirm] = useState<SessionInfo | null>(null);
   const [trashing, setTrashing] = useState(false);
   const prefs = usePrefs();
+  const panel = useRef<HTMLElement>(null);
+  const panelId = useId();
+  const windowWidth = useWindowWidth();
+  const maxWidth = Math.max(SESSION_SIDEBAR_MIN, Math.min(SESSION_SIDEBAR_MAX, Math.floor(windowWidth / 5)));
   const collapsed = useMemo(
     () =>
       new Set(
@@ -211,9 +217,10 @@ export const SessionSidebar = memo(function SessionSidebar({
   };
 
   return (
-    <aside className="session-sidebar" aria-label="Sessions">
-      {onResizeStart ? (
-        <div className="sidebar-resize" onPointerDown={onResizeStart} role="separator" aria-orientation="vertical" aria-label="Resize sessions sidebar" />
+    <aside id={panelId} ref={panel} className="session-sidebar" aria-label="Sessions">
+      {resizable ? (
+        <WidthResizer panel={panel} panelId={panelId} width={prefs.sessionSidebarWidth} min={SESSION_SIDEBAR_MIN} max={maxWidth}
+          edge="right" className="sidebar-resize" label="Resize sessions sidebar" onResize={sessionSidebarWidth => setPrefs({ sessionSidebarWidth })} />
       ) : null}
       <div className="sidebar-head">
         <h2>Sessions</h2>
