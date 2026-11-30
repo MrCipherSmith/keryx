@@ -161,3 +161,26 @@ test("PR, discussion and check links open externally and keep details visible", 
   expect(closed).toBe(0);
   expect(urls).toEqual([card(number).url, "https://example.com/docs", "https://example.com/comment", "https://example.com/job"]);
 });
+
+test("Refresh details retries review history after a failed first read without closing the PR", async () => {
+  let details = 0;
+  let history = 0;
+  await act(async () => root.render(createElement(ReviewDetail, {
+    cwd: "/project", repo: "org/repo", repositoryId: "repo-node", viewer: "me", card: card(8),
+    onClose: () => root.render(null),
+    load: async () => { details++; return detail(8); },
+    runCommand: async (_cwd, _key, action) => {
+      expect(action.kind).toBe("status");
+      if (++history === 1) throw new Error("unavailable: temporary failure");
+      return { version: 1 as const, runs: [] };
+    },
+  })));
+  expect(button("Start review").disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("temporary failure");
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Refresh details"]')!.click());
+  expect(details).toBe(2);
+  expect(history).toBe(2);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(button("Start review").disabled).toBe(false);
+  expect(document.querySelector('aside[aria-label="Pull request #8"]')).not.toBeNull();
+});

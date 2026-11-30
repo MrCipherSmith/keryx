@@ -40,11 +40,11 @@ interface Calls {
   trash: string[];
 }
 
-async function render(calls: Calls, trashResult = true, extra: { marks?: Record<string, SessionMark>; onShowSubagent?: (sid: string, id: string) => void; onOpenArchive?: (sid: string, title: string) => void } = {}) {
+async function render(calls: Calls, trashResult = true, extra: { sessions?: SessionInfo[]; marks?: Record<string, SessionMark>; onShowSubagent?: (sid: string, id: string) => void; onOpenArchive?: (sid: string, title: string) => void } = {}) {
   await act(() =>
     root.render(
       createElement(SessionSidebar, {
-        sessions: SESSIONS,
+        sessions: extra.sessions ?? SESSIONS,
         marks: extra.marks ?? {},
         loadingIds: [],
         currentId: "a",
@@ -85,6 +85,32 @@ test("active view: Pinned group first, archived left out; the switch shows archi
   expect(titles()).toEqual(["Gamma"]);
   await act(async () => buttonByText(host, "Active").click());
 });
+
+for (const remainingCount of [6, 0]) {
+  test(`an active search can be cleared after the session count drops to ${remainingCount}`, async () => {
+    const sessions = Array.from({ length: 7 }, (_, i) => ({
+      sessionId: String(i), cwd: "/p", title: `Session ${i}`, updatedAt: now,
+    }));
+    const calls: Calls = { flags: [], trash: [] };
+    await render(calls, true, { sessions });
+    const search = () => host.querySelector<HTMLInputElement>('[aria-label="Search sessions"]');
+    const typeSearch = (text: string) => act(async () => {
+      const input = search()!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await typeSearch("Session 6");
+    expect(titles()).toEqual(["Session 6"]);
+
+    const remaining = sessions.slice(0, remainingCount);
+    await render(calls, true, { sessions: remaining });
+    expect(titles()).toEqual([]);
+    expect(search()?.value).toBe("Session 6");
+    await typeSearch("");
+    expect(titles().sort()).toEqual(remaining.map(session => session.title).sort());
+    expect(search()).toBeNull();
+  });
+}
 
 test("the ⋯ menu pins and archives through onSetFlags", async () => {
   const calls: Calls = { flags: [], trash: [] };

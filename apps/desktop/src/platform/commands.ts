@@ -1,5 +1,6 @@
 // Typed wrappers over the host commands (Rust core, or dev/bridge.ts in the browser).
 
+import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
 import type { Transport } from "../acp/client";
 import { backend, invoke, isTauri, listen, type Unlisten } from "./backend";
 
@@ -173,6 +174,13 @@ export async function pickFile(title: string): Promise<string | null> {
     return typeof picked === "string" ? picked : null;
   }
   return folderPrompter ? folderPrompter(title) : window.prompt(title);
+}
+
+/** Browser builds use the same version manifest as the Desktop release workflow. */
+export async function desktopVersion(): Promise<string> {
+  if (!isTauri()) return buildVersion;
+  const { getVersion } = await import("@tauri-apps/api/app");
+  return getVersion();
 }
 
 export async function hostKind(): Promise<"tauri" | "browser-dev" | "none"> {

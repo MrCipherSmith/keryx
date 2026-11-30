@@ -256,7 +256,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           ))}
         </div>
       ) : null}
-      {sessions.length > 6 ? (
+      {sessions.length > 6 || q.length > 0 ? (
         <div className="sidebar-search">
           <Icon name="search" size={13} />
           <input

@@ -670,6 +670,24 @@ test("closed Reviews' PR cards are read only while Show closed is on", async () 
   expect(tile(9).textContent).toContain("Pull request #9");
 });
 
+test("choosing Closed loads its PR cards and shows them on the board and list", async () => {
+  const reads: boolean[] = [];
+  await render(async (_cwd, _repo, _viewer, includeClosed) => {
+    reads.push(!!includeClosed);
+    return snapshot([review(4), review(9, { state: "closed", card: includeClosed ? card(9, "Closed PR title") : null })]);
+  });
+  await choose("Review state", "closed");
+  expect(reads).toEqual([false, true]);
+  expect(numbersIn(lane("Closed"))).toEqual(["#9"]);
+  expect(tile(9).textContent).toContain("Closed PR title");
+  expect(button("Show closed").getAttribute("aria-pressed")).toBe("true");
+  await click(button("List"));
+  expect(numbersIn(document.body.querySelector("tbody"))).toEqual(["#9"]);
+  await choose("Review state", "");
+  expect(numbersIn(document.body.querySelector("tbody"))).toEqual(["#4"]);
+  expect(reads).toEqual([false, true, false]);
+});
+
 test("a Review without its PR card offers Refresh next to the reason", async () => {
   let reads = 0;
   await render(async () => { reads++; return snapshot([review(4, { card: null })]); });

@@ -163,6 +163,10 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
   const rulesTarget = useMemo(() => ({ repo, repositoryId, viewer }), [repo, repositoryId, viewer]);
   // Read once (and followed while a run is active) to choose between launching and opening the Review.
   const local = useReviewRuns(cwd, subject, card.baseSha, card.headSha, false, runCommand, onRunSnapshot, onAccessLost);
+  function refreshDetails() {
+    setRefresh(n => n + 1);
+    void local.request({ kind: "status" });
+  }
   const action = launchAction(local.runs, card);
   // An archived run still has its Review in the Reviews tab (under Show closed), where History restores or deletes it.
   const hasReview = local.runs.length > 0;
@@ -234,7 +238,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
           </button>}
         <div className="review-action-row">
           <button className="btn review-icon-action" type="button" disabled={busy} aria-label="Refresh details"
-            title="Refresh details" onClick={() => setRefresh(n => n + 1)}><Icon name="refresh" /></button>
+            title="Refresh details" onClick={refreshDetails}><Icon name="refresh" /></button>
           {onOpenSession && <button className="btn review-icon-action" type="button" aria-label="Open in Sessions"
             title="Open in Sessions" onClick={onOpenSession}><Icon name="chat" /></button>}
           <ReviewBrowserLink className="btn review-icon-action review-pr-link" url={card.url} label="Open pull request"><Icon name="external" /></ReviewBrowserLink>

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { hostKind, pickFile, settingsGet, settingsSet, type BrowserEngineSetting, type KeryxSource, type Settings } from "../platform/commands";
+import { desktopVersion, hostKind, pickFile, settingsGet, settingsSet, type BrowserEngineSetting, type KeryxSource, type Settings } from "../platform/commands";
 import { setPrefs, useAppearanceMode, usePrefs, MOD, PALETTES, type PaletteId, type Prefs } from "../lib/prefs";
 import { errMessage } from "../lib/format";
 import { RETENTION_CHOICES, retentionDays, setRetentionDays } from "../lib/retention";
@@ -94,6 +94,7 @@ export function SettingsView({ onBack, agentVersion, integrations, telegramInteg
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState("…");
   const [host, setHost] = useState("");
   const [retention, setRetention] = useState(retentionDays);
   const toast = useToast();
@@ -111,6 +112,7 @@ export function SettingsView({ onBack, agentVersion, integrations, telegramInteg
       .then(setSettings)
       .catch((e) => setError(errMessage(e)));
     void hostKind().then(setHost);
+    void desktopVersion().then(setVersion).catch(() => setVersion("Unavailable"));
   }, []);
 
   // Bumped by every edit: a save that finishes after one must not overwrite it.
@@ -477,7 +479,7 @@ export function SettingsView({ onBack, agentVersion, integrations, telegramInteg
               <dl className="about-list">
                 <div>
                   <dt>Keryx Desktop</dt>
-                  <dd>0.1.0</dd>
+                  <dd>{version}</dd>
                 </div>
                 {agentVersion ? (
                   <div>
