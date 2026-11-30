@@ -77,6 +77,7 @@ import { runReviewAgents, type ReviewAgentCliFactory } from "./review-agents";
 import { runReviewAgentsServeCommand } from "./review-agents-serve";
 import { runJevRisk } from "./review-jev-risk";
 import { printLedgerHelp, runLedger } from "./review-ledger";
+import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
@@ -870,6 +871,10 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "ledger") {
       await runLedger(args.slice(1), SLICE_DEPS);
+      return;
+    }
+    if (command === "consolidate") {
+      await runConsolidate(args.slice(1), SLICE_DEPS);
       return;
     }
     if (command === "readiness") {
@@ -5455,6 +5460,7 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["retry-plan", printRetryPlanHelp],
   ["next", printNextHelp],
   ["ledger", printLedgerHelp],
+  ["consolidate", printConsolidateHelp],
   ["verdict", printVerdictHelp],
   ["layers", printLayersHelp],
   ["chunks", printChunksHelp],
@@ -5747,6 +5753,7 @@ Usage:
                           reviewer's next wave (slices, absolute paths, model, reason
                           missing|retry|stalled|escalated), or "done". Run it after each
                           batch instead of polling retry-plan per reviewer.
+  keryx review consolidate --package <review-dir>   (raw/*.txt -> findings.json + dispositions.json, for ledger build)
   keryx review ledger build <input-dir> [--package <review-dir>] [--mode all|diff]
                             [--findings <file>] [--dispositions <file>] [--out <file>]
                             [--dry-run] [--json]

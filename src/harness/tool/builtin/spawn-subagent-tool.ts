@@ -1584,6 +1584,18 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       const desktopRoute = deps.routingProjectRoot !== undefined && waveKey !== undefined
         ? await desktopReviewerDispatchRoute(deps.cwd, saveTarget.abs, input) : undefined;
       const desktopReviewer = desktopRoute !== undefined;
+      // The run's model pools apply to a prepared assignment of its active review wave and to nothing else. A dispatch
+      // that names a review wave but is not one would run on the default subagent model, which the operator's pools did
+      // not choose: it is refused, with the reason, instead of silently using that model.
+      const launchedPools = deps.deskOptions?.modelPools;
+      if (!desktopReviewer && input.review_wave !== undefined && launchedPools !== undefined && Object.values(launchedPools).some((pool) => pool.length > 0)) {
+        emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "pools-not-applied", task });
+        return {
+          status: "Denied",
+          isError: true,
+          output: "spawn_subagent denied: this review session has model pools, but this dispatch is not a prepared assignment of its active review wave, so the pools cannot be applied and it would run on the default subagent model instead. Prepare the assignment with `keryx review plan` / `keryx review next` and dispatch that, or tell the operator the pools cannot be applied.",
+        };
+      }
       if (deps.preparedReviewOnly && !desktopReviewer) {
         return { status: "Denied", isError: true, output: "The prepared reviewer assignment changed or its review wave is no longer active. Refresh the plan." };
       }

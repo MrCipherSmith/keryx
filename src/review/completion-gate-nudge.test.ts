@@ -1,0 +1,113 @@
+// What a nudge says and when it stops: the next step is computed from the package, refusals are grouped, and a gate
+// that makes no progress escalates once and then stops instead of repeating itself.
+
+import { expect, test } from "bun:test";
+import { decideReviewGate, MAX_REVIEW_GATE_STALLS, nextStepCommand, reviewGateBackoffMs, summarizeBlockers, type OpenManagedReview } from "./completion-gate";
+
+const reconcileRefusals = (): string[] => [
+  "research scope census is incomplete",
+  "raw observations are not reconciled",
+  ...Array.from({ length: 22 }, (_, i) => `review-r${i}-w1:F-001: unresolved research (open)`),
+  ...Array.from({ length: 22 }, (_, i) => `review-r${i}-w1:F-001: closure needs evidence and reason`),
+];
+
+const open = (over: Partial<OpenManagedReview> = {}): OpenManagedReview => ({
+  reviewId: "pkg-r05",
+  packageDir: ".metaproject/reviews/pkg-r05",
+  blockers: reconcileRefusals(),
+  signature: "s1",
+  rawResults: 22,
+  ...over,
+});
+
+const idle = { runSeen: true, continues: 0, stalls: 0, lastSignature: undefined as string | undefined };
+
+test("many refusals are one summary by cause, not one line each", () => {
+  const lines = summarizeBlockers(reconcileRefusals());
+  expect(lines[0]).toBe("- 46 refusals in 4 group(s):");
+  expect(lines.join("\n")).toContain("22 × unresolved research (open) — 22 reviewer(s)");
+  expect(lines.length).toBeLessThanOrEqual(6);
+  expect(summarizeBlockers(["a", "b"])).toEqual(["- a", "- b"]);
+});
+
+test("when every reviewer result is saved and only reconciliation is refused, the next step is consolidation with a command", () => {
+  expect(nextStepCommand(open())?.step).toBe("consolidation");
+  const decision = decideReviewGate({ ...idle, open: open() });
+  expect(decision.action).toBe("continue");
+  if (decision.action === "continue") {
+    expect(decision.message).toContain("keryx review consolidate --package .metaproject/reviews/pkg-r05");
+    expect(decision.message).toContain("ledger build --package .metaproject/reviews/pkg-r05 --findings");
+    expect(decision.message).toContain("not another dispatch");
+    expect(decision.message).not.toContain("dispatch the reviewers per slice");
+  }
+});
+
+test("with no saved reviewer result the next step is still to dispatch", () => {
+  const decision = decideReviewGate({ ...idle, open: open({ rawResults: 0 }) });
+  if (decision.action === "continue") expect(decision.message).toContain("dispatch the reviewers per slice");
+  expect(nextStepCommand(open({ rawResults: 0 }))).toBeUndefined();
+});
+
+test("a round with no package never points at a package of the project", () => {
+  const decision = decideReviewGate({ ...idle, open: open({ packageDir: "", blockers: ["round 2 of review x has no package bound"], binding: { stateId: "x", round: 2 } }) });
+  expect(decision.action).toBe("continue");
+  if (decision.action === "continue") {
+    expect(decision.message).toContain("keryx review state round --review x --package <dir>");
+    expect(decision.message).toContain("a package of another session is never used");
+  }
+});
+
+test("no progress: the nudges back off, the last one is the escalation, then the gate stops with the command", () => {
+  let stalls = 0;
+  let last: string | undefined;
+  const seen: Array<{ action: string; wait?: number; escalated?: boolean }> = [];
+  for (let continues = 0; continues < 4; continues += 1) {
+    const d = decideReviewGate({ open: open(), runSeen: true, continues, stalls, lastSignature: last });
+    if (d.action === "continue") {
+      seen.push({ action: d.action, wait: d.waitMs, escalated: d.escalated });
+      stalls = d.stalls;
+      last = d.signature;
+    } else if (d.action === "stop") {
+      seen.push({ action: d.action });
+      expect(d.report).toContain("keryx review consolidate --package");
+      expect(d.report).toContain("46 refusals");
+    }
+  }
+  expect(seen).toEqual([
+    { action: "continue", wait: 0, escalated: false },
+    { action: "continue", wait: 5_000, escalated: false },
+    { action: "continue", wait: 10_000, escalated: true },
+    { action: "stop" },
+  ]);
+  expect(MAX_REVIEW_GATE_STALLS).toBe(3);
+});
+
+test("the escalated nudge names one step and says what ends the reminders", () => {
+  const d = decideReviewGate({ ...idle, open: open(), stalls: 1, lastSignature: "s1" });
+  expect(d.action).toBe("continue");
+  if (d.action === "continue") {
+    expect(d.escalated).toBe(true);
+    expect(d.message).toContain("this is the last one");
+    expect(d.message).toContain("keryx review consolidate --package");
+  }
+});
+
+test("a tool call since the last nudge is progress even when the package did not change", () => {
+  const d = decideReviewGate({ ...idle, open: open(), stalls: 2, lastSignature: "s1", progress: true });
+  expect(d).toMatchObject({ action: "continue", stalls: 0, escalated: false });
+});
+
+test("the backoff doubles from five seconds to a one-minute ceiling", () => {
+  expect([0, 1, 2, 3, 4, 5, 6, 9].map(reviewGateBackoffMs)).toEqual([0, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000]);
+});
+
+test("consolidation waits until every planned dispatch has its result", () => {
+  expect(nextStepCommand(open({ rawResults: 3, plannedDispatches: 8 }))).toBeUndefined();
+  expect(nextStepCommand(open({ rawResults: 8, plannedDispatches: 8 }))?.step).toBe("consolidation");
+  expect(nextStepCommand(open({ rawResults: 3, plannedDispatches: 0 }))?.step).toBe("consolidation");
+});
+
+test("the suggested command quotes a package path that holds a space or a shell metacharacter", () => {
+  const command = nextStepCommand(open({ packageDir: "/Users/J Doe/proj/.metaproject/reviews/a;b" }))?.command ?? "";
+  expect(command).toContain("--package '/Users/J Doe/proj/.metaproject/reviews/a;b'");
+});

@@ -150,6 +150,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "retry-plan",
       "next",
       "run",
+      "consolidate",
       "ledger",
       "budget",
       "tier",
