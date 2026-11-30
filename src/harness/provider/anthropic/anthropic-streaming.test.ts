@@ -266,3 +266,31 @@ describe("AC2 — opts.signal aborted mid-drain still yields exactly one cancell
     expect(trailing.error?.retryable).toBe(false);
   });
 });
+
+// --- stop_reason: a reply cut off at the output limit is told apart from a finished one -------------------------
+
+describe("model_end carries the provider's stop_reason", () => {
+  test("max_tokens in message_delta reaches model_end as stopReason", async () => {
+    const stream = controlledStream();
+    stream.enqueue(
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":5}}}\n\n' +
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":8192}}\n\n' +
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    );
+    const provider = new AnthropicProvider({ fetch: fetchMockFor(stream.response), grant: validGrant() });
+    const events = await collectEvents(provider.stream(buildRequest("req-stop"), { attemptId: "att-stop" }));
+    expect(lastEvent(events)).toMatchObject({ kind: "model_end", stopReason: "max_tokens" });
+  });
+
+  test("a reply with no stop_reason has none on model_end", async () => {
+    const stream = controlledStream();
+    stream.enqueue(
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":5}}}\n\n' +
+        'event: message_delta\ndata: {"type":"message_delta","delta":{},"usage":{"output_tokens":2}}\n\n' +
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    );
+    const provider = new AnthropicProvider({ fetch: fetchMockFor(stream.response), grant: validGrant() });
+    const events = await collectEvents(provider.stream(buildRequest("req-nostop"), { attemptId: "att-nostop" }));
+    expect(lastEvent(events).stopReason).toBeUndefined();
+  });
+});

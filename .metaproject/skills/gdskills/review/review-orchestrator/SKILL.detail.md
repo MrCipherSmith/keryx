@@ -467,6 +467,13 @@ These apply to every round without a question:
 
 `keryx review ledger build --package <package>` writes `research.json` from the saved raw results: it turns each raw finding into an obligation, closes one only from a matching canonical finding or a `--dispositions` entry that carries evidence and a reason, and prints each gap with its next command. Your part: before closing a round, enumerate the unresolved observations from raw reviewers and the changed-file/consumer census, and investigate them. Run the probe or inspect the relevant source and assertions: merely proposing a check does not resolve it, and an unexecuted probe is not a verified claim. A `--dispositions` entry closes an obligation as `finding` (pointing to exactly one canonical finding id or global id), `refuted` or `out-of-scope`, each with evidence and a reason. Preserve distinct scenarios when deduplicating. Supply the ledger with `keryx review ingest --research <ledger.json>`.
 
+### Consolidation (after the last reviewer result is saved, before `ledger build`)
+
+1. `keryx review consolidate --package "${PKG}"` reads every `raw/*.txt` that holds a reviewer result and writes two files in the package: `findings.json` (one canonical finding per distinct problem: id `<raw stem>:<finding id>`, `reported_by` every reviewer that raised it, `merged_from` the duplicates folded into it, the highest severity reported, every other field the reviewer's own) and `dispositions.json` (each parent follow-up a reviewer handed back, status `narrowed`, `remains` = its text: open work, recorded as such). Files that are not reviewer results are listed and left in place.
+2. `keryx review ledger build --package "${PKG}" --findings "${PKG}/findings.json" --dispositions "${PKG}/dispositions.json"`. A raw finding closes against the canonical finding with its own id or the one that lists it in `merged_from`. What the ledger still refuses is a real gap: read each `next:` line.
+3. Edit a row of `dispositions.json` only to finish or rule out a follow-up with evidence and a reason; do not rewrite the files by hand in one call. A `findings.json` written by `review ingest` is not overwritten without `--force` or `--out`.
+
+
 Open, deferred and unverifiable obligations block completion. If context, runtime or budget prevents resolution, retain the obligation and report incomplete; do not relabel it refuted or out-of-scope. The gate validates the declared ledger, not the truth or exhaustiveness of its census; independent source/raw audits remain necessary.
 
 ## Readiness — the checklist behind `completed` and behind publishing

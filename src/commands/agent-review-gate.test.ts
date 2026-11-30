@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runAgentTurn } from "./agent";
+import { reviewGateSessionIds, runAgentTurn } from "./agent";
 import type { AgentDeps, AgentIO, RunAgentTurnOptions } from "./agent";
 import { ReviewGateAbortedError, type findReviewGateState } from "../review/completion-gate";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -265,4 +265,91 @@ test("a Desktop single-reviewer run is not redirected into managed-review comple
   } finally {
     keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
   }
+});
+
+/** A text-only provider: every round answers `reply` and ends, so the gate is what keeps a turn going. */
+const textOnly = (reply: string): ProviderPort => scriptedProvider([[{ kind: "text_delta", text: reply }, { kind: "model_end" }], [{ kind: "text_delta", text: reply }, { kind: "model_end" }], [{ kind: "text_delta", text: reply }, { kind: "model_end" }]]);
+
+async function turns(lines: string[], over: Partial<AgentDeps>): Promise<{ history: NormalizedMessage[]; system: string[] }> {
+  const system: string[] = [];
+  const io: AgentIO = { write: () => undefined, onSystem: (t) => system.push(t) };
+  const history = reviewHistory();
+  let id = 0;
+  for (const line of lines) {
+    const rounds = Array.from({ length: 8 }, () => [{ kind: "text_delta" as const, text: "still consolidating" }, { kind: "model_end" as const }]);
+    await runAgentTurn(io, { provider: scriptedProvider(rounds), providerId: "scripted", modelId: "m", tools: [probe], systemInstruction: "sys", idSeq: () => `t-${id++}`, maxRounds: 30, maxToolCalls: 60, reviewGateWait: async () => undefined, ...over }, history, line, {});
+  }
+  return { history, system };
+}
+
+const nudges = (history: NormalizedMessage[]): number => history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review")).length;
+
+test("the no-progress count lives with the session: a new turn does not start the nudges again", async () => {
+  const { history, system } = await turns(["hello", "any news", "and now", "once more", "last try"], { reviewGateState: async () => openReview() });
+  // Without session-level counters every turn nudged again and the count reached one per turn or more.
+  expect(nudges(history)).toBeLessThanOrEqual(3);
+  expect(system.join("")).toContain("[review-gate] Review pr-1-all is not complete");
+});
+
+test("at most one reminder per turn when nothing changed since it, so the operator's next message gets the session", async () => {
+  const { history } = await turns(["hello"], { reviewGateState: async () => openReview() });
+  expect(nudges(history)).toBe(1);
+});
+
+test("a message from the operator that waits is not put behind a reminder", async () => {
+  const { history, system } = await turns(["hello"], { reviewGateState: async () => openReview(), hasPendingUserInput: () => true });
+  expect(nudges(history)).toBe(0);
+  expect(system.join("")).toContain("A message from the operator is waiting");
+});
+
+test("a no-progress nudge waits before it is sent (backoff), and the first one does not", async () => {
+  const waits: number[] = [];
+  await turns(["hello", "any news"], { reviewGateState: async () => openReview(), reviewGateWait: async (ms) => { waits.push(ms); } });
+  expect(waits).toEqual([5_000]);
+});
+
+test("the gate is told this session's ids: its slate directory name and its hook session id", () => {
+  expect(reviewGateSessionIds("/data/sessions/proj/sess-42", "hook-7")).toEqual(["sess-42", "hook-7"]);
+  expect(reviewGateSessionIds(undefined, undefined)).toEqual([]);
+});
+
+const consolidationState = (): Awaited<ReturnType<typeof findReviewGateState>> => ({
+  reviewId: "pr-1-all",
+  packageDir: ".metaproject/reviews/pr-1-all",
+  blockers: ["raw observations are not reconciled"],
+  signature: "reconcile",
+  rawResults: 22,
+});
+
+async function scripted(rounds: Partial<NormalizedEvent>[][], line: string, over: Partial<AgentDeps> = {}): Promise<{ history: NormalizedMessage[]; system: string[] }> {
+  const system: string[] = [];
+  const io: AgentIO = { write: () => undefined, onSystem: (t) => system.push(t) };
+  const history = reviewHistory();
+  let id = 0;
+  await runAgentTurn(io, { provider: scriptedProvider(rounds), providerId: "scripted", modelId: "m", tools: [probe], systemInstruction: "sys", idSeq: () => `s-${id++}`, maxRounds: 30, maxToolCalls: 60, reviewGateWait: async () => undefined, reviewGateState: async () => consolidationState(), ...over }, history, line, {});
+  return { history, system };
+}
+
+test("a review round cut off at the output limit is said so and told the one small step, not repeated blind", async () => {
+  const { history, system } = await scripted([[{ kind: "model_end", stopReason: "max_tokens" }], [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
+  const note = history.find((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"));
+  expect(note?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
+  expect(note?.content).toContain("ONE small tool call");
+  expect(system.join("")).toContain("[round] The model's reply was cut off at the output limit");
+});
+
+test("an empty round in a managed review is recorded and named, and only twice in a row", async () => {
+  const empty: Partial<NormalizedEvent>[] = [{ kind: "model_end" }];
+  const { history } = await scripted([empty, empty, empty, empty], "hello");
+  const notes = history.filter((m) => m.provenance === "harness" && m.content.includes("Your last round was empty"));
+  expect(notes).toHaveLength(2);
+});
+
+test("a narrated step in a managed review is answered with the command to run, not a general reminder", async () => {
+  const narrated: Partial<NormalizedEvent>[] = [{ kind: "text_delta", text: "Сейчас собираю findings" }, { kind: "model_end" }];
+  const { history } = await scripted([narrated, [{ kind: "text_delta", text: "Сейчас соберу findings ещё раз" }, { kind: "model_end" }]], "run the consolidation");
+  const reprompts = history.filter((m) => m.provenance === "harness" && m.content.includes("The step to take is this command"));
+  expect(reprompts.length).toBeGreaterThan(0);
+  expect(reprompts[0]?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
+  expect(reprompts[0]?.content).not.toContain("Resend a single compliant tool call");
 });

@@ -296,6 +296,16 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       };
     }
 
+    // The session that opened this round launched it with these settings (model pools among them) and keeps them for as
+    // long as it runs. Another launch of the same revision, from the same session, with other settings is not a new
+    // round: it is refused rather than opening an empty round that leaves the running one behind.
+    if (last && last.baseSha === baseSha && last.headSha === headSha && !isPublished(review, last) && !settingsMatch(last.settingsKey, settingsKey) && sessionId !== null && last.sessions.some((s) => s.id === sessionId)) {
+      throw new ReviewStateError(
+        "refused",
+        `round ${last.number} of ${id} was opened by this session with other launch settings; a running session keeps the settings (model pools included) it was launched with. Continue round ${last.number} with the same --settings (or none), or start a new review session to apply the new ones. Nothing was opened.`,
+      );
+    }
+
     const round: ReviewRound = {
       number: last ? last.number + 1 : 1,
       baseSha,

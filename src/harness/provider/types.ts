@@ -137,6 +137,8 @@ export interface NormalizedEvent {
    * namespaced key (e.g. `provider.trace_id`) with sensitive values redacted.
    */
   unknownExtensions?: Record<string, unknown>;
+  /** On `model_end`: why the model stopped, as the provider names it (Anthropic `stop_reason`). `max_tokens` means the reply was cut off at the output limit. */
+  stopReason?: string;
 }
 
 /** Normalized token usage. Fields are absent when the provider did not report them. */

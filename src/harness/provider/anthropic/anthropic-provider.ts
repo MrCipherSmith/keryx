@@ -764,6 +764,7 @@ export class AnthropicProvider implements ProviderPort {
     let cacheWriteTokens: number | undefined;
     let sawStart = false;
     let sawStop = false;
+    let stopReason: string | undefined;
     let receivedAnyChunk = false;
     let malformed: NormalizedError | undefined;
     let terminalError: NormalizedError | undefined;
@@ -949,6 +950,7 @@ export class AnthropicProvider implements ProviderPort {
             break;
           }
           case "message_delta": {
+            stopReason = asString(asRecord(data.delta).stop_reason) ?? stopReason;
             const deltaUsage = asRecord(data.usage);
             const outputTokens = asNumber(deltaUsage.output_tokens);
             // message_delta may restate the cumulative input/cache counts; prefer them when present.
@@ -963,7 +965,7 @@ export class AnthropicProvider implements ProviderPort {
           }
           case "message_stop": {
             sawStop = true;
-            bodies.push({ kind: "model_end" });
+            bodies.push({ kind: "model_end", ...(stopReason === undefined ? {} : { stopReason }) });
             break;
           }
           case "error": {

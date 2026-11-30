@@ -83,11 +83,19 @@ describe("round rule R5 (AC2)", () => {
     expect(result.review.rounds.map((r) => r.number)).toEqual([1, 2]);
   });
 
-  test("a different settings key opens round 2", async () => {
+  test("a different settings key from another session opens round 2", async () => {
     await open();
-    const result = await open({ settingsKey: "k2" });
+    const result = await open({ settingsKey: "k2", sessionId: "s-other" });
     expect(result.action).toBe("advanced");
     expect(result.round).toMatchObject({ number: 2, previousRound: 1, settingsKey: "k2" });
+  });
+
+  test("a different settings key from the session that opened the round is refused, and nothing is written", async () => {
+    await open();
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    await refused(open({ settingsKey: "k2" }), "refused", /opened by this session with other launch settings/);
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+    expect(journal()).toHaveLength(1);
   });
 
   test("an unknown settings key on either side matches any key", async () => {
