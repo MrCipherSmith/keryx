@@ -8,6 +8,8 @@
 .session-review-heading > strong { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); min-inline-size: 0; font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
 .session-review-number { white-space: nowrap; }
 .session-review-item > header > .review-action-row { margin-inline-start: auto; }
+/* Like the Plan card, the whole header folds the card (main, #1339). */
+.session-review-item > header.is-toggle { cursor: pointer; }
 .session-review-state { padding: 1px var(--sp-2); border-radius: var(--r-pill); background: var(--bg-sunken); color: var(--fg-muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 .session-review-state[data-tone="active"] { background: var(--accent-soft); color: var(--accent-text); }
 .session-review-state[data-tone="active"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; border-radius: 50%; vertical-align: 1px; background: currentColor; animation: review-pulse 1.8s ease-in-out infinite alternate; }

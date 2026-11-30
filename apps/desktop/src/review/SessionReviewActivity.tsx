@@ -310,7 +310,11 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
 
   return <>
     <article className={`session-review-item${expanded ? " is-expanded" : ""}`}>
-      <header>
+      {/* Like the Plan card: the header folds the card, with a chevron at its right end. The chevron is the keyboard
+          control; a click anywhere else on the header (outside its buttons) is the same toggle for the pointer. */}
+      <header className={run ? "is-toggle" : undefined} onClick={run ? event => {
+        if (!(event.target as Element).closest("button")) setExpanded(value => !value);
+      } : undefined}>
         <div className="session-review-heading">
           <strong role="status"><span className="session-review-number">{prefix}</span> <span className="session-review-state"
             data-tone={statusTone(run, awaitAnswer)}>{status}</span></strong>
@@ -318,13 +322,12 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
         </div>
         {(needsPublication || canResume || awaitAnswer) && <span className="badge review-publication-pending">Action required</span>}
         {run && <div className="review-action-row">
-          <button className="btn btn-sm session-review-toggle" type="button" aria-expanded={expanded}
-            aria-label={`${expanded ? "Hide" : "Show"} details of review #${link.key.number}${run.round ? ` round ${run.round}` : ""}`}
-            onClick={() => setExpanded(value => !value)}>
-            {expanded ? "Hide details" : "Show details"}<Icon name={expanded ? "chevronUp" : "chevronDown"} size={12} />
-          </button>
           <button className="btn btn-sm review-icon-action" type="button" aria-label={sessionLabel} title={sessionLabel}
             aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name={terminal ? "file" : "chat"} size={14} /></button>
+          <button className="btn btn-sm review-icon-action session-review-toggle" type="button" aria-expanded={expanded}
+            aria-label={`${expanded ? "Hide" : "Show"} details of review #${link.key.number}${run.round ? ` round ${run.round}` : ""}`}
+            title={expanded ? "Hide details" : "Show details"}
+            onClick={() => setExpanded(value => !value)}><Icon name={expanded ? "chevronDown" : "chevronUp"} size={13} /></button>
         </div>}
       </header>
       {error && <div className="session-review-message" role="alert">{error} <button className="btn btn-sm" onClick={() => void refresh()}>Retry status</button></div>}
