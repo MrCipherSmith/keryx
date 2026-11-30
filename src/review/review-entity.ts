@@ -147,7 +147,8 @@ export function isImportedCopy<T extends { source: string; baseSha: string; head
 function stateAttempts(row: ReviewRow): ReviewAttemptSummary[] {
   const kept = row.attempts.filter(attempt => !attempt.archived);
   const visible = kept.length ? kept : row.attempts;
-  const own = visible.filter(attempt => !isImportedCopy(attempt, visible, reviewedResult));
+  // An own attempt still running on the range also outranks an import of it: the import is not the review's result.
+  const own = visible.filter(attempt => !isImportedCopy(attempt, visible, other => reviewedResult(other) || live(other)));
   return own.length ? own : visible;
 }
 

@@ -135,3 +135,23 @@ test("opening another PR only reopens its matching manifests and detects a reass
     expect(readExistingReviews(cwd, { ...key, number: 3 })).toHaveLength(0);
   } finally { reads.mockRestore(); rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test("a package a session registered as an Attempt is not imported a second time", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "keryx-legacy-session-"));
+  const key = { repo: "org/repo", repositoryId: "node", number: 7, viewer: "me" };
+  const target = { kind: "pr", ref: "https://github.com/org/repo/pull/7", repository: key.repo, number: 7, base: "c".repeat(40), head: "a".repeat(40) };
+  const write = (rel: string, file: string, body: unknown) => {
+    const d = path.join(cwd, ".metaproject", rel);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(d, file), JSON.stringify(body));
+  };
+  try {
+    write("reviews/live-session", "manifest.json", { target, reviewId: "live-session", status: "open" });
+    write("reviews/live-session", "desk-attempt.json", { attemptId: "x", repositoryId: "node", viewer: "me", number: 7 });
+    write("reviews/older", "manifest.json", { target, reviewId: "older", status: "closed" });
+    expect(readExistingReviews(cwd, key).map(run => run.id)).toHaveLength(1);
+    expect(readExistingReviews(cwd, key)[0]?.source).toBe("existing");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

@@ -1,7 +1,7 @@
 // Project artifacts that predate Desktop have no authenticated attempt record.
 // Bind to an explicit GitHub repository and PR; preserve unknown provenance.
 import { createHash } from "node:crypto";
-import { readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { manifestStamp, openReviewLinkIndex } from "./flow-link-index";
 import { artifactDirectories, readKnown } from "./project-artifacts";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { ingestedFindingCounts } from "./verdict";
 import { countFindings, knownFindingList, type FindingCounts } from "./autonomous-summary";
 import { validRunUsage, type ReviewRunUsage } from "./run-usage";
 import type { DeskRun, DeskRunKey } from "./desk-run-types";
+import { SESSION_ATTEMPT_FILE } from "./session-attempt";
 
 type Fields = Record<string, unknown>;
 const object = (v: unknown): Fields => (v && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : {});
@@ -147,6 +148,10 @@ export function readExistingReviews(cwd: string, key: DeskRunKey, locate?: (id: 
     if (link !== undefined && link !== url) continue;
     const item = json(fileName);
     if (item) links.record(relative, stamp, targetUrl(object(item.data.target)));
+    // A package a session registered (`keryx review start` in a session writes `desk-attempt.json`, see
+    // session-attempt.ts) already is a `session` Attempt: importing it too showed a running review a second time, as a
+    // "Partial" existing review that made the board read Ready and Waiting on you.
+    if (existsSync(path.join(directory, SESSION_ATTEMPT_FILE))) continue;
     if (
       !item ||
       !belongs(object(item.data.target)) ||

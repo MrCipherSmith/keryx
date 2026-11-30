@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canContinueDeskRun, type CoordinatorEvent, type DeskRun } from "../../../../src/review/desk-run-types";
-import { errMessage } from "../lib/format";
+import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
 import { REVIEW_SESSION_BUSY } from "./reviewTurn";
@@ -98,7 +98,7 @@ export function continuableLink(all: readonly SessionReviewLink[], link: Session
  * The review cards of a session: one card per round (link), compact until expanded. `onActiveChange` tells the caller
  * where each card belongs: pinned above the composer while its round runs or waits, in the timeline once it finished.
  */
-export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, runCommand = reviewRun }: {
+export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, runCommand = reviewRun }: {
   cwd: string; links: readonly SessionReviewLink[]; visible: boolean;
   /** Every link of the session, newest first: decides which card may Continue. Defaults to `links`. */
   allLinks?: readonly SessionReviewLink[] | undefined;
@@ -108,6 +108,8 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   onActiveChange?: ReviewActiveChange | undefined;
   /** Keeps each card's state across a move between the pinned slot and the timeline. */
   memory?: ReviewCardMemory | undefined;
+  /** Opens the pull request's Review on the Reviews tab. */
+  onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
   /** The review_run command; injected by tests. */
   runCommand?: typeof reviewRun | undefined;
 }) {
@@ -115,14 +117,15 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
     aria-label={pinned ? "Review in progress" : "Review activity"}>
     {links.map(link => <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
       canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
-      memory={memory} reviewRun={runCommand} />).reverse()}
+      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} />).reverse()}
   </section>;
 }
 
-function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onActiveChange, memory, reviewRun }: {
+function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews }: {
   cwd: string; link: SessionReviewLink; visible: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   memory?: ReviewCardMemory | undefined;
+  onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
 }) {
   const remembered = `${link.sessionId}:${link.id}`;
@@ -334,6 +337,7 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
       {awaitAnswer && <p className="session-review-message">{questions.length} {questions.length === 1 ? "question is" : "questions are"} waiting for a reply.</p>}
       {expanded && (link.prompt || run) && <div className="session-review-body">
         {link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
+        {run && <ReviewFacts run={run} link={link} onOpenInReviews={onOpenInReviews} />}
         {run && <>
           <ReviewPlanSummary data={{
             title: run.pullRequestTitle ?? `${link.key.repo} #${link.key.number}`,
@@ -387,4 +391,22 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
       onAnswer={(id, questionId, answer) => void mutate({ kind: "answer", id, questionId, answer })}
       onCancel={id => void mutate({ kind: "cancel", id })} />}
   </>;
+}
+
+/** Which review this card follows: the pull request, the attempt, its round and stage, and a way to the Reviews tab. */
+function ReviewFacts({ run, link, onOpenInReviews }: {
+  run: DeskRun; link: SessionReviewLink; onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+}) {
+  const started = run.startedAt ?? run.createdAt;
+  return <div className="session-review-facts">
+    <dl>
+      <dt>Pull request</dt><dd>{link.key.repo} #{link.key.number}</dd>
+      <dt>Attempt</dt><dd><code title={run.id}>{run.id.slice(0, 8)}</code>{run.round ? ` · round ${run.round}` : ""}</dd>
+      <dt>Range</dt><dd><code>{run.baseSha.slice(0, 7)}</code> → <code>{run.headSha.slice(0, 7)}</code></dd>
+      {run.phase && <><dt>Stage</dt><dd>{run.phase}</dd></>}
+      {started && <><dt>Started</dt><dd>{absoluteTime(started)}</dd></>}
+    </dl>
+    {onOpenInReviews && <button type="button" className="btn btn-sm" onClick={() => onOpenInReviews(link.key)}
+      aria-label={`Open review of pull request #${link.key.number} in Reviews`}>Open in Reviews</button>}
+  </div>;
 }

@@ -228,3 +228,13 @@ describe("isImportedCopy tells its clauses apart", () => {
     expect(isImportedCopy(own, [own, copy], () => true)).toBe(false);
   });
 });
+
+describe("a running review outranks an import of its range", () => {
+  test("the Review reads running, not ready, while its own attempt runs beside an imported package of the same range", () => {
+    const running = attempt({ source: "session", state: "running", reviewed: null, publication: null, createdAt: "2026-11-30T11:50:00.000Z" });
+    const copy = attempt({ source: "existing", state: "partial", coverage: null, publication: null, createdAt: "2026-11-30T11:52:00.000Z" });
+    const summary = summarizeReview(row([running, copy]), card());
+    expect(summary.state).toBe("running");
+    expect(summary.source).toBe("session");
+  });
+});
