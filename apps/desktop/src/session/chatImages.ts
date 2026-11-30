@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { busyDelay, busyMessage, isBusy } from "../lib/busy";
 import { errMessage } from "../lib/format";
 import type { LineComment } from "./lineComments";
@@ -70,19 +70,21 @@ export function useChatAttachments(sessionId: string | null, options: {
 }) {
   const [drafts, setDrafts] = useState<Record<string, AttachmentDraft>>({});
   const saving = useRef(new Set<string>());
-  // Bumped when a session's draft is dropped: a save that started before then must not write into the new draft.
-  const epochs = useRef(new Map<string, number>());
-  const draft = (sessionId && drafts[sessionId]) || EMPTY;
-  /** Forget a session's chips without touching the saved files (the caller discards those). */
-  const drop = useCallback((id: string) => {
-    epochs.current.set(id, (epochs.current.get(id) ?? 0) + 1);
-    setDrafts((all) => {
-      if (!(id in all)) return all;
-      const rest = { ...all };
-      delete rest[id];
-      return rest;
-    });
+  // Drafts are owned by their sessions until the project view unmounts. Files accepted by
+  // onSend then belong to the transcript/queue and must outlive the composer.
+  const saved = useRef(new Set<string>());
+  const sending = useRef(new Set<string>());
+  const generation = useRef(0);
+  const discardRef = useRef(options.discardFile);
+  useEffect(() => { discardRef.current = options.discardFile; }, [options.discardFile]);
+  useEffect(() => () => {
+    generation.current++;
+    for (const path of saved.current) {
+      if (!sending.current.has(path)) void discardRef.current?.(path)?.catch(() => {});
+    }
+    saved.current.clear();
   }, []);
+  const draft = (sessionId && drafts[sessionId]) || EMPTY;
   const update = (change: (current: AttachmentDraft) => AttachmentDraft) => {
     if (sessionId) setDrafts((all) => ({ ...all, [sessionId]: change(all[sessionId] ?? EMPTY) }));
   };
@@ -96,18 +98,19 @@ export function useChatAttachments(sessionId: string | null, options: {
       update((d) => ({ ...d, error: `Up to ${MAX_IMAGES} attachments per message.` }));
       return;
     }
-    const epoch = epochs.current.get(sessionId) ?? 0;
-    const alive = () => (epochs.current.get(sessionId) ?? 0) === epoch;
+    const epoch = generation.current;
+    const alive = () => generation.current === epoch;
     saving.current.add(sessionId);
     update((d) => ({ ...d, pending: true, error: undefined }));
     try {
       const results = await load(alive);
       const items = results.flatMap((r) => r.status === "fulfilled" ? [r.value] : []);
       if (!alive()) {
-        // The draft was dropped while this ran (session switched, view closed): nothing will ever show or discard these.
+        // The draft was dropped while this ran (project view closed): nothing will ever show or discard these.
         for (const item of items) if (item.kind !== "folder" && item.kind !== "line-comment") void options.discardFile?.(item.path)?.catch(() => {});
         return;
       }
+      for (const item of items) if (item.kind === "file" || item.kind === "image") saved.current.add(item.path);
       const failed = results.find((r) => r.status === "rejected");
       const skipped = count - results.length;
       const reason = failed ? `${shown(failed.reason)}${skipped > 0 ? ` ${skipped} more not added.` : ""}` : undefined;
@@ -150,6 +153,7 @@ export function useChatAttachments(sessionId: string | null, options: {
     update((d) => ({ ...d, pending: true, error: undefined }));
     try {
       await options.discardFile(item.path);
+      saved.current.delete(item.path);
       remove([item.path]);
     } catch (error) {
       update((d) => ({ ...d, error: errMessage(error) }));
@@ -171,5 +175,17 @@ export function useChatAttachments(sessionId: string | null, options: {
   };
   /** A notice in the composer's status line (for example "wait for the attachments"). */
   const warn = (message: string) => update((d) => ({ ...d, error: message }));
-  return { ...draft, addFiles, addFolder, addLineComment, remove, discard, drop, warn, isSaving: () => !!sessionId && saving.current.has(sessionId) };
+  const beginSend = (paths: readonly string[]) => {
+    const epoch = generation.current;
+    for (const path of paths) sending.current.add(path);
+    return (accepted: boolean) => {
+      for (const path of paths) {
+        sending.current.delete(path);
+        if (accepted) saved.current.delete(path);
+        else if (epoch !== generation.current) void discardRef.current?.(path)?.catch(() => {});
+      }
+    };
+  };
+  const hasDrafts = Object.values(drafts).some(item => item.pending || item.items.length > 0);
+  return { ...draft, hasDrafts, addFiles, addFolder, addLineComment, remove, discard, beginSend, warn, isSaving: () => !!sessionId && saving.current.has(sessionId) };
 }

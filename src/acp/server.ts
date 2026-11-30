@@ -2590,6 +2590,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // Flow 523: the result of a Run in the client's terminal. Validated before anything else, so a
     // malformed one is refused with nothing stored and no turn; the editor profile does not serve it.
     const terminalResults = shellProfile ? terminalResultsOf(obj) : undefined;
+    const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
+    if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
+      || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
+      refuse(invalidParams("The review deadline has expired or is invalid. No turn was started."));
+    }
     const state = registry.get(sessionId);
     if (state === undefined) {
       refuse({
@@ -2738,6 +2743,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
     };
     activeTurns.set(sessionId, turn);
+    let timedOut = false;
+    const expire = () => {
+      if (activeTurns.get(sessionId) !== turn) return;
+      timedOut = true;
+      cancelTurn(turn);
+    };
+    const timer = typeof deadline === "number" ? setTimeout(expire, Math.max(0, deadline - Date.now())) : undefined;
     const outputGeneration = telegram?.generation ?? telegramBindings.currentGeneration(sessionId);
     if (telegram !== undefined) {
       writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, { sessionId, update: {
@@ -2881,6 +2893,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only the new results are stored: a resumed turn's notes (R3-LG-005, R4-LG-003) are the stored ones
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
+      if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
@@ -2925,8 +2938,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // `finishReasonToStopReason` alone would read as `end_turn`. (An abort
       // during a `submit_result` wrap-up returns `"interrupted"`, which already
       // maps to `cancelled`.)
-      return { stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason), ...storedAnswer };
+      return {
+        stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason),
+        ...(timedOut ? { _meta: { keryx: { ...storedAnswer._meta?.keryx, reviewDeadlineReached: true } } } : storedAnswer),
+      };
     } finally {
+      clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
       // Released on EVERY exit path — a normal finish, a thrown error, and a
       // cancelled turn alike — or the session would stay "busy" for the rest

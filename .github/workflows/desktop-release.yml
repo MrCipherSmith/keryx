@@ -203,6 +203,21 @@ jobs:
             exit 1
           fi
 
+      - name: Initialize and update a clean project with the bundled sidecar
+        run: |
+          set -euo pipefail
+          sidecar="$PWD/apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Keryx.app/Contents/MacOS/keryx"
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/profile" "$scratch/project"
+          cd "$scratch/project"
+          git init -q
+          run_sidecar() { env HOME="$scratch/profile" KERYX_DATA_DIR="$scratch/data" "$sidecar" "$@"; }
+          run_sidecar init --yes
+          run_sidecar update --yes --skip-runtime
+          run_sidecar gdgraph build
+          test -s .metaproject/core/gdgraph/build.ts
+          test -s .metaproject/skills/gdskills/review/review-orchestrator/SKILL.md
+
       - name: Locate the dmg
         id: dmg
         run: |

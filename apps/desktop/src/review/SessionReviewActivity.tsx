@@ -3,7 +3,7 @@ import { canContinueDeskRun, type CoordinatorEvent, type DeskRun } from "../../.
 import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
-import { REVIEW_SESSION_BUSY } from "./reviewTurn";
+import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
 import { pendingManualQuestions, ReviewProgress, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
 import { ReviewQuestion } from "./ReviewQuestion";
@@ -31,7 +31,7 @@ export function sessionReviewPublication(cwd: string, key: SessionReviewLink["ke
  * Sends a continue turn into the link's session (Desktop Review v3); false when the session refused it (busy). Continue
  * is a turn in the live session, never a new detached attempt (`review_run continue`).
  */
-export type ContinueReviewTurn = (link: SessionReviewLink, note: string) => boolean | Promise<boolean>;
+export type ContinueReviewTurn = (link: SessionReviewLink, note: string, deadline?: number) => boolean | Promise<boolean>;
 
 /** The compact line of a round's card: round, verdict and finding counts, the parts a collapsed card keeps. */
 export function compactSummary(run: DeskRun): string {
@@ -239,7 +239,11 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
     setError("");
     try {
       // The note stays in the form until the turn is accepted: a busy session keeps what the user typed.
-      if (!(await onContinueTurn(link, guidance.trim()))) throw new Error(REVIEW_SESSION_BUSY);
+      assertSessionReviewBudget(run?.options);
+      const deadline = run?.options?.maxMinutes ? Date.parse(run.startedAt ?? run.createdAt) + run.options.maxMinutes * 60_000 : undefined;
+      if (deadline !== undefined && (!Number.isFinite(deadline) || Date.now() >= deadline)) throw new Error("The review time limit has expired.");
+      const accepted = deadline === undefined ? await onContinueTurn(link, guidance.trim()) : await onContinueTurn(link, guidance.trim(), deadline);
+      if (!accepted) throw new Error(REVIEW_SESSION_BUSY);
       if (current === generation.current) setGuidance("");
       setFollowUntil(Date.now() + 120_000);
       void refresh();
@@ -251,7 +255,7 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
       writing.current = false;
       setWorking(false);
     }
-  }, [link, onContinueTurn, refresh, setGuidance]);
+  }, [link, onContinueTurn, refresh, run, setGuidance]);
 
   const lifecycle = useCallback<ReviewLifecycleCommand>(async action => {
     const snapshot = await reviewRun(cwd, link.key, action);

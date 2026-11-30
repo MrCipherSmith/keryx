@@ -102,6 +102,7 @@ export function ReviewProgress({ progress, state, showState }: {
  * shown. Null when the card has no run to report on.
  */
 export function reviewProgressText(badge: ReviewCard["localReview"]): string | null {
+  if (badge?.runState === "interrupted") return "Review interrupted — open Reviews to continue";
   if (badge?.runState === "other-revision") return "Reviewing an earlier revision";
   const state = badge?.runState ?? (badge?.active ? "running" : undefined);
   if (!state || (badge?.awaitingAnswer && !badge.progress)) return null;

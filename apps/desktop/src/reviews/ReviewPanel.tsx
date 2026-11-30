@@ -1,6 +1,6 @@
 import type { DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewRound, ReviewSummary } from "../../../../src/review/review-entity";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import { absoluteTime, errMessage, relativeTime } from "../lib/format";
@@ -20,11 +20,13 @@ const ATTEMPT_STATE: Record<DeskRunState, string> = {
   blocked: "Blocked", failed: "Failed", cancelled: "Cancelled", skipped: "Skipped", budget: "Budget reached",
 };
 
+const SESSION_VERDICTS = new Map([["approve", "Approve"], ["comment", "Comment"], ["request-changes", "Request changes"]]);
+
 const short = (sha: string) => sha.slice(0, 7) || "unknown";
 const attemptAnchor = (scope: string, id: string) => `${scope}-attempt-${id}`;
 
-function Attempt({ attempt, scope, known }: { attempt: ReviewAttemptSummary; scope: string; known: ReadonlySet<string> }) {
-  const state = attempt.awaitingAnswer && attempt.state === "running" ? "Awaiting your answer" : ATTEMPT_STATE[attempt.state] ?? attempt.state;
+function Attempt({ attempt, scope, known, interrupted }: { interrupted: boolean; attempt: ReviewAttemptSummary; scope: string; known: ReadonlySet<string> }) {
+  const state = interrupted ? "Interrupted" : attempt.awaitingAnswer && attempt.state === "running" ? "Awaiting your answer" : ATTEMPT_STATE[attempt.state] ?? attempt.state;
   const previous = attempt.previousRunId;
   return <li id={attemptAnchor(scope, attempt.id)} tabIndex={-1} className="review-round-attempt">
     <strong>{state}</strong>
@@ -38,7 +40,7 @@ function Attempt({ attempt, scope, known }: { attempt: ReviewAttemptSummary; sco
   </li>;
 }
 
-function Rounds({ rounds }: { rounds: ReviewRound[] }) {
+function Rounds({ rounds, interruptedId }: { rounds: ReviewRound[]; interruptedId?: string | undefined }) {
   const scope = useId();
   const known = useMemo(() => new Set(rounds.flatMap(round => round.attempts.map(attempt => attempt.id))), [rounds]);
   return <section className="review-rounds" aria-label="Rounds">
@@ -49,7 +51,7 @@ function Rounds({ rounds }: { rounds: ReviewRound[] }) {
         <span className="mono" title={`${round.baseSha} → ${round.headSha}`}>{short(round.baseSha)} → {short(round.headSha)}</span>
         <span>{round.attempts.length === 1 ? "1 attempt" : `${round.attempts.length} attempts`}</span>
       </div>
-      <ul>{round.attempts.map(attempt => <Attempt key={attempt.id} attempt={attempt} scope={scope} known={known} />)}</ul>
+      <ul>{round.attempts.map(attempt => <Attempt interrupted={attempt.id === interruptedId} key={attempt.id} attempt={attempt} scope={scope} known={known} />)}</ul>
     </li>)}</ol>
   </section>;
 }
@@ -65,6 +67,8 @@ interface Props {
   publishCommand?: typeof reviewPublish | undefined;
   onRunSnapshot?: RunObserver | undefined;
   onAccessLost?: ((reason: string) => void) | undefined;
+  onOpenOriginSession?: ((sessionId: string) => Promise<void>) | undefined;
+  onResumeReview?: ((key: DeskRunKey, review: ReviewSummary) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
   /**
@@ -84,7 +88,7 @@ interface Props {
 }
 
 /** One Review: its state, rounds timeline and the review interface of the PR's current range. */
-export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onFixFindings, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
+export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onOpenReviewSession, onOpenFlow, onFixFindings, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
   const panelId = useId();
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
@@ -106,12 +110,52 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       if (mounted.current) toast({ level: "error", title: "Could not open link", detail: errMessage(cause) });
     });
   }, [openBrowser, toast]);
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState("");
+  const resumePending = useRef(false);
   const { card } = review;
   const subject = useMemo(() => ({ ...target, number: review.number }), [target, review.number]);
+  async function resume() {
+    if (!onResumeReview || resumePending.current) return;
+    resumePending.current = true;
+    setResuming(true);
+    setResumeError("");
+    try {
+      await onResumeReview(subject, review);
+      onRefresh();
+    } catch (cause) {
+      if (mounted.current) {
+        setResumeError(errMessage(cause));
+        onRefresh();
+      }
+    } finally {
+      resumePending.current = false;
+      if (mounted.current) setResuming(false);
+    }
+  }
   const flow = card ? flows?.find(item => item.prUrl?.replace(/\/$/, "").toLowerCase() === card.url.toLowerCase()) : undefined;
   const findings = findingsLabel(review.findings);
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
+  const attempts = review.rounds.flatMap(round => round.attempts);
+  const current = review.runId ? attempts.find(attempt => attempt.id === review.runId) : attempts.find(attempt => !attempt.archived);
+  const origin = current?.sessionId;
+  const sessionResult = current?.source === "session" ? <section className="desk-runs" aria-label="Latest Keryx review">
+    <header className="desk-run-head"><h3>Latest review</h3>
+      <button type="button" className="btn review-icon-action" aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></button>
+    </header>
+    <dl className="desk-run-facts">
+      <dt>Session round</dt><dd>{current.round} · {reviewStateLabel(review)}</dd>
+      {current.verdict && <><dt>Local verdict</dt><dd>{SESSION_VERDICTS.get(current.verdict) ?? current.verdict}</dd></>}
+      {current.findings && <><dt>Findings</dt><dd>{findingsLabel(current.findings)}</dd></>}
+      <dt>Coverage</dt><dd>{current.coverage ?? "Unconfirmed"}</dd>
+    </dl>
+    {onOpenOriginSession && origin && <button type="button" className="btn btn-sm" onClick={() => {
+      void onOpenOriginSession(origin).catch(cause => {
+        if (mounted.current) toast({ level: "error", title: "Could not open the review session", detail: errMessage(cause) });
+      });
+    }}>Open review session</button>}
+  </section> : null;
   const fix = onFixFindings ? fixFindingsTarget(review, target.viewer) : null;
   return <aside ref={panel} id={panelId} className="side-panel review-detail-panel review-panel" style={{ width }} aria-label={`Review of pull request #${review.number}`}
     onKeyDown={event => {
@@ -144,7 +188,17 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       </div>
     </header>
     <div className="sheet-body review-detail-body">
-      {card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
+      {resumeError && <p role="alert" className="inline-banner tone-warn">{resumeError}</p>}
+      {review.state === "interrupted" ? <>
+        <div className="inline-banner tone-warn" role="status">
+          <span>The session stopped before this round finished. Resume it in the original session with its current permissions.</span>
+          {onResumeReview && <button type="button" className="btn btn-primary" disabled={resuming} onClick={() => void resume()}>
+            {resuming ? "Resuming…" : "Resume review"}
+          </button>}
+        </div>
+        <Rounds rounds={review.rounds} interruptedId={review.runId} />
+      </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
+        sessionReview={sessionResult ? { active: review.state === "running", result: sessionResult } : undefined}
         reviewIntent={reviewIntent} flow={flow} projectFlows={flows} reviewModels={reviewModels} runCommand={runCommand}
         publishCommand={publishCommand} onRunSnapshot={onRunSnapshot} onAccessLost={onAccessLost}
         onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onRefreshBoard={onRefresh} onLeave={onClose} onIntentConsumed={onIntentConsumed}>
@@ -155,6 +209,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
           <button className="btn btn-sm" onClick={onRefresh}>Refresh</button>
         </div>
         <Rounds rounds={review.rounds} />
+        {sessionResult}
       </>}
     </div>
   </aside>;

@@ -71,6 +71,17 @@ describe("review.json rounds join the Reviews list", () => {
     expect(attempts.map(attempt => attempt.round)).toEqual([3]);
   });
 
+  test("each settings revision on identical SHAs retains its own round", () => {
+    const first = round({ state: "ready", settingsKey: "solo" });
+    const second = round({ number: 2, settingsKey: "team", previousRound: 1, openedAt: "2026-11-26T11:00:00.000Z" });
+    for (const stored of [[], [v2Row([v2Attempt()])]]) {
+      const [row] = mergeReviewStateRows(stored, [record([first, second])], "gid", "me");
+      const summary = summarizeReview(row!, null);
+      expect(summary.latestRound).toBe(2);
+      expect(summary.rounds).toHaveLength(2);
+    }
+  });
+
   test("records of another repository or viewer are left out", () => {
     expect(recordMatches(record([round()]), "org/repo", "gid", "me")).toBe(true);
     expect(recordMatches(record([round()]), "org/repo", "other", "me")).toBe(false);
@@ -90,4 +101,14 @@ describe("review.json rounds join the Reviews list", () => {
     expect(row!.closedAt).toBeNull();
     expect(summarizeReview(row!, null).state).toBe("running");
   });
+});
+
+test("recovery reads the stored duration, cap and original deadline; an unparseable launch stays unverified", () => {
+  const settingsKey = JSON.stringify({ mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxMinutes: 3, maxTokens: 8000 });
+  const deadline = "2026-11-26T09:02:30.000Z";
+  expect(roundAttempts(record([round({ settingsKey, deadline })]), [])[0]).toMatchObject({
+    sessionBudget: { maxMinutes: 3, maxTokens: 8000 }, sessionDeadline: deadline,
+  });
+  expect(roundAttempts(record([round()]), [])[0]?.sessionBudget).toEqual({});
+  expect(roundAttempts(record([round({ settingsKey: "{incomplete" })]), [])[0]?.sessionBudget).toBeUndefined();
 });

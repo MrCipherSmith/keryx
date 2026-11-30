@@ -15,7 +15,7 @@ export async function readBoardBadges(cwd: string, key: WatcherKey, requested: B
   const cards = requested.map(({ number, baseSha, headSha }) => ({ number, baseSha, headSha }));
   await verifyVisiblePullNumbers(key, cards.map(card => card.number), read, { requireAll: true });
   const snapshot: BadgeSnapshot = { version: 1, viewer: key.viewer, repositoryId: key.repositoryId, cards };
-  attach(snapshot);
+  await attach(snapshot);
   return snapshot;
 }
 

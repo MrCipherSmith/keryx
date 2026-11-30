@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { localBadge, type BadgeCard } from "./board-badges";
+import { localBadge, type BadgeCard, type BadgeRun } from "./board-badges";
 import type { ReviewBoardSnapshot } from "./board-types";
 import { ensureKeryxConfigDir, keryxDataDir, readConfigFile } from "../lib/config-dir";
 import { processPresence, type ProcessIdentity } from "../lib/hub-machine/process-identity";
@@ -587,8 +587,8 @@ export class DeskRunStore {
     }));
   }
 
-  attachBadges(snapshot: { repositoryId: string; viewer: string; cards: BadgeCard[] }) {
-    type Row = { id: string; sessionId: string | null; pr: number; awaitingAnswer: number; state: DeskRun["state"]; source: DeskRun["source"]; base: string | null; coverage: string | null;
+  attachBadges(snapshot: { repositoryId: string; viewer: string; cards: BadgeCard[] }, sessionRuns?: ReadonlyMap<number, BadgeRun[]>) {
+    type Row = { id: string; createdAt: string; sessionId: string | null; pr: number; awaitingAnswer: number; state: DeskRun["state"]; source: DeskRun["source"]; base: string | null; coverage: string | null;
       head: string | null; baseSha: string; headSha: string; planned: number | null; finished: number | null; completed: number | null; wave: number | null;
       round: number | null };
     // Join the requested cards using the (repo,viewer,pr) index. Historical rows for other PRs never
@@ -627,7 +627,7 @@ export class DeskRunStore {
           row_number() OVER (PARTITION BY card,finished ORDER BY created DESC,seq DESC)=1) AS wanted
         FROM picked
       )
-      SELECT r.id,r.pr,json_extract(r.details,'$.sessionId') AS sessionId, CASE WHEN r.state='running' THEN ${pending} ELSE 0 END AS awaitingAnswer,
+      SELECT r.id,r.pr,p.created AS createdAt,json_extract(r.details,'$.sessionId') AS sessionId, CASE WHEN r.state='running' THEN ${pending} ELSE 0 END AS awaitingAnswer,
         CASE WHEN r.state='recoverable' THEN 'failed' ELSE r.state END AS state,
         json_extract(r.details,'$.source') AS source,
         json_extract(r.details,'$.result.coverage') AS coverage,
@@ -670,8 +670,13 @@ export class DeskRunStore {
           } });
       }
       for (const card of cards) {
-        const runs = byPr.get(card.number);
-        if (runs) card.localReview = localBadge(runs, card);
+        const runs = byPr.get(card.number) ?? [];
+        const session = sessionRuns?.get(card.number);
+        if (session) {
+          runs.push(...session);
+          runs.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+        }
+        if (runs.length) card.localReview = localBadge(runs, card);
       }
     }
   }
@@ -1018,10 +1023,16 @@ export function scheduledRunOutcomes(ids: string[], root = deskRunRoot()): {retr
 }
 
 // Reading badges must neither create a new store nor change a run or dispatch a worker.
-export function readLocalBadges(snapshot: { repositoryId: string; viewer: string; cards: BadgeCard[] }) {
-  if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) return;
+export function readLocalBadges(snapshot: { repositoryId: string; viewer: string; cards: BadgeCard[] }, sessionRuns?: ReadonlyMap<number, BadgeRun[]>) {
+  if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) {
+    for (const card of snapshot.cards) {
+      const runs = sessionRuns?.get(card.number);
+      if (runs) card.localReview = localBadge([...runs].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")), card);
+    }
+    return;
+  }
   const store = new DeskRunStore(deskRunRoot(), true);
-  try { store.attachBadges(snapshot); } finally { store.close(); }
+  try { store.attachBadges(snapshot, sessionRuns); } finally { store.close(); }
 }
 
 export function readLocalActiveReviewNumbers(key: Pick<DeskRunKey, "repositoryId" | "viewer">): number[] {
@@ -1038,7 +1049,7 @@ export function readReviewRows(repositoryId: string, viewer: string, root = desk
   try { return store.reviewRows(repositoryId, viewer); } finally { store.close(); }
 }
 
-export function attachDeskRunBadges(snapshot: ReviewBoardSnapshot) {
-  try { readLocalBadges(snapshot); } catch { snapshot.warnings.push("Local review progress could not be read."); }
+export function attachDeskRunBadges(snapshot: ReviewBoardSnapshot, sessionRuns?: ReadonlyMap<number, BadgeRun[]>) {
+  try { readLocalBadges(snapshot, sessionRuns); } catch { snapshot.warnings.push("Local review progress could not be read."); }
   return snapshot;
 }

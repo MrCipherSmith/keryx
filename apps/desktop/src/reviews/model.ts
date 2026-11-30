@@ -16,6 +16,7 @@ export const STATE_LABEL: Record<ReviewState, string> = {
   queued: "Queued",
   running: "Running",
   needs_answer: "Needs your answer",
+  interrupted: "Interrupted",
   stopped: "Stopped",
   ready: "Ready",
   published: "Published",
@@ -39,9 +40,17 @@ export function reviewColumn(review: Pick<ReviewSummary, "state" | "freshness"> 
   const { state } = review;
   if (state === "closed" || review.archived) return "closed";
   if (state === "queued" || state === "running") return "running";
-  if (state === "needs_answer") return "waiting";
+  if (state === "needs_answer" || state === "interrupted") return "waiting";
   if (isBehind(review.freshness)) return "behind";
   return state === "published" ? "published" : "waiting";
+}
+
+/** The window knows whether its held sessions actually have a turn. For other windows
+ * and released sessions, keep the cross-process lease observation from the CLI. */
+export function withSessionActivity(review: ReviewSummary, mark?: { held: boolean; busy: boolean; waiting: boolean; running: number }): ReviewSummary {
+  if (review.source !== "session" || !mark?.held || (review.state !== "running" && review.state !== "interrupted")) return review;
+  const state = mark.busy || mark.waiting || mark.running > 0 ? "running" : "interrupted";
+  return state === review.state ? review : { ...review, state };
 }
 
 export function freshnessLabel(freshness: ReviewFreshness | { kind: string }): string {
@@ -94,7 +103,7 @@ export interface FixFindingsTarget {
 /** Finished with a result, as the Review read model counts it (src/review/review-entity.ts FINISHED). */
 const FINISHED_ATTEMPT: ReadonlySet<DeskRunState> = new Set(["completed", "partial", "budget"]);
 /** The Review's state while nothing can be fixed yet: a round is queued, running or waits on an answer. */
-const LIVE_STATE: ReadonlySet<ReviewState> = new Set(["queued", "running", "needs_answer"]);
+const LIVE_STATE: ReadonlySet<ReviewState> = new Set(["queued", "running", "needs_answer", "interrupted"]);
 
 /** The newest unarchived attempt that finished with a reviewed range; rounds and their attempts are newest first. */
 function referenceAttempt(rounds: ReviewSummary["rounds"]): (ReviewAttemptSummary & { reviewed: DeskRevision }) | undefined {

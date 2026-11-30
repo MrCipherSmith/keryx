@@ -14,8 +14,10 @@ export const runActive = (run: Pick<DeskRun, "state">) => run.state === "running
 export const sameRange = (a: DeskRevision | null, b: DeskRevision) => a?.baseSha === b.baseSha && a.headSha === b.headSha;
 export const runFinished = (run: Pick<DeskRun, "state">) => run.state === "completed" || run.state === "partial" || run.state === "budget";
 
-type BadgeRun = Pick<DeskRun, "state" | "source" | "baseSha" | "headSha"> & {
+export type BadgeRun = Pick<DeskRun, "state" | "source" | "baseSha" | "headSha"> & {
   id?: string;
+  createdAt?: string;
+  interrupted?: boolean;
   sessionId?: string | null;
   decision?: DeskRun["decision"];
   result: { reviewed: DeskRevision | null } | null;
@@ -33,11 +35,11 @@ type BadgeRun = Pick<DeskRun, "state" | "source" | "baseSha" | "headSha"> & {
 /** Both Desktop's live history and SQLite's projected rows use the same ordering and revision rules. */
 export function localBadge(runs: readonly BadgeRun[], revision: DeskRevision): LocalBadge {
   runs = runs.filter(run => run.source !== "existing" && run.decision?.action !== "archive" && run.decision?.action !== "delete");
-  const active = runs.filter(runActive);
+  const active = runs.filter(run => runActive(run) && !run.interrupted);
   const current = active.find(run => sameRange(run, revision)) ?? active[0];
   // History is newest first. A review on an older range belongs in the lane but
   // its percentage must not be attributed to the current PR revision.
-  const latest = current ?? runs.find(run => sameRange(run, revision));
+  const latest = current ?? runs.find(run => sameRange(run, revision)) ?? runs.find(run => run.interrupted);
   const same = !!latest && sameRange(latest, revision);
   const awaiting = latest?.awaitingAnswer ?? (latest?.pendingQuestions ? latest.pendingQuestions.length > 0 : !!latest?.pendingQuestion);
   const roster = same ? latest.reviewerProgress : undefined;
@@ -51,7 +53,7 @@ export function localBadge(runs: readonly BadgeRun[], revision: DeskRevision): L
     ...(bound?.sessionId && bound.id && { sessionId: bound.sessionId, runId: bound.id }),
     active: !!current,
     ready,
-    ...(latest ? { runState: same ? latest.state : "other-revision" } : {}),
+    ...(latest ? { runState: latest.interrupted ? "interrupted" : same ? latest.state : "other-revision" } : {}),
     ...(outdated && { outdated }),
     ...(same && latest.state === "running" && latest.source === "manual" && awaiting && { awaitingAnswer: true }),
     ...(same && latest.publication === "pending" && sameRange(latest.result?.reviewed ?? null, revision) && { publicationPending: true }),

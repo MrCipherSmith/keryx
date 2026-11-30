@@ -1,8 +1,10 @@
 import type { ReviewRule, ReviewRuleActivity } from "../../../../src/review/review-rule-types";
 import { absoluteTime } from "../lib/format";
 
+export const reportedTokenHelp = "Stops after reported usage reaches this threshold. Requests already running can take the total above it.";
+
 export function runLimits(minutes: number, tokens: number | null | undefined) {
-  const limit = tokens === undefined ? "Token limit unrecorded" : tokens === null ? "No token limit" : `${tokens.toLocaleString()} tokens`;
+  const limit = tokens === undefined ? "Token limit unrecorded" : tokens === null ? "No token limit" : `${tokens.toLocaleString()} tokens (reported usage threshold)`;
   return `${minutes} min · ${limit}`;
 }
 

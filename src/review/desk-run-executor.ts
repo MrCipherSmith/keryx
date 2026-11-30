@@ -275,11 +275,11 @@ async function prepareCheckout(options: DeskExecutionOptions, checkout: string, 
     await mkdir(root, { recursive: true });
     if (isCompiledBinaryEntry(process.argv[1] ?? "")) {
       const resources = path.resolve(path.dirname(process.execPath), "../Resources");
-      if (!existsSync(path.join(resources, "review-skills", "review", "review-orchestrator", "SKILL.md"))) {
+      if (!existsSync(path.join(resources, "src/gdskills/bundled/skills", "review", "review-orchestrator", "SKILL.md"))) {
         throw new Error("This Keryx installation has no bundled review-orchestrator skills. Use a matching Desktop or CLI installation.");
       }
-      await cp(path.join(resources, "review-skills"), path.join(root, "skills/gdskills"), { recursive: true, force: false });
-      await cp(path.join(resources, "review-rules"), path.join(root, "rules"), { recursive: true, force: false });
+      await cp(path.join(resources, "src/gdskills/bundled/skills"), path.join(root, "skills/gdskills"), { recursive: true, force: false });
+      await cp(path.join(resources, "src/gdskills/bundled/rules"), path.join(root, "rules"), { recursive: true, force: false });
     } else {
       await installGdskills(root, "full");
     }

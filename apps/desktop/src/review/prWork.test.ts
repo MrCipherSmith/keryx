@@ -73,6 +73,7 @@ test("the review slot names the local review state only: no round number and no 
     [{ active: false, ready: true, runState: "completed" }, "ready"],
     [{ active: false, ready: false, runState: "partial" }, "partial"],
     [{ active: false, ready: true, runState: "completed", publicationPending: true }, "publication pending"],
+    [{ active: false, ready: false, runState: "interrupted" }, "interrupted"],
     [{ active: false, ready: false, runState: "failed" }, "failed"],
     [{ active: false, ready: false, runState: "cancelled" }, "stopped"],
     [{ active: false, ready: false, outdated: { headSha: "abc", state: "completed" } }, "outdated"],

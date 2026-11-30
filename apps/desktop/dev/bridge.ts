@@ -693,6 +693,14 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       return loadSettings();
     case "settings_set": {
       const next = args.settings as Settings;
+      if (next.keryxSource === "custom") {
+        const raw = next.customPath?.trim();
+        if (!raw) throw new Error("Choose a keryx executable.");
+        const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+        if (!Bun.which(path) || !isAbsolute(path) || !(await Bun.file(path).stat()).isFile()) {
+          throw new Error("The custom keryx path is not an executable file.");
+        }
+      }
       return saveSettings({ ...next, recentProjects: loadSettings().recentProjects });
     }
     case "settings_add_recent": {

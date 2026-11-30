@@ -13,6 +13,7 @@ import { adoptNoSessionDraft, draftOf, withDraft, type Drafts } from "./drafts";
 
 export interface ComposerHandle {
   focus(): void;
+  hasDrafts(): boolean;
   setText(text: string): void;
   /** Open the mode or model picker (the /mode and /model commands). */
   openMenu(kind: "mode" | "model"): void;
@@ -134,37 +135,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const disabled = disabledReason !== null;
   const localDraft = useChatAttachments(sessionId, { saveImage, saveFile, discardFile, pickFolder: pickAttachmentFolder });
   const hasAttachments = attachments.length > 0 || localDraft.items.length > 0;
-  // Saved copies the user never sent are deleted when the draft goes away (unmount or switch to another session).
-  const latestItems = useRef(localDraft.items);
-  const sentPaths = useRef(new Set<string>());
-  const discardRef = useRef(discardFile);
-  // Incremented every time a draft is dropped (session switch, unmount): a send that began earlier and is refused
-  // afterwards compares it, so A -> B -> A is told apart from "never left A".
-  const draftGen = useRef(0);
-  const dropDraft = localDraft.drop;
-  // Refs are written after commit, never during render. Effect cleanups of a session switch run before this one,
-  // so at cleanup time `latestItems` still holds the old session's items.
-  useEffect(() => {
-    latestItems.current = localDraft.items;
-    discardRef.current = discardFile;
-  });
-  useEffect(() => {
-    if (!sessionId) return;
-    return () => {
-      draftGen.current += 1;
-      const items = latestItems.current;
-      for (const item of items) {
-        const sent = sentPaths.current.has(item.path);
-        sentPaths.current.delete(item.path);
-        if (item.kind === "folder" || item.kind === "line-comment" || sent) continue;
-        void discardRef.current?.(item.path)?.catch(() => {});
-      }
-      dropDraft(sessionId);
-    };
-  }, [sessionId, dropDraft]);
-
   useImperativeHandle(ref, () => ({
     focus: () => area.current?.focus(),
+    hasDrafts: () => Object.keys(drafts).length > 0 || localDraft.hasDrafts || attachments.length > 0,
     setText: (t: string) => {
       setText(t);
       requestAnimationFrame(() => {
@@ -288,24 +261,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const local = localDraft.items.flatMap((item) => item.kind === "file" || item.kind === "folder" ? [item] : []);
     const comments = localDraft.items.flatMap((item) => item.kind === "line-comment" ? [item.comment] : []);
     const sentFiles = localDraft.items.filter((item) => item.kind === "image" || item.kind === "file").map((item) => item.path);
-    for (const p of sentFiles) sentPaths.current.add(p);
-    const gen = draftGen.current;
+    const finishSend = localDraft.beginSend(sentFiles);
     let ok = false;
     try {
       // The comments argument is only passed when there are some, so a send without them looks as it always did.
       ok = await (comments.length > 0 ? onSend(t, images, local, comments) : onSend(t, images, local));
     } finally {
-      if (!ok) {
-        for (const p of sentFiles) sentPaths.current.delete(p);
-        // The draft is gone (the session was switched or the view closed while this send was pending), so nothing
-        // else will discard these files.
-        if (draftGen.current !== gen) for (const p of sentFiles) void discardRef.current?.(p)?.catch(() => {});
-      }
+      finishSend(ok);
     }
     if (ok) {
       setSlashSession(null);
       if (sentFiles.length > 0) onAttachmentsSent?.(sentFiles);
-      for (const p of sentFiles) sentPaths.current.delete(p);
       localDraft.remove(localDraft.items.map((item) => item.path));
       setDrafts((d) => draftOf(d, draftKey) === text ? withDraft(d, draftKey, "") : d);
     }

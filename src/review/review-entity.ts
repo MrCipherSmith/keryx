@@ -2,9 +2,10 @@
 // Pure: the store supplies rows, GitHub supplies the PR card and the head comparison.
 import type { ReviewCard } from "./board-types";
 import type { PublicationOutcome } from "./desk-publication-types";
+import type { DeskReviewOptions } from "./desk-run-options";
 import type { DeskResult, DeskReviewAction, DeskRevision, DeskRunState } from "./desk-run-types";
 
-export type ReviewState = "queued" | "running" | "needs_answer" | "stopped" | "ready" | "published" | "closed";
+export type ReviewState = "queued" | "running" | "needs_answer" | "interrupted" | "stopped" | "ready" | "published" | "closed";
 export type ReviewOnHeadMove = "ask" | "follow" | "ignore";
 export type ReviewSource = "manual" | "scheduled" | "existing" | "session";
 /** `unknown`: the PR head could not be read (the PR card is unreadable or the PR is missing). */
@@ -14,6 +15,10 @@ export interface ReviewCompare { status: "ahead" | "behind" | "diverged" | "iden
 
 /** One attempt as the Reviews list reads it: no report and no reviewer session history. */
 export interface ReviewAttemptSummary {
+  /** Session rounds only. Empty means unbounded; absent means the CLI could not resolve the saved settings. */
+  sessionBudget?: Pick<DeskReviewOptions, "maxTokens" | "maxMinutes">;
+  /** The original session turn's deadline, including any time before the round was recorded. */
+  sessionDeadline?: string;
   sessionId?: string;
   id: string;
   round: number;
@@ -123,7 +128,7 @@ export function freshness(reviewedHead: string | null, prHead: string | null, co
 export function reviewNeedsViewer(review: Pick<ReviewSummary, "state" | "publication" | "card" | "archived">): boolean {
   if (review.state === "needs_answer") return true;
   if (review.archived || review.card === null) return false;
-  return review.state === "stopped" || (review.state === "ready" && review.publication === "pending");
+  return review.state === "interrupted" || review.state === "stopped" || (review.state === "ready" && review.publication === "pending");
 }
 
 const reviewedResult = (attempt: ReviewAttemptSummary) => FINISHED.has(attempt.state) && attempt.reviewed !== null;

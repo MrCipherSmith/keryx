@@ -136,6 +136,7 @@ interface Live {
   extensions: readonly string[];
   /** `initialize._meta.keryx.terminalResults`: this keryx takes Run results in `session/prompt` (flow 523). */
   terminalResults: boolean;
+  reviewDeadline: boolean;
   unlisten: (() => void) | null;
   /** Which sessions keryx holds for this window, their turns, and which one is shown. */
   reg: SessionRegistry<Turn>;
@@ -193,7 +194,7 @@ export function useAcpSession(cwd: string) {
   /** The keryx this window runs (`acp_start`), for project commands run in a terminal tab. */
   const [keryxPath, setKeryxPath] = useState<string | null>(null);
   const challengeListeners = useRef(new Set<(c: LoginChallenge) => void>());
-  const live = useRef<Live>({ client: null, gen: 0, initialized: false, usable: false, commandMethod: false, extensions: [], terminalResults: false, unlisten: null, reg: new SessionRegistry<Turn>() });
+  const live = useRef<Live>({ client: null, gen: 0, initialized: false, usable: false, commandMethod: false, extensions: [], terminalResults: false, reviewDeadline: false, unlisten: null, reg: new SessionRegistry<Turn>() });
 
   // session/update notifications are queued and applied once per animation frame (a timer covers a
   // hidden window, where frames do not fire), so a long replay or a fast stream is not one render per update.
@@ -439,10 +440,11 @@ export function useAcpSession(cwd: string) {
       turn.done = (async () => {
         let busyRefusal = false;
         try {
-          const r = await client.request<{ stopReason?: string }>("session/prompt", { sessionId, ...params });
+          const r = await client.request<{ stopReason?: string; _meta?: { keryx?: { reviewDeadlineReached?: boolean } } }>("session/prompt", { sessionId, ...params });
           if (l.client !== client) return;
           const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
-          if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
+          if (r?._meta?.keryx?.reviewDeadlineReached) notice("warn", "Review stopped at its time limit.");
+          else if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
           else if (r?.stopReason === "max_turn_requests") notice("warn", "Stopped: too many model requests in one turn.");
           else if (r?.stopReason === "refusal") notice("warn", "The model refused to continue.");
           else if (r?.stopReason === "cancelled") notice("info", "Stopped.");
@@ -469,7 +471,7 @@ export function useAcpSession(cwd: string) {
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { reviewDeadline: number }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -744,6 +746,7 @@ export function useAcpSession(cwd: string) {
       l.commandMethod = false;
       l.extensions = [];
       l.terminalResults = false;
+      l.reviewDeadline = false;
       setExtensions([]);
       setCanPrepareIssue(false);
       l.reg.reset();
@@ -858,6 +861,7 @@ export function useAcpSession(cwd: string) {
         l.commandMethod = hasCommandExtension(init);
         l.extensions = extensionsOf(init);
         l.terminalResults = init._meta?.keryx?.terminalResults === true;
+        l.reviewDeadline = init._meta?.keryx?.reviewDeadline === true;
         setExtensions(l.extensions);
         setCanPrepareIssue(init._meta?.keryx?.issuePreparation === true);
 
@@ -1258,6 +1262,8 @@ export function useAcpSession(cwd: string) {
   return {
     state,
     /** The shown session's dialogs; other sessions keep theirs queued. */
+    supportsReviewDeadline: live.current.reviewDeadline,
+    hasQueuedWork: Object.values(win.convs).some(conversation => conversation.queue.length > 0),
     reviewDraftRequest: reviewDrafts.find(request => request.sessionId === win.shownId) ?? null,
     dismissReviewDraftRequest,
     permissions: shownDialogs.permissions,
@@ -1268,6 +1274,11 @@ export function useAcpSession(cwd: string) {
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
+    sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
+      if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");
+      if (Date.now() >= deadline) throw new Error("The review time limit has expired.");
+      return sendPrompt(text, sessionId, undefined, false, undefined, { reviewDeadline: deadline });
+    },
     canPrepareIssue,
     openIssueSession: async (sessionId: string, initialTurn?: { launchId: string; text: string }, pendingQuestions = false, issueScope?: AbortSignal) => {
       const l = live.current;

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ReviewRule } from "../../../../src/review/review-rule-types";
 import { Icon } from "../components/Icon";
 import { Dialog, Spinner } from "../components/ui";
-import { describeRule, RuleActivity, runLimits } from "./ReviewRuleInfo";
+import { describeRule, reportedTokenHelp, RuleActivity, runLimits } from "./ReviewRuleInfo";
 import { useReviewRules, type RulesProps } from "./useReviewRules";
 
 function newRule(): ReviewRule {
@@ -17,6 +17,7 @@ function RuleEditor({ initial, saving, onCancel, onSave }: {
   const [draft, setDraft] = useState(initial);
   const [nameMissing, setNameMissing] = useState(false);
   const nameErrorId = useId();
+  const tokenHelpId = useId();
   const nameField = useRef<HTMLInputElement>(null);
   const set = <K extends keyof ReviewRule>(key: K, value: ReviewRule[K]) => setDraft(old => ({ ...old, [key]: value }));
   const requireName = () => { setNameMissing(true); nameField.current?.focus(); };
@@ -42,10 +43,11 @@ function RuleEditor({ initial, saving, onCancel, onSave }: {
       <label className="rule-check"><input type="checkbox" checked={draft.requireGreen} onChange={e => set("requireGreen", e.target.checked)} />Wait for passing CI</label>
       <div className="rule-field-grid">
         <label>Time limit (minutes)<input className="input" type="number" required min={1} max={30} value={draft.budgetMinutes || ""} onChange={e => set("budgetMinutes", Number(e.target.value))} /></label>
-        <label>Token limit (optional)<input className="input" type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1}
-          placeholder="No token limit" value={draft.budgetTokens ?? ""}
+        <label>Reported token threshold (optional)<input className="input" type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1}
+          aria-describedby={tokenHelpId} placeholder="No token limit" value={draft.budgetTokens ?? ""}
           onChange={e => set("budgetTokens", e.target.value === "" ? null : Number(e.target.value))} /></label>
       </div>
+      <small id={tokenHelpId} className="field-hint">{reportedTokenHelp}</small>
       <p className="rule-preview" aria-label="Rule preview">{describeRule(draft)}</p>
       <label className="rule-check"><input type="checkbox" checked={draft.enabled} onChange={e => set("enabled", e.target.checked)} />Enable this rule</label>
       <div className="rule-actions"><button type="submit" className="btn btn-primary">Save rule</button>

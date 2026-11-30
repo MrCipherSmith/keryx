@@ -160,6 +160,7 @@ export interface KeryxAcpProfileMeta {
   readonly issuePreparation?: true;
   readonly minDesktopVersion?: string;
   readonly terminalResults?: true;
+  readonly reviewDeadline?: true;
 }
 
 export interface KeryxAcpInfo extends KeryxAcpProfileMeta {
@@ -172,7 +173,7 @@ export function keryxAcpProfileMeta(profile: AcpProfile, prepareReview = false):
     profiles: [...ACP_PROFILES],
     extensions: [...acpProfileExtensions(profile), ...(profile === "shell" && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : [])],
     ...(profile === "shell"
-      ? { liveSessions: true as const, issuePreparation: true as const, minDesktopVersion: MIN_DESKTOP_VERSION, terminalResults: true as const }
+      ? { liveSessions: true as const, issuePreparation: true as const, minDesktopVersion: MIN_DESKTOP_VERSION, terminalResults: true as const, reviewDeadline: true as const }
       : {}),
   };
 }

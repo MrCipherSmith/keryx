@@ -10,6 +10,14 @@ export const REVIEW_SKILL_PATH = ".metaproject/skills/gdskills/review/review-orc
 /** Shown when the target session is running a turn: nothing is sent and nothing is queued (AC8). */
 export const REVIEW_SESSION_BUSY = "The session is running a turn. Send the review when it finishes.";
 
+/** Session prompts currently have no transport contract for a total input + output token ceiling.
+ * Refuse a bounded review before opening a session or changing its permission mode. */
+export function assertSessionReviewBudget(options?: Pick<DeskReviewOptions, "maxTokens">): void {
+  if (options?.maxTokens !== undefined && options.maxTokens > 0) {
+    throw new Error("This session cannot enforce a hard token limit. No review was started. Use 0 only if you want to run without a token limit.");
+  }
+}
+
 export function reviewPullRequestUrl(key: Pick<DeskRunKey, "repo" | "number">): string {
   return `https://github.com/${key.repo}/pull/${key.number}`;
 }
@@ -52,6 +60,7 @@ export interface ReviewStartTurnInput {
   request?: string | undefined;
   /** An update round: `state open` reopens a Review the operator closed instead of refusing it. */
   reopen?: boolean | undefined;
+  deadline?: number | undefined;
 }
 
 /** The `keryx review state open` command the start turn asks the skill to run first. */
@@ -60,7 +69,7 @@ export function reviewStateOpenCommand(input: ReviewStartTurnInput): string {
   const settings = input.settingsKey ?? deskOptionsKey(input.options);
   const args = ["--pr", reviewPullRequestUrl(key), "--base", revision.baseSha, "--head", revision.headSha,
     ...(key.viewer ? ["--viewer", key.viewer] : []), "--session", sessionId, ...(settings ? ["--settings", settings] : []),
-    "--source", "desktop", ...(input.reopen ? ["--reopen"] : [])];
+    "--source", "desktop", ...(input.deadline !== undefined ? ["--deadline", new Date(input.deadline).toISOString()] : []), ...(input.reopen ? ["--reopen"] : [])];
   return ["keryx review state open", ...args.map(shellWord)].join(" ");
 }
 
@@ -70,8 +79,13 @@ export function reviewStartTurn(input: ReviewStartTurnInput): string {
   const url = reviewPullRequestUrl(key);
   const request = input.request?.trim();
   return [
-    `Review pull request ${url} with the review-orchestrator skill (${REVIEW_SKILL_PATH}).`,
-    "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead).",
+    ...(input.options?.orchestrator === false ? [
+      `Review pull request ${url} as the single reviewer. Do the review yourself without dispatching other reviewers.`,
+      "Keep the round's progress and findings with `keryx review state`. Record your verdict with the local state command when finished.",
+    ] : [
+      `Review pull request ${url} with the review-orchestrator skill (${REVIEW_SKILL_PATH}).`,
+      "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead).",
+    ]),
     `Review this revision: base ${revision.baseSha}, head ${revision.headSha}.`,
     `First run: ${reviewStateOpenCommand(input)}`,
     `Launch settings: ${describeLaunchSettings(input.options)}.`,

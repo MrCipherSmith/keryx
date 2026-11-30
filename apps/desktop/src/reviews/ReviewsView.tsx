@@ -16,8 +16,9 @@ import type { ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
 import {
   COLUMNS, EMPTY_REVIEW_FILTERS, filterReviewList, filtersActive, findingsLabel, freshnessLabel, groupByColumn, isBehind, isClosedOrArchived,
-  publicationLabel, reviewedCommit, reviewStateLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
+  publicationLabel, reviewedCommit, reviewStateLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, withSessionActivity, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
 } from "./model";
+import type { SessionMark } from "../session/reducer";
 import { ReviewPanel } from "./ReviewPanel";
 
 /** The Reviews tab lights when a Review waits on the viewer: an answer, a publication decision or a stopped round. */
@@ -43,6 +44,8 @@ interface Props {
   onIndicatorChange?: ((indicator: ReviewsTabIndicator) => void) | undefined;
   flows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
+  sessionMarks?: Readonly<Record<string, SessionMark>>;
+  onResumeReview?: (key: DeskRunKey, review: ReviewSummary) => Promise<void>;
   onOpenOriginSession?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
@@ -58,7 +61,7 @@ interface Props {
 /** While a Review is queued or running, the list is read again this often (shown or hidden tab, not a hidden window). */
 export const RUNNING_RELOAD_MS = 60_000;
 
-const STATES: ReviewState[] = ["queued", "running", "needs_answer", "ready", "stopped", "published", "closed"];
+const STATES: ReviewState[] = ["queued", "running", "interrupted", "needs_answer", "ready", "stopped", "published", "closed"];
 const FRESHNESS_LABEL: Record<ReviewFilters["freshness"], string> = { "": "Any freshness", current: "Current", behind: "Behind", unknown: "Unknown" };
 
 interface ReadState {
@@ -116,7 +119,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, reloadSignal, rulesTarget: boardRules, flows, reviewModels, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -192,8 +195,11 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     wasActive.current = active;
   }, [active, refresh]);
 
-  const { snapshot } = read;
-  const running = !!snapshot?.reviews.some(review => review.state === "queued" || review.state === "running");
+  const snapshot = useMemo(() => read.snapshot && ({
+    ...read.snapshot,
+    reviews: read.snapshot.reviews.map(review => withSessionActivity(review, review.sessionId ? sessionMarks?.[review.sessionId] : undefined)),
+  }), [read.snapshot, sessionMarks]);
+  const running = !!snapshot?.reviews.some(review => review.state === "queued" || review.state === "running" || review.state === "interrupted");
   // The indicator follows a running Review while the tab is hidden too; a hidden window reads for nobody.
   useEffect(() => {
     if (!running) return;
@@ -286,7 +292,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     (!repo || boardRules.repo.toLowerCase() === repo.toLowerCase()) ? boardRules : null);
   const openDetails = useCallback((id: string) => { setNotice(""); setSelected({ id }); }, []);
   const openReview = useCallback((review: ReviewSummary) => {
-    if (!review.sessionId || !onOpenOriginSession) {
+    if (review.state === "interrupted" || !review.sessionId || !onOpenOriginSession) {
       openDetails(review.id);
       return;
     }
@@ -365,7 +371,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
         </EmptyState>)}
     </section>
     {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
-      flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
+      onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
       onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
       width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
   </div>;

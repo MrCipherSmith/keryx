@@ -36,7 +36,7 @@ import {
 export const STATE_JSON_VERSION = 1;
 
 export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
-  keryx review state open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>]
+  keryx review state open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>]
                           [--source desktop|session|scheduled] [--on-head-move ask|follow|ignore] [--reopen]
   keryx review state round --review <id> [--round <n>] [--state planning|dispatching|reconciling|ready|paused]
                            [--package <dir>] [--session <id>] [--plan <slices>,<waves>,<done>/<total>]
@@ -63,7 +63,7 @@ const COMMON: Options = { json: { type: "boolean" }, cwd: { type: "string" } };
 const FLAGS: Record<Verb, Options> = {
   open: {
     pr: { type: "string" }, base: { type: "string" }, head: { type: "string" }, viewer: { type: "string" },
-    session: { type: "string" }, settings: { type: "string" }, source: { type: "string" },
+    session: { type: "string" }, deadline: { type: "string" }, settings: { type: "string" }, source: { type: "string" },
     "on-head-move": { type: "string" }, reopen: { type: "boolean" },
   },
   round: {
@@ -215,6 +215,7 @@ async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Pro
         baseSha: required(str("base"), "--base", verb),
         headSha: required(str("head"), "--head", verb),
         settingsKey: str("settings") ?? null,
+        ...(str("deadline") !== undefined && { deadline: str("deadline")! }),
         sessionId: str("session") ?? env.KERYX_REVIEW_SESSION_ID ?? null,
         ...(str("source") !== undefined && { source: oneOf(str("source"), REVIEW_SOURCES, "--source") as ReviewSource }),
         ...(str("on-head-move") !== undefined && { onHeadMove: oneOf(str("on-head-move"), ON_HEAD_MOVE, "--on-head-move") as OnHeadMove }),

@@ -746,20 +746,22 @@ test("a badge whose only change is the outdated review counts as changed", () =>
   expect(badgesEqual(base, a)).toBe(false);
 });
 
-test("opening a running review from its badge action shows it in Reviews and starts nothing", async () => {
-  const calls: string[] = [];
-  const opened: unknown[] = [];
-  await render(async () => snapshot([{ ...pr, localReview: { active: true, ready: false } }]), "/project", ++renderKey,
-    undefined, async () => ({ version: 1, viewer: "ann", repositoryId: "repo1", number: pr.number,
-      headSha: pr.headSha, fetchedAt: pr.updatedAt, comments: [], reviews: [], threads: [], checks: [], warnings: [] }),
-    async (_cwd, _key, action) => { calls.push(action.kind); return { version: 1, runs: [] }; }, watcherDisabled, undefined,
-    { onOpenInReviews: (target, intent) => { opened.push([target, intent]); } });
-  await click(button("Review · running for #101"));
-  // The Reviews tab keeps its own base repository, so the request names the board's.
-  expect(opened).toEqual([[{ repo: "org/repo", repositoryId: "repo1", number: 101 }, { kind: "view", baseSha: pr.baseSha, headSha: pr.headSha }]]);
-  expect(document.body.querySelector(".review-detail-panel")).toBeNull();
-  expect(calls).toEqual([]);
-});
+for (const state of ["running", "interrupted"] as const) {
+  test(`opening a ${state} review from its badge shows it in Reviews and starts nothing`, async () => {
+    const calls: string[] = [];
+    const opened: unknown[] = [];
+    await render(async () => snapshot([{ ...pr, localReview: { active: state === "running", ready: false, runState: state, ...(state === "interrupted" && { sessionId: "interrupted-session" }) } }]), "/project", ++renderKey,
+      undefined, async () => ({ version: 1, viewer: "ann", repositoryId: "repo1", number: pr.number,
+        headSha: pr.headSha, fetchedAt: pr.updatedAt, comments: [], reviews: [], threads: [], checks: [], warnings: [] }),
+      async (_cwd, _key, action) => { calls.push(action.kind); return { version: 1, runs: [] }; }, watcherDisabled, undefined,
+      { onOpenInReviews: (target, intent) => { opened.push([target, intent]); } });
+    await click(button(`Review · ${state} for #101`));
+    // The Reviews tab keeps its own base repository, so the request names the board's.
+    expect(opened).toEqual([[{ repo: "org/repo", repositoryId: "repo1", number: 101 }, { kind: "view", baseSha: pr.baseSha, headSha: pr.headSha }]]);
+    expect(document.body.querySelector(".review-detail-panel")).toBeNull();
+    expect(calls).toEqual([]);
+  });
+}
 
 test("with Reviews wired, a start action stays in the PR panel; without it, a view action opens the PR panel and starts nothing", async () => {
   const detail: typeof fetchReviewDetail = async () => ({ version: 1, viewer: "ann", repositoryId: "repo1", number: pr.number,

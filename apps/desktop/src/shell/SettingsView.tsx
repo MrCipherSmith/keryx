@@ -464,7 +464,7 @@ export function SettingsView({ onBack, agentVersion, integrations, telegramInteg
                   ) : null}
                   <div className="settings-actions">
                     {error ? <span className="field-error">{error}</span> : null}
-                    <button className="btn btn-primary" onClick={() => void save()} disabled={!dirty || saving}>
+                    <button className="btn btn-primary" onClick={() => void save()} disabled={!dirty || saving || (settings.keryxSource === "custom" && !settings.customPath?.trim())}>
                       {saving ? <Spinner /> : null} Save
                     </button>
                   </div>

@@ -4,6 +4,7 @@ import { decodeBoardCursor, splitBoardCard } from "../review/board-transport";
 import { parseWatcherKey } from "../review/watcher-project";
 import { readBoardBadges } from "../review/board-badge-read";
 import { attachDeskRunBadges, readLocalActiveReviewNumbers, readLocalBadges } from "../review/desk-run-store";
+import { sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
 import { parseArgs } from "node:util";
 import { attachAddressedReplies } from "../review/board-addressed-replies";
 import { listActiveReviewCards, listReviewCards } from "../review/board";
@@ -41,7 +42,12 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
       const match = /^([1-9]\d*):([a-f0-9]{40}):([a-f0-9]{40})$/.exec(item);
       if (!match) throw new Error(BOARD_USAGE);
       return { number: Number(match[1]), baseSha: match[2]!, headSha: match[3]! };
-    }), readLocalBadges, (text, params) => boardGraphql(cwd, text, params, auth));
+    }), async snapshot => {
+      const warnings: string[] = [];
+      const records = await sessionReviewRecords(cwd, key.repo, key.repositoryId, key.viewer, warnings);
+      if (warnings.length) throw new Error("unavailable: " + warnings.join(" "));
+      readLocalBadges(snapshot, sessionBadgeRuns(cwd, records));
+    }, (text, params) => boardGraphql(cwd, text, params, auth));
     await writeJson(result, auth);
     return;
   }
@@ -75,14 +81,20 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
       size = Math.ceil(size / 2);
       continue;
     }
-    attachDeskRunBadges(result);
+    const records = await sessionReviewRecords(cwd, repo, result.repositoryId, result.viewer, result.warnings);
+    const sessionRuns = sessionBadgeRuns(cwd, records, result.warnings);
+    attachDeskRunBadges(result, sessionRuns);
     if (!page?.cursor && !continuation.part) {
       try {
         const present = new Set(result.cards.map(card => card.number));
-        const outstanding = readLocalActiveReviewNumbers(result).filter(number => !present.has(number));
+        const active = new Set(readLocalActiveReviewNumbers(result));
+        for (const [number, attempts] of sessionRuns) {
+          if (attempts.some(a => a.state === "running" && !a.interrupted)) active.add(number);
+        }
+        const outstanding = [...active].filter(number => !present.has(number));
         if (outstanding.length) {
           const cards = await listActiveReviewCards(result, outstanding, query);
-          const active = attachDeskRunBadges({ ...result, cards }).cards.filter(card => card.localReview?.active);
+          const active = attachDeskRunBadges({ ...result, cards }, sessionRuns).cards.filter(card => card.localReview?.active);
           if (active.length) result.activeReviewCards = active;
         }
       } catch (error) {

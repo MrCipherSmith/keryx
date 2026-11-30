@@ -2,6 +2,7 @@
 // runs.sqlite. A review started as a turn in a live session writes only review.json, so without this its round never
 // reaches the list: a retry left the card on its old v2 state and no card showed in Running.
 // Pure: the caller reads the records (`listReviewStates`) and the stored rows (`readReviewRows`).
+import { readDeskOptionsJson } from "./desk-run-options";
 import type { DeskRunState } from "./desk-run-types";
 import type { ReviewAttemptSummary, ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound, RoundState } from "./review-state";
@@ -25,26 +26,39 @@ const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string
   a.baseSha === b.baseSha && a.headSha === b.headSha;
 
 /**
- * One attempt per review.json round. A round over a range the stored attempts already hold joins that round (a retry
- * of the same revision); any other round is numbered after every round the Review already has, so v2 and v3 numbers
- * never collide on different ranges.
+ * A stored range can supply one matching number to a session round. Distinct rounds in the
+ * durable record stay distinct even when a settings change leaves both SHAs unchanged.
  */
 export function roundAttempts(record: ReviewRecord, stored: readonly ReviewAttemptSummary[]): ReviewAttemptSummary[] {
   let highest = stored.reduce((max, attempt) => Math.max(max, attempt.round), 0);
-  const assigned: Array<{ baseSha: string; headSha: string; round: number }> = [];
+  let previous = 0;
   return [...record.rounds].sort((a, b) => a.number - b.number).map(round => {
-    const known = stored.find(attempt => sameRange(attempt, round)) ?? assigned.find(entry => sameRange(entry, round));
-    const number = known ? known.round : ++highest;
-    if (!known) assigned.push({ baseSha: round.baseSha, headSha: round.headSha, round: number });
+    const matches = stored.filter(attempt => sameRange(attempt, round) && attempt.round > previous);
+    const known = matches.find(attempt => attempt.round === round.number) ?? matches[0];
+    const number = known?.round ?? Math.max(round.number, highest + 1);
+    highest = Math.max(highest, number);
+    previous = number;
     return roundAttempt(record, round, number);
   });
+}
+
+/** A Desktop launch stores its normalized options as JSON. Older custom keys were plain labels. */
+function sessionBudget(settingsKey: string | null): ReviewAttemptSummary["sessionBudget"] {
+  if (!settingsKey?.trimStart().startsWith("{")) return {};
+  try {
+    const { maxMinutes, maxTokens } = readDeskOptionsJson(settingsKey);
+    return { ...(maxMinutes !== undefined && { maxMinutes }), ...(maxTokens !== undefined && { maxTokens }) };
+  } catch { return undefined; }
 }
 
 function roundAttempt(record: ReviewRecord, round: ReviewRound, number: number): ReviewAttemptSummary {
   const state = ROUND_ATTEMPT_STATE[round.state];
   const finished = state === "completed";
+  const budget = sessionBudget(round.settingsKey);
   const published = record.publications.some(publication => publication.round === round.number);
   return {
+    ...(budget && { sessionBudget: budget }),
+    ...(round.deadline && { sessionDeadline: round.deadline }),
     ...(round.sessionId ? { sessionId: round.sessionId } : {}),
     id: `${record.id}#${round.number}`,
     round: number,

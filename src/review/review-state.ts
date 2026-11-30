@@ -34,6 +34,8 @@ export interface ReviewRound {
   baseSha: string;
   headSha: string;
   settingsKey: string | null;
+  /** Absolute end of the review time budget, kept across a restart. */
+  deadline?: string;
   state: RoundState;
   previousRound: number | null;
   package: string | null;
@@ -221,6 +223,7 @@ export interface OpenRoundInput {
   baseSha: string;
   headSha: string;
   settingsKey?: string | null;
+  deadline?: string;
   sessionId?: string | null;
   source?: ReviewSource;
   onHeadMove?: OnHeadMove;
@@ -245,6 +248,9 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
   const headSha = fullSha(input.headSha, "head");
   const viewer = input.viewer?.trim() || null;
   const settingsKey = input.settingsKey?.trim() || null;
+  if (input.deadline !== undefined && (!Number.isFinite(Date.parse(input.deadline)) || new Date(input.deadline).toISOString() !== input.deadline)) {
+    throw new ReviewStateError("invalid", "deadline must be an ISO UTC timestamp");
+  }
   const sessionId = input.sessionId?.trim() || null;
   const id = reviewStateId(input.pr.repo, input.pr.number, viewer);
 
@@ -284,6 +290,7 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
     // A round already published is finished: a new review of the same revision starts the next round instead of
     // writing its plan, findings and sessions into the record of what was posted.
     if (last && last.baseSha === baseSha && last.headSha === headSha && settingsMatch(last.settingsKey, settingsKey) && !isPublished(review, last)) {
+      if (input.deadline && (!last.deadline || input.deadline < last.deadline)) last.deadline = input.deadline;
       if (last.settingsKey === null && settingsKey !== null) last.settingsKey = settingsKey;
       const restarted = sessionId !== null && sessionId !== last.sessionId;
       if (restarted) addSession(last, sessionId, at);
@@ -301,6 +308,7 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       baseSha,
       headSha,
       settingsKey,
+      ...(input.deadline && { deadline: input.deadline }),
       state: "planning",
       previousRound: last ? last.number : null,
       package: null,

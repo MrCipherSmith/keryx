@@ -45,6 +45,13 @@ async function refused(promise: Promise<unknown>, code: string, pattern: RegExp)
 }
 
 describe("round rule R5 (AC2)", () => {
+  test("a reused time-limited round retains its earlier deadline", async () => {
+    const deadline = "2026-11-25T00:03:00.000Z";
+    await open({ deadline });
+    expect((await open({ sessionId: "s2", deadline: "2026-11-25T00:06:00.000Z" })).round.deadline).toBe(deadline);
+    expect((await open({ sessionId: "s3" })).round.deadline).toBe(deadline);
+  });
+
   test("the first open creates round 1 with the session as start", async () => {
     const result = await open();
     expect(result.action).toBe("created");

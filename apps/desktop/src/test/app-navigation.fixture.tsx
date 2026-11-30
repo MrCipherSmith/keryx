@@ -379,7 +379,7 @@ try {
   assert.ok(dialog?.textContent?.includes("Run review"));
   assert.equal(dialog.querySelector<HTMLSelectElement>('select[aria-label="Pull request"]')!.value, "12");
   assert.equal(starts.length, 0, "Preparing a review never starts the detached worker");
-  const apply = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Apply");
+  const apply = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Start review");
   assert.ok(apply && !apply.disabled);
   await React.act(() => apply.click());
   // AC6 (Desktop Review v3): Apply sends the review turn into this same session and starts no detached worker.
@@ -574,7 +574,7 @@ try {
   assert.ok(bareLaunch && bareLaunch.textContent?.includes("Run review"));
   assert.equal(bareLaunch.querySelector<HTMLInputElement>("input.text-input")?.value, barePrUrl);
   assert.equal(bareLaunch.querySelector<HTMLSelectElement>('select[aria-label="Pull request"]')?.value, "13");
-  const bareApply = [...bareLaunch.querySelectorAll("button")].find(button => button.textContent === "Apply");
+  const bareApply = [...bareLaunch.querySelectorAll("button")].find(button => button.textContent === "Start review");
   assert.ok(bareApply && !bareApply.disabled);
   await React.act(() => bareApply.click());
   await waitFor("the launch dialog closes after the review turn", () => reviewTurns.length === 2 && !host.querySelector('[role="dialog"]'));
@@ -598,7 +598,22 @@ try {
   holdPrompt = new Promise(resolve => { releasePrompt = resolve; });
   await React.act(() => namedButton("Run review for #14").click());
   await waitFor("the board launch dialog", () => !!host.querySelector('[role="dialog"]')?.textContent?.includes("Run review"));
-  await React.act(() => namedButton("Apply").click());
+  const startInDialog = () => [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Start review")!.click();
+  const tokenInput = [...host.querySelectorAll("label")].find(label => label.textContent?.startsWith("Token limit"))!.querySelector("input")!;
+  const setLimit = (value: string) => React.act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(tokenInput, value);
+    tokenInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const beforeCappedReview = prompted.length;
+  await setLimit("8000");
+  assert.equal(tokenInput.getAttribute("aria-invalid"), "true");
+  assert.equal([...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Start review")?.disabled, true);
+  await React.act(() => startInDialog());
+  assert.match(host.querySelector('[role="dialog"]')?.textContent ?? "", /cannot enforce a hard token limit/);
+  assert.equal(newSessions, openBeforeBoardLaunch);
+  assert.equal(prompted.length, beforeCappedReview);
+  await setLimit("0");
+  await React.act(() => startInDialog());
   await waitFor("the board launch sends its review turn and closes", () => !!boardOrigin && !host.querySelector('[role="dialog"]'));
   assert.equal(newSessions, openBeforeBoardLaunch + 1);
   assert.deepEqual(boardStarts, [], "Run review sends no review_run start");
@@ -616,12 +631,19 @@ try {
   await go("Pull requests");
   await React.act(() => namedButton("Run review for #14").click());
   await waitFor("the board launch dialog again", () => !!host.querySelector('[role="dialog"]')?.textContent?.includes("Run review"));
-  await React.act(() => namedButton("Apply").click());
+  await React.act(() => startInDialog());
   await waitFor("the busy refusal in the launch dialog", () => /running a turn/.test(host.querySelector('[role="dialog"]')?.textContent ?? ""));
   assert.equal(prompted.length, turnsWhileBusy, "A busy session gets no second turn");
   assert.deepEqual(boardStarts, [], "A busy session starts no detached worker");
   assert.equal(newSessions, openBeforeBoardLaunch + 1, "The busy session is reused, not replaced");
   await React.act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel")!.click());
+  await React.act(() => host.querySelector<HTMLButtonElement>("button.project-switcher")!.click());
+  const closeProject = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes("Close project"));
+  assert.ok(closeProject);
+  await React.act(() => closeProject.click());
+  await waitFor("confirm closing a working project", () => !!findButton("Discard and close"));
+  await React.act(() => namedButton("Keep project open").click());
+  assert.ok(host.querySelector("button.project-switcher"), "Keeping it open retains the running project");
   holdPrompt = undefined;
   boardRegistered = true;
   await React.act(async () => { releasePrompt(); });

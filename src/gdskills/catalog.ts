@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { ORCHESTRATORS_INLINE_NOTE } from "../lib/orchestrators-inline";
 import { parseSkillFrontmatter } from "./skill-frontmatter";
 
@@ -541,31 +541,12 @@ function renderedSkill(
 
 export type BundledSkillRouting = { description: string; triggers: string[] };
 
-/**
- * The bundled `SKILL.md` of a skill, or `undefined` when it ships none.
- *
- * Two candidates — the pair install.ts resolves for the same tree: next to this
- * module when running from source, and `../src/gdskills/bundled` from the built
- * `dist/` (the npm package ships `src/gdskills/bundled`; see package.json
- * `files`).
- */
+/** The bundled skill file in this copy of Keryx, when the skill ships one. */
 export function bundledSkillMarkdownPath(category: string, name: string): string | undefined {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return [
-    path.join(here, "bundled", "skills", category, name, "SKILL.md"),
-    path.join(here, "..", "src", "gdskills", "bundled", "skills", category, name, "SKILL.md"),
-  ].find((candidate) => existsSync(candidate));
+  const file = path.join(packageAssetRoot, "src/gdskills/bundled/skills", category, name, "SKILL.md");
+  return existsSync(file) ? file : undefined;
 }
 
-/**
- * The path segment every `bundledSkillMarkdownPath` candidate resolves
- * through, once `..` segments are normalized away: `<pkg>/src/gdskills/bundled`
- * in the source layout, and — because the built package ships its
- * `src/gdskills/bundled` tree verbatim (see package.json `files`) and the
- * second candidate walks `dist/../src/gdskills/bundled/...` — the same
- * `src/gdskills/bundled` segment in the bundled layout too, regardless of
- * whether the build emits `dist/gdskills/**` or one bundled `dist/cli.js`.
- */
 const BUNDLED_TREE_MARKER = path.join("src", "gdskills", "bundled");
 
 /**

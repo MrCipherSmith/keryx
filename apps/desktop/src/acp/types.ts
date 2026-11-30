@@ -288,6 +288,7 @@ export interface InitializeResult {
       issuePreparation?: boolean;
       /** `session/prompt` takes `_meta.keryx.terminalResults`, the results of Run clicks (flow 523). */
       terminalResults?: boolean;
+      reviewDeadline?: boolean;
     };
   } & Meta;
 }

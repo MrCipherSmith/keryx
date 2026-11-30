@@ -1,10 +1,14 @@
+import type { BadgeCard } from "../review/board-badges";
+import { sessionBadgeRuns, sessionReviewRecords } from "../review/session-review-records";
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PUBLICATION_RECEIPT } from "../review/desk-publication-types";
-import { DeskRunStore } from "../review/desk-run-store";
+import { openLeasedSession } from "../session/lease";
+import { openReviewRound } from "../review/review-state";
+import { DeskRunStore, readLocalBadges } from "../review/desk-run-store";
 import type { DeskFinish, DeskRunKey } from "../review/desk-run-types";
 import * as boardGithub from "../review/board-github";
 import { reviewNeedsViewer, type ReviewCompare } from "../review/review-entity";
@@ -326,4 +330,38 @@ test("the command needs --json, refuses unknown flags and prints its usage on --
 test("the GitHub-bound JSON writer lives with the GitHub binding; the board command keeps its own private", () => {
   expect(typeof boardGithub.writeBoundJson).toBe("function");
   expect(Object.keys(boardCommand)).not.toContain("writeJson");
+});
+
+test("a saved in-flight round changes from running to interrupted when its session lease is released", async () => {
+  const original = process.env.KERYX_DATA_DIR;
+  process.env.KERYX_DATA_DIR = path.join(root, "data");
+  const { handle, lease } = openLeasedSession({ cwd: root });
+  try {
+    await openReviewRound(root, { pr: { repo: key.repo, number: key.number, url: "https://github.com/org/repo/pull/12" },
+      viewer: key.viewer, sessionId: handle.summary.id, ...first });
+    const read = () => readReviews({ ...source(github({ 12: { head: first.headSha } }), comparing().compare), projectRoot: root });
+    expect((await read()).reviews[0]).toMatchObject({ state: "running", sessionId: handle.summary.id });
+    const readBadge = async () => {
+      const card: BadgeCard = { number: key.number, ...first };
+      const records = await sessionReviewRecords(root, key.repo, key.repositoryId, key.viewer, []);
+      readLocalBadges({ ...key, cards: [card] }, sessionBadgeRuns(root, records));
+      return card.localReview;
+    };
+    expect(await readBadge()).toMatchObject({ active: true, runState: "running", sessionId: handle.summary.id });
+    lease.release();
+    expect(await readBadge()).toMatchObject({ active: false, runState: "interrupted", sessionId: handle.summary.id });
+    const stopped = (await read()).reviews[0]!;
+    expect(stopped).toMatchObject({ state: "interrupted", sessionId: handle.summary.id, latestRound: 1 });
+    expect(reviewNeedsViewer(stopped)).toBe(true);
+    // A damaged session directory makes its lease unreadable. Keep the board available and never offer takeover.
+    rmSync(handle.dir, { recursive: true });
+    writeFileSync(handle.dir, "not a session directory");
+    const unreadable = await read();
+    expect(unreadable.reviews[0]?.state).toBe("running");
+    expect(unreadable.warnings.join(" ")).toContain("active owner");
+  } finally {
+    lease.release();
+    if (original === undefined) delete process.env.KERYX_DATA_DIR;
+    else process.env.KERYX_DATA_DIR = original;
+  }
 });

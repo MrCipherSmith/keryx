@@ -23,6 +23,13 @@ test("AC5 the start turn names the skill, the PR, the reviewed range and the exa
   expect(REVIEW_SKILL_PATH).toBe(".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md");
 });
 
+test("single reviewer runs the review directly and still records the managed round", () => {
+  const text = reviewStartTurn({ key, revision, sessionId: "s1", options: { ...options, orchestrator: false } });
+  expect(text).toContain("as the single reviewer");
+  expect(text).not.toContain("review-orchestrator");
+  expect(text).toContain("keryx review state open");
+});
+
 test("the start turn carries the user's request and is never truncated", () => {
   const request = "Сделай адаптивное ревью ".repeat(200).trim();
   const text = reviewStartTurn({ key, revision, sessionId: "s1", options, request: `  ${request}  ` });

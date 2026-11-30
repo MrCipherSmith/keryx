@@ -68,6 +68,8 @@ interface Props {
   subject: DeskRunKey;
   card: ReviewCard;
   reviewIntent?: ReviewIntent | undefined;
+  /** The settled attempt came from review.json. Desk-run history contains only the older worker attempts. */
+  sessionReview?: { active: boolean; result: ReactNode } | undefined;
   flow?: FlowCard | undefined;
   projectFlows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
@@ -91,7 +93,7 @@ interface Props {
  * The Keryx review interface of one PR's current range: the primary action, run history, the latest
  * attempt with its report, answers, cancel, continue, publication and lifecycle actions, and the launch form.
  */
-export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow, projectFlows, reviewModels, runCommand = reviewRun, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onRefreshBoard, onLeave, onIntentConsumed, children }: Props) {
+export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sessionReview, flow, projectFlows, reviewModels, runCommand = reviewRun, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onRefreshBoard, onLeave, onIntentConsumed, children }: Props) {
   const toast = useToast();
   // The run hook re-reads whenever its key changes identity, so the key follows the target's fields.
   const { repo, repositoryId, viewer, number } = target;
@@ -132,6 +134,8 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow
     return snapshot;
   }, [cwd, subject, runCommand, onRunSnapshot, card.baseSha, card.headSha, syncRuns]);
   const session = sessionId && local.runs.find(run => run.id === sessionId);
+  const sessionActive = sessionReview?.active === true;
+  useEffect(() => { if (sessionActive) setLaunchCard(null); }, [sessionActive]);
   const action = launchAction(local.runs, card);
   const active = local.runs.find(run => runActive(run) && sameRange(run, card));
   const planRun = active ?? (!local.runs.some(runActive) ? latestTerminalPlanRun(local.runs) : undefined);
@@ -155,6 +159,10 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow
    * succeeded, or when the head already has an attempt, so the panel follows the new range.
    */
   const updateReview = useCallback((reviewed: DeskRun, revision: DeskRevision) => {
+    if (sessionActive) {
+      toast({ level: "info", title: "A review is already running in its session." });
+      return;
+    }
     const boardBehind = !sameRange(card, revision);
     // Any attempt on the target range, in whatever state and whatever the board shows, is shown instead of a second one.
     const covering = local.runs.filter(run => run.source !== "existing" && !reviewIsArchived(run) && sameRange(run, revision));
@@ -177,12 +185,13 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow
         // The button is disabled while another action runs; this covers a click that raced it.
         if (outcome === "skipped") toast({ level: "info", title: "Update review did not start", body: "Another action of this review is still running. Try again when it finishes." });
       });
-  }, [card, local.runs, local.request, onRefreshBoard, toast]);
+  }, [card, sessionActive, local.runs, local.request, onRefreshBoard, toast]);
   const publication = { cwd, target: subject, url: card.url, publishCommand, onUpdateReview: updateReview };
   const start = useCallback(() => {
+    if (sessionActive) return;
     if (reviewModels) setLaunchCard(card);
     else void local.request({ kind: "start", baseSha: card.baseSha, headSha: card.headSha });
-  }, [reviewModels, card, local.request]);
+  }, [sessionActive, reviewModels, card, local.request]);
   // A board action is tied to the clicked revision, and consumed once after status resolves.
   // The backend validates this same range again before admitting the run.
   useEffect(() => {
@@ -214,7 +223,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow
 
   return <div className="review-workspace-block" aria-busy={local.working}>
     <div className="sheet-actions review-detail-actions">
-      {card.state === "open" && <button className="btn btn-sm btn-primary" onClick={launch}
+      {!sessionActive && card.state === "open" && <button className="btn btn-sm btn-primary" onClick={launch}
         disabled={local.working || !local.loaded || (!action.open && revisionChanged)}>
         {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
       </button>}
@@ -240,10 +249,10 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow
       ...(planRunIsCurrent && questions.length > 0 && { operatorStep: planRun.reason || "Reply to the requested review context." }),
     }} />}
     {children}
-    <ReviewRuns headingRef={latestHeading} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
+    {sessionReview?.result ?? <ReviewRuns headingRef={latestHeading} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
       onCancel={id => void local.request({ kind: "cancel", id })}
       onLifecycle={lifecycle}
-      onRefresh={() => void local.request({ kind: "status" })} />
+      onRefresh={() => void local.request({ kind: "status" })} />}
     {session && <ReviewRunDialog
       {...(onOpenReviewSession && session.sessionId && {
         onOpenWorkspace: async () => {
@@ -257,7 +266,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, flow
       onLifecycle={lifecycle}
       onRefresh={() => void local.request({ kind: "status" })}
       onAnswer={answerQuestion} />}
-    {launchCard && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launchCard} stale={revisionChanged}
+    {!sessionActive && launchCard && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launchCard} stale={revisionChanged}
       models={reviewModels} flows={projectFlows ?? []} defaultFlow={associatedFlow?.id} runCommand={runCommand}
       onRunSnapshot={onRunSnapshot} onStarted={() => local.request({ kind: "status" })} onClose={() => setLaunchCard(null)} />}
   </div>;

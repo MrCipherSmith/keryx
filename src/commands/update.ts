@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
-import { access, constants, existsSync } from "node:fs";
+import { access, constants } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { mkdirContained, writeContained } from "../lib/contained-write";
 import { applyCommitMsgHookSetting, installManagedHookOrWarn, removeManagedHookOrWarn } from "../lib/managed-git-hook";
 import {
@@ -1758,7 +1758,7 @@ async function installGdgraphCoreScripts(metaprojectRoot: string): Promise<void>
   // Shared with `init` — see the note there. Two hand-maintained copies of this
   // list is how the copied core silently stopped being import-closed.
   for (const file of GDGRAPH_CORE_SOURCES) {
-    await copyFileIfChanged(runtimeSourcePath(`../gdgraph/${file}`), path.join(gdgraphCoreRoot, file));
+    await copyFileIfChanged(path.join(packageAssetRoot, "src/gdgraph", file), path.join(gdgraphCoreRoot, file));
   }
   await writeTextIfChanged(path.join(gdgraphCoreRoot, "cli.ts"), renderGdgraphCoreCli());
 }
@@ -1986,27 +1986,6 @@ async function copyFileIfChanged(from: string, to: string): Promise<void> {
   }
   const { root, rel } = containFromMetaprojectPath(to);
   await writeContained(root, rel, next);
-}
-
-function runtimeSourcePath(relativePath: string): string {
-  const directPath = fileURLToPath(new URL(relativePath, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  if (relativePath.startsWith("../")) {
-    const packagedSourcePath = path.join(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "..",
-      "src",
-      relativePath.slice(3),
-    );
-    if (existsSync(packagedSourcePath)) {
-      return packagedSourcePath;
-    }
-  }
-
-  return directPath;
 }
 
 function printHelp(): void {

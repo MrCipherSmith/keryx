@@ -49,3 +49,24 @@ test("an ACP shell task receives its own session identity", async () => {
     expect(output).toContain(`session=${sessionId}`);
   } finally { await h.end(); }
 }, 15000);
+
+test("a review deadline refuses an expired turn and cancels a live turn awaiting the operator", async () => {
+  const h = shellHarness({ storedMode: "ask", rounds: [
+    toolRound("wait", "shell_exec", { command: "touch deadline-test" }), textRound("next turn"),
+  ] });
+  try {
+    const init = await h.initialize();
+    expect(init.result).toMatchObject({ _meta: { keryx: { reviewDeadline: true } } });
+    const { sessionId } = await h.newSession();
+    const limited = (deadline: number) => h.request("session/prompt", { sessionId,
+      prompt: [{ type: "text", text: "Review." }], _meta: { keryx: { reviewDeadline: deadline } } });
+    const expired = limited(Date.now() - 1);
+    expect((await h.waitFor(frame => frame.id === expired)).error?.message).toContain("deadline has expired");
+    const live = limited(Date.now() + 1_000);
+    await h.waitFor(frame => frame.method === "session/request_permission");
+    const ended = await h.waitFor(frame => frame.id === live);
+    expect(ended.result).toMatchObject({ stopReason: "cancelled", _meta: { keryx: { reviewDeadlineReached: true } } });
+    const next = h.prompt(sessionId, "Continue other work.");
+    expect((await h.waitFor(frame => frame.id === next)).result).toMatchObject({ stopReason: "end_turn" });
+  } finally { await h.end(); }
+}, 15_000);

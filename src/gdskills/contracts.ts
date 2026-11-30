@@ -460,8 +460,8 @@ export async function loadSchema(name: ContractName): Promise<JsonSchema> {
 export function contractPath(contract: ContractInfo): string {
   if (desktopResources !== undefined) {
     return contract.sourcePath
-      ? path.join(desktopResources, "review-skills", path.relative("src/gdskills/bundled/skills", contract.sourcePath))
-      : path.join(desktopResources, "review-contracts", contract.fileName);
+      ? path.join(desktopResources, "src/gdskills/bundled/skills", path.relative("src/gdskills/bundled/skills", contract.sourcePath))
+      : path.join(desktopResources, "src/gdskills/contracts", contract.fileName);
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
   if (contract.sourcePath) {
@@ -741,7 +741,7 @@ const desktopResources = desktopResourceDirectory();
 
 /** Directories that hold a resolvable `$ref` target, in precedence order. */
 const SCHEMA_ROOTS: string[] = [
-  ...(desktopResources ? [path.join(desktopResources, "review-contracts"), path.join(desktopResources, "review-skills/review/review-orchestrator")] : []),
+  ...(desktopResources ? [path.join(desktopResources, "src/gdskills/contracts"), path.join(desktopResources, "src/gdskills/bundled/skills/review/review-orchestrator")] : []),
   fileURLToPath(new URL("./contracts/", import.meta.url)),
   fileURLToPath(new URL("./bundled/skills/review/review-orchestrator/", import.meta.url)),
   // the packaged build runs from dist/, with the schemas under src/gdskills/ one level up

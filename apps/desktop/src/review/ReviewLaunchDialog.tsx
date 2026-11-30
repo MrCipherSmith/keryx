@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AUTO_MAX_MINUTES } from "../../../../src/review/plan-limits";
 import { defaultDeskReviewMinutes, DEFAULT_REVIEW_PARALLEL, DESK_MAX_PARALLEL, DESK_MAX_POOL_MODELS, DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../../src/review/desk-run-options";
 import type { DeskRevision, DeskRunKey } from "../../../../src/review/desk-run-types";
@@ -6,9 +6,13 @@ import { Icon } from "../components/Icon";
 import { Dialog, Spinner } from "../components/ui";
 import { errMessage } from "../lib/format";
 import type { FlowCard } from "../platform/commands";
+import { reportedTokenHelp } from "./ReviewRuleInfo";
 import { prFlows } from "./prWork";
 import type { ReviewBoardSnapshot, ReviewCard } from "./types";
 import "./ReviewLaunchDialog.css";
+
+/** Absent in the detached-run launch form. Live session reviews have different execution limits. */
+export const SessionReviewDeadlineSupport = createContext<boolean | null>(null);
 
 export interface ReviewLaunchModel {
   provider: string;
@@ -193,6 +197,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const [orchestrator, setOrchestrator] = useState(true);
   const [adaptive, setAdaptive] = useState(true);
   const [autoPublish, setAutoPublish] = useState(false);
+  const sessionDeadline = useContext(SessionReviewDeadlineSupport);
   const [draftLimits, setDraftLimits] = useState({ maxWaves: "0", maxMinutes: "0", maxParallel: String(DEFAULT_REVIEW_PARALLEL), maxTokens: "0" });
   const [chosenFlow, setChosenFlow] = useState<string>();
   const [pools, setPools] = useState<DeskReviewOptions["modelPools"]>({ strong: [], middle: [], light: [] });
@@ -230,7 +235,18 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const modelKeys = useMemo(() => new Set(models.map(modelKey)), [models]);
   const modelsValid = !orchestrator || DESK_REVIEW_POOLS.every(tier => pools[tier].every(model => modelKeys.has(modelKey(model))));
   const limitFields = limits.filter(field => orchestrator || field.key === "maxTokens" || field.key === "maxMinutes")
-    .map(field => ({ ...field, ...limitHelp(draftLimits[field.key], field, defaultDeskReviewMinutes(mode, orchestrator)) }));
+    .map(field => {
+      const parsed = limitHelp(draftLimits[field.key], field, defaultDeskReviewMinutes(mode, orchestrator));
+      if (sessionDeadline !== null && !parsed.invalid) {
+        if (field.key === "maxTokens") return { ...field, ...parsed, invalid: parsed.number > 0,
+          message: "Session reviews cannot enforce a hard token limit. 0 runs without a token limit." };
+        if (field.key === "maxMinutes") return { ...field, ...parsed, invalid: parsed.number > 0 && !sessionDeadline,
+          message: sessionDeadline ? "0 = no session time limit" : "Select a newer Keryx CLI to use a time limit. 0 runs without one." };
+      }
+      if (sessionDeadline === null && field.key === "maxTokens") return { ...field, ...parsed,
+        label: "Reported token threshold", message: parsed.invalid ? parsed.message : `0 = no threshold. ${reportedTokenHelp}` };
+      return { ...field, ...parsed };
+    });
   const valid = flowValid && modelsValid && !limitFields.some(field => field.invalid);
   async function apply() {
     if (applyingRef.current || !card || !subject || !valid || card.state !== "open" || !card.headSha || !card.baseSha) return;
@@ -264,7 +280,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   return <div className="review-launch-overlay"><Dialog title="Run review" icon="pr" width={680} onClose={applying ? null : onClose} footer={<>
     <button type="button" className="btn btn-sm" disabled={applying} onClick={onClose}>Cancel</button>
     <button type="button" className="btn btn-sm btn-primary" disabled={applying || !valid || card?.state !== "open" || !card?.baseSha || !card?.headSha}
-      onClick={() => void apply()}>{applying ? "Starting review…" : "Apply"}</button>
+      onClick={() => void apply()}>{applying ? "Starting review…" : "Start review"}</button>
   </>}>
     <fieldset className="review-launch-body" disabled={applying}>
       <section className="review-launch-section">
