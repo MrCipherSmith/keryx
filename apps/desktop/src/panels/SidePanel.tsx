@@ -95,7 +95,7 @@ export function SidePanel({ cwd, visible = true, remoteHost, minWidth, maxWidth 
           ) : null}
         </Suspense>
         {/* Activity, Changes and Info are the session view's: it portals them into these slots (see sideSlots.ts). */}
-        {visible && (tab === "activity" || tab === "changes" || tab === "info") ? <div key={tab} className="side-pane side-slot" data-slot={tab} ref={slotRef(tab)} /> : null}
+        {tab === "activity" || tab === "changes" || tab === "info" ? <div key={tab} className="side-pane side-slot" data-slot={tab} ref={slotRef(tab)} /> : null}
       </div>
     </aside>
   );

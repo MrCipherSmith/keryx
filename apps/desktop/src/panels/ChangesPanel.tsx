@@ -36,8 +36,9 @@ export function extendSelection(current: Selection | null, side: Side, line: num
 const STATUS_TITLE: Record<ChangedFile["status"], string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "Untracked" };
 
 /** The changed files of the project and the diff of one of them; a line can be commented on for the next message. */
-export function ChangesPanel({ cwd, canComment, onComment, api = HOST }: {
+export function ChangesPanel({ cwd, visible = true, canComment, onComment, api = HOST }: {
   cwd: string;
+  visible?: boolean;
   canComment: boolean;
   /** Add the comment to the next message; false when it could not be added. */
   onComment: (comment: LineComment) => boolean;
@@ -47,7 +48,7 @@ export function ChangesPanel({ cwd, canComment, onComment, api = HOST }: {
   const [selected, setSelected] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(FILE_CAP);
   const seq = useRef(0);
-  const [revision] = useWorktreeRefresh(cwd, true);
+  const [revision] = useWorktreeRefresh(cwd, visible);
 
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
@@ -61,12 +62,14 @@ export function ChangesPanel({ cwd, canComment, onComment, api = HOST }: {
 
   // Read when opened, when the folder changes and when a turn ends.
   useEffect(() => {
+    if (!visible) return;
     void refresh();
     return () => void ++seq.current;
-  }, [refresh, revision]);
+  }, [refresh, revision, visible]);
 
   // Read again when the session's changed-files count moves (the footer reads the same number).
   useEffect(() => {
+    if (!visible) return;
     let live = true;
     let last: number | undefined;
     const tick = async () => {
@@ -83,7 +86,7 @@ export function ChangesPanel({ cwd, canComment, onComment, api = HOST }: {
       live = false;
       clearInterval(timer);
     };
-  }, [cwd, refresh, api]);
+  }, [cwd, refresh, api, visible]);
 
   const files = list.state === "ready" ? list.value.files : null;
   useEffect(() => {

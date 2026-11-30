@@ -210,3 +210,28 @@ test("a shift-click on the other side starts a new range", () => {
   expect(extendSelection(first, "new", 3, true)).toEqual({ side: "new", anchor: 5, start: 3, end: 5 });
   expect(extendSelection(first, "old", 9, true)).toEqual({ side: "old", anchor: 9, start: 9, end: 9 });
 });
+
+test("returning from Settings refreshes an unchanged diff and preserves its selected line and draft", async () => {
+  const f = fake();
+  const api = apiOf(f);
+  const render = (visible: boolean) => act(async () => root.render(React.createElement(ChangesPanel, {
+    cwd: "/p", visible, canComment: true, onComment: () => true, api,
+  })));
+  await render(true);
+  await click(fileButton("src/a.ts"));
+  await click(gutter("new", 11));
+  const draft = host.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draft, "Check this line");
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await render(false);
+  await act(async () => notifyWorktreeChanged("/p"));
+  expect(f.reads).toBe(1);
+  // The host returns a fresh object even when its content is unchanged.
+  f.diffs["src/a.ts"] = { path: "src/a.ts", status: "M", binary: false, tooLarge: false, text: MODIFIED };
+  await render(true);
+  expect(f.reads).toBe(2);
+  expect(host.querySelector(".changes-line.is-selected")).toBe(gutter("new", 11).closest(".changes-line"));
+  expect(host.querySelector("textarea")?.value).toBe("Check this line");
+});

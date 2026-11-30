@@ -50,6 +50,8 @@ interface Props {
   onGoSettings: () => void;
   onTelegramSettings?: () => void;
   visible?: boolean;
+  /** The side panel also stays visible on the other project tabs. */
+  sidePanelVisible?: boolean;
   githubAccount?: ProjectGitHubAccount;
   onProjectSettings?: () => void;
   narrow: boolean;
@@ -71,7 +73,7 @@ const SUGGESTIONS = [
   { icon: "search" as const, text: "Find TODO and FIXME comments and group them by area." },
 ];
 
-export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks }, composerRef) {
+export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks }, composerRef) {
   const { state } = s;
   const { chooseFolder } = useProjectLocation();
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
@@ -517,7 +519,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           )
         : null}
       {prefs.sidePanel === "changes" && changesSlot ? createPortal(
-        <ChangesPanel cwd={cwd} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
+        <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
       {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel state={state} cwd={cwd} projectName={projectName} />, infoSlot) : null}
     </div>
   );

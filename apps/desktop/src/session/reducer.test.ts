@@ -261,6 +261,29 @@ describe("window: switching", () => {
     expect(shownView(done).modes?.currentModeId).toBe("ask");
   });
 
+  test("a shorter replay preserves queue IDs when adding and editing later messages", () => {
+    const sid = "s1";
+    const queued = run(twoHeld,
+      { t: "updates", updates: [routed(sid, chunk("before rewind"))] },
+      { t: "queueAdd", sessionId: sid, text: "first" },
+      { t: "queueAdd", sessionId: sid, text: "second" },
+    );
+    const reloaded = run(queued,
+      { t: "loadStart", sessionId: sid },
+      { t: "updates", updates: [routed(sid, chunk("short replay"))] },
+      { t: "loadDone", sessionId: sid, show: true },
+      { t: "queueAdd", sessionId: sid, text: "third" },
+    );
+    const id = reloaded.convs.s1!.queue[2]!.id;
+    const edited = run(reloaded,
+      { t: "queueEdit", sessionId: sid, id, edit: "begin" },
+      { t: "queueEdit", sessionId: sid, id, edit: { draft: "updated third" } },
+      { t: "queueEdit", sessionId: sid, id, edit: "save" },
+    );
+    expect(edited.convs.s1!.queue.map(q => q.text)).toEqual(["first", "second", "updated third"]);
+    expect(id).toBeGreaterThan(queued.convs.s1!.queue[1]!.id);
+  });
+
   test("a load that fails leaves the view and a released copy as they were", () => {
     const released = run(twoHeld, { t: "updates", updates: [routed("s2", chunk("last"))] }, { t: "released", sessionId: "s2" });
     const s = run(released, { t: "loadStart", sessionId: "s2" }, { t: "loadFailed", sessionId: "s2" });

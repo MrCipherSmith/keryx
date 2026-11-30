@@ -99,7 +99,7 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { subagents?: Subagent[]; items?: Item[] } = {}) {
+async function mount(over: { view?: "session" | "settings"; subagents?: Subagent[]; items?: Item[] } = {}) {
   const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, items: over.items ?? [], subagents: over.subagents ?? [] };
   const s = new Proxy(
     { state, extensions: [] as string[], rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
@@ -111,12 +111,12 @@ async function mount(over: { subagents?: Subagent[]; items?: Item[] } = {}) {
         ToastProvider,
         null,
         React.createElement(shell.AppShell, {
-          cwd: "/p", recents: [], projects: ["/p"], live: [], view: "session", title: "Session", hasSession: true,
+          cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session", hasSession: true,
           status: { tone: "ok", label: "Ready" }, flowsActive: 0, activity: "idle",
           onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
           onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {},
           children: React.createElement(SessionView, {
-            s: s as never, cwd: "/p", projectName: "p", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
+            s: s as never, cwd: "/p", projectName: "p", sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
           }),
         }),
       ),
@@ -232,5 +232,19 @@ test("keyboard resizing moves both workspace separators in the arrow direction a
     await key(shrink);
     expect(value()).toBe(Math.max(min, max - 32));
     expect(document.activeElement).toBe(handle);
+  }
+});
+
+test("Settings hides the side panel without replacing its session portals", async () => {
+  await mount();
+  for (const tab of ["changes", "activity", "info"] as const) {
+    await setTab(tab);
+    const slot = host.querySelector(`[data-slot="${tab}"]`);
+    expect(slot).not.toBeNull();
+    await mount({ view: "settings" });
+    expect(host.querySelector<HTMLElement>(".side-panel")?.hidden).toBe(true);
+    expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
+    await mount();
+    expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
   }
 });

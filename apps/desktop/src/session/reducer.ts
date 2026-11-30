@@ -947,17 +947,19 @@ export function reducer(state: WindowState, a: Action): WindowState {
     case "loadDone": {
       const replayed = state.loading[a.sessionId];
       if (!replayed) return state;
-      const loaded = keepLiveRuns(replayed, state.convs[a.sessionId]?.items ?? []);
+      const held = state.convs[a.sessionId];
+      const loaded = keepLiveRuns(replayed, held?.items ?? []);
       const conv: ConvState = {
         ...loaded,
         replaying: false,
         held: true,
         lostReason: null,
         // A reload (after /compact or /rewind) keeps what the window itself holds.
-        queue: state.convs[a.sessionId]?.queue ?? [],
-        subagents: mergeArchivedSubagents(loaded.subagents, state.convs[a.sessionId]?.subagents ?? a.archive ?? []),
-        parentTurn: Math.max(loaded.parentTurn, state.convs[a.sessionId]?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0)),
-        tasks: state.convs[a.sessionId]?.tasks ?? [],
+        queue: held?.queue ?? [],
+        nextId: Math.max(loaded.nextId, held?.nextId ?? 0),
+        subagents: mergeArchivedSubagents(loaded.subagents, held?.subagents ?? a.archive ?? []),
+        parentTurn: Math.max(loaded.parentTurn, held?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0)),
+        tasks: held?.tasks ?? [],
         modes: a.modes ?? loaded.modes,
         configOptions: a.configOptions ?? loaded.configOptions,
       };
