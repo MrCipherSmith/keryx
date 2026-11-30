@@ -412,3 +412,28 @@ test.each(["absolute", "legacy"] as const)("the %s session time limit becomes te
   expect((await read()).reviews[0]?.state).toBe("stopped");
   expect(await badge()).toMatchObject({ active: false, runState: "cancelled" });
 });
+
+test("a SQLite session token budget keeps its recorded outcome; only a timed-out review.json round labels both boards expired", async () => {
+  const at = "2020-01-01T00:00:00.000Z";
+  withStore(store => {
+    for (const number of [12, 13]) {
+      store.recordSession(root, { ...key, number }, {
+        id: "token-budget-" + number, sessionId: "owner-" + number, source: "session", state: "budget",
+        ...first, phase: "Budget", reason: "Token limit reached", createdAt: at, startedAt: at, finishedAt: at,
+        result: number === 12 ? done(first).result : null,
+      });
+    }
+  });
+  await openReviewRound(root, { pr: { repo: key.repo, number: 14, url: "https://github.com/org/repo/pull/14" },
+    viewer: key.viewer, sessionId: "owner-14", ...first, deadline: "2020-01-01T00:01:00.000Z" }, { now: () => new Date(at) });
+
+  const head = { head: first.headSha };
+  const { reviews } = await readReviews({ ...source(github({ 12: head, 13: head, 14: head }), comparing().compare), projectRoot: root });
+  expect(Object.fromEntries(reviews.map(r => [r.number, r.state]))).toEqual({ 12: "ready", 13: "stopped", 14: "time_expired" });
+  const records = await sessionReviewRecords(root, key.repo, key.repositoryId, key.viewer, []);
+  const cards: BadgeCard[] = [12, 13, 14].map(number => ({ number, ...first }));
+  withStore(store => store.attachBadges({ ...key, cards }, sessionBadgeRuns(root, records)));
+  expect(cards.map(card => [card.localReview?.runState, card.localReview?.ready])).toEqual([
+    ["budget", true], ["budget", false], ["time_expired", false],
+  ]);
+});
