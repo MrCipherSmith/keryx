@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tauri::Manager;
 
-fn validate_alias(alias: &str) -> Result<(), String> {
+pub(crate) fn validate_alias(alias: &str) -> Result<(), String> {
     if alias.is_empty() || alias.len() > 255 || alias.starts_with('-')
         || !alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     {
@@ -14,18 +14,18 @@ fn validate_alias(alias: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_path(path: &str) -> Result<(), String> {
+pub(crate) fn validate_path(path: &str) -> Result<(), String> {
     if !path.starts_with('/') || path.len() > 4096 || path.chars().any(char::is_control) {
         return Err("Enter an absolute remote project path, such as /home/me/project.".into());
     }
     Ok(())
 }
 
-fn shell_word(value: &str) -> String {
+pub(crate) fn shell_word(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn command_args(alias: &str, command: String) -> Result<Vec<String>, String> {
+pub(crate) fn command_args(alias: &str, command: String) -> Result<Vec<String>, String> {
     validate_alias(alias)?;
     let mut args = vec!["-T".into()];
     for option in ["BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no",

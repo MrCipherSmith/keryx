@@ -160,15 +160,14 @@ export function reviewSessionMode(reviewMode: "auto" | "manual" | undefined): Re
   return reviewMode === "manual" ? "trust" : "auto";
 }
 
-export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: readonly string[]) {
+export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: readonly string[], identity = cwd) {
   const remote = sshHost !== undefined;
   const [win, rawDispatch] = useReducer(reducer, initialState);
-  const archiveWriter = useMemo(() => remote ? null : subagentHistoryWriter(cwd), [cwd, remote]);
+  const archiveWriter = useMemo(() => subagentHistoryWriter(identity), [identity]);
   useEffect(() => {
-    for (const [sid, conv] of Object.entries(win.convs)) archiveWriter?.track(sid, conv.subagents);
+    for (const [sid, conv] of Object.entries(win.convs)) archiveWriter.track(sid, conv.subagents);
   }, [archiveWriter, win.convs]);
   useEffect(() => {
-    if (!archiveWriter) return;
     window.addEventListener("pagehide", archiveWriter.flush);
     return () => { window.removeEventListener("pagehide", archiveWriter.flush); archiveWriter.flush(); };
   }, [archiveWriter]);
@@ -547,16 +546,14 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     [dispatch],
   );
   useEffect(() => {
-    if (remote) return;
     setRunTracker(terminalRuns);
     setTerminalRunApi({ showTab: (runId) => terminalRuns.showTab(runId), sendNow: (runId) => void terminalRuns.sendNow(runId) });
     return () => {
       setRunTracker(null);
       setTerminalRunApi(null);
     };
-  }, [terminalRuns, remote]);
+  }, [terminalRuns]);
   useEffect(() => {
-    if (remote) return;
     let alive = true;
     let off: (() => void) | null = null;
     void onPtyExit((e) => void terminalRuns.exited(e.id, e.code)).then((u) => (alive ? (off = u) : u()));
@@ -566,7 +563,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       off?.();
       offClosed();
     };
-  }, [terminalRuns, remote]);
+  }, [terminalRuns]);
 
   /**
    * Resume keryx's saved issue questions in `sessionId` now, or queue the resume behind the turn that holds
@@ -655,7 +652,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       try {
         const [r, archive] = await Promise.all([
           client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) }),
-          remote ? undefined : readSubagentHistory(cwd, sessionId),
+          readSubagentHistory(identity, sessionId),
         ]);
         if (l.gen !== gen) return false;
         const show = l.reg.loadDone(sessionId);
@@ -680,7 +677,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         return false;
       }
     },
-    [cwd, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold],
+    [cwd, identity, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold],
   );
 
   /** session/new. The new session is added and shown unless the user switched elsewhere meanwhile; a failure changes nothing on screen. */
@@ -817,7 +814,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         }
       };
       client.onRequest = (method, params, id) => answerAgentRequest(method, params, l.reg, dialogs,
-        !remote && l.gen === gen && l.extensions.includes(PREPARE_REVIEW_METHOD) ? prepareReview : undefined, id);
+        l.gen === gen && l.extensions.includes(PREPARE_REVIEW_METHOD) ? prepareReview : undefined, id);
       client.onReplyFailed = (method, error) => {
         if (l.gen === gen) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
       };
@@ -863,8 +860,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             _meta: { keryx: {
               askUser: true, operatorCards: true,
               ...(referenceFolders?.length ? { referenceFolders } : {}),
-              ...(!remote && { prepareReview: true }),
-              ...(!remote && isTauri() && { terminal: true, terminalResults: true, telegramSession: true }),
+              prepareReview: true,
+              ...(isTauri() && { terminalResults: true }),
+              ...(!remote && isTauri() && { terminal: true, telegramSession: true }),
             } },
           },
           clientInfo: { name: "keryx-desktop", title: "Keryx", version: "0.2.5" },
@@ -873,7 +871,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         l.initialized = true;
         l.commandMethod = hasCommandExtension(init);
         l.extensions = extensionsOf(init);
-        l.terminalResults = !remote && init._meta?.keryx?.terminalResults === true;
+        l.terminalResults = init._meta?.keryx?.terminalResults === true;
         l.reviewDeadline = init._meta?.keryx?.reviewDeadline === true;
         setExtensions(l.extensions);
         setCanPrepareIssue(init._meta?.keryx?.issuePreparation === true);
@@ -1230,7 +1228,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       setReviewDrafts(previous => previous.filter(draft => draft.sessionId !== sessionId));
       const wasShown = l.reg.shown === sessionId;
       if (wasShown) l.reg.shown = null;
-      archiveWriter?.remove(sessionId);
+      archiveWriter.remove(sessionId);
       dispatch({ t: "removed", sessionId });
       if (wasShown) {
         const next = [...l.reg.held].pop();

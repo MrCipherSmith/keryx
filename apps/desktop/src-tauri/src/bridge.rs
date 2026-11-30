@@ -341,6 +341,11 @@ pub async fn acp_start(
     prefer_bundled: Option<bool>,
     ssh_host: Option<String>,
 ) -> Result<StartInfo, String> {
+    let target = crate::ssh_workspace::RemoteProject::for_view(&app, &webview)?;
+    if let Some(remote) = &target { remote.require_cwd(&cwd)?; }
+    if target.as_ref().map(|remote| remote.host.as_str()) != ssh_host.as_deref() {
+        return Err("The session host does not match the selected workspace.".into());
+    }
     let label = webview.label().to_string();
     // Numbered before the first await: see `begin_start`.
     let start = app.state::<AppState>().begin_start(&label);

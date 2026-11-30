@@ -4,18 +4,18 @@
 
 use crate::bridge::AppState;
 use crate::child;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
-use tauri::{State, Webview};
+use tauri::{Manager, State, Webview};
 use crate::panels::PanelRoots;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// A status listing far larger than this is cut; the counts it reports stay lower bounds.
 const OUTPUT_CAP: usize = 1024 * 1024;
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitInfo {
     /// `None` on a detached HEAD.
@@ -99,6 +99,9 @@ fn read(dir: &Path, path_env: Option<&str>) -> Option<GitInfo> {
 /// The git state of `cwd`, or `null` outside a repository (or when git is slow or missing).
 #[tauri::command]
 pub async fn git_info(state: State<'_, AppState>, roots: State<'_, PanelRoots>, view: Webview, cwd: String) -> Result<Option<GitInfo>, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        return remote.panel(&cwd, "git_info", serde_json::json!({})).await;
+    }
     let root = roots.require_project(view.label(), &cwd)?;
     let path = state.environment().get("PATH").cloned();
     tauri::async_runtime::spawn_blocking(move || read(&root, path.as_deref()))
@@ -106,7 +109,7 @@ pub async fn git_info(state: State<'_, AppState>, roots: State<'_, PanelRoots>, 
         .map_err(|e| e.to_string())
 }
 
-fn github_repository_from_origin(origin: &str) -> Option<String> {
+pub(crate) fn github_repository_from_origin(origin: &str) -> Option<String> {
     let raw = origin.trim();
     let repo = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
         .iter().find_map(|prefix| {
@@ -153,6 +156,9 @@ impl Drop for LookupSlot {
 
 #[tauri::command]
 pub async fn git_repository(state: State<'_, AppState>, roots: State<'_, PanelRoots>, view: Webview, cwd: String) -> Result<Option<String>, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        return remote.panel(&cwd, "git_repository", serde_json::json!({})).await;
+    }
     let root = roots.require_project(view.label(), &cwd)?;
     let path = state.environment().get("PATH").cloned();
     // Saturated: answer "unknown" rather than queue more Git children.
@@ -180,7 +186,7 @@ const DIFF_CAP: usize = 1024 * 1024;
 /// Room for `MAX_CHANGES` long paths in the porcelain listing.
 const STATUS_CAP: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
     pub path: String,
@@ -192,14 +198,14 @@ pub struct ChangedFile {
     pub staged: bool,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitChanges {
     pub files: Vec<ChangedFile>,
     pub truncated: bool,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {
     pub path: String,
@@ -310,14 +316,14 @@ fn changes(root: &Path, path_env: Option<&str>) -> Result<(std::path::PathBuf, G
 }
 
 /// A path git reported, safe to hand back to git: relative and made of plain names only.
-fn lexically_safe(path: &str) -> bool {
+pub(crate) fn lexically_safe(path: &str) -> bool {
     use std::path::Component;
     !path.is_empty()
         && !path.contains('\0')
         && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn is_binary(text: &str) -> bool {
+pub(crate) fn is_binary(text: &str) -> bool {
     text.lines().any(|l| (l.starts_with("Binary files ") && l.ends_with(" differ")) || l == "GIT binary patch")
 }
 
@@ -377,6 +383,9 @@ fn diff_listed(root: &Path, path: &str, path_env: Option<&str>) -> Result<FileDi
 /// The files with staged, unstaged or untracked changes in the project's checkout.
 #[tauri::command]
 pub async fn git_changes(state: State<'_, AppState>, roots: State<'_, PanelRoots>, view: Webview, cwd: String) -> Result<GitChanges, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        return remote.panel(&cwd, "git_changes", serde_json::json!({})).await;
+    }
     let root = roots.require_project(view.label(), &cwd)?;
     let path = state.environment().get("PATH").cloned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -391,6 +400,9 @@ pub async fn git_changes(state: State<'_, AppState>, roots: State<'_, PanelRoots
 /// The unified diff of one file from the last `git_changes` listing, against HEAD.
 #[tauri::command]
 pub async fn git_file_diff(state: State<'_, AppState>, roots: State<'_, PanelRoots>, view: Webview, cwd: String, path: String) -> Result<FileDiff, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        return remote.panel(&cwd, "git_file_diff", serde_json::json!({"path": path})).await;
+    }
     let root = roots.require_project(view.label(), &cwd)?;
     let env = state.environment().get("PATH").cloned();
     tauri::async_runtime::spawn_blocking(move || diff_listed(&root, &path, env.as_deref()))

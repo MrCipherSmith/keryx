@@ -37,7 +37,7 @@ function useAgentReveal(): void {
 }
 
 /** The right side panel of a project window (D-13): Terminal, Browser, Changes, Activity and Info tabs. */
-export function SidePanel({ cwd, visible = true }: { cwd: string; visible?: boolean }) {
+export function SidePanel({ cwd, visible = true, remoteHost }: { cwd: string; visible?: boolean; remoteHost?: string }) {
   const prefs = usePrefs();
   useAgentReveal();
   const running = useActivityRunning();
@@ -101,7 +101,7 @@ export function SidePanel({ cwd, visible = true }: { cwd: string; visible?: bool
           ) : null}
           {shown.has("browser") || tab === "browser" ? (
             <div className="side-pane" hidden={tab !== "browser"}>
-              <BrowserPanel cwd={cwd} visible={visible && tab === "browser"} />
+              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && tab === "browser"} />
             </div>
           ) : null}
           {shown.has("files") || tab === "files" ? (

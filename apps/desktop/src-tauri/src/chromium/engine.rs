@@ -21,7 +21,6 @@ use super::launch::{find_chrome, profile_dir, Chromium};
 use super::page::{Browser, Page};
 use base64::Engine as _;
 use crate::browser::{self, BrowserEvent, BrowserTabInfo};
-use crate::panels::PanelRoots;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -358,7 +357,7 @@ fn view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
 
 fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
     let engines = app.state::<Engines>();
-    let root = app.state::<PanelRoots>().get(label).ok_or("This project has no folder registered for the browser")?;
+    let root = browser::browser_storage_key(app, label).ok_or("This project has no folder registered for the browser")?;
     let chrome = find_chrome(home().as_deref(), &app_chrome_dirs(app)).ok_or("No Chrome is installed")?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let (process, cdp) = Chromium::launch(&chrome, &profile_dir(&data, &root), true, LAUNCH_TIMEOUT)?;
@@ -373,6 +372,14 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
     }
     let events = cdp.subscribe();
     cdp.call(None, "Target.setDiscoverTargets", json!({ "discover": true }))?;
+    if app.state::<crate::projects::ProjectWindows>().cwd_for(label).is_some_and(|cwd| cwd.starts_with("ssh:")) {
+        // Attach before navigation, including a popup's first request. The app's
+        // existing driver session still owns each tab and its input / screencast.
+        cdp.call(None, "Target.setAutoAttach", json!({
+            "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
+            "filter": [{"type":"page","exclude":false},{"exclude":true}]
+        }))?;
+    }
     let _ = cdp.call(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny" }));
     let (input_tx, input_rx) = std::sync::mpsc::channel::<(u64, InputEvent)>();
     let v = Arc::new(View {
@@ -431,6 +438,28 @@ fn emit_tab(app: &AppHandle, v: &View, id: u64) {
 fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>, p: &Value) {
     let target_of = |p: &Value| p.get("targetInfo").and_then(|t| t.get("targetId")).and_then(|t| t.as_str()).map(String::from);
     match method {
+        "Target.attachedToTarget" if p.get("waitingForDebugger").and_then(Value::as_bool) == Some(true) => {
+            let Some(id) = p.get("sessionId").and_then(Value::as_str) else { return };
+            let patterns = ["*://localhost*", "*://*.localhost*", "*://127.*", "*://0.0.0.0*", "*://[::1]*", "*://[::]*"]
+                .map(|url| json!({ "urlPattern": url }));
+            if v.browser.cdp.call(Some(id), "Fetch.enable", json!({ "patterns": patterns })).is_ok() {
+                let _ = v.browser.cdp.call(Some(id), "Runtime.runIfWaitingForDebugger", json!({}));
+            }
+        }
+        "Fetch.requestPaused" => {
+            let (Some(session), Some(id)) = (session, p.get("requestId")) else { return };
+            let raw = p.pointer("/request/url").and_then(Value::as_str).unwrap_or("");
+            match browser::remote_request_url(app, &v.label, raw) {
+                Some(url) => {
+                    let mut args = json!({ "requestId": id });
+                    if url != raw { args["url"] = Value::String(url); }
+                    let _ = v.browser.cdp.call(Some(session), "Fetch.continueRequest", args);
+                }
+                None => {
+                    let _ = v.browser.cdp.call(Some(session), "Fetch.failRequest", json!({ "requestId": id, "errorReason": "BlockedByClient" }));
+                }
+            }
+        }
         "Target.targetInfoChanged" => {
             let Some(target) = target_of(p) else { return };
             let info = p.get("targetInfo").cloned().unwrap_or(Value::Null);

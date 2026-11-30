@@ -50,6 +50,8 @@ function useTitlebarInset(): boolean {
 
 interface ShellProps {
   cwd: string;
+  identity?: string;
+  host?: string;
   recents: string[];
   view: View;
   onView: (v: View) => void;
@@ -161,7 +163,7 @@ export function AppShell(p: ShellProps) {
       style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
     >
       <TitleBar {...p} />
-      <ProjectRail {...p} />
+      <ProjectRail {...p} cwd={p.identity ?? p.cwd} />
       <main className="app-main" id="main">
         {p.view !== "settings" && (
           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
@@ -183,7 +185,7 @@ export function AppShell(p: ShellProps) {
         )}
         <div className="project-content">{p.children}</div>
       </main>
-      <SidePanel cwd={p.cwd} visible={p.view !== "settings"} />
+      <SidePanel cwd={p.cwd} remoteHost={p.host} visible={p.view !== "settings"} />
       <ConsentDialog />
     </div>
   );
@@ -248,12 +250,14 @@ function TitleBar(p: ShellProps) {
   const { cwd, recents, title, status, onOpenFolder, onSwitchProject, onNewWindow, onCloseProject, onPalette } = p;
   const [menu, setMenu] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
-  const others = recents.filter((r) => r !== cwd).slice(0, 8);
+  const identity = p.identity ?? cwd;
+  const location = p.host ? `${p.host}:${cwd}` : cwd;
+  const others = recents.filter((r) => r !== identity).slice(0, 8);
   const items: MenuItem[] = [
-    { kind: "header", id: "h-current", label: <span className="truncate" title={cwd}>{cwd}</span> },
+    { kind: "header", id: "h-current", label: <span className="truncate" title={location}>{location}</span> },
     ...(p.onProjectSettings ? [{ id: "project-settings", label: "Project Settings", icon: "settings" as const, onSelect: p.onProjectSettings }] : []),
     { id: "open", label: "Add Project…", icon: "folderOpen", hint: `${MOD}O`, onSelect: onOpenFolder },
-    { id: "newwin", label: "Open this folder in a new window", icon: "external", onSelect: () => onNewWindow(cwd) },
+    { id: "newwin", label: "Open this folder in a new window", icon: "external", onSelect: () => onNewWindow(identity) },
     ...(others.length
       ? ([{ kind: "separator", id: "s1" }, { kind: "header", id: "h-recent", label: "Recent projects" }] as MenuItem[])
       : []),
@@ -265,7 +269,7 @@ function TitleBar(p: ShellProps) {
       onSelect: () => onSwitchProject(r),
     })),
     { kind: "separator", id: "s2" },
-    { id: "close", label: "Close project", icon: "x", onSelect: onCloseProject },
+    { id: "close", label: p.host ? "Disconnect from SSH" : "Close project", icon: "x", onSelect: onCloseProject },
   ];
   return (
     <header className="titlebar" data-tauri-drag-region>
@@ -276,7 +280,7 @@ function TitleBar(p: ShellProps) {
           onClick={() => setMenu((m) => !m)}
           aria-haspopup="menu"
           aria-expanded={menu}
-          title={cwd}
+          title={location}
         >
           <Icon name="folder" size={14} />
           <span className="truncate">{basename(cwd)}</span>

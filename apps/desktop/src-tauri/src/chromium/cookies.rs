@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::{AppHandle, Manager, Webview};
+use tauri::{AppHandle, Webview};
 use zeroize::Zeroizing;
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
@@ -360,7 +360,7 @@ pub fn remove_stale_copies() {
 
 /// Whether the caller is a project view (the cookie commands serve the browser panel only).
 fn is_project_view(app: &AppHandle, view: &Webview) -> Result<(), String> {
-    app.state::<crate::panels::PanelRoots>().get(view.label()).map(|_| ()).ok_or_else(|| "Open a project first".to_string())
+    crate::browser::browser_storage_key(app, view.label()).map(|_| ()).ok_or_else(|| "Open a project first".to_string())
 }
 
 fn now_unix() -> f64 {

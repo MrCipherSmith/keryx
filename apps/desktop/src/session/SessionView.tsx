@@ -24,7 +24,7 @@ import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { findCommand } from "../acp/commands";
-import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, pickFolder, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -34,6 +34,7 @@ import { desktopReviewRequest, resolveMode, resolveModel, type UiActions } from 
 import { modelOption, type useAcpSession } from "./useAcpSession";
 import type { ProjectGitHubAccount } from "../platform/githubAccounts";
 import { reviewSessionTitle, type SessionReviewLink } from "../review/sessionReview";
+import { useProjectLocation } from "../project/ProjectLocation";
 import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
 import { TelegramSessionDialog } from "./TelegramSessionDialog";
 import { TELEGRAM_SESSION } from "./telegramSession";
@@ -44,6 +45,7 @@ interface Props {
   s: Session;
   cwd: string;
   projectName: string;
+  host?: string;
   onGoFlows: () => void;
   onGoSettings: () => void;
   onTelegramSettings?: () => void;
@@ -69,8 +71,9 @@ const SUGGESTIONS = [
   { icon: "search" as const, text: "Find TODO and FIXME comments and group them by area." },
 ];
 
-export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks }, composerRef) {
+export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks }, composerRef) {
   const { state } = s;
+  const { chooseFolder } = useProjectLocation();
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
   const prefs = usePrefs();
   const sidebarOpen = prefs.sessionSidebar && !narrow;
@@ -357,7 +360,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           </div>
         </div>
       ) : null}
-      <section className="session-main" aria-label="Conversation">
+      <section className="session-main" aria-label={host ? "Remote conversation" : "Conversation"}>
         {sessionControls && createPortal(<>
           {!sidebarOpen ? (
             <button
@@ -370,7 +373,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
               <Icon name="list" size={15} />
             </button>
           ) : null}
-          {visible && isTauri() && ready ? (
+          {visible && !host && isTauri() && ready ? (
             <button className="icon-btn titlebar-toggle" aria-label="Telegram session"
               title={state.telegram?.state === "active" ? "Telegram session connected" : "Telegram session"}
               onClick={() => setTelegramDialog(state.sessionId)}>
@@ -397,7 +400,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             ))}
           </div>
         ) : null}
-        {state.phase === "exited" ? <ExitBanner exit={state.exit} onRestart={s.restart} /> : null}
+        {state.phase === "exited" ? <ExitBanner host={host} exit={state.exit} onRestart={s.restart} /> : null}
         {state.phase === "ready" && state.sessionId && !state.held && !state.loadingIds.includes(state.sessionId) ? (
           <div className="session-banners">
             <div className="inline-banner tone-neutral">
@@ -419,11 +422,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
                   : s.fatal.reason === "no-profile"
                     ? "This keryx has no shell profile, which the app runs on."
                     : "This keryx closes a session whenever another one opens, so the app cannot use it."}{" "}
-                Nothing works until you pick another keryx.
+                {host ? `Update Keryx on ${host}, then reconnect.` : "Choose another keryx to continue."}
               </span>
-              <button className="btn btn-sm" onClick={onGoSettings}>
-                Choose keryx
-              </button>
+              {!host && <button className="btn btn-sm" onClick={onGoSettings}>Choose keryx</button>}
               <button className="btn btn-sm btn-primary" onClick={s.restart}>
                 <Icon name="refresh" size={13} /> Restart
               </button>
@@ -434,7 +435,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           <div className="session-banners">
             <div className="inline-banner tone-neutral">
               <Spinner size={13} />
-              <span>Starting keryx in {projectName}…</span>
+              <span>{host ? `Connecting to ${projectName} on ${host}…` : `Starting keryx in ${projectName}…`}</span>
             </div>
           </div>
         ) : null}
@@ -442,6 +443,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         {/* Keyed by session: item ids restart in every session, so rows must not carry state across. */}
         <Transcript
           key={state.sessionId ?? ""}
+          hideLocalAttachments={!!host}
           sessionId={state.sessionId}
           items={state.items}
           busy={state.busy}
@@ -482,12 +484,12 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             model={modelOption(state.configOptions)}
             sendKey={prefs.sendKey}
             onSend={send}
-            saveImage={saveChatImage}
-            saveFile={saveChatFile}
+            saveImage={host ? undefined : saveChatImage}
+            saveFile={host ? undefined : saveChatFile}
             discardFile={discardChatAttachment}
-            onAttachmentsSent={(paths) => void commitChatAttachments([...paths]).catch(() =>
+            onAttachmentsSent={host ? undefined : (paths) => void commitChatAttachments([...paths]).catch(() =>
               toast({ level: "error", title: "Attachments may not be kept", body: "Sent files could not be saved for later; previews may disappear after you close this window." }))}
-            pickAttachmentFolder={() => pickFolder("Add folder to message")}
+            pickAttachmentFolder={() => chooseFolder("Add folder to message")}
             searchFiles={(q) => projectFiles(cwd, q).then((r) => r.files.slice(0, 200))}
             attachments={attachments}
             onRemoveAttachment={(key) => removePick(cwd, key)}
@@ -547,7 +549,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   );
 });
 
-function ExitBanner({ exit, onRestart }: { exit: { code: number | null; stderrTail: string } | null; onRestart: () => void }) {
+function ExitBanner({ host, exit, onRestart }: { host?: string; exit: { code: number | null; stderrTail: string } | null; onRestart: () => void }) {
   const [open, setOpen] = useState(false);
   const tail = exit?.stderrTail.trim() ?? "";
   return (
@@ -556,7 +558,7 @@ function ExitBanner({ exit, onRestart }: { exit: { code: number | null; stderrTa
         <div className="exit-row">
           <Icon name="alert" size={15} />
           <span className="exit-text">
-            <strong>keryx stopped</strong>
+            <strong>{host ? `Disconnected from ${host}` : "keryx stopped"}</strong>
             {exit?.code != null ? <> with exit code {exit.code}</> : null}. Your sessions are saved.
           </span>
           {tail ? (
@@ -565,7 +567,7 @@ function ExitBanner({ exit, onRestart }: { exit: { code: number | null; stderrTa
             </button>
           ) : null}
           <button className="btn btn-sm btn-primary" onClick={onRestart}>
-            <Icon name="refresh" size={13} /> Restart
+            <Icon name="refresh" size={13} /> {host ? "Reconnect" : "Restart"}
           </button>
         </div>
         {open && tail ? <pre className="exit-tail">{tail.split("\n").slice(-30).join("\n")}</pre> : null}

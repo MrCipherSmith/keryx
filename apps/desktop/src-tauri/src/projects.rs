@@ -89,10 +89,10 @@ fn rank(a: &str) -> u8 {
 }
 
 impl Inner {
-    fn add(&mut self, label: &str, window: &str) {
+    fn add(&mut self, label: &str, window: &str, cwd: Option<String>) {
         self.by_label.insert(
             label.to_string(),
-            Entry { window: window.to_string(), cwd: None, activity: "idle".into(), shown: 0, title: DEFAULT_TITLE.into() },
+            Entry { window: window.to_string(), cwd, activity: "idle".into(), shown: 0, title: DEFAULT_TITLE.into() },
         );
     }
 
@@ -270,16 +270,16 @@ pub fn add_view(app: &AppHandle, window: &Window, cwd: Option<String>) -> Result
     let n = state.next_view.fetch_add(1, Ordering::SeqCst) + 1;
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let label = format!("project-{n}");
-    if let Some(cwd) = cwd {
+    if let Some(cwd) = cwd.as_deref() {
         // Remote views carry a target identity only. They have no local panel or terminal root.
         if !cwd.starts_with("ssh:") {
-            let root = panels::project_dir(&cwd)?;
+            let root = panels::project_dir(cwd)?;
             app.state::<panels::PanelRoots>().set(&label, root);
         }
-        app.state::<bridge::AppState>().set_pending_cwd(&label, cwd);
+        app.state::<bridge::AppState>().set_pending_cwd(&label, cwd.to_owned());
     }
-    // Registered first: the page may call in before `add_child` returns.
-    state.inner.lock().unwrap().add(&label, window.label());
+    // The project commands can arrive before add_child returns or React registers activity.
+    state.inner.lock().unwrap().add(&label, window.label(), cwd);
     let builder = navigation_guarded(app, &label).auto_resize();
     match window.add_child(builder, PhysicalPosition::new(0, 0), size) {
         Ok(view) => Ok(view),

@@ -180,15 +180,28 @@ export function parsePrefs(raw: string | null): Prefs {
   }
 }
 
-function read(): Prefs {
+function readStored(): string | null | undefined {
   try {
-    return parsePrefs(localStorage.getItem(KEY));
+    return localStorage.getItem(KEY);
   } catch {
-    return DEFAULTS;
+    return undefined;
   }
 }
 
-let current = read();
+const APPEARANCE_KEYS = ["theme", "lightPalette", "darkPalette", "font", "codeFont", "textSize", "chatWidth"] as const;
+
+let stored = readStored();
+let current = parsePrefs(stored ?? null);
+
+/** Project windows share appearance; a change in another window leaves this one's panels alone. */
+function withStoredAppearance(): Prefs {
+  const raw = readStored();
+  if (raw === undefined || raw === stored) return current;
+  stored = raw;
+  const saved = parsePrefs(raw);
+  if (APPEARANCE_KEYS.every(key => current[key] === saved[key])) return current;
+  return { ...current, ...Object.fromEntries(APPEARANCE_KEYS.map(key => [key, saved[key]])) };
+}
 const subs = new Set<() => void>();
 
 /** The current preferences, outside React (event handlers registered once). */
@@ -197,9 +210,12 @@ export function getPrefs(): Prefs {
 }
 
 export function setPrefs(patch: Partial<Prefs>): void {
-  current = { ...current, ...patch };
+  // Pick up a peer's palette even when a local button is pressed before its storage event arrives.
+  current = { ...withStoredAppearance(), ...patch };
   try {
-    localStorage.setItem(KEY, JSON.stringify(current));
+    const raw = JSON.stringify(current);
+    localStorage.setItem(KEY, raw);
+    stored = raw;
   } catch {
     /* storage unavailable: keep in memory */
   }
@@ -236,9 +252,28 @@ export function useAppearanceMode(theme: Prefs["theme"]): AppearanceMode {
   return theme === "system" ? system : theme;
 }
 
-/** Keep the resolved System appearance current while the app is open. */
-export function watchSystemAppearance(): () => void {
-  return subscribeSystemAppearance(applyTheme);
+/** Apply appearance changes to already-open project views, including one returning from the background. */
+export function watchAppearance(): () => void {
+  const refresh = () => {
+    const next = withStoredAppearance();
+    if (next === current) return;
+    current = next;
+    applyTheme();
+    subs.forEach(listener => listener());
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === KEY || event.key === null) refresh();
+  };
+  const offSystem = subscribeSystemAppearance(applyTheme);
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("focus", refresh);
+  refresh();
+  applyTheme();
+  return () => {
+    offSystem();
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("focus", refresh);
+  };
 }
 
 /** Theme and appearance onto the root element: `data-theme` and the font, size and width tokens. */

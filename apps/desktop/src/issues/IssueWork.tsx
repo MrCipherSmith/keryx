@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { IssueFlowRef, IssueRef, IssueWorkspace } from "../../../../src/integrations/issues-contract";
 import { Dialog } from "../components/ui";
 import { isTauri, invoke, listen } from "../platform/backend";
-import { pickFolder } from "../platform/commands";
+import { useProjectLocation } from "../project/ProjectLocation";
 import { requestIssues } from "../platform/issues";
 import { errMessage } from "../lib/format";
 
@@ -19,6 +19,8 @@ interface Host {
 }
 
 export function useIssueWork(host: Host, request = requestIssues) {
+  const { chooseFolder, checkoutTarget, host: sshHost } = useProjectLocation();
+  const transfer = useCallback((target: string, intent: Intent) => invoke("issues_transfer", { target: checkoutTarget(target), intent }), [checkoutTarget]);
   const current = useRef(host);
   current.current = host;
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -47,7 +49,7 @@ export function useIssueWork(host: Host, request = requestIssues) {
     }
     const target = selected ? cwd : projects[0]!;
     if (target !== cwd) {
-      await invoke("issues_transfer", {target, intent});
+      await transfer(target, intent);
       return;
     }
     if (selected && workspace.problem && ["project_required", "project_ambiguous", "account_mismatch"].includes(workspace.problem.code)) throw new Error(workspace.problem.message);
@@ -57,28 +59,28 @@ export function useIssueWork(host: Host, request = requestIssues) {
     }
     const linked = workspace.flows.find(f => f.flowDir === (intent.flowDir ?? workspace.launch?.flow?.flowDir)) ?? (workspace.flows.length === 1 ? workspace.flows[0] : undefined);
     if (intent.action === "prepare-flow" && linked && linked.cwd !== cwd) {
-      await invoke("issues_transfer", {target: linked.cwd, intent: {...intent, flowDir: linked.flowDir}});
+      await transfer(linked.cwd, {...intent, flowDir: linked.flowDir});
       return;
     }
     if (intent.action === "open-flow") {
       const flow = workspace.flows.find(f => !intent.flowDir || f.flowDir === intent.flowDir);
       if (!flow) throw new Error("The linked Flow is unavailable. Refresh the issue.");
-      if (flow.cwd !== cwd) await invoke("issues_transfer", {target:flow.cwd, intent:{...intent, flowDir:flow.flowDir}});
+      if (flow.cwd !== cwd) await transfer(flow.cwd, {...intent, flowDir:flow.flowDir});
       else showFlow(flow.flowDir);
       return;
     }
-    if (intent.action === "prepare-flow" && !canPrepare) throw new Error("This session provider cannot prepare issue Flows. Select the bundled Keryx CLI in Settings.");
+    if (intent.action === "prepare-flow" && !canPrepare) throw new Error(sshHost ? `Update Keryx on ${sshHost} to prepare issue Flows.` : "This session provider cannot prepare issue Flows. Select the bundled Keryx CLI in Settings.");
     const result = await request<IssueWorkspace>(cwd, intent.login, intent.action, {...params, selectedCwd:cwd});
     if (signal.aborted) return;
     const inspecting = intent.action === "open-session" && result.session && result.problem && ["resume_required", "launch_outcome_unknown"].includes(result.problem.code);
     if (result.problem && !inspecting) throw new Error(result.problem.message);
     if (!result.session) throw new Error("Keryx could not open the linked session. Refresh the issue and try again.");
     if (result.session.project.cwd !== cwd) {
-      await invoke("issues_transfer", {target:result.session.project.cwd, intent});
+      await transfer(result.session.project.cwd, intent);
       return;
     }
     await showSession(result.session.sessionId, intent.action === "prepare-flow" ? result.initialTurn : undefined, !!result.question, signal);
-  }, [request]);
+  }, [request, transfer, sshHost]);
 
   useEffect(() => {
     if (!host.ready || !isTauri()) return;
@@ -106,13 +108,13 @@ export function useIssueWork(host: Host, request = requestIssues) {
   const select = (target: string, intent: Intent, folder: boolean) => {
     if (!choice || choice.signal.aborted) return;
     setChoice(null);
-    const promise = folder && target !== host.cwd ? invoke("issues_transfer", {target,intent}) : run(intent,true);
+    const promise = folder && target !== host.cwd ? transfer(target, intent) : run(intent,true);
     void promise.catch(error => { if (!choice.signal.aborted) current.current.notifyError(errMessage(error)); });
   };
   const chooser = choice && <Dialog title={choice.projects ? "Choose the issue checkout" : "Choose the linked Flow"} icon="folderOpen" onClose={() => setChoice(null)}>
     {choice.projects?.map(path => <button className="btn" key={path} onClick={() => select(path,choice.intent,true)}>{path}</button>)}
     {choice.projects?.length === 0 && <><p>Open a checkout of {choice.intent.ref.owner}/{choice.intent.ref.repo} to work on this issue.</p>
-      <button className="btn" onClick={() => void pickFolder().then(path => {if(path) select(path,choice.intent,true);})}>Choose folder…</button></>}
+      <button className="btn" onClick={() => void chooseFolder("Choose the issue checkout").then(path => {if(path) select(path,choice.intent,true);})}>Choose folder…</button></>}
     {choice.flows?.map(flow => <button className="btn" key={flow.cwd + "/" + flow.flowDir} onClick={() => select(flow.cwd,{...choice.intent,flowDir:flow.flowDir},true)}>{flow.flowDir} · {flow.status}</button>)}
   </Dialog>;
   return {run, chooser, setViewer};

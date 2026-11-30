@@ -9,7 +9,7 @@ import { TerminalRunCard } from "./TerminalRunCard";
 import { blockText, isUndeliveredRun, streamEndOf } from "./reducer";
 import { ContentBlockView } from "./ContentBlockView";
 import { formatDuration } from "./duration";
-import { LocalProjectActions, Markdown, RunSessionContext } from "../components/Markdown";
+import { DesktopImagePreviews, Markdown, RunSessionContext } from "../components/Markdown";
 import type { PrLinks } from "../components/prLinks";
 import { UserMessage } from "./UserMessage";
 import { readReviewCardPlaces, rememberReviewCardPlaces } from "../review/reviewPlacement";
@@ -167,7 +167,6 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
   const dur = item.endedAt !== null ? item.endedAt - item.startedAt : null;
   const runnable = useMemo(() => runnableToolCommand(item), [item]);
   const runSession = useContext(RunSessionContext);
-  const local = useContext(LocalProjectActions);
   return (
     <div className={`tool status-${item.status}${open ? " is-open" : ""}`}>
       <button className="tool-row" onClick={() => setOpen((o) => !o)} aria-expanded={hasBody ? open : undefined} disabled={!hasBody}>
@@ -196,7 +195,7 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
             <div className="tool-section">
               <div className="tool-label">
                 {primary.label}
-                {local && runnable !== null ? (
+                {runnable !== null ? (
                   <button
                     className="tool-run"
                     onClick={() => runInTerminal(runnable, runSession === null ? undefined : { sessionId: runSession })}
@@ -405,7 +404,7 @@ const NO_KEYS: readonly string[] = [];
 export function Transcript(props: Props) {
   return (
     <RunSessionContext.Provider value={props.sessionId ?? null}>
-      <LocalProjectActions.Provider value={!props.hideLocalAttachments}><TranscriptView {...props} /></LocalProjectActions.Provider>
+      <DesktopImagePreviews.Provider value={!props.hideLocalAttachments}><TranscriptView {...props} /></DesktopImagePreviews.Provider>
     </RunSessionContext.Provider>
   );
 }

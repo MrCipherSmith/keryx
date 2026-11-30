@@ -5,6 +5,7 @@
 //! another view is refused by `PtyManager::get`.
 
 use crate::bridge::AppState;
+use crate::ssh_workspace::RemoteProject;
 use crate::pty::{ExitHook, OpenSpec, Owner, PtyEvent, PtyManager, PtyTail, TabInfo};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -73,6 +74,57 @@ pub fn open_tab(app: &AppHandle, window: &str, root: &Path, owner: Owner, cols: 
     Ok(info)
 }
 
+enum RemoteCommand<'a> {
+    Shell,
+    Argv(&'a [String]),
+    Command(&'a str),
+}
+
+fn terminal_args(target: &RemoteProject, command: RemoteCommand<'_>) -> Result<Vec<String>, String> {
+    use crate::ssh::shell_word;
+    let cwd = shell_word(&target.path);
+    let (mode, args) = match command {
+        RemoteCommand::Shell => ("shell", vec![]),
+        RemoteCommand::Argv(argv) if argv.first().is_some_and(|s| !s.is_empty()) =>
+            ("argv", argv.iter().map(String::as_str).collect()),
+        RemoteCommand::Command(text) if !text.trim().is_empty() => ("command", vec![text]),
+        _ => return Err("Nothing to run".into()),
+    };
+    let helper = shell_word(include_str!("ssh_workspace/project_exec.py"));
+    let args = args.into_iter().map(shell_word).collect::<Vec<_>>().join(" ");
+    let script = format!("cd {cwd} || exit 1; exec python3 -I -c {helper} {mode} {args}");
+    // A login shell loads the remote user's PATH. Re-enter the checkout afterwards,
+    // as a startup file may have changed directories.
+    let login = format!("exec \"${{SHELL:-/bin/sh}}\" -ilc {}", shell_word(&script));
+    let mut args = crate::ssh::command_args(&target.host, login)?;
+    args[0] = "-tt".into(); // remote job control and resize over our local PTY
+    Ok(args)
+}
+
+fn open_remote_tab(app: &AppHandle, window: &str, target: &RemoteProject, command: RemoteCommand<'_>, title: Option<&str>, size: (u16, u16)) -> Result<TabInfo, String> {
+    let owned = terminal_args(target, command)?;
+    let args = owned.iter().map(String::as_str).collect::<Vec<_>>();
+    let env = app.state::<AppState>().environment().clone();
+    let ssh = crate::locator::which("ssh", env.get("PATH").map(std::ffi::OsStr::new)).ok_or("OpenSSH was not found")?;
+    let label = format!("SSH · {}", target.host);
+    let pty = app.state::<PtyManager>().open_in(OpenSpec {
+        window, owner: Owner::User, cwd: Path::new(&target.path), env: &env,
+        cols: size.0, rows: size.1, program: Some((ssh.to_str().ok_or("Invalid SSH executable path")?, &args)),
+        title: Some(title.unwrap_or(&label)), on_exit: Some(announce_exit(app, window)),
+    }, Path::new("/"))?;
+    Ok(pty.info())
+}
+
+fn terminal_target(app: &AppHandle, view: &Webview, cwd: &str) -> Result<Option<RemoteProject>, String> {
+    let target = RemoteProject::for_view(app, view)?;
+    if let Some(t) = &target {
+        t.require_cwd(cwd)?;
+    } else if app.state::<PanelRoots>().get(view.label()).is_none() {
+        return Err("Open a project before starting a terminal".into());
+    }
+    Ok(target)
+}
+
 #[tauri::command]
 pub async fn pty_open(
     app: AppHandle,
@@ -81,6 +133,11 @@ pub async fn pty_open(
     cols: u16,
     rows: u16,
 ) -> Result<TabInfo, String> {
+    if let Some(target) = terminal_target(&app, &view, &cwd)? {
+        let label = view.label().to_owned();
+        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Shell, None, (cols, rows)))
+            .await.map_err(|e| e.to_string())?;
+    }
     let root = project_dir(&cwd)?;
     let label = view.label().to_string();
     // The first call waits for the login-shell environment capture.
@@ -159,6 +216,11 @@ pub async fn pty_open_run(
     cols: u16,
     rows: u16,
 ) -> Result<TabInfo, String> {
+    if let Some(target) = terminal_target(&app, &view, &cwd)? {
+        let label = view.label().to_owned();
+        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Argv(&argv), Some(&title), (cols, rows)))
+            .await.map_err(|e| e.to_string())?;
+    }
     let root = project_dir(&cwd)?;
     let label = view.label().to_string();
     tauri::async_runtime::spawn_blocking(move || open_run_tab(&app, &label, &root, &argv, &title, cols, rows))
@@ -176,6 +238,11 @@ pub async fn pty_open_command(
     cols: u16,
     rows: u16,
 ) -> Result<TabInfo, String> {
+    if let Some(target) = terminal_target(&app, &view, &cwd)? {
+        let label = view.label().to_owned();
+        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Command(&command), Some(&title), (cols, rows)))
+            .await.map_err(|e| e.to_string())?;
+    }
     let root = project_dir(&cwd)?;
     let label = view.label().to_string();
     tauri::async_runtime::spawn_blocking(move || open_command_tab(&app, &label, &root, &command, &title, cols, rows))

@@ -615,6 +615,8 @@ function ReviewDiff({
 }
 
 export function FatalDialog({
+  host,
+  onRestart,
   fatal,
   agentVersion,
   onContinue,
@@ -623,6 +625,8 @@ export function FatalDialog({
   onClose,
   onSettings,
 }: {
+  host?: string;
+  onRestart?: () => void;
   fatal: Fatal;
   agentVersion: string | null;
   onContinue: () => void;
@@ -645,11 +649,11 @@ export function FatalDialog({
                 Continue anyway
               </button>
             ) : null}
-            <button className="btn" onClick={onSettings}>
-              Choose another keryx…
+            <button className="btn" onClick={host ? onRestart : onSettings}>
+              {host ? "Reconnect" : "Choose another keryx…"}
             </button>
             <button className="btn btn-primary" data-autofocus onClick={onClose}>
-              Close project
+              {host ? "Disconnect" : "Close project"}
             </button>
           </>
         }
@@ -671,7 +675,7 @@ export function FatalDialog({
           </p>
         )}
         <p className="dialog-sub">
-          Update keryx (<code className="mono">npm i -g @mrciphersmith/keryx</code>), or use the bundled keryx in Settings — it always matches this app.
+          {host ? `Update Keryx on ${host}, then reconnect to the project.` : <>Update keryx (<code className="mono">npm i -g @mrciphersmith/keryx</code>), or use the bundled keryx in Settings — it always matches this app.</>}
         </p>
       </Dialog>
     );

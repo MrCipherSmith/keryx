@@ -85,8 +85,8 @@ export function renderInline(src: string): string {
  * where Run only opens the tab.
  */
 export const RunSessionContext = createContext<string | null>(null);
-/** Remote transcripts cannot read desktop files or launch commands in a desktop terminal. */
-export const LocalProjectActions = createContext(true);
+/** A remote project cannot resolve paths on the desktop for image previews. */
+export const DesktopImagePreviews = createContext(true);
 
 /** Prevent native WebView navigation; only explicitly handled links can open a browser. */
 function blockLinks(e: React.MouseEvent<HTMLElement>) {
@@ -105,7 +105,7 @@ function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null,
     return;
   }
   const run = target.closest<HTMLButtonElement>("button.code-run");
-  if (run && local) {
+  if (run) {
     const block = run.closest<HTMLElement>(".code-block");
     const command = runnableCommand(codeBlockCopyText(block ?? null, block?.querySelector("code") ?? null));
     if (command) runInTerminal(command, runSession === null ? undefined : { sessionId: runSession });
@@ -131,7 +131,7 @@ function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null,
  * Wrap every fenced block with a header carrying its language and a copy button. `tracked`: the message is
  * in a session's transcript, where a Run's result goes back to the agent (the Run button says so).
  */
-function decorateCodeBlocks(html: string, tracked: boolean, local: boolean): string {
+function decorateCodeBlocks(html: string, tracked: boolean): string {
   if (!html.includes("<pre>")) return html;
   const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
   const root = doc.body.firstElementChild;
@@ -191,7 +191,7 @@ function decorateCodeBlocks(html: string, tracked: boolean, local: boolean): str
     }
     // One shell command gets Run (D-13): it runs in a terminal tab of its own. A block that had
     // hidden characters revealed never does.
-    if (local && isShellLang(lang) && wrap.dataset.raw === undefined && runnableCommand(code?.textContent ?? "") !== null) {
+    if (isShellLang(lang) && wrap.dataset.raw === undefined && runnableCommand(code?.textContent ?? "") !== null) {
       const runBtn = doc.createElement("button");
       runBtn.className = "code-run";
       runBtn.type = "button";
@@ -207,8 +207,8 @@ function decorateCodeBlocks(html: string, tracked: boolean, local: boolean): str
 }
 
 /** The final rendering: what every finished message shows. */
-function renderFinal(src: string, tracked: boolean, local: boolean, repository?: string): string {
-  return decorateCodeBlocks(decoratePrReferences(renderMarkdown(src), repository), tracked, local);
+function renderFinal(src: string, tracked: boolean, repository?: string): string {
+  return decorateCodeBlocks(decoratePrReferences(renderMarkdown(src), repository), tracked);
 }
 
 /** What the message element currently shows. */
@@ -274,7 +274,7 @@ const SETTLE_MS = 250;
 export const Markdown = memo(function Markdown({ text, className, prLinks }: { text: string; className?: string; prLinks?: PrLinks }) {
   const ref = useRef<HTMLDivElement>(null);
   const runSession = useContext(RunSessionContext);
-  const local = useContext(LocalProjectActions);
+  const local = useContext(DesktopImagePreviews);
   const [prMenu, setPrMenu] = useState<{ anchor: HTMLAnchorElement; url: string } | null>(null);
   const menuRef = useRef(prMenu);
   const closePrMenu = useCallback(() => {
@@ -291,7 +291,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
   const repository = prLinks?.repository;
   const tracked = runSession !== null;
   const renderTokens = useMemo<RenderTokens>(() => (tokens) =>
-    decorateCodeBlocks(decoratePrReferences(sanitize(marked.parser(tokens)), repository), tracked, local), [repository, tracked, local]);
+    decorateCodeBlocks(decoratePrReferences(sanitize(marked.parser(tokens)), repository), tracked), [repository, tracked]);
   const r = useRef({
     renderedText: null as string | null,
     repository,
@@ -322,7 +322,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
       st.local = local;
       st.cache = emptyCache();
       st.renderedText = text;
-      showFinal(el, st.view, renderFinal(text, tracked, local, repository));
+      showFinal(el, st.view, renderFinal(text, tracked, repository));
       closeDetachedMenu();
       return;
     }
@@ -344,7 +344,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
       if (st.raf) cancelAnimationFrame(st.raf);
       st.raf = 0;
       st.renderedText = st.latest;
-      const final = renderFinal(st.latest, tracked, local, repository);
+      const final = renderFinal(st.latest, tracked, repository);
       // When the streamed view already reads exactly like the one-shot rendering, keep its nodes: a
       // pause must not replace the message under the user's selection.
       const frame = renderStreaming(st.latest, st.cache, renderTokens);

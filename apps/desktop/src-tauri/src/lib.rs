@@ -26,6 +26,7 @@ pub mod telegram_channel;
 pub mod shellenv;
 mod slots;
 mod ssh;
+mod ssh_workspace;
 pub mod version;
 pub mod webkit;
 

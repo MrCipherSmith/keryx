@@ -1,7 +1,7 @@
 //! Read-only Metaproject requests scoped to the calling project view.
 use crate::{
     bridge::AppState, child, locator, panels::project_dir, projects::ProjectWindows,
-    review::invoke_review, settings,
+    review::invoke_review, settings, ssh_workspace::RemoteProject,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -270,24 +270,28 @@ fn legacy_probe_error(error: &str) -> bool {
     error == "Invalid request" || error.strip_prefix("unsupported-version: ").is_some_and(|message| !message.is_empty())
 }
 
+fn negotiate(read: impl Fn(&str, usize) -> Result<Value, String>) -> Result<Value, String> {
+    match read(PROBE, V2_BYTES) {
+        Ok(response) if capability_response(&response) => Ok(response),
+        Ok(_) => Err("unavailable: The selected CLI returned invalid Metaproject capabilities.".into()),
+        Err(error) if legacy_probe_error(&error) => {
+            let response = read(LEGACY_CATALOG, V1_BYTES)?;
+            if !legacy_catalog(&response) {
+                return Err("unavailable: The selected CLI returned an incompatible legacy Metaproject catalog.".into());
+            }
+            Ok(json!({"schemaVersion": 1, "legacyHandshake": true}))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn probe(make_command: impl Fn() -> Command, key: ProbeKey) -> Result<Value, String> {
     if let Some(value) = PROBES.lock().ok().and_then(|cache| {
         cache.iter().find(|(candidate, _)| *candidate == key).map(|(_, value)| value.clone())
     }) {
         return Ok(value);
     }
-    let result = match cli_response(make_command(), PROBE, V2_BYTES) {
-        Ok(response) if capability_response(&response) => response,
-        Ok(_) => return Err("unavailable: The selected CLI returned invalid Metaproject capabilities.".into()),
-        Err(error) if legacy_probe_error(&error) => {
-            let response = cli_response(make_command(), LEGACY_CATALOG, V1_BYTES)?;
-            if !legacy_catalog(&response) {
-                return Err("unavailable: The selected CLI returned an incompatible legacy Metaproject catalog.".into());
-            }
-            json!({"schemaVersion": 1, "legacyHandshake": true})
-        }
-        Err(error) => return Err(error),
-    };
+    let result = negotiate(|body, limit| cli_response(make_command(), body, limit))?;
     // A settings or executable replacement during negotiation cannot seed the cache.
     if ProbeKey::new(&key.executable, &key.checkout).is_ok_and(|current| current == key) {
         if let Ok(mut cache) = PROBES.lock() {
@@ -301,6 +305,20 @@ fn probe(make_command: impl Fn() -> Command, key: ProbeKey) -> Result<Value, Str
 }
 
 async fn v2_request(app: AppHandle, view: Webview, cwd: String, request: Value, payload: String) -> Result<Value, String> {
+    if let Some(remote) = RemoteProject::for_view(&app, &view)? {
+        remote.require_cwd(&cwd)?;
+        let permit = ReadPermit::acquire()?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let _permit = permit;
+            let read = |body: &str, limit: usize| {
+                let args = vec!["metaproject-explorer".into(), "--request".into(), body.into()];
+                let output = remote.run("keryx", &args, Duration::from_secs(150))?;
+                if output.len() > limit { return Err("unavailable: Metaproject response exceeds the byte limit.".into()); }
+                serde_json::from_str(&output).map_err(|_| "unavailable: The remote CLI returned invalid Metaproject JSON.".into())
+            };
+            if request["action"] == "capabilities" { negotiate(read) } else { read(&payload, V2_BYTES) }
+        }).await.map_err(|_| "unavailable: Could not finish the remote Metaproject read.".to_string())?;
+    }
     let registered = app.state::<ProjectWindows>().cwd_for(view.label());
     if registered.as_deref() != Some(cwd.as_str()) {
         return Err("configuration: Open this project in the current view to use Metaproject.".into());

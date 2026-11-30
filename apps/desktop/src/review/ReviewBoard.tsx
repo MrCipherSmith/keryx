@@ -1,3 +1,4 @@
+import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useToast } from "../components/Toasts";
 import { Icon } from "../components/Icon";
@@ -128,6 +129,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
 }) {
   // Attention entries that outlive one snapshot; the set the tab shows is derived below from this and the shown snapshot.
   const toast = useToast();
+  const projectIdentity = useProjectLocation().identity ?? cwd;
   const [carriedAttention, setCarriedAttention] = useState<ReadonlySet<number>>(() => new Set());
   const [subscriptionNumber, setSubscriptionNumber] = useState<number | null>(null);
   const [subscriptions, setSubscriptions] = useState<ReadonlySet<number>>(new Set());
@@ -273,7 +275,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
         }
       }
       const loaded = snapshot;
-      const nextFilterKey = reviewFilterKey(cwd, loaded.repositoryId, loaded.viewer);
+      const nextFilterKey = reviewFilterKey(projectIdentity, loaded.repositoryId, loaded.viewer);
       if (filterKey.current !== nextFilterKey) {
         filterKey.current = nextFilterKey;
         nextFilters = readReviewFilters(nextFilterKey);
@@ -314,7 +316,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
       }
     });
     return () => { sequence.current++; controller.abort(); };
-  }, [cwd, expectedViewer, state, period, scope, repo, attempt, load, clearPrivateView, accessLost]);
+  }, [cwd, projectIdentity, expectedViewer, state, period, scope, repo, attempt, load, clearPrivateView, accessLost]);
 
   useEffect(() => {
     if (!seedFor) return;

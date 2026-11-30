@@ -171,22 +171,22 @@ fn flow_dirs(root: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// The card of one package, with its parsed `flow.json` when that parsed.
-fn card_for(name: &str, dir: &Path) -> (FlowCard, Option<Value>) {
-    let Some(text) = read_inside(dir, "flow.json") else {
+fn card_from_files(name: &str, mut read: impl FnMut(&str) -> Option<String>) -> (FlowCard, Option<Value>) {
+    let Some(text) = read("flow.json") else {
         return (parse::broken_card(name, "flow.json is missing, unreadable or too large".to_string()), None);
     };
     let flow = match parse::parse_flow_json(&text) {
         Ok(flow) => flow,
         Err(e) => return (parse::broken_card(name, e), None),
     };
-    let criteria_total = read_inside(dir, "acceptance-criteria.md")
+    let criteria_total = read("acceptance-criteria.md")
         .map(|md| parse::parse_criteria(&md, &Default::default(), &Default::default()).len());
     (parse::card_from_value(&flow, name, criteria_total), Some(flow))
 }
 
 pub fn list_flows(cwd: &Path) -> Result<Vec<FlowCard>, String> {
     let Some(root) = flows_root(cwd)? else { return Ok(Vec::new()) };
-    Ok(flow_dirs(&root).iter().map(|(name, dir)| card_for(name, dir).0).collect())
+    Ok(flow_dirs(&root).iter().map(|(name, dir)| card_from_files(name, |file| read_inside(dir, file)).0).collect())
 }
 
 /// Read one flow by its package name (exact match, never by id).
@@ -197,33 +197,36 @@ pub fn get_flow(cwd: &Path, package: &str) -> Result<FlowDetail, String> {
         if name != package {
             continue;
         }
-        // flow.json is parsed once, for the card and the body alike.
-        let (card, flow) = card_for(&name, &dir);
-        let body = flow.as_ref().map(parse::body_from_value);
-        let (kinds, confirmed) = body.as_ref().map(|b| (b.kinds.clone(), b.confirmed.clone())).unwrap_or_default();
-        let criteria = read_inside(&dir, "acceptance-criteria.md")
-            .map(|md| parse::parse_criteria(&md, &kinds, &confirmed))
-            .unwrap_or_default();
-        let journal_md = read_inside(&dir, "journal.md").map(|md| parse::parse_journal(&md)).unwrap_or_default();
-        let (tasks, signatures, completion_attempts, history) = match body {
-            Some(b) => (b.tasks, b.signatures, b.completion_attempts, b.history),
-            None => Default::default(),
-        };
-        return Ok(FlowDetail {
-            card,
-            criteria,
-            tasks,
-            journal: parse::merge_journal(journal_md, history),
-            docs: FlowDocs {
-                description: read_inside(&dir, "description.md"),
-                plan: read_inside(&dir, "plan.md"),
-                context: read_inside(&dir, "context.md"),
-            },
-            signatures,
-            completion_attempts,
-        });
+        return Ok(detail_from_files(&name, |file| read_inside(&dir, file)));
     }
     Err(format!("Flow {package} was not found"))
+}
+
+pub(super) fn detail_from_files(name: &str, mut read: impl FnMut(&str) -> Option<String>) -> FlowDetail {
+    let (card, flow) = card_from_files(name, &mut read);
+    let body = flow.as_ref().map(parse::body_from_value);
+    let (kinds, confirmed) = body.as_ref().map(|b| (b.kinds.clone(), b.confirmed.clone())).unwrap_or_default();
+    let criteria = read("acceptance-criteria.md")
+        .map(|md| parse::parse_criteria(&md, &kinds, &confirmed))
+        .unwrap_or_default();
+    let journal_md = read("journal.md").map(|md| parse::parse_journal(&md)).unwrap_or_default();
+    let (tasks, signatures, completion_attempts, history) = match body {
+        Some(b) => (b.tasks, b.signatures, b.completion_attempts, b.history),
+        None => Default::default(),
+    };
+    FlowDetail {
+        card,
+        criteria,
+        tasks,
+        journal: parse::merge_journal(journal_md, history),
+        docs: FlowDocs {
+            description: read("description.md"),
+            plan: read("plan.md"),
+            context: read("context.md"),
+        },
+        signatures,
+        completion_attempts,
+    }
 }
 
 /// Refuse unless `package` is one existing flow package under `cwd`.
@@ -238,14 +241,22 @@ pub fn require_flow_dir(cwd: &Path, package: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn flows_list(cwd: String) -> Result<Vec<FlowCard>, String> {
+pub async fn flows_list(view: Webview, cwd: String) -> Result<Vec<FlowCard>, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        remote.require_cwd(&cwd)?;
+        return tauri::async_runtime::spawn_blocking(move || remote.list_flows()).await.map_err(|e| e.to_string())?;
+    }
     tauri::async_runtime::spawn_blocking(move || list_flows(Path::new(&cwd)))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn flows_get(cwd: String, dir: String) -> Result<FlowDetail, String> {
+pub async fn flows_get(view: Webview, cwd: String, dir: String) -> Result<FlowDetail, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        remote.require_cwd(&cwd)?;
+        return tauri::async_runtime::spawn_blocking(move || remote.get_flow(&dir)).await.map_err(|e| e.to_string())?;
+    }
     tauri::async_runtime::spawn_blocking(move || get_flow(Path::new(&cwd), &dir))
         .await
         .map_err(|e| e.to_string())?
@@ -264,10 +275,15 @@ pub fn prepare_action(cwd: &Path, package: &str, action: &actions::FlowAction) -
 #[tauri::command]
 pub async fn flows_action(
     app: AppHandle,
+    view: Webview,
     cwd: String,
     dir: String,
     action: actions::FlowAction,
 ) -> Result<actions::ActionResult, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        remote.require_cwd(&cwd)?;
+        return tauri::async_runtime::spawn_blocking(move || remote.flow_action(&dir, &action)).await.map_err(|e| e.to_string())?;
+    }
     // Everything here blocks (the listing, the first login-env capture, the
     // settings file, keryx itself): none of it runs on an async worker.
     tauri::async_runtime::spawn_blocking(move || {
@@ -287,6 +303,15 @@ pub fn flows_watch(
     state: State<'_, watch::FlowWatchers>,
     cwd: String,
 ) -> Result<(), String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(&app, &view)? {
+        remote.require_cwd(&cwd)?;
+        let label = view.label().to_string();
+        let handle = app.clone();
+        state.start_poll(app, view.label(), cwd, std::time::Duration::from_secs(15), move || {
+            if handle.state::<crate::projects::ProjectWindows>().is_front(&label) { remote.flow_snapshot() } else { None }
+        });
+        return Ok(());
+    }
     state.start(app, view.label(), &cwd)
 }
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { errMessage } from "../lib/format";
-import { pickFolder } from "../platform/commands";
+import { useProjectLocation } from "./ProjectLocation";
 import { addLinkedProject, listLinkedProjects, removeLinkedProject, type LinkedProject, type LinkedProjectsResult } from "../platform/linkedProjects";
 
 /** One line of what keryx read about a linked project: its stack, its keryx context, its agent rules. */
@@ -47,8 +47,9 @@ export function LinkedProjectsSettings({ cwd }: { cwd: string }) {
     // Unmounting or a new `cwd` retires this load.
     return () => { latest.current += 1; };
   }, [cwd]);
+  const { chooseFolder } = useProjectLocation();
   const add = async () => {
-    const folder = await pickFolder("Link a folder to this project");
+    const folder = await chooseFolder("Link a folder to this project");
     if (folder) await run("add", () => addLinkedProject(cwd, folder));
   };
   return (

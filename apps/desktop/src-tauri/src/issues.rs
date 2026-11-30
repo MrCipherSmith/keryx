@@ -1,5 +1,5 @@
 //! Issues runs a fixed CLI verb in the project registered to the calling webview.
-use crate::{projects::ProjectWindows, review::invoke_review};
+use crate::{projects::ProjectWindows, review::invoke_review, ssh_workspace::RemoteProject};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Webview};
 
@@ -37,11 +37,31 @@ pub fn issues_take_transfer(app: AppHandle, view: Webview) -> Option<Value> {
     app.state::<IssueTransfers>().0.lock().ok()?.remove(&cwd)
 }
 
+// A checkout returned by the remote Issues CLI has a host-local absolute path. Keep both the
+// destination view and its pending intent bound to the same host as the invoking project.
+fn transfer_destination(host: Option<&str>, target: &str) -> Result<String, String> {
+    let invalid = "Invalid issue checkout.";
+    let path = match (host, target.strip_prefix("ssh:")) {
+        (Some(host), Some(identity)) => {
+            let (other, path) = identity.split_once(':').ok_or(invalid)?;
+            if other != host { return Err(invalid.into()); }
+            path
+        }
+        (None, Some(_)) => return Err(invalid.into()),
+        (_, None) => target,
+    };
+    if !std::path::Path::new(path).is_absolute() || path.len() > 4096 || path.chars().any(char::is_control) {
+        return Err(invalid.into());
+    }
+    Ok(host.map_or_else(|| path.to_owned(), |host| format!("ssh:{host}:{path}")))
+}
+
 #[tauri::command]
 pub async fn issues_transfer(app: AppHandle, view: Webview, target: String, intent: Value) -> Result<(), String> {
     let projects = app.state::<ProjectWindows>();
-    if projects.cwd_for(view.label()).is_none() || !std::path::Path::new(&target).is_absolute()
-        || intent.to_string().len() > 16384 || !matches!(intent.get("action").and_then(Value::as_str), Some("open-session"|"prepare-flow"|"open-flow")) {
+    let remote = RemoteProject::for_view(&app, &view)?;
+    let target = transfer_destination(remote.as_ref().map(|remote| remote.host.as_str()), &target)?;
+    if projects.cwd_for(view.label()).is_none() || intent.to_string().len() > 16384 || !matches!(intent.get("action").and_then(Value::as_str), Some("open-session"|"prepare-flow"|"open-flow")) {
         return Err("Invalid issue navigation.".into());
     }
     {
@@ -63,6 +83,16 @@ pub async fn issues_transfer(app: AppHandle, view: Webview, target: String, inte
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn issue_transfers_keep_the_source_host() {
+        assert_eq!(transfer_destination(Some("box"), "/repo").unwrap(), "ssh:box:/repo");
+        assert_eq!(transfer_destination(Some("box"), "ssh:box:/repo").unwrap(), "ssh:box:/repo");
+        assert!(transfer_destination(Some("box"), "ssh:other:/repo").is_err());
+        assert!(transfer_destination(None, "ssh:box:/repo").is_err());
+        assert_eq!(transfer_destination(None, "/repo").unwrap(), "/repo");
+        assert!(transfer_destination(Some("box"), "repo").is_err());
+    }
+
     #[test]
     fn restricted_argv_preserves_request_as_data() {
         let body = serde_json::json!({"search": "--help"});

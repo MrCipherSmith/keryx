@@ -443,6 +443,12 @@ impl PtyManager {
     }
 
     pub fn open(&self, spec: OpenSpec<'_>) -> Result<Arc<Pty>, String> {
+        let cwd = spec.cwd;
+        self.open_in(spec, cwd)
+    }
+
+    /// A remote PTY displays the remote cwd, while its OpenSSH client starts on the Desktop.
+    pub(crate) fn open_in(&self, spec: OpenSpec<'_>, local_cwd: &Path) -> Result<Arc<Pty>, String> {
         let size = PtySize { rows: spec.rows.max(1), cols: spec.cols.max(1), pixel_width: 0, pixel_height: 0 };
         let pair = native_pty_system().openpty(size).map_err(|e| format!("Could not open a terminal: {e}"))?;
         let shell = user_shell(spec.env);
@@ -473,7 +479,7 @@ impl PtyManager {
             }
         }
         cmd.env_remove("TERM_PROGRAM_VERSION");
-        cmd.cwd(spec.cwd);
+        cmd.cwd(local_cwd);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("Could not start {shell}: {e}"))?;
         drop(pair.slave);
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;

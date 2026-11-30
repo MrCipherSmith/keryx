@@ -12,14 +12,13 @@ import {
   windowInitialCwd,
   windowOpenProject,
 } from "./platform/commands";
-import { applyTheme, setPrefs, MOD } from "./lib/prefs";
+import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
 import { Dialog, EmptyState, overlayOpen } from "./components/ui";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { SettingsView } from "./shell/SettingsView";
 import { Welcome } from "./shell/Welcome";
-import { SshProjectWindow } from "./shell/SshProject";
 import { AddProject } from "./shell/AddProject";
 import { projectConfigs, projectTarget, rememberProject, type ProjectConfig } from "./shell/projectConfig";
 import { UpdateBanner } from "./shell/UpdateBanner";
@@ -57,6 +56,10 @@ import type { ComposerHandle } from "./session/Composer";
 import { ProvidersDialog, useProvidersDialog, type ProvidersApi } from "./session/ProvidersDialog";
 import { SessionView } from "./session/SessionView";
 import { modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpSession";
+import { DesktopImagePreviews } from "./components/Markdown";
+import { ProjectLocationProvider } from "./project/ProjectLocation";
+import { showTerminalTab } from "./panels/panelBus";
+import { ptyOpenRun } from "./platform/panels";
 import { ProjectMenu } from "./project/ProjectMenu";
 import { GitHubIntegrations, ProjectGitHubSettings } from "./project/GitHubSettings";
 import { TelegramServeSettings } from "./project/TelegramServeSettings";
@@ -66,7 +69,7 @@ import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders } from "./acp/providers";
-import { projectRegister, projectSwitch } from "./platform/projects";
+import { projectRegister, projectSwitch, returnToLocalProject } from "./platform/projects";
 import { projectActivity, useProjectRail } from "./shell/projectRail";
 
 const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
@@ -79,7 +82,7 @@ export function App() {
   const [prompt, setPrompt] = useState<{ title: string; resolve: (v: string | null) => void } | null>(null);
 
   useEffect(() => {
-    applyTheme();
+    const stopAppearance = watchAppearance();
     void windowInitialCwd()
       .then(target => {
         const unknownRemote = target?.startsWith("ssh:") && (!isTauri() || !projectConfigs().some(project => projectTarget(project) === target));
@@ -87,7 +90,7 @@ export function App() {
       })
       .catch(() => setCwd(null));
     if (!isTauri()) setFolderPrompter((title) => new Promise((resolve) => setPrompt({ title, resolve })));
-    return () => setFolderPrompter(null);
+    return () => { stopAppearance(); setFolderPrompter(null); };
   }, []);
 
   useEffect(() => {
@@ -116,11 +119,13 @@ export function App() {
   if (cwd === undefined) return null;
   return (
     <>
-      {config?.host !== undefined ? (
-        <SshProjectWindow key={cwd} project={{ ...config, host: config.host }} onAddProject={showAddProject} onClose={() => setCwd(null)} />
-      ) : cwd ? (
+      {cwd ? (
         // Keyed by folder so switching folders gets a fresh keryx process.
-        <ProjectWindow key={cwd} cwd={cwd} config={config} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
+        <ProjectLocationProvider key={cwd} cwd={config?.path ?? cwd} host={config?.host} identity={cwd}>
+          <DesktopImagePreviews.Provider value={!config?.host}>
+            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
+          </DesktopImagePreviews.Provider>
+        </ProjectLocationProvider>
       ) : welcomeSettings ? (
         <div className="standalone">
           <div className="welcome-drag" data-tauri-drag-region />
@@ -225,11 +230,12 @@ function useNarrow(px: number): boolean {
 
 type Status = { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
 
-function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProject }: {
-  cwd: string; config?: ProjectConfig; onAddProject: () => void; onOpenProject: (cwd: string) => void; onCloseProject: () => void;
+function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onCloseProject }: {
+  identity: string; cwd: string; config?: ProjectConfig; onAddProject: () => void; onOpenProject: (cwd: string) => void; onCloseProject: () => void;
 }) {
   const projectName = config?.name ?? basename(cwd);
-  const s = useAcpSession(cwd, undefined, config?.references);
+  const host = config?.host;
+  const s = useAcpSession(cwd, host, config?.references, identity);
   const [confirmClose, setConfirmClose] = useState(false);
   const flows = useFlows(cwd);
   const providers = useProvidersDialog();
@@ -273,7 +279,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
   const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
   const [palette, setPalette] = useState<string | null>(null);
   const [enrich, setEnrich] = useState(false);
-  const runProject = useProjectRunner(cwd, s.keryxPath);
+  const runProject = useProjectRunner(cwd, host && s.keryxPath ? "keryx" : s.keryxPath);
   const rebuildGraph = useCallback(() => new Promise<boolean>(resolve => {
     void runProject(["gdgraph", "build"], "Build Metaproject graph", code => resolve(code === 0))
       .then(started => { if (!started) resolve(false); });
@@ -288,7 +294,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
   const refreshGitHubAccount = useCallback(async () => {
     const revision = ++accountRevision.current;
     try {
-      registration.current ??= projectRegister(cwd).catch((failure: unknown) => {
+      registration.current ??= projectRegister(identity).catch((failure: unknown) => {
         registration.current = null;
         throw failure;
       });
@@ -300,7 +306,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
     } catch (failure) {
       if (revision === accountRevision.current) setGitHubAccountError(errMessage(failure));
     }
-  }, [cwd]);
+  }, [cwd, identity]);
 
   useEffect(() => {
     const refresh = () => void refreshGitHubAccount();
@@ -313,20 +319,29 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
   }, [refreshGitHubAccount]);
 
   const activity = useMemo(() => projectActivity(s.marks), [s.marks]);
-  const { recents, projects, live, removeProject } = useProjectRail(cwd, activity);
+  const { recents, projects, live, removeProject } = useProjectRail(identity, activity);
 
   /** Switch to another project; the one we leave keeps running in its own (hidden) window. */
   const switchProject = useCallback(
     (p: string) => {
-      if (p === cwd) return;
+      if (p === identity) return;
       void projectSwitch(p)
         .then((done) => {
           if (!done) onOpenProject(p);
         })
         .catch((e: unknown) => s.notify("error", `Could not open ${basename(p)}: ${e instanceof Error ? e.message : String(e)}`));
     },
-    [cwd, onOpenProject, s],
+    [identity, onOpenProject, s],
   );
+
+  const closeProject = async () => {
+    try {
+      if (host) await returnToLocalProject();
+      onCloseProject();
+    } catch (error) {
+      s.notify("error", `Could not disconnect from ${host}: ${errMessage(error)}`);
+    }
+  };
 
   const openSettings = useCallback((tab: "appearance" | "integrations" = "appearance") => {
     if (view !== "settings") {
@@ -349,6 +364,14 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
       else if (settingsReturn.current === "session") composer.current?.focus();
     });
   }, []);
+
+  const remoteLogin = host ? async () => {
+    const login = ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
+    const tab = await ptyOpenRun(cwd, login, `GitHub sign-in · ${host}`, 100, 30);
+    settingsProjectReturn.current = false;
+    closeSettings();
+    showTerminalTab(tab);
+  } : undefined;
 
   const openProjectSettings = useCallback(() => {
     setProjectSettings(true);
@@ -514,13 +537,13 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
 
   const status = useMemo<Status>(() => {
     if (s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell") {
-      return { tone: "warn", label: "Incompatible", detail: "This keryx cannot run the app. Restart it or choose another keryx in Settings." };
+      return { tone: "warn", label: "Incompatible", detail: host ? `Update Keryx on ${host} and reconnect.` : "This keryx cannot run the app. Restart it or choose another keryx in Settings." };
     }
-    if (state.phase === "starting") return { tone: "idle", label: "Starting" };
-    if (state.phase === "exited") return { tone: "danger", label: "Stopped", detail: "keryx is not running" };
+    if (state.phase === "starting") return { tone: "idle", label: host ? "Connecting" : "Starting" };
+    if (state.phase === "exited") return { tone: "danger", label: host ? "Disconnected" : "Stopped", detail: host ? `SSH session on ${host} has stopped` : "keryx is not running" };
     if (state.busy) return { tone: "busy", label: "Working" };
     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
-  }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal]);
+  }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
@@ -575,7 +598,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
     items.push({ id: "k-wiki-enrich", group: "Run", label: "keryx wiki enrich…", detail: "Fill draft pages with a model: one job or waves", icon: "wand", run: () => setEnrich(true) });
     items.push({ id: "p-open", group: "Projects", label: "Add Project…", icon: "folderOpen", hint: `${MOD}O`, run: () => void openFolder() });
     for (const r of recents) {
-      if (r === cwd) continue;
+      if (r === identity) continue;
       items.push({ id: `p-${r}`, group: "Projects", label: basename(r), detail: r, icon: "folder", run: () => switchProject(r) });
     }
     items.push(
@@ -584,7 +607,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
       { id: "t-dark", group: "Appearance", label: "Theme: Dark", icon: "moon", run: () => setPrefs({ theme: "dark" }) },
     );
     return items;
-  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, cwd, openFolder, switchProject, fillComposer, runProject]);
+  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, cwd, identity, openFolder, switchProject, fillComposer, runProject]);
 
   const topPermission = s.permissions[0];
   const topAsk = s.asks[0];
@@ -606,7 +629,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
   const currentNotice = !reviewDisconnected && reviewNotice?.binding === reviewViewer ? reviewNotice : undefined;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
   // Links Desktop remembered from v2 launches; v3 starts are turns in the session, so nothing is added here any more.
-  const [reviewLinks] = useState(() => readSessionReviewLinks(cwd));
+  const [reviewLinks] = useState(() => readSessionReviewLinks(identity));
   const openOriginReviewSession = useCallback(async (sessionId: string) => {
     if (!(await s.loadSession(sessionId))) {
       throw new Error("The originating session could not be opened in this project.");
@@ -724,16 +747,17 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
   const reviewSlots = useMemo(() => {
     if (reviewDisconnected || !sessionReviews.length) return { pinned: undefined, pinnedKeys: undefined, cards: undefined };
     const { pinned, timeline } = splitReviewCards(oneCardPerRange(sessionReviews), activeReviews);
+    const placeKey = (link: SessionReviewLink) => host ? JSON.stringify([identity, link.sessionId, link.id]) : `${link.sessionId}:${link.id}`;
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
       memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
-      pinnedKeys: pinned.map(link => `${link.sessionId}:${link.id}`),
+      pinnedKeys: pinned.map(placeKey),
       // Oldest round first: each round claims the first start message after the previous round's (see reviewCardPlacement).
-      cards: [...timeline].reverse().map(link => ({ key: `${link.sessionId}:${link.id}`, group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
+      cards: [...timeline].reverse().map(link => ({ key: placeKey(link), group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
-  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, view, continueSessionReview, markReviewActive, openInReviews]);
+  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews]);
   const sessionTitle = reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) || "New session";
   // The title bar names the project and the view; the page below keeps only its own toolbar.
   const title =
@@ -762,6 +786,8 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
     <AppShell
       cwd={cwd}
+      identity={identity}
+      host={host}
       recents={recents}
       view={view}
       onView={go}
@@ -791,13 +817,13 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
       onOpenFolder={() => void openFolder()}
       onSwitchProject={switchProject}
       onNewWindow={(p) => void windowOpenProject(p)}
-      onCloseProject={() => activity !== "idle" || s.hasQueuedWork || composer.current?.hasDrafts() ? setConfirmClose(true) : onCloseProject()}
+      onCloseProject={() => activity !== "idle" || s.hasQueuedWork || composer.current?.hasDrafts() ? setConfirmClose(true) : void closeProject()}
       onPalette={() => setPalette("")}
       actions={<ProjectMenu run={runProject} onEnrich={() => setEnrich(true)} />}
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} s={s} cwd={cwd} projectName={projectName} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
+        <SessionView ref={composer} s={s} cwd={cwd} host={host} projectName={projectName} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />
@@ -849,7 +875,9 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
       </div>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} integrations={<GitHubIntegrations onRemoteLogin={remoteLogin} />} telegramIntegration={host
+            ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
+            : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>
       ) : null}
 
@@ -888,7 +916,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
 
       {confirmClose && <Dialog title="Close this project?" onClose={() => setConfirmClose(false)} footer={<>
         <button className="btn" data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</button>
-        <button className="btn btn-danger" onClick={onCloseProject}>Discard and close</button>
+        <button className="btn btn-danger" onClick={() => void closeProject()}>Discard and close</button>
       </>}>
         <p>Closing stops any active work and discards drafts and queued messages.</p>
       </Dialog>}
@@ -898,6 +926,8 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
 
       {s.fatal && !(s.fatalHidden && (s.fatal.kind === "incompatible" || s.fatal.kind === "noShell")) ? (
         <FatalDialog
+          host={host}
+          onRestart={s.restart}
           fatal={s.fatal}
           agentVersion={state.agentVersion}
           onContinue={s.continueAnyway}
@@ -910,7 +940,7 @@ function ProjectWindow({ cwd, config, onAddProject, onOpenProject, onCloseProjec
           }}
           onClose={() => {
             void acpStop();
-            onCloseProject();
+            void closeProject();
           }}
         />
       ) : null}

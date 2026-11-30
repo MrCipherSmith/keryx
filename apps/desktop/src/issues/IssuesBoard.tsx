@@ -1,3 +1,4 @@
+import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayReason, issueKey, issueViewerKey, type IssueRef, type IssueViewer } from "../../../../src/integrations/issues-contract";
 import { boundSessionIndex, type SessionInfo } from "../acp/types";
@@ -60,7 +61,8 @@ function VerifiedBoard({ viewer, verifyAgain, ...props }: Props & {viewer: Issue
   const account = "keryx.issues." + issueViewerKey(viewer);
   // The source is the project's and the account's: switching it in one project leaves the others alone.
   // A source stored per account by an earlier Desktop is read as this project's until one is chosen here.
-  const sourceKey = account + ".source." + JSON.stringify(props.cwd);
+  const { identity } = useProjectLocation();
+  const sourceKey = account + ".source." + JSON.stringify(identity ?? props.cwd);
   const [denied, setDenied] = useState("");
   const [source, setSource] = useState<Source>(() => {
     const value = stored(sourceKey) ?? stored(account + ".source");
