@@ -590,12 +590,32 @@ export function keryxReviewInvocations(line: string, cwd: string): ReviewInvocat
   return found.map((invocation) => ({ ...invocation, alone }));
 }
 
+/**
+ * `command` without the bodies of its heredocs. A heredoc body is data fed to a program (a script, a file being
+ * written), not commands: a test file or a help text written through one that holds a line starting `keryx review …`
+ * must not read as a review the session ran. The opening line stays; the body and its terminator line are dropped.
+ */
+export function stripHeredocBodies(command: string): string {
+  const kept: string[] = [];
+  let terminator: string | undefined;
+  for (const line of command.split("\n")) {
+    if (terminator !== undefined) {
+      if (line.trim() === terminator) terminator = undefined;
+      continue;
+    }
+    kept.push(line);
+    const opened = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
+    if (opened !== null) terminator = opened[2];
+  }
+  return kept.join("\n");
+}
+
 /** The shell line of a tool call, when it is a shell tool's (`{ command }`); undefined for any other tool. */
 function executedCommand(call: { name?: string | undefined; arguments: string }): string | undefined {
   if (call.name === undefined || !SHELL_TOOL_NAMES.has(call.name)) return undefined;
   try {
     const parsed = JSON.parse(call.arguments) as { command?: unknown };
-    return typeof parsed?.command === "string" ? parsed.command : undefined;
+    return typeof parsed?.command === "string" ? stripHeredocBodies(parsed.command) : undefined;
   } catch {
     return undefined;
   }

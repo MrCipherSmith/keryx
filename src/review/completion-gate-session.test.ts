@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { decideReviewGate, findReviewGateState, keryxReviewInvocations, sessionBinding } from "./completion-gate";
+import { decideReviewGate, findReviewGateState, keryxReviewInvocations, reviewRunSeenInHistory, sessionBinding, stripHeredocBodies } from "./completion-gate";
 import { openReviewRound, updateReviewRound } from "./review-state";
 
 let root: string;
@@ -101,4 +101,13 @@ test("a package named through a shell variable names the package", () => {
   expect(found[0]?.args).toContain(".metaproject/reviews/2026-r05");
   const braced = keryxReviewInvocations('PKG=".metaproject/reviews/2026-r05" keryx review status ${PKG}', root);
   expect(braced[0]?.args).toContain(".metaproject/reviews/2026-r05");
+});
+
+test("a line that starts `keryx review` inside a heredoc body is data, not a review the session ran", () => {
+  const command = "python3 - <<'EOF'\nbody = 1\nkeryx review ledger build --package $P\nEOF";
+  expect(stripHeredocBodies(command)).toBe("python3 - <<'EOF'");
+  const history = [{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "cat > t.sh <<EOF\nkeryx review start --pr 1\nEOF" }) }] }];
+  expect(reviewRunSeenInHistory(history)).toBe(false);
+  // Commands around the heredoc still count, and a here-string is not a heredoc.
+  expect(reviewRunSeenInHistory([{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "keryx review status pr-1 <<< x\nkeryx review start" }) }] }])).toBe(true);
 });
