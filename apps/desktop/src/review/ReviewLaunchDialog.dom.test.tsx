@@ -7,16 +7,23 @@ import type { ReviewLaunchDialogProps } from "./ReviewLaunchDialog";
 import { reviewLaunchTarget } from "./prWork";
 
 let root: Root;
-let render: (props: ReviewLaunchDialogProps) => Promise<void>;
+let render: (props: ReviewLaunchDialogProps, location?: { host?: string }) => Promise<void>;
 let act: (work: () => void | Promise<void>) => Promise<void>;
 beforeAll(async () => {
   registerDom();
   const React = await import("react");
   act = React.act as unknown as typeof act;
-  const { ReviewLaunchDialog } = await import("./ReviewLaunchDialog");
+  const { ReviewLaunchDialog, SessionReviewDeadlineSupport } = await import("./ReviewLaunchDialog");
+  const { ProjectLocationProvider } = await import("../project/ProjectLocation");
   const host = document.body.appendChild(document.createElement("div"));
   root = (await import("react-dom/client")).createRoot(host);
-  render = props => act(async () => { root.render(React.createElement(ReviewLaunchDialog, props)); });
+  render = (props, location) => act(async () => {
+    const dialog = React.createElement(ReviewLaunchDialog, props);
+    root.render(location ? React.createElement(ProjectLocationProvider, {
+      host: location.host, cwd: "/project", identity: "/project",
+      children: React.createElement(SessionReviewDeadlineSupport.Provider, { value: false }, dialog),
+    }) : dialog);
+  });
 });
 beforeEach(async () => { await act(async () => root.render(null)); });
 afterAll(async () => { await act(async () => root.unmount()); await unregisterDom(); });
@@ -195,4 +202,15 @@ test("/review without a target in a PR-bound session opens with that PR preselec
   expect(hints).toEqual([url]);
   expect(document.querySelector<HTMLInputElement>("input.text-input")?.value).toBe(url);
   expect(select("Pull request").value).toBe("14");
+});
+
+
+test("review launch escapes the board container and points legacy SSH sessions to their remote CLI", async () => {
+  await render(defaults, { host: "geekom" });
+  expect(document.querySelector('[role="dialog"]')?.parentElement?.parentElement).toBe(document.body);
+  expect(document.querySelector('[role="dialog"] [data-review-board-dialog]')).not.toBeNull();
+  expect(document.body.textContent).toContain("Update the Keryx CLI on geekom and reopen this SSH project");
+  expect(limit("Time limit (minutes)").disabled).toBe(true);
+  await render(defaults, {});
+  expect(document.body.textContent).toContain("Select a newer Keryx CLI in Desktop settings");
 });

@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { useProjectLocation } from "../project/ProjectLocation";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AUTO_MAX_MINUTES } from "../../../../src/review/plan-limits";
 import { defaultDeskReviewMinutes, DEFAULT_REVIEW_PARALLEL, DESK_MAX_PARALLEL, DESK_MAX_POOL_MODELS, DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../../src/review/desk-run-options";
@@ -13,6 +15,12 @@ import "./ReviewLaunchDialog.css";
 
 /** Absent in the detached-run launch form. Live session reviews have different execution limits. */
 export const SessionReviewDeadlineSupport = createContext<boolean | null>(null);
+
+export function reviewDeadlineUpgrade(host?: string): string {
+  return host
+    ? `Update the Keryx CLI on ${host} and reopen this SSH project to use a review time limit.`
+    : "Select a newer Keryx CLI in Desktop settings to use a review time limit.";
+}
 
 export interface ReviewLaunchModel {
   provider: string;
@@ -198,6 +206,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const [adaptive, setAdaptive] = useState(true);
   const [autoPublish, setAutoPublish] = useState(false);
   const sessionDeadline = useContext(SessionReviewDeadlineSupport);
+  const { host } = useProjectLocation();
   const [draftLimits, setDraftLimits] = useState({ maxWaves: "0", maxMinutes: "0", maxParallel: String(DEFAULT_REVIEW_PARALLEL), maxTokens: "0" });
   const [chosenFlow, setChosenFlow] = useState<string>();
   const [pools, setPools] = useState<DeskReviewOptions["modelPools"]>({ strong: [], middle: [], light: [] });
@@ -241,7 +250,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
         if (field.key === "maxTokens") return { ...field, ...parsed, invalid: parsed.number > 0,
           message: "Session reviews cannot enforce a hard token limit. 0 runs without a token limit." };
         if (field.key === "maxMinutes") return { ...field, ...parsed, invalid: parsed.number > 0 && !sessionDeadline,
-          message: sessionDeadline ? "0 = no session time limit" : "Select a newer Keryx CLI to use a time limit. 0 runs without one." };
+          message: sessionDeadline ? "0 = no session time limit" : `${reviewDeadlineUpgrade(host)} 0 runs without one.` };
       }
       if (sessionDeadline === null && field.key === "maxTokens") return { ...field, ...parsed,
         label: "Reported token threshold", message: parsed.invalid ? parsed.message : `0 = no threshold. ${reportedTokenHelp}` };
@@ -277,12 +286,12 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
     setApplyError("");
     setLookup({ hint });
   }
-  return <div className="review-launch-overlay"><Dialog title="Run review" icon="pr" width={680} onClose={applying ? null : onClose} footer={<>
+  return createPortal(<div className="review-launch-overlay"><Dialog title="Run review" icon="pr" width={680} onClose={applying ? null : onClose} footer={<>
     <button type="button" className="btn btn-sm" disabled={applying} onClick={onClose}>Cancel</button>
     <button type="button" className="btn btn-sm btn-primary" disabled={applying || !valid || card?.state !== "open" || !card?.baseSha || !card?.headSha}
       onClick={() => void apply()}>{applying ? "Starting review…" : "Start review"}</button>
   </>}>
-    <fieldset className="review-launch-body" disabled={applying}>
+    <fieldset className="review-launch-body" data-review-board-dialog disabled={applying}>
       <section className="review-launch-section">
         {fixedTarget ? <p className="field-hint">{fixedTarget.repo} #{fixedTarget.card.number} · {fixedTarget.card.title}</p> : <>
         <label htmlFor={id + "-target"}>Find pull request</label>
@@ -357,5 +366,5 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
       {card && (!card.baseSha || !card.headSha) && <p role="alert" className="inline-banner tone-warn">The PR revision is unavailable. Find the pull request again.</p>}
       {applyError && <p className="inline-banner tone-warn" role="alert">{applyError}</p>}
     </fieldset>
-  </Dialog></div>;
+  </Dialog></div>, document.body);
 }
