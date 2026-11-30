@@ -267,8 +267,6 @@ test("a Desktop single-reviewer run is not redirected into managed-review comple
   }
 });
 
-/** A text-only provider: every round answers `reply` and ends, so the gate is what keeps a turn going. */
-const textOnly = (reply: string): ProviderPort => scriptedProvider([[{ kind: "text_delta", text: reply }, { kind: "model_end" }], [{ kind: "text_delta", text: reply }, { kind: "model_end" }], [{ kind: "text_delta", text: reply }, { kind: "model_end" }]]);
 
 async function turns(lines: string[], over: Partial<AgentDeps>): Promise<{ history: NormalizedMessage[]; system: string[] }> {
   const system: string[] = [];
