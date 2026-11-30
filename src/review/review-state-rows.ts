@@ -51,6 +51,7 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, number: number):
   const published = record.publications.some(publication => publication.round === round.number);
   return {
     ...(budget && { sessionBudget: budget }),
+    ...(elapsed && { sessionTimeExpired: true }),
     ...(round.deadline && { sessionDeadline: round.deadline }),
     ...(round.sessionId ? { sessionId: round.sessionId } : {}),
     id: `${record.id}#${round.number}`,

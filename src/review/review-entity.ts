@@ -19,6 +19,8 @@ export interface ReviewAttemptSummary {
   sessionBudget?: Pick<DeskReviewOptions, "maxTokens" | "maxMinutes">;
   /** The original session turn's deadline, including any time before the round was recorded. */
   sessionDeadline?: string;
+  /** An unfinished review.json round passed its saved time limit. */
+  sessionTimeExpired?: true;
   sessionId?: string;
   id: string;
   round: number;
@@ -106,7 +108,7 @@ const FINISHED: ReadonlySet<DeskRunState> = new Set(["completed", "partial", "bu
 /** The state of a Review, derived from its latest attempt. */
 export function reviewState(latest: ReviewAttemptSummary, closed: boolean): ReviewState {
   if (closed) return "closed";
-  if (latest.source === "session" && latest.state === "budget" && !latest.reviewed) return "time_expired";
+  if (latest.sessionTimeExpired) return "time_expired";
   if (latest.state === "queued") return "queued";
   if (latest.state === "running" || latest.state === "cancelling") {
     return latest.state === "running" && latest.source === "manual" && latest.awaitingAnswer ? "needs_answer" : "running";
@@ -168,7 +170,7 @@ export function referenceHead(row: ReviewRow): string | null {
  * accepted (finished, reviewed) result — then that result's attempt, so a failed retry does not undo it. */
 function stateAttempt(attempts: ReviewAttemptSummary[]): ReviewAttemptSummary | undefined {
   const latest = attempts[attempts.length - 1];
-  if (!latest || live(latest) || reviewedResult(latest) || (latest.source === "session" && latest.state === "budget")) return latest;
+  if (!latest || live(latest) || reviewedResult(latest) || latest.sessionTimeExpired) return latest;
   return newest(attempts, a => a.round === latest.round && reviewedResult(a)) ?? latest;
 }
 

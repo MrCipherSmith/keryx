@@ -49,6 +49,7 @@ export function sessionBadgeRuns(projectRoot: string, records: readonly ReviewRe
         ...(attempt.sessionId && { sessionId: attempt.sessionId }),
         source: "session",
         state: attempt.state,
+        ...(attempt.sessionTimeExpired && { timeExpired: true }),
         baseSha: attempt.baseSha,
         headSha: attempt.headSha,
         round: attempt.round,
