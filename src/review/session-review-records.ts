@@ -1,5 +1,3 @@
-import { isSessionId } from "../remote/protocol";
-import { sessionLeaseState } from "../session/lease";
 import { listReviewStates, type ReviewRecord } from "./review-state";
 import { recordMatches, roundAttempts } from "./review-state-rows";
 import type { BadgeRun } from "./board-badges";
@@ -24,19 +22,8 @@ export async function sessionReviewRecords(projectRoot: string, repo: string, re
   }
 }
 
-export function interruptedReviewSession(projectRoot: string, sessionId: string | null | undefined, warnings?: string[]): boolean {
-  if (!isSessionId(sessionId)) return false;
-  try { return sessionLeaseState(projectRoot, sessionId).state === "free"; }
-  catch {
-    // Unreadable ownership is not evidence that a round can safely be resumed.
-    const warning = "Some review sessions could not be checked for an active owner.";
-    if (warnings && !warnings.includes(warning)) warnings.push(warning);
-    return false;
-  }
-}
-
 /** The current durable round and historic results, in the units used by the PR board. */
-export function sessionBadgeRuns(projectRoot: string, records: readonly ReviewRecord[], warnings?: string[]): Map<number, BadgeRun[]> {
+export function sessionBadgeRuns(records: readonly ReviewRecord[], isInterrupted: (sessionId?: string) => boolean): Map<number, BadgeRun[]> {
   const byPr = new Map<number, BadgeRun[]>();
   for (const record of records) {
     if (record.state === "closed") continue;
@@ -54,7 +41,7 @@ export function sessionBadgeRuns(projectRoot: string, records: readonly ReviewRe
         headSha: attempt.headSha,
         round: attempt.round,
         createdAt: attempt.createdAt,
-        interrupted: attempt.state === "running" && interruptedReviewSession(projectRoot, attempt.sessionId, warnings),
+        interrupted: attempt.state === "running" && isInterrupted(attempt.sessionId),
         result: attempt.reviewed ? { reviewed: attempt.reviewed } : null,
         // Only desk-worker drafts can be submitted by the publication dialog.
         ...(attempt.publication === "published" && { publication: "published" }),

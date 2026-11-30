@@ -1,5 +1,3 @@
-import { managedReviewTarget } from "./session-reviews-contract";
-import { stopManagedReviewRound } from "../review/review-state";
 import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
@@ -162,8 +160,8 @@ import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
-import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { settleSessionReviews } from "../review/session/service";
+import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+import { settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
 import { recordSessionReviewRequest, readVisibleSessionReviews, sessionReviewSummaries, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";

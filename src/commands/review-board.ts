@@ -1,3 +1,4 @@
+import { interruptedReviewSession } from "./review-session-lease";
 // Read-only data for the Desktop Review board. The two hosts invoke the same CLI.
 import { readLinkedFlows } from "../review/pr-context";
 import { decodeBoardCursor, splitBoardCard } from "../review/board-transport";
@@ -22,7 +23,7 @@ export async function attachPolledBadges(cwd: string, repo: string, snapshot: Ba
     snapshot.cards = snapshot.cards.filter(({ number }) =>
       !unreadable.has(reviewStateId(repo, number, snapshot.viewer)) && !unreadable.has(reviewStateId(repo, number)));
   }
-  readLocalBadges(snapshot, sessionBadgeRuns(cwd, records));
+  readLocalBadges(snapshot, sessionBadgeRuns(records, id => interruptedReviewSession(cwd, id)));
 }
 
 export async function runReviewBoard(args: string[], cwd = process.cwd()): Promise<void> {
@@ -89,7 +90,7 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
       continue;
     }
     const records = await sessionReviewRecords(cwd, repo, result.repositoryId, result.viewer, result.warnings);
-    const sessionRuns = sessionBadgeRuns(cwd, records, result.warnings);
+    const sessionRuns = sessionBadgeRuns(records, id => interruptedReviewSession(cwd, id, result.warnings));
     attachDeskRunBadges(result, sessionRuns);
     if (!page?.cursor && !continuation.part) {
       try {

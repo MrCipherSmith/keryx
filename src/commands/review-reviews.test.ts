@@ -1,3 +1,4 @@
+import { interruptedReviewSession } from "./review-session-lease";
 import type { BadgeCard } from "../review/board-badges";
 import { sessionBadgeRuns, sessionReviewRecords } from "../review/session-review-records";
 import { Database } from "bun:sqlite";
@@ -344,7 +345,7 @@ test("a saved in-flight round changes from running to interrupted when its sessi
     const readBadge = async () => {
       const card: BadgeCard = { number: key.number, ...first };
       const records = await sessionReviewRecords(root, key.repo, key.repositoryId, key.viewer, []);
-      readLocalBadges({ ...key, cards: [card] }, sessionBadgeRuns(root, records));
+      readLocalBadges({ ...key, cards: [card] }, sessionBadgeRuns(records, id => interruptedReviewSession(root, id)));
       return card.localReview;
     };
     expect(await readBadge()).toMatchObject({ active: true, runState: "running", sessionId: handle.summary.id });
@@ -401,7 +402,7 @@ test.each(["absolute", "legacy"] as const)("the %s session time limit becomes te
   const badge = async () => {
     const card: BadgeCard = { number: key.number, ...first };
     const records = await sessionReviewRecords(root, key.repo, key.repositoryId, key.viewer, []);
-    readLocalBadges({ ...key, cards: [card] }, sessionBadgeRuns(root, records));
+    readLocalBadges({ ...key, cards: [card] }, sessionBadgeRuns(records, id => interruptedReviewSession(root, id)));
     return card.localReview;
   };
   const item = (await read()).reviews[0]!;
@@ -432,7 +433,7 @@ test("a SQLite session token budget keeps its recorded outcome; only a timed-out
   expect(Object.fromEntries(reviews.map(r => [r.number, r.state]))).toEqual({ 12: "ready", 13: "stopped", 14: "time_expired" });
   const records = await sessionReviewRecords(root, key.repo, key.repositoryId, key.viewer, []);
   const cards: BadgeCard[] = [12, 13, 14].map(number => ({ number, ...first }));
-  withStore(store => store.attachBadges({ ...key, cards }, sessionBadgeRuns(root, records)));
+  withStore(store => store.attachBadges({ ...key, cards }, sessionBadgeRuns(records, id => interruptedReviewSession(root, id))));
   expect(cards.map(card => [card.localReview?.runState, card.localReview?.ready])).toEqual([
     ["budget", true], ["budget", false], ["time_expired", false],
   ]);
