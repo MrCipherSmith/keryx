@@ -4,7 +4,9 @@ import { decodeBoardCursor, splitBoardCard } from "../review/board-transport";
 import { parseWatcherKey } from "../review/watcher-project";
 import { readBoardBadges } from "../review/board-badge-read";
 import { attachDeskRunBadges, readLocalActiveReviewNumbers, readLocalBadges } from "../review/desk-run-store";
-import { sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
+import type { BadgeSnapshot } from "../review/board-badges";
+import { reviewStateId } from "../review/review-state-id";
+import { listSessionReviewRecords, sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
 import { parseArgs } from "node:util";
 import { attachAddressedReplies } from "../review/board-addressed-replies";
 import { listActiveReviewCards, listReviewCards } from "../review/board";
@@ -12,6 +14,16 @@ import { readReviewBoardDetail } from "../review/board-detail";
 import { boardGh, boardGraphql, projectGithubConnection, reviewRepositories, selectRepository, writeBoundJson as writeJson, writeBoundJsonText as writeSerialized } from "../review/board-github";
 
 export const BOARD_USAGE = "keryx review board --json [--repo owner/name] [--state open|closed|merged|all | --number N] [--updated-since ISO_TIMESTAMP]\n  keryx review board --json --repositories\n  keryx review board --json --state STATE --page [--cards-only] [--cursor CURSOR] [--repo owner/name]\n  keryx review board --json --repo owner/name --badge-revisions N:BASE:HEAD[,...] --repository-id ID --viewer LOGIN";
+
+/** A polled card without localReview clears its cached badge. Omit only the cards whose record cannot be read. */
+export async function attachPolledBadges(cwd: string, repo: string, snapshot: BadgeSnapshot): Promise<void> {
+  const { records, unreadable } = await listSessionReviewRecords(cwd, repo, snapshot.repositoryId, snapshot.viewer);
+  if (unreadable.size) {
+    snapshot.cards = snapshot.cards.filter(({ number }) =>
+      !unreadable.has(reviewStateId(repo, number, snapshot.viewer)) && !unreadable.has(reviewStateId(repo, number)));
+  }
+  readLocalBadges(snapshot, sessionBadgeRuns(cwd, records));
+}
 
 export async function runReviewBoard(args: string[], cwd = process.cwd()): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
@@ -42,12 +54,7 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
       const match = /^([1-9]\d*):([a-f0-9]{40}):([a-f0-9]{40})$/.exec(item);
       if (!match) throw new Error(BOARD_USAGE);
       return { number: Number(match[1]), baseSha: match[2]!, headSha: match[3]! };
-    }), async snapshot => {
-      const warnings: string[] = [];
-      const records = await sessionReviewRecords(cwd, key.repo, key.repositoryId, key.viewer, warnings);
-      if (warnings.length) throw new Error("unavailable: " + warnings.join(" "));
-      readLocalBadges(snapshot, sessionBadgeRuns(cwd, records));
-    }, (text, params) => boardGraphql(cwd, text, params, auth));
+    }), snapshot => attachPolledBadges(cwd, key.repo, snapshot), (text, params) => boardGraphql(cwd, text, params, auth));
     await writeJson(result, auth);
     return;
   }

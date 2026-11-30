@@ -494,7 +494,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
   const [detailWidth, setDetailWidth] = useState(560);
   const boardRepo = snapshot?.repo, boardRepositoryId = snapshot?.repositoryId;
   const openReview = useCallback((card: ReviewCard) => {
-    if (card.localReview?.sessionId && card.localReview.runState !== "interrupted" && !card.localReview.outdated && onOpenReviewSession) {
+    if (card.localReview?.sessionId && card.localReview.runState !== "interrupted" && card.localReview.runState !== "time_expired" && !card.localReview.outdated && onOpenReviewSession) {
       void onOpenReviewSession(card.localReview.sessionId).catch(() => {
         toast({ level: "error", title: "Could not open the originating review session" });
       });

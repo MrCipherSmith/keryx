@@ -53,7 +53,7 @@ export function localBadge(runs: readonly BadgeRun[], revision: DeskRevision): L
     ...(bound?.sessionId && bound.id && { sessionId: bound.sessionId, runId: bound.id }),
     active: !!current,
     ready,
-    ...(latest ? { runState: latest.interrupted ? "interrupted" : same ? latest.state : "other-revision" } : {}),
+    ...(latest ? { runState: latest.interrupted ? "interrupted" : same && latest.source === "session" && latest.state === "budget" ? "time_expired" : same ? latest.state : "other-revision" } : {}),
     ...(outdated && { outdated }),
     ...(same && latest.state === "running" && latest.source === "manual" && awaiting && { awaitingAnswer: true }),
     ...(same && latest.publication === "pending" && sameRange(latest.result?.reviewed ?? null, revision) && { publicationPending: true }),

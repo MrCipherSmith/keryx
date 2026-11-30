@@ -1,3 +1,4 @@
+import { sessionRoundDeadline } from "../../../../src/review/session-round-budget";
 import type { ReviewCard } from "../../../../src/review/board-types";
 import type { DeskRevision, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewFreshness, ReviewSource, ReviewState, ReviewSummary } from "../../../../src/review/review-entity";
@@ -17,6 +18,7 @@ export const STATE_LABEL: Record<ReviewState, string> = {
   running: "Running",
   needs_answer: "Needs your answer",
   interrupted: "Interrupted",
+  time_expired: "Time limit reached",
   stopped: "Stopped",
   ready: "Ready",
   published: "Published",
@@ -45,9 +47,20 @@ export function reviewColumn(review: Pick<ReviewSummary, "state" | "freshness"> 
   return state === "published" ? "published" : "waiting";
 }
 
+export function activeSessionDeadline(review: ReviewSummary): number | undefined {
+  if (review.source !== "session" || (review.state !== "running" && review.state !== "interrupted")) return;
+  const current = review.rounds.flatMap(round => round.attempts).find(attempt => attempt.id === review.runId && attempt.source === "session");
+  return current && sessionRoundDeadline(current.createdAt, current.sessionBudget, current.sessionDeadline);
+}
+
 /** The window knows whether its held sessions actually have a turn. For other windows
  * and released sessions, keep the cross-process lease observation from the CLI. */
 export function withSessionActivity(review: ReviewSummary, mark?: { held: boolean; busy: boolean; waiting: boolean; running: number }): ReviewSummary {
+  const deadline = activeSessionDeadline(review);
+  if (deadline !== undefined && deadline <= Date.now()) {
+    return { ...review, state: "time_expired", rounds: review.rounds.map(round => ({ ...round, attempts: round.attempts.map(a =>
+      a.id === review.runId ? { ...a, state: "budget", finishedAt: new Date(deadline).toISOString() } : a) })) };
+  }
   if (review.source !== "session" || !mark?.held || (review.state !== "running" && review.state !== "interrupted")) return review;
   const state = mark.busy || mark.waiting || mark.running > 0 ? "running" : "interrupted";
   return state === review.state ? review : { ...review, state };

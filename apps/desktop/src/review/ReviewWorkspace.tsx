@@ -69,7 +69,7 @@ interface Props {
   card: ReviewCard;
   reviewIntent?: ReviewIntent | undefined;
   /** The settled attempt came from review.json. Desk-run history contains only the older worker attempts. */
-  sessionReview?: { active: boolean; result: ReactNode } | undefined;
+  sessionReview?: { active: boolean; expired: boolean; result: ReactNode } | undefined;
   flow?: FlowCard | undefined;
   projectFlows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
@@ -138,6 +138,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
   useEffect(() => { if (sessionActive) setLaunchCard(null); }, [sessionActive]);
   const action = launchAction(local.runs, card);
   const active = local.runs.find(run => runActive(run) && sameRange(run, card));
+  const startNewRound = sessionReview?.expired === true && !active;
   const planRun = active ?? (!local.runs.some(runActive) ? latestTerminalPlanRun(local.runs) : undefined);
   const planRunIsCurrent = planRun !== undefined && planRun === active;
   const questions = active ? pendingManualQuestions(active) : [];
@@ -217,15 +218,16 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
     void local.request({ kind: "answer", id, questionId, answer });
   }
   function launch() {
-    if (action.sessionId) setSessionId(action.sessionId);
+    if (startNewRound) start();
+    else if (action.sessionId) setSessionId(action.sessionId);
     else if (!action.open) start();
   }
 
   return <div className="review-workspace-block" aria-busy={local.working}>
     <div className="sheet-actions review-detail-actions">
       {!sessionActive && card.state === "open" && <button className="btn btn-sm btn-primary" onClick={launch}
-        disabled={local.working || !local.loaded || (!action.open && revisionChanged)}>
-        {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
+        disabled={local.working || !local.loaded || ((startNewRound || !action.open) && revisionChanged)}>
+        {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : startNewRound ? "Start new round" : action.label}
       </button>}
       <ReviewRunHistory runs={local.runs} onSelect={setSessionId} />
     </div>

@@ -1,3 +1,5 @@
+import { managedReviewTarget } from "./session-reviews-contract";
+import { stopManagedReviewRound } from "../review/review-state";
 import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
@@ -571,6 +573,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   interface AcpActiveTurn {
     readonly controller: AbortController;
     cancelled: boolean;
+    operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
   }
@@ -2590,6 +2593,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // Flow 523: the result of a Run in the client's terminal. Validated before anything else, so a
     // malformed one is refused with nothing stored and no turn; the editor profile does not serve it.
     const terminalResults = shellProfile ? terminalResultsOf(obj) : undefined;
+    const managedReview = shellProfile ? managedReviewTarget((obj["_meta"] as { keryx?: { managedReview?: unknown } } | undefined)?.keryx?.managedReview) : undefined;
     const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
@@ -2745,7 +2749,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     activeTurns.set(sessionId, turn);
     let timedOut = false;
     const expire = () => {
-      if (activeTurns.get(sessionId) !== turn) return;
+      if (activeTurns.get(sessionId) !== turn || turn.cancelled) return;
       timedOut = true;
       cancelTurn(turn);
     };
@@ -2956,6 +2960,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only THIS turn's own slot is released: deleting by id alone would, if
       // the busy guard above ever regressed, hand a later turn's slot away.
       if (activeTurns.get(sessionId) === turn) {
+        if (managedReview && turn.operatorStopped && !timedOut && registry.canPersist(sessionId)) {
+          try { await stopManagedReviewRound(state.resolvedRoot, sessionId, managedReview, () => registry.canPersist(sessionId)); }
+          catch (error) { options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`); }
+        }
         // A session-owned draft is active only while this turn runs. Preserve it as a partial review if abandoned.
         settleSessionReviews(state.resolvedRoot, sessionId, sessionJobs.get(sessionId)?.activeTaskTokens?.());
         activeTurns.delete(sessionId);
@@ -3026,6 +3034,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       );
       return;
     }
+    if (!turn.cancelled) turn.operatorStopped = true;
     cancelTurn(turn);
   }
 

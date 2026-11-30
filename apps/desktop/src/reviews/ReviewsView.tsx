@@ -15,7 +15,7 @@ import type { ReviewCard } from "../review/types";
 import type { ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
 import {
-  COLUMNS, EMPTY_REVIEW_FILTERS, filterReviewList, filtersActive, findingsLabel, freshnessLabel, groupByColumn, isBehind, isClosedOrArchived,
+  COLUMNS, EMPTY_REVIEW_FILTERS, activeSessionDeadline, filterReviewList, filtersActive, findingsLabel, freshnessLabel, groupByColumn, isBehind, isClosedOrArchived,
   publicationLabel, reviewedCommit, reviewStateLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, withSessionActivity, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
 } from "./model";
 import type { SessionMark } from "../session/reducer";
@@ -61,7 +61,7 @@ interface Props {
 /** While a Review is queued or running, the list is read again this often (shown or hidden tab, not a hidden window). */
 export const RUNNING_RELOAD_MS = 60_000;
 
-const STATES: ReviewState[] = ["queued", "running", "interrupted", "needs_answer", "ready", "stopped", "published", "closed"];
+const STATES: ReviewState[] = ["queued", "running", "interrupted", "time_expired", "needs_answer", "ready", "stopped", "published", "closed"];
 const FRESHNESS_LABEL: Record<ReviewFilters["freshness"], string> = { "": "Any freshness", current: "Current", behind: "Behind", unknown: "Unknown" };
 
 interface ReadState {
@@ -195,10 +195,17 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     wasActive.current = active;
   }, [active, refresh]);
 
+  const [deadlineTick, setDeadlineTick] = useState(0);
   const snapshot = useMemo(() => read.snapshot && ({
     ...read.snapshot,
     reviews: read.snapshot.reviews.map(review => withSessionActivity(review, review.sessionId ? sessionMarks?.[review.sessionId] : undefined)),
-  }), [read.snapshot, sessionMarks]);
+  }), [read.snapshot, sessionMarks, deadlineTick]);
+  useEffect(() => {
+    const next = Math.min(...(snapshot?.reviews.map(review => activeSessionDeadline(review) ?? Infinity).filter(Number.isFinite) ?? []));
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(() => setDeadlineTick(tick => tick + 1), Math.max(0, next - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [snapshot]);
   const running = !!snapshot?.reviews.some(review => review.state === "queued" || review.state === "running" || review.state === "interrupted");
   // The indicator follows a running Review while the tab is hidden too; a hidden window reads for nobody.
   useEffect(() => {
@@ -292,7 +299,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     (!repo || boardRules.repo.toLowerCase() === repo.toLowerCase()) ? boardRules : null);
   const openDetails = useCallback((id: string) => { setNotice(""); setSelected({ id }); }, []);
   const openReview = useCallback((review: ReviewSummary) => {
-    if (review.state === "interrupted" || !review.sessionId || !onOpenOriginSession) {
+    if (review.state === "interrupted" || review.state === "time_expired" || !review.sessionId || !onOpenOriginSession) {
       openDetails(review.id);
       return;
     }

@@ -808,3 +808,21 @@ test("a completed session result shows the saved verdict, findings, coverage and
   await click(button("Open review session"));
   expect(opened).toEqual(["origin"]);
 });
+
+test("an expired cached interrupted round explains the limit and starts a new round from Details", async () => {
+  const id = "org-repo-22-ann#1";
+  const run = attempt(id, 1, { source: "session", sessionId: "origin", state: "running", sessionDeadline: "2020-01-01T00:05:00.000Z", reviewed: null, verdict: null, findings: null });
+  const item = review(22, { source: "session", state: "interrupted", sessionId: "origin", runId: id, rounds: [{
+    number: 1, baseSha: run.baseSha, headSha: run.headSha, previousRunId: null, attempts: [run],
+  }] });
+  const actions: string[] = [];
+  await render(async () => snapshot([item]), {
+    runCommand: async (_cwd, _key, action) => { actions.push(action.kind); return { version: 1, runs: [] }; },
+  });
+  expect(tile(22).textContent).toContain("Time limit reached");
+  await click(tile(22));
+  expect(has("Resume review")).toBe(false);
+  expect(document.querySelector('section[aria-label="Latest Keryx review"]')?.textContent).toContain("The round reached its time limit");
+  await click(button("Start new round"));
+  expect(actions.filter(kind => kind === "start")).toHaveLength(1);
+});

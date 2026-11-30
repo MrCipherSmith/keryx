@@ -144,6 +144,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     <header className="desk-run-head"><h3>Latest review</h3>
       <button type="button" className="btn review-icon-action" aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></button>
     </header>
+    {review.state === "time_expired" && <p className="review-detail-muted">The round reached its time limit. Start a new round to continue reviewing this pull request.</p>}
     <dl className="desk-run-facts">
       <dt>Session round</dt><dd>{current.round} · {reviewStateLabel(review)}</dd>
       {current.verdict && <><dt>Local verdict</dt><dd>{SESSION_VERDICTS.get(current.verdict) ?? current.verdict}</dd></>}
@@ -198,7 +199,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         </div>
         <Rounds rounds={review.rounds} interruptedId={review.runId} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
-        sessionReview={sessionResult ? { active: review.state === "running", result: sessionResult } : undefined}
+        sessionReview={sessionResult ? { active: review.state === "running", expired: review.state === "time_expired", result: sessionResult } : undefined}
         reviewIntent={reviewIntent} flow={flow} projectFlows={flows} reviewModels={reviewModels} runCommand={runCommand}
         publishCommand={publishCommand} onRunSnapshot={onRunSnapshot} onAccessLost={onAccessLost}
         onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onRefreshBoard={onRefresh} onLeave={onClose} onIntentConsumed={onIntentConsumed}>

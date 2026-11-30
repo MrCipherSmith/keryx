@@ -4,13 +4,20 @@ import { listReviewStates, type ReviewRecord } from "./review-state";
 import { recordMatches, roundAttempts } from "./review-state-rows";
 import type { BadgeRun } from "./board-badges";
 
+/** The directory names of unreadable records survive even when their review.json does not parse. */
+export async function listSessionReviewRecords(projectRoot: string, repo: string, repositoryId: string, viewer: string) {
+  const listing = await listReviewStates(projectRoot);
+  return { records: listing.reviews.filter(record => recordMatches(record, repo, repositoryId, viewer)),
+    unreadable: new Set(listing.unreadable.map(entry => entry.id)) };
+}
+
 /** The project's review.json records for this repository and viewer. An unreadable store or record adds one warning
  * and is left out; the stored attempts are still listed. */
 export async function sessionReviewRecords(projectRoot: string, repo: string, repositoryId: string, viewer: string, warnings: string[]): Promise<ReviewRecord[]> {
   try {
-    const listing = await listReviewStates(projectRoot);
-    if (listing.unreadable.length) warnings.push(`${listing.unreadable.length} session review record(s) could not be read.`);
-    return listing.reviews.filter(record => recordMatches(record, repo, repositoryId, viewer));
+    const { records, unreadable } = await listSessionReviewRecords(projectRoot, repo, repositoryId, viewer);
+    if (unreadable.size) warnings.push(`${unreadable.size} session review record(s) could not be read.`);
+    return records;
   } catch {
     warnings.push("Session reviews could not be read.");
     return [];

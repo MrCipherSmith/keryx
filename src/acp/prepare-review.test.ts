@@ -1,3 +1,4 @@
+import { openReviewRound, readReviewState } from "../review/review-state";
 import { expect, test } from "bun:test";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { callsOf, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
@@ -68,5 +69,27 @@ test("a review deadline refuses an expired turn and cancels a live turn awaiting
     expect(ended.result).toMatchObject({ stopReason: "cancelled", _meta: { keryx: { reviewDeadlineReached: true } } });
     const next = h.prompt(sessionId, "Continue other work.");
     expect((await h.waitFor(frame => frame.id === next)).result).toMatchObject({ stopReason: "end_turn" });
+  } finally { await h.end(); }
+}, 15_000);
+
+test.each(["managed stop", "unrelated stop", "disconnect"] as const)("only an explicit Stop of a managed round pauses it (%s)", async reason => {
+  const h = shellHarness({ storedMode: "ask", rounds: [
+    toolRound("wait", "shell_exec", { command: "touch stop-test" }), textRound("done"),
+  ] });
+  try {
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+    const { review } = await openReviewRound(h.projectDir, { pr: { repo: "org/repo", number: 7, url: "https://github.com/org/repo/pull/7" },
+      viewer: "lee", sessionId, ...revision });
+    const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Review." }],
+      ...(reason !== "unrelated stop" && { _meta: { keryx: { managedReview: { reviewId: review.id, round: 1, ...revision } } } }) });
+    await h.waitFor(frame => frame.method === "session/request_permission");
+    if (reason === "disconnect") await h.end();
+    else {
+      h.notify("session/cancel", { sessionId });
+      expect((await h.waitFor(frame => frame.id === prompt)).result).toMatchObject({ stopReason: "cancelled" });
+    }
+    expect((await readReviewState(h.projectDir, review.id))?.rounds[0]?.state).toBe(reason === "managed stop" ? "paused" : "planning");
   } finally { await h.end(); }
 }, 15_000);

@@ -2,7 +2,7 @@
 // runs.sqlite. A review started as a turn in a live session writes only review.json, so without this its round never
 // reaches the list: a retry left the card on its old v2 state and no card showed in Running.
 // Pure: the caller reads the records (`listReviewStates`) and the stored rows (`readReviewRows`).
-import { readDeskOptionsJson } from "./desk-run-options";
+import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
 import type { DeskRunState } from "./desk-run-types";
 import type { ReviewAttemptSummary, ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound, RoundState } from "./review-state";
@@ -42,19 +42,12 @@ export function roundAttempts(record: ReviewRecord, stored: readonly ReviewAttem
   });
 }
 
-/** A Desktop launch stores its normalized options as JSON. Older custom keys were plain labels. */
-function sessionBudget(settingsKey: string | null): ReviewAttemptSummary["sessionBudget"] {
-  if (!settingsKey?.trimStart().startsWith("{")) return {};
-  try {
-    const { maxMinutes, maxTokens } = readDeskOptionsJson(settingsKey);
-    return { ...(maxMinutes !== undefined && { maxMinutes }), ...(maxTokens !== undefined && { maxTokens }) };
-  } catch { return undefined; }
-}
-
 function roundAttempt(record: ReviewRecord, round: ReviewRound, number: number): ReviewAttemptSummary {
-  const state = ROUND_ATTEMPT_STATE[round.state];
-  const finished = state === "completed";
   const budget = sessionBudget(round.settingsKey);
+  const deadline = sessionRoundDeadline(round.openedAt, budget, round.deadline);
+  const elapsed = ROUND_ATTEMPT_STATE[round.state] === "running" && deadline !== undefined && deadline <= Date.now();
+  const state = elapsed ? "budget" : ROUND_ATTEMPT_STATE[round.state];
+  const finished = state === "completed";
   const published = record.publications.some(publication => publication.round === round.number);
   return {
     ...(budget && { sessionBudget: budget }),
@@ -81,7 +74,7 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, number: number):
     awaitingAnswer: false,
     archived: false,
     createdAt: round.openedAt,
-    finishedAt: finished || state === "cancelled" ? round.updatedAt : null,
+    finishedAt: elapsed ? new Date(deadline).toISOString() : finished || state === "cancelled" ? round.updatedAt : null,
   };
 }
 

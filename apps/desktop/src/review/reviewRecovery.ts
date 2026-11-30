@@ -1,18 +1,18 @@
 import type { DeskRunKey } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
+import { sessionRoundDeadline } from "../../../../src/review/session-round-budget";
 import { sendSessionReviewTurn, type ReviewTurnSession } from "./prWork";
 import { assertSessionReviewBudget, reviewPullRequestUrl } from "./reviewTurn";
 
-type RecoverySession = Pick<ReviewTurnSession, "loadSession" | "releaseHold" | "sendPrompt" | "sendDeadlinePrompt">;
+type RecoverySession = Pick<ReviewTurnSession, "loadSession" | "releaseHold" | "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt">;
 
 function savedDeadline(attempt: ReviewAttemptSummary, session: RecoverySession): number | undefined {
   const budget = attempt.sessionBudget;
   if (!budget) throw new Error("The saved review budget could not be verified. Check the selected Keryx CLI in Desktop settings.");
   assertSessionReviewBudget(budget);
   // Older round records only kept the launch duration. Never grant another full duration on resume.
-  if (budget.maxMinutes === undefined && attempt.sessionDeadline === undefined) return;
-  const durationDeadline = budget.maxMinutes === undefined ? Infinity : Date.parse(attempt.createdAt) + budget.maxMinutes * 60_000;
-  const deadline = Math.min(durationDeadline, attempt.sessionDeadline === undefined ? Infinity : Date.parse(attempt.sessionDeadline));
+  const deadline = sessionRoundDeadline(attempt.createdAt, budget, attempt.sessionDeadline);
+  if (deadline === undefined) return;
   if (!Number.isSafeInteger(deadline) || deadline <= Date.now()) throw new Error("The time limit for this round has expired.");
   if (!session.sendDeadlinePrompt) throw new Error("The session cannot enforce this round's time limit. Check the selected Keryx CLI in Desktop settings.");
   return deadline;
@@ -48,7 +48,7 @@ export async function resumeReviewRound(
       `Read the saved round with \`keryx review state show --review ${round[1]}\`. Continue its existing package and settings on base ${attempt.baseSha}, head ${attempt.headSha}.`,
       "Continue from its last recorded step. Keep the current round and its existing publication settings.",
     ].join("\n");
-    sendSessionReviewTurn(session, sessionId, text, currentDeadline);
+    sendSessionReviewTurn(session, sessionId, text, currentDeadline, { reviewId: round[1]!, round: Number(round[2]), baseSha: attempt.baseSha, headSha: attempt.headSha });
   } finally {
     session.releaseHold(sessionId);
   }

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PUBLICATION_RECEIPT } from "../review/desk-publication-types";
 import { openLeasedSession } from "../session/lease";
-import { openReviewRound } from "../review/review-state";
+import { openReviewRound, reviewStatePath, updateReviewRound } from "../review/review-state";
 import { DeskRunStore, readLocalBadges } from "../review/desk-run-store";
 import type { DeskFinish, DeskRunKey } from "../review/desk-run-types";
 import * as boardGithub from "../review/board-github";
@@ -364,4 +364,51 @@ test("a saved in-flight round changes from running to interrupted when its sessi
     if (original === undefined) delete process.env.KERYX_DATA_DIR;
     else process.env.KERYX_DATA_DIR = original;
   }
+});
+
+test("polling updates healthy PR badges and preserves cached badges whose review record is unreadable", async () => {
+  const original = process.env.KERYX_DATA_DIR;
+  process.env.KERYX_DATA_DIR = path.join(root, "data");
+  try {
+    for (const [number, viewer] of [[12, key.viewer], [13, null], [14, key.viewer], [16, "another-viewer"]] as const) {
+      const { review } = await openReviewRound(root, {
+        pr: { repo: key.repo, number, url: `https://github.com/org/repo/pull/${number}` },
+        viewer, ...first,
+      });
+      if (number === 14) await updateReviewRound(root, review.id, { state: "ready", verdict: "approve" });
+      else writeFileSync(reviewStatePath(root, review.id), "broken");
+    }
+    const snapshot = { version: 1 as const, ...key, cards: [12, 13, 14, 15, 16].map(number => ({ number, ...first }) as BadgeCard) };
+    await boardCommand.attachPolledBadges(root, key.repo, snapshot);
+    // An omitted PR keeps its last known badge; a returned PR without localReview clears a stale badge.
+    expect(snapshot.cards.map(card => card.number)).toEqual([14, 15, 16]);
+    expect(snapshot.cards[0]?.localReview).toMatchObject({ active: false, ready: true, runState: "completed" });
+    expect(snapshot.cards[1]?.localReview).toBeUndefined();
+    expect(snapshot.cards[2]?.localReview).toBeUndefined();
+  } finally {
+    if (original === undefined) delete process.env.KERYX_DATA_DIR;
+    else process.env.KERYX_DATA_DIR = original;
+  }
+});
+
+test.each(["absolute", "legacy"] as const)("the %s session time limit becomes terminal on both boards; an explicit stop survives expiry", async mode => {
+  const { review } = await openReviewRound(root, {
+    pr: { repo: key.repo, number: key.number, url: "https://github.com/org/repo/pull/12" },
+    viewer: key.viewer, ...first, sessionId: "saved-owner",
+    ...(mode === "absolute" ? { deadline: "2020-01-01T00:01:00.000Z" } : { settingsKey: JSON.stringify({ mode: "manual", adaptive: false, modelPools: { strong: [], middle: [], light: [] }, maxMinutes: 1 }) }),
+  }, { now: () => new Date("2020-01-01T00:00:00.000Z") });
+  const read = () => readReviews({ ...source(github({ 12: { head: first.headSha } }), comparing().compare), projectRoot: root });
+  const badge = async () => {
+    const card: BadgeCard = { number: key.number, ...first };
+    const records = await sessionReviewRecords(root, key.repo, key.repositoryId, key.viewer, []);
+    readLocalBadges({ ...key, cards: [card] }, sessionBadgeRuns(root, records));
+    return card.localReview;
+  };
+  const item = (await read()).reviews[0]!;
+  expect(item.state).toBe("time_expired");
+  expect(item.rounds[0]?.attempts[0]).toMatchObject({ state: "budget", finishedAt: "2020-01-01T00:01:00.000Z", reviewed: null });
+  expect(await badge()).toMatchObject({ active: false, ready: false, runState: "time_expired" });
+  await updateReviewRound(root, review.id, { state: "paused" });
+  expect((await read()).reviews[0]?.state).toBe("stopped");
+  expect(await badge()).toMatchObject({ active: false, runState: "cancelled" });
 });

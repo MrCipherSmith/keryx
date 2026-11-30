@@ -1,3 +1,4 @@
+import { reviewStateId } from "../../../src/review/review-state-id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
 import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
@@ -661,7 +662,8 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
       open: openSubject,
     };
     const deadline = options?.maxMinutes ? Date.now() + options.maxMinutes * 60_000 : undefined;
-    const sessionId = await sendReviewTurn(acp.current, target, id => reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }) }), deadline);
+    const sessionId = await sendReviewTurn(acp.current, target, id => reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }) }), deadline,
+      { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha });
     if (!owner) setView("session");
     // The turn is already running: a failed history read must not report the start as failed, so it shows no attempts.
     const history = await reviewRun(cwd, key, { kind: "status" }).catch((): DeskRunSnapshot => ({ version: 1, runs: [] }));

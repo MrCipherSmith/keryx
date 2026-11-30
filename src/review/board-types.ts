@@ -15,7 +15,7 @@ export interface ReviewCard {
     /** The current range's review was published on GitHub and no review runs: the verdict it was posted with, when known. */
     published?: { verdict?: import("./desk-publication-types").PublicationVerdict };
     lastActivityAt?: string;
-    runState?: DeskRunState | "interrupted" | "other-revision";
+    runState?: DeskRunState | "time_expired" | "interrupted" | "other-revision";
     progress?: Omit<DeskReviewerProgress, "sessions"> | undefined;
     /** Newest finished result for another range. Present only when no run covers this range and none is active;
      * `runState` is then absent, because a finished `runState` means a result for this revision exists. */

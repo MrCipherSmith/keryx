@@ -1,3 +1,4 @@
+import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
 import { AcpClient, RpcError } from "../acp/client";
@@ -471,7 +472,7 @@ export function useAcpSession(cwd: string) {
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { reviewDeadline: number }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -1274,6 +1275,11 @@ export function useAcpSession(cwd: string) {
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
+    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number) => {
+      if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
+      if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
+      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }) });
+    },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");
       if (Date.now() >= deadline) throw new Error("The review time limit has expired.");
