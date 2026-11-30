@@ -100,3 +100,14 @@ test("a tool call since the last nudge is progress even when the package did not
 test("the backoff doubles from five seconds to a one-minute ceiling", () => {
   expect([0, 1, 2, 3, 4, 5, 6, 9].map(reviewGateBackoffMs)).toEqual([0, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000]);
 });
+
+test("consolidation waits until every planned dispatch has its result", () => {
+  expect(nextStepCommand(open({ rawResults: 3, plannedDispatches: 8 }))).toBeUndefined();
+  expect(nextStepCommand(open({ rawResults: 8, plannedDispatches: 8 }))?.step).toBe("consolidation");
+  expect(nextStepCommand(open({ rawResults: 3, plannedDispatches: 0 }))?.step).toBe("consolidation");
+});
+
+test("the suggested command quotes a package path that holds a space or a shell metacharacter", () => {
+  const command = nextStepCommand(open({ packageDir: "/Users/J Doe/proj/.metaproject/reviews/a;b" }))?.command ?? "";
+  expect(command).toContain("--package '/Users/J Doe/proj/.metaproject/reviews/a;b'");
+});
