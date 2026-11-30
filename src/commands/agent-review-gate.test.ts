@@ -351,3 +351,15 @@ test("a narrated step in a managed review is answered with the command to run, n
   expect(reprompts[0]?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
   expect(reprompts[0]?.content).not.toContain("Resend a single compliant tool call");
 });
+
+test("a tool call cut off at the output limit is not run in a managed review: the round is named as cut off", async () => {
+  const cutCall: Partial<NormalizedEvent>[] = [
+    { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
+    { kind: "tool_call_end", toolCallId: "c1", input: '{"value":"never closed' },
+    { kind: "model_end", stopReason: "max_tokens" },
+  ];
+  const { history } = await scripted([cutCall, [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
+  expect(history.some((m) => m.role === "tool" && m.content.includes("probe failure"))).toBe(false);
+  expect(history.some((m) => m.role === "tool" && m.content.includes("invalid input"))).toBe(false);
+  expect(history.some((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"))).toBe(true);
+});

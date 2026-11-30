@@ -11396,6 +11396,8 @@ export async function launchTuiAgentShell(opts: {
         const issueDir = liveSlateSession()?.dir;
         const externalContext = issueShellSource(issueDir, modelLine, history.some(row => row.role === "user" && !row.injected));
         const finishIssueActivity = startIssueSessionActivity(issueDir);
+        // A line the operator queued while this turn runs comes before any reminder the managed-review gate would add.
+        deps.hasPendingUserInput = () => turnLoop.queue.length > 0;
         void (turnSignal.aborted ? Promise.resolve() : runAgentTurn(foregroundIo, deps, history, modelLine, {
         ...(externalContext ? { externalContext } : {}),
         signal: turnSignal,

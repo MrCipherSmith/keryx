@@ -14,6 +14,7 @@ import { readManifestHead } from "./package-location";
 import { listReviewStates } from "./review-state";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { mapBounded } from "../lib/map-bounded";
+import { shellWord } from "../lib/shell-quote";
 
 export const MAX_REVIEW_GATE_CONTINUES = 20;
 export const MAX_REVIEW_GATE_STALLS = 3;
@@ -26,6 +27,8 @@ export type OpenManagedReview = {
   binding?: { stateId: string; round: number } | undefined;
   /** Reviewer results saved under the package's `raw/` (`raw/*.txt`); undefined when not counted. */
   rawResults?: number | undefined;
+  /** Dispatches the package planned (`drivers/*.json`, one per reviewer and wave); 0 or undefined when unknown. */
+  plannedDispatches?: number | undefined;
   /**
    * Changes whenever the package or the working data under it gains or changes an artifact within what the gate reads:
    * at most {@link MAX_SIGNATURE_FILES} entries per tree (data/review and the package), newest first, with the mutation
@@ -596,18 +599,35 @@ export function keryxReviewInvocations(line: string, cwd: string): ReviewInvocat
  * must not read as a review the session ran. The opening line stays; the body and its terminator line are dropped.
  */
 export function stripHeredocBodies(command: string): string {
+  const lines = command.split("\n");
   const kept: string[] = [];
-  let terminator: string | undefined;
-  for (const line of command.split("\n")) {
-    if (terminator !== undefined) {
-      if (line.trim() === terminator) terminator = undefined;
-      continue;
-    }
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at]!;
     kept.push(line);
-    const opened = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
-    if (opened !== null) terminator = opened[2];
+    const terminator = heredocTerminator(line);
+    if (terminator === undefined) continue;
+    // A body with no closing line is not a heredoc this reader understands: keep everything after it, so a real
+    // `keryx review` command below is never dropped for want of a delimiter.
+    const end = lines.findIndex((candidate, index) => index > at && candidate.trim() === terminator);
+    if (end === -1) continue;
+    at = end;
   }
   return kept.join("\n");
+}
+
+/** Programs that run their standard input: a heredoc fed to one is commands, not data. */
+const SHELL_READERS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh"]);
+
+/** The delimiter of a data heredoc opened on `line`: outside quotes and arithmetic, and not fed to a shell. */
+function heredocTerminator(line: string): string | undefined {
+  const opened = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_.-]*)\1/.exec(line);
+  if (opened === null) return undefined;
+  const before = line.slice(0, opened.index);
+  if (before.includes("((") || (before.match(/'/g)?.length ?? 0) % 2 === 1 || (before.match(/"/g)?.length ?? 0) % 2 === 1) return undefined;
+  const words = before.split(/[|;&]/).pop()?.trim().split(/\s+/) ?? [];
+  const program = words.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+  if (program !== undefined && SHELL_READERS.has(path.basename(program))) return undefined;
+  return opened[2];
 }
 
 /** The shell line of a tool call, when it is a shell tool's (`{ command }`); undefined for any other tool. */
@@ -858,6 +878,15 @@ async function countRawResults(packageDir: string): Promise<number> {
   }
 }
 
+/** How many dispatches the package planned: the `.json` drivers under its `drivers/`. */
+async function countPlannedDispatches(packageDir: string): Promise<number> {
+  try {
+    return (await readdir(path.join(packageDir, "drivers"))).filter((name) => name.endsWith(".json")).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** The round of a Desktop review (`review.json`) this session is bound to, and the package that round names. */
 export type SessionBinding = {
   root: string;
@@ -866,6 +895,8 @@ export type SessionBinding = {
   round: number;
   /** Absolute package directory the round names; null while the round has no package. */
   packageDir: string | null;
+  /** When the round opened (ms): a package closed before that is not this round's finish. */
+  openedAt: number;
 };
 
 /**
@@ -888,7 +919,8 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
       const at = Number.isNaN(parsed) ? 0 : parsed;
       if (best !== undefined && at <= best.at) continue;
       const absolute = round.package === null ? null : path.resolve(root, round.package);
-      best = { root, stateId: review.id, round: round.number, packageDir: absolute !== null && inside(root, absolute) ? absolute : null, at };
+      const opened = Date.parse(round.openedAt);
+      best = { root, stateId: review.id, round: round.number, packageDir: absolute !== null && inside(root, absolute) ? absolute : null, openedAt: Number.isNaN(opened) ? 0 : opened, at };
     }
   }
   if (best === undefined) return undefined;
@@ -897,18 +929,14 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
 }
 
 /**
- * The gate state of a session bound to a review round. The round's own package is the only one it ever looks at; a
- * round with no package is reported as that (never replaced by the newest package of the project, which may be a
- * concurrent session's). `null` once the round's package is closed.
+ * The gate state of a session bound to a review round. The round's own package is the only one it looks at; a round with
+ * no package is reported as that (never replaced by the newest package of the project, which may be a concurrent
+ * session's). The signature is the package's own: another session's writes under the shared `data/review` tree must not
+ * look like this session's progress. A package closed BEFORE the round opened is not its finish (a round can be pointed at
+ * an old closed package with `state round --package`): the gate stays on and says so. `null` once it closed after.
  */
 async function boundReviewGateState(binding: SessionBinding, options: { signal?: AbortSignal | undefined; now?: number | undefined }): Promise<OpenManagedReview | null> {
   const { signal, now } = options;
-  const working = await dirSignature(path.join(binding.root, ".metaproject", "data", "review"), {
-    skip: new Set([path.join(binding.root, SCRATCH_DIR)]),
-    budget: { remaining: MAX_SIGNATURE_FILES },
-    signal,
-    now,
-  });
   const label = displayId(binding.stateId, binding.root);
   const mark = { stateId: binding.stateId, round: binding.round };
   if (binding.packageDir === null) {
@@ -918,7 +946,7 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
       blockers: [
         `round ${binding.round} of review ${label} has no package bound: no package is chosen for it from the project; bind the one this round reviews with \`keryx review state round --review ${label} --package <dir>\``,
       ],
-      signature: `unbound#${binding.stateId}#${binding.round}#${working}`,
+      signature: `unbound#${binding.stateId}#${binding.round}`,
       binding: mark,
     };
   }
@@ -928,11 +956,21 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
       reviewId: label,
       packageDir: "",
       blockers: [`round ${binding.round} of review ${label} binds package ${path.relative(binding.root, binding.packageDir)}, which has no readable manifest.json`],
-      signature: `unreadable#${binding.stateId}#${binding.round}#${working}`,
+      signature: `unreadable#${binding.stateId}#${binding.round}`,
       binding: mark,
     };
   }
-  if (head.status === "closed") return null;
+  if (head.status === "closed") {
+    const closedAt = await stat(path.join(binding.packageDir, "manifest.json")).then((info) => info.mtimeMs).catch(() => 0);
+    if (closedAt >= binding.openedAt) return null;
+    return {
+      reviewId: label,
+      packageDir: "",
+      blockers: [`round ${binding.round} of review ${label} binds package ${path.relative(binding.root, binding.packageDir)}, which was closed before this round opened: bind the package this round reviews`],
+      signature: `closed-before#${binding.stateId}#${binding.round}`,
+      binding: mark,
+    };
+  }
   throwIfAborted(signal);
   const blockers = await reviewCompletionBlockers(binding.packageDir);
   throwIfAborted(signal);
@@ -941,9 +979,10 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
     reviewId: displayId(path.basename(binding.packageDir), binding.packageDir),
     packageDir: binding.packageDir,
     blockers,
-    signature: [blockers.join("|"), packageSignature, working].join("#"),
+    signature: [blockers.join("|"), packageSignature].join("#"),
     binding: mark,
     rawResults: await countRawResults(binding.packageDir),
+    plannedDispatches: await countPlannedDispatches(binding.packageDir),
   };
 }
 
@@ -972,9 +1011,12 @@ export async function findReviewGateState(
   const sessionIds = (options.sessionIds ?? []).filter((id) => id !== "");
   const strict = sessionIds.length > 0;
   const binding = strict ? await sessionBinding(roots, sessionIds) : undefined;
-  if (binding !== undefined) return boundReviewGateState(binding, { signal, now });
+  // A round that names its package decides at once. A round with none lets a package this session itself named win
+  // (never another session's); only when there is none does the "no package bound" state stand.
+  if (binding !== undefined && binding.packageDir !== null) return boundReviewGateState(binding, { signal, now });
   const candidates = scanned.flatMap((entry) => entry.open);
   const best = await pickPackage(roots, candidates, since, named, strict);
+  if (binding !== undefined && best === null) return boundReviewGateState(binding, { signal, now });
   // Only a package this session opened or named, closed under the root of the package it is on (any root while it is on
   // none), releases the gate: one closed elsewhere, or by another session, cannot end it.
   const ours = scanned.filter((entry) => best === null || entry.root === best.root).flatMap((entry) => entry.closed).filter((closed) => namedBySession(named, closed.dir));
@@ -1007,6 +1049,7 @@ export async function findReviewGateState(
     blockers,
     signature: [blockers.join("|"), packageSignature, working].join("#"),
     rawResults: await countRawResults(best.dir),
+    plannedDispatches: await countPlannedDispatches(best.dir),
   };
 }
 
@@ -1044,10 +1087,15 @@ export function nextStepCommand(open: OpenManagedReview): { step: string; comman
   const dir = open.packageDir;
   if (dir === "") return undefined;
   const consolidated = open.blockers.some((b) => RECONCILE_BLOCKER.test(b));
-  if (consolidated && (open.rawResults ?? 0) > 0) {
+  // Consolidation only when every planned dispatch has its result: a package starts with an unreconciled ledger, so that
+  // refusal alone says nothing about whether the reviewers are done.
+  const planned = open.plannedDispatches ?? 0;
+  const saved = open.rawResults ?? 0;
+  if (consolidated && saved > 0 && (planned === 0 || saved >= planned)) {
+    const pkg = shellWord(dir);
     return {
       step: "consolidation",
-      command: `keryx review consolidate --package ${dir} && keryx review ledger build --package ${dir} --findings ${dir}/findings.json --dispositions ${dir}/dispositions.json`,
+      command: `keryx review consolidate --package ${pkg} && keryx review ledger build --package ${pkg} --findings ${shellWord(`${dir}/findings.json`)} --dispositions ${shellWord(`${dir}/dispositions.json`)}`,
     };
   }
   return undefined;
@@ -1065,7 +1113,7 @@ function nextStep(open: OpenManagedReview, card: boolean): string {
     return (
       `Next: all ${open.rawResults} reviewer results are saved; the missing step is ${computed.step}, not another dispatch. Run: \`${computed.command}\` ` +
       `(it merges raw/*.txt one reviewer at a time into findings.json and default dispositions, so you never write that JSON by hand in one call), ` +
-      `then \`keryx review ingest ... --research ${open.packageDir}/research.json\`, then ${closeStep(card)}.`
+      `then \`keryx review ingest ... --research ${shellWord(`${open.packageDir}/research.json`)}\`, then ${closeStep(card)}.`
     );
   }
   if (open.blockers.some((b) => /research|dispatch/.test(b))) {
@@ -1098,7 +1146,8 @@ export function reviewGateBackoffMs(stalls: number): number {
 }
 
 /** The state one session's gate keeps between turns: a new turn does not reset how long it has been going nowhere. */
-export type ReviewGateSession = { stalls: number; lastSignature: string | undefined; toolCalls: number; emptyRounds: number };
+/** `executed` counts tool calls the session ran (monotonic: compaction rewrites the history, never this). */
+export type ReviewGateSession = { stalls: number; lastSignature: string | undefined; toolCalls: number; emptyRounds: number; executed: number };
 
 const gateSessions = new WeakMap<object, ReviewGateSession>();
 
@@ -1106,7 +1155,7 @@ const gateSessions = new WeakMap<object, ReviewGateSession>();
 export function reviewGateSession(history: object): ReviewGateSession {
   let session = gateSessions.get(history);
   if (session === undefined) {
-    session = { stalls: 0, lastSignature: undefined, toolCalls: 0, emptyRounds: 0 };
+    session = { stalls: 0, lastSignature: undefined, toolCalls: 0, emptyRounds: 0, executed: 0 };
     gateSessions.set(history, session);
   }
   return session;

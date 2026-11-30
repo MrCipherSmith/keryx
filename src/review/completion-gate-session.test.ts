@@ -89,10 +89,47 @@ test("a review whose current round another session advanced is not this session'
   expect((await sessionBinding([root], ["session-z"]))?.round).toBe(2);
 });
 
-test("the round's package closing releases the gate for that session", async () => {
-  const pkg = await writePackage("2026-r05", "closed");
+test("the round's package closing AFTER the round opened releases the gate; one closed before it does not", async () => {
+  const pkg = await writePackage("2026-r05");
   await desktopReview(9464, "session-a", pkg);
+  const later = new Date(Date.now() + 5_000);
+  await writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ reviewId: "2026-r05", mode: "review-flow", status: "closed" }));
+  await utimes(path.join(pkg, "manifest.json"), later, later);
   expect(await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] })).toBeNull();
+
+  const old = await writePackage("2026-r04", "closed");
+  const past = new Date(Date.now() - 3_600_000);
+  await utimes(path.join(old, "manifest.json"), past, past);
+  await desktopReview(9471, "session-q", old);
+  const found = await findReviewGateState(root, 0, {}, { sessionIds: ["session-q"] });
+  expect(found).not.toBeNull();
+  expect(found?.blockers[0]).toContain("closed before this round opened");
+});
+
+test("a round with no package lets a package this session named itself win, never another session's", async () => {
+  const mine = await writePackage("2026-r05");
+  await writePackage("2026-r06");
+  await desktopReview(9464, "session-a");
+  const found = await findReviewGateState(root, 0, { reviewIds: ["2026-r05"] }, { sessionIds: ["session-a"] });
+  expect(found?.packageDir).toBe(mine);
+});
+
+test("a bound session's signature does not move with another session's writes under data/review", async () => {
+  const pkg = await writePackage("2026-r05");
+  await desktopReview(9464, "session-a", pkg);
+  const before = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
+  await mkdir(path.join(root, ".metaproject", "data", "review"), { recursive: true });
+  await writeFile(path.join(root, ".metaproject", "data", "review", "other-session.json"), "{}");
+  const after = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
+  expect(after?.signature).toBe(before?.signature);
+});
+
+test("heredoc reading: a body fed to a shell, a quoted or arithmetic << and an unterminated body keep their commands", () => {
+  expect(stripHeredocBodies("bash <<EOF\nkeryx review start\nEOF")).toContain("keryx review start");
+  expect(stripHeredocBodies("echo $((1<<n))\nkeryx review status x")).toContain("keryx review status x");
+  expect(stripHeredocBodies("grep -n '<<EOF' f\nkeryx review status x")).toContain("keryx review status x");
+  expect(stripHeredocBodies("cat <<EOF\nkeryx review status x")).toContain("keryx review status x");
+  expect(stripHeredocBodies("cat <<'END-OF-X'\nkeryx review start\nEND-OF-X\nkeryx review status y")).toBe("cat <<'END-OF-X'\nkeryx review status y");
 });
 
 test("a package named through a shell variable names the package", () => {

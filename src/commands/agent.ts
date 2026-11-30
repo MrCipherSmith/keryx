@@ -1763,6 +1763,17 @@ export function buildToollessReprompt(attempt: number, nonce: string, concreteSt
   );
 }
 
+/** Whether `text` is empty or parses as JSON: a tool call's arguments cut off mid-way do not. */
+function parsesAsJson(text: string): boolean {
+  if (text.trim() === "") return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The note a managed review gets when a round ended with nothing runnable: cut off at the output limit, or empty. */
 export function buildEmptyRoundNote(cutOff: boolean, maxOutputTokens: number, nonce: string, concreteStep?: string): string {
   return wrapHarnessNudge(
@@ -3713,7 +3724,9 @@ async function runAgentTurnCore(
   // next message) must not make the gate start counting again from zero.
   const gateSession = reviewGateSession(history);
   let nudgedThisTurn = false;
-  const toolCallRounds = (): number => history.reduce((n, m) => n + (m.role === "assistant" && (m.toolCalls?.length ?? 0) > 0 ? 1 : 0), 0);
+  // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
+  // counting its tool-call messages would drop below the remembered baseline and hide real progress.
+  const toolCallRounds = (): number => gateSession.executed;
   const gateSessionIds = (): string[] => reviewGateSessionIds(options.slateSession?.dir, deps.hooks?.sessionId);
   /**
    * Whether this session ran a managed review, and the package state `review complete` waits on. One tracker answers
@@ -3771,6 +3784,11 @@ async function runAgentTurnCore(
           // An interrupted wait is the operator taking the turn back: the abort check below ends it.
         }
         if (isAborted()) return false;
+        // A message typed during the wait still comes first.
+        if (deps.hasPendingUserInput?.() === true) {
+          system("\n[review-gate] A message from the operator is waiting; no reminder is queued ahead of it.\n");
+          return false;
+        }
       }
       nudgedThisTurn = true;
       gateSession.stalls = gate.stalls;
@@ -4307,6 +4325,10 @@ async function runAgentTurnCore(
       return rateLimitedResult(roundError);
     }
     overflowRetried = false;
+    // A reply cut off at the output limit inside a tool call leaves a partial call that cannot run. In a managed review it
+    // is dropped and answered as the cut-off round it is (one small step), not run with invalid input for the model to
+    // resend as the same oversized call.
+    if (roundStopReason === "max_tokens" && calls.some((call) => !parsesAsJson(call.input)) && (await scanReviewGate()).runSeen) calls.length = 0;
     if (calls.length > 0 || (assistantText.length > 0 && roundStopReason !== "max_tokens")) gateSession.emptyRounds = 0;
     if (calls.length === 0) {
       // A round that ended in nothing runnable (cut off at the output limit, or empty) leaves no tool call and, when it
@@ -4609,6 +4631,7 @@ async function runAgentTurnCore(
 
     // Execute each tool call and append its result, then loop to re-request.
     let executedAny = false;
+    gateSession.executed += calls.length;
     const batchContainsUntrustedWeb = calls.some((call) => call.name === "web_fetch" || call.name === "web_search");
 
     // D1 (flow 171, Phase D / D1b): when this batch contains 2+

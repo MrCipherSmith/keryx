@@ -32,12 +32,36 @@ test("duplicates are merged into one canonical finding with unique ids and the h
   expect(findings.every((f) => !String(f.id).includes("#"))).toBe(true);
 });
 
-test("a parent follow-up gets a default narrowed disposition that keeps it as open work", async () => {
+test("a parent follow-up gets no default closure; --close-follow-ups records it as narrowed open work", async () => {
   await writeFile(path.join(dir, "raw", "review-logic-w1.txt"), reply("review-logic", [], ["run the migration test"]));
   await runConsolidate(["--package", dir], deps);
+  expect(JSON.parse(await readFile(path.join(dir, "dispositions.json"), "utf8"))).toEqual([]);
+  await runConsolidate(["--package", dir, "--close-follow-ups"], deps);
   const rows = JSON.parse(await readFile(path.join(dir, "dispositions.json"), "utf8")) as Array<Record<string, unknown>>;
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id: "review-logic-w1:fu1", status: "narrowed", remains: "run the migration test" });
+});
+
+test("a re-run keeps an edited dispositions.json and refuses before writing either file", async () => {
+  await writeFile(path.join(dir, "raw", "review-logic-w1.txt"), reply("review-logic", [finding("F-001")]));
+  await runConsolidate(["--package", dir], deps);
+  const edited = [{ id: "review-logic-w1:fu1", status: "refuted", evidence: "ran it", reason: "no defect" }];
+  await writeFile(path.join(dir, "dispositions.json"), JSON.stringify(edited));
+  const before = await readFile(path.join(dir, "findings.json"), "utf8");
+  await expect(runConsolidate(["--package", dir], deps)).rejects.toThrow("holds rows this command did not write");
+  expect(JSON.parse(await readFile(path.join(dir, "dispositions.json"), "utf8"))).toEqual(edited);
+  expect(await readFile(path.join(dir, "findings.json"), "utf8")).toBe(before);
+});
+
+test("findings that follow the schema (line null, a verbatim quote) are merged by file and quote, and the higher severity brings its own reasoning", async () => {
+  const quote = "if (deps.hasPendingUserInput?.() === true) {";
+  await writeFile(path.join(dir, "raw", "review-a-w1.txt"), reply("review-a", [{ id: "F-001", severity: "minor", file: "src/a.ts", line: null, quote, problem: "p-a" }]));
+  await writeFile(path.join(dir, "raw", "review-b-w1.txt"), reply("review-b", [{ id: "F-007", severity: "major", file: "src/a.ts", line: null, quote: `  ${quote} `, problem: "p-b", class_scope: { sites: ["x"], enumeration_method: "grep" } }]));
+  await runConsolidate(["--package", dir], deps);
+  const findings = JSON.parse(await readFile(path.join(dir, "findings.json"), "utf8")) as Array<Record<string, unknown>>;
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toMatchObject({ id: "review-a-w1:F-001", severity: "major", problem: "p-b", reviewer: "review-b", reported_by: ["review-a", "review-b"], merged_from: ["review-b-w1:F-007"] });
+  expect(findings[0]?.class_scope).toBeDefined();
 });
 
 test("a findings.json that consolidate did not write is not overwritten without --force", async () => {

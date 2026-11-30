@@ -2,13 +2,14 @@
 // dispositions `ledger build` reads. Written by the command, so a model never has to emit that JSON in one huge call.
 
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue } from "../lib/args";
+import { shellWord } from "../lib/shell-quote";
 import { followUpsOf, type RawFile } from "../review/ledger";
 import { loadRaws } from "./review-ledger";
 
-export const CONSOLIDATE_FLAGS = ["--package", "--input", "--out", "--dispositions-out", "--force", "--dry-run", "--json", "--help", "-h"] as const;
+export const CONSOLIDATE_FLAGS = ["--package", "--input", "--out", "--dispositions-out", "--force", "--close-follow-ups", "--dry-run", "--json", "--help", "-h"] as const;
 const VALUE_FLAGS = new Set(["--package", "--input", "--out", "--dispositions-out"]);
 /** Marks a findings.json this command wrote: it may be rewritten; any other (an `ingest` result) is never overwritten without --force. */
 export const CONSOLIDATED_BY = "keryx review consolidate";
@@ -27,17 +28,19 @@ export function printConsolidateHelp(): void {
   console.log(`keryx review consolidate — usage:
 
   keryx review consolidate --package <review-dir> [--input <dir>] [--out <findings.json>]
-                           [--dispositions-out <dispositions.json>] [--force] [--dry-run] [--json]
+                           [--dispositions-out <dispositions.json>] [--close-follow-ups] [--force] [--dry-run] [--json]
 
 Folds every reviewer result under <input>/raw/*.txt (default: the package) into
   findings.json       one canonical finding per distinct problem: id <raw stem>:<finding id> (unique), reported_by
                       every reviewer that raised it, merged_from the duplicates folded into it (same file, line and
                       title), the highest severity reported. Nothing is invented: every field is the reviewer's own.
-  dispositions.json   the default closure of each parent follow-up a reviewer handed back: status narrowed, remains =
-                      the follow-up text. They stay open work, recorded as such; refute or finish them by editing the row.
+  dispositions.json   empty unless --close-follow-ups: then each parent follow-up a reviewer handed back is recorded
+                      as narrowed with remains = its text. Without the flag the ledger keeps every follow-up as an
+                      open obligation until a disposition with evidence closes it.
 Then run: keryx review ledger build --package <review-dir> --findings <findings.json> --dispositions <dispositions.json>
 
-A findings.json this command did not write (for example from \`review ingest\`) is not overwritten without --force.
+A findings.json this command did not write (for example from \`review ingest\`), or a dispositions.json holding rows it did not
+write (an edited closure), is not overwritten without --force; both are checked before either is written.
 Files in raw/ that are not reviewer results are listed and left in place.
 `);
 }
@@ -53,7 +56,7 @@ function locationOf(finding: Record<string, unknown>): { file: string | undefine
 }
 
 /** Pure: the canonical findings and default dispositions of a set of parsed raw results. */
-export function consolidateRaws(raws: readonly RawFile[]): Consolidated {
+export function consolidateRaws(raws: readonly RawFile[], closeFollowUps = false): Consolidated {
   const findings: Array<Record<string, unknown>> = [];
   const dispositions: Array<Record<string, unknown>> = [];
   const byKey = new Map<string, Record<string, unknown>>();
@@ -77,7 +80,14 @@ export function consolidateRaws(raws: readonly RawFile[]): Consolidated {
       const fid = str(finding.id) ?? `F-${String(at + 1).padStart(3, "0")}`;
       const { file, line } = locationOf(finding);
       const title = str(finding.title) ?? str(finding.problem) ?? str(finding.summary) ?? str(finding.message);
-      const key = file !== undefined && line !== undefined && title !== undefined ? `${file}|${line}|${norm(title)}` : undefined;
+      // The reviewer schema leaves `line` null and asks for a verbatim `quote`: the key is the finding's own `dedupe_key`, else
+      // the file with its quote, else the file, line and title.
+      const quote = str(finding.quote);
+      const key =
+        str(finding.dedupe_key) !== undefined ? `key|${String(finding.dedupe_key)}`
+        : file !== undefined && quote !== undefined ? `quote|${file}|${norm(quote)}`
+        : file !== undefined && line !== undefined && title !== undefined ? `line|${file}|${line}|${norm(title)}`
+        : undefined;
       const oid = `${stem}:${fid}`;
       const twin = key === undefined ? undefined : byKey.get(key);
       if (twin !== undefined) {
@@ -85,7 +95,13 @@ export function consolidateRaws(raws: readonly RawFile[]): Consolidated {
         (twin.merged_from as string[]).push(oid);
         const reporters = twin.reported_by as string[];
         if (!reporters.includes(result.reviewer!)) reporters.push(result.reviewer!);
-        if ((RANK[String(finding.severity)] ?? 0) > (RANK[String(twin.severity)] ?? 0)) twin.severity = finding.severity;
+        // The report that carries the higher severity brings its own reasoning (class_scope, evidence, fix): a major with the
+        // minor report's body would fail the schema's class_scope rule.
+        if ((RANK[String(finding.severity)] ?? 0) > (RANK[String(twin.severity)] ?? 0)) {
+          const { id: ownId, reported_by, merged_from, consolidated_by } = twin;
+          for (const k of Object.keys(twin)) delete twin[k];
+          Object.assign(twin, finding, { id: ownId, reviewer: result.reviewer, reported_by, merged_from, source: raw.name, consolidated_by });
+        }
         return;
       }
       let id = oid;
@@ -95,17 +111,28 @@ export function consolidateRaws(raws: readonly RawFile[]): Consolidated {
       findings.push(canonical);
       if (key !== undefined) byKey.set(key, canonical);
     });
-    followUpsOf(result).forEach((followUp, at) => {
-      dispositions.push({
-        id: `${stem}:fu${at + 1}`,
-        status: "narrowed",
-        evidence: `${raw.name}#follow-up`,
-        reason: "handed back by the reviewer; carried as open work by review consolidate, not done in this round",
-        remains: followUp,
+    // A parent follow-up is work somebody still has to do: it gets no default closure unless --close-follow-ups asks for
+    // one. The ledger keeps it as an open obligation with its own `next:` line until a disposition with evidence closes it.
+    if (closeFollowUps) {
+      followUpsOf(result).forEach((followUp, at) => {
+        dispositions.push({
+          id: `${stem}:fu${at + 1}`,
+          status: "narrowed",
+          evidence: `${raw.name}#follow-up`,
+          reason: "handed back by the reviewer; carried as open work by review consolidate --close-follow-ups, not done in this round",
+          remains: followUp,
+        });
       });
-    });
+    }
   }
   return { findings, dispositions, rawFindings, duplicates, reviewers: [...reviewers].sort(), skipped };
+}
+
+/** Write to a temporary file and rename it: an interrupted run leaves the old file or the new one, never half of either. */
+async function writeAtomic(file: string, body: string): Promise<void> {
+  const temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, body);
+  await rename(temporary, file);
 }
 
 async function mayOverwrite(file: string, force: boolean): Promise<boolean> {
@@ -127,16 +154,21 @@ export async function runConsolidate(args: string[], deps: { rejectUnknownFlags:
   const inputDir = path.resolve(optionValue(args, "--input") ?? packageDir);
   if (!existsSync(path.join(inputDir, "raw"))) throw new Error(`${inputDir} has no raw/ directory: nothing to consolidate.`);
   const { raws, ignored } = await loadRaws(inputDir, { files: new Set(), reviewers: [] });
-  const done = consolidateRaws(raws);
+  const done = consolidateRaws(raws, args.includes("--close-follow-ups"));
   const findingsFile = path.resolve(optionValue(args, "--out") ?? path.join(packageDir, "findings.json"));
   const dispositionsFile = path.resolve(optionValue(args, "--dispositions-out") ?? path.join(packageDir, "dispositions.json"));
   const dryRun = args.includes("--dry-run");
+  // Both guards run before either file is written, so a refusal leaves both untouched. A dispositions.json is the operator's
+  // or the model's work unless every row is one this command wrote (an edited closure survives a re-run).
   if (!dryRun && !(await mayOverwrite(findingsFile, args.includes("--force")))) {
     throw new Error(`${findingsFile} was not written by \`keryx review consolidate\` (for example \`review ingest\` wrote it); pass --force to replace it, or --out <other file>.`);
   }
+  if (!dryRun && !(await mayOverwrite(dispositionsFile, args.includes("--force")))) {
+    throw new Error(`${dispositionsFile} holds rows this command did not write (an edited closure, for example); pass --force to replace it, or --dispositions-out <other file>. Nothing was written.`);
+  }
   if (!dryRun) {
-    await writeFile(findingsFile, `${JSON.stringify(done.findings, null, 2)}\n`);
-    await writeFile(dispositionsFile, `${JSON.stringify(done.dispositions, null, 2)}\n`);
+    await writeAtomic(findingsFile, `${JSON.stringify(done.findings, null, 2)}\n`);
+    await writeAtomic(dispositionsFile, `${JSON.stringify(done.dispositions.map((row) => ({ ...row, consolidated_by: CONSOLIDATED_BY })), null, 2)}\n`);
   }
   const summary = {
     reviewers: done.reviewers.length,
@@ -156,5 +188,5 @@ export async function runConsolidate(args: string[], deps: { rejectUnknownFlags:
   console.log(`${dryRun ? "would consolidate" : "consolidated"} ${done.rawFindings} raw finding(s) from ${done.reviewers.length} reviewer(s) into ${done.findings.length} (${done.duplicates} duplicate(s) merged); ${done.dispositions.length} follow-up(s) recorded as narrowed.`);
   console.log(`${dryRun ? "findings (not written)" : "findings"}: ${findingsFile}\n${dryRun ? "dispositions (not written)" : "dispositions"}: ${dispositionsFile}`);
   for (const line of summary.skipped) console.log(`not a reviewer result: ${line}`);
-  console.log(`next: keryx review ledger build --package ${packageDir} --findings ${findingsFile} --dispositions ${dispositionsFile}`);
+  console.log(`next: keryx review ledger build --package ${shellWord(packageDir)} --findings ${shellWord(findingsFile)} --dispositions ${shellWord(dispositionsFile)}`);
 }
