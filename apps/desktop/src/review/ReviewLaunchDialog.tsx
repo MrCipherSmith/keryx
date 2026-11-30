@@ -348,6 +348,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
         <div className="review-launch-limits">{limitFields.map(({ key, label, initial, invalid, message }) =>
           <label key={key}>{label}
             <input className="text-input" type="text" inputMode="numeric" value={draftLimits[key]} placeholder={String(initial)}
+              disabled={key === "maxMinutes" && sessionDeadline === false}
               aria-invalid={invalid} aria-describedby={id + key}
               onChange={event => { const value = event.currentTarget.value; setDraftLimits(old => ({ ...old, [key]: value })); }} />
             <small id={id + key} className={invalid ? "review-launch-invalid" : undefined}>{message}</small>

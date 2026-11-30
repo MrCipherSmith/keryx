@@ -207,7 +207,7 @@ test("/review without a target in a PR-bound session opens with that PR preselec
 
 test("review launch escapes the board container and points legacy SSH sessions to their remote CLI", async () => {
   await render(defaults, { host: "geekom" });
-  expect(document.querySelector('[role="dialog"]')?.parentElement?.parentElement).toBe(document.body);
+  expect(document.querySelector(".review-launch-overlay")?.parentElement).toBe(document.body);
   expect(document.querySelector('[role="dialog"] [data-review-board-dialog]')).not.toBeNull();
   expect(document.body.textContent).toContain("Update the Keryx CLI on geekom and reopen this SSH project");
   expect(limit("Time limit (minutes)").disabled).toBe(true);
