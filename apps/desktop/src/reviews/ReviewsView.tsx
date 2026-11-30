@@ -129,7 +129,8 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
   const [filters, setFilters] = useState<ReviewFilters>(EMPTY_REVIEW_FILTERS);
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query);
-  const [showClosed, setShowClosed] = useState(false);
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const showClosed = filters.state === "closed" || includeClosed;
   const [view, setView] = useState<"board" | "list">("board");
   const [panelWidth, setPanelWidth] = useState(560);
   const [selected, setSelected] = useState<{ id: string; intent?: ReviewIntent | undefined } | null>(null);
@@ -140,7 +141,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
   const resetView = useCallback(() => {
     setFilters(EMPTY_REVIEW_FILTERS);
     setQuery("");
-    setShowClosed(false);
+    setIncludeClosed(false);
     setSelected(null);
     setNotice("");
   }, []);
@@ -254,7 +255,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     if (found) {
       settlePending();
       setNotice("");
-      if (isClosedOrArchived(found)) setShowClosed(true);
+      if (isClosedOrArchived(found)) setIncludeClosed(true);
       if (!filterReviewList([found], filters, q, true).length) {
         setFilters(EMPTY_REVIEW_FILTERS);
         setQuery("");
@@ -336,8 +337,8 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
           <option value="">Any source</option>
           {(Object.keys(SOURCE_LABEL) as Array<keyof typeof SOURCE_LABEL>).map(source => <option key={source} value={source}>{SOURCE_LABEL[source]}</option>)}
         </select>
-        <button className="btn btn-sm" aria-pressed={showClosed} disabled={!snapshot} onClick={() => setShowClosed(value => !value)}
-          aria-label="Show closed" title={`Show closed${closedCount ? ` (${closedCount})` : ""}`}>
+        <button className="btn btn-sm" aria-pressed={showClosed} disabled={!snapshot || filters.state === "closed"} onClick={() => setIncludeClosed(value => !value)}
+          aria-label="Show closed" title={filters.state === "closed" ? "The Closed filter includes closed reviews" : `Show closed${closedCount ? ` (${closedCount})` : ""}`}>
           <Icon name="archive" size={14} /> <span className="toolbar-label">Show closed</span>
         </button>
         <div className="grow" />
@@ -373,7 +374,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
         : <EmptyState icon={narrowed ? "search" : "checklist"}
           title={narrowed ? "No matching reviews" : snapshot.reviews.length ? "No open reviews" : "No Keryx reviews yet"}
           actions={narrowed ? <button className="btn" onClick={resetFilters}>Reset search and filters</button>
-            : !snapshot.reviews.length ? undefined : closedCount && !showClosed ? <button className="btn" onClick={() => setShowClosed(true)}>Show closed</button> : undefined}>
+            : !snapshot.reviews.length ? undefined : closedCount && !showClosed ? <button className="btn" onClick={() => setIncludeClosed(true)}>Show closed</button> : undefined}>
           {narrowed ? "Try another title, number, or filter." : snapshot.reviews.length ? undefined : "Start a review from a pull request; its rounds appear here."}
         </EmptyState>)}
     </section>

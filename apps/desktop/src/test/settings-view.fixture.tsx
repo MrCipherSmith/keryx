@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
 import { registerDom, unregisterDom } from "./dom";
 
 // Production caches the first host connection. Keep the native mock in its own process.
 registerDom();
+const { desktopVersion, settingsGet } = await import("../platform/commands");
+assert.equal(await desktopVersion(), buildVersion, "Browser builds use the release manifest version");
 const { mockIPC, clearMocks } = await import("@tauri-apps/api/mocks");
 mockIPC((cmd) => {
+  if (cmd === "plugin:app|version") return "4.3.2";
   if (cmd === "settings_get") return { keryxSource: "auto", customPath: null, recentProjects: [] };
   throw new Error(`Unexpected host command: ${cmd}`);
 });
@@ -13,7 +17,6 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { SettingsView } = await import("../shell/SettingsView");
 const { Dialog } = await import("../components/ui");
-const { settingsGet } = await import("../platform/commands");
 const prefs = await import("../lib/prefs");
 const matchMedia = window.matchMedia;
 const host = document.body.appendChild(document.createElement("div"));
@@ -59,6 +62,14 @@ function key(target: Element, name: string) {
 }
 
 try {
+  await check("About shows the running Desktop version separately from the CLI", async () => {
+    await act(() => root.render(<SettingsView initialTab="desktop" agentVersion="8.7.6" />));
+    await act(async () => { await settingsGet(); });
+    const about = activePanel().querySelector('[aria-labelledby="s-about"]');
+    assert.deepEqual(Array.from(about!.querySelectorAll("dt + dd"), el => el.textContent),
+      ["4.3.2", "8.7.6", "Keryx.app"]);
+  });
+
   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
     await openSettings();
     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),
