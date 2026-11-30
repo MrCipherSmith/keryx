@@ -73,6 +73,8 @@ try {
     await act(() => custom.querySelector("input")!.click());
     const executable = 'input[placeholder="/path/to/keryx or a wrapper script"]';
     assert.ok(activePanel().querySelector(executable));
+    const saveCli = Array.from(activePanel().querySelectorAll("button")).find(button => button.textContent?.trim() === "Save");
+    assert.equal(saveCli?.disabled, true, "A blank custom CLI cannot overwrite working settings");
     await act(() => tab("Integrations").click());
     assert.match(activePanel().textContent ?? "", /GitHub connector/);
     await act(() => tab("Desktop").click());

@@ -125,7 +125,7 @@ test("AC6 a card shows the PR, round, reviewed commit with freshness, findings, 
     rounds: [{ number: 2, baseSha: "b".repeat(40), headSha: "d".repeat(40), previousRunId: "run-a", attempts: [attempt("run-b", 2, { reviewed: { baseSha: "b".repeat(40), headSha: "abcdef0123456" } })] }] });
   await render(async () => snapshot([item, review(8, { state: "published", publication: "published", freshness: { kind: "behind", commits: null, rewritten: false } })]));
   const card6 = lane("Behind")!.querySelector(".review-summary-card")!;
-  for (const text of ["#6", "Change 6", "lee", "Round 2", "abcdef0", "behind 3", "1 blocker · 2 minor", "Not published", "Scheduled", "Flow #488", (15000).toLocaleString() + " tokens"]) {
+  for (const text of ["#6", "Change 6", "lee", "Round 2 · ddddddd", "abcdef0", "behind 3", "1 blocker · 2 minor", "Not published", "Scheduled", "Flow #488", (15000).toLocaleString() + " tokens"]) {
     expect(card6.textContent).toContain(text);
   }
   // The card's facts are its accessible name: no aria-label replaces them.
@@ -138,7 +138,7 @@ test("AC6 a card shows the PR, round, reviewed commit with freshness, findings, 
     expect(row.textContent).toContain(text);
   }
   const columns = [...document.body.querySelectorAll("thead th")].map(th => th.textContent);
-  expect(row.children[columns.indexOf("Round")]!.textContent).toBe("2");
+  expect(row.children[columns.indexOf("Round")]!.textContent).toBe("2 · ddddddd");
 });
 
 test("AC6 search by title or number and the state, freshness and source filters narrow board and list", async () => {
@@ -574,8 +574,8 @@ test("project rule previews its scope and budgets, can be disabled, edited and d
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect(field("Token limit (optional)").value).toBe("");
-  expect(field("Token limit (optional)").required).toBe(false);
+  expect(field("Reported token threshold (optional)").value).toBe("");
+  expect(field("Reported token threshold (optional)").required).toBe(false);
   await fill("Rule name", "   ");
   await click(button("Save rule"));
   const name = field("Rule name");
@@ -590,9 +590,9 @@ test("project rule previews its scope and budgets, can be disabled, edited and d
   await click(button("Edit"));
   await fill("Requested reviewer", "org/team");
   await fill("Time limit (minutes)", "15");
-  await fill("Token limit (optional)", "300000");
-  expect(field("Token limit (optional)").checkValidity()).toBe(true);
-  await fill("Token limit (optional)", "50000");
+  await fill("Reported token threshold (optional)", "300000");
+  expect(field("Reported token threshold (optional)").checkValidity()).toBe(true);
+  await fill("Reported token threshold (optional)", "50000");
   expect(document.body.querySelector('[aria-label="Rule preview"]')?.textContent).toContain("org/team once CI passes for that commit");
   await click(button("Save rule"));
   const creation = backend.actions.at(-1);
@@ -603,8 +603,8 @@ test("project rule previews its scope and budgets, can be disabled, edited and d
   await click(button("Disable"));
   expect(backend.actions.at(-1)).toMatchObject({ kind: "save", rule: { enabled: false } });
   await click(button("Edit"));
-  expect(field("Token limit (optional)").value).toBe("50000");
-  await fill("Token limit (optional)", "");
+  expect(field("Reported token threshold (optional)").value).toBe("50000");
+  await fill("Reported token threshold (optional)", "");
   await fill("PR author", "jo");
   await click(button("Save rule"));
   expect(backend.actions.at(-1)).toMatchObject({ kind: "save", rule: { author: "jo", enabled: false, budgetTokens: null } });
@@ -737,4 +737,92 @@ test("the Review panel resizes with its left-edge handle and keeps its width whi
   await click(tile(8));
   expect(panel().getAttribute("aria-label")).toBe("Review of pull request #8");
   expect(panel().style.width).toBe("528px");
+});
+
+test("an interrupted session round waits for the operator and resumes from its details once", async () => {
+  const testRound = review(22, { state: "interrupted", sessionId: "origin", source: "session", runId: "org-repo-22-ann#1" });
+  let requests = 0;
+  let resume!: () => void;
+  const onResumeReview: NonNullable<ViewProps["onResumeReview"]> = async (target, selected) => {
+    expect(target.number).toBe(22);
+    expect(selected.runId).toBe("org-repo-22-ann#1");
+    requests++;
+    await new Promise<void>(resolve => { resume = resolve; });
+  };
+  await render(async () => snapshot([testRound]), { onResumeReview, onOpenOriginSession: async () => { throw new Error("wrong route"); } });
+  expect(numbersIn(lane("Waiting on you"))).toEqual(["#22"]);
+  expect(tile(22).textContent).toContain("Interrupted");
+  await click(tile(22));
+  const action = button("Resume review");
+  await act(async () => { action.click(); action.click(); });
+  expect(requests).toBe(1);
+  expect(action.disabled).toBe(true);
+  await act(async () => { resume(); });
+});
+
+test("a local busy owner overrides a stale interrupted snapshot; a held idle owner overrides stale Running", async () => {
+  const base = review(22, { state: "interrupted", sessionId: "origin", source: "session" });
+  const mark = { busy: true, waiting: false, held: true, running: 0, lostReason: null, title: null, subagents: [] };
+  await render(async () => snapshot([base]), { sessionMarks: { origin: mark } });
+  expect(numbersIn(lane("Running"))).toEqual(["#22"]);
+  await render(async () => snapshot([{ ...base, state: "running" }]), { sessionMarks: { origin: { ...mark, busy: false } } });
+  expect(tile(22).textContent).toContain("Interrupted");
+  expect(numbersIn(lane("Running"))).toEqual([]);
+});
+
+test("a live session round cannot start a duplicate from Details or a stale PR board start intent", async () => {
+  const id = "org-repo-22-ann#1";
+  const run = attempt(id, 1, { source: "session", sessionId: "origin", state: "running", coverage: null, verdict: null, findings: null });
+  const item = review(22, { source: "session", state: "running", sessionId: "origin", runId: id, rounds: [{
+    number: 1, baseSha: run.baseSha, headSha: run.headSha, previousRunId: null, attempts: [run],
+  }] });
+  const actions: string[] = [], opened: string[] = [];
+  await render(async () => snapshot([item]), {
+    focus: { repo: "org/repo", number: 22, nonce: 41, intent: { kind: "start", baseSha: item.card!.baseSha, headSha: item.card!.headSha } },
+    runCommand: async (_cwd, _key, action) => { actions.push(action.kind); return { version: 1, runs: [] }; },
+    onOpenOriginSession: async sessionId => { opened.push(sessionId); },
+  });
+  const latest = document.querySelector('section[aria-label="Latest Keryx review"]')!;
+  expect(latest.textContent).toContain("1 · Running");
+  expect(document.body.textContent).not.toContain("No Keryx reviews for this pull request yet");
+  expect(has("Start review")).toBe(false);
+  expect(actions.includes("start")).toBe(false);
+  await click(button("Open review session"));
+  expect(opened).toEqual(["origin"]);
+});
+
+test("a completed session result shows the saved verdict, findings, coverage and session", async () => {
+  const id = "org-repo-22-ann#1";
+  const run = attempt(id, 1, { source: "session", sessionId: "origin", state: "completed", coverage: null, verdict: "request-changes",
+    findings: { blocker: 0, major: 1, minor: 0, info: 0 } });
+  const item = review(22, { source: "session", sessionId: "origin", runId: id, rounds: [{
+    number: 1, baseSha: run.baseSha, headSha: run.headSha, previousRunId: null, attempts: [run],
+  }] });
+  const opened: string[] = [];
+  await render(async () => snapshot([item]), { onOpenOriginSession: async sessionId => { opened.push(sessionId); } });
+  await click(button("Review details for #22"));
+  const latest = document.querySelector('section[aria-label="Latest Keryx review"]')!;
+  expect(latest.textContent).toContain("Local verdictRequest changes");
+  expect(latest.textContent).toContain("Findings1 major");
+  expect(latest.textContent).toContain("CoverageUnconfirmed");
+  await click(button("Open review session"));
+  expect(opened).toEqual(["origin"]);
+});
+
+test("an expired cached interrupted round explains the limit and starts a new round from Details", async () => {
+  const id = "org-repo-22-ann#1";
+  const run = attempt(id, 1, { source: "session", sessionId: "origin", state: "running", sessionDeadline: "2020-01-01T00:05:00.000Z", reviewed: null, verdict: null, findings: null });
+  const item = review(22, { source: "session", state: "interrupted", sessionId: "origin", runId: id, rounds: [{
+    number: 1, baseSha: run.baseSha, headSha: run.headSha, previousRunId: null, attempts: [run],
+  }] });
+  const actions: string[] = [];
+  await render(async () => snapshot([item]), {
+    runCommand: async (_cwd, _key, action) => { actions.push(action.kind); return { version: 1, runs: [] }; },
+  });
+  expect(tile(22).textContent).toContain("Time limit reached");
+  await click(tile(22));
+  expect(has("Resume review")).toBe(false);
+  expect(document.querySelector('section[aria-label="Latest Keryx review"]')?.textContent).toContain("The round reached its time limit");
+  await click(button("Start new round"));
+  expect(actions.filter(kind => kind === "start")).toHaveLength(1);
 });

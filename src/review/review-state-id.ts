@@ -34,3 +34,11 @@ export function parsePullRequestUrl(url: string): { repo: string; number: number
   const number = Number(match[3]);
   return Number.isSafeInteger(number) && number > 0 ? { repo: `${match[1]}/${match[2]}`, number } : undefined;
 }
+
+/** A managed review prompt is pinned to a revision. A resume also names the existing round. */
+export interface ManagedReviewTarget {
+  reviewId: string;
+  baseSha: string;
+  headSha: string;
+  round?: number;
+}

@@ -1,3 +1,4 @@
+import { reviewStateId } from "../../../src/review/review-state-id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
 import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
@@ -26,13 +27,16 @@ import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
 import { RoutingDialog } from "./shell/RoutingDialog";
-import { ReviewLaunchDialog } from "./review/ReviewLaunchDialog";
+import { ReviewLaunchDialog, SessionReviewDeadlineSupport } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
 import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
 import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
 import { reviewRun } from "./platform/reviewRuns";
+import { fetchReviews } from "./platform/review";
+import { resumeReviewRound } from "./review/reviewRecovery";
+import type { ReviewSummary } from "../../../src/review/review-entity";
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
-import { reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
+import { assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
 import type { IssueOriginRequest } from "./issues/IssueOriginDetail";
 import { IssuesView } from "./issues/IssuesView";
@@ -203,6 +207,7 @@ type Status = { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string;
 
 function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; onOpenProject: (cwd: string) => void; onCloseProject: () => void }) {
   const s = useAcpSession(cwd);
+  const [confirmClose, setConfirmClose] = useState(false);
   const flows = useFlows(cwd);
   const providers = useProvidersDialog();
   const providersApi = useMemo<ProvidersApi>(() => ({ request: s.rpc, extensions: s.extensions, onChallenge: s.onLoginChallenge }), [s.rpc, s.extensions, s.onLoginChallenge]);
@@ -619,6 +624,18 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
     }
     setView("session");
   }, [s.loadSession]);
+  const resumingSessions = useRef(new Set<string>());
+  const resumeInterruptedReview = useCallback(async (key: DeskRunKey, review: ReviewSummary) => {
+    const id = review.sessionId;
+    if (!id || resumingSessions.current.has(id)) throw new Error("This session is already being resumed.");
+    resumingSessions.current.add(id);
+    try {
+      await resumeReviewRound(acp.current, key, review, () => fetchReviews(cwd, key.repo, key.viewer));
+      setView("session");
+    } finally {
+      resumingSessions.current.delete(id);
+    }
+  }, [cwd]);
   const openReviewWorkspace = useCallback(async (_key: DeskRunKey, run: DeskRun) => {
     if (!run.sessionId) throw new Error("This review has no originating session.");
     await openOriginReviewSession(run.sessionId);
@@ -631,6 +648,10 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
    */
   const startSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions, owner?: string, prompt?: string,
     update?: Pick<UpdateRoundTurn, "mode" | "reopen">): Promise<DeskRunSnapshot> => {
+    assertSessionReviewBudget(options);
+    if (options?.maxMinutes && !acp.current.supportsReviewDeadline) {
+      throw new Error("Select a newer Keryx CLI in Desktop settings to use a review time limit.");
+    }
     // A typed `/review [target]` is the command that opened the dialog, not a request: its target is already resolved.
     const request = prompt && !/^\/review(\s|$)/.test(prompt.trim()) ? prompt : undefined;
     // A session the user typed `/review` in (`owner`) keeps the mode the user chose; one Desktop opens is raised.
@@ -640,14 +661,18 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
       sessions: () => subjectSessionsRef.current,
       open: openSubject,
     };
-    const sessionId = await sendReviewTurn(acp.current, target, id => reviewStartTurn({ key, revision, sessionId: id, options, request, ...(update?.reopen && { reopen: true }) }));
+    const deadline = options?.maxMinutes ? Date.now() + options.maxMinutes * 60_000 : undefined;
+    const sessionId = await sendReviewTurn(acp.current, target, id => reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }) }), deadline,
+      { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha });
     if (!owner) setView("session");
     // The turn is already running: a failed history read must not report the start as failed, so it shows no attempts.
     const history = await reviewRun(cwd, key, { kind: "status" }).catch((): DeskRunSnapshot => ({ version: 1, runs: [] }));
     return { ...history, startedSessionId: sessionId };
   }, [cwd, openSubject]);
-  const continueSessionReview = useCallback((link: SessionReviewLink, note: string) =>
-    acp.current.sendPrompt(reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId }), link.sessionId), []);
+  const continueSessionReview = useCallback((link: SessionReviewLink, note: string, deadline?: number) => {
+    const text = reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId });
+    return deadline === undefined ? acp.current.sendPrompt(text, link.sessionId) : acp.current.sendDeadlinePrompt(text, link.sessionId, deadline);
+  }, []);
   /**
    * "Update review" on a moved head is the next round of the same Review, so it is a session turn like a start, not a
    * detached worker (which ran with nothing in the session and left the card on a stale state). What may start and how:
@@ -745,6 +770,7 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
   const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
 
   return (
+    <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
     <AppShell
       cwd={cwd}
       recents={recents}
@@ -776,7 +802,7 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
       onOpenFolder={() => void openFolder()}
       onSwitchProject={switchProject}
       onNewWindow={(p) => void windowOpenProject(p)}
-      onCloseProject={onCloseProject}
+      onCloseProject={() => activity !== "idle" || s.hasQueuedWork || composer.current?.hasDrafts() ? setConfirmClose(true) : onCloseProject()}
       onPalette={() => setPalette("")}
       actions={<ProjectMenu run={runProject} onEnrich={() => setEnrich(true)} />}
     >
@@ -814,7 +840,7 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
           <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
             focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={watcherPolls}
             rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} flows={flows.cards} reviewModels={reviewModels}
-            runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
+            sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
               setLinkedFlow(dir);
               setView("flows");
             }} />
@@ -871,6 +897,12 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
           }} />
       ) : null}
 
+      {confirmClose && <Dialog title="Close this project?" onClose={() => setConfirmClose(false)} footer={<>
+        <button className="btn" data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</button>
+        <button className="btn btn-danger" onClick={onCloseProject}>Discard and close</button>
+      </>}>
+        <p>Closing stops any active work and discards drafts and queued messages.</p>
+      </Dialog>}
       {providers.request ? <ProvidersDialog request={providers.request} api={providersApi} onClose={providers.close} /> : null}
       {enrich ? <WikiEnrichDialog listProviders={listProviders} onRun={(args, title) => void runProject(args, title)} onClose={() => setEnrich(false)} /> : null}
       {palette !== null ? <CommandPalette items={paletteItems} initialQuery={palette} onClose={() => setPalette(null)} /> : null}
@@ -904,5 +936,6 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
       ) : null}
       {!s.fatal && !topPermission && topAsk ? <AskUserDialog key={topAsk.id} pending={topAsk} onAnswer={s.answerAsk} onSendToTelegram={s.projectTelegramQuestion} /> : null}
     </AppShell>
+    </SessionReviewDeadlineSupport.Provider>
   );
 }

@@ -5,7 +5,7 @@ import { readJsonFileOr } from "../lib/json";
 import { hasNestedPackageJson } from "../stack/detect";
 import { readSkillsInstallState } from "./manifest/state";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { pathExists } from "../lib/fs";
 import { ContainedWriteError, mkdirContained, writeContained } from "../lib/contained-write";
 import { CONTRACTS, contractPath } from "./contracts";
@@ -779,69 +779,16 @@ export async function checkInstallFile(
 }
 
 function contractSourcePath(fileName: string): string {
-  const directPath = fileURLToPath(new URL(`./contracts/${fileName}`, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  const packagedSourcePath = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "src",
-    "gdskills",
-    "contracts",
-    fileName,
-  );
-  if (existsSync(packagedSourcePath)) {
-    return packagedSourcePath;
-  }
-
-  return directPath;
+  return path.join(packageAssetRoot, "src/gdskills/contracts", fileName);
 }
 
 function bundledSharedSourcePath(): string {
-  const directPath = fileURLToPath(new URL("./bundled/skills/shared", import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  const packagedSourcePath = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "src",
-    "gdskills",
-    "bundled",
-    "skills",
-    "shared",
-  );
-  if (existsSync(packagedSourcePath)) {
-    return packagedSourcePath;
-  }
-
-  return directPath;
+  return path.join(packageAssetRoot, "src/gdskills/bundled/skills/shared");
 }
 
 /** Rule layers this release installs (ADR-0001 D1). */
 export type BundledRuleLayer = KeryxRuleLayer;
 
 export function bundledRulesSourcePath(layer: BundledRuleLayer = "core"): string {
-  const directPath = fileURLToPath(new URL(`./bundled/rules/${layer}`, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  const packagedSourcePath = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "src",
-    "gdskills",
-    "bundled",
-    "rules",
-    layer,
-  );
-  if (existsSync(packagedSourcePath)) {
-    return packagedSourcePath;
-  }
-
-  return directPath;
+  return path.join(packageAssetRoot, "src/gdskills/bundled/rules", layer);
 }

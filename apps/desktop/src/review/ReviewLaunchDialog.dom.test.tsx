@@ -86,11 +86,11 @@ test("effective defaults are shown and require Apply", async () => {
   expect(flowSelector().value).toBe("52");
   expect(limit("Max waves").value).toBe("0");
   expect(limit("Parallel reviewers").value).toBe("10");
-  expect(limit("Token limit").value).toBe("0");
+  expect(limit("Reported token threshold").value).toBe("0");
   const help = document.getElementById(limit("Parallel reviewers").getAttribute("aria-describedby")!);
   expect(help?.textContent).toContain("1–32");
   expect(calls).toHaveLength(0);
-  const apply = btn("Apply");
+  const apply = btn("Start review");
   await act(async () => { apply.click(); apply.click(); });
   expect(calls).toEqual([[{ repo: board.repo, repositoryId: "REPO_ID", viewer: "owner", number: 14 }, { baseSha: "aaa", headSha: "bbb" },
     { mode: "auto", adaptive: true, maxParallel: 10, modelPools: { strong: [], middle: [], light: [] }, flowId: "52" }]]);
@@ -110,19 +110,19 @@ test("limits, editable linked flow and provider/model pairs are scoped to the se
   expect(document.body.textContent).toContain("Asks for approval");
   await click(limit("Adaptive model selection"));
   await changeText(limit("Max waves"), "-1");
-  expect(btn("Apply").disabled).toBe(true);
+  expect(btn("Start review").disabled).toBe(true);
   await changeText(limit("Max waves"), "3");
   await changeText(limit("Parallel reviewers"), "33");
-  expect(btn("Apply").disabled).toBe(true);
+  expect(btn("Start review").disabled).toBe(true);
   await changeText(limit("Parallel reviewers"), "15");
   await changeText(limit("Time limit (minutes)"), "180");
-  await changeText(limit("Token limit"), "120000");
+  await changeText(limit("Reported token threshold"), "120000");
   for (const m of models) await pickModel("Strong", m.provider);
   expect(addModel("Strong").disabled).toBe(true);
   await pickModel("Light", "first");
   await click(document.querySelector('[aria-label="Remove first Large from Strong"]')!);
   expect(calls).toHaveLength(0);
-  await click(btn("Apply"));
+  await click(btn("Start review"));
   expect(calls[0]?.[2]).toEqual({ mode: "manual", adaptive: false, maxWaves: 3, maxParallel: 15, maxMinutes: 180, maxTokens: 120000,
     modelPools: { strong: [{ provider: "second", model: "large" }], middle: [], light: [{ provider: "first", model: "large" }] } });
 });
@@ -135,12 +135,12 @@ test("the board launch defaults to orchestration and can apply a single-reviewer
   });
   expect(limit("Review orchestrator").checked).toBe(true);
   await changeText(limit("Max waves"), "-1");
-  expect(btn("Apply").disabled).toBe(true);
+  expect(btn("Start review").disabled).toBe(true);
   await click(limit("Review orchestrator"));
   expect(addModel("Strong")).toBeNull();
   expect(document.body.textContent).not.toContain("Parallel reviewers");
-  await changeText(limit("Token limit"), "1000");
-  await click(btn("Apply"));
+  await changeText(limit("Reported token threshold"), "1000");
+  await click(btn("Start review"));
   expect(calls[0]?.[2]).toEqual({ mode: "auto", orchestrator: false, adaptive: false, maxTokens: 1000,
     modelPools: { strong: [], middle: [], light: [] } });
 });
@@ -158,11 +158,11 @@ test("editing the target invalidates it immediately and an obsolete result canno
   const input = document.querySelector<HTMLInputElement>("[data-autofocus]")!;
   await changeText(input, "#99");
   expect(oldSignal?.aborted).toBe(true);
-  expect(btn("Apply").disabled).toBe(true);
+  expect(btn("Start review").disabled).toBe(true);
   await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   await act(async () => old.resolve({ snapshot: board, selectedNumber: 14 }));
   expect(select("Pull request").value).toBe("99");
-  await click(btn("Apply"));
+  await click(btn("Start review"));
   expect(calls[0]?.slice(0, 2)).toEqual([{ repo: board.repo, repositoryId: "REPO_ID", viewer: "owner", number: 99 }, { baseSha: "aaa", headSha: "new-head" }]);
 });
 
@@ -172,15 +172,15 @@ test("denied lookup exposes no previous PR, and a failed launch can be retried",
     if (denied) throw Error("access: Repository unavailable");
     return { snapshot: board, selectedNumber: 14 };
   }, onApply: async () => { attempts++; throw Error("Provider offline"); }, onClose: () => { closed++; } });
-  await click(btn("Apply"));
+  await click(btn("Start review"));
   expect(document.querySelector("[role=alert]")?.textContent).toBe("Provider offline");
-  expect(btn("Apply").disabled).toBe(false);
+  expect(btn("Start review").disabled).toBe(false);
   expect(closed).toBe(0);
   denied = true;
   await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   expect(document.body.textContent).toContain("Repository unavailable");
   expect(document.body.textContent).not.toContain("Improve cache");
-  expect(btn("Apply").disabled).toBe(true);
+  expect(btn("Start review").disabled).toBe(true);
   expect(attempts).toBe(1);
 });
 

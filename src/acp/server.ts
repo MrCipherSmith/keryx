@@ -160,8 +160,8 @@ import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
-import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { settleSessionReviews } from "../review/session/service";
+import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+import { settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
 import { recordSessionReviewRequest, readVisibleSessionReviews, sessionReviewSummaries, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
@@ -571,6 +571,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   interface AcpActiveTurn {
     readonly controller: AbortController;
     cancelled: boolean;
+    operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
   }
@@ -2590,6 +2591,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // Flow 523: the result of a Run in the client's terminal. Validated before anything else, so a
     // malformed one is refused with nothing stored and no turn; the editor profile does not serve it.
     const terminalResults = shellProfile ? terminalResultsOf(obj) : undefined;
+    const managedReview = shellProfile ? managedReviewTarget((obj["_meta"] as { keryx?: { managedReview?: unknown } } | undefined)?.keryx?.managedReview) : undefined;
+    const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
+    if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
+      || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
+      refuse(invalidParams("The review deadline has expired or is invalid. No turn was started."));
+    }
     const state = registry.get(sessionId);
     if (state === undefined) {
       refuse({
@@ -2738,6 +2745,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
     };
     activeTurns.set(sessionId, turn);
+    let timedOut = false;
+    const expire = () => {
+      if (activeTurns.get(sessionId) !== turn || turn.cancelled) return;
+      timedOut = true;
+      cancelTurn(turn);
+    };
+    const timer = typeof deadline === "number" ? setTimeout(expire, Math.max(0, deadline - Date.now())) : undefined;
     const outputGeneration = telegram?.generation ?? telegramBindings.currentGeneration(sessionId);
     if (telegram !== undefined) {
       writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, { sessionId, update: {
@@ -2881,6 +2895,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only the new results are stored: a resumed turn's notes (R3-LG-005, R4-LG-003) are the stored ones
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
+      if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
@@ -2925,8 +2940,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // `finishReasonToStopReason` alone would read as `end_turn`. (An abort
       // during a `submit_result` wrap-up returns `"interrupted"`, which already
       // maps to `cancelled`.)
-      return { stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason), ...storedAnswer };
+      return {
+        stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason),
+        ...(timedOut ? { _meta: { keryx: { ...storedAnswer._meta?.keryx, reviewDeadlineReached: true } } } : storedAnswer),
+      };
     } finally {
+      clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
       // Released on EVERY exit path — a normal finish, a thrown error, and a
       // cancelled turn alike — or the session would stay "busy" for the rest
@@ -2939,6 +2958,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only THIS turn's own slot is released: deleting by id alone would, if
       // the busy guard above ever regressed, hand a later turn's slot away.
       if (activeTurns.get(sessionId) === turn) {
+        if (managedReview && turn.operatorStopped && !timedOut && registry.canPersist(sessionId)) {
+          try { await stopManagedReviewRound(state.resolvedRoot, sessionId, managedReview, () => registry.canPersist(sessionId)); }
+          catch (error) { options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`); }
+        }
         // A session-owned draft is active only while this turn runs. Preserve it as a partial review if abandoned.
         settleSessionReviews(state.resolvedRoot, sessionId, sessionJobs.get(sessionId)?.activeTaskTokens?.());
         activeTurns.delete(sessionId);
@@ -3009,6 +3032,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       );
       return;
     }
+    if (!turn.cancelled) turn.operatorStopped = true;
     cancelTurn(turn);
   }
 

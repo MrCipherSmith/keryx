@@ -127,7 +127,7 @@ pub fn locate(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "Settings select a custom keryx path, but none is set.".to_string())?;
             let p = expand_home(raw);
-            if is_executable_file(&p) {
+            if p.is_absolute() && is_executable_file(&p) {
                 Ok(Located { path: p, source, note: None })
             } else {
                 Err(format!("The custom keryx path is not an executable file: {}", p.display()))

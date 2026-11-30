@@ -97,6 +97,10 @@ fn update(path: &Path, change: impl FnOnce(&mut Settings)) -> std::io::Result<Se
 /// Replace the user-editable fields; recents are owned by `add_recent`, so a
 /// stale form must not clobber them.
 fn set_settings(path: &Path, next: Settings) -> std::io::Result<Settings> {
+    if next.keryx_source == KeryxSource::Custom {
+        crate::locator::locate(KeryxSource::Custom, next.custom_path.as_deref(), None, None)
+            .map_err(|reason| std::io::Error::new(std::io::ErrorKind::InvalidInput, reason))?;
+    }
     update(path, move |s| {
         *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), settings_version: SETTINGS_VERSION, ..next }
     })
@@ -226,6 +230,18 @@ mod tests {
         assert_eq!(recents, ["/p0", "/p2", "/p4", "/p6"], "every recent survives a concurrent settings write");
         let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
         assert_eq!(leftovers, [std::ffi::OsString::from("settings.json")]);
+    }
+
+    #[test]
+    fn invalid_custom_cli_leaves_previous_settings_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let working = set_settings(&path, Settings { keryx_source: KeryxSource::Path, ..Settings::default() }).unwrap();
+        for invalid in [String::new(), dir.path().join("missing").display().to_string(), dir.path().display().to_string()] {
+            let bad = Settings { keryx_source: KeryxSource::Custom, custom_path: Some(invalid), ..working.clone() };
+            assert!(set_settings(&path, bad).is_err());
+            assert_eq!(Settings::load(&path), working);
+        }
     }
 
     #[test]

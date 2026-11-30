@@ -1,0 +1,109 @@
+import { expect, test } from "bun:test";
+import type { ReviewAttemptSummary, ReviewsSnapshot, ReviewSummary } from "../../../../src/review/review-entity";
+import { resumeReviewRound } from "./reviewRecovery";
+
+const key = { viewer: "operator", repo: "org/repo", repositoryId: "repo", number: 42 };
+const runId = "org-repo-42-operator#3";
+const attempt = { id: runId, round: 4, source: "session", sessionBudget: {}, state: "running", baseSha: "a".repeat(40), headSha: "b".repeat(40) } as ReviewAttemptSummary;
+const review = { id: "review", number: 42, sessionId: "original", runId, state: "interrupted", latestRound: 4, rounds: [{ number: 4, attempts: [attempt] }] } as ReviewSummary;
+
+async function rejection(result: Promise<void>): Promise<string> {
+  try { await result; } catch (error) { return String(error); }
+  throw new Error("Expected resume to be refused");
+}
+
+function fixture(update?: Partial<ReviewSummary>, available = true) {
+  const messages: string[] = [];
+  const holds: string[] = [];
+  const session = {
+    loadSession: async (id: string, options?: { holdForCaller?: boolean }) => { expect(options?.holdForCaller).toBe(true); holds.push(id); return available; },
+    sendPrompt: (message: string, id?: string) => { expect(id).toBe("original"); messages.push(message); return true; },
+    releaseHold: (id: string) => { expect(id).toBe(holds.pop()!); },
+  };
+  const read = async (): Promise<ReviewsSnapshot> => ({ version: 1, ...key, repositories: [key.repo], warnings: [], fetchedAt: new Date().toISOString(), reviews: [{ ...review, ...update }] });
+  return { session, read, messages, holds };
+}
+
+test("resume sends one continuation to the leased origin using the durable round id and range", async () => {
+  const { session, read, messages, holds } = fixture({ state: "running" });
+  await resumeReviewRound(session, key, review, read);
+  expect(holds).toEqual([]);
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toContain("Resume round 3");
+  expect(messages[0]).toContain("state show --review org-repo-42-operator");
+  expect(messages[0]).toContain(attempt.headSha);
+  expect(messages[0]).not.toContain("state open");
+});
+
+test("a settled or replaced round, an unavailable lease and a busy origin cannot start another turn", async () => {
+  for (const update of [{ state: "ready" }, { runId: "other" }, { sessionId: "different" }] as const) {
+    const { session, read, messages, holds } = fixture(update);
+    expect(await rejection(resumeReviewRound(session, key, review, read))).toContain("round changed");
+    expect(messages).toEqual([]);
+    expect(holds).toEqual([]);
+  }
+  const locked = fixture({}, false);
+  expect(await rejection(resumeReviewRound(locked.session, key, review, locked.read))).toContain("Could not open");
+  expect(locked.messages).toEqual([]);
+  const busy = fixture();
+  busy.session.sendPrompt = () => false;
+  expect(await rejection(resumeReviewRound(busy.session, key, review, busy.read))).toContain("running a turn");
+  expect(busy.holds).toEqual([]);
+});
+
+
+test("a historical round with an unverified or unenforceable token cap sends no continuation", async () => {
+  for (const limit of [undefined, 8000]) {
+    const source = { ...attempt };
+    if (limit === undefined) delete source.sessionBudget;
+    else source.sessionBudget = { maxTokens: limit };
+    const capped = fixture({ rounds: [{ ...review.rounds[0]!, attempts: [source] }] });
+    expect(await rejection(resumeReviewRound(capped.session, key, review, capped.read))).toContain(limit === undefined ? "budget" : "token limit");
+    expect(capped.messages).toEqual([]);
+    expect(capped.holds).toEqual([]);
+  }
+});
+
+
+test("a timed round keeps its original deadline after restart, including time spent acquiring the session", async () => {
+  const opened = Date.now() - 10_000;
+  const timed = { ...attempt, sessionBudget: { maxMinutes: 2 }, createdAt: new Date(opened).toISOString() };
+  const saved = { ...review, rounds: [{ ...review.rounds[0]!, attempts: [timed] }] };
+  const current = fixture(saved);
+  let sent = 0;
+  const session = { ...current.session, sendDeadlinePrompt: (_: string, id: string, deadline: number) => {
+    expect(id).toBe("original");
+    expect(deadline).toBe(opened + 120_000);
+    sent++;
+    return true;
+  } };
+  await resumeReviewRound(session, key, saved, current.read);
+  expect(sent).toBe(1);
+  expect(current.messages).toEqual([]);
+  const now = Date.now;
+  try {
+    const elapsed = async () => {
+      Date.now = () => opened + 120_001;
+      return current.read();
+    };
+    expect(await rejection(resumeReviewRound(session, key, saved, elapsed))).toContain("expired");
+  } finally { Date.now = now; }
+  expect(await rejection(resumeReviewRound(current.session, key, saved, current.read))).toContain("time limit");
+  expect(sent).toBe(1);
+});
+
+
+test("the deadline minted before the initial turn takes precedence over the round creation timestamp", async () => {
+  const opened = Date.now() - 10_000;
+  const originalDeadline = opened + 60_000;
+  const timed = { ...attempt, sessionBudget: { maxMinutes: 2 }, createdAt: new Date(opened).toISOString(), sessionDeadline: new Date(originalDeadline).toISOString() };
+  const saved = { ...review, rounds: [{ ...review.rounds[0]!, attempts: [timed] }] };
+  const current = fixture(saved);
+  let sent = false;
+  await resumeReviewRound({ ...current.session, sendDeadlinePrompt: (_text, _id, deadline) => {
+    expect(deadline).toBe(originalDeadline);
+    sent = true;
+    return true;
+  } }, key, saved, current.read);
+  expect(sent).toBe(true);
+});

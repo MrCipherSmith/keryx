@@ -35,7 +35,10 @@ export interface PrRepairSettings {
   model: PrRepairModel;
   conflicts: boolean;
   ci: boolean;
+  /** Legacy grant to fix feedback, push, and post a reply. */
   reviews: boolean;
+  /** Separate opt-in so older watcher binaries cannot publish a reply for a push-only grant. */
+  reviewFixOnly?: boolean | undefined;
   draftWhileRepairing: boolean;
   readyAfterPush: boolean;
 }

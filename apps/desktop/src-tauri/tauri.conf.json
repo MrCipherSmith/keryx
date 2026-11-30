@@ -34,9 +34,13 @@
     "externalBin": ["binaries/keryx"],
     "resources": {
       "../../../node_modules/web-tree-sitter/tree-sitter.wasm": "tree-sitter.wasm",
-      "../../../src/gdskills/contracts/": "review-contracts/",
-      "../../../src/gdskills/bundled/skills/": "review-skills/",
-      "../../../src/gdskills/bundled/rules/": "review-rules/"
+      "../../../src/gdskills/contracts/": "src/gdskills/contracts/",
+      "../../../src/gdskills/bundled/": "src/gdskills/bundled/",
+      "../../../src/gdgraph/build.ts": "src/gdgraph/build.ts",
+      "../../../src/gdgraph/data-dir.ts": "src/gdgraph/data-dir.ts",
+      "../../../src/gdgraph/query.ts": "src/gdgraph/query.ts",
+      "../../../src/gdgraph/target.ts": "src/gdgraph/target.ts",
+      "../../../src/gdgraph/types.ts": "src/gdgraph/types.ts"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",

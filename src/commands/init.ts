@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { optionValue } from "../lib/args";
 import { mkdirContained, removeContained, writeContained } from "../lib/contained-write";
 import { applyCommitMsgHookSetting, installManagedHookOrWarn, removeManagedHookOrWarn } from "../lib/managed-git-hook";
@@ -1620,7 +1619,7 @@ async function installGdgraphCoreScripts(root: string): Promise<void> {
   for (const file of GDGRAPH_CORE_SOURCES) {
     await copyFileIfChanged(
       projectRoot,
-      runtimeSourcePath(`../gdgraph/${file}`),
+      path.join(packageAssetRoot, "src/gdgraph", file),
       path.join(gdgraphCoreRoot, file),
     );
   }
@@ -1725,27 +1724,6 @@ Use this skill when a task requires code graph context, dependency impact analys
   if ((await readFile(legacyReadmePath, "utf8")) === legacyContent) {
     await removeContained(projectRoot, path.relative(projectRoot, legacyReadmePath));
   }
-}
-
-function runtimeSourcePath(relativePath: string): string {
-  const directPath = fileURLToPath(new URL(relativePath, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  if (relativePath.startsWith("../")) {
-    const packagedSourcePath = path.join(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "..",
-      "src",
-      relativePath.slice(3),
-    );
-    if (existsSync(packagedSourcePath)) {
-      return packagedSourcePath;
-    }
-  }
-
-  return directPath;
 }
 
 async function readExistingManifest(

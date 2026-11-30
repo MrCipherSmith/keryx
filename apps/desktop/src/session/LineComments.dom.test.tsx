@@ -114,11 +114,14 @@ test("a send without comments keeps the original three arguments", async () => {
   expect(m.calls).toEqual([["hi", [], []]]);
 });
 
-test("leaving the session does not try to discard a comment as a file", async () => {
+test("switching sessions keeps a draft line comment scoped to its original session", async () => {
   const m = mount();
   await act(() => m.render({ sessionId: "leave-a" }));
   await act(async () => void m.ref.current!.addLineComment(COMMENT));
   await act(() => m.render({ sessionId: "leave-b" }));
+  expect(chip()).toBeNull();
+  await act(() => m.render({ sessionId: "leave-a" }));
+  expect(chip()?.textContent).toContain("src/a.ts:12-14");
   expect(m.discarded).toEqual([]);
 });
 

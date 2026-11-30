@@ -7,7 +7,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { detectStack } from "../stack/detect";
 
 /** Where a pack's rules install, under `.metaproject/rules/`. */
@@ -23,10 +23,7 @@ export type BundledStackPack = {
 
 /** The bundled `stacks/` directory, from the source tree or the published package. */
 export function bundledStacksSourcePath(): string {
-  const directPath = fileURLToPath(new URL("./bundled/stacks", import.meta.url));
-  if (existsSync(directPath)) return directPath;
-  const packagedSourcePath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "gdskills", "bundled", "stacks");
-  return existsSync(packagedSourcePath) ? packagedSourcePath : directPath;
+  return path.join(packageAssetRoot, "src/gdskills/bundled/stacks");
 }
 
 /** A pack's bundled rules directory: `<stacksRoot>/<pack>/rules`. */

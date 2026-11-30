@@ -1,3 +1,4 @@
+import { interruptedReviewSession } from "./review-session-lease";
 // Read-only list of local Reviews for the Desktop Reviews tab: `keryx review reviews --json`.
 import { parseArgs } from "node:util";
 import { mapPool } from "../lib/map-pool";
@@ -6,8 +7,8 @@ import { boardGh, boardGraphql, projectGithubConnection, reviewRepositories, sel
 import type { ReviewCard } from "../review/board-types";
 import { deskRunRoot, readReviewRows } from "../review/desk-run-store";
 import { headComparison, summarizeReview, type ReviewCompare, type ReviewRow, type ReviewsSnapshot } from "../review/review-entity";
-import { listReviewStates, type ReviewRecord } from "../review/review-state";
-import { mergeReviewStateRows, recordMatches } from "../review/review-state-rows";
+import { sessionReviewRecords } from "../review/session-review-records";
+import { mergeReviewStateRows } from "../review/review-state-rows";
 
 export const REVIEWS_USAGE = "keryx review reviews --json [--repo owner/name] [--include-closed]";
 /** Head comparisons per call, for the Reviews listed first; the rest are reported behind with an unknown commit count. */
@@ -64,21 +65,16 @@ export async function readReviews({ repo, repositories, query, compare, root = d
   });
   if (behind.length > MAX_REVIEW_COMPARES) snapshot.warnings.push(`Commit counts are shown for ${MAX_REVIEW_COMPARES} Reviews behind their pull request. Refresh to read more.`);
   const comparisons = await compareHeads(behind.slice(0, MAX_REVIEW_COMPARES), compare, compareBudgetMs, snapshot.warnings);
-  snapshot.reviews = rows.map(row => summarizeReview(row, cards.get(row.number) ?? null, comparisons.get(row.id)));
+  snapshot.reviews = rows.map(row => {
+    const review = summarizeReview(row, cards.get(row.number) ?? null, comparisons.get(row.id));
+    // A session round keeps its last phase on disk when Desktop quits. A gone lease holder
+    // reads as free. A held (including stale/uncertain) lease may belong to another window.
+    if (projectRoot && review.state === "running" && review.source === "session" && interruptedReviewSession(projectRoot, review.sessionId, snapshot.warnings)) {
+      review.state = "interrupted";
+    }
+    return review;
+  });
   return snapshot;
-}
-
-/** The project's review.json records for this repository and viewer. An unreadable store or record adds one warning
- * and is left out; the stored attempts are still listed. */
-async function sessionReviewRecords(projectRoot: string, repo: string, repositoryId: string, viewer: string, warnings: string[]): Promise<ReviewRecord[]> {
-  try {
-    const listing = await listReviewStates(projectRoot);
-    if (listing.unreadable.length) warnings.push(`${listing.unreadable.length} session review record(s) could not be read.`);
-    return listing.reviews.filter(record => recordMatches(record, repo, repositoryId, viewer));
-  } catch {
-    warnings.push("Session reviews could not be read.");
-    return [];
-  }
 }
 
 /** PR cards of the given Reviews, in batches read a few at a time. A batch that fails leaves its

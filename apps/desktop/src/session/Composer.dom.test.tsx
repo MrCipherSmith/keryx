@@ -185,7 +185,7 @@ test("unmounting with an unsent attachment discards its saved copy", async () =>
   expect(discarded).toEqual([path]);
 });
 
-test("switching session discards the previous session's unsent attachment", async () => {
+test("closing the composer discards the background session's unsent attachment", async () => {
   await act(() => root.render(null));
   const discarded: string[] = [];
   const path = "/tmp/keryx-chat-images-sw/a.png";
@@ -193,8 +193,9 @@ test("switching session discards the previous session's unsent attachment", asyn
   await act(() => root.render(createElement(Composer, { ...props("SW1", createRef()), ...base })));
   await pasteImages(1);
   await act(() => root.render(createElement(Composer, { ...props("SW2", createRef()), ...base })));
-  expect(discarded).toEqual([path]);
+  expect(discarded).toEqual([]);
   await act(() => root.render(null));
+  expect(discarded).toEqual([path]);
 });
 
 test("after a successful send, unmounting does not discard the sent attachment", async () => {
@@ -218,7 +219,7 @@ test("after a successful send, unmounting does not discard the sent attachment",
   expect(discarded).toEqual([]);
 });
 
-test("switching A→B→A drops A's chips together with its discarded files", async () => {
+test("switching A→B→A keeps each session's attachments independent", async () => {
   await act(() => root.render(null));
   const discarded: string[] = [];
   const path = "/tmp/keryx-chat-images-aba/a.png";
@@ -227,10 +228,10 @@ test("switching A→B→A drops A's chips together with its discarded files", as
   await pasteImages(1);
   expect(host.querySelectorAll(".attach-chip").length).toBe(1);
   await act(() => root.render(createElement(Composer, { ...props("ABA2", createRef()), ...base })));
-  expect(discarded).toEqual([path]);
-  await act(() => root.render(createElement(Composer, { ...props("ABA1", createRef()), ...base })));
   expect(host.querySelectorAll(".attach-chip").length).toBe(0);
-  expect(discarded).toEqual([path]);
+  await act(() => root.render(createElement(Composer, { ...props("ABA1", createRef()), ...base })));
+  expect(host.querySelectorAll(".attach-chip").length).toBe(1);
+  expect(discarded).toEqual([]);
   await act(() => root.render(null));
 });
 
@@ -271,7 +272,7 @@ test("a refused send keeps the files unsent, so unmounting discards them", async
   expect(discarded).toEqual([path]);
 });
 
-test("a send refused after the session was switched away discards its files", async () => {
+test("a send refused after switching sessions keeps the original draft until close", async () => {
   await act(() => root.render(null));
   const discarded: string[] = [];
   let release: (ok: boolean) => void = () => {};
@@ -288,8 +289,9 @@ test("a send refused after the session was switched away discards its files", as
   await act(() => root.render(createElement(Composer, { ...props("LATE2", createRef()), ...base })));
   expect(discarded).toEqual([]);
   await act(async () => { release(false); });
-  expect(discarded).toEqual([path]);
+  expect(discarded).toEqual([]);
   await act(() => root.render(null));
+  expect(discarded).toEqual([path]);
 });
 
 test("a save that finishes after the draft was dropped is discarded, not kept", async () => {

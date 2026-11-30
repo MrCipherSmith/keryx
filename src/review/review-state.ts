@@ -5,7 +5,8 @@
 import { appendFile, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
-import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, reviewStateId, reviewStateRelativeDir } from "./review-state-id";
+import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
+import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, reviewStateId, reviewStateRelativeDir, type ManagedReviewTarget } from "./review-state-id";
 
 export const REVIEW_SCHEMA = "keryx.review";
 export const REVIEW_SCHEMA_VERSION = 1;
@@ -34,6 +35,8 @@ export interface ReviewRound {
   baseSha: string;
   headSha: string;
   settingsKey: string | null;
+  /** Absolute end of the review time budget, kept across a restart. */
+  deadline?: string;
   state: RoundState;
   previousRound: number | null;
   package: string | null;
@@ -221,6 +224,7 @@ export interface OpenRoundInput {
   baseSha: string;
   headSha: string;
   settingsKey?: string | null;
+  deadline?: string;
   sessionId?: string | null;
   source?: ReviewSource;
   onHeadMove?: OnHeadMove;
@@ -245,6 +249,9 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
   const headSha = fullSha(input.headSha, "head");
   const viewer = input.viewer?.trim() || null;
   const settingsKey = input.settingsKey?.trim() || null;
+  if (input.deadline !== undefined && (!Number.isFinite(Date.parse(input.deadline)) || new Date(input.deadline).toISOString() !== input.deadline)) {
+    throw new ReviewStateError("invalid", "deadline must be an ISO UTC timestamp");
+  }
   const sessionId = input.sessionId?.trim() || null;
   const id = reviewStateId(input.pr.repo, input.pr.number, viewer);
 
@@ -283,7 +290,13 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
     const last = currentRound(review);
     // A round already published is finished: a new review of the same revision starts the next round instead of
     // writing its plan, findings and sessions into the record of what was posted.
-    if (last && last.baseSha === baseSha && last.headSha === headSha && settingsMatch(last.settingsKey, settingsKey) && !isPublished(review, last)) {
+    const previousDeadline = last && sessionRoundDeadline(last.openedAt, sessionBudget(last.settingsKey), last.deadline);
+    // A fresh launch after expiry is a new round even on the same commit and settings.
+    // Replaying the original deadline remains idempotent.
+    const restartExpired = last && last.state !== "ready" && last.state !== "paused" && previousDeadline !== undefined
+      && previousDeadline <= Date.parse(at) && (!input.deadline || input.deadline !== last.deadline);
+    if (last && !restartExpired && last.baseSha === baseSha && last.headSha === headSha && settingsMatch(last.settingsKey, settingsKey) && !isPublished(review, last)) {
+      if (input.deadline && (!last.deadline || input.deadline < last.deadline)) last.deadline = input.deadline;
       if (last.settingsKey === null && settingsKey !== null) last.settingsKey = settingsKey;
       const restarted = sessionId !== null && sessionId !== last.sessionId;
       if (restarted) addSession(last, sessionId, at);
@@ -301,6 +314,7 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       baseSha,
       headSha,
       settingsKey,
+      ...(input.deadline && { deadline: input.deadline }),
       state: "planning",
       previousRound: last ? last.number : null,
       package: null,
@@ -323,6 +337,23 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       summary: `round ${round.number} ${action} ${baseSha.slice(0, 12)}..${headSha.slice(0, 12)}${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
       result: { review, round, action },
     };
+  });
+}
+
+/** Persist an explicit operator Stop only while this session still owns the named unfinished round. */
+export async function stopManagedReviewRound(root: string, sessionId: string, target: ManagedReviewTarget, ownsSession: () => boolean): Promise<void> {
+  // The agent may not have run state open yet. Avoid creating an empty review directory on an early Stop.
+  if (!await readReviewState(root, target.reviewId)) return;
+  await writeReview(root, target.reviewId, "stop", undefined, (review, at) => {
+    const round = review && currentRound(review);
+    if (!review || review.state === "closed" || !round || round.state === "ready" || round.state === "paused"
+      || round.sessionId !== sessionId || round.baseSha !== target.baseSha || round.headSha !== target.headSha
+      || (target.round !== undefined && round.number !== target.round) || !ownsSession()) {
+      throw new ReviewStateError("refused", "This session no longer owns the active review round.");
+    }
+    round.state = "paused";
+    round.updatedAt = at;
+    return { next: review, result: undefined, summary: `round ${round.number} stopped by operator` };
   });
 }
 

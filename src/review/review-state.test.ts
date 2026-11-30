@@ -13,6 +13,7 @@ import {
   reviewStatePath,
   ReviewStateError,
   roundTransitionAllowed,
+  stopManagedReviewRound,
   updateReviewRound,
   type OpenRoundInput,
 } from "./review-state";
@@ -45,6 +46,13 @@ async function refused(promise: Promise<unknown>, code: string, pattern: RegExp)
 }
 
 describe("round rule R5 (AC2)", () => {
+  test("a reused time-limited round retains its earlier deadline", async () => {
+    const deadline = "2026-11-25T00:03:00.000Z";
+    await open({ deadline });
+    expect((await open({ sessionId: "s2", deadline: "2026-11-25T00:06:00.000Z" })).round.deadline).toBe(deadline);
+    expect((await open({ sessionId: "s3" })).round.deadline).toBe(deadline);
+  });
+
   test("the first open creates round 1 with the session as start", async () => {
     const result = await open();
     expect(result.action).toBe("created");
@@ -377,4 +385,25 @@ describe("lock and atomic write (AC3)", () => {
     const { readdirSync } = await import("node:fs");
     expect(readdirSync(path.dirname(reviewStatePath(root, ID))).sort()).toEqual(["journal.md", "review.json"]);
   });
+});
+
+test("an expired range can start a new round while a repeated open from the old launch stays idempotent", async () => {
+  const deadline = "2026-11-25T00:00:01.000Z";
+  await open({ deadline });
+  expect((await open({ deadline })).action).toBe("reused");
+  const next = await open({ deadline: "2026-11-25T00:05:00.000Z" });
+  expect(next.action).toBe("advanced");
+  expect(next.round.number).toBe(2);
+  expect(next.review.rounds[0]!.deadline).toBe(deadline);
+});
+
+test("Stop writes only the explicitly targeted active round of the session holding the lease", async () => {
+  const { round } = await open();
+  const target = { reviewId: ID, baseSha: round.baseSha, headSha: round.headSha, round: 1 };
+  for (const [owner, held, fields] of [["s2", true, {}], ["s1", false, {}], ["s1", true, { round: 2 }], ["s1", true, { headSha: sha("c") }]] as const) {
+    await refused(stopManagedReviewRound(root, owner, { ...target, ...fields }, () => held), "refused", /owns/);
+  }
+  expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("planning");
+  await stopManagedReviewRound(root, "s1", target, () => true);
+  expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("paused");
 });

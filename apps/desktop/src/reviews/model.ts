@@ -1,3 +1,4 @@
+import { sessionRoundDeadline } from "../../../../src/review/session-round-budget";
 import type { ReviewCard } from "../../../../src/review/board-types";
 import type { DeskRevision, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewFreshness, ReviewSource, ReviewState, ReviewSummary } from "../../../../src/review/review-entity";
@@ -16,6 +17,8 @@ export const STATE_LABEL: Record<ReviewState, string> = {
   queued: "Queued",
   running: "Running",
   needs_answer: "Needs your answer",
+  interrupted: "Interrupted",
+  time_expired: "Time limit reached",
   stopped: "Stopped",
   ready: "Ready",
   published: "Published",
@@ -39,9 +42,28 @@ export function reviewColumn(review: Pick<ReviewSummary, "state" | "freshness"> 
   const { state } = review;
   if (state === "closed" || review.archived) return "closed";
   if (state === "queued" || state === "running") return "running";
-  if (state === "needs_answer") return "waiting";
+  if (state === "needs_answer" || state === "interrupted") return "waiting";
   if (isBehind(review.freshness)) return "behind";
   return state === "published" ? "published" : "waiting";
+}
+
+export function activeSessionDeadline(review: ReviewSummary): number | undefined {
+  if (review.source !== "session" || (review.state !== "running" && review.state !== "interrupted")) return;
+  const current = review.rounds.flatMap(round => round.attempts).find(attempt => attempt.id === review.runId && attempt.source === "session");
+  return current && sessionRoundDeadline(current.createdAt, current.sessionBudget, current.sessionDeadline);
+}
+
+/** The window knows whether its held sessions actually have a turn. For other windows
+ * and released sessions, keep the cross-process lease observation from the CLI. */
+export function withSessionActivity(review: ReviewSummary, mark?: { held: boolean; busy: boolean; waiting: boolean; running: number }): ReviewSummary {
+  const deadline = activeSessionDeadline(review);
+  if (deadline !== undefined && deadline <= Date.now()) {
+    return { ...review, state: "time_expired", rounds: review.rounds.map(round => ({ ...round, attempts: round.attempts.map(a =>
+      a.id === review.runId ? { ...a, state: "budget", finishedAt: new Date(deadline).toISOString() } : a) })) };
+  }
+  if (review.source !== "session" || !mark?.held || (review.state !== "running" && review.state !== "interrupted")) return review;
+  const state = mark.busy || mark.waiting || mark.running > 0 ? "running" : "interrupted";
+  return state === review.state ? review : { ...review, state };
 }
 
 export function freshnessLabel(freshness: ReviewFreshness | { kind: string }): string {
@@ -52,10 +74,17 @@ export function freshnessLabel(freshness: ReviewFreshness | { kind: string }): s
   return freshness.rewritten ? `${amount} · history rewritten` : amount;
 }
 
+/** When a stopped or pending round targets a new head, distinguish its target from the last reviewed result. */
+export function roundLabel(review: Pick<ReviewSummary, "latestRound" | "rounds" | "reviewed">): string {
+  const round = review.rounds.find(item => item.number === review.latestRound);
+  return round && review.reviewed && round.headSha !== review.reviewed.headSha
+    ? `${review.latestRound} · ${round.headSha.slice(0, 7)}` : String(review.latestRound);
+}
+
 /** The reviewed head commit, short: the domain's reference range (the one freshness is measured from);
  * the latest requested head when no attempt finished with a result. */
-export function reviewedCommit(review: Pick<ReviewSummary, "reviewed" | "rounds">): string {
-  const head = review.reviewed?.headSha ?? review.rounds[0]?.headSha ?? "";
+export function reviewedCommit(review: Pick<ReviewSummary, "reviewed" | "rounds" | "latestRound">): string {
+  const head = review.reviewed?.headSha ?? review.rounds.find(round => round.number === review.latestRound)?.headSha ?? "";
   return head.slice(0, 7);
 }
 
@@ -94,7 +123,7 @@ export interface FixFindingsTarget {
 /** Finished with a result, as the Review read model counts it (src/review/review-entity.ts FINISHED). */
 const FINISHED_ATTEMPT: ReadonlySet<DeskRunState> = new Set(["completed", "partial", "budget"]);
 /** The Review's state while nothing can be fixed yet: a round is queued, running or waits on an answer. */
-const LIVE_STATE: ReadonlySet<ReviewState> = new Set(["queued", "running", "needs_answer"]);
+const LIVE_STATE: ReadonlySet<ReviewState> = new Set(["queued", "running", "needs_answer", "interrupted"]);
 
 /** The newest unarchived attempt that finished with a reviewed range; rounds and their attempts are newest first. */
 function referenceAttempt(rounds: ReviewSummary["rounds"]): (ReviewAttemptSummary & { reviewed: DeskRevision }) | undefined {

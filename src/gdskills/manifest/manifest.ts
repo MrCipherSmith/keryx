@@ -12,7 +12,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../../lib/package-assets";
 
 import installManifestSchemaJson from "../../../docs/requirements/keryx-agent-platform-expansion/schemas/install-manifest.schema.json" with {
   type: "json",
@@ -93,11 +93,6 @@ export interface InstallManifest {
   components: Record<string, ManifestComponent>;
 }
 
-/** The directory this module is loaded from: `<repo>/src/gdskills/manifest` from source, `<pkg>/dist` once bundled. */
-function thisModuleDir(): string {
-  return path.dirname(fileURLToPath(import.meta.url));
-}
-
 const BUNDLED_TREE = ["src", "gdskills", "bundled"] as const;
 
 /**
@@ -119,7 +114,8 @@ const BUNDLED_TREE = ["src", "gdskills", "bundled"] as const;
  * `moduleDir` is a parameter so the packaged layout can be exercised by a test
  * without building the package (flow 360, AC10).
  */
-export function defaultBundledSourceRoot(moduleDir: string = thisModuleDir()): string {
+export function defaultBundledSourceRoot(moduleDir?: string): string {
+  if (moduleDir === undefined) return packageAssetRoot;
   const packagedRoot = path.join(moduleDir, "..");
   if (existsSync(path.join(packagedRoot, ...BUNDLED_TREE))) {
     return packagedRoot;
@@ -144,7 +140,7 @@ export function defaultBundledSourceRoot(moduleDir: string = thisModuleDir()): s
  * in `../install.ts` has the same shape but sits one directory higher, where
  * its `../src/…` fallback does reach the package root.)
  */
-export function bundledManifestPath(moduleDir: string = thisModuleDir()): string {
+export function bundledManifestPath(moduleDir?: string): string {
   return path.join(defaultBundledSourceRoot(moduleDir), ...BUNDLED_TREE, "install-manifest.json");
 }
 
