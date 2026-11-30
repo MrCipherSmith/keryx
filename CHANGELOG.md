@@ -5,6 +5,31 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.63] - 2026-11-30
+
+**Keryx Desktop 0.2.26** bundles Keryx 0.4.63.
+
+### Added
+
+- `plan_update` takes an `updates` list that moves several plan items in one revision, all or none; the one-`in_progress` rule is checked on the result. The single `itemId`/`status` form is unchanged. (#1340)
+- When an open plan has not changed for 6 model rounds in a turn, the plan snapshot in the system instruction carries one catch-up note. (#1340)
+- Desktop: a PR card on the board shows "Reviewed · Approved / Changes requested / Commented" when the Keryx review of its current range is published and no review runs. Every publisher now records the posted event in the publication receipt, so a `keryx review publish` from a session shows its verdict too. (#1339)
+- Desktop: the plan card says `not updated for N min` when the agent is working and the plan has an open step that has not changed for 3 minutes. (#1340)
+
+### Changed
+
+- Desktop: "Update review" on a moved head sends the next round to the pull request's session as a turn instead of a detached worker. It keeps the reviewed attempt's settings without automatic publication, raises the session to that attempt's review mode (Trust when it recorded none), and reopens a Review that was closed. (#1339)
+- Desktop: an external subagent the model starts (`spawn_subagent` with an external runtime) runs headless in keryx's read-only sandbox instead of an interactive terminal tab, so no vendor permission prompt waits unanswered; its events stream into the Subagents tab. A human `/delegate` keeps its terminal tab. External subagents carry a tinted badge. (#1341)
+- Desktop: the review card in a session has one header row (number, state pill, round summary) and folds like the Plan card, with a chevron and a click on the header; its plan summary has its own styling and a GitHub-style file list. The composer no longer shows "esc to stop" beside the stop button. (#1339, #1340)
+- Desktop turns see the session plan, as the shells' turns do. (#1340)
+- Desktop: the Review panel of the Reviews tab is resizable. (#1339)
+
+### Fixed
+
+- Desktop Reviews tab: an update round no longer reads Closed while it runs, and an imported copy of a finished review no longer shows as "Partial" beside the result it copies. (#1339)
+- Desktop: the token usage table keeps its agent column readable instead of one letter per line. (#1339)
+- Desktop: a publication draft can no longer be saved after the review was published. (#1339)
+
 ## [0.4.62] - 2026-11-26
 
 **Keryx Desktop 0.2.25** bundles Keryx 0.4.62.
