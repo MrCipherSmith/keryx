@@ -664,7 +664,10 @@ async function runReviewPublication(root: string, target: unknown, request: unkn
 async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promise<unknown> {
   const cwd = typeof args.cwd === "string" ? args.cwd : "";
   switch (cmd) {
+    case "ssh_list_folders":
+      throw new Error("Open Keryx Desktop to browse folders over SSH.");
     case "acp_start":
+      if (args.sshHost !== undefined) throw new Error("Open Keryx Desktop to connect to an SSH project.");
       return acpStart(ws, cwd, args.noProfile === true);
     case "acp_send": {
       const proc = ws.data.proc;

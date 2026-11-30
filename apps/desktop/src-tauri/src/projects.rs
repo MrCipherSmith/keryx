@@ -158,6 +158,14 @@ impl Inner {
             .map(|(l, _)| l.clone())
     }
 
+    /// The most recently used local project, preferring one in the caller's window.
+    fn last_local(&self, window: &str) -> Option<String> {
+        self.by_label.values().filter_map(|entry| {
+            let cwd = entry.cwd.as_ref()?;
+            (!cwd.starts_with("ssh:")).then_some(((entry.window == window, entry.shown), cwd))
+        }).max_by_key(|(rank, _)| *rank).map(|(_, cwd)| cwd.clone())
+    }
+
     fn remove(&mut self, label: &str) -> Option<Entry> {
         let e = self.by_label.remove(label)?;
         if self.front.get(&e.window).map(String::as_str) == Some(label) {
@@ -263,8 +271,11 @@ pub fn add_view(app: &AppHandle, window: &Window, cwd: Option<String>) -> Result
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let label = format!("project-{n}");
     if let Some(cwd) = cwd {
-        let root = panels::project_dir(&cwd)?;
-        app.state::<panels::PanelRoots>().set(&label, root);
+        // Remote views carry a target identity only. They have no local panel or terminal root.
+        if !cwd.starts_with("ssh:") {
+            let root = panels::project_dir(&cwd)?;
+            app.state::<panels::PanelRoots>().set(&label, root);
+        }
         app.state::<bridge::AppState>().set_pending_cwd(&label, cwd);
     }
     // Registered first: the page may call in before `add_child` returns.
@@ -474,6 +485,16 @@ pub fn projects_state(state: State<'_, ProjectWindows>) -> Vec<ProjectState> {
     state.snapshot()
 }
 
+/// A disconnect returns to a live local project. Without one, the caller displays Welcome.
+#[tauri::command]
+pub async fn project_return_local(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>) -> Result<(), String> {
+    let previous = state.inner.lock().unwrap().last_local(webview.window().label());
+    if let Some(cwd) = previous {
+        project_switch(app, webview, state, cwd).await?;
+    }
+    Ok(())
+}
+
 /// Show project `cwd` in this view's window in its place: the view already running it, or a new
 /// one. A project in front of another window is brought forward there instead.
 #[tauri::command]
@@ -551,6 +572,23 @@ mod tests {
         assert_eq!(i.label_of("/p", "b").as_deref(), Some("a"));
         assert_eq!(i.label_of("/none", "x"), None);
         assert_eq!(i.label_of("", "x"), None, "the welcome screen is no project");
+    }
+
+    #[test]
+    fn disconnect_prefers_the_last_local_project_of_the_same_window() {
+        let mut i = inner(&[
+            ("welcome", "here", "", "idle", 12),
+            ("ssh", "here", "ssh:dev:/src", "busy", 11),
+            ("previous", "here", "/previous", "busy", 7),
+            ("older", "here", "/older", "idle", 3),
+            ("elsewhere", "other", "/elsewhere", "idle", 10),
+        ], &[("here", "ssh"), ("other", "elsewhere")]);
+        assert_eq!(i.last_local("here").as_deref(), Some("/previous"));
+        i.remove("previous");
+        i.remove("older");
+        assert_eq!(i.last_local("here").as_deref(), Some("/elsewhere"));
+        i.remove("elsewhere");
+        assert_eq!(i.last_local("here"), None);
     }
 
     #[test]

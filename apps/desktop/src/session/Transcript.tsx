@@ -9,7 +9,7 @@ import { TerminalRunCard } from "./TerminalRunCard";
 import { blockText, isUndeliveredRun, streamEndOf } from "./reducer";
 import { ContentBlockView } from "./ContentBlockView";
 import { formatDuration } from "./duration";
-import { Markdown, RunSessionContext } from "../components/Markdown";
+import { LocalProjectActions, Markdown, RunSessionContext } from "../components/Markdown";
 import type { PrLinks } from "../components/prLinks";
 import { UserMessage } from "./UserMessage";
 import { readReviewCardPlaces, rememberReviewCardPlaces } from "../review/reviewPlacement";
@@ -167,6 +167,7 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
   const dur = item.endedAt !== null ? item.endedAt - item.startedAt : null;
   const runnable = useMemo(() => runnableToolCommand(item), [item]);
   const runSession = useContext(RunSessionContext);
+  const local = useContext(LocalProjectActions);
   return (
     <div className={`tool status-${item.status}${open ? " is-open" : ""}`}>
       <button className="tool-row" onClick={() => setOpen((o) => !o)} aria-expanded={hasBody ? open : undefined} disabled={!hasBody}>
@@ -195,7 +196,7 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
             <div className="tool-section">
               <div className="tool-label">
                 {primary.label}
-                {runnable !== null ? (
+                {local && runnable !== null ? (
                   <button
                     className="tool-run"
                     onClick={() => runInTerminal(runnable, runSession === null ? undefined : { sessionId: runSession })}
@@ -378,6 +379,7 @@ export function reviewCardPlacement(blocks: ReadonlyArray<{ type: string; item?:
 }
 
 interface Props {
+  hideLocalAttachments?: boolean;
   items: Item[];
   /** Runs a command line a card's view sends; returns when its result is shown. */
   onRunCommand?: (line: string, opts: { display?: string; replaceId: number }) => void | Promise<unknown>;
@@ -403,12 +405,12 @@ const NO_KEYS: readonly string[] = [];
 export function Transcript(props: Props) {
   return (
     <RunSessionContext.Provider value={props.sessionId ?? null}>
-      <TranscriptView {...props} />
+      <LocalProjectActions.Provider value={!props.hideLocalAttachments}><TranscriptView {...props} /></LocalProjectActions.Provider>
     </RunSessionContext.Provider>
   );
 }
 
-function TranscriptView({ items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, prLinks, subagents, onShowSubagent }: Props) {
+function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, prLinks, subagents, onShowSubagent }: Props) {
   const spawned = useMemo(() => {
     const m = new Map<string, string>();
     for (const a of subagents ?? []) if (a.parentToolCallId && !m.has(a.parentToolCallId)) m.set(a.parentToolCallId, a.id);
@@ -481,7 +483,7 @@ function TranscriptView({ items, busy, replaying, empty, reviewCards = NO_CARDS,
   const renderBlock = (b: (typeof blocks)[number]) => {
     switch (b.type) {
               case "user":
-          return <UserMessage key={b.item.id} message={b.item.text} context={b.item.context} failed={b.item.failed} itemId={b.item.id} source={b.item.source} onEdit={onEditMessage} />;
+          return <UserMessage key={b.item.id} message={b.item.text} context={hideLocalAttachments ? undefined : b.item.context} failed={b.item.failed} itemId={b.item.id} source={b.item.source} onEdit={onEditMessage} />;
               case "agent":
                 return (
                   <AgentMessage key={b.item.id} first={b.first} text={b.item.text} prLinks={prLinks}

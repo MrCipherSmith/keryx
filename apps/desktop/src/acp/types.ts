@@ -289,6 +289,7 @@ export interface InitializeResult {
       /** `session/prompt` takes `_meta.keryx.terminalResults`, the results of Run clicks (flow 523). */
       terminalResults?: boolean;
       reviewDeadline?: boolean;
+      referenceFolders?: boolean;
     };
   } & Meta;
 }

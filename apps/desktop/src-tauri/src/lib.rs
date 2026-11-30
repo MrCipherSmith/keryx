@@ -25,6 +25,7 @@ pub mod telegram_serve;
 pub mod telegram_channel;
 pub mod shellenv;
 mod slots;
+mod ssh;
 pub mod version;
 pub mod webkit;
 
@@ -112,6 +113,7 @@ pub fn run() {
             telegram_serve::telegram_serve_start,
             telegram_serve::telegram_serve_stop,
             telegram_serve::telegram_serve_restart,
+            ssh::ssh_list_folders,
             bridge::acp_start,
             bridge::acp_send,
             bridge::acp_stop,
@@ -124,6 +126,7 @@ pub fn run() {
             projects::project_register,
             projects::project_activity,
             projects::project_switch,
+            projects::project_return_local,
             projects::project_title,
             projects::projects_state,
             flows::flows_list,
