@@ -5,6 +5,19 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.64] - 2026-11-30
+
+**Keryx Desktop 0.2.27** bundles Keryx 0.4.64.
+
+### Changed
+
+- Desktop: the expanded review card in a session names the review it follows (pull request, attempt and round, range, stage, start) and has **Open in Reviews**. (#1344)
+
+### Fixed
+
+- A review running in a session no longer shows as an "Existing review" with a Partial result: a package the session registered as an attempt is not imported a second time, and an own attempt still running on a range outranks an imported package of it. The board no longer reads Ready / Waiting on you while the review runs. (#1344)
+- Desktop: a session that started the same review more than once (a retry after a refused command) shows one review card instead of one per attempt. (#1344)
+
 ## [0.4.63] - 2026-11-30
 
 **Keryx Desktop 0.2.26** bundles Keryx 0.4.63.
