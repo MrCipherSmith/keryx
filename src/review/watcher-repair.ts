@@ -55,14 +55,14 @@ async function findTask(subject: OwnedPullRequest, { key, card, grant, store }: 
       complete: "CI repair pushed. GitHub Actions will verify the new commit.",
     };
   }
-  if (grant.settings.reviews && hasReviewFeedback(card, key) && subject.pull.mergeable === "MERGEABLE") {
+  if ((grant.settings.reviews || grant.settings.reviewFixOnly) && hasReviewFeedback(card, key) && subject.pull.mergeable === "MERGEABLE") {
     const feedback = await readReviewFeedback(subject, key, card.number, candidate => store.seen(grant, candidate));
     if (feedback) return {
       ...feedback, kind: "review",
       prompt: "Apply the reviewer's requested code change when supported by the checked-out code.",
       commitMessage: "fix: address pull request review feedback",
       starting: "Applying pull request review feedback in a separate checkout.",
-      complete: "Review fix pushed and an English reply posted on GitHub.",
+      complete: grant.settings.reviews ? "Review fix pushed and an English reply posted on GitHub." : "Review fix pushed.",
     };
   }
   return null;
@@ -92,7 +92,7 @@ async function finishRepair(context: RepairSubject, id: string, plan: RepairPlan
     if (store.active(grant)?.id !== id) return;
     const current = await readCurrent(context, plan.commit);
     const authorized = <T>(act: () => T) => store.authorized(grant, current.auth, act);
-    if (plan.reply) await publishRepairReply(current, key, card.number, plan.reply, authorized);
+    if (grant.settings.reviews && plan.reply) await publishRepairReply(current, key, card.number, plan.reply, authorized);
     if (plan.ready) {
       const latest = await readCurrent(context, plan.commit);
       if (await setRepairDraft(latest, false, act => store.authorized(grant, latest.auth, act)))
@@ -133,7 +133,7 @@ async function executeRepair(context: RepairSubject, subject: OwnedPullRequest, 
     if (!commit) throw new Error("There were no repair changes to push.");
     stage = "verifying the revision before push";
     const current = await readCurrent(context, card.headSha);
-    const plan = { commit, ready: drafted && grant.settings.readyAfterPush, ...(task.reply && { reply: task.reply }) };
+    const plan = { commit, ready: drafted && grant.settings.readyAfterPush, ...(grant.settings.reviews && task.reply && { reply: task.reply }) };
     store.plan(id, plan);
     stage = "pushing the validated commit";
     await checkout.push(commit, act => store.authorized(grant, current.auth, act));
@@ -182,7 +182,7 @@ export async function repairWatchedPullRequests(project: string, key: WatcherKey
       if (!(grant.settings.conflicts && card.watcherMergeState === "DIRTY") &&
           !(grant.settings.ci && card.ci === "failed" && !store.seen(grant, `ci:${card.headSha}`) &&
             !store.repairedCiHead(grant, card.headSha)) &&
-          !(grant.settings.reviews && hasReviewFeedback(card, key))) continue;
+          !((grant.settings.reviews || grant.settings.reviewFixOnly) && hasReviewFeedback(card, key))) continue;
       const context = { project, key, card, grant, store };
       const subject = await readCurrent(context, card.headSha);
       const task = await findTask(subject, context);

@@ -52,3 +52,13 @@ test("omitted or null token limits are unlimited, explicit limits are preserved 
     });
   }
 });
+
+test("push-only feedback repairs never grant an older watcher permission to reply", () => {
+  const repair = {
+    model: { provider: "test", model: "fix" }, conflicts: false, ci: false,
+    reviews: false, reviewFixOnly: true, draftWhileRepairing: false, readyAfterPush: false,
+  };
+  const request = { kind: "subscription", number: 5, topics: ["reviews"], repair };
+  expect(parseRuleRequest(JSON.stringify(request))).toEqual(request);
+  expect(() => parseRuleRequest(JSON.stringify({ ...request, repair: { ...repair, reviews: true } }))).toThrow();
+});

@@ -33,10 +33,10 @@ export function PrSubscriptionDialog({ number, owned, watching, models = [], cur
   const [draftRepair, setDraftRepair] = useState<Omit<PrRepairSettings, "model"> | null>(null);
   const [pickedModel, setPickedModel] = useState<PrRepairModel>();
   const [pickModel, setPickModel] = useState(false);
-  const repair = draftRepair ?? saved?.repair ?? noRepairs;
+  const repair: Omit<PrRepairSettings, "model"> = draftRepair ?? saved?.repair ?? noRepairs;
   const model = pickedModel ?? saved?.repair?.model ?? currentModel;
   const modelAvailable = !!model && models.some(candidate => sameModel(candidate, model));
-  const repairEnabled = owned && (repair.conflicts || repair.ci || repair.reviews);
+  const repairEnabled = owned && (repair.conflicts || repair.ci || repair.reviews || repair.reviewFixOnly);
   const available = Array.isArray(snapshot?.subscriptions);
 
   async function save(selected: readonly PrWatchTopic[], autoRebase: boolean, settings?: PrRepairSettings) {
@@ -78,8 +78,17 @@ export function PrSubscriptionDialog({ number, owned, watching, models = [], cur
             onChange={event => setDraftRepair({ ...repair, conflicts: event.currentTarget.checked })} /> Resolve merge conflicts and push</label>
           <label><input type="checkbox" checked={repair.ci}
             onChange={event => setDraftRepair({ ...repair, ci: event.currentTarget.checked })} /> Fix failed GitHub Actions checks and push</label>
-          <label><input type="checkbox" checked={repair.reviews}
-            onChange={event => setDraftRepair({ ...repair, reviews: event.currentTarget.checked })} /> Fix review feedback, push, and reply in English</label>
+          <label>Review feedback
+            <select value={repair.reviews ? "reply" : repair.reviewFixOnly ? "push" : "off"}
+              onChange={event => {
+                const action = event.currentTarget.value;
+                setDraftRepair({ ...repair, reviews: action === "reply", reviewFixOnly: action === "push" ? true : undefined });
+              }}>
+              <option value="off">No automatic fix</option>
+              <option value="push">Fix and push without a reply</option>
+              <option value="reply">Fix, push, and reply in English</option>
+            </select>
+          </label>
           {repairEnabled && <>
             <label><input type="checkbox" checked={repair.draftWhileRepairing} onChange={event => {
               const checked = event.currentTarget.checked;

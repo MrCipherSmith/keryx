@@ -43,9 +43,10 @@ const choice = z.discriminatedUnion("mode", [
 const modelField = z.string().min(1).max(200).regex(/^[\w][\w./:+@-]*$/);
 const repair = z.strictObject({
   model: z.strictObject({ provider: modelField, model: modelField }),
-  conflicts: z.boolean(), ci: z.boolean(), reviews: z.boolean(),
+  conflicts: z.boolean(), ci: z.boolean(), reviews: z.boolean(), reviewFixOnly: z.literal(true).optional(),
   draftWhileRepairing: z.boolean(), readyAfterPush: z.boolean(),
-}).refine(value => (value.conflicts || value.ci || value.reviews) &&
+}).refine(value => (value.conflicts || value.ci || value.reviews || value.reviewFixOnly) &&
+  !(value.reviews && value.reviewFixOnly) &&
   (!value.readyAfterPush || value.draftWhileRepairing), "Select a repair trigger and a valid draft policy.");
 const actions = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("status"), number: number.optional() }),
