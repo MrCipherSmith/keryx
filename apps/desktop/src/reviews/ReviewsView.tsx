@@ -16,7 +16,7 @@ import type { ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
 import {
   COLUMNS, EMPTY_REVIEW_FILTERS, activeSessionDeadline, filterReviewList, filtersActive, findingsLabel, freshnessLabel, groupByColumn, isBehind, isClosedOrArchived,
-  publicationLabel, reviewedCommit, reviewStateLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, withSessionActivity, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
+  publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, withSessionActivity, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
 } from "./model";
 import type { SessionMark } from "../session/reducer";
 import { ReviewPanel } from "./ReviewPanel";
@@ -389,7 +389,7 @@ function ReviewFacts({ review }: { review: ReviewSummary }) {
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
   return <>
-    <span className="meta-item">Round {review.latestRound}</span>
+    <span className="meta-item">Round {roundLabel(review)}</span>
     <span className="meta-item"><span className="mono">{reviewedCommit(review)}</span>{freshness && <span className={isBehind(review.freshness) ? "review-behind" : undefined}> · {freshness}</span>}</span>
     {findings && <span className="meta-item">{findings}</span>}
     {publication && <span className="meta-item">{publication}</span>}
@@ -447,7 +447,7 @@ const ReviewList = memo(function ReviewList({ view, reviews, showClosed, selecte
       <td><button className="review-list-link" onClick={() => onOpen(review)}><span className="flow-id">#{review.number}</span> {reviewTitle(review)}</button><ReviewDetailsAction review={review} onDetails={onDetails} /></td>
       <td>{review.card ? review.card.author || "Unknown author" : ""}</td>
       <td>{reviewStateLabel(review)}</td>
-      <td>{review.latestRound}</td>
+      <td>{roundLabel(review)}</td>
       <td><span className="mono">{reviewedCommit(review)}</span> {freshnessLabel(review.freshness)}</td>
       <td>{findingsLabel(review.findings)}</td>
       <td>{publicationLabel(review)}</td>

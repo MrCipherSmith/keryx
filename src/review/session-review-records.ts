@@ -40,7 +40,7 @@ export function sessionBadgeRuns(projectRoot: string, records: readonly ReviewRe
   const byPr = new Map<number, BadgeRun[]>();
   for (const record of records) {
     if (record.state === "closed") continue;
-    const attempts = roundAttempts(record, []);
+    const attempts = roundAttempts(record);
     const runs = byPr.get(record.pr.number) ?? [];
     for (const attempt of attempts) {
       if (attempt.state === "running" && attempt !== attempts.at(-1)) continue;

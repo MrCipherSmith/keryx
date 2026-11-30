@@ -74,10 +74,17 @@ export function freshnessLabel(freshness: ReviewFreshness | { kind: string }): s
   return freshness.rewritten ? `${amount} · history rewritten` : amount;
 }
 
+/** When a stopped or pending round targets a new head, distinguish its target from the last reviewed result. */
+export function roundLabel(review: Pick<ReviewSummary, "latestRound" | "rounds" | "reviewed">): string {
+  const round = review.rounds.find(item => item.number === review.latestRound);
+  return round && review.reviewed && round.headSha !== review.reviewed.headSha
+    ? `${review.latestRound} · ${round.headSha.slice(0, 7)}` : String(review.latestRound);
+}
+
 /** The reviewed head commit, short: the domain's reference range (the one freshness is measured from);
  * the latest requested head when no attempt finished with a result. */
-export function reviewedCommit(review: Pick<ReviewSummary, "reviewed" | "rounds">): string {
-  const head = review.reviewed?.headSha ?? review.rounds[0]?.headSha ?? "";
+export function reviewedCommit(review: Pick<ReviewSummary, "reviewed" | "rounds" | "latestRound">): string {
+  const head = review.reviewed?.headSha ?? review.rounds.find(round => round.number === review.latestRound)?.headSha ?? "";
   return head.slice(0, 7);
 }
 

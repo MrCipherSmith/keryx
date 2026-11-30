@@ -56,7 +56,7 @@ describe("review.json rounds join the Reviews list", () => {
 
   test("a ready round is a finished result with its findings; a published one reads published", () => {
     const ready = round({ state: "ready", findings: { blocker: 1, major: 2, minor: 0, info: 0, carried: 0, rechecked: 0 }, usage: { tokens: 50, costUsd: null } });
-    const [attempt] = roundAttempts(record([ready]), []);
+    const [attempt] = roundAttempts(record([ready]));
     expect(attempt).toMatchObject({ state: "completed", reviewed: { baseSha: sha("a"), headSha: sha("b") }, findings: { blocker: 1, major: 2, minor: 0, info: 0 }, publication: "pending", tokens: 50 });
     const published = record([ready], { publications: [{ round: 1, headSha: sha("b"), verdict: "comment", at: "2026-11-26T10:00:00.000Z" }] });
     expect(summarizeReview(mergeReviewStateRows([], [published], "gid", "me")[0]!, null).state).toBe("published");
@@ -67,8 +67,27 @@ describe("review.json rounds join the Reviews list", () => {
   });
 
   test("a round over a new range is numbered after the Review's stored rounds", () => {
-    const attempts = roundAttempts(record([round({ number: 1, headSha: sha("c") })]), [v2Attempt(), v2Attempt({ id: "run-2", round: 2, headSha: sha("d") })]);
-    expect(attempts.map(attempt => attempt.round)).toEqual([3]);
+    const worker = v2Row([v2Attempt(), v2Attempt({ id: "run-2", round: 2, headSha: sha("d") })]);
+    const [row] = mergeReviewStateRows([worker], [record([round({ headSha: sha("c") })])], "gid", "me");
+    expect(row!.attempts.map(attempt => attempt.round)).toEqual([1, 2, 3]);
+  });
+
+  test("mixed histories follow the time each round opened and retain the durable IDs", () => {
+    const scheduled = v2Attempt({ source: "scheduled", state: "failed", reviewed: null, headSha: sha("c"), previousRunId: "predecessor" });
+    const session = record([round()]);
+    for (const sessionFirst of [true, false]) {
+      const worker = { ...scheduled, createdAt: sessionFirst ? "2026-11-27T12:00:00.000Z" : "2026-11-25T12:00:00.000Z" };
+      const [row] = mergeReviewStateRows([v2Row([worker])], [session], "gid", "me");
+      const summary = summarizeReview(row!, null);
+      const ids = summary.rounds.map(r => [r.number, r.headSha, r.attempts[0]!.id]);
+      const sessionRound = [sessionFirst ? 1 : 2, sha("b"), session.id + "#1"];
+      const workerRound = [sessionFirst ? 2 : 1, sha("c"), worker.id];
+      expect(ids).toEqual(sessionFirst ? [workerRound, sessionRound] : [sessionRound, workerRound]);
+      expect(summary).toMatchObject({ latestRound: 2, source: sessionFirst ? "scheduled" : "session" });
+      expect(row!.attempts.find(a => a.id === worker.id)?.previousRunId).toBe("predecessor");
+      if (!sessionFirst) expect(summary.runId).toBe(session.id + "#1");
+      expect(worker.round).toBe(1);
+    }
   });
 
   test("each settings revision on identical SHAs retains its own round", () => {
@@ -106,9 +125,9 @@ describe("review.json rounds join the Reviews list", () => {
 test("recovery reads the stored duration, cap and original deadline; an unparseable launch stays unverified", () => {
   const settingsKey = JSON.stringify({ mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxMinutes: 3, maxTokens: 8000 });
   const deadline = "2026-11-26T09:02:30.000Z";
-  expect(roundAttempts(record([round({ settingsKey, deadline })]), [])[0]).toMatchObject({
+  expect(roundAttempts(record([round({ settingsKey, deadline })]))[0]).toMatchObject({
     sessionBudget: { maxMinutes: 3, maxTokens: 8000 }, sessionDeadline: deadline,
   });
-  expect(roundAttempts(record([round()]), [])[0]?.sessionBudget).toEqual({});
-  expect(roundAttempts(record([round({ settingsKey: "{incomplete" })]), [])[0]?.sessionBudget).toBeUndefined();
+  expect(roundAttempts(record([round()]))[0]?.sessionBudget).toEqual({});
+  expect(roundAttempts(record([round({ settingsKey: "{incomplete" })]))[0]?.sessionBudget).toBeUndefined();
 });

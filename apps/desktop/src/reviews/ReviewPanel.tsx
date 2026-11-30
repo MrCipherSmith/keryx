@@ -13,7 +13,7 @@ import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
-import { findingsLabel, fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, publicationLabel, reviewedCommit, reviewStateLabel, reviewTitle, SOURCE_LABEL } from "./model";
+import { findingsLabel, fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL } from "./model";
 
 const ATTEMPT_STATE: Record<DeskRunState, string> = {
   queued: "Queued", running: "Running", cancelling: "Stopping", completed: "Completed", partial: "Partial",
@@ -137,8 +137,8 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
   const findings = findingsLabel(review.findings);
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
-  const attempts = review.rounds.flatMap(round => round.attempts);
-  const current = review.runId ? attempts.find(attempt => attempt.id === review.runId) : attempts.find(attempt => !attempt.archived);
+  const attempts = review.rounds.find(round => round.number === review.latestRound)?.attempts ?? [];
+  const current = review.runId ? attempts.find(attempt => attempt.id === review.runId) : attempts.find(attempt => !attempt.archived && attempt.source === review.source);
   const origin = current?.sessionId;
   const sessionResult = current?.source === "session" ? <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3>Latest review</h3>
@@ -178,7 +178,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       <h2 className="sheet-title">{reviewTitle(review)}</h2>
       <div className="review-detail-meta review-panel-facts">
         <strong>{reviewStateLabel(review)}</strong>
-        <span>Round {review.latestRound}</span>
+        <span>Round {roundLabel(review)}</span>
         <span className="mono">{reviewedCommit(review)}</span>
         {freshness && <span>{freshness}</span>}
         {findings && <span>{findings}</span>}

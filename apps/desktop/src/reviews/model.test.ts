@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ReviewAttemptSummary, ReviewSummary } from "../../../../src/review/review-entity";
-import { filterReviewList, fixFindingsPrompt, fixFindingsTarget, matchesSearch, openFindingCount, reviewColumn, reviewedCommit, reviewStateLabel, EMPTY_REVIEW_FILTERS } from "./model";
+import { filterReviewList, fixFindingsPrompt, fixFindingsTarget, matchesSearch, openFindingCount, reviewColumn, reviewedCommit, roundLabel, reviewStateLabel, EMPTY_REVIEW_FILTERS } from "./model";
 
 const time = "2026-11-20T10:00:00Z";
 function attempt(id: string, extra: Partial<ReviewAttemptSummary> = {}): ReviewAttemptSummary {
@@ -17,15 +17,17 @@ function review(number: number, extra: Partial<ReviewSummary> = {}): ReviewSumma
 test("the reviewed commit is the summary's reference range, not a stopped attempt that carries a newer range", () => {
   // Round 2 was cancelled after its package existed, so the attempt carries head b; the domain's reference stays on a.
   const item = review(4, {
-    reviewed: { baseSha: "base", headSha: "a".repeat(40) },
+    latestRound: 2, reviewed: { baseSha: "base", headSha: "a".repeat(40) },
     rounds: [
       { number: 2, baseSha: "base", headSha: "b".repeat(40), previousRunId: "one", attempts: [attempt("two", { round: 2, state: "cancelled", headSha: "b".repeat(40), reviewed: { baseSha: "base", headSha: "b".repeat(40) } })] },
       { number: 1, baseSha: "base", headSha: "a".repeat(40), previousRunId: null, attempts: [attempt("one")] },
     ],
   });
+  expect(roundLabel(item)).toBe("2 · bbbbbbb");
   expect(reviewedCommit(item)).toBe("aaaaaaa");
   // Without a reviewed result the latest requested head is shown.
   expect(reviewedCommit({ ...item, reviewed: null })).toBe("bbbbbbb");
+  expect(reviewedCommit({ ...item, latestRound: 1, reviewed: null })).toBe("aaaaaaa");
 });
 
 test("a digit-only search matches the title too, and the number anywhere, as on the Pull requests board", () => {

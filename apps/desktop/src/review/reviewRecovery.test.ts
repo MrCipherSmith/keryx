@@ -4,8 +4,8 @@ import { resumeReviewRound } from "./reviewRecovery";
 
 const key = { viewer: "operator", repo: "org/repo", repositoryId: "repo", number: 42 };
 const runId = "org-repo-42-operator#3";
-const attempt = { id: runId, source: "session", sessionBudget: {}, state: "running", baseSha: "a".repeat(40), headSha: "b".repeat(40) } as ReviewAttemptSummary;
-const review = { id: "review", number: 42, sessionId: "original", runId, state: "interrupted", rounds: [{ attempts: [attempt] }] } as ReviewSummary;
+const attempt = { id: runId, round: 4, source: "session", sessionBudget: {}, state: "running", baseSha: "a".repeat(40), headSha: "b".repeat(40) } as ReviewAttemptSummary;
+const review = { id: "review", number: 42, sessionId: "original", runId, state: "interrupted", latestRound: 4, rounds: [{ number: 4, attempts: [attempt] }] } as ReviewSummary;
 
 async function rejection(result: Promise<void>): Promise<string> {
   try { await result; } catch (error) { return String(error); }

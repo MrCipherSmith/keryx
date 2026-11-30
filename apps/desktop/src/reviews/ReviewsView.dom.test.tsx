@@ -125,7 +125,7 @@ test("AC6 a card shows the PR, round, reviewed commit with freshness, findings, 
     rounds: [{ number: 2, baseSha: "b".repeat(40), headSha: "d".repeat(40), previousRunId: "run-a", attempts: [attempt("run-b", 2, { reviewed: { baseSha: "b".repeat(40), headSha: "abcdef0123456" } })] }] });
   await render(async () => snapshot([item, review(8, { state: "published", publication: "published", freshness: { kind: "behind", commits: null, rewritten: false } })]));
   const card6 = lane("Behind")!.querySelector(".review-summary-card")!;
-  for (const text of ["#6", "Change 6", "lee", "Round 2", "abcdef0", "behind 3", "1 blocker · 2 minor", "Not published", "Scheduled", "Flow #488", (15000).toLocaleString() + " tokens"]) {
+  for (const text of ["#6", "Change 6", "lee", "Round 2 · ddddddd", "abcdef0", "behind 3", "1 blocker · 2 minor", "Not published", "Scheduled", "Flow #488", (15000).toLocaleString() + " tokens"]) {
     expect(card6.textContent).toContain(text);
   }
   // The card's facts are its accessible name: no aria-label replaces them.
@@ -138,7 +138,7 @@ test("AC6 a card shows the PR, round, reviewed commit with freshness, findings, 
     expect(row.textContent).toContain(text);
   }
   const columns = [...document.body.querySelectorAll("thead th")].map(th => th.textContent);
-  expect(row.children[columns.indexOf("Round")]!.textContent).toBe("2");
+  expect(row.children[columns.indexOf("Round")]!.textContent).toBe("2 · ddddddd");
 });
 
 test("AC6 search by title or number and the state, freshness and source filters narrow board and list", async () => {
