@@ -13,7 +13,7 @@ const ssh = { name: "Remote workspace", path: "/srv/project", host: "qa-host", r
 rememberProject({ name: "Local workspace", path: ssh.path, references: [] });
 rememberProject(ssh);
 let target: string | null = null;
-const local = "/dev/original";
+const local = "/dev/project";
 let availableLocal: string | null = local;
 const { syncRailProjects } = await import("../shell/projectRail");
 syncRailProjects(local, []);
@@ -100,12 +100,17 @@ try {
   assert.equal(host.querySelector(".code-run"), null);
   assert.deepEqual(reads, []);
   assert.deepEqual(recent, []);
+  const remoteButton = host.querySelector('nav.rail [aria-label="project, SSH to qa-host"]');
+  const localButton = host.querySelector('nav.rail [aria-label="project, working"]');
+  assert.ok(remoteButton?.querySelector(".rail-ssh-badge"));
+  assert.ok(localButton);
+  assert.equal(localButton.querySelector(".rail-ssh-badge"), null);
   const originalStops = stops;
   await click('nav.rail [aria-label="Add a project"]');
   const cancelAdd = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel");
   assert.ok(cancelAdd);
   await React.act(() => cancelAdd.click());
-  await click('nav.rail [aria-label^="original"]');
+  await click('nav.rail [aria-label="project, working"]');
   assert.equal(target, local);
   assert.equal(stops, originalStops);
   assert.equal(disconnects, 0);

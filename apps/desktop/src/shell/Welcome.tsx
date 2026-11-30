@@ -75,7 +75,7 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigu
           {saved.length > 0 && <ul>{saved.map(project => {
             const target = project.host ? `${project.host}:${project.path}` : project.path;
             return <li key={target}><button className="recent" onClick={() => void open(() => onOpenConfigured(project))} title={target}>
-              <Icon name="folder" size={15} /><span className="recent-name">{project.name}</span>
+              <Icon name={project.host ? "terminal" : "folder"} size={15} /><span className="recent-name">{project.name}</span>
               <span className="recent-path truncate">{target}</span><Icon name="chevronRight" size={14} className="recent-chev" />
             </button></li>;
           })}</ul>}

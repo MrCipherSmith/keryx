@@ -333,10 +333,12 @@ function ProjectButton({
   onOpen: () => void;
   onMenu: (anchor: HTMLElement) => void;
 }) {
-  const name = basename(path);
+  const remote = /^ssh:([^:]+):(\/.*)$/u.exec(path);
+  const name = remote ? (basename(remote[2]!) || remote[1]!) : basename(path);
+  const label = remote ? `${name}, SSH to ${remote[1]}` : name;
   const state = ACTIVITY_LABEL[activity];
   const where = current ? " (open)" : running ? " (running in the background)" : "";
-  const tip = `${name}${where}${state ? ` · ${state}` : ""}\n${path}`;
+  const tip = `${label}${where}${state ? ` · ${state}` : ""}\n${remote ? remote[2] : path}`;
   return (
     <button
       className={`rail-project${active ? " is-active" : ""}${current ? " is-current" : ""}${running ? " is-running" : ""}`}
@@ -347,10 +349,11 @@ function ProjectButton({
         onMenu(e.currentTarget);
       }}
       aria-current={current || undefined}
-      aria-label={`${name}${state ? `, ${state}` : ""}`}
+      aria-label={`${label}${state ? `, ${state}` : ""}`}
       title={tip}
     >
       <span className="rail-project-mark">{projectInitials(name)}</span>
+      {remote && <span className="rail-ssh-badge" aria-hidden="true"><Icon name="terminal" size={13} strokeWidth={2} /></span>}
       {activity !== "idle" ? <span className={`rail-dot rail-dot-${activity}`} aria-hidden /> : null}
     </button>
   );

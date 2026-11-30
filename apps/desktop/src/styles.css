@@ -116,6 +116,10 @@ button { font: inherit; }
 .rail-project:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rail-project.rail-add { color: var(--fg-muted); background: none; border: 1px dashed var(--border-strong); opacity: 1; }
 .rail-project.rail-add:hover { color: var(--fg); background: var(--bg-hover); }
+.rail-ssh-badge {
+  position: absolute; right: 0; bottom: 0; display: grid; place-items: center;
+  width: 15px; height: 15px; border-radius: 4px; color: var(--fg); background: var(--bg-surface); pointer-events: none;
+}
 .rail-dot {
   position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: var(--r-pill);
   border: 2px solid var(--bg-canvas);
