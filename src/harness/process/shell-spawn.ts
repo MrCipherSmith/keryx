@@ -19,6 +19,7 @@ import {
 } from "./sandbox/mask-resolve";
 import { OPENAI_COMPAT_PROVIDERS } from "../../commands/providers";
 import { loadSandboxDefaults } from "../../lib/sandbox-config";
+import { prepareProjectGithubShell } from "../../review/project-github-shell";
 
 export type ShellSandboxMode = "off" | "workspace" | "strict";
 
@@ -147,6 +148,35 @@ export async function resolveShellEnv(configDir?: string): Promise<Record<string
 }
 
 export async function resolveShellSpawn(
+  root: string,
+  command: string,
+  baseEnv: Record<string, string>,
+  detectOpts?: DetectOptions,
+): Promise<{ ok: true; plan: SandboxSpawnPlan } | { ok: false; error: string }> {
+  let account;
+  try {
+    account = await prepareProjectGithubShell(root, baseEnv);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not prepare the project's GitHub account." };
+  }
+  try {
+    const result = await resolveShellSpawnWithEnv(root, command, account.env, detectOpts);
+    if (!result.ok) {
+      await account.close();
+      return result;
+    }
+    const { netClose } = result.plan;
+    return { ok: true, plan: { ...result.plan, netClose: async () => {
+      try { await netClose(); }
+      finally { await account.close(); }
+    } } };
+  } catch (error) {
+    await account.close();
+    throw error;
+  }
+}
+
+async function resolveShellSpawnWithEnv(
   root: string,
   command: string,
   baseEnv: Record<string, string>,

@@ -13,6 +13,7 @@ import { verifyIdentity } from "../review/watcher-project";
 import { beginWatcherOperation, configureWatcher, pollWatcher, readWatcher } from "../review/watcher";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { fixtureGitEnv, isolateGitDiscovery } from "../review/test-git-fixture";
+import { resolveShellSpawn } from "../harness/process/shell-spawn";
 
 const key = { repo: "org/repo", repositoryId: "R_test", viewer: "alice" };
 const testEnv = ["PATH", "KERYX_DATA_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_DEBUG", "ACCOUNT_FIXTURE_DENY", "ACCOUNT_FIXTURE_HOLD"];
@@ -69,6 +70,10 @@ if [ "$1" = auth ]; then
 fi
 if [ "$1 $2 $3" = 'api --hostname github.com' ]; then
   case "$4" in */notifications*) hold "$ACCOUNT_FIXTURE_HOLD"; echo '[]'; exit ;; esac
+  if [ "$4" = user ] && [ "${'$'}{GH_TOKEN:-}" = fixture-account-bob ]; then
+    echo '{"login":"bob","id":42}'
+    exit
+  fi
 fi
 test "$1 $2 $3 $4" = 'api --hostname github.com graphql'
 repo='{ "id":"R_test", "nameWithOwner":"org/repo", "pullRequests":{ "nodes":[], "pageInfo":{"hasNextPage":false} } }'
@@ -288,7 +293,7 @@ test("a selected account whose token cannot be read fails instead of using anoth
   await expect(projectGithubEnvironment(project, process.env)).rejects.toThrow("Reconnect @bob");
 });
 
-test("the CLI points its own gh calls at the project's account unless a token was exported", async () => {
+test("the CLI points its own gh calls at the project's account even with an ambient token", async () => {
   await bindProjectGithubAccount(project, "bob");
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => name !== "GH_TOKEN" && name !== "GITHUB_TOKEN"));
@@ -300,7 +305,34 @@ test("the CLI points its own gh calls at the project's account unless a token wa
   expect(env["GH_TOKEN"]).toBe("fixture-account-bob");
   const exported: NodeJS.ProcessEnv = { ...process.env, GH_TOKEN: "mine" };
   await applyProjectGithubAccount(["review", "status"], worktree, exported);
-  expect(exported.GH_TOKEN).toBe("mine");
+  expect(exported.GH_TOKEN).toBe("fixture-account-bob");
+  expect(exported.GITHUB_TOKEN).toBeUndefined();
+  writeFileSync(path.join(root, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  await expect(applyProjectGithubAccount(["flow", "status"], worktree, exported)).rejects.toThrow("Reconnect @bob");
+});
+
+test("agent shell uses the worktree account for gh and Git without exporting its token", async () => {
+  await bindProjectGithubAccount(project, "bob");
+  const env = { ...fixtureGitEnv(), PATH: process.env.PATH ?? "", GH_TOKEN: "ambient-token" };
+  const command = 'test -z "$GH_TOKEN" && gh api --hostname github.com graphql && git var GIT_AUTHOR_IDENT && git var GIT_COMMITTER_IDENT';
+  const result = await resolveShellSpawn(worktree, command, env);
+  if (!result.ok) throw new Error(result.error);
+  try {
+    const [program, ...args] = result.plan.spawnArgs;
+    if (!program) throw new Error("missing shell executable");
+    const out = execFileSync(program, args, { cwd: worktree, env: result.plan.env, encoding: "utf8" });
+    expect(out).toContain('"login":"bob"');
+    expect(out.match(/bob <42\+bob@users\.noreply\.github\.com>/g)).toHaveLength(2);
+    const switched = Bun.spawnSync(["/bin/sh", "-c", "gh auth switch --user alice"], {
+      cwd: worktree, env: result.plan.env,
+    });
+    expect(switched.exitCode).toBe(1);
+    expect(switched.stderr.toString()).toContain("Settings → Integrations");
+    const other = await resolveShellSpawn(second, "true", env);
+    expect(other.ok && other.plan.env.GH_TOKEN).toBe("ambient-token");
+  } finally {
+    await result.plan.netClose();
+  }
 });
 
 test("accounts env hands Desktop the selected account's token and nothing for an unbound project", async () => {

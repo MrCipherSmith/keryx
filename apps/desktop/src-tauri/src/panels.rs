@@ -54,17 +54,17 @@ fn sink(channel: Channel<PtyEvent>) -> crate::pty::Sink {
 
 /// The environment of a tab in `root`: the login-shell environment (this process's while none was
 /// captured) plus the project's GitHub account.
-fn tab_env(app: &AppHandle, root: &Path) -> HashMap<String, String> {
+fn tab_env(app: &AppHandle, root: &Path) -> Result<HashMap<String, String>, String> {
     let env = app.state::<AppState>().environment().clone();
     let mut env = if env.is_empty() { std::env::vars().collect() } else { env };
-    env.extend(crate::review::project_github_env(app, root));
-    env
+    env.extend(crate::review::project_github_env(app, root)?);
+    Ok(env)
 }
 
 /// Open a tab for `owner` in `root`; the view attaches afterwards and gets the
 /// output so far replayed. Agent tabs are announced to the window.
 pub fn open_tab(app: &AppHandle, window: &str, root: &Path, owner: Owner, cols: u16, rows: u16) -> Result<TabInfo, String> {
-    let env = tab_env(app, root);
+    let env = tab_env(app, root)?;
     let pty = app.state::<PtyManager>().open(OpenSpec { window, owner, cwd: root, env: &env, cols, rows, program: None, title: None, on_exit: None })?;
     let info = pty.info();
     if owner == Owner::Agent {
@@ -110,7 +110,7 @@ fn announce_exit(app: &AppHandle, window: &str) -> ExitHook {
 /// on screen. A program that cannot start is an error and no tab exists.
 pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String], title: &str, cols: u16, rows: u16) -> Result<TabInfo, String> {
     let Some((program, rest)) = argv.split_first() else { return Err("Nothing to run".into()) };
-    let env = tab_env(app, root);
+    let env = tab_env(app, root)?;
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let pty = app.state::<PtyManager>().open(OpenSpec {
         window,
@@ -131,7 +131,7 @@ pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String],
 /// window gets `panel://pty-exit` when it ends; an empty command or a shell that cannot start is an
 /// error and no tab exists.
 pub fn open_command_tab(app: &AppHandle, window: &str, root: &Path, command: &str, title: &str, cols: u16, rows: u16) -> Result<TabInfo, String> {
-    let env = tab_env(app, root);
+    let env = tab_env(app, root)?;
     let pty = app.state::<PtyManager>().open_command(
         OpenSpec {
             window,
