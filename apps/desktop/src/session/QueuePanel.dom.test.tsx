@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
-import type { QueuedPrompt } from "./reducer";
+import type { QueueEdit, QueuedPrompt } from "./reducer";
 
 let root: Root;
 let host: HTMLElement;
@@ -32,7 +32,7 @@ const queue: QueuedPrompt[] = [
 const calls: string[] = [];
 const mount = (items: QueuedPrompt[], busy = true) =>
   act(() => root.render(createElement(QueuePanel, { queue: items, busy,
-    onForce: (i: number) => calls.push("force " + i), onEdit: (i: number) => calls.push("edit " + i), onRemove: (i: number) => calls.push("remove " + i) })));
+    onForce: (i: number) => calls.push("force " + i), onEdit: (id: number, edit: QueueEdit) => calls.push(`edit ${id} ${typeof edit === "string" ? edit : edit.draft}`), onRemove: (i: number) => calls.push("remove " + i) })));
 const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
 test("an empty queue shows no panel", async () => {
@@ -48,7 +48,7 @@ test("each queued message is a row, in order, with Send now, Edit and Delete", a
   await act(() => button("Send queued message 2 now")!.click());
   await act(() => button("Edit queued message 1")!.click());
   await act(() => button("Delete queued message 3")!.click());
-  expect(calls).toEqual(["force 1", "edit 0", "remove 2"]);
+  expect(calls).toEqual(["force 1", "edit 1 begin", "remove 2"]);
 });
 
 test("a message the app queued itself cannot be edited", async () => {
@@ -62,4 +62,28 @@ test("while a turn runs the panel says Send now stops it", async () => {
   expect(host.querySelector(".queue-panel-help")?.textContent).toContain("stops the turn");
   await mount(queue, false);
   expect(host.querySelector(".queue-panel-help")?.textContent).toBe("Sent in order.");
+});
+
+test("the edit field stays in the queue row, preserves the other rows and returns focus on cancel", async () => {
+  const edited = (draft: string) => [{ ...queue[0]!, editDraft: draft }, ...queue.slice(1)];
+  calls.length = 0;
+  await mount(edited("a revised message"));
+  const area = host.querySelector<HTMLTextAreaElement>('[aria-label="Queued message 1"]')!;
+  expect(area.value).toBe("a revised message");
+  expect(document.activeElement).toBe(area);
+  expect(host.querySelector(".queue-panel-help")?.textContent).toContain("until you save or cancel");
+  expect(button("Edit queued message 2")).not.toBeNull();
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "new text");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(calls).toContain("edit 1 new text");
+  await act(() => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(calls).toContain("edit 1 save");
+  await mount(edited("  "));
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  await act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(calls).toContain("edit 1 cancel");
+  await mount(queue);
+  expect(document.activeElement).toBe(button("Edit queued message 1"));
 });

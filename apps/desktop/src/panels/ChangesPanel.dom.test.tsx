@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { notifyWorktreeChanged } from "./useWorktreeRefresh";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { ChangedFile, FileDiff } from "../platform/commands";
@@ -67,11 +68,11 @@ const apiOf = (f: Fake) => ({
   info: async () => ({ branch: "b", commit: null, upstream: null, ahead: 0, behind: 0, changed: f.changed, worktree: null }),
 });
 
-async function mount(f: Fake, extra: { busy?: boolean; canComment?: boolean; onComment?: (c: LineComment) => boolean } = {}) {
+async function mount(f: Fake, extra: { canComment?: boolean; onComment?: (c: LineComment) => boolean } = {}) {
   const added: LineComment[] = [];
   await act(async () => {
     root.render(React.createElement(ChangesPanel, {
-      cwd: "/p", busy: extra.busy ?? false, canComment: extra.canComment ?? true, api: apiOf(f),
+      cwd: "/p", canComment: extra.canComment ?? true, api: apiOf(f),
       onComment: extra.onComment ?? ((c) => (added.push(c), true)),
     }));
   });
@@ -147,7 +148,7 @@ test("binary, too large, empty and failing diffs each get their own message", as
 test("a list read failure is shown", async () => {
   const f = fake();
   const api = { ...apiOf(f), changes: async () => { throw new Error("not a git repository"); } };
-  await act(async () => { root.render(React.createElement(ChangesPanel, { cwd: "/p", busy: false, canComment: true, onComment: () => true, api })); });
+  await act(async () => { root.render(React.createElement(ChangesPanel, { cwd: "/p", canComment: true, onComment: () => true, api })); });
   await settle();
   expect(host.querySelector(".changes-error")!.textContent).toBe("not a git repository");
 });
@@ -191,12 +192,16 @@ test("without a session to comment on, the line numbers are not buttons", async 
   expect(host.querySelector(".changes-lines")!.textContent).toContain("11");
 });
 
-test("the list is read again when a turn ends", async () => {
+test("opening during a turn reads immediately and its completion refreshes the selected diff", async () => {
   const f = fake();
-  await mount(f, { busy: true });
-  expect(f.reads).toBe(0);
-  await mount(f, { busy: false });
+  await mount(f);
   expect(f.reads).toBe(1);
+  await click(fileButton("src/a.ts"));
+  expect(host.textContent).toContain("new line");
+  f.diffs["src/a.ts"] = { path: "src/a.ts", status: "M", binary: false, tooLarge: false, text: MODIFIED.replace("new line", "fresh text") };
+  await act(async () => notifyWorktreeChanged("/p"));
+  expect(f.reads).toBe(2);
+  expect(host.textContent).toContain("fresh text");
 });
 
 test("a shift-click on the other side starts a new range", () => {

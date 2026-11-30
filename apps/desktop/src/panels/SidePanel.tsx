@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
 import { Icon } from "../components/Icon";
-import { fitSidePanelWidth, setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
+import { setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
+import { WidthResizer } from "../components/WidthResizer";
 import { Spinner } from "../components/ui";
 import type { IconName } from "../components/Icon";
 import { slotRef, useActivityRunning } from "./sideSlots";
@@ -37,39 +38,22 @@ function useAgentReveal(): void {
 }
 
 /** The right side panel of a project window (D-13): Terminal, Browser, Changes, Activity and Info tabs. */
-export function SidePanel({ cwd, visible = true, remoteHost }: { cwd: string; visible?: boolean; remoteHost?: string }) {
+export function SidePanel({ cwd, visible = true, remoteHost, minWidth, maxWidth }: { minWidth: number; maxWidth: number; cwd: string; visible?: boolean; remoteHost?: string }) {
   const prefs = usePrefs();
   useAgentReveal();
   const running = useActivityRunning();
   const tab = prefs.sidePanel;
+  const panelId = useId();
   const panel = useRef<HTMLElement>(null);
   // A tab is mounted once first shown (a terminal is not started for a panel opened on the browser).
   const [shown, setShown] = useState<ReadonlySet<SidePanelTab>>(new Set());
   if (tab && !shown.has(tab)) setShown(new Set([...shown, tab]));
   if (!tab) return null;
 
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = panel.current?.offsetWidth ?? prefs.sidePanelWidth;
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => {
-      // As wide as the window allows: dragging past that stores no width the chat cannot afford.
-      const sidebar = document.querySelector<HTMLElement>(".session-sidebar")?.offsetWidth ?? 0;
-      setPrefs({ sidePanelWidth: fitSidePanelWidth(startW + (startX - ev.clientX), window.innerWidth, sidebar) });
-    };
-    const up = () => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", up);
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", up);
-  };
-
   return (
-    <aside ref={panel} className="side-panel" aria-label="Side panel" hidden={!visible}>
-      <div className="side-resize" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize side panel" />
+    <aside id={panelId} ref={panel} className="side-panel" aria-label="Side panel" hidden={!visible}>
+      <WidthResizer panel={panel} panelId={panelId} width={prefs.sidePanelWidth} min={minWidth} max={maxWidth}
+        edge="left" className="side-resize" label="Resize side panel" onResize={sidePanelWidth => setPrefs({ sidePanelWidth })} />
       <div className="side-head">
         <div className="side-switch" role="tablist" aria-label="Side panel">
           {SIDE_TABS.map((t) => (
@@ -111,7 +95,7 @@ export function SidePanel({ cwd, visible = true, remoteHost }: { cwd: string; vi
           ) : null}
         </Suspense>
         {/* Activity, Changes and Info are the session view's: it portals them into these slots (see sideSlots.ts). */}
-        {tab === "activity" || tab === "changes" || tab === "info" ? <div key={tab} className="side-pane side-slot" data-slot={tab} ref={slotRef(tab)} /> : null}
+        {visible && (tab === "activity" || tab === "changes" || tab === "info") ? <div key={tab} className="side-pane side-slot" data-slot={tab} ref={slotRef(tab)} /> : null}
       </div>
     </aside>
   );

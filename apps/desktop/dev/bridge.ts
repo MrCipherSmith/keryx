@@ -356,16 +356,17 @@ function flowsGet(cwd: string, dirName: string): Json {
 const TASK_KINDS = new Set(["context", "implement", "test", "verify", "review", "docs"]);
 const OUTCOMES = new Set(["started", "failed", "blocked"]);
 
+function flowText(key: string, value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${key} is required`);
+  const text = value.trim();
+  if (text.startsWith("-") || text.includes("\0") || Array.from(text).length > 4000) throw new Error(`Invalid ${key}`);
+  return text;
+}
+
 /** The allowlist: argv is built here, never from a client string. */
 function flowArgv(dir: string, action: Json): string[] {
   if (!FLOW_DIR.test(dir)) throw new Error(`Invalid flow directory: ${dir}`);
-  const text = (k: string) => {
-    const v = action[k];
-    if (typeof v !== "string" || v.trim() === "") throw new Error(`\`${k}\` is required`);
-    if (v.startsWith("-")) throw new Error(`\`${k}\` must not start with "-"`);
-    if (v.length > 4000) throw new Error(`\`${k}\` is longer than 4000 characters`);
-    return v;
-  };
+  const text = (k: string) => flowText(k, action[k]);
   const task = () => {
     const t = text("taskId");
     if (!/^T\d+$/.test(t)) throw new Error(`Not a task id: ${t}`);
@@ -399,8 +400,7 @@ function flowArgv(dir: string, action: Json): string[] {
   }
 }
 
-async function flowsAction(cwd: string, dirName: string, action: Json) {
-  const argv = flowArgv(findDir(cwd, dirName), action);
+async function runFlows(cwd: string, argv: string[]) {
   const proc = Bun.spawn([...KERYX_CMD, ...argv], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -797,12 +797,16 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       const root = await projectCwd(ws.data, cwd);
       return runReviewPublication(root, args.target, args.request);
     }
+    case "flows_create":
+      return runFlows(await projectCwd(ws.data, cwd), ["flow", "init", "--title", flowText("title", args.title)]);
     case "flows_list":
       return flowsList(await projectCwd(ws.data, cwd));
     case "flows_get":
       return flowsGet(await projectCwd(ws.data, cwd), String(args.dir));
-    case "flows_action":
-      return flowsAction(await projectCwd(ws.data, cwd), String(args.dir), (args.action ?? {}) as Json);
+    case "flows_action": {
+      const root = await projectCwd(ws.data, cwd);
+      return runFlows(root, flowArgv(findDir(root, String(args.dir)), (args.action ?? {}) as Json));
+    }
     case "flows_watch": {
       const root = await projectCwd(ws.data, cwd);
       const w = watched.get(root) ?? { sig: flowsSignature(root), sockets: new Set() };

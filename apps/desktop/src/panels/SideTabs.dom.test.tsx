@@ -32,6 +32,15 @@ mock.module("../platform/panels", () => ({
   browserClose: async () => {},
   browserSelect: async () => {},
   browserLayout: async () => {},
+  browserFrames: async () => {},
+  browserFrame: async () => new ArrayBuffer(0),
+  browserInput: async () => {},
+  browserPick: async () => null,
+  browserPickCancel: async () => {},
+  isPicked: (r: unknown) => typeof r === "object" && r !== null,
+  cookieProfiles: async () => [],
+  cookieScan: async () => [],
+  cookieImport: async () => ({ imported: 0, skipped: 0 }),
   panelMcpServers: async () => [],
 }));
 mock.module("./TermView", () => ({
@@ -196,4 +205,32 @@ test("the old infoPanel preference opens the Info tab; activityWidth is dropped"
   expect("activityWidth" in p).toBe(false);
   expect(prefs.parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
   expect(prefs.parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
+});
+
+test("keyboard resizing moves both workspace separators in the arrow direction and respects their limits", async () => {
+  await mount();
+  await act(() => prefs.setPrefs({ sessionSidebar: true, sessionSidebarWidth: 200, sidePanelWidth: 320 }));
+  await setTab("info");
+  for (const [label, grow, shrink] of [
+    ["Resize sessions sidebar", "ArrowRight", "ArrowLeft"],
+    ["Resize side panel", "ArrowLeft", "ArrowRight"],
+  ] as const) {
+    const handle = host.querySelector<HTMLElement>(`[role="separator"][aria-label="${label}"]`)!;
+    const value = () => Number(handle.getAttribute("aria-valuenow"));
+    const min = Number(handle.getAttribute("aria-valuemin"));
+    const max = Number(handle.getAttribute("aria-valuemax"));
+    const key = (k: string) => act(() => { handle.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+    expect(handle.tabIndex).toBe(0);
+    expect(document.getElementById(handle.getAttribute("aria-controls")!)).toBe(handle.parentElement);
+    handle.focus();
+    await key("Home");
+    expect(value()).toBe(min);
+    await key(grow);
+    expect(value()).toBe(Math.min(max, min + 32));
+    await key("End");
+    expect(value()).toBe(max);
+    await key(shrink);
+    expect(value()).toBe(Math.max(min, max - 32));
+    expect(document.activeElement).toBe(handle);
+  }
 });

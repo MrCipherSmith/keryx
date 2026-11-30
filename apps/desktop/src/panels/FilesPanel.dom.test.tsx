@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
+import { notifyWorktreeChanged } from "./useWorktreeRefresh";
 import type { FilesApi } from "./FilesPanel";
 
 // The panel takes its host calls as a prop, so no module mock is needed (those hold for the whole run).
@@ -59,7 +60,7 @@ function api(over: Partial<FilesApi> = {}): FilesApi {
 }
 
 const mount = (a: FilesApi, props: { cwd?: string; visible?: boolean } = {}) =>
-  act(() => root.render(React.createElement(FilesPanel, { cwd: props.cwd ?? "/p", visible: props.visible ?? true, api: a })));
+  act(async () => root.render(React.createElement(FilesPanel, { cwd: props.cwd ?? "/p", visible: props.visible ?? true, api: a })));
 
 test("loads when first visible and shows folders first, collapsed until clicked", async () => {
   const calls: Array<string | undefined> = [];
@@ -267,4 +268,75 @@ test("a response for a closed tab does not reopen it", async () => {
   await tick();
   expect(tabTitles()).toEqual(["Files"]);
   expect(host.querySelector(".files-viewer")).toBeNull();
+});
+
+test("a return, a completed project turn and Refresh update the open file and its expanded folder", async () => {
+  let revision = 0;
+  let reads = 0;
+  const a = api({
+    list: async () => ({ files: ["src/a.txt", `src/sibling-${revision}.txt`], truncated: false }),
+    read: async (_cwd, path) => { reads++; return { path, text: `revision ${revision}`, binary: false, size: 10 }; },
+  });
+  await mount(a);
+  await click(row("src"));
+  await click(row("a.txt"));
+  await mount(a, { visible: false });
+  revision++;
+  await act(async () => notifyWorktreeChanged("/p"));
+  expect(reads).toBe(1);
+  await mount(a);
+  expect(host.querySelector(".files-viewer-body")?.textContent).toBe("revision 1");
+  revision++;
+  await act(async () => notifyWorktreeChanged("/p"));
+  expect(host.querySelector(".files-viewer-body")?.textContent).toBe("revision 2");
+  revision++;
+  await click(host.querySelector('[aria-label="Refresh files"]')!);
+  expect(host.querySelector(".files-viewer-body")?.textContent).toBe("revision 3");
+  await click(tab("Files"));
+  expect(rowsText()).toContain("sibling-3.txt");
+  revision++;
+  await click(tab("a.txt"));
+  expect(host.querySelector(".files-viewer-body")?.textContent).toBe("revision 4");
+});
+
+test("a refreshed search drops old results, including replies arriving late", async () => {
+  const delayed = deferred<{ files: string[]; truncated: boolean }>();
+  let queries = 0;
+  const a = api({ list: async (_cwd, q) => {
+    if (!q) return { files: [], truncated: false };
+    if (++queries === 1) return delayed.promise;
+    return { files: ["new-match.txt"], truncated: false };
+  } });
+  await mount(a);
+  await type("match");
+  await tick(200);
+  await click(host.querySelector('[aria-label="Refresh files"]')!);
+  await tick(200);
+  await act(async () => delayed.resolve({ files: ["old-match.txt"], truncated: false }));
+  expect(rowsText()).toEqual(["new-match.txt"]);
+  await type("match ");
+  expect(rowsText()).toEqual(["new-match.txt"]);
+});
+
+test("a late read of a removed file cannot restore obsolete text after returning to the window", async () => {
+  const stale = deferred<{ path: string; text: string; binary: boolean; size: number }>();
+  let read = 0;
+  const a = api({
+    list: async () => ({ files: ["a.txt"], truncated: false }),
+    read: async (_cwd, path) => {
+      read++;
+      if (read === 1) return { path, text: "first", binary: false, size: 5 };
+      if (read === 2) return stale.promise;
+      throw new Error("File no longer exists");
+    },
+  });
+  await mount(a);
+  await click(row("a.txt"));
+  await act(async () => notifyWorktreeChanged("/another-project"));
+  expect(read).toBe(1);
+  await act(async () => notifyWorktreeChanged("/p"));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(host.querySelector(".files-viewer [role=alert]")?.textContent).toBe("File no longer exists");
+  await act(async () => stale.resolve({ path: "a.txt", text: "obsolete", binary: false, size: 8 }));
+  expect(host.querySelector(".files-viewer-body")).toBeNull();
 });

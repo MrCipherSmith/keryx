@@ -130,6 +130,7 @@ pub fn run() {
             projects::project_return_local,
             projects::project_title,
             projects::projects_state,
+            flows::flows_create,
             flows::flows_list,
             flows::flows_get,
             flows::flows_action,

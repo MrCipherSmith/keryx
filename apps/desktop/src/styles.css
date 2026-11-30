@@ -501,6 +501,9 @@ button { font: inherit; }
 .queue-row:hover, .queue-row:focus-within { background: var(--bg-hover); }
 .queue-row-n { flex: none; min-width: 1.4em; font: 600 11px var(--mono); color: var(--fg-subtle); }
 .queue-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); user-select: text; -webkit-user-select: text; }
+.queue-row-editor { flex: 1; min-width: 0; display: grid; gap: var(--sp-1); }
+.queue-row-editor textarea { width: 100%; min-width: 0; resize: vertical; }
+.queue-row-editor .queue-row-actions { justify-content: flex-end; }
 .queue-row-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .command-card { margin: var(--sp-2) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
 .command-card.is-ok { border-color: var(--border); }
@@ -657,7 +660,7 @@ button { font: inherit; }
 .recent:hover { background: var(--bg-hover); }
 .recent > .icon:first-child { color: var(--fg-muted); }
 .recent-name { font-weight: 600; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-subtle); font-size: var(--fs-sm); }
+.recent-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: var(--fs-sm); }
 .recent-chev { color: var(--fg-subtle); opacity: 0; transition: opacity var(--dur-fast) ease; }
 .recent:hover .recent-chev, .recent:focus-visible .recent-chev { opacity: 1; }
 .recents-empty { margin: 0; padding: var(--sp-4); color: var(--fg-muted); text-align: center; background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }

@@ -16,8 +16,6 @@ export interface UiActions {
   openRouting?(): void;
   /** The Providers dialog (`/connect`, `/search-provider`). */
   openProviders(name: string, args: string): void;
-  /** Move text into the composer (never sends). */
-  fillComposer(text: string): void;
   /** One confirmation dialog (`label` on its button); resolves true on a yes. Absent: the answer's text is shown instead. */
   confirm?(ask: { label: string; confirm: string }): Promise<boolean>;
 }
@@ -239,10 +237,11 @@ function runQueue(args: string, deps: RunDeps, card: CardFn, refuse: (text: stri
     deps.dispatch({ t: "queueRemove", sessionId, index });
     card(`Removed queued prompt ${index + 1}.`);
   } else if (sub === "edit") {
-    deps.dispatch({ t: "queueRemove", sessionId, index });
-    deps.ui.fillComposer(entry.text);
-    card(`Moved queued prompt ${index + 1} into the composer.`);
+    if (entry.issueLaunchId || entry.resumeIssueQuestions) return refuse("This queued prompt was added by keryx and cannot be edited.");
+    deps.dispatch({ t: "queueEdit", sessionId, id: entry.id, edit: "begin" });
+    card(`Editing queued prompt ${index + 1}.`);
   } else {
+    if (entry.editDraft !== undefined) return refuse("Save or cancel the edit before sending this message.");
     // It becomes the next prompt; the turn is cancelled and the queue then sends it.
     deps.dispatch({ t: "queueFront", sessionId, index });
     if (deps.busy) deps.interrupt();

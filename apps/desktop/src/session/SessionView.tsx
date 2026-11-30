@@ -4,7 +4,7 @@ import { BrandMark } from "../components/BrandMark";
 import { createPortal } from "react-dom";
 import { PlanCard } from "./PlanCard";
 import { errMessage, formatTokens } from "../lib/format";
-import { setPrefs, usePrefs, MOD, SESSION_SIDEBAR_MIN } from "../lib/prefs";
+import { setPrefs, usePrefs, MOD } from "../lib/prefs";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import { Dialog, Kbd, Spinner } from "../components/ui";
@@ -172,7 +172,6 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const ui: UiActions = {
     confirm,
     focusSessions,
-    fillComposer: fill,
     openProviders: onProviders,
     openRouting: onRouting,
     mode: (arg) => {
@@ -275,25 +274,6 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     </div>
   );
 
-  /** Drag the docked sidebar's edge: its width follows the pointer, between 200 px and a fifth of the window. */
-  const startSidebarResize = useCallback((e: React.PointerEvent) => {
-    e.preventDefault();
-    const target = e.currentTarget as HTMLElement;
-    const startX = e.clientX;
-    const startW = (target.parentElement?.offsetWidth ?? prefs.sessionSidebarWidth);
-    target.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => {
-      const max = Math.max(SESSION_SIDEBAR_MIN, Math.floor(window.innerWidth / 5));
-      setPrefs({ sessionSidebarWidth: Math.round(Math.min(max, Math.max(SESSION_SIDEBAR_MIN, startW + ev.clientX - startX))) });
-    };
-    const up = () => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", up);
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", up);
-  }, [prefs.sessionSidebarWidth]);
-
   const showSessions = useRef<HTMLButtonElement>(null);
   const [archive, setArchive] = useState<{ cwd: string; id: string; title: string } | null>(null);
   useEffect(() => setArchive(null), [cwd]);
@@ -333,7 +313,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         }
       }}
       onCollapse={() => (sidebarOpen ? setPrefs({ sessionSidebar: false }) : setNarrowSidebar(false))}
-      {...(sidebarOpen ? { onResizeStart: startSidebarResize } : {})}
+      resizable={sidebarOpen}
       onSetFlags={(id, change) => void s.setFlags(id, change)}
       onTrash={s.trashSession}
     />
@@ -466,13 +446,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             busy={state.busy}
             onForce={s.forceQueued}
             onRemove={s.removeQueued}
-            onEdit={(index) => {
-              const text = state.queue[index]?.text;
-              if (text === undefined) return;
-              s.removeQueued(index);
-              fill(text);
-              handle()?.focus();
-            }}
+            onEdit={s.editQueued}
           />
           <Composer
             ref={composerRef}
@@ -543,7 +517,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           )
         : null}
       {prefs.sidePanel === "changes" && changesSlot ? createPortal(
-        <ChangesPanel cwd={cwd} busy={state.busy} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
+        <ChangesPanel cwd={cwd} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
       {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel state={state} cwd={cwd} projectName={projectName} />, infoSlot) : null}
     </div>
   );

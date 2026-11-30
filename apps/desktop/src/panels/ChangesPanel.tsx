@@ -5,6 +5,7 @@ import { highlightToHtml, languageForPath } from "../components/highlight";
 import { numberedDiffLines, type NumberedDiffLine } from "../components/unifiedDiff";
 import { errMessage } from "../lib/format";
 import { gitChanges, gitFileDiff, gitInfo, type ChangedFile, type FileDiff } from "../platform/commands";
+import { useWorktreeRefresh } from "./useWorktreeRefresh";
 import type { LineComment } from "../session/lineComments";
 
 /** More files than this wait behind a "Show more" button; so do diff lines past `LINE_CAP`. */
@@ -35,10 +36,8 @@ export function extendSelection(current: Selection | null, side: Side, line: num
 const STATUS_TITLE: Record<ChangedFile["status"], string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "Untracked" };
 
 /** The changed files of the project and the diff of one of them; a line can be commented on for the next message. */
-export function ChangesPanel({ cwd, busy, canComment, onComment, api = HOST }: {
+export function ChangesPanel({ cwd, canComment, onComment, api = HOST }: {
   cwd: string;
-  /** A turn is running: the list is read again when it ends. */
-  busy: boolean;
   canComment: boolean;
   /** Add the comment to the next message; false when it could not be added. */
   onComment: (comment: LineComment) => boolean;
@@ -48,6 +47,7 @@ export function ChangesPanel({ cwd, busy, canComment, onComment, api = HOST }: {
   const [selected, setSelected] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(FILE_CAP);
   const seq = useRef(0);
+  const [revision] = useWorktreeRefresh(cwd, true);
 
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
@@ -61,8 +61,9 @@ export function ChangesPanel({ cwd, busy, canComment, onComment, api = HOST }: {
 
   // Read when opened, when the folder changes and when a turn ends.
   useEffect(() => {
-    if (!busy) void refresh();
-  }, [refresh, busy]);
+    void refresh();
+    return () => void ++seq.current;
+  }, [refresh, revision]);
 
   // Read again when the session's changed-files count moves (the footer reads the same number).
   useEffect(() => {
@@ -117,7 +118,7 @@ export function ChangesPanel({ cwd, busy, canComment, onComment, api = HOST }: {
         </>
       ) : null}
       {selected && files?.some((f) => f.path === selected) ? (
-        <DiffView key={selected} cwd={cwd} api={api} path={selected} version={files} canComment={canComment} onComment={onComment} />
+        <DiffView key={selected} cwd={cwd} api={api} path={selected} version={list} canComment={canComment} onComment={onComment} />
       ) : files && files.length > 0 ? (
         <div className="changes-note">Select a file to see its diff.</div>
       ) : null}

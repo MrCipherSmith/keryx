@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { highlightToHtml, languageForPath } from "../components/highlight";
 import { projectFileRead, projectFiles, type ProjectFileContent, type ProjectFiles } from "../platform/commands";
+import { useWorktreeRefresh } from "./useWorktreeRefresh";
 import { buildTree, limitLines, visibleRows } from "./fileTree";
 
 const MAX_LINES = 2000;
@@ -23,11 +24,21 @@ type Viewer =
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+interface FilesPanelProps {
+  cwd: string;
+  visible: boolean;
+  api?: FilesApi;
+}
+
 /**
  * The Files tab of the side panel. Its own tab strip, like the terminal's: the first tab is the project's tree with a
  * search box, and every file opened from it gets a read-only tab of its own.
  */
-export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visible: boolean; api?: FilesApi }) {
+export function FilesPanel(props: FilesPanelProps) {
+  return <ProjectFilesPanel key={props.cwd} {...props} />;
+}
+
+function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
   const [all, setAll] = useState<ProjectFiles | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -37,15 +48,9 @@ export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visi
   /** The shown file tab's path; null shows the tree. */
   const [active, setActive] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [revision, refresh] = useWorktreeRefresh(cwd, visible);
   const alive = useRef(true);
-  const listReq = useRef(0);
-  const searchReq = useRef(0);
-  /** The latest read of each open path; a response for an older one, or for a closed tab, is dropped. */
-  const readReq = useRef(new Map<string, number>());
-  const readSeq = useRef(0);
-
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -53,47 +58,44 @@ export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visi
     };
   }, []);
 
-  const load = useCallback(() => {
-    const id = ++listReq.current;
+  const showTree = visible && active === null;
+  useEffect(() => {
+    if (!showTree) return;
+    let current = true;
     setListError(null);
     api.list(cwd).then(
-      (r) => alive.current && id === listReq.current && setAll(r),
-      (e) => alive.current && id === listReq.current && setListError(message(e)),
+      (r) => { if (current) setAll(r); },
+      (e) => { if (current) setListError(message(e)); },
     );
-  }, [api, cwd]);
-
-  if (visible && !started) setStarted(true);
-
-  // First visible, and again when the project changes.
-  useEffect(() => {
-    listReq.current++;
-    searchReq.current++;
-    readReq.current.clear();
-    setAll(null);
-    setFound(null);
-    setQuery("");
-    setTabs([]);
-    setActive(null);
-    setExpanded(new Set());
-    setListError(null);
-    if (started) load();
-  }, [cwd, started, load]);
+    return () => { current = false; };
+  }, [api, cwd, showTree, revision]);
 
   const q = query.trim();
   useEffect(() => {
-    const id = ++searchReq.current;
-    if (q === "") {
-      setFound(null);
-      return;
-    }
-    const t = setTimeout(() => {
+    if (!showTree || !q) return;
+    let current = true;
+    setSearchError(null);
+    const timer = setTimeout(() => {
       api.list(cwd, q).then(
-        (r) => alive.current && id === searchReq.current && (setFound(r), setListError(null)),
-        (e) => alive.current && id === searchReq.current && setListError(message(e)),
+        (r) => { if (current) setFound(r); },
+        (e) => { if (current) setSearchError(message(e)); },
       );
     }, SEARCH_DELAY_MS);
-    return () => clearTimeout(t);
-  }, [api, cwd, q, retry]);
+    return () => { current = false; clearTimeout(timer); };
+  }, [api, cwd, q, showTree, revision]);
+
+  useEffect(() => {
+    if (!visible || !active) return;
+    let current = true;
+    const settle = (next: Viewer) => {
+      if (current) setTabs((list) => list.map((tab) => tab.path === active ? next : tab));
+    };
+    api.read(cwd, active).then(
+      (file) => settle({ state: "ready", path: active, file }),
+      (e) => settle({ state: "error", path: active, message: message(e) }),
+    );
+    return () => { current = false; };
+  }, [api, cwd, active, visible, revision]);
 
   const tree = useMemo(() => buildTree(all?.files ?? []), [all]);
   const rows = useMemo(() => visibleRows(tree, expanded), [tree, expanded]);
@@ -107,24 +109,13 @@ export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visi
 
   /** Shows `path` in its tab, opening one when it has none, and reads the file again: the agent may have changed it. */
   const open = (path: string) => {
-    const id = ++readSeq.current;
-    readReq.current.set(path, id);
-    const settle = (next: Viewer) => {
-      if (!alive.current || readReq.current.get(path) !== id) return;
-      setTabs((list) => list.map((tab) => (tab.path === path ? next : tab)));
-    };
     setCopied(null);
     // An open tab keeps what it shows until the new read lands.
     setTabs((list) => (list.some((tab) => tab.path === path) ? list : [...list, { state: "loading", path }]));
     setActive(path);
-    api.read(cwd, path).then(
-      (file) => settle({ state: "ready", path, file }),
-      (e) => settle({ state: "error", path, message: message(e) }),
-    );
   };
 
   const close = (path: string) => {
-    readReq.current.delete(path);
     const at = tabs.findIndex((tab) => tab.path === path);
     const rest = tabs.filter((tab) => tab.path !== path);
     setTabs(rest);
@@ -147,29 +138,35 @@ export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visi
   };
 
   const searching = q !== "";
+  const error = searching ? searchError : listError;
   const viewer = tabs.find((tab) => tab.path === active) ?? null;
   const shown = viewer?.path ?? null;
 
   return (
     <div className="files-panel" data-testid="files-panel">
-      <div className="panel-tabs" role="tablist" aria-label="File tabs">
-        <div className={`panel-tab${viewer === null ? " is-active" : ""}`}>
-          <button role="tab" aria-selected={viewer === null} className="panel-tab-btn" onClick={() => setActive(null)} title="Project files">
-            <Icon name="folder" size={12} />
-            <span className="truncate">Files</span>
-          </button>
-        </div>
-        {tabs.map((tab) => (
-          <div key={tab.path} className={`panel-tab${tab.path === shown ? " is-active" : ""}`}>
-            <button role="tab" aria-selected={tab.path === shown} className="panel-tab-btn" onClick={() => setActive(tab.path)} title={tab.path}>
-              <Icon name="file" size={12} />
-              <span className="truncate">{baseName(tab.path)}</span>
-            </button>
-            <button className="icon-btn icon-btn-sm" onClick={() => close(tab.path)} aria-label={`Close ${tab.path}`} title="Close tab">
-              <Icon name="x" size={11} />
+      <div className="files-tabs-head">
+        <div className="panel-tabs" role="tablist" aria-label="File tabs">
+          <div className={`panel-tab${viewer === null ? " is-active" : ""}`}>
+            <button role="tab" aria-selected={viewer === null} className="panel-tab-btn" onClick={() => setActive(null)} title="Project files">
+              <Icon name="folder" size={12} />
+              <span className="truncate">Files</span>
             </button>
           </div>
-        ))}
+          {tabs.map((tab) => (
+            <div key={tab.path} className={`panel-tab${tab.path === shown ? " is-active" : ""}`}>
+              <button role="tab" aria-selected={tab.path === shown} className="panel-tab-btn" onClick={() => setActive(tab.path)} title={tab.path}>
+                <Icon name="file" size={12} />
+                <span className="truncate">{baseName(tab.path)}</span>
+              </button>
+              <button className="icon-btn icon-btn-sm" onClick={() => close(tab.path)} aria-label={`Close ${tab.path}`} title="Close tab">
+                <Icon name="x" size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button type="button" className="icon-btn icon-btn-sm" onClick={refresh} aria-label="Refresh files" title="Refresh files">
+          <Icon name="refresh" size={13} />
+        </button>
       </div>
       {/* The tree stays mounted behind a file tab, so its scroll position, search and open folders are kept. */}
       <div className="files-tree" hidden={viewer !== null}>
@@ -180,21 +177,25 @@ export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visi
             value={query}
             placeholder="Search files"
             aria-label="Search files"
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next.trim() !== q) setFound(null);
+              setQuery(next);
+            }}
           />
         </div>
         <div className="files-list" role={searching ? "list" : "tree"} aria-label="Project files">
-          {listError ? (
+          {error ? (
             <div className="files-error" role="alert">
-              <span>{listError}</span>
-              <button className="btn btn-sm" onClick={() => (searching ? setRetry((n) => n + 1) : load())}>
+              <span>{error}</span>
+              <button className="btn btn-sm" onClick={refresh}>
                 Retry
               </button>
             </div>
           ) : null}
           {searching ? (
             found === null ? (
-              listError ? null : <div className="files-note">Searching…</div>
+              error ? null : <div className="files-note">Searching…</div>
             ) : found.files.length === 0 ? (
               <div className="files-note">No files match.</div>
             ) : (
@@ -212,7 +213,7 @@ export function FilesPanel({ cwd, visible, api = REAL_API }: { cwd: string; visi
               ))
             )
           ) : all === null ? (
-            listError ? null : <div className="files-note">Loading…</div>
+            error ? null : <div className="files-note">Loading…</div>
           ) : rows.length === 0 ? (
             <div className="files-note">No files.</div>
           ) : (

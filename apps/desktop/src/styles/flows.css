@@ -56,7 +56,7 @@
 .flow-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .flow-id { font: 600 var(--fs-xs)/1 var(--mono); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 .flow-id-lg { font-size: var(--fs-md); }
-.flow-time { font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
+.flow-time { font-size: var(--fs-xs); color: var(--fg-muted); white-space: nowrap; }
 .flow-title {
   font-weight: 500; line-height: 1.35; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;

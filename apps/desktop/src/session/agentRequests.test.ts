@@ -54,7 +54,7 @@ function rig() {
     newSession: () => {},
     interrupt: () => {},
     applyEffects: () => {},
-    ui: { focusSessions() {}, mode() {}, model() {}, openProviders() {}, fillComposer() {} },
+    ui: { focusSessions() {}, mode() {}, model() {}, openProviders() {} },
     trackCommand: (sid) => reg.beginCommand(sid),
   };
   return { reg, dialogs, deps, win: () => win, asked: () => asked };

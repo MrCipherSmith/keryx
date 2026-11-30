@@ -271,6 +271,7 @@ export interface ActionResult {
   stderr: string;
 }
 
+export const flowsCreate = (cwd: string, title: string) => invoke<ActionResult>("flows_create", { cwd, title });
 export const flowsList = (cwd: string) => invoke<FlowCard[]>("flows_list", { cwd });
 export const flowsGet = (cwd: string, dir: string) => invoke<FlowDetail>("flows_get", { cwd, dir });
 export const flowsAction = (cwd: string, dir: string, action: FlowAction) =>
