@@ -1,4 +1,4 @@
-import type { DeskRevision, DeskRunKey, ManagedReviewTarget } from "../review/session/service";
+import type { DeskRevision, DeskRunKey, ManagedReviewTarget } from "../review/session/contract";
 
 export const SESSION_REVIEWS_METHOD = "_keryx/session_reviews";
 export const SESSION_REVIEW_REQUEST_METHOD = "_keryx/session_review_request";
