@@ -994,6 +994,7 @@ export class AnthropicProvider implements ProviderPort {
             break;
           }
           case "message_delta": {
+            stopReason = asString(asRecord(data.delta).stop_reason) ?? stopReason;
             const deltaUsage = asRecord(data.usage);
             const outputTokens = asNumber(deltaUsage.output_tokens);
             // message_delta may restate the cumulative input/cache counts; prefer them when present.

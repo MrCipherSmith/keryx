@@ -200,3 +200,43 @@ describe("value parsers", () => {
     expect(() => parseFindings("1,2,3")).toThrow(/--findings must be/);
   });
 });
+
+describe("a running session keeps its launch settings (refused, never silently dropped)", () => {
+  const settingsOpen = (settings: string, session: string) => ["open", "--pr", URL, "--base", sha("a"), "--head", sha("b"), "--viewer", "alice", "--settings", settings, "--session", session];
+
+  test("the same session opening the same revision with other settings is refused and no round is added", async () => {
+    await stateJson(...settingsOpen("k1", "s1"));
+    const refused = await state(...settingsOpen("k2", "s1"));
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("was opened by this session with other launch settings");
+    expect((await stateJson("show", "--review", ID)).review.rounds).toHaveLength(1);
+    // The same settings, or none, continue the round.
+    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("reused");
+  });
+
+  test("another session with other settings still opens the next round", async () => {
+    await stateJson(...settingsOpen("k1", "s1"));
+    expect((await stateJson(...settingsOpen("k2", "s2"))).action).toBe("advanced");
+  });
+
+  test("model pools in --settings that differ from the session's launch are refused with the reason", async () => {
+    const pool = (model: string) => ({ strong: [{ provider: "openai", model }], middle: [], light: [] });
+    const launch = (model: string) => JSON.stringify({ mode: "manual", adaptive: false, modelPools: pool(model) });
+    const keys = ["KERYX_DESK_REVIEW_SHELL", "KERYX_DESK_REVIEW_PROJECT_ROOT", "KERYX_DESK_REVIEW_OPTIONS"] as const;
+    const saved = keys.map((key) => process.env[key]);
+    process.env.KERYX_DESK_REVIEW_SHELL = "1";
+    process.env.KERYX_DESK_REVIEW_PROJECT_ROOT = root;
+    process.env.KERYX_DESK_REVIEW_OPTIONS = launch("model-a");
+    try {
+      expect((await stateJson(...settingsOpen(launch("model-a"), "s1"))).action).toBe("created");
+      const refused = await state(...settingsOpen(launch("model-b"), "s9"));
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("the model pools in --settings are not the ones this session was launched with");
+      expect((await stateJson("show", "--review", ID)).review.rounds).toHaveLength(1);
+      // A plain key says nothing about pools and is not judged.
+      expect((await state(...settingsOpen("k1", "s9"))).code).toBe(0);
+    } finally {
+      keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+    }
+  });
+});
