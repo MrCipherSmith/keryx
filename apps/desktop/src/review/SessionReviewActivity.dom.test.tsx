@@ -193,3 +193,22 @@ test("a click on the card header toggles it like the Plan card; a click on a hea
   await act(() => header.querySelector<HTMLButtonElement>(".review-icon-action:not(.session-review-toggle)")!.click());
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
 });
+
+test("the expanded card names the review it follows and opens it on the Reviews tab", async () => {
+  await act(() => root.render(null));
+  const rig = harness(true);
+  const opened: Array<typeof key> = [];
+  await act(() => root.render(createElement(SessionReviewActivity, {
+    cwd: "/dev/project", links: [link], visible: true, onContinueTurn: rig.onContinueTurn, runCommand: rig.runCommand,
+    onOpenInReviews: (target: typeof key) => opened.push(target), key: "facts",
+  })));
+  await flush();
+  await act(() => host.querySelector<HTMLButtonElement>('.session-review-toggle[aria-expanded="false"]')!.click());
+  const facts = host.querySelector(".session-review-facts")!;
+  expect(facts.textContent).toContain("org/project #12");
+  expect(facts.textContent).toContain("run-1");
+  expect(facts.textContent).toContain("bbbbbbb → aaaaaaa");
+  expect(facts.textContent).toContain("Stopped");
+  await act(() => facts.querySelector<HTMLButtonElement>('[aria-label="Open review of pull request #12 in Reviews"]')!.click());
+  expect(opened).toEqual([key]);
+});

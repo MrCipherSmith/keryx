@@ -28,7 +28,7 @@ import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./revi
 import { RoutingDialog } from "./shell/RoutingDialog";
 import { ReviewLaunchDialog } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
-import { reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
+import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
 import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
 import { reviewRun } from "./platform/reviewRuns";
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
@@ -709,9 +709,9 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
   const reviewCardMemory = useRef<ReviewCardMemory>(new Map());
   const reviewSlots = useMemo(() => {
     if (reviewDisconnected || !sessionReviews.length) return { pinned: undefined, pinnedKeys: undefined, cards: undefined };
-    const { pinned, timeline } = splitReviewCards(sessionReviews, activeReviews);
+    const { pinned, timeline } = splitReviewCards(oneCardPerRange(sessionReviews), activeReviews);
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
-      memory: reviewCardMemory.current };
+      memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
       pinnedKeys: pinned.map(link => `${link.sessionId}:${link.id}`),
@@ -719,7 +719,7 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
       cards: [...timeline].reverse().map(link => ({ key: `${link.sessionId}:${link.id}`, group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
-  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, view, continueSessionReview, markReviewActive]);
+  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, view, continueSessionReview, markReviewActive, openInReviews]);
   const sessionTitle = reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) || "New session";
   // The title bar names the project and the view; the page below keeps only its own toolbar.
   const title =

@@ -6,6 +6,21 @@ import type { SessionReviewLink } from "./sessionReview";
  * and scrolls away with the conversation.
  * A link the cards have not reported yet stays in the timeline, so a reopened session does not flash its history pinned.
  */
+/**
+ * One card per review of a range in a session. A session that ran `keryx review start` more than once for the same pull
+ * request and range (a retry after a refused command, a restarted plan) registers each package as its own attempt; the
+ * session shows the newest one only, so one review does not read as two cards. `links` is newest first.
+ */
+export function oneCardPerRange(links: readonly SessionReviewLink[]): SessionReviewLink[] {
+  const seen = new Set<string>();
+  return links.filter(link => {
+    const range = [link.sessionId, link.key.repo.toLowerCase(), link.key.number, link.revision.baseSha, link.revision.headSha].join("\u0000");
+    if (seen.has(range)) return false;
+    seen.add(range);
+    return true;
+  });
+}
+
 export function splitReviewCards(links: readonly SessionReviewLink[], active: ReadonlySet<string>): {
   pinned: SessionReviewLink[]; timeline: SessionReviewLink[];
 } {
