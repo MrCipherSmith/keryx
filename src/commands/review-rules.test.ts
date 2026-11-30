@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ReviewRuleAction } from "../review/review-rule-types";
 import { parseRuleRequest } from "./review-rules";
 
 const rule = {
@@ -58,7 +59,7 @@ test("push-only feedback repairs never grant an older watcher permission to repl
     model: { provider: "test", model: "fix" }, conflicts: false, ci: false,
     reviews: false, reviewFixOnly: true, draftWhileRepairing: false, readyAfterPush: false,
   };
-  const request = { kind: "subscription", number: 5, topics: ["reviews"], repair };
+  const request = { kind: "subscription", number: 5, topics: ["reviews"], repair } satisfies ReviewRuleAction;
   expect(parseRuleRequest(JSON.stringify(request))).toEqual(request);
   expect(() => parseRuleRequest(JSON.stringify({ ...request, repair: { ...repair, reviews: true } }))).toThrow();
 });
