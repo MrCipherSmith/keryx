@@ -27,7 +27,7 @@ import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
 import { RoutingDialog } from "./shell/RoutingDialog";
-import { ReviewLaunchDialog, SessionReviewDeadlineSupport } from "./review/ReviewLaunchDialog";
+import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
 import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
 import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
@@ -662,7 +662,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     update?: Pick<UpdateRoundTurn, "mode" | "reopen">): Promise<DeskRunSnapshot> => {
     assertSessionReviewBudget(options);
     if (options?.maxMinutes && !acp.current.supportsReviewDeadline) {
-      throw new Error("Select a newer Keryx CLI in Desktop settings to use a review time limit.");
+      throw new Error(reviewDeadlineUpgrade(host));
     }
     // A typed `/review [target]` is the command that opened the dialog, not a request: its target is already resolved.
     const request = prompt && !/^\/review(\s|$)/.test(prompt.trim()) ? prompt : undefined;
@@ -680,7 +680,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     // The turn is already running: a failed history read must not report the start as failed, so it shows no attempts.
     const history = await reviewRun(cwd, key, { kind: "status" }).catch((): DeskRunSnapshot => ({ version: 1, runs: [] }));
     return { ...history, startedSessionId: sessionId };
-  }, [cwd, openSubject]);
+  }, [cwd, host, openSubject]);
   const continueSessionReview = useCallback((link: SessionReviewLink, note: string, deadline?: number) => {
     const text = reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId });
     return deadline === undefined ? acp.current.sendPrompt(text, link.sessionId) : acp.current.sendDeadlinePrompt(text, link.sessionId, deadline);
