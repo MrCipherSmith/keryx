@@ -221,26 +221,28 @@ async fn invoke_review_at_with(
     .map_err(|e| e.to_string())?
 }
 
-/// `GH_TOKEN` of the GitHub account the project selected in Settings, so a terminal or agent started
-/// in it calls GitHub as that account whichever one `gh` has active. Empty when the project selected
-/// none or the reader cannot say; the terminal then starts as it did before.
-pub(crate) fn project_github_env(app: &AppHandle, root: &std::path::Path) -> std::collections::HashMap<String, String> {
+/// An empty environment means no binding, not a failed credential lookup.
+pub(crate) fn project_github_env(app: &AppHandle, root: &std::path::Path) -> Result<std::collections::HashMap<String, String>, String> {
     let state = app.state::<AppState>();
     let env = state.environment();
     let prefs = settings::load_settings(app);
-    let Ok(exe) = std::env::current_exe() else { return Default::default() };
-    let Ok(reader) = locator::locate_for_app(
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let reader = locator::locate_for_app(
         prefs.keryx_source,
         prefs.custom_path.as_deref(),
         exe.parent(),
         env.get("PATH").map(OsStr::new),
         true,
-    ) else {
-        return Default::default();
-    };
+    )?;
     let mut cmd = Command::new(reader.path);
     cmd.current_dir(root).env_clear().envs(env).args(["review", "accounts", "env", "--json"]);
-    run_reader(cmd).ok().map(|value| github_env_from(&value)).unwrap_or_default()
+    let value = run_reader(cmd).map_err(|_| "Could not load the project's GitHub account. Check Settings → Integrations.".to_string())?;
+    let bound = github_env_from(&value);
+    match value.get("login") {
+        Some(Value::Null) if bound.is_empty() => Ok(bound),
+        Some(Value::String(_)) if bound.get("GH_TOKEN").is_some_and(|token| !token.is_empty()) => Ok(bound),
+        _ => Err("Invalid project GitHub account response. Check the CLI version in Settings.".into()),
+    }
 }
 
 fn github_env_from(value: &Value) -> std::collections::HashMap<String, String> {
