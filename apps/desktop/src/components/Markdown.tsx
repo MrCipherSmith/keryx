@@ -85,17 +85,19 @@ export function renderInline(src: string): string {
  * where Run only opens the tab.
  */
 export const RunSessionContext = createContext<string | null>(null);
+/** A remote project cannot resolve paths on the desktop for image previews. */
+export const DesktopImagePreviews = createContext(true);
 
 /** Prevent native WebView navigation; only explicitly handled links can open a browser. */
 function blockLinks(e: React.MouseEvent<HTMLElement>) {
   if ((e.target as HTMLElement).closest("a")) e.preventDefault();
 }
 
-function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null) {
+function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null, local: boolean) {
   const target = e.target as HTMLElement;
   blockLinks(e);
   const image = clickedImageLink(target);
-  if (image) {
+  if (image && local) {
     const alt = target.closest(".md-thumb")?.querySelector("img")?.alt ?? target.textContent ?? "";
     void loadCached(image, localImage)
       .then((src) => openImagePreview(src, alt))
@@ -272,6 +274,7 @@ const SETTLE_MS = 250;
 export const Markdown = memo(function Markdown({ text, className, prLinks }: { text: string; className?: string; prLinks?: PrLinks }) {
   const ref = useRef<HTMLDivElement>(null);
   const runSession = useContext(RunSessionContext);
+  const local = useContext(DesktopImagePreviews);
   const [prMenu, setPrMenu] = useState<{ anchor: HTMLAnchorElement; url: string } | null>(null);
   const menuRef = useRef(prMenu);
   const closePrMenu = useCallback(() => {
@@ -293,6 +296,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
     renderedText: null as string | null,
     repository,
     tracked,
+    local,
     latest: text,
     // Kept across a settle: the text usually keeps growing from where it was.
     cache: emptyCache(),
@@ -308,13 +312,14 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
     const el = ref.current;
     if (!el) return;
     st.latest = text;
-    if (st.renderedText === null || st.repository !== repository || st.tracked !== tracked) {
+    if (st.renderedText === null || st.repository !== repository || st.tracked !== tracked || st.local !== local) {
       if (st.raf) cancelAnimationFrame(st.raf);
       window.clearTimeout(st.settle);
       st.raf = 0;
       st.settle = 0;
       st.repository = repository;
       st.tracked = tracked;
+      st.local = local;
       st.cache = emptyCache();
       st.renderedText = text;
       showFinal(el, st.view, renderFinal(text, tracked, repository));
@@ -347,12 +352,12 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
       else showFinal(el, st.view, final);
       closeDetachedMenu();
     }, SETTLE_MS);
-  }, [text, repository, tracked, renderTokens, closeDetachedMenu]);
+  }, [text, repository, tracked, local, renderTokens, closeDetachedMenu]);
 
   // Local-image links get thumbnails, also as the message streams in (throttled to a frame).
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof MutationObserver === "undefined") return;
+    if (!local || !el || typeof MutationObserver === "undefined") return;
     let raf = 0;
     const run = () => {
       raf = 0;
@@ -367,7 +372,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
       mo.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, []);
+  }, [local]);
 
   useEffect(
     () => () => {
@@ -398,7 +403,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
         if (prLinks && url) {
           e.preventDefault();
           prLinks.openExternal(url);
-        } else onClick(e, runSession);
+        } else onClick(e, runSession, local);
       }}
       onContextMenu={(e) => { if (showPrMenu(e.target)) e.preventDefault(); else blockLinks(e); }}
       onKeyDown={(e) => {

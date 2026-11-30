@@ -1,0 +1,166 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import type { ComponentProps } from "react";
+import type { Root } from "react-dom/client";
+import type { SshFolders } from "../platform/commands";
+import { registerDom, unregisterDom } from "../test/dom";
+import type { AddProject } from "./AddProject";
+import type { ProjectConfig } from "./projectConfig";
+
+type Props = ComponentProps<typeof AddProject>;
+let root: Root;
+let act: (task: () => void | Promise<void>) => Promise<void>;
+let renderDialog: (options: Partial<Props>) => Promise<ProjectConfig[]>;
+beforeAll(async () => {
+  registerDom();
+  const React = await import("react");
+  act = React.act as unknown as typeof act;
+  const component = (await import("./AddProject")).AddProject;
+  const mount = document.createElement("div");
+  document.body.append(mount);
+  root = (await import("react-dom/client")).createRoot(mount);
+  renderDialog = async options => {
+    await act(() => root.render(null));
+    const opened: ProjectConfig[] = [];
+    await act(() => root.render(React.createElement(component, {
+      allowSsh: true, onClose: () => {}, onOpen: async project => { opened.push(project); }, ...options,
+    })));
+    return opened;
+  };
+});
+afterAll(async () => { await act(() => root.unmount()); await unregisterDom(); });
+
+function input(label: string): HTMLInputElement {
+  const item = [...document.querySelectorAll("label")].find(node => node.textContent?.trim() === label)?.querySelector("input");
+  if (!item) throw new Error("Missing input " + label);
+  return item;
+}
+async function write(label: string, value: string) {
+  const item = input(label);
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(item, value);
+    item.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function button(label: string): HTMLButtonElement {
+  const item = [...document.querySelectorAll("button")].find(node => node.textContent?.trim() === label);
+  if (!item) throw new Error("Missing button " + label);
+  return item;
+}
+const click = (label: string) => act(async () => button(label).click());
+const toggle = () => act(async () => input("Connect via SSH").click());
+const home: SshFolders = { path: "/home/dev", parent: "/home", folders: ["work", "docs"] };
+const directory = (path: string, parent: string | null = home.path): SshFolders => ({ path, parent, folders: [] });
+
+test("connects to the home directory, navigates up and down, then opens the chosen remote project with its references", async () => {
+  const requests: [string, string | undefined][] = [];
+  const opened = await renderDialog({ listFolders: async (host, path) => {
+    requests.push([host, path]);
+    return !path || path === home.path ? home : directory(path);
+  } });
+  await toggle();
+  expect(button("Connect").disabled).toBe(true);
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  expect(input("Remote folder").value).toBe(home.path);
+  expect(document.activeElement).toBe(input("Remote folder"));
+  expect(opened).toHaveLength(0);
+  await click("docs");
+  expect(document.body.textContent).toContain("No subfolders.");
+  await click("Parent folder");
+  await click("work");
+  await write("Absolute remote reference path", "/srv/shared docs");
+  await click("Add reference folder");
+  await click("Open Project");
+  expect(requests).toEqual([["devbox", undefined], ["devbox", "/home/dev/docs"], ["devbox", "/home/dev"], ["devbox", "/home/dev/work"]]);
+  expect(opened).toEqual([{ name: "work", host: "devbox", path: "/home/dev/work", references: ["/srv/shared docs"] }]);
+});
+
+test("changing aliases clears the remote selection and references and ignores delayed folder responses", async () => {
+  let finish!: (result: SshFolders) => void;
+  const opened = await renderDialog({ listFolders: async (host, path) => {
+    if (host === "first" && path) return await new Promise(resolve => { finish = resolve; });
+    return host === "first" ? home : directory("/second/home", "/second");
+  } });
+  await toggle();
+  await write("SSH host alias", "first");
+  await click("Connect");
+  await write("Absolute remote reference path", "/first/private");
+  await click("Add reference folder");
+  await click("work");
+  expect(button("Open Project").disabled).toBe(true);
+  await write("SSH host alias", "second");
+  expect(button("Open Project").disabled).toBe(true);
+  expect(document.querySelector('[aria-label="Remote project folder"]')).toBeNull();
+  await click("Connect");
+  await act(async () => finish(directory("/first/stale")));
+  expect(input("Remote folder").value).toBe("/second/home");
+  await click("Open Project");
+  expect(opened).toEqual([{ name: "home", host: "second", path: "/second/home", references: [] }]);
+});
+
+test("the latest navigation wins and a failed connection or folder load can be retried", async () => {
+  let tries = 0;
+  let denied = true;
+  let finish!: (result: SshFolders) => void;
+  const opened = await renderDialog({ listFolders: async (_host, path) => {
+    if (++tries === 1) throw new Error("Could not resolve host");
+    if (!path) return home;
+    if (path.endsWith("/work")) return await new Promise(resolve => { finish = resolve; });
+    if (denied) throw new Error("Permission denied");
+    return directory(path);
+  } });
+  await toggle();
+  await write("SSH host alias", "some host");
+  expect(button("Connect").disabled).toBe(true);
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Could not resolve host");
+  await click("Retry connection");
+  await click("work");
+  await click("docs");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Permission denied");
+  expect(button("Open Project").disabled).toBe(true);
+  denied = false;
+  await click("Retry folder");
+  await act(async () => finish(directory("/obsolete")));
+  expect(input("Remote folder").value).toBe("/home/dev/docs");
+  await write("Remote folder", "/absolute path");
+  expect(button("Open Project").disabled).toBe(true);
+  await click("Go");
+  await click("Open Project");
+  expect(opened[0]?.path).toBe("/absolute path");
+});
+
+test("local project and reference folder selections survive a visit to SSH settings", async () => {
+  const opened = await renderDialog({ chooseFolder: async title => title?.includes("reference") ? "/docs" : "/project" });
+  await click("Choose project folder…");
+  await click("Add reference folder");
+  await toggle();
+  await toggle();
+  await click("Open Project");
+  expect(opened).toEqual([{ name: "project", path: "/project", references: ["/docs"] }]);
+});
+
+
+test("the browser keeps SSH visible and explains the native desktop requirement", async () => {
+  await renderDialog({ allowSsh: false });
+  const option = input("Connect via SSH");
+  expect(option.disabled).toBe(true);
+  expect(document.getElementById(option.getAttribute("aria-describedby")!)?.textContent).toBe("Open Keryx Desktop to connect over SSH.");
+  expect(button("Choose project folder…").disabled).toBe(false);
+});
+
+
+test("can open a known absolute folder when the remote home cannot be listed", async () => {
+  const opened = await renderDialog({ listFolders: async (_host, path) => {
+    if (!path) throw new Error("This remote folder has too many entries to browse. Enter a more specific path.");
+    return directory(path, "/");
+  } });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  await write("Remote folder", "/project");
+  await click("Go");
+  await click("Open Project");
+  expect(opened[0]?.path).toBe("/project");
+});

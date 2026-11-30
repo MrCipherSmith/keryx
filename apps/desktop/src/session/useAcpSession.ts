@@ -160,9 +160,10 @@ export function reviewSessionMode(reviewMode: "auto" | "manual" | undefined): Re
   return reviewMode === "manual" ? "trust" : "auto";
 }
 
-export function useAcpSession(cwd: string) {
+export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: readonly string[], identity = cwd) {
+  const remote = sshHost !== undefined;
   const [win, rawDispatch] = useReducer(reducer, initialState);
-  const archiveWriter = useMemo(() => subagentHistoryWriter(cwd), [cwd]);
+  const archiveWriter = useMemo(() => subagentHistoryWriter(identity), [identity]);
   useEffect(() => {
     for (const [sid, conv] of Object.entries(win.convs)) archiveWriter.track(sid, conv.subagents);
   }, [archiveWriter, win.convs]);
@@ -248,10 +249,12 @@ export function useAcpSession(cwd: string) {
     [dispatch],
   );
   useEffect(() => {
+    if (remote) return;
     setDelegateApi(delegates);
     return () => setDelegateApi(null);
-  }, [delegates]);
+  }, [delegates, remote]);
   useEffect(() => {
+    if (remote) return;
     let live = true;
     let off: (() => void) | null = null;
     void onPtyExit((e) => delegates.exited(e.id, e.code)).then((u) => (live ? (off = u) : u()));
@@ -261,14 +264,15 @@ export function useAcpSession(cwd: string) {
       off?.();
       offClosed();
     };
-  }, [delegates]);
+  }, [delegates, remote]);
   const openTerminal = useCallback(
     (sessionId: string, launch: DelegateLaunch) => {
+      if (remote) return;
       delegates.start(sessionId, launch).catch((e: unknown) =>
         dispatch({ t: "notice", sessionId, level: "error", text: `Could not open the terminal: ${errMessage(e)}` }),
       );
     },
-    [delegates, dispatch],
+    [delegates, dispatch, remote],
   );
 
   /** Flow links waiting for keryx to store a new session (it lists one only after its first save). */
@@ -647,8 +651,8 @@ export function useAcpSession(cwd: string) {
       dispatch({ t: "loadStart", sessionId });
       try {
         const [r, archive] = await Promise.all([
-          client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: await panelMcpServers(cwd) }),
-          readSubagentHistory(cwd, sessionId),
+          client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) }),
+          readSubagentHistory(identity, sessionId),
         ]);
         if (l.gen !== gen) return false;
         const show = l.reg.loadDone(sessionId);
@@ -673,7 +677,7 @@ export function useAcpSession(cwd: string) {
         return false;
       }
     },
-    [cwd, dispatch, resumeIssueQuestions, terminalRuns, releaseHold],
+    [cwd, identity, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold],
   );
 
   /** session/new. The new session is added and shown unless the user switched elsewhere meanwhile; a failure changes nothing on screen. */
@@ -683,7 +687,7 @@ export function useAcpSession(cwd: string) {
       const intent = l.reg.beginCreate();
       dispatch({ t: "creating", delta: 1 });
       try {
-        const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: await panelMcpServers(cwd) });
+        const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) });
         if (l.gen !== gen) return null;
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id");
         const show = l.reg.created(r.sessionId, intent);
@@ -703,7 +707,7 @@ export function useAcpSession(cwd: string) {
         }
       }
     },
-    [cwd, dispatch, acceptUpdate],
+    [cwd, dispatch, acceptUpdate, remote],
   );
 
   const finishStart = useCallback(
@@ -782,7 +786,7 @@ export function useAcpSession(cwd: string) {
         else if (method === SUBAGENT_NOTIFICATION) {
           const p = params as { sessionId?: unknown; event?: unknown } | null;
           if (typeof p?.sessionId === "string" && p.event) dispatch({ t: "subagent", sessionId: p.sessionId, event: p.event });
-        } else if (method === DELEGATE_TERMINAL) {
+        } else if (!remote && method === DELEGATE_TERMINAL) {
           // The model started an external run (trust/auto mode): the same terminal tab as `/delegate`, closed when it returns.
           const p = params as Partial<DelegateLaunch> & { sessionId?: unknown } | null;
           if (typeof p?.sessionId === "string" && typeof p.runId === "string" && Array.isArray(p.argv) && typeof p.cwd === "string") {
@@ -839,7 +843,7 @@ export function useAcpSession(cwd: string) {
             dispatch({ t: "phase", phase: "exited", exit: info });
           },
         });
-        const start = await acpStart(cwd, false, opts.preferBundled === true);
+        const start = await acpStart(cwd, false, opts.preferBundled === true, sshHost);
         if (l.gen !== gen) return;
         canFallBack = start.canFallBack === true;
         setKeryxPath(start.keryxPath);
@@ -848,12 +852,18 @@ export function useAcpSession(cwd: string) {
         const init = await client.request<InitializeResult>("initialize", {
           protocolVersion: 1,
           clientCapabilities: {
-            fs: { readTextFile: true, writeTextFile: false },
+            fs: { readTextFile: !remote, writeTextFile: false },
             terminal: false,
             // `terminal`: /delegate runs the vendor CLI in the side panel's terminal (D-14); only the app has one.
             // `terminalResults`: a Run click is tracked and its result comes back as a `session/prompt`
             // (flow 523); keryx gives the Run guidance and takes results only from a client that says so.
-            _meta: { keryx: { askUser: true, prepareReview: true, operatorCards: true, ...(isTauri() ? { terminal: true, terminalResults: true, telegramSession: true } : {}) } },
+            _meta: { keryx: {
+              askUser: true, operatorCards: true,
+              ...(referenceFolders?.length ? { referenceFolders } : {}),
+              prepareReview: true,
+              ...(isTauri() && { terminalResults: true }),
+              ...(!remote && isTauri() && { terminal: true, telegramSession: true }),
+            } },
           },
           clientInfo: { name: "keryx-desktop", title: "Keryx", version: "0.2.5" },
         });
@@ -882,6 +892,9 @@ export function useAcpSession(cwd: string) {
           setFatal({ kind: "incompatible", found: check.found, required: check.required });
           return;
         }
+        if (referenceFolders?.length && init._meta?.keryx?.referenceFolders !== true) {
+          dispatch({ t: "banner", level: "warn", text: "This Keryx version does not support reference folders. Update Keryx to enable them." });
+        }
         l.usable = true;
         await finishStart(client, gen, opts.loadSessionId, opts.fallbackToNew);
       } catch (e) {
@@ -890,7 +903,7 @@ export function useAcpSession(cwd: string) {
         dispatch({ t: "phase", phase: "exited", exit: { code: null, stderrTail: errMessage(e) } });
       }
     },
-    [cwd, dialogs, dispatch, handleUpdate, handleReleased, finishStart, refreshTasks, prepareReview],
+    [cwd, dialogs, dispatch, handleUpdate, handleReleased, finishStart, refreshTasks, prepareReview, sshHost, remote, referenceFolders],
   );
   connectRef.current = connect;
 
@@ -908,7 +921,7 @@ export function useAcpSession(cwd: string) {
     };
     // connect once per window/cwd
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd]);
+  }, [cwd, sshHost]);
 
   /** A window left open keeps archiving sessions that go idle, once an hour. */
   useEffect(() => {

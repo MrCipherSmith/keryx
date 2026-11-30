@@ -48,7 +48,7 @@ export function applyBrowserTab(tabs: BrowserTab[], tab: BrowserTab): BrowserTab
  * host lays over the body (hidden while a dialog or menu is open, which they would cover); on the
  * Chromium engine the host sizes the page to the body and this view draws it (`ChromeView`).
  */
-export function BrowserPanel({ cwd, visible }: { cwd: string; visible: boolean }) {
+export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visible: boolean; remoteHost?: string }) {
   const [tabs, setTabs] = useState<BrowserTab[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const [address, setAddress] = useState("");
@@ -322,7 +322,7 @@ export function BrowserPanel({ cwd, visible }: { cwd: string; visible: boolean }
         {engine === "chromium" && activeTab ? <ChromeView tab={activeTab.id} /> : null}
         {!activeTab ? (
           <div className="panel-empty">
-            <span>Type a local dev server address (localhost:5173) or any http(s) address. Pages here keep their own storage for this project.</span>
+            <span>{remoteHost ? `Open a development server on ${remoteHost} using localhost:5173, or enter a web address.` : "Type a local dev server address (localhost:5173) or any http(s) address. Pages here keep their own storage for this project."}</span>
           </div>
         ) : null}
       </div>

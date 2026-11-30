@@ -1,6 +1,9 @@
 // The projects on the left rail: a stable, user-ordered list (not the most-recent order of
 // recentProjects, so icons do not jump around on every switch). Per-viewer, in localStorage.
 
+import { useCallback, useEffect, useState } from "react";
+import { settingsGet } from "../platform/commands";
+import { onProjectsState, projectsState, reportProjectActivity, type LiveProject } from "../platform/projects";
 import type { SessionMark } from "../session/reducer";
 
 const KEY = "keryx.railProjects.v1";
@@ -78,4 +81,43 @@ export function projectActivity(marks: Readonly<Record<string, SessionMark>>): P
   if (all.some((m) => m.waiting)) return "action";
   if (all.some((m) => m.busy || m.running > 0)) return "busy";
   return "idle";
+}
+
+/** A project view's rail follows the shared saved order and activity of all native views. */
+export function useProjectRail(cwd: string, activity: ProjectActivity) {
+  const [recents, setRecents] = useState<string[]>([]);
+  const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, []));
+  useEffect(() => {
+    void settingsGet()
+      .then((st) => {
+        setRecents(st.recentProjects);
+        setProjects(syncRailProjects(cwd, st.recentProjects));
+      })
+      .catch(() => setProjects(syncRailProjects(cwd, [])));
+  }, [cwd]);
+  const removeProject = useCallback((p: string) => setProjects(removeRailProject(p)), []);
+
+  /** Every project running in a window of this app (this one and those in the background). */
+  const [live, setLive] = useState<LiveProject[]>([]);
+  useEffect(() => {
+    void reportProjectActivity(activity).catch(() => {});
+  }, [activity]);
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let alive = true;
+    const take = (list: LiveProject[]) => {
+      if (!alive) return;
+      setLive(list);
+      // Another window may have put a project on the rail.
+      setProjects(syncRailProjects(cwd, []));
+    };
+    void projectsState().then(take).catch(() => {});
+    void onProjectsState(take).then((u) => (alive ? (off = u) : u()));
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [cwd]);
+
+  return { recents, projects, live, removeProject };
 }

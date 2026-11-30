@@ -46,7 +46,7 @@ function useGitHubAccounts() {
   return { accounts, error, reload, loading: accounts === null && !error };
 }
 
-export function GitHubIntegrations() {
+export function GitHubIntegrations({ onRemoteLogin }: { onRemoteLogin?: () => Promise<void> } = {}) {
   const { accounts, error, reload, loading } = useGitHubAccounts();
   const [connecting, setConnecting] = useState(false);
   const [loginError, setLoginError] = useState("");
@@ -54,8 +54,11 @@ export function GitHubIntegrations() {
     setConnecting(true);
     setLoginError("");
     try {
-      await invoke("github_login");
-      reload();
+      if (onRemoteLogin) await onRemoteLogin();
+      else {
+        await invoke("github_login");
+        reload();
+      }
     } catch (failure) {
       setLoginError(errMessage(failure));
     } finally {
@@ -69,14 +72,16 @@ export function GitHubIntegrations() {
       <div className="settings-row">
         <div className="settings-row-text">
           <div className="settings-row-title">GitHub accounts</div>
-          <p className="settings-row-help">Add accounts here, then choose which account each project uses in Project Settings.</p>
+          <p className="settings-row-help">{onRemoteLogin
+            ? "Connect an account in the SSH terminal, then refresh this list."
+            : "Add accounts here, then choose which account each project uses in Project Settings."}</p>
         </div>
-        <button className="btn btn-primary" disabled={connecting || accounts === null} onClick={() => void connect()}>
+        <button className="btn btn-primary" disabled={connecting || (onRemoteLogin ? loading : accounts === null)} onClick={() => void connect()}>
           {connecting ? <Spinner /> : <Icon name="plus" />}
           Connect account
         </button>
       </div>
-      {connecting ? <p role="status">Paste the one-time code on GitHub to finish signing in.</p> : null}
+      {connecting && !onRemoteLogin ? <p role="status">Paste the one-time code on GitHub to finish signing in.</p> : null}
       {error || loginError ? <p className="field-error" role="alert">{loginError || error}</p> : null}
       {loading ? <div className="loading-row"><Spinner /> Loading accounts…</div> : null}
       {accounts?.length === 0 ? <p className="settings-row-help">No GitHub accounts connected.</p> : null}

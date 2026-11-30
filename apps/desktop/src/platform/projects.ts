@@ -36,3 +36,6 @@ export function projectsState(): Promise<LiveProject[]> {
 export function onProjectsState(handler: (projects: LiveProject[]) => void): Promise<Unlisten> {
   return isTauri() ? listen<LiveProject[]>("projects://state", handler, "app") : Promise.resolve(() => {});
 }
+
+/** Bring an already open local project to the front before disconnecting this SSH view. */
+export const returnToLocalProject = (): Promise<void> => invoke<void>("project_return_local");

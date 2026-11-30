@@ -13,6 +13,14 @@ and [module reference](../../docs/docs/desktop-telegram-module.md).
 Toolchain: Rust (rustup), Bun. The app is not part of the root workspace
 (same as `apps/hub-web`): it has its own `package.json` and `bun.lock`.
 
+## Open a project over SSH
+
+In the macOS app, select **+** in the project rail, choose SSH, enter a host alias from your OpenSSH configuration, and connect. Browse the host and select the checkout. A small terminal badge identifies that project wherever it appears in the rail.
+
+The project opens in the same workspace as a local folder. Sessions use the host’s Keryx installation. Flows, Reviews, Pull requests, Issues, Metaproject, the terminal and file panels use the selected remote checkout. GitHub views use the account configured on that host. A second checkout of the same repository can have different sessions, flows, reviews and uncommitted changes.
+
+The connection requires noninteractive SSH authentication and a known host key. Install Python 3 on the remote SSH PATH and Keryx on the remote login shell’s PATH. The file and flow readers use Node.js. GitHub integration uses Git and an authenticated GitHub CLI on the host. Desktop appearance is a preference of the macOS app.
+
 ## Dev loop
 
 ```sh

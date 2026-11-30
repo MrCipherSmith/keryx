@@ -1,0 +1,11 @@
+.ssh-folder-controls { display: flex; align-items: end; gap: var(--sp-2); }
+.ssh-folder-controls > label { min-width: 0; flex: 1; }
+.ssh-folder-browser { display: grid; gap: var(--sp-2); }
+.ssh-folder-entries { max-height: min(220px, 27vh); overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+.ssh-folder-entry { display: flex; align-items: center; gap: var(--sp-2); width: 100%; text-align: left; padding: var(--sp-2) var(--sp-3); color: var(--fg); background: transparent; border: 0; }
+.ssh-folder-entry span { flex: 1; overflow-wrap: anywhere; }
+.ssh-folder-entry:hover, .ssh-folder-entry:focus-visible { background: var(--bg-surface); }
+.ssh-folder-entry:focus-visible { outline-offset: -2px; }
+.ssh-folder-empty, .ssh-folder-status { color: var(--fg-muted); margin: 0; }
+.ssh-folder-empty { padding: var(--sp-3); }
+.ssh-folder-status { display: flex; align-items: center; gap: var(--sp-2); }

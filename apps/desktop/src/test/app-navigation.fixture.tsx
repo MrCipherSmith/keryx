@@ -280,6 +280,13 @@ async function chooseAccount(login: string) {
 }
 try {
   await React.act(async () => root.render(<ToastProvider><App /></ToastProvider>));
+  await waitFor("local project rail", () => !!findButton("Add a project"));
+  await React.act(() => namedButton("Add a project").click());
+  const modal = [...host.querySelectorAll('[role="dialog"]')].find(item => item.querySelector("h2")?.textContent === "Add Project");
+  assert.ok(modal, "Project rail opens Add Project");
+  const cancelProject = [...modal.querySelectorAll("button")].find(button => button.textContent === "Cancel");
+  assert.ok(cancelProject);
+  await React.act(() => cancelProject.click());
   const deadline = Date.now() + 2500;
   while (host.querySelector("textarea")?.disabled !== false && Date.now() < deadline) {
     await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });

@@ -8,32 +8,32 @@ use crate::bridge::AppState;
 use crate::child;
 use crate::fs::{confine, GIT_TIMEOUT, MAX_FILE_BYTES};
 use crate::panels::PanelRoots;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
-use tauri::{State, Webview};
+use tauri::{Manager, State, Webview};
 
 /// Most paths one listing returns; beyond this `truncated` is set.
-const MAX_PATHS: usize = 20_000;
+pub(crate) const MAX_PATHS: usize = 20_000;
 /// Most results a non-empty query returns.
 const MAX_MATCHES: usize = 200;
 /// Cap on `git ls-files` output; a cut listing is reported as truncated.
 const LIST_OUTPUT_CAP: usize = 8 * 1024 * 1024;
 /// A NUL byte within this many leading bytes marks a file as binary.
-const BINARY_PROBE: usize = 8 * 1024;
+pub(crate) const BINARY_PROBE: usize = 8 * 1024;
 /// Directories the fallback walk never enters.
 const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFiles {
     pub files: Vec<String>,
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileContent {
     pub path: String,
@@ -189,6 +189,9 @@ pub async fn project_files(
     cwd: String,
     query: Option<String>,
 ) -> Result<ProjectFiles, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        return remote.panel(&cwd, "project_files", serde_json::json!({"query": query})).await;
+    }
     let root = roots.require_project(view.label(), &cwd)?;
     let path = state.environment().get("PATH").cloned();
     tauri::async_runtime::spawn_blocking(move || list_files(&root, path.as_deref(), query.as_deref()))
@@ -204,6 +207,9 @@ pub async fn project_file_read(
     cwd: String,
     path: String,
 ) -> Result<FileContent, String> {
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
+        return remote.panel(&cwd, "project_file_read", serde_json::json!({"path": path})).await;
+    }
     let root = roots.require_project(view.label(), &cwd)?;
     tauri::async_runtime::spawn_blocking(move || read_file(&root, &path))
         .await

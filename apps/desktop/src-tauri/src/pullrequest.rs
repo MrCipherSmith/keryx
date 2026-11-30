@@ -11,7 +11,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::{AppHandle, State, Webview};
+use crate::ssh_workspace::RemoteProject;
 
 const DEADLINE: Duration = Duration::from_secs(8);
 const OUTPUT_CAP: usize = 1024 * 1024;
@@ -123,12 +124,16 @@ fn gh(gh_bin: &Path, dir: &Path, path_env: Option<&str>, args: &[&str], deadline
 fn read(dir: &Path, path_env: Option<&str>) -> Option<PrInfo> {
     let deadline = Instant::now() + DEADLINE;
     let bin = locator::which("gh", path_env.map(std::ffi::OsStr::new))?;
-    let text = gh(&bin, dir, path_env, &["pr", "view", "--json", "number,url,state,isDraft,reviewDecision,statusCheckRollup"], deadline)?;
+    read_with(|args| gh(&bin, dir, path_env, args, deadline))
+}
+
+fn read_with(mut run: impl FnMut(&[&str]) -> Option<String>) -> Option<PrInfo> {
+    let text = run(&["pr", "view", "--json", "number,url,state,isDraft,reviewDecision,statusCheckRollup"])?;
     let mut info = parse_pr(&text)?;
     if let Some((owner, repo)) = repo_of(&info.url) {
         let q = format!("query={THREADS_QUERY}");
         let (o, n, num) = (format!("o={owner}"), format!("n={repo}"), format!("num={}", info.number));
-        if let Some(t) = gh(&bin, dir, path_env, &["api", "graphql", "-f", &q, "-f", &o, "-f", &n, "-F", &num], deadline) {
+        if let Some(t) = run(&["api", "graphql", "-f", &q, "-f", &o, "-f", &n, "-F", &num]) {
             info.unresolved_threads = parse_threads(&t);
         }
     }
@@ -137,7 +142,19 @@ fn read(dir: &Path, path_env: Option<&str>) -> Option<PrInfo> {
 
 /// The open PR of `cwd`'s branch, or `null` when there is none or it cannot be read.
 #[tauri::command]
-pub async fn pr_info(state: State<'_, AppState>, cwd: String) -> Result<Option<PrInfo>, String> {
+pub async fn pr_info(app: AppHandle, view: Webview, state: State<'_, AppState>, cwd: String) -> Result<Option<PrInfo>, String> {
+    if let Some(remote) = RemoteProject::for_view(&app, &view)? {
+        remote.require_cwd(&cwd)?;
+        return Ok(tauri::async_runtime::spawn_blocking(move || {
+            let deadline = Instant::now() + DEADLINE;
+            read_with(|args| {
+                let left = deadline.checked_duration_since(Instant::now())?;
+                let mut argv = vec!["-I".into(), "-c".into(), include_str!("ssh_workspace/project_exec.py").into(), "read-gh".into()];
+                argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+                remote.run("python3", &argv, left).ok()
+            })
+        }).await.unwrap_or(None));
+    }
     let path = state.environment().get("PATH").cloned();
     Ok(tauri::async_runtime::spawn_blocking(move || read(Path::new(&cwd), path.as_deref()))
         .await

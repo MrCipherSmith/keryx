@@ -130,11 +130,36 @@ try {
     assert.equal(document.documentElement.dataset.palette, light.id);
   });
 
+  await check("A peer project changes appearance while this project's panel stays open", async () => {
+    prefs.setPrefs({ sidePanel: "files" });
+    const stop = prefs.watchAppearance();
+    const key = "keryx.prefs.v1";
+    try {
+      await openSettings();
+      const peer = JSON.stringify({ ...prefs.getPrefs(), theme: "dark", darkPalette: dark.id, textSize: "large", sidePanel: "terminal" });
+      localStorage.setItem(key, peer);
+      await act(() => window.dispatchEvent(new StorageEvent("storage", { key, newValue: peer })));
+      assert.equal(document.documentElement.dataset.theme, "dark");
+      assert.equal(document.documentElement.dataset.palette, dark.id);
+      assert.equal(prefs.getPrefs().textSize, "large");
+      assert.equal(prefs.getPrefs().sidePanel, "files");
+      assert.equal(radio("Dark")?.getAttribute("aria-checked"), "true");
+      assert.equal(localStorage.getItem(key), peer, "Receiving another view's preference does not write it back");
+
+      localStorage.setItem(key, JSON.stringify({ ...prefs.getPrefs(), theme: "light", font: "serif" }));
+      await act(() => prefs.setPrefs({ sidePanel: "activity" }));
+      assert.equal(prefs.getPrefs().font, "serif", "A panel interaction preserves a newer theme before notification");
+      assert.equal(document.documentElement.dataset.theme, "light");
+    } finally {
+      stop();
+    }
+  });
+
   await check("System updates visible and applied palettes when the OS appearance changes", async () => {
     const media = Object.assign(new EventTarget(), { matches: false });
     window.matchMedia = () => media as unknown as MediaQueryList;
     prefs.setPrefs({ theme: "system", lightPalette: light.id, darkPalette: dark.id });
-    const stop = prefs.watchSystemAppearance();
+    const stop = prefs.watchAppearance();
     try {
       await openSettings();
       assert.equal(radio(light.label)?.getAttribute("aria-checked"), "true");

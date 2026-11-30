@@ -14,7 +14,10 @@
 //! the only alternative is the app's own default store, so tabs run
 //! non-persistent there.
 
+#[path = "browser_ssh.rs"]
+mod remote;
 use crate::panels::PanelRoots;
+use crate::ssh_workspace::RemoteProject;
 use crate::projects::ProjectWindows;
 use crate::chromium::engine;
 use crate::webkit::{self, World};
@@ -80,6 +83,7 @@ pub struct BrowserTab {
 #[derive(Default)]
 struct WindowTabs {
     tabs: Vec<Arc<BrowserTab>>,
+    forwards: Vec<remote::Forward>,
     active: Option<u64>,
     bounds: Option<Bounds>,
     visible: bool,
@@ -133,6 +137,20 @@ pub fn page_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
     allowed_scheme(url) && !dev_url.is_some_and(|d| d.origin() == url.origin())
 }
 
+/// Only used for hashing per-project browser storage, never as a local filesystem root.
+pub(crate) fn browser_storage_key(app: &AppHandle, label: &str) -> Option<std::path::PathBuf> {
+    if let Some(remote) = app.state::<ProjectWindows>().cwd_for(label).filter(|s| s.starts_with("ssh:")) {
+        return Some(remote.into());
+    }
+    app.state::<PanelRoots>().get(label)
+}
+
+/// Subrequests to a loopback origin in a remote Chromium view must use its own
+/// forwarding listener. A new destination can be opened from the address bar.
+pub(crate) fn remote_request_url(app: &AppHandle, label: &str, raw: &str) -> Option<String> {
+    remote::page_request(app, label, raw)
+}
+
 /// A stable 16-byte id for the project's website data store (FNV-1a, 128-bit).
 pub fn store_id(project: &Path) -> [u8; 16] {
     const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
@@ -180,6 +198,13 @@ fn info(t: &BrowserTab, active: Option<u64>) -> BrowserTabInfo {
 }
 
 fn emit(app: &AppHandle, window: &str, event: BrowserEvent) {
+    let event = match event {
+        BrowserEvent::Tab { mut tab } => {
+            tab.url = remote::display(app, window, &tab.url);
+            BrowserEvent::Tab { tab }
+        }
+        other => other,
+    };
     let _ = app.emit_to(window, "panel://browser", event);
 }
 
@@ -287,7 +312,8 @@ const CONSOLE_SHIM: &str = r#"(() => {
 /// Open a tab on `url` for project view `owner` and make it the active one.
 pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTabInfo, String> {
     let label = owner.label().to_string();
-    let root = app.state::<PanelRoots>().get(&label);
+    let remote = RemoteProject::for_view(app, owner)?.is_some();
+    let root = browser_storage_key(app, &label);
     let id = app.state::<Browsers>().next.fetch_add(1, Ordering::SeqCst) + 1;
     let wv_label = format!("{label}-browser-{id}");
     let dev = crate::navigation::dev_url(app);
@@ -300,6 +326,9 @@ pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTab
     });
 
     let nav_dev = dev.clone();
+    let nav_app = app.clone();
+    let nav_owner = label.clone();
+    let popup_owner = label.clone();
     let new_win_app = app.clone();
     let new_win_label = wv_label.clone();
     let new_win_dev = dev.clone();
@@ -308,10 +337,10 @@ pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTab
     let title_app = app.clone();
     let title_tab = tab.clone();
     let mut builder = WebviewBuilder::new(&wv_label, WebviewUrl::External(url))
-        .on_navigation(move |u| page_allowed(u, nav_dev.as_ref()))
+        .on_navigation(move |u| page_allowed(u, nav_dev.as_ref()) && remote::allowed(&nav_app, &nav_owner, remote, u))
         .on_new_window(move |u, _| {
             // A link that wants a new window opens in the same tab instead.
-            if page_allowed(&u, new_win_dev.as_ref()) {
+            if page_allowed(&u, new_win_dev.as_ref()) && remote::allowed(&new_win_app, &popup_owner, remote, &u) {
                 let app = new_win_app.clone();
                 let label = new_win_label.clone();
                 tauri::async_runtime::spawn(async move {
@@ -621,8 +650,9 @@ pub fn pick(app: &AppHandle, tab: &BrowserTab) -> Result<serde_json::Value, Stri
 
 #[tauri::command]
 pub async fn browser_open(app: AppHandle, view: Webview, cwd: String, url: String) -> Result<BrowserTabInfo, String> {
-    app.state::<PanelRoots>().require_project(view.label(), &cwd)?;
-    let url = normalize_url(&url)?;
+    if let Some(target) = RemoteProject::for_view(&app, &view)? { target.require_cwd(&cwd)?; }
+    else { app.state::<PanelRoots>().require_project(view.label(), &cwd)?; }
+    let url = remote::route(&app, &view, normalize_url(&url)?)?;
     if !page_allowed(&url, crate::navigation::dev_url(&app).as_ref()) {
         return Err(format!("The browser panel does not open {url}"));
     }
@@ -632,10 +662,12 @@ pub async fn browser_open(app: AppHandle, view: Webview, cwd: String, url: Strin
         match blocking(move || engine::open_tab(&app2, &label, u.as_str())).await {
             // Chrome could not start: the view is WebKit now, so the tab opens there.
             Err(_) if !engine::is_chromium(&app, view.label()) => {}
-            other => return other,
+            other => return other.map(|mut tab| { tab.url = remote::display(&app, view.label(), &tab.url); tab }),
         }
     }
-    open_tab(&app, &view, url)
+    let mut tab = open_tab(&app, &view, url)?;
+    tab.url = remote::display(&app, view.label(), &tab.url);
+    Ok(tab)
 }
 
 /// Run blocking engine work off the async workers.
@@ -645,8 +677,8 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 #[tauri::command]
 pub async fn browser_navigate(app: AppHandle, view: Webview, id: u64, url: String) -> Result<(), String> {
+    let url = remote::route(&app, &view, normalize_url(&url)?)?;
     if engine::is_chromium(&app, view.label()) {
-        let url = normalize_url(&url)?;
         if !page_allowed(&url, crate::navigation::dev_url(&app).as_ref()) {
             return Err(format!("The browser panel does not open {url}"));
         }
@@ -654,7 +686,7 @@ pub async fn browser_navigate(app: AppHandle, view: Webview, id: u64, url: Strin
         return blocking(move || engine::page(&app, &label, Some(id))?.1.navigate(url.as_str())).await;
     }
     let tab = app.state::<Browsers>().tab(view.label(), Some(id))?;
-    navigate(&app, &tab, normalize_url(&url)?)
+    navigate(&app, &tab, url)
 }
 
 #[tauri::command]
@@ -746,10 +778,10 @@ pub async fn browser_pick_cancel(app: AppHandle, view: Webview, id: u64) -> Resu
 
 #[tauri::command]
 pub fn browser_list(app: AppHandle, view: Webview) -> Vec<BrowserTabInfo> {
-    if engine::is_chromium(&app, view.label()) {
-        return engine::list(&app, view.label());
-    }
-    app.state::<Browsers>().list(view.label())
+    let mut tabs = if engine::is_chromium(&app, view.label()) { engine::list(&app, view.label()) }
+        else { app.state::<Browsers>().list(view.label()) };
+    for tab in &mut tabs { tab.url = remote::display(&app, view.label(), &tab.url); }
+    tabs
 }
 
 /// Which engine this project view's browser uses (`webkit` or `chromium`).

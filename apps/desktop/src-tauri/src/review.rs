@@ -1,5 +1,5 @@
 //! Read the versioned Review board protocol from the Keryx CLI.
-use crate::{bridge::AppState, child, locator, panels::project_dir, projects::ProjectWindows, settings};
+use crate::{bridge::AppState, child, locator, panels::project_dir, projects::ProjectWindows, settings, ssh_workspace::RemoteProject};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -171,8 +171,35 @@ fn review_project(registered: Option<&str>, requested: &str) -> Result<PathBuf, 
 }
 
 pub(crate) async fn invoke_review(app: AppHandle, view: Webview, cwd: String, args: Vec<String>, read_only: bool) -> Result<Value, String> {
+    if let Some(remote) = RemoteProject::for_view(&app, &view)? {
+        remote.require_cwd(&cwd)?;
+        return invoke_remote_review(remote, args, read_only).await;
+    }
     let registered = app.state::<ProjectWindows>().cwd_for(view.label());
     invoke_review_at(app, args, read_only, move || review_project(registered.as_deref(), &cwd)).await
+}
+
+fn desktop_review_action(args: &[String]) -> bool {
+    args.first().map(String::as_str) == Some("review")
+        && (args.get(1).map(String::as_str) == Some("desk-run")
+            && matches!(args.get(2).map(String::as_str), Some("start" | "continue" | "decide"))
+            || args.get(1).map(String::as_str) == Some("advance"))
+}
+
+async fn invoke_remote_review(remote: RemoteProject, args: Vec<String>, read_only: bool) -> Result<Value, String> {
+    let permit = read_only.then(|| ReadPermit::acquire(&READERS)).transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        let timeout = Duration::from_secs(150);
+        let output = if desktop_review_action(&args) {
+            let mut argv = vec!["KERYX_DESKTOP_REVIEW_ACTION=1".into(), "keryx".into()];
+            argv.extend(args);
+            remote.run("env", &argv, timeout)?
+        } else {
+            remote.run("keryx", &args, timeout)?
+        };
+        serde_json::from_str(&output).map_err(|_| "unavailable: The remote Keryx CLI returned invalid JSON.".into())
+    }).await.map_err(|e| e.to_string())?
 }
 
 async fn invoke_review_at(
@@ -180,10 +207,7 @@ async fn invoke_review_at(
     root: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
 ) -> Result<Value, String> {
     invoke_review_at_with(app, read_only, root, move |mut cmd| {
-        let desktop_action = args.first().map(String::as_str) == Some("review")
-            && (args.get(1).map(String::as_str) == Some("desk-run")
-                && matches!(args.get(2).map(String::as_str), Some("start" | "continue" | "decide"))
-                || args.get(1).map(String::as_str) == Some("advance"));
+        let desktop_action = desktop_review_action(&args);
         cmd.args(args);
         if desktop_action {
             cmd.env("KERYX_DESKTOP_REVIEW_ACTION", "1");
@@ -275,6 +299,9 @@ pub async fn github_accounts(
 ) -> Result<Value, String> {
     let args = github_accounts_args(&action, login.as_deref(), skip.unwrap_or(false))?;
     if action == "list" && cwd.is_none() {
+        if let Some(remote) = RemoteProject::for_view(&app, &view)? {
+            return tauri::async_runtime::spawn_blocking(move || remote_accounts(&remote, &args)).await.map_err(|e| e.to_string())?;
+        }
         let context = app.clone();
         return invoke_review_at(app, args, true, move || {
             context.path().home_dir().map_err(|_| "configuration: Could not locate the home directory.".into())
@@ -285,6 +312,28 @@ pub async fn github_accounts(
     }
     let cwd = cwd.ok_or("configuration: Open a project to select its GitHub account.")?;
     invoke_review(app, view, cwd, args, action == "project").await
+}
+
+/// Older gh versions authenticate per account but lack JSON output for `auth status`.
+/// Resolve only the verified active login in that case. An inherited token is not a saved account.
+fn remote_accounts(remote: &RemoteProject, args: &[String]) -> Result<Value, String> {
+    account_list_from(args, |program, args| remote.run(program, args, Duration::from_secs(30)))
+}
+
+fn account_list_from(args: &[String], run: impl Fn(&str, &[String]) -> Result<String, String>) -> Result<Value, String> {
+    match run("keryx", args) {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|_| "unavailable: Invalid remote account list.".into()),
+        Err(error) if error.contains("Check that GitHub CLI supports multiple accounts") => {
+            let args = ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GH_ENTERPRISE_TOKEN",
+                "-u", "GITHUB_ENTERPRISE_TOKEN", "-u", "GH_DEBUG", "gh", "api", "--hostname",
+                "github.com", "user", "--jq", ".login"].map(String::from);
+            let raw = run("env", &args).map_err(|_| error)?;
+            let login = raw.trim();
+            github_accounts_args("bind", Some(login), false)?;
+            Ok(serde_json::json!({"accounts":[{"login":login, "active":true, "state":"success"}]}))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// `keryx ref <action> ... --json`: the project's linked projects. The folder and the name are
@@ -329,7 +378,10 @@ const GITHUB_LOGIN_ARGS: &[&str] =
     &["auth", "login", "--hostname", "github.com", "--web", "--clipboard", "--skip-ssh-key"];
 
 #[tauri::command]
-pub async fn github_login(app: AppHandle) -> Result<(), String> {
+pub async fn github_login(app: AppHandle, view: Webview) -> Result<(), String> {
+    if RemoteProject::for_view(&app, &view)?.is_some() {
+        return Err("Sign in on the SSH host with `gh auth login --hostname github.com --web` in its terminal, then refresh accounts.".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = GITHUB_LOGIN.try_lock()
             .map_err(|_| "A GitHub sign-in is already in progress.".to_string())?;
@@ -603,25 +655,47 @@ pub async fn review_publish(
     if request.len() > PUBLICATION_REQUEST_LIMIT {
         return Err("configuration: Review publication request is too large.".into());
     }
+    let remote = RemoteProject::for_view(&app, &view)?;
     let registered = app.state::<ProjectWindows>().cwd_for(view.label());
-    let window = view.window();
-    let view_label = view.label().to_string();
-    let app_for_confirmation = app.clone();
-    let project = cwd.clone();
-    invoke_review_at_with(app, read_only, move || review_project(registered.as_deref(), &cwd), move |mut cmd| {
-        if submit {
-            let confirmed = app_for_confirmation.dialog()
-                .message(format!("Publish the review for {} #{} on GitHub as @{}?", target.repo, target.number, target.viewer))
-                .title("Publish review to GitHub")
-                .parent(&window)
-                .buttons(MessageDialogButtons::OkCancelCustom("Publish review".into(), "Cancel".into()))
-                .blocking_show();
-            if !confirmed {
-                return Err("permission: Publication cancelled. No review was sent.".into());
-            }
-            let current = app_for_confirmation.state::<ProjectWindows>().cwd_for(&view_label);
-            review_project(current.as_deref(), &project)?;
+    if let Some(remote) = &remote {
+        remote.require_cwd(&cwd)?;
+        let identity = format!("ssh:{}:{}", remote.host, remote.path);
+        if registered.as_deref() != Some(identity.as_str()) {
+            return Err("permission: The SSH project changed before review confirmation.".into());
         }
+    } else {
+        review_project(registered.as_deref(), &cwd)?;
+    }
+
+    if submit {
+        let confirmation_app = app.clone();
+        let window = view.window();
+        let confirmed = tauri::async_runtime::spawn_blocking(move || confirmation_app.dialog()
+            .message(format!("Publish the review for {} #{} on GitHub as @{}?", target.repo, target.number, target.viewer))
+            .title("Publish review to GitHub")
+            .parent(&window)
+            .buttons(MessageDialogButtons::OkCancelCustom("Publish review".into(), "Cancel".into()))
+            .blocking_show()).await.map_err(|e| e.to_string())?;
+        if !confirmed {
+            return Err("permission: Publication cancelled. No review was sent.".into());
+        }
+        let current = app.state::<ProjectWindows>().cwd_for(view.label());
+        if current != registered {
+            return Err("permission: The project changed during review confirmation.".into());
+        }
+    }
+    if let Some(remote) = remote {
+        let permit = read_only.then(|| ReadPermit::acquire(&READERS)).transpose()?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let _permit = permit;
+            let mut argv = vec!["-I".into(), "-c".into(), include_str!("ssh_workspace/publication.py").into(),
+                if submit { "approved".into() } else { "read".into() }];
+            argv.extend(args);
+            let raw = remote.run_with_input("python3", &argv, Duration::from_secs(150), request.as_bytes())?;
+            serde_json::from_str(&raw).map_err(|_| "unavailable: Invalid remote Review publication response.".into())
+        }).await.map_err(|e| e.to_string())?;
+    }
+    invoke_review_at_with(app, read_only, move || review_project(registered.as_deref(), &cwd), move |mut cmd| {
         let request_file = publication_request_file(&request)?;
         cmd.args(args).arg("--request-file").arg(request_file.path());
         if submit { run_approved_publication(cmd) } else { run_reader(cmd) }
@@ -718,6 +792,103 @@ pub async fn review_watcher(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn older_remote_gh_only_offers_a_verified_saved_login() {
+        let read = |fallback: &str| super::account_list_from(&[], |program, args| match program {
+            "keryx" => Err("unavailable: Could not list accounts. Check that GitHub CLI supports multiple accounts.".into()),
+            "env" => {
+                assert!(args.windows(2).any(|pair| pair == ["-u", "GH_TOKEN"]));
+                assert!(args.windows(2).any(|pair| pair == ["-u", "GITHUB_TOKEN"]));
+                assert!(args.ends_with(&["user".into(), "--jq".into(), ".login".into()]));
+                Ok(fallback.into())
+            }
+            _ => unreachable!(),
+        });
+        assert_eq!(read("remote-user\n").unwrap()["accounts"][0]["login"], "remote-user");
+        assert!(read("an error, not a login").is_err());
+        let result = super::account_list_from(&[], |program, _| {
+            assert_eq!(program, "keryx");
+            Err("SSH timed out".into())
+        });
+        assert_eq!(result.unwrap_err(), "SSH timed out");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_terminal_uses_checkout_account_and_can_repair_a_broken_binding() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let temp = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            ("keryx", r#"#!/bin/sh
+[ -z "$FAIL_BINDING" ] || { echo "private diagnostic" >&2; exit 1; }
+echo '{"login":"example","env":{"GH_TOKEN":"bound"}}'
+"#),
+            ("gh", "#!/bin/sh\n[ -z \"$GH_TOKEN$GITHUB_TOKEN$GH_DEBUG\" ] && echo login\n"),
+        ] {
+            let path = temp.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let run = |args: &[&str], broken: bool| {
+            let mut command = Command::new("python3");
+            command.args(["-I", "-c", include_str!("ssh_workspace/project_exec.py"), "argv"]).args(args)
+                .env("PATH", format!("{}:{}", temp.path().display(), std::env::var("PATH").unwrap()))
+                .env("GH_TOKEN", "ambient").env("GITHUB_TOKEN", "ambient").env("GH_DEBUG", "1");
+            if broken { command.env("FAIL_BINDING", "1"); }
+            command.output().unwrap()
+        };
+        assert!(run(&["sh", "-c", r#"test "$GH_TOKEN" = bound"#], false).status.success());
+        let login = run(&["gh", "auth", "login"], true);
+        assert!(login.status.success());
+        assert_eq!(login.stdout, b"login\n");
+        let failed = run(&["sh", "-c", "exit 0"], true);
+        assert!(!failed.status.success());
+        assert_eq!(String::from_utf8(failed.stderr).unwrap().trim(),
+            "Could not load the remote project's GitHub account. Check Project Settings.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_publication_keeps_body_private_and_confirms_only_submit() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+
+        let temp = tempfile::tempdir().unwrap();
+        let reader = temp.path().join("keryx");
+        std::fs::write(&reader, r#"#!/bin/sh
+[ "$1" = "--request-file" ] && [ "$#" = 2 ] || exit 1
+cat "$2"
+if test -t 0; then
+    read -r answer
+    printf '%s' "$answer"
+fi
+"#).unwrap();
+        std::fs::set_permissions(&reader, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = format!("{}:{}", temp.path().display(), std::env::var("PATH").unwrap());
+        for (mode, expected) in [("read", "body"), ("approved", "bodypublish")] {
+            let mut child = Command::new("python3")
+                .args(["-I", "-c", include_str!("ssh_workspace/publication.py"), mode])
+                .env("PATH", &path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(b"body").unwrap();
+            let result = child.wait_with_output().unwrap();
+            assert!(result.status.success());
+            assert_eq!(result.stdout, expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn remote_and_local_review_actions_share_the_narrow_desktop_gate() {
+        use super::desktop_review_action;
+        let action = |args: &[&str]| desktop_review_action(&args.iter().copied().map(String::from).collect::<Vec<_>>());
+        assert!(action(&["review", "desk-run", "start"]));
+        assert!(action(&["review", "advance"]));
+        assert!(!action(&["review", "desk-publish"]));
+        assert!(!action(&["review", "desk-run", "status"]));
+    }
+
     #[test]
     fn github_env_keeps_only_the_token() {
         let value = serde_json::json!({"login": "bob", "env": {"GH_TOKEN": "t0ken", "PATH": "/evil", "GH_DEBUG": 1}});

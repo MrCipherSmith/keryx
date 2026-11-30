@@ -50,6 +50,8 @@ function useTitlebarInset(): boolean {
 
 interface ShellProps {
   cwd: string;
+  identity?: string;
+  host?: string;
   recents: string[];
   view: View;
   onView: (v: View) => void;
@@ -161,7 +163,7 @@ export function AppShell(p: ShellProps) {
       style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
     >
       <TitleBar {...p} />
-      <Rail {...p} />
+      <ProjectRail {...p} cwd={p.identity ?? p.cwd} />
       <main className="app-main" id="main">
         {p.view !== "settings" && (
           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
@@ -183,7 +185,7 @@ export function AppShell(p: ShellProps) {
         )}
         <div className="project-content">{p.children}</div>
       </main>
-      <SidePanel cwd={p.cwd} visible={p.view !== "settings"} />
+      <SidePanel cwd={p.cwd} remoteHost={p.host} visible={p.view !== "settings"} />
       <ConsentDialog />
     </div>
   );
@@ -248,12 +250,14 @@ function TitleBar(p: ShellProps) {
   const { cwd, recents, title, status, onOpenFolder, onSwitchProject, onNewWindow, onCloseProject, onPalette } = p;
   const [menu, setMenu] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
-  const others = recents.filter((r) => r !== cwd).slice(0, 8);
+  const identity = p.identity ?? cwd;
+  const location = p.host ? `${p.host}:${cwd}` : cwd;
+  const others = recents.filter((r) => r !== identity).slice(0, 8);
   const items: MenuItem[] = [
-    { kind: "header", id: "h-current", label: <span className="truncate" title={cwd}>{cwd}</span> },
+    { kind: "header", id: "h-current", label: <span className="truncate" title={location}>{location}</span> },
     ...(p.onProjectSettings ? [{ id: "project-settings", label: "Project Settings", icon: "settings" as const, onSelect: p.onProjectSettings }] : []),
-    { id: "open", label: "Open Folder…", icon: "folderOpen", hint: `${MOD}O`, onSelect: onOpenFolder },
-    { id: "newwin", label: "Open this folder in a new window", icon: "external", onSelect: () => onNewWindow(cwd) },
+    { id: "open", label: "Add Project…", icon: "folderOpen", hint: `${MOD}O`, onSelect: onOpenFolder },
+    { id: "newwin", label: "Open this folder in a new window", icon: "external", onSelect: () => onNewWindow(identity) },
     ...(others.length
       ? ([{ kind: "separator", id: "s1" }, { kind: "header", id: "h-recent", label: "Recent projects" }] as MenuItem[])
       : []),
@@ -265,7 +269,7 @@ function TitleBar(p: ShellProps) {
       onSelect: () => onSwitchProject(r),
     })),
     { kind: "separator", id: "s2" },
-    { id: "close", label: "Close project", icon: "x", onSelect: onCloseProject },
+    { id: "close", label: p.host ? "Disconnect from SSH" : "Close project", icon: "x", onSelect: onCloseProject },
   ];
   return (
     <header className="titlebar" data-tauri-drag-region>
@@ -276,7 +280,7 @@ function TitleBar(p: ShellProps) {
           onClick={() => setMenu((m) => !m)}
           aria-haspopup="menu"
           aria-expanded={menu}
-          title={cwd}
+          title={location}
         >
           <Icon name="folder" size={14} />
           <span className="truncate">{basename(cwd)}</span>
@@ -333,10 +337,12 @@ function ProjectButton({
   onOpen: () => void;
   onMenu: (anchor: HTMLElement) => void;
 }) {
-  const name = basename(path);
+  const remote = /^ssh:([^:]+):(\/.*)$/u.exec(path);
+  const name = remote ? (basename(remote[2]!) || remote[1]!) : basename(path);
+  const label = remote ? `${name}, SSH to ${remote[1]}` : name;
   const state = ACTIVITY_LABEL[activity];
   const where = current ? " (open)" : running ? " (running in the background)" : "";
-  const tip = `${name}${where}${state ? ` · ${state}` : ""}\n${path}`;
+  const tip = `${label}${where}${state ? ` · ${state}` : ""}\n${remote ? remote[2] : path}`;
   return (
     <button
       className={`rail-project${active ? " is-active" : ""}${current ? " is-current" : ""}${running ? " is-running" : ""}`}
@@ -347,16 +353,20 @@ function ProjectButton({
         onMenu(e.currentTarget);
       }}
       aria-current={current || undefined}
-      aria-label={`${name}${state ? `, ${state}` : ""}`}
+      aria-label={`${label}${state ? `, ${state}` : ""}`}
       title={tip}
     >
       <span className="rail-project-mark">{projectInitials(name)}</span>
+      {remote && <span className="rail-ssh-badge" aria-hidden="true"><Icon name="terminal" size={13} strokeWidth={2} /></span>}
       {activity !== "idle" ? <span className={`rail-dot rail-dot-${activity}`} aria-hidden /> : null}
     </button>
   );
 }
 
-function Rail(p: ShellProps) {
+type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject">
+  & Partial<Pick<ShellProps, "view" | "onView">>;
+
+export function ProjectRail(p: RailProps) {
   const { view, onView, cwd, projects, activity, live, onSwitchProject, onOpenFolder, onNewWindow, onRemoveProject } = p;
   const [menu, setMenu] = useState<{ path: string; anchor: HTMLElement } | null>(null);
   const items: MenuItem[] = menu
@@ -368,7 +378,7 @@ function Rail(p: ShellProps) {
       ]
     : [];
   return (
-    <nav className="rail" aria-label="Projects and settings">
+    <nav className="rail" aria-label={onView ? "Projects and settings" : "Projects"}>
       <div className="rail-projects" role="list" aria-label="Projects">
         {projects.map((path) => (
           <div role="listitem" key={path}>
@@ -378,7 +388,7 @@ function Rail(p: ShellProps) {
               active={path === cwd && view !== "settings"}
               activity={path === cwd ? activity : (live.find((l) => l.cwd === path)?.activity ?? "idle")}
               running={path !== cwd && live.some((l) => l.cwd === path)}
-              onOpen={() => (path === cwd ? onView("session") : onSwitchProject(path))}
+              onOpen={() => (path === cwd ? onView?.("session") : onSwitchProject(path))}
               onMenu={(anchor) => setMenu({ path, anchor })}
             />
           </div>
@@ -389,11 +399,11 @@ function Rail(p: ShellProps) {
       </div>
       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
       <div className="grow" />
-      <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
+      {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
         aria-current={view === "settings" ? "page" : undefined} title={`Settings (${MOD},)`}>
         <Icon name="settings" size={18} />
         <span className="rail-label">Settings</span>
-      </button>
+      </button>}
     </nav>
   );
 }

@@ -48,31 +48,30 @@ impl FlowWatchers {
             .canonicalize()
             .map_err(|e| format!("The project folder is not available ({cwd}): {e}"))?;
         let root: PathBuf = project.join(".metaproject/flows");
+        self.start_poll(app, label, cwd.to_owned(), POLL_INTERVAL, move || Some(snapshot(&root)));
+        Ok(())
+    }
+
+    pub(crate) fn start_poll<T: PartialEq + Send + 'static>(
+        &self, app: AppHandle, label: &str, cwd: String, interval: Duration,
+        sample: impl Fn() -> Option<T> + Send + 'static,
+    ) {
         let stop = Arc::new(AtomicBool::new(false));
         self.replace(label, Watcher { stop: stop.clone() });
-
         let label = label.to_string();
-        let cwd = cwd.to_string();
         std::thread::spawn(move || {
-            let mut last = snapshot(&root);
+            let mut last = sample();
             while !stop.load(Ordering::SeqCst) {
-                // Sleep in short slices so a replaced or closed watcher exits promptly.
-                let mut waited = Duration::ZERO;
-                while waited < POLL_INTERVAL && !stop.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(100));
-                    waited += Duration::from_millis(100);
-                }
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let now = snapshot(&root);
-                if now != last {
-                    last = now;
+                std::thread::park_timeout(interval);
+                if stop.load(Ordering::SeqCst) { break; }
+                let Some(now) = sample() else { continue };
+                let changed = last.as_ref() != Some(&now);
+                last = Some(now);
+                if changed {
                     let _ = app.emit_to(label.as_str(), "flows://changed", json!({ "cwd": cwd }));
                 }
             }
         });
-        Ok(())
     }
 
     fn replace(&self, label: &str, watcher: Watcher) {

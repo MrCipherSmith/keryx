@@ -116,6 +116,10 @@ button { font: inherit; }
 .rail-project:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rail-project.rail-add { color: var(--fg-muted); background: none; border: 1px dashed var(--border-strong); opacity: 1; }
 .rail-project.rail-add:hover { color: var(--fg); background: var(--bg-hover); }
+.rail-ssh-badge {
+  position: absolute; right: 0; bottom: 0; display: grid; place-items: center;
+  width: 15px; height: 15px; border-radius: 4px; color: var(--fg); background: var(--bg-surface); pointer-events: none;
+}
 .rail-dot {
   position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: var(--r-pill);
   border: 2px solid var(--bg-canvas);
@@ -628,6 +632,8 @@ button { font: inherit; }
 
 /* ---------------- welcome & settings ---------------- */
 .welcome, .standalone { height: 100%; position: relative; overflow: auto; background: var(--bg-canvas); }
+.ssh-project-form, .ssh-project-form label { display: grid; gap: var(--sp-2); }
+.ssh-project-form input, .ssh-project-form select { color: inherit; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 6px 8px; }
 .welcome-drag { position: absolute; top: 0; left: 0; right: 0; height: var(--titlebar-h); z-index: 1; }
 .welcome { display: grid; place-items: center; padding: var(--sp-6) var(--sp-5); }
 .welcome-col { width: 520px; max-width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); position: relative; z-index: 2; }

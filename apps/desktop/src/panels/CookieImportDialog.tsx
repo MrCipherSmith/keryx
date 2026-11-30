@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useProjectLocation } from "../project/ProjectLocation";
 import { Dialog, Spinner } from "../components/ui";
 import {
   cookieImport,
@@ -60,7 +61,8 @@ export function CookieImportDialog({
   onClose: () => void;
   host?: typeof HOST;
 }) {
-  const last = useMemo(() => loadLastImport(cwd), [cwd]);
+  const storageKey = useProjectLocation().identity ?? cwd;
+  const last = useMemo(() => loadLastImport(storageKey), [storageKey]);
   const [profiles, setProfiles] = useState<ChromeProfile[] | null>(null);
   const [profile, setProfile] = useState<string>(last?.profile ?? "");
   const [domains, setDomains] = useState<CookieDomain[] | null>(null);
@@ -118,7 +120,7 @@ export function CookieImportDialog({
     try {
       const r = await host.cookieImport(profile, pickedList);
       setResult(r);
-      saveLastImport(cwd, { profile, domains: pickedList, at: Date.now() });
+      saveLastImport(storageKey, { profile, domains: pickedList, at: Date.now() });
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
