@@ -249,15 +249,11 @@ pub fn apply_layout(app: &AppHandle, window: &str) {
         .state::<Browsers>()
         .with_window(window, |w| (w.tabs.clone(), w.active, w.bounds, w.visible));
     let visible = visible && app.state::<ProjectWindows>().is_front(window);
-    // The project view fills its host window from (0, 0) and the tabs are its siblings there, so
-    // the page's own coordinates are the tabs' coordinates.
     for t in tabs {
         let Some(wv) = app.get_webview(&t.label) else { continue };
         match (visible && active == Some(t.id), bounds) {
             (true, Some(b)) if b.width >= 1.0 && b.height >= 1.0 => {
-                let _ = wv.set_position(LogicalPosition::new(b.x, b.y));
-                let _ = wv.set_size(LogicalSize::new(b.width, b.height));
-                let _ = wv.show();
+                let _ = webkit::show_in_content(&wv, b);
             }
             _ => {
                 let _ = wv.hide();
@@ -372,23 +368,20 @@ pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTab
             emit_tab(&title_app, &title_tab.window, title_tab.id);
         })
         .initialization_script(CONSOLE_SHIM)
+        .focused(false)
         .devtools(cfg!(debug_assertions));
     builder = match root {
         Some(root) if webkit::macos_major() >= 14 => builder.data_store_identifier(store_id(&root)),
         _ => builder.incognito(true),
     };
 
-    let bounds = app.state::<Browsers>().with_window(&label, |w| w.bounds);
-    let (pos, size) = match bounds {
-        Some(b) => (LogicalPosition::new(b.x, b.y), LogicalSize::new(b.width.max(1.0), b.height.max(1.0))),
-        None => (LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)),
-    };
     // Registered first: the page's first load and title events may arrive before `add_child` returns.
     let previous = app.state::<Browsers>().with_window(&label, |w| {
         w.tabs.push(tab.clone());
         w.active.replace(id)
     });
-    if let Err(e) = owner.window().add_child(builder, pos, size) {
+    // Keep the child small until layout can place it in the current window's content area.
+    if let Err(e) = owner.window().add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)) {
         app.state::<Browsers>().with_window(&label, |w| {
             w.tabs.retain(|t| t.id != id);
             w.active = previous;
