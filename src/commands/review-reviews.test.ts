@@ -1,6 +1,6 @@
-import { interruptedReviewSession } from "./review-session-lease";
 import type { BadgeCard } from "../review/board-badges";
 import { sessionBadgeRuns, sessionReviewRecords } from "../review/session-review-records";
+import { interruptedReviewSession } from "./review-session-lease";
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

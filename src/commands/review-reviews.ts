@@ -1,4 +1,3 @@
-import { interruptedReviewSession } from "./review-session-lease";
 // Read-only list of local Reviews for the Desktop Reviews tab: `keryx review reviews --json`.
 import { parseArgs } from "node:util";
 import { mapPool } from "../lib/map-pool";
@@ -9,6 +8,7 @@ import { deskRunRoot, readReviewRows } from "../review/desk-run-store";
 import { headComparison, summarizeReview, type ReviewCompare, type ReviewRow, type ReviewsSnapshot } from "../review/review-entity";
 import { sessionReviewRecords } from "../review/session-review-records";
 import { mergeReviewStateRows } from "../review/review-state-rows";
+import { interruptedReviewSession } from "./review-session-lease";
 
 export const REVIEWS_USAGE = "keryx review reviews --json [--repo owner/name] [--include-closed]";
 /** Head comparisons per call, for the Reviews listed first; the rest are reported behind with an unknown commit count. */

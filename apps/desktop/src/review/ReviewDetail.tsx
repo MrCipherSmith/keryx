@@ -19,6 +19,8 @@ import { ReviewChecks } from "./ReviewChecks";
 import { PanelResizer } from "./PanelResizer";
 import type { ReviewLaunchModel } from "./ReviewLaunchDialog";
 import { RunLaunchDialog, type ReviewIntent } from "./ReviewWorkspace";
+import { badgeWithSessionActivity, prReviewAction, sessionBadge } from "./prWork";
+import type { SessionMark } from "../session/reducer";
 import "./ReviewDetail.css";
 
 export type { ReviewIntent } from "./ReviewWorkspace";
@@ -49,6 +51,7 @@ interface Props {
   rulesCommand?: typeof reviewRules;
   onRefreshBoard?: () => void;
   onDiscussionLoaded?: (detail: ReviewDetailSnapshot) => void;
+  sessionMarks?: Readonly<Record<string, SessionMark>> | undefined;
 }
 
 function Message({ item, label, read }: { item: ReviewMessage; label: string; read: Set<string> }) {
@@ -121,7 +124,7 @@ export function ReviewDetail(props: Props) {
   return <ReviewDetailSheet key={JSON.stringify([props.cwd, props.repo, props.repositoryId, props.viewer, props.card.number])} {...props} />;
 }
 
-function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded }: Props) {
+function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -169,8 +172,14 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
     void local.request({ kind: "status" });
   }
   const action = launchAction(local.runs, card);
+  const badge = local.review && !local.review.unavailable && sameRange(card, local.review) ? local.review.localReview : card.localReview;
+  const localReview = badgeWithSessionActivity(badge, badge?.sessionId ? sessionMarks?.[badge.sessionId] : undefined);
+  const primary = prReviewAction({ ...card, localReview });
   // An archived run still has its Review in the Reviews tab (under Show closed), where History restores or deletes it.
-  const hasReview = local.runs.length > 0;
+  const hasReview = local.runs.length > 0 || primary !== "start";
+  const launchBlocked = (primary !== "start" && primary !== "update") || !!local.error || local.review?.open === false || local.review?.unavailable === true;
+  const reviewLinkLabel = primary === "resume" ? "Resume review" : primary === "update" ? "New review round"
+    : sessionBadge(localReview) && localReview?.ready ? "View review result" : "Open in Reviews";
   const associatedFlowId = local.runs.find(run => sameRange(run, card))?.options?.flowId;
   const associatedFlow = associatedFlowId
     ? projectFlows?.find(candidate => candidate.id === associatedFlowId)
@@ -184,15 +193,15 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
   // The backend validates this same range again before admitting the run.
   useEffect(() => {
     const next = reviewIntent;
-    if (next?.kind !== "start" || consumedLaunch.current === next) return;
+    if ((next?.kind !== "start" && next?.kind !== "update") || consumedLaunch.current === next) return;
     if (local.error || card.state !== "open" || revisionChanged || next.baseSha !== card.baseSha || next.headSha !== card.headSha) {
       consumedLaunch.current = next;
       return;
     }
     if (!local.loaded) return;
     consumedLaunch.current = next;
-    if (!action.open) start(true);
-  }, [action.open, card.state, card.baseSha, card.headSha, local.error, local.loaded, start, revisionChanged, reviewIntent]);
+    if (!action.open && !launchBlocked && (next.kind === "update" || !hasReview)) start(true);
+  }, [action.open, card.state, card.baseSha, card.headSha, local.error, local.loaded, launchBlocked, hasReview, start, revisionChanged, reviewIntent]);
   useEffect(() => {
     let live = true;
     setBusy(true);
@@ -232,9 +241,9 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
       </div>
       <h2 className="sheet-title">{card.title}</h2>
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
-        {hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={onOpenInReviews}>Open in Reviews</button>
+        {hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</button>
           : card.state === "open" && <button className="btn btn-sm btn-primary" onClick={() => start(false)}
-            disabled={local.working || !local.loaded || action.open || !!revisionChanged}>
+            disabled={local.working || !local.loaded || action.open || launchBlocked || !!revisionChanged}>
             {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
           </button>}
         <div className="review-action-row">
@@ -246,6 +255,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
         </div>
       </div>
       {local.error && !local.staleRange && <p className="inline-banner tone-warn" role="alert">{local.error}</p>}
+      {local.review?.unavailable && <p className="inline-banner tone-warn" role="alert">The local review status could not be read. Refresh details before starting a round.</p>}
       {associatedFlow ? (onOpenFlow ? <button className="link-btn review-associated-flow" onClick={() => onOpenFlow(associatedFlow.dir)}>Flow #{associatedFlow.id} · {associatedFlow.title}</button>
         : <span className="review-associated-flow">Flow #{associatedFlow.id} · {associatedFlow.title}</span>)
         : associatedFlowId && <span className="review-associated-flow">Flow #{associatedFlowId}</span>}

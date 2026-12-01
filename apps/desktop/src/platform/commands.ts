@@ -158,9 +158,9 @@ export function setFolderPrompter(p: FolderPrompter | null): void {
   folderPrompter = p;
 }
 
-export async function pickFolder(title = "Open a project folder"): Promise<string | null> {
+export async function pickFolder(title = "Open a project folder", message?: string): Promise<string | null> {
   if (isTauri()) {
-    return invoke<string | null>("pick_folder", { title });
+    return invoke<string | null>("pick_folder", { title, ...(message === undefined ? {} : { message }) });
   }
   return folderPrompter ? folderPrompter(title) : window.prompt(title);
 }

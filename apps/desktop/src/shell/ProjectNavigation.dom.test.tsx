@@ -127,6 +127,11 @@ test("AC10 a cold-loaded issue session admits every restored question on one coo
   execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
 });
 
+test("an Issue Flow's pending permission survives navigation and gets a fresh request after restarting its SSH transport", () => {
+  const fixture = fileURLToPath(new URL("../test/issue-permission-resume.fixture.tsx", import.meta.url));
+  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
+});
+
 test("Welcome opens the project picker and reopens a remote target in its own native project view", () => {
   const fixture = fileURLToPath(new URL("../test/ssh-project.fixture.tsx", import.meta.url));
   execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });

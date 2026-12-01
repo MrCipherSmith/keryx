@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { AskUserResult, PermissionOption, PermissionOutcome, PermissionReasons, ToolKind } from "../acp/types";
 import type { Fatal, PendingAsk, PendingPermission } from "./useAcpSession";
 import { Icon, type IconName } from "../components/Icon";
@@ -150,7 +151,8 @@ interface PermissionDialogProps {
 /** A permission request: the operator's yes/no card when keryx sent one, the tool approval otherwise. */
 export function PermissionDialog(props: PermissionDialogProps) {
   const card = operatorCard(props.pending.req.toolCall._meta);
-  return card ? <OperatorCardDialog {...props} card={card} /> : <ToolPermissionDialog {...props} />;
+  // Permissions must remain above project navigation, review dialogs and composer menus.
+  return createPortal(card ? <OperatorCardDialog {...props} card={card} /> : <ToolPermissionDialog {...props} />, document.body);
 }
 
 /**
@@ -166,6 +168,7 @@ function OperatorCardDialog({ pending, queued, onAnswer, card }: PermissionDialo
   return (
     <Dialog
       title={visibleProse(card.title)}
+      overlayClassName="permission-overlay"
       icon="shield"
       tone="warn"
       onClose={null}
@@ -271,6 +274,8 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
   return (
     <Dialog
       title={`Allow keryx to ${copy.verb}?`}
+      overlayClassName="permission-overlay"
+      bodyLabel="Request details"
       icon={copy.icon}
       tone={danger ? "danger" : "warn"}
       onClose={null}
@@ -572,7 +577,7 @@ function ReviewPre({
   return (
     <div className="review-box" data-unread={unread ? "true" : undefined}>
       {overflows || expanded ? <ReviewNote size={sizeOf(lineCount(text))} unread={unread} expanded={expanded} onToggle={toggle} /> : null}
-      <pre ref={ref} className={`${className}${expanded ? " is-expanded" : ""}`}>
+      <pre ref={ref} tabIndex={overflows ? 0 : undefined} className={`${className}${expanded ? " is-expanded" : ""}`}>
         {prefix}
         {text}
       </pre>

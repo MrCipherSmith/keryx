@@ -39,7 +39,7 @@ export async function resumeReviewRound(
     const current = snapshot.reviews.find(item => item.id === review.id);
     const attempt = current?.rounds.flatMap(item => item.attempts).find(item => item.id === runId);
     if (snapshot.repositoryId !== key.repositoryId || snapshot.viewer.toLowerCase() !== key.viewer.toLowerCase()
-      || current?.number !== key.number || current.archived || current.runId !== runId || current.sessionId !== sessionId
+      || current?.number !== key.number || !current.card || current.archived || current.runId !== runId || current.sessionId !== sessionId
       || !attempt || saved.baseSha !== attempt.baseSha || saved.headSha !== attempt.headSha
       || (current.state !== "interrupted" && current.state !== "running") || attempt.source !== "session" || attempt.state !== "running") {
       throw new Error("This round changed. Check its latest status before resuming.");

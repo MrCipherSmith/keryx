@@ -1,14 +1,19 @@
 use tauri::{async_runtime::channel, Window};
 
 #[tauri::command]
-pub async fn pick_folder(window: Window, title: String) -> Result<Option<String>, String> {
+pub async fn pick_folder(
+    window: Window,
+    title: String,
+    message: Option<String>,
+) -> Result<Option<String>, String> {
     let (send, mut receive) = channel(1);
     #[cfg(target_os = "macos")]
     {
         let parent = window.clone();
+        let message = message.unwrap_or(title);
         window.run_on_main_thread(move || {
             let reply = send.clone();
-            if let Err(problem) = macos::present(&parent, &title, move |result| { let _ = reply.try_send(result); }) {
+            if let Err(problem) = macos::present(&parent, &message, move |result| { let _ = reply.try_send(result); }) {
                 let _ = send.try_send(Err(problem));
             }
         }).map_err(|error| error.to_string())?;
@@ -16,6 +21,7 @@ pub async fn pick_folder(window: Window, title: String) -> Result<Option<String>
     #[cfg(not(target_os = "macos"))]
     {
         use tauri_plugin_dialog::DialogExt;
+        let _ = message;
         window.dialog().file().set_title(&title).set_parent(&window).pick_folder(move |selected| {
             let result = selected.map(|path| path.to_string());
             let _ = send.try_send(Ok(result));
@@ -32,7 +38,7 @@ mod macos {
     use objc2_foundation::NSString;
     use tauri::Window;
 
-    pub(super) fn present(window: &Window, title: &str, reply: impl Fn(Result<Option<String>, String>) + 'static) -> Result<(), String> {
+    pub(super) fn present(window: &Window, message: &str, reply: impl Fn(Result<Option<String>, String>) + 'static) -> Result<(), String> {
         let _main = MainThreadMarker::new().ok_or("The folder picker requires the macOS main thread.")?;
         let window = window.ns_window().map_err(|error| error.to_string())?;
         // SAFETY: Tauri supplies the live NSWindow of the invoking view on the main thread.
@@ -52,7 +58,7 @@ mod macos {
         });
 
         // Use AppKit's ordinary sheet level so the folder chooser can accept its selection.
-        panel.setMessage(Some(&NSString::from_str(title)));
+        panel.setMessage(Some(&NSString::from_str(message)));
         panel.setPrompt(Some(&NSString::from_str("Choose Folder")));
         panel.setCanChooseDirectories(true);
         panel.setCanChooseFiles(false);

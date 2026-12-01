@@ -52,6 +52,7 @@ export function localBadge(runs: readonly BadgeRun[], revision: DeskRevision): L
   const bound = latest ?? stale;
   return {
     ...(bound?.sessionId && bound.id && { sessionId: bound.sessionId, runId: bound.id }),
+    ...(bound?.source === "session" && { source: bound.source }),
     active: !!current,
     ready,
     ...(latest ? { runState: latest.interrupted ? "interrupted" : same && latest.timeExpired ? "time_expired" : same ? latest.state : "other-revision" } : {}),

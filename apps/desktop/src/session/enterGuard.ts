@@ -8,7 +8,7 @@ export const ENTER_GUARD_MS = 300;
  * (Enter there must never approve); in ask_user, Enter in the free-text field submits the answer, so
  * only buttons, links and summaries count.
  */
-export const PERMISSION_CONTROLS = 'input, textarea, select, button, a, summary, [contenteditable=""], [contenteditable="true"]';
+export const PERMISSION_CONTROLS = 'input, textarea, select, button, a, summary, pre[tabindex], .dialog-body[tabindex], [contenteditable=""], [contenteditable="true"]';
 export const ASK_CONTROLS = "button, a, summary";
 
 export interface EnterKey {

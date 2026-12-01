@@ -32,6 +32,9 @@ const reviewTurns: Array<{ sessionId: string; text: string }> = [];
 const modeSets: Array<{ sessionId: string; modeId: string }> = [];
 /** While set, a `session/prompt` answers only once it resolves: that session's turn is in flight. */
 let holdPrompt: Promise<void> | undefined;
+let holdBoardReviewStatus: Promise<void> | undefined;
+let boardLaunchStatusReads = 0;
+let confirmingBoardReview = false;
 const boardPrUrl = "https://github.com/org/project/pull/14";
 let origin = "";
 let bareOrigin = "";
@@ -184,6 +187,10 @@ mockIPC(async (cmd, args) => {
         if (action.kind === "start") {
           boardStarts.push(action);
           return { version: 1, runs: [{ ...boardRun, sessionId: action.sessionId }], startedRunId: boardRunId };
+        }
+        if (holdBoardReviewStatus && action.kind === "status" && ++boardLaunchStatusReads > 1) {
+          confirmingBoardReview = true;
+          await holdBoardReviewStatus;
         }
         return { version: 1, runs: boardRegistered ? [{ ...boardRun, sessionId: boardOrigin }] : [] };
       }
@@ -603,6 +610,7 @@ try {
   // The turn stays in flight until `releasePrompt`, so a second Run review meets a busy session (AC8).
   let releasePrompt!: () => void;
   holdPrompt = new Promise(resolve => { releasePrompt = resolve; });
+  let releaseBoardReviewStatus!: () => void;
   await React.act(() => namedButton("Run review for #14").click());
   await waitFor("the board launch dialog", () => !!document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent?.includes("Run review"));
   const startInDialog = () => [...document.querySelectorAll<HTMLButtonElement>('.review-launch-overlay [role="dialog"] button')].find(button => button.textContent === "Start review")!.click();
@@ -620,6 +628,7 @@ try {
   assert.equal(newSessions, openBeforeBoardLaunch);
   assert.equal(prompted.length, beforeCappedReview);
   await setLimit("0");
+  holdBoardReviewStatus = new Promise(resolve => { releaseBoardReviewStatus = resolve; });
   await React.act(() => startInDialog());
   await waitFor("the board launch sends its review turn and closes", () => !!boardOrigin && !document.querySelector('.review-launch-overlay [role="dialog"]'));
   assert.equal(newSessions, openBeforeBoardLaunch + 1);
@@ -633,17 +642,19 @@ try {
     assert.ok(reviewTurns[2]!.text.includes(part), `#14's review turn names ${part}`); // three turns asserted above
   }
   await waitFor("the new session is bound to #14", () => host.querySelector(".titlebar")?.textContent?.includes("PR org/project#14") === true);
-  // AC8: the bound session is running that turn: a second Run review sends nothing, starts nothing and says why.
+  // AC8: a turn already accepted for this PR exposes its existing round, before its package is registered.
   const turnsWhileBusy = prompted.length;
+  await waitFor("the review history call is pending after launch", () => confirmingBoardReview);
   await go("Pull requests");
-  await React.act(() => namedButton("Run review for #14").click());
-  await waitFor("the board launch dialog again", () => !!document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent?.includes("Run review"));
-  await React.act(() => startInDialog());
-  await waitFor("the busy refusal in the launch dialog", () => /running a turn/.test(document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent ?? ""));
+  assert.ok(findButton("Review · running for #14"), "The accepted review updates the PR row before the pending history read");
+  await React.act(() => releaseBoardReviewStatus());
+  holdBoardReviewStatus = undefined;
+  await React.act(() => namedButton("Review · running for #14").click());
+  await waitFor("the running review opens its original session", () => host.querySelector(".titlebar")?.textContent?.includes("PR org/project#14") === true);
+  assert.equal(document.querySelector('.review-launch-overlay [role="dialog"]'), null);
   assert.equal(prompted.length, turnsWhileBusy, "A busy session gets no second turn");
   assert.deepEqual(boardStarts, [], "A busy session starts no detached worker");
   assert.equal(newSessions, openBeforeBoardLaunch + 1, "The busy session is reused, not replaced");
-  await React.act(() => [...document.querySelectorAll<HTMLButtonElement>('.review-launch-overlay [role="dialog"] button')].find(button => button.textContent === "Cancel")!.click());
   await React.act(() => host.querySelector<HTMLButtonElement>("button.project-switcher")!.click());
   const closeProject = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes("Close project"));
   assert.ok(closeProject);

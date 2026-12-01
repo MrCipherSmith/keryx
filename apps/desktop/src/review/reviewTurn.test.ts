@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
-import { describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
+import { assertReviewLaunch, describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
+import type { DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 
 const key = { repo: "Org/Project", repositoryId: "RID", viewer: "Me", number: 12 };
 const revision = { baseSha: "b".repeat(40), headSha: "a".repeat(40) };
@@ -9,6 +10,23 @@ const options: DeskReviewOptions = {
   mode: "auto", adaptive: true, maxParallel: 4, maxMinutes: 30, maxTokens: 200000, flowId: "524",
   modelPools: { strong: [{ provider: "anthropic", model: "opus" }], middle: [], light: [{ provider: "openai", model: "mini" }] },
 };
+
+test("launch rechecks access-verified state and the exact GitHub range", () => {
+  const review = { ...revision, number: key.number, open: true };
+  const snapshot: DeskRunSnapshot = { version: 1, runs: [], review };
+  expect(() => assertReviewLaunch(snapshot, revision, false)).not.toThrow();
+  expect(() => assertReviewLaunch(snapshot, { ...revision, headSha: "c".repeat(40) }, false)).toThrow("stale:");
+  expect(() => assertReviewLaunch({ ...snapshot, review: { ...review, open: false } }, revision, false)).toThrow("stale:");
+  const withBadge = (localReview: NonNullable<DeskRunSnapshot["review"]>["localReview"]): DeskRunSnapshot => ({
+    ...snapshot, review: { ...review, localReview },
+  });
+  expect(() => assertReviewLaunch(withBadge({ active: true, ready: false }), revision, false)).toThrow("already running");
+  expect(() => assertReviewLaunch(withBadge({ active: false, ready: false, runState: "interrupted" }), revision, true)).toThrow("Resume");
+  const ready = withBadge({ active: false, ready: true, source: "session" });
+  expect(() => assertReviewLaunch(ready, revision, false)).toThrow("already has a result");
+  expect(() => assertReviewLaunch(ready, revision, true)).not.toThrow();
+  expect(() => assertReviewLaunch(withBadge({ active: false, ready: false, outdated: { headSha: revision.headSha, state: "completed" } }), revision, false)).not.toThrow();
+});
 
 test("AC5 the start turn names the skill, the PR, the reviewed range and the exact state open command", () => {
   const text = reviewStartTurn({ key, revision, sessionId: "nav-session", options });

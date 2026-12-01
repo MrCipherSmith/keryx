@@ -8,6 +8,7 @@ export interface ReviewCard {
   localReview?: {
     sessionId?: string;
     runId?: string;
+    source?: "manual" | "scheduled" | "session";
     active: boolean;
     ready: boolean;
     awaitingAnswer?: true;

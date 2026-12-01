@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
 import { listSshFolders, pickFolder } from "../platform/commands";
@@ -19,6 +19,8 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
   const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [focusLocalPath, setFocusLocalPath] = useState(false);
+  const localPathInput = useRef<HTMLInputElement>(null);
   const opening = useRef(false);
   const alias = host.trim();
   const canConnect = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(alias);
@@ -32,6 +34,12 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
   const project = { path, references, name: name.trim() || basename(path) || path, ...(ssh && { host: alias }) };
   const ready = !busy && validProject(project) && (!ssh || (!reference && !loading && !browseError && address === path));
 
+  useLayoutEffect(() => {
+    if (!focusLocalPath) return;
+    localPathInput.current?.focus();
+    setFocusLocalPath(false);
+  }, [focusLocalPath]);
+
   function addReference(folder: string) {
     if (!absolutePath(folder)) return;
     setRefs(previous => [...new Set([...previous, folder])].slice(0, 16));
@@ -41,11 +49,20 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
   async function pick(ref: boolean) {
     setBusy(true);
     setError(null);
+    let folder: string | null = null;
     try {
-      const folder = await chooseFolder(ref ? "Choose a reference folder" : "Choose the project folder");
+      folder = ref
+        ? await chooseFolder("Choose a reference folder")
+        : await chooseFolder(
+          "Choose the project folder",
+          "Choose the project folder. If the picker is slow, click Cancel and paste the absolute path in Add Project.",
+        );
       if (folder) ref ? addReference(folder) : setLocalPath(folder);
     } catch (cause) { setError(errMessage(cause)); }
-    finally { setBusy(false); }
+    finally {
+      setBusy(false);
+      if (!ref && !folder) setFocusLocalPath(true);
+    }
   }
 
   async function submit(event: FormEvent) {
@@ -84,13 +101,15 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
       <SshFolderBrowser browser={browser} busy={busy} host={alias} />
     </> : <>
       <div className="ssh-folder-controls">
-        <label>Project folder<input value={localPath} disabled={busy} placeholder="/path/to/project"
+        <label>Project folder<input ref={localPathInput} value={localPath} disabled={busy} placeholder="/path/to/project"
           spellCheck={false} autoCapitalize="none" aria-invalid={invalidLocalPath || undefined}
-          aria-describedby={invalidLocalPath ? "local-project-folder-error" : undefined}
+          aria-describedby={invalidLocalPath ? "local-project-folder-error" : "local-project-folder-hint"}
           onChange={e => { setLocalPath(e.target.value); setError(null); }} /></label>
         <button type="button" className="btn" disabled={busy} onClick={() => void pick(false)}>Choose project folder…</button>
       </div>
-      {invalidLocalPath && <small className="field-hint" id="local-project-folder-error">Enter an absolute folder path.</small>}
+      {invalidLocalPath
+        ? <small className="field-hint" id="local-project-folder-error">Enter an absolute folder path.</small>
+        : <small className="field-hint" id="local-project-folder-hint">Paste an absolute path or choose a folder.</small>}
     </>}
     {(!ssh || listing) && <fieldset disabled={busy}><legend>Reference folders (read-only)</legend>
       {references.length > 0 && <ul>{references.map(folder => <li key={folder}>{folder} <button type="button" className="btn btn-sm" aria-label={`Remove ${folder}`} onClick={() => setRefs(items => items.filter(item => item !== folder))}>Remove</button></li>)}</ul>}

@@ -1,7 +1,8 @@
 // Desktop Review v3, stage 1 (docs/requirements/keryx-desktop-review-v3/specification.md, «Ход ревью (этап 1)»): a
 // manual review is a turn in a live session. These builders produce the exact turn texts; they send nothing.
 // A literal `/review` would be keryx's review-inbox view in the ACP shell, so the turn names the skill in plain text.
-import type { DeskRevision, DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { DeskRevision, DeskRunKey, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
+import { sameRange } from "../../../../src/review/board-badges";
 import { DESK_REVIEW_POOLS, deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { reviewStateId } from "../../../../src/review/review-state-id";
 
@@ -15,6 +16,19 @@ export const REVIEW_SESSION_BUSY = "The session is running a turn. Send the revi
 export function assertSessionReviewBudget(options?: Pick<DeskReviewOptions, "maxTokens">): void {
   if (options?.maxTokens !== undefined && options.maxTokens > 0) {
     throw new Error("This session cannot enforce a hard token limit. No review was started. Use 0 only if you want to run without a token limit.");
+  }
+}
+
+/** Recheck after the form opened: its GitHub account, range and local badge may all have changed. */
+export function assertReviewLaunch(snapshot: DeskRunSnapshot, revision: DeskRevision, explicitSession: boolean): void {
+  const review = snapshot.review;
+  if (!review) return; // Older CLI versions only return worker history.
+  if (!review.open || !sameRange(review, revision)) throw new Error("stale: The pull request changed. Refresh the board and open the review again.");
+  if (review.unavailable) throw new Error("The local review status could not be read. Refresh the board before trying again.");
+  if (review.localReview?.runState === "interrupted") throw new Error("Resume the interrupted round from Reviews.");
+  if (review.localReview?.active) throw new Error("A review is already running. Open it from Reviews.");
+  if (!explicitSession && review.localReview?.source === "session" && review.localReview.ready) {
+    throw new Error("This revision already has a result. Open it from Reviews.");
   }
 }
 

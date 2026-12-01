@@ -4,6 +4,7 @@ import { requestDeskRun, runDeskWorker, type DeskAction } from "../review/desk-r
 import { DESK_REVIEW_ACTIONS, type DeskReviewAction } from "../review/desk-run-types";
 import { isAutonomousEnv } from "../review/run-profile";
 import { findSession, resolveProjectRoot } from "../session";
+import { interruptedReviewSession } from "./review-session-lease";
 
 export const DESK_USAGE =
   "keryx review desk-run <start|status|cancel|answer|continue|readiness|decide> --json --repo owner/name --repository-id ID --viewer LOGIN --number N [--id UUID] [--guidance TEXT] [--decision complete|close|archive|restore|delete --reason TEXT [--waive item,item]]";
@@ -100,8 +101,9 @@ export async function runReviewDesk(args: string[]) {
     input = { action, ...(v.id ? { id: v.id } : {}), ...(activityId ? { activityId } : {}), ...(activityBefore !== undefined && { activityBefore }) };
   } else throw new Error(DESK_USAGE);
   const resolveManualOptions = input.action === "start" ? (await import("./review-desk-provider")).resolveDeskReviewOptions : undefined;
+  const cwd = process.cwd();
   const snapshot = await requestDeskRun(
-    process.cwd(),
+    cwd,
     { repo: v.repo, repositoryId, viewer: v.viewer, number },
     input,
     resolveManualOptions,
@@ -109,6 +111,7 @@ export async function runReviewDesk(args: string[]) {
       const project = resolveProjectRoot(cwd);
       return findSession(project, sessionId)?.id === sessionId ? project : undefined;
     },
+    sessionId => interruptedReviewSession(cwd, sessionId),
   );
   await new Promise<void>((resolve, reject) =>
     process.stdout.write(JSON.stringify(snapshot) + "\n", (error) => (error ? reject(error) : resolve())),

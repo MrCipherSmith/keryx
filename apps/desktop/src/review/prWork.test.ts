@@ -76,8 +76,9 @@ test("the review slot names the local review state only: no round number and no 
     [{ active: false, ready: false, runState: "interrupted" }, "interrupted"],
     [{ active: false, ready: false, runState: "failed" }, "failed"],
     [{ active: false, ready: false, runState: "cancelled" }, "stopped"],
+    [{ active: false, ready: false, runState: "budget" }, "stopped"],
     [{ active: false, ready: false, outdated: { headSha: "abc", state: "completed" } }, "outdated"],
-    [{ active: true, ready: false, runState: "other-revision" }, "outdated"],
+    [{ active: true, ready: false, runState: "other-revision" }, "running"],
   ];
   for (const [badge, state] of cases) {
     const text = reviewSlotState(badge);

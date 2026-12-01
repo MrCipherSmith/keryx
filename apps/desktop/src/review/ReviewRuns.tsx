@@ -27,18 +27,23 @@ function Range({ value }: { value: DeskRevision }) {
 }
 
 export function launchAction(runs: DeskRun[], card: ReviewCard) {
-  const matching = runs.filter(run => run.source !== "existing" && !reviewIsArchived(run) && sameRange(run, card));
-  const same = matching.find(runActive) ?? matching[0];
-  if (same && runActive(same)) {
-    const questions = pendingManualQuestions(same);
+  const managed = runs.filter(run => run.source !== "existing" && !reviewIsArchived(run));
+  const matching = managed.filter(run => sameRange(run, card));
+  const active = matching.find(runActive) ?? managed.find(runActive);
+  if (active) {
+    const questions = pendingManualQuestions(active);
     if (questions.length) {
       const label = questions.length > 1 ? "Answer questions" : questions[0]!.reviewerSessionId ? "Reply to reviewer" : "Reply to coordinator";
-      return { open: true, label, sessionId: same.id };
+      return { open: true, label, sessionId: active.id };
     }
-    return { open: true, label: "View active review", sessionId: same !== runs[0] ? same.id : undefined };
+    return { open: true, label: "View active review", sessionId: active !== runs[0] ? active.id : undefined };
   }
-  if (same?.state === "completed" && same.scope === DESK_RUN_SCOPE && same.result?.coverage === "complete" && sameRange(same.result?.reviewed ?? null, card)) return { open: true, label: "View review result", sessionId: same !== runs[0] ? same.id : undefined };
-  return { open: false, label: same ? "Retry review" : runs.some(run => run.headSha && run.baseSha && !sameRange(run, card)) ? "New review round" : "Start review" };
+  const result = matching.find(run => run.scope === DESK_RUN_SCOPE && runFinished(run) && sameRange(run.result?.reviewed ?? null, card));
+  if (result) {
+    return { open: true, label: "View review result", sessionId: result !== runs[0] ? result.id : undefined,
+      retry: result.result?.coverage !== "complete" || result !== matching[0] };
+  }
+  return { open: false, label: matching.length ? "Retry review" : runs.some(run => run.headSha && run.baseSha && !sameRange(run, card)) ? "New review round" : "Start review" };
 }
 
 interface ReportProps {

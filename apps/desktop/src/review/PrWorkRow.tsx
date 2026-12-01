@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../components/Icon";
 import { Menu, type MenuItem } from "../components/Menu";
 import type { SessionInfo, SessionSubject } from "../acp/types";
-import { flowStage, prSubject, reviewSlotState, type PrFlowOffer, type PrWorkIndex, type SubjectSessionTarget } from "./prWork";
+import { flowStage, prReviewAction, prSubject, reviewSlotState, type PrFlowOffer, type PrWorkIndex, type SubjectSessionTarget } from "./prWork";
 import { reviewProgressText } from "./ReviewProgress";
 import { reviewNote } from "./model";
 import type { ReviewCard } from "./types";
@@ -33,11 +33,12 @@ export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: Pr
   const flow = work.index.flows(card, sessions)[0];
   const offer = flow ? undefined : work.flowOffer?.(sessions);
   const state = reviewSlotState(card.localReview);
+  const action = prReviewAction(card);
   // A review waiting on the viewer (an answer, a publication decision) gets the warn tone; the text says which.
   // Open PRs only, as `needsViewerAttention` counts them for the tab indicator.
-  const waitsOnViewer = card.state === "open" && !!(card.localReview?.awaitingAnswer || card.localReview?.publicationPending);
+  const waitsOnViewer = card.state === "open" && !!(card.localReview?.awaitingAnswer || card.localReview?.publicationPending || action === "resume");
   const canReview = !!state || card.state === "open";
-  const reviewText = state ? `Review · ${state}` : "Run review";
+  const reviewText = action === "resume" ? "Resume review" : state ? `Review · ${state}` : "Run review";
   const progress = reviewProgressText(card.localReview);
   // An outdated review names the round it follows (decision d): pressing the slot starts a new review round.
   const outdatedRound = card.localReview?.outdated?.round;
