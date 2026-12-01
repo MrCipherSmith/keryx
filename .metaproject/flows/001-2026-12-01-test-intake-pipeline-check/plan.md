@@ -6,3 +6,8 @@ Issue #905 supplies the existing test issue for the source-link check. This fixt
 2. Replace the label in message.txt, verify the label, and run the existing health fixture predicate.
 3. Commit the tested fixture change and its Flow package. Open a temporary PR targeting the dedicated fixture branch and verify the GitHub check, local review verdict, and recorded PR link.
 4. Exercise the normal implementation and completion transitions, then reopen the Flow in Desktop.
+
+## Desktop sign-off
+
+After completion, reopen Desktop and record the Flow's Done status, PR link,
+and task and criteria counts in the QA report.
