@@ -1,5 +1,6 @@
 import { readWorkerOutput } from "./keryx-general-usage";
 import { usageCounts, validUsageCounts } from "../../review/run-usage";
+import { requestBudgetFile, REVIEW_REQUEST_BUDGET } from "../../review/request-budget";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -214,6 +215,11 @@ export async function createKeryxExternalGeneralRunner(
           throw new Error("external Keryx general was cancelled before process start");
         }
         const env = cleanEnvironment(options.env ?? process.env, tempDir, options.bridgeServer.envFor(input.grant.token));
+        const budgetFile = requestBudgetFile(options.env ?? process.env);
+        if (budgetFile && (inside(runDir, budgetFile) || inside(configDir, budgetFile))) {
+          throw new Error("external Keryx request budget must be outside the review and configuration directories");
+        }
+        if (budgetFile) env[REVIEW_REQUEST_BUDGET] = budgetFile;
         const requestFile = path.join(tempDir, "request.json");
         const { signal: _signal, ...requestWire } = input.request;
         const instructions = await options.compileInstructions(input.request);
@@ -227,7 +233,7 @@ export async function createKeryxExternalGeneralRunner(
         const profile: SandboxProfile = {
           mode: "workspace-write",
           network: "on",
-          writableRoots: [tempDir],
+          writableRoots: budgetFile ? [tempDir, path.dirname(budgetFile)] : [tempDir],
           readDenyList: [],
           allowedDomains: [],
           required: true,

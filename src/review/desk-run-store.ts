@@ -387,8 +387,10 @@ export class DeskRunStore {
   requestContinuation(cwd: string, key: DeskRunKey, id: string, guidance?: string) {
     const original = this.continuationSource(key, id);
     const { run } = original;
+    const savedBudget = run.schedule ?? run.continuation?.ruleBudget;
+    const ruleBudget = savedBudget && { budgetMinutes: savedBudget.budgetMinutes, budgetTokens: savedBudget.budgetTokens };
     const result = this.requestAttempt(run.sessionId ? original.cwd : cwd, key, { baseSha: run.baseSha, headSha: run.headSha }, undefined, run.options,
-      { previousId: id, ...(guidance && { guidance }) }, undefined, run.sessionId);
+      { previousId: id, ...(guidance && { guidance }), ...(ruleBudget && { ruleBudget }) }, undefined, run.sessionId);
     return result?.id ?? null;
   }
 

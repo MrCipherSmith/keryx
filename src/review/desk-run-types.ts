@@ -138,7 +138,7 @@ export interface DeskRun extends DeskRevision {
   };
   /** Durable ACP conversation that owns this attempt. Older attempts may have no binding. */
   sessionId?: string;
-  continuation?: { previousId: string; guidance?: string };
+  continuation?: { previousId: string; guidance?: string; ruleBudget?: Pick<DeskSchedule, "budgetMinutes" | "budgetTokens"> };
   publication?: import("./desk-publication-types").PublicationOutcome;
   /** The verdict the attempt was published with; present only with `publication: "published"`. */
   publishedVerdict?: import("./desk-publication-types").PublicationVerdict;

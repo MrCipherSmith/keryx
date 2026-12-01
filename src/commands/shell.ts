@@ -62,6 +62,7 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { buildApprovalContext } from "./agent-approval-context";
 import { buildInteractiveAgentTools, interactiveAgentToolNames } from "./interactive-agent-tools";
 import { createFileEventSink, observeExternalReview, observeReviewProvider, type ShellEvent, type ShellEventSink } from "./shell-events";
+import { guardReviewRequests, requestBudgetFile } from "../review/request-budget";
 import { approvalCauseLine, causeOfMeta } from "./approval-cause";
 import { evaluateShellApproval, formatShellApprovalHints, rememberExactShellGrant } from "./shell-approval";
 import {
@@ -4824,9 +4825,12 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               flags.eventsMaxField,
             );
       const meter = process.env[ENV_REVIEW_SYSTEM] === AUTONOMOUS_PROFILE.reviewSystem ? events : undefined;
+      const budgetFile = meter ? requestBudgetFile(process.env) : undefined;
       const port = baseFactory(provider, model, baseUrl);
       const configDir = keryxConfigDir(runtime.cacheDir);
-      const agentProvider = meter ? observeReviewProvider(port, meter, { participant: "coordinator" }, provider, model, configDir) : port;
+      const measuredReviewProvider = (providerPort: ProviderPort, owner: Parameters<typeof observeReviewProvider>[2], providerName: string, modelName: string) =>
+        meter ? guardReviewRequests(observeReviewProvider(providerPort, meter, owner, providerName, modelName, configDir), budgetFile) : providerPort;
+      const agentProvider = measuredReviewProvider(port, { participant: "coordinator" }, provider, model);
       let orient: string;
       try {
         orient = await buildOrientation(process.cwd());
@@ -4916,7 +4920,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         ...(reviewerRoutingRoot ? { routingProjectRoot: reviewerRoutingRoot, preparedReviewOnly: true } : {}),
         ...(meter ? { onReviewerActivity: meter.emit, observeExternal: (reviewer: string, runtime: string) => observeExternalReview(meter, reviewer, runtime),
           observeProvider: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) =>
-          observeReviewProvider(port, meter, { participant: "reviewer", reviewer, ...(sessionId && { sessionId }) }, provider, model, configDir) } : {}),
+          measuredReviewProvider(port, { participant: "reviewer", reviewer, ...(sessionId && { sessionId }) }, provider, model) } : {}),
         // Flow 306 (W6 T13): same `shellHooks` as `agentDepsBase.hooks` below.
         ...(shellHooks !== undefined ? { hooks: shellHooks.runtime } : {}),
         getParentModel: () => ({
@@ -4959,7 +4963,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           ...(soloReview || readlineReviewAgentHost === undefined ? {} : { reviewAgents: { tools: readlineReviewAgentHost.tools({
             provider: agentProvider, providerId: provider, modelId: model, io: () => readlineReviewIo,
             ...(meter ? {
-              providerForReviewer: (reviewer: string) => observeReviewProvider(port, meter, { participant: "reviewer", reviewer }, provider, model, configDir),
+              providerForReviewer: (reviewer: string) => measuredReviewProvider(port, { participant: "reviewer", reviewer }, provider, model),
               observeExternal: (reviewer: string) => observeExternalReview(meter, reviewer, provider, model),
             } : {}),
             authorizeReviewAgentAction: ({ signal }) => readlineReviewAgentOpen && signal?.aborted !== true && busBox.current?.leaseView().held() !== true,

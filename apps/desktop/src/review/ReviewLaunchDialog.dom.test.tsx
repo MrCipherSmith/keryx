@@ -94,6 +94,8 @@ test("effective defaults are shown and require Apply", async () => {
   expect(limit("Max waves").value).toBe("0");
   expect(limit("Parallel reviewers").value).toBe("10");
   expect(limit("Reported token threshold").value).toBe("0");
+  expect(document.getElementById(limit("Reported token threshold").getAttribute("aria-describedby")!)?.textContent)
+    .toContain("Only provider-reported tokens count.");
   const help = document.getElementById(limit("Parallel reviewers").getAttribute("aria-describedby")!);
   expect(help?.textContent).toContain("1–32");
   expect(calls).toHaveLength(0);
@@ -105,6 +107,21 @@ test("effective defaults are shown and require Apply", async () => {
   expect(closed).toBe(0);
   await act(async () => submitted.resolve());
   expect(closed).toBe(1);
+});
+
+test("an unsupported session token cap is explained and prevents submitting the launch", async () => {
+  let starts = 0;
+  await render({ ...defaults, onApply: async () => { starts++; } }, { host: "geekom" });
+  const tokens = limit("Token limit");
+  expect(document.getElementById(tokens.getAttribute("aria-describedby")!)?.textContent)
+    .toContain("Session reviews cannot enforce a hard token limit.");
+  await changeText(tokens, "8000");
+  expect(tokens.getAttribute("aria-invalid")).toBe("true");
+  expect(btn("Start review").disabled).toBe(true);
+  await click(btn("Start review"));
+  expect(starts).toBe(0);
+  await changeText(tokens, "0");
+  expect(btn("Start review").disabled).toBe(false);
 });
 
 test("limits, editable linked flow and provider/model pairs are scoped to the selected tier", async () => {

@@ -206,6 +206,31 @@ describe("exit codes", () => {
     expect(kills.length).toBeGreaterThan(0);
   });
 
+  test("4: the final over-budget receipt survives a child that exits before the next poll", async () => {
+    const run = await runAutonomousReview(options(scripted((c) => {
+      writePackage("rv-1", "draft");
+      const identity = { requestId: "a", participant: "coordinator", provider: "fixture" };
+      c.emit({ type: "request_start", ...identity });
+      c.emit({ type: "request_usage", ...identity,
+        usage: { inputTokens: 112, outputTokens: 5, totalTokens: 117, cost: { amount: 0.01, currency: "EUR" } } });
+      return 1;
+    }), { budgetTokens: 100, pollMs: 100 }));
+    expect(run.status).toBe("budget");
+    expect(run.summary.reason).toContain("117 reported tokens used");
+    expect(run.summary.usage).toMatchObject({ total: { totalTokens: 117, cost: { amount: 0.01, currency: "EUR" } } });
+    expect(run.summary.package?.id).toBe("rv-1");
+  });
+
+  test("a worker transport exit below budget is incomplete with the real reported spend", async () => {
+    const run = await runAutonomousReview(options(scripted(c => {
+      c.emit({ type: "usage", usage: { totalTokens: 25 } });
+      return 19;
+    }), { budgetTokens: 100 }));
+    expect(run.status).toBe("incomplete");
+    expect(run.summary.reason).toContain("shell ended (exit 19)");
+    expect(run.summary.tokens).toBe(25);
+  });
+
   test("2: an operator stop ends the child, keeps the package and says it was stopped", async () => {
     const stop = new AbortController();
     const kills: string[] = [];
