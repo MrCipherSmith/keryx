@@ -26,6 +26,7 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
   const { listing, loading, browseError, address, browse } = browser;
   const resetBrowse = () => { browser.resetBrowse(); setError(null); };
   const path = ssh ? listing?.path ?? "" : localPath;
+  const invalidLocalPath = localPath !== "" && !absolutePath(localPath);
   const references = ssh ? remoteRefs : localRefs;
   const setRefs = ssh ? setRemoteRefs : setLocalRefs;
   const project = { path, references, name: name.trim() || basename(path) || path, ...(ssh && { host: alias }) };
@@ -81,7 +82,16 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
       </div>
       {alias && !canConnect && <small id="ssh-alias-error" className="field-hint">Enter a host name or an alias from your SSH config.</small>}
       <SshFolderBrowser browser={browser} busy={busy} host={alias} />
-    </> : <div><button type="button" className="btn" disabled={busy} onClick={() => void pick(false)}>Choose project folder…</button> {path}</div>}
+    </> : <>
+      <div className="ssh-folder-controls">
+        <label>Project folder<input value={localPath} disabled={busy} placeholder="/path/to/project"
+          spellCheck={false} autoCapitalize="none" aria-invalid={invalidLocalPath || undefined}
+          aria-describedby={invalidLocalPath ? "local-project-folder-error" : undefined}
+          onChange={e => { setLocalPath(e.target.value); setError(null); }} /></label>
+        <button type="button" className="btn" disabled={busy} onClick={() => void pick(false)}>Choose project folder…</button>
+      </div>
+      {invalidLocalPath && <small className="field-hint" id="local-project-folder-error">Enter an absolute folder path.</small>}
+    </>}
     {(!ssh || listing) && <fieldset disabled={busy}><legend>Reference folders (read-only)</legend>
       {references.length > 0 && <ul>{references.map(folder => <li key={folder}>{folder} <button type="button" className="btn btn-sm" aria-label={`Remove ${folder}`} onClick={() => setRefs(items => items.filter(item => item !== folder))}>Remove</button></li>)}</ul>}
       {ssh && <label>Absolute remote reference path<input value={reference} onChange={e => setReference(e.target.value)} placeholder="/home/me/docs"

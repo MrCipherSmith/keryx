@@ -40,14 +40,25 @@ export class AcpClient {
     private readonly replyBackoffMs: readonly number[] = [50, 100, 200, 400, 800, 1600, 3000],
   ) {}
 
-  request<T>(method: string, params?: unknown): Promise<T> {
+  request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     if (this.closed) return Promise.reject(new Error("keryx is not running"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, method });
+      const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`keryx did not answer ${method} in time`));
+      }, timeoutMs);
+      const fail = (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+      };
+      this.pending.set(id, { resolve: (value) => {
+        clearTimeout(timer);
+        resolve(value as T);
+      }, reject: fail, method });
       this.write({ jsonrpc: "2.0", id, method, params }).catch((e) => {
         this.pending.delete(id);
-        reject(e instanceof Error ? e : new Error(String(e)));
+        fail(e instanceof Error ? e : new Error(String(e)));
       });
     });
   }

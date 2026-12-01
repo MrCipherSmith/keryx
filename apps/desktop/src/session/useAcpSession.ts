@@ -719,18 +719,18 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       // Opening a project: the newest empty session, else the newest in use; a new one only when
       // there is none (or it fails to load).
       const listed = requested ? null : await refreshSessions();
-      if (l.gen !== gen) return;
+      if (l.gen !== gen || l.client !== client) return;
       const loadId = requested ?? (listed ? pickStartSession(listed) : null);
       fallbackToNew = fallbackToNew || requested === null;
       let ok = loadId ? await openLoad(client, gen, loadId) : false;
-      if (l.gen !== gen) return;
+      if (l.gen !== gen || l.client !== client) return;
       if (!ok && (!loadId || fallbackToNew)) {
         if (loadId) dispatch({ t: "clearBanners" });
         ok = (await openNew(client, gen)) !== null;
         // The reload's lease dialog is moot once the fresh session is up.
         if (ok && loadId && l.gen === gen) setFatal((f) => (f?.kind === "leased" ? null : f));
       }
-      if (l.gen !== gen) return;
+      if (l.gen !== gen || l.client !== client) return;
       dispatch({ t: "phase", phase: "ready" });
       void refreshSessions().then((all) => {
         if (all && l.gen === gen) void archiveIdle(all);
@@ -739,10 +739,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     [openLoad, openNew, refreshSessions, archiveIdle, dispatch],
   );
 
-  type ConnectOptions = { loadSessionId: string | null; fallbackToNew: boolean; preferBundled?: boolean };
+  type ConnectOptions = { loadSessionId: string | null; fallbackToNew: boolean; preferBundled?: boolean; forReviewResume?: boolean };
   /** `connect` itself, for the one restart on the bundled keryx it starts from inside. */
   const connectRef = useRef<((opts: ConnectOptions) => Promise<void>) | null>(null);
-  const connect = useCallback(
+  const startConnection = useCallback(
     async (opts: ConnectOptions) => {
       const l = live.current;
       const gen = ++l.gen;
@@ -835,6 +835,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             client.close();
             dialogs.dropAll();
             const initialized = l.initialized;
+            l.client = null;
+            l.initialized = false;
+            l.usable = false;
             l.reg.reset();
             setReviewDrafts([]);
             dispatch({ t: "connectionReset" });
@@ -847,7 +850,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           },
         });
         const start = await acpStart(cwd, false, opts.preferBundled === true, sshHost);
-        if (l.gen !== gen) return;
+        if (l.gen !== gen || l.client !== client) return;
         canFallBack = start.canFallBack === true;
         setKeryxPath(start.keryxPath);
         if (start.note) dispatch({ t: "banner", level: "info", text: start.note });
@@ -869,8 +872,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             } },
           },
           clientInfo: { name: "keryx-desktop", title: "Keryx", version: "0.2.5" },
-        });
-        if (l.gen !== gen) return;
+        }, opts.forReviewResume ? 15_000 : undefined);
+        if (l.gen !== gen || l.client !== client) return;
         l.initialized = true;
         l.commandMethod = hasCommandExtension(init);
         l.extensions = extensionsOf(init);
@@ -889,7 +892,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           return;
         }
         const check = await versionCheck(found);
-        if (l.gen !== gen) return;
+        if (l.gen !== gen || l.client !== client) return;
         if (!check.ok) {
           if (fallBackToBundled(check.found)) return;
           setFatal({ kind: "incompatible", found: check.found, required: check.required });
@@ -899,16 +902,58 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           dispatch({ t: "banner", level: "warn", text: "This Keryx version does not support reference folders. Update Keryx to enable them." });
         }
         l.usable = true;
-        await finishStart(client, gen, opts.loadSessionId, opts.fallbackToNew);
+        if (opts.forReviewResume) {
+          // The caller loads the exact originating session with its turn slot held.
+          dispatch({ t: "phase", phase: "ready" });
+        } else {
+          await finishStart(client, gen, opts.loadSessionId, opts.fallbackToNew);
+        }
       } catch (e) {
-        if (l.gen !== gen) return;
+        if (l.gen !== gen || l.client !== client) return;
+        client.close();
+        l.client = null;
+        l.initialized = false;
+        l.usable = false;
         dispatch({ t: "banner", level: "error", text: errMessage(e) });
         dispatch({ t: "phase", phase: "exited", exit: { code: null, stderrTail: errMessage(e) } });
       }
     },
     [cwd, dialogs, dispatch, handleUpdate, handleReleased, finishStart, refreshTasks, prepareReview, sshHost, remote, referenceFolders],
   );
+  const connecting = useRef<Promise<void> | null>(null);
+  const connect = useCallback((opts: ConnectOptions) => {
+    const pending = startConnection(opts).finally(() => {
+      if (connecting.current === pending) connecting.current = null;
+    });
+    connecting.current = pending;
+    return pending;
+  }, [startConnection]);
   connectRef.current = connect;
+
+  /** A held session can outlive the SSH transport in the UI. Confirm the process can answer
+   * before delivering a resume prompt. Restart once for callers sharing the same connection. */
+  const ensureReviewConnection = useCallback(async () => {
+    if (!remote) return;
+    const l = live.current;
+    const gen = l.gen;
+    if (connecting.current) {
+      await connecting.current;
+    } else {
+      const client = l.client;
+      if (client && l.usable) {
+        try {
+          await client.request("session/list", { cwd }, 5_000);
+          if (l.client === client && l.usable) return;
+        } catch (error) {
+          // Agents can reject listing and still answer RPCs normally.
+          if (!waitsForHold(error, true) && l.client === client && l.usable) return;
+        }
+      }
+      if (connecting.current) await connecting.current;
+      else if (l.gen === gen) await connect({ loadSessionId: null, fallbackToNew: false, forReviewResume: true });
+    }
+    if (!l.usable || !l.client) throw new Error("Could not reconnect to Keryx over SSH. Check the connection and try resuming the review again.");
+  }, [connect, cwd, remote]);
 
   useEffect(() => {
     void connect({ loadSessionId: null, fallbackToNew: false });
@@ -919,6 +964,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       queue.current = [];
       l.unlisten?.();
       l.client?.close("window closed");
+      l.client = null;
+      l.usable = false;
       dialogs.dropAll();
       void acpStop();
     };
@@ -1353,6 +1400,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     cancel,
     newSession,
     loadSession,
+    ensureReviewConnection,
     releaseHold,
     reopen,
     setFlags,
