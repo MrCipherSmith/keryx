@@ -210,6 +210,31 @@ describe("L-10 (flow 354) — the Codex (ChatGPT-subscription) branch deliberate
   });
 });
 
+test.each(["openai", "openai-codex"])("%s preserves optional function arguments in Responses requests", async (providerId) => {
+  const { fetch: fetchMock, calls } = makeFixtureFetchMock(TEXT_FIXTURE_PATH);
+  const provider = new OpenAiProvider({
+    fetch: fetchMock,
+    grant: validGrant(),
+    ...(providerId === "openai-codex" ? { codex: { accountId: "acct-fixture" } } : {}),
+  });
+  const inputSchema = {
+    type: "object",
+    properties: { task: { type: "string" }, project: { type: "string" }, cwd: { type: "string" } },
+    required: ["task"],
+    additionalProperties: false,
+  };
+  const request = {
+    ...buildRequest("optional-function-arguments"),
+    providerId,
+    tools: [{ name: "spawn_subagent", inputSchema }],
+  };
+
+  await collectEvents(provider.stream(request, { attemptId: "optional-function-arguments" }));
+
+  const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
+  expect(body.tools).toEqual([{ type: "function", name: "spawn_subagent", parameters: inputSchema, strict: false }]);
+});
+
 describe("AC1 — tool-call round-trip SYNTHETIC fixture normalizes correctly, keyed on call_id", () => {
   test("stream() yields tool_call_start/delta/end keyed by call_id (not the item's own id)", async () => {
     const { fetch: fetchMock } = makeFixtureFetchMock(TOOL_FIXTURE_PATH);
