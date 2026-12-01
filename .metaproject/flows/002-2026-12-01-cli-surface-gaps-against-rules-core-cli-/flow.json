@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "002",
+  "slug": "cli-surface-gaps-against-rules-core-cli-",
+  "title": "CLI surface gaps against rules/core/cli-interface-design.mdc",
+  "status": "in-progress",
+  "createdAt": "2026-12-01T10:44:57.293Z",
+  "updatedAt": "2026-12-01T10:57:44.530Z",
+  "source": {
+    "type": "github-issue",
+    "ref": "https://github.com/MrCipherSmith/keryx/issues/1198"
+  },
+  "acChecksum": "sha256:8d1f944906c94f50ec9a554bd3e2da8212e145cfa20b99cd0ae54d9d6faaece4",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-01T10:57:44.055Z",
+      "note": "Five fixture tests pass and the payload is exactly one appended line."
+    },
+    "AC2": {
+      "at": "2026-12-01T10:57:44.530Z",
+      "note": "Observed Issue-to-Session and automatic Files and Changes refresh on geekom."
+    }
+  },
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "test/desktop-pr-repair-base",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-01T10:44:57.293Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-01T10:50:59.328Z",
+      "event": "base-set",
+      "detail": "feat-desktop-ssh-flow-lifecycle-qa → test/desktop-pr-repair-base: Use the dedicated GitHub test target"
+    },
+    {
+      "at": "2026-12-01T10:50:59.797Z",
+      "event": "owner-set",
+      "detail": "not set -> desktop-ssh-qa (Operator signs off the Desktop SSH exercise)"
+    },
+    {
+      "at": "2026-12-01T10:55:11.063Z",
+      "event": "frozen",
+      "detail": "2 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-01T10:55:21.801Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-01T10:56:12.280Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-01T10:56:13.089Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-01T10:56:13.902Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-01T10:56:14.398Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: Five fixture tests pass and the payload is exactly one appended line. (signed: [redacted] [derived])"
+    },
+    {
+      "at": "2026-12-01T10:56:14.901Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: Observed Issue-to-Session and automatic Files and Changes refresh on geekom. (signed: [redacted] [derived])"
+    },
+    {
+      "at": "2026-12-01T10:57:44.055Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: Five fixture tests pass and the payload is exactly one appended line. (signed: desktop-ssh-qa [stated])"
+    },
+    {
+      "at": "2026-12-01T10:57:44.530Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: Observed Issue-to-Session and automatic Files and Changes refresh on geekom. (signed: desktop-ssh-qa [stated])"
+    }
+  ],
+  "owner": {
+    "value": "desktop-ssh-qa",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test"
+    },
+    "AC2": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-01T10:57:44.055Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "desktop-ssh-qa",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:8d1f944906c94f50ec9a554bd3e2da8212e145cfa20b99cd0ae54d9d6faaece4"
+    },
+    {
+      "at": "2026-12-01T10:57:44.530Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "desktop-ssh-qa",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:8d1f944906c94f50ec9a554bd3e2da8212e145cfa20b99cd0ae54d9d6faaece4"
+    }
+  ]
+}
