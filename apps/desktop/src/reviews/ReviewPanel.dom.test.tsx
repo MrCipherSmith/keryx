@@ -671,12 +671,13 @@ test("a moved head locks the dialog to the as-is Comment for the reviewed commit
     return { version: 1, settings, body: `Reviewed commit \`${reviewedHead}\`.`, inlineCount: 0, questions: [],
       overlayAvailable: false, canSubmit: true, digest: "d".repeat(64), headMoved: { reviewedHead, currentHead } };
   };
-  await show(async () => ({ version: 1, runs: [complete] }), { ...pr, number: 47 }, { publishCommand: command });
+  await show(async () => ({ version: 1, runs: [{ ...complete, round: 3 }] }), { ...pr, number: 47 }, { publishCommand: command });
   await click("View review result");
   await click("Publish to GitHub");
   const dialog = document.querySelector<HTMLElement>(".dialog")!;
   const input = (name: string) => [...dialog.querySelectorAll("label")]
     .find(node => node.textContent?.trim().startsWith(name))!.querySelector("input")!;
+  expect(dialog.querySelector(".review-detail-meta")?.textContent).toContain("Desktop round 3");
   const status = dialog.querySelector(".review-publish-head-moved")!;
   expect(status.textContent).toContain("bbbbbbb");
   expect(status.textContent).toContain("ccccccc");

@@ -36,10 +36,11 @@ function Preview({ text, label = "Review comment preview" }: { text: string; lab
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 
-export function ReviewPublishDialog({ cwd, target, id, command = reviewPublish, onAccessLost, onDecision, onUpdateReview, updateDisabled = false, onClose }: {
+export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = reviewPublish, onAccessLost, onDecision, onUpdateReview, updateDisabled = false, onClose }: {
   cwd: string;
   target: DeskRunKey;
   id: string;
+  desktopRound?: number | undefined;
   command?: typeof reviewPublish | undefined;
   onAccessLost?: ((message: string) => void) | undefined;
   onDecision?: (() => void) | undefined;
@@ -184,7 +185,8 @@ export function ReviewPublishDialog({ cwd, target, id, command = reviewPublish, 
       </div>
     }>
     <div className="review-publish" aria-busy={writing}>
-      <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}</p>
+      <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}
+        {desktopRound !== undefined && ` · Desktop round ${desktopRound}`}</p>
       {draft?.skipped && <p className="review-detail-muted" role="status">Publication skipped. This review is saved locally.</p>}
       {error && <div className="inline-banner tone-warn" role="alert">
         <span>{error}</span>

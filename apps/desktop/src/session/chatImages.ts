@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { busyDelay, busyMessage, isBusy } from "../lib/busy";
 import { errMessage } from "../lib/format";
+import { useDraftStorage } from "./draftStorage";
 import type { LineComment } from "./lineComments";
 
 export type SaveChatImage = (mimeType: string, data: string) => Promise<string>;
@@ -8,14 +9,47 @@ export type SaveChatFile = (extension: string, data: string) => Promise<string>;
 export interface LocalAttachment { kind: "file" | "folder"; label: string; path: string }
 /** A remark on a changed line: kept in the draft like a chip, but it is not a saved file (`path` is only its key). */
 export interface LineCommentAttachment { kind: "line-comment"; path: string; comment: LineComment }
-export type ChatAttachment = LocalAttachment | { kind: "image"; path: string } | LineCommentAttachment;
+interface UnavailableAttachment { kind: "unavailable"; path: string; label: string }
+type RestoredAttachment = UnavailableAttachment | LineCommentAttachment;
+export type ChatAttachment = LocalAttachment | { kind: "image"; path: string; label: string } | RestoredAttachment;
 interface AttachmentDraft { items: readonly ChatAttachment[]; error?: string; pending?: boolean }
 const EMPTY: AttachmentDraft = { items: [] };
 const MAX_IMAGES = 4;
 const MAX_COMMENTS = 50;
-let commentSeq = 0;
 const MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+function restoreItem(value: unknown): RestoredAttachment | undefined {
+  if (!value || typeof value !== "object" || !("path" in value) || typeof value.path !== "string") return;
+  if ("kind" in value && value.kind === "unavailable" && "label" in value && typeof value.label === "string") {
+    return { kind: "unavailable", path: value.path, label: value.label };
+  }
+  if (!("kind" in value) || value.kind !== "line-comment" || !("comment" in value) || !value.comment || typeof value.comment !== "object") return;
+  const c = value.comment as Partial<LineComment>;
+  if (typeof c.path === "string" && typeof c.text === "string" && (c.side === "new" || c.side === "old") &&
+      typeof c.startLine === "number" && Number.isSafeInteger(c.startLine) && c.startLine > 0 &&
+      typeof c.endLine === "number" && Number.isSafeInteger(c.endLine) && c.endLine >= c.startLine) {
+    return { kind: "line-comment", path: value.path, comment: { path: c.path, startLine: c.startLine, endLine: c.endLine, side: c.side, text: c.text } };
+  }
+}
+
+function restoreAttachments(value: unknown): AttachmentDraft | undefined {
+  if (!Array.isArray(value)) return;
+  const items = value.map(restoreItem).filter(item => item !== undefined);
+  return items.length ? { items } : undefined;
+}
+
+function recordAttachments(draft: AttachmentDraft): RestoredAttachment[] | undefined {
+  if (!draft.items.length) return;
+  // The native host releases unsent staged copies when a view closes. Keep a label for the user and never replay a path.
+  return draft.items.map(item => item.kind === "unavailable" || item.kind === "line-comment" ? item :
+    { kind: "unavailable", path: `unavailable:${crypto.randomUUID()}`, label: item.label });
+}
+
+function sameAttachments(a: AttachmentDraft | undefined, b: AttachmentDraft | undefined): boolean {
+  if (!a?.items.length && !b?.items.length) return true;
+  return a?.items === b?.items;
+}
 
 async function fileBase64(file: File): Promise<string> {
   if (file.size > MAX_BYTES) throw new Error("Each attachment must be at most 5 MiB.");
@@ -54,7 +88,7 @@ async function prepareFile(file: File, options: { saveImage?: SaveChatImage; sav
   const { saveImage, saveFile } = options;
   if (saveImage && IMAGE_TYPES.has(file.type)) {
     const data = await fileBase64(file);
-    return async () => ({ kind: "image", path: await saveImage(file.type, data) });
+    return async () => ({ kind: "image", path: await saveImage(file.type, data), label: file.name || "Pasted image" });
   }
   if (options.imageOnly || !saveFile) throw new Error("Paste a PNG, JPEG, GIF, or WebP image.");
   const extension = /\.([a-z0-9]{1,12})$/i.exec(file.name)?.[1]?.toLowerCase() ?? "bin";
@@ -63,12 +97,13 @@ async function prepareFile(file: File, options: { saveImage?: SaveChatImage; sav
 }
 
 export function useChatAttachments(sessionId: string | null, options: {
+  projectIdentity?: string;
   saveImage?: SaveChatImage;
   saveFile?: SaveChatFile;
   pickFolder?: () => Promise<string | null>;
   discardFile?: (path: string) => Promise<void>;
 }) {
-  const [drafts, setDrafts] = useState<Record<string, AttachmentDraft>>({});
+  const [drafts, setDrafts, saveFailed] = useDraftStorage(options.projectIdentity, "attachments", restoreAttachments, recordAttachments, sameAttachments);
   const saving = useRef(new Set<string>());
   // Drafts are owned by their sessions until the project view unmounts. Files accepted by
   // onSend then belong to the transcript/queue and must outlive the composer.
@@ -94,7 +129,7 @@ export function useChatAttachments(sessionId: string | null, options: {
       update((d) => ({ ...d, error: "Wait for the previous attachment to finish, then try again." }));
       return;
     }
-    if (count + draft.items.filter((item) => item.kind !== "line-comment").length > MAX_IMAGES) {
+    if (count + draft.items.filter((item) => item.kind !== "line-comment" && item.kind !== "unavailable").length > MAX_IMAGES) {
       update((d) => ({ ...d, error: `Up to ${MAX_IMAGES} attachments per message.` }));
       return;
     }
@@ -107,7 +142,7 @@ export function useChatAttachments(sessionId: string | null, options: {
       const items = results.flatMap((r) => r.status === "fulfilled" ? [r.value] : []);
       if (!alive()) {
         // The draft was dropped while this ran (project view closed): nothing will ever show or discard these.
-        for (const item of items) if (item.kind !== "folder" && item.kind !== "line-comment") void options.discardFile?.(item.path)?.catch(() => {});
+        for (const item of items) if (item.kind === "file" || item.kind === "image") void options.discardFile?.(item.path)?.catch(() => {});
         return;
       }
       for (const item of items) if (item.kind === "file" || item.kind === "image") saved.current.add(item.path);
@@ -148,7 +183,7 @@ export function useChatAttachments(sessionId: string | null, options: {
   const remove = (paths: readonly string[]) => update((d) => ({ ...d, error: undefined, items: d.items.filter((item) => !paths.includes(item.path)) }));
   const discard = async (item: ChatAttachment) => {
     if (!sessionId || saving.current.has(sessionId)) return;
-    if (item.kind === "folder" || item.kind === "line-comment" || !options.discardFile) { remove([item.path]); return; }
+    if ((item.kind !== "file" && item.kind !== "image") || !options.discardFile) { remove([item.path]); return; }
     saving.current.add(sessionId);
     update((d) => ({ ...d, pending: true, error: undefined }));
     try {
@@ -169,7 +204,7 @@ export function useChatAttachments(sessionId: string | null, options: {
       update((d) => ({ ...d, error: `Up to ${MAX_COMMENTS} line comments per message.` }));
       return false;
     }
-    const item: LineCommentAttachment = { kind: "line-comment", path: `line-comment:${++commentSeq}`, comment };
+    const item: LineCommentAttachment = { kind: "line-comment", path: `line-comment:${crypto.randomUUID()}`, comment };
     update((d) => ({ ...d, items: [...d.items, item] }));
     return true;
   };
@@ -187,5 +222,5 @@ export function useChatAttachments(sessionId: string | null, options: {
     };
   };
   const hasDrafts = Object.values(drafts).some(item => item.pending || item.items.length > 0);
-  return { ...draft, hasDrafts, addFiles, addFolder, addLineComment, remove, discard, beginSend, warn, isSaving: () => !!sessionId && saving.current.has(sessionId) };
+  return { ...draft, hasDrafts, saveFailed, addFiles, addFolder, addLineComment, remove, discard, beginSend, warn, isSaving: () => !!sessionId && saving.current.has(sessionId) };
 }

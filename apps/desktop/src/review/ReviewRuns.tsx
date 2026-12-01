@@ -182,7 +182,7 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
       </button>
       {run.publication === "skipped" && <span className="review-detail-muted">Publication skipped</span>}
     </div>}
-    {draft && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} command={draft.publishCommand}
+    {draft && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} desktopRound={run.round} command={draft.publishCommand}
       onAccessLost={onAccessLost} onDecision={onPublicationDecision} onClose={() => setPublishOpen(false)}
       // Another action of this review is in flight: an update round could not start until it answers.
       updateDisabled={working}

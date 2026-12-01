@@ -1,9 +1,28 @@
 import { useLayoutEffect, useRef } from "react";
 import type { CoordinatorEvent } from "../../../../src/review/desk-run-types";
 import { absoluteTime } from "../lib/format";
+import { reviewLaunchReceipt } from "./reviewTurn";
 
 export type TranscriptEvent = CoordinatorEvent & { at?: string };
 type Entry = { kind: "event"; item: TranscriptEvent } | { kind: "tools"; items: TranscriptEvent[] };
+
+export function ReviewLaunchReceipt({ receipt, text }: { receipt: NonNullable<ReturnType<typeof reviewLaunchReceipt>>; text: string }) {
+  return <section aria-label="Review request">
+    <strong>Review {receipt.pr}</strong>
+    <dl className="desk-run-facts">
+      <dt>Revision</dt><dd><code title={receipt.baseSha}>{receipt.baseSha.slice(0, 9)}</code> → <code title={receipt.headSha}>{receipt.headSha.slice(0, 9)}</code></dd>
+      <dt>Mode</dt><dd>{receipt.mode}</dd>
+      <dt>Reviewers</dt><dd>{receipt.reviewers}</dd>
+      <dt>Limits</dt><dd>{receipt.limits}</dd>
+      <dt>Publication</dt><dd>{receipt.publication}</dd>
+    </dl>
+    {receipt.request && <p>{receipt.request}</p>}
+    <details>
+      <summary>Technical request</summary>
+      <div className="review-returned-text">{text}</div>
+    </details>
+  </section>;
+}
 
 function entriesFor(events: TranscriptEvent[]) {
   const entries: Entry[] = [];

@@ -242,7 +242,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const flow = chosenFlow ?? defaultFlow ?? linked?.id ?? "";
   const flowValid = !flow || eligibleFlows.some(candidate => candidate.id === flow);
   const modelKeys = useMemo(() => new Set(models.map(modelKey)), [models]);
-  const modelsValid = !orchestrator || DESK_REVIEW_POOLS.every(tier => pools[tier].every(model => modelKeys.has(modelKey(model))));
+  const unavailableModels = orchestrator ? DESK_REVIEW_POOLS.flatMap(tier => pools[tier]
+    .filter(model => !modelKeys.has(modelKey(model))).map(model => `${model.provider}/${model.model}`)) : [];
+  const modelsValid = unavailableModels.length === 0;
   const limitFields = limits.filter(field => orchestrator || field.key === "maxTokens" || field.key === "maxMinutes")
     .map(field => {
       const parsed = limitHelp(draftLimits[field.key], field, defaultDeskReviewMinutes(mode, orchestrator));
@@ -364,7 +366,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
             : "Automatic posting requires full coverage from the review orchestrator."}
         </small>
       </section>
-      {!modelsValid && <p role="alert" className="inline-banner tone-warn">A selected model is no longer available. Remove it to continue.</p>}
+      {!modelsValid && <p role="alert" className="inline-banner tone-warn">Unavailable model selection · {[...new Set(unavailableModels)].join(", ")}. Remove or replace these models before starting.</p>}
       {card && (!card.baseSha || !card.headSha) && <p role="alert" className="inline-banner tone-warn">The PR revision is unavailable. Find the pull request again.</p>}
       {applyError && <p className="inline-banner tone-warn" role="alert">{applyError}</p>}
     </fieldset>

@@ -644,7 +644,12 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * Any other load of the session ends a hold an earlier load placed.
    */
   const openLoad = useCallback(
-    async (client: AcpClient, gen: number, sessionId: string, opts: { issueScope?: AbortSignal; onIssueQuestions?: (resumed: boolean) => void; holdForCaller?: boolean } = {}): Promise<boolean> => {
+    async (client: AcpClient, gen: number, sessionId: string, opts: {
+      issueScope?: AbortSignal;
+      onIssueQuestions?: (resumed: boolean) => void;
+      holdForCaller?: boolean;
+      onLeaseRefusal?: () => void;
+    } = {}): Promise<boolean> => {
       const l = live.current;
       const { issueScope, onIssueQuestions } = opts;
       if (issueScope?.aborted) return false;
@@ -686,8 +691,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         l.reg.loadFailed(sessionId);
         dispatch({ t: "loadFailed", sessionId });
         if (issueScope?.aborted) return false;
-        if (isLeaseError(e)) setFatal({ kind: "leased", sessionId });
-        else dispatch({ t: "banner", level: "error", text: `Could not load the session: ${errMessage(e)}` });
+        if (isLeaseError(e)) {
+          if (opts.onLeaseRefusal) opts.onLeaseRefusal();
+          else setFatal({ kind: "leased", sessionId });
+        } else dispatch({ t: "banner", level: "error", text: `Could not load the session: ${errMessage(e)}` });
         return false;
       }
     },
@@ -733,13 +740,21 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (l.gen !== gen || l.client !== client) return;
       const loadId = requested ?? (listed ? pickStartSession(listed) : null);
       fallbackToNew = fallbackToNew || requested === null;
-      let ok = loadId ? await openLoad(client, gen, loadId) : false;
+      let leased = false;
+      const onLeaseRefusal = fallbackToNew ? () => { leased = true; } : undefined;
+      const loaded = loadId ? await openLoad(client, gen, loadId, { onLeaseRefusal }) : false;
       if (l.gen !== gen || l.client !== client) return;
-      if (!ok && (!loadId || fallbackToNew)) {
+      if (!loaded && (!loadId || fallbackToNew)) {
         if (loadId) dispatch({ t: "clearBanners" });
-        ok = (await openNew(client, gen)) !== null;
-        // The reload's lease dialog is moot once the fresh session is up.
-        if (ok && loadId && l.gen === gen) setFatal((f) => (f?.kind === "leased" ? null : f));
+        const opened = await openNew(client, gen);
+        if (l.gen !== gen || l.client !== client) return;
+        if (leased && loadId) {
+          if (opened === null) setFatal({ kind: "leased", sessionId: loadId });
+          else {
+            const title = (listed ?? winRef.current.sessions).find(session => session.sessionId === loadId)?.title?.trim();
+            dispatch({ t: "banner", level: "info", text: `${title ? `“${title}”` : "The previous session"} is open in another window or Keryx process. Opened a new session here. Switch to the window that holds it to continue.` });
+          }
+        }
       }
       if (l.gen !== gen || l.client !== client) return;
       dispatch({ t: "phase", phase: "ready" });

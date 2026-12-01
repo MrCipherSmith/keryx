@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "./test/dom";
 import type { View } from "./shell/AppShell";
@@ -20,6 +22,11 @@ beforeAll(async () => {
   root = (await import("react-dom/client")).createRoot(host);
 });
 afterAll(async () => { await React.act(() => root.unmount()); await unregisterDom(); });
+
+test("native window titles follow the focused project's tab and distinguish same-name SSH projects and session ownership", () => {
+  const fixture = fileURLToPath(new URL("./test/window-title.fixture.tsx", import.meta.url));
+  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
+});
 
 function Draft() {
   const [value, setValue] = React.useState("");

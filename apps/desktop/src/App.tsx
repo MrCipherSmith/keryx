@@ -93,7 +93,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (cwd === null) void setWindowTitle("Keryx");
+    if (cwd === null) void setWindowTitle(welcomeSettings ? "Settings — Keryx" : "Choose a project — Keryx");
+  }, [cwd, welcomeSettings]);
+
+  useEffect(() => {
     if (cwd && !cwd.startsWith("ssh:")) void settingsAddRecent(cwd).catch(() => {});
     if (cwd === null) void projectRegister(null).catch(() => {});
     if (!isTauri() && cwd !== undefined) {
@@ -637,6 +640,15 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
 
   const currentNotice = !reviewDisconnected && reviewNotice?.binding === reviewViewer ? reviewNotice : undefined;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
+  const sessionModel = modelOption(state.configOptions);
+  const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
+    const provider = providerOf(option);
+    const model = provider ? option.value.slice(provider.length + 1) : "";
+    return provider && model ? [{ provider, model, label: option.name }] : [];
+  }), [sessionModel]);
+  const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
+  const reviewModelInventory = useRef(reviewModels);
+  reviewModelInventory.current = reviewModels;
   // Links Desktop remembered from v2 launches; v3 starts are turns in the session, so nothing is added here any more.
   const [reviewLinks] = useState(() => readSessionReviewLinks(identity));
   const openOriginReviewSession = useCallback(async (sessionId: string) => {
@@ -645,13 +657,19 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     }
     setView("session");
   }, [s.loadSession]);
+  const [routingSession, setRoutingSession] = useState<string | null>(null);
+  const checkReviewRouting = useCallback(async (sessionId: string) => {
+    await acp.current.ensureReviewConnection();
+    await openOriginReviewSession(sessionId);
+    setRoutingSession(sessionId);
+  }, [openOriginReviewSession]);
   const resumingSessions = useRef(new Set<string>());
   const resumeInterruptedReview = useCallback(async (key: DeskRunKey, review: ReviewSummary) => {
     const id = review.sessionId;
     if (!id || resumingSessions.current.has(id)) throw new Error("This session is already being resumed.");
     resumingSessions.current.add(id);
     try {
-      await resumeReviewRound(acp.current, key, review, () => fetchReviews(cwd, key.repo, key.viewer));
+      await resumeReviewRound(acp.current, key, review, () => fetchReviews(cwd, key.repo, key.viewer), () => reviewModelInventory.current);
       setView("session");
     } finally {
       resumingSessions.current.delete(id);
@@ -748,7 +766,6 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   }, [startSessionReview, advanceSessionReview]);
 
   const draftReview = s.reviewDraftRequest;
-  const [routingSession, setRoutingSession] = useState<string | null>(null);
   useEffect(() => {
     if (routingSession !== null && (routingSession !== state.sessionId || view !== "session")) setRoutingSession(null);
   }, [routingSession, state.sessionId, view]);
@@ -804,29 +821,18 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
   }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews]);
-  const sessionTitle = reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) || "New session";
-  // The title bar names the project and the view; the page below keeps only its own toolbar.
-  const title =
-    view === "session" ? (
-      <span className="truncate">{sessionTitle}</span>
-    ) : (
-      <span className="truncate">
-        {view === "settings" ? "Settings" : `${basename(cwd)} · ${PROJECT_VIEWS.find(item => item.id === view)?.label}`}
-      </span>
-    );
-
-  useEffect(() => { void setWindowTitle(`${sessionTitle} — ${projectName}`); }, [sessionTitle, projectName]);
+  const sessionTitle = state.sessionId === null ? "No session open" :
+    reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
+    state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
+  const viewTitle = view === "session" ? sessionTitle : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
+  const windowTitle = `${viewTitle} — ${projectName}${host ? ` (SSH: ${host})` : ""}`;
+  useEffect(() => { void setWindowTitle(windowTitle); }, [windowTitle]);
+  const leasedSessionId = s.fatal?.kind === "leased" ? s.fatal.sessionId : undefined;
+  const leasedSessionTitle = leasedSessionId ? state.sessions.find(session => session.sessionId === leasedSessionId)?.title?.trim() : undefined;
   const loadReviewTargets = useCallback((hint?: string, signal?: AbortSignal) => {
     if (reviewDisconnected) return Promise.reject(new Error("Choose the project's GitHub account in Project Settings."));
     return loadSessionReviewTargets(cwd, reviewViewer, hint, signal);
   }, [cwd, reviewViewer, reviewDisconnected]);
-  const sessionModel = modelOption(state.configOptions);
-  const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
-    const provider = providerOf(option);
-    const model = provider ? option.value.slice(provider.length + 1) : "";
-    return provider && model ? [{ provider, model, label: option.name }] : [];
-  }), [sessionModel]);
-  const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
 
   return (
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
@@ -838,7 +844,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       view={view}
       onView={go}
       onProjectSettings={openProjectSettings}
-      title={title}
+      title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${basename(cwd)} · ${viewTitle}`}</span>}
       titleLinks={<SessionSubjectLinks subject={shownSubject} flow={shownFlow}
         onOpenSubject={subject => {
           if (subject.kind === "issue") {
@@ -902,6 +908,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
           <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
             focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={watcherPolls}
             rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
+            onChoosePullRequest={() => go("review")} onCheckReviewRouting={checkReviewRouting}
             sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
               setLinkedFlow(dir);
               setView("flows");
@@ -963,9 +970,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
 
       {confirmClose && <Dialog title="Close this project?" onClose={() => setConfirmClose(false)} footer={<>
         <button className="btn" data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</button>
-        <button className="btn btn-danger" onClick={() => void closeProject()}>Discard and close</button>
+        <button className="btn btn-danger" onClick={() => void closeProject()}>Close project</button>
       </>}>
-        <p>Closing stops any active work and discards drafts and queued messages.</p>
+        <p>Closing stops active work and clears queued messages. Draft text and line comments are saved for reopening. Reattach files, images and folders after reopening.</p>
       </Dialog>}
       {providers.request ? <ProvidersDialog request={providers.request} api={providersApi} onClose={providers.close} /> : null}
       {enrich ? <WikiEnrichDialog listProviders={listProviders} onRun={(args, title) => void runProject(args, title)} onClose={() => setEnrich(false)} /> : null}
@@ -979,6 +986,8 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
           agentVersion={state.agentVersion}
           onContinue={s.continueAnyway}
           onNewSession={() => void s.newSession()}
+          leasedSessionTitle={leasedSessionTitle}
+          onRetrySession={() => { if (leasedSessionId) void s.loadSession(leasedSessionId); }}
           onDismiss={s.dismissFatal}
           onSettings={() => {
             // The failure stays on the window (banner, status); only the dialog gives way to Settings.

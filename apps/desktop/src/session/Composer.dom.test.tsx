@@ -55,6 +55,18 @@ test("a prefill made with no session is still in the textarea once the session a
   expect(host.querySelector("textarea")!.value).toBe("from flows");
 });
 
+test("an unbound prefill does not turn into a saved session's draft after reopening", async () => {
+  await act(() => root.render(null));
+  const ref = createRef<import("./Composer").ComposerHandle>();
+  const projectIdentity = "/dev/unbound-draft-fixture";
+  await act(() => root.render(createElement(Composer, { ...props(null, ref), projectIdentity })));
+  await act(() => ref.current!.setText("Before a session exists"));
+  expect(host.querySelector("textarea")?.value).toBe("Before a session exists");
+  await act(() => root.render(null));
+  await act(() => root.render(createElement(Composer, { ...props("saved-session", ref), projectIdentity })));
+  expect(host.querySelector("textarea")?.value).toBe("");
+});
+
 test("a handoff prefills its target while the previous session is still rendered", async () => {
   const ref = createRef<import("./Composer").ComposerHandle>();
   await act(() => root.render(createElement(Composer, props("previous", ref))));
@@ -244,6 +256,75 @@ test("switching A→B→A keeps each session's attachments independent", async (
   await act(() => root.render(createElement(Composer, { ...props("ABA1", createRef()), ...base })));
   expect(host.querySelectorAll(".attach-chip").length).toBe(1);
   expect(discarded).toEqual([]);
+  await act(() => root.render(null));
+});
+
+test("reopening restores each session's text and line comments and names unavailable files and images", async () => {
+  await act(() => root.render(null));
+  const ref = createRef<import("./Composer").ComposerHandle>();
+  const discarded: string[] = [];
+  const sent: unknown[][] = [];
+  const comment = { path: "src/fixture.ts", startLine: 5, endLine: 7, side: "old" as const, text: "Keep this branch" };
+  const base = {
+    projectIdentity: "/dev/draft-restart-fixture",
+    saveImage: async () => "/tmp/keryx-draft/shot.png",
+    saveFile: async () => "/tmp/keryx-draft/report.txt",
+    discardFile: async (path: string) => { discarded.push(path); },
+    loadImage: async () => SHOT,
+    onSend: (...args: unknown[]) => { sent.push(args); return true; },
+  };
+  const open = (id: string, projectIdentity = base.projectIdentity) => act(() => root.render(createElement(Composer, {
+    ...props(id, ref), ...base, projectIdentity,
+  })));
+  const message = () => host.querySelector("textarea")!;
+  await open("restart-A");
+  await act(() => { ref.current!.setText("Draft for A"); ref.current!.addLineComment(comment); });
+  await pasteImages(1);
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { value: [new File(["fixture"], "report.txt", { type: "text/plain" })] });
+  await act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  await waitFor(() => savingDone(host), act);
+
+  await open("restart-B");
+  expect(message().value).toBe("");
+  expect(host.querySelector(".attach-chip")).toBeNull();
+  await act(() => ref.current!.setText("Draft for B"));
+  await open("restart-A");
+  expect(message().value).toBe("Draft for A");
+  expect(host.querySelectorAll(".attach-chip").length).toBe(3);
+  expect(discarded).toEqual([]);
+  await act(() => root.render(null));
+  expect(discarded.sort()).toEqual(["/tmp/keryx-draft/report.txt", "/tmp/keryx-draft/shot.png"]);
+
+  await open("restart-A", "ssh:fixture:/dev/draft-restart-fixture");
+  expect(message().value).toBe("");
+  expect(host.querySelector(".attach-chip")).toBeNull();
+  await act(() => root.render(null));
+
+  await open("restart-B");
+  expect(message().value).toBe("Draft for B");
+  expect(host.querySelector(".attach-chip")).toBeNull();
+  await open("restart-A");
+  expect(message().value).toBe("Draft for A");
+  expect(host.querySelector(".comment-chip")?.textContent).toContain("src/fixture.ts:5-7 Keep this branch");
+  expect(host.querySelector(".composer-attachments")?.textContent).toContain("report.txt · unavailable");
+  expect(host.querySelector(".composer-attachments")?.textContent).toContain("shot0.png · unavailable");
+  expect(host.querySelector(".attach-chip img")).toBeNull();
+  const send = () => host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+  expect(send().disabled).toBe(true);
+  await act(() => { message().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  expect(sent).toEqual([]);
+  for (const label of ["report.txt", "shot0.png"]) {
+    await act(() => host.querySelector<HTMLButtonElement>(`[aria-label="Remove ${label}"]`)!.click());
+  }
+  await act(async () => send().click());
+  expect(sent).toEqual([["Draft for A", [], [], [comment]]]);
+  await act(() => root.render(null));
+  await open("restart-A");
+  expect(message().value).toBe("");
+  expect(host.querySelector(".attach-chip")).toBeNull();
+  await open("restart-B");
+  expect(message().value).toBe("Draft for B");
   await act(() => root.render(null));
 });
 

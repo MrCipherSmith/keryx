@@ -333,6 +333,32 @@ test("the GitHub-bound JSON writer lives with the GitHub binding; the board comm
   expect(Object.keys(boardCommand)).not.toContain("writeJson");
 });
 
+test("an interrupted review projects only pending model pins from its exact durable package", async () => {
+  const url = "https://github.com/org/repo/pull/12";
+  const opened = await openReviewRound(root, { ...first, viewer: key.viewer, sessionId: "old-session",
+    pr: { repo: key.repo, number: key.number, repositoryId: key.repositoryId, url } });
+  const directory = ".metaproject/reviews/pinned-review";
+  const pkg = path.join(root, directory);
+  mkdirSync(pkg, { recursive: true });
+  const manifest = (head: string) => writeFileSync(path.join(pkg, "manifest.json"), JSON.stringify({
+    status: "draft", target: { ref: url, base: first.baseSha, head },
+  }));
+  manifest(first.headSha);
+  writeFileSync(path.join(pkg, "desktop-dispatch.json"), JSON.stringify({
+    assignments: ["pending"],
+    calls: [
+      { save_result_to: "pending", expected_model: { provider: "openai-codex", model: "obsolete" } },
+      { save_result_to: "complete", expected_model: { provider: "openai-codex", model: "finished-model" } },
+    ],
+  }));
+  await updateReviewRound(root, opened.review.id, { package: directory, state: "dispatching" });
+  const read = () => readReviews({ ...source(github({ 12: { head: second.headSha } }), comparing().compare), projectRoot: root });
+  const pins = async () => (await read()).reviews[0]?.rounds[0]?.attempts[0]?.pendingModels;
+  expect(await pins()).toEqual([{ provider: "openai-codex", model: "obsolete" }]);
+  manifest(second.headSha);
+  expect(await pins()).toBeUndefined();
+});
+
 test("a saved in-flight round changes from running to interrupted when its session lease is released", async () => {
   const original = process.env.KERYX_DATA_DIR;
   process.env.KERYX_DATA_DIR = path.join(root, "data");

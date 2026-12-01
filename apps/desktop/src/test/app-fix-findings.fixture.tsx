@@ -20,13 +20,14 @@ let flowDirs = ["500-existing", "520-pr-sixteen"];
 const flowPr: Record<string, string> = { "520-pr-sixteen": pr(16) };
 const flagWrites: Array<{ sessionId: string; flow?: string; subject?: number }> = [];
 const calls: string[] = [];
+const sentPrompts: Array<{ id: number; sessionId: string; prompt: { type: string; text: string }[]; _meta?: { keryx?: { managedReview?: unknown } } }> = [];
 let created = 0;
 type Stored = { sessionId: string; cwd: string; title: string; updatedAt: string; _meta: { keryx: Record<string, unknown> } };
 const stored = new Map<string, Stored>([
   ["pr12-session", { sessionId: "pr12-session", cwd, title: "Work on #12", updatedAt: "2026-11-20T00:00:03Z", _meta: { keryx: { subject: prSubjectOf(12) } } }],
 ]);
 const card = (number: number) => ({ number, title: "PR " + number, url: pr(number), state: "open" as const, draft: false, author: "Me",
-  assignees: [], reviewers: [], decision: null, ci: "passed" as const, headSha: "a".repeat(40), baseSha: "b".repeat(40), updatedAt: "2026-11-19T00:00:00Z" });
+  assignees: [], reviewers: [], decision: null, ci: "passed" as const, headSha: (number === 16 ? "c" : "a").repeat(40), baseSha: "b".repeat(40), updatedAt: "2026-11-19T00:00:00Z" });
 const time = "2026-11-19T00:00:00Z";
 /** The viewer's own PR, reviewed in round 1 with open findings. */
 function review(number: number): ReviewSummary {
@@ -59,7 +60,11 @@ mockIPC(async (cmd, args) => {
       const { method, id, params } = JSON.parse(String((args as { message: string }).message));
       calls.push(method);
       let result: unknown;
-      if (method === "_keryx/session_flags") {
+      if (method === "session/prompt") {
+        sentPrompts.push({ id, ...params });
+        // The owner is allowed to switch sessions before the fixture delivers the reply.
+        return;
+      } else if (method === "_keryx/session_flags") {
         const { sessionId, cwd: _cwd, ...change } = params as { sessionId: string; cwd: string; flow?: string; subject?: { number: number } };
         flagWrites.push({ sessionId, ...(change.flow ? { flow: change.flow } : {}), ...(change.subject ? { subject: change.subject.number } : {}) });
         const entry = stored.get(sessionId);
@@ -100,7 +105,14 @@ const promptFor = (item: ReviewSummary, flow?: { id: string; dir: string }) => {
   assert.ok(target, `Review #${item.number} is eligible for Fix findings`);
   return fixFindingsPrompt(item, key, target, flow);
 };
-const shownComposer = () => [...host.querySelectorAll<HTMLTextAreaElement>("textarea")].find(t => !t.closest("[hidden]"));
+const shownComposer = () => [...host.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label="Message keryx"]')].find(t => !t.closest("[hidden]"));
+const queueEditor = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Queued message 1"]');
+function type(area: HTMLTextAreaElement, text: string) {
+  return React.act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 async function waitFor(what: string, ok: () => boolean, ms = 2000) {
   const deadline = Date.now() + ms;
   while (!ok()) {
@@ -190,6 +202,45 @@ try {
   const sixteen = flagWrites.find(write => write.subject === 16)!.sessionId;
   assert.ok(flagWrites.some(write => write.sessionId === sixteen && write.flow === "520-pr-sixteen"), "The new session works on Flow #520");
   assert.ok(!calls.includes("session/prompt"), "The fix-round prompt is not sent");
+
+  // The PR is now at ccccccc. Send the historical findings to their original session as an ordinary turn.
+  await React.act(() => namedButton("Send").click());
+  await waitFor("#16 sends its correction", () => sentPrompts.length === 1);
+  const sent = sentPrompts[0]!;
+  assert.equal(sent.sessionId, sixteen);
+  const request = sent.prompt.find(part => part.type === "text")?.text ?? "";
+  assert.match(request, /round 1 reviewed bbbbbbb\.\.aaaaaaa/);
+  assert.match(request, /--number 16 --id run-16/);
+  assert.doesNotMatch(request, /ccccccc/);
+  assert.equal(sent._meta?.keryx?.managedReview, undefined);
+  await waitFor("the first message left the composer", () => shownComposer()?.value === "");
+  await type(shownComposer()!, "Queued follow-up");
+  await React.act(() => { shownComposer()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  await waitFor("the follow-up waits in the queue", () => !!findButton("Edit queued message 1"));
+  await React.act(() => namedButton("Edit queued message 1").click());
+  await type(queueEditor()!, "Editing the follow-up");
+  await type(shownComposer()!, "Separate unsent note");
+
+  // Complete only after opening another session. The reply must land in its owner's transcript.
+  await go("Pull requests");
+  await React.act(() => namedButton("Session for #12").click());
+  await waitFor("#12 shows its own draft", () => shownComposer()?.value === fixRound);
+  assert.equal(queueEditor(), null);
+  const summary = "The fixture correction is committed.";
+  await React.act(async () => {
+    await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+      sessionId: sent.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: summary } },
+    } }));
+    await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id: sent.id, result: { stopReason: "end_turn" } }));
+  });
+  assert.equal(shownComposer()?.value, fixRound);
+  assert.ok(!host.textContent?.includes(summary));
+  await go("Pull requests");
+  await React.act(() => namedButton("Session for #16").click());
+  await waitFor("#16 shows its fix summary", () => host.textContent?.includes(summary) === true);
+  assert.equal(shownComposer()?.value, "Separate unsent note");
+  assert.equal(queueEditor()?.value, "Editing the follow-up");
+  assert.equal(sentPrompts.length, 1, "an edit in progress keeps the queued message from sending");
 } finally {
   await React.act(() => root.unmount());
   clearMocks();

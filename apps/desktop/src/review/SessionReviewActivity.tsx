@@ -146,6 +146,7 @@ function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInRev
     <details>
       <summary>
         <strong role="status">Review #{link.key.number} · Round {attempt.savedRound ?? attempt.round} · {state}</strong>
+        {active && attempt.assignments && <span> · {attempt.assignments.done}/{attempt.assignments.total} assignments</span>}
         {!current && <span> · Earlier round</span>}
         {verdict && <span> · {verdict}</span>}
       </summary>

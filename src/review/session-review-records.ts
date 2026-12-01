@@ -1,7 +1,37 @@
-import { listReviewStates, type ReviewRecord } from "./review-state";
+import path from "node:path";
+import { listReviewStates, type ReviewRecord, type ReviewRound } from "./review-state";
 import { reviewStateId } from "./review-state-id";
 import { recordMatches, roundAttempts } from "./review-state-rows";
 import type { BadgeRun, BadgeSnapshot } from "./board-badges";
+import { isDeskReviewModelName, type DeskReviewModel } from "./desk-run-options";
+import { isReviewPackageDir } from "./package-location";
+import { scopedFile } from "./report-overlay";
+
+/** Read only model IDs from a package pinned to this saved round. No dispatch or project write. */
+export async function savedReviewPlanModels(projectRoot: string, record: ReviewRecord, round: ReviewRound): Promise<DeskReviewModel[] | undefined> {
+  if (!round.package) return;
+  const directory = path.resolve(projectRoot, round.package);
+  if (!isReviewPackageDir(directory, projectRoot)) return;
+  try {
+    const manifestText = await scopedFile(projectRoot, path.join(round.package, "manifest.json"), 128 * 1024);
+    if (!manifestText) return;
+    const manifest = JSON.parse(manifestText) as { status?: string; target?: { ref?: string; base?: string; head?: string } };
+    if (manifest.status !== "draft" || manifest.target?.ref !== record.pr.url || manifest.target.base !== round.baseSha ||
+      manifest.target.head !== round.headSha) return;
+    const queueText = await scopedFile(projectRoot, path.join(round.package, "desktop-dispatch.json"), 16 * 1024 * 1024);
+    if (!queueText) return;
+    const queue = JSON.parse(queueText) as { assignments?: unknown[]; calls?: Array<{ save_result_to?: unknown; expected_model?: Partial<DeskReviewModel> } | null> };
+    if (!Array.isArray(queue.assignments) || !Array.isArray(queue.calls)) return;
+    const pending = new Set(queue.assignments);
+    const models = new Map<string, DeskReviewModel>();
+    for (const call of queue.calls) {
+      if (!call || !pending.has(call.save_result_to)) continue;
+      const { provider, model } = call.expected_model ?? {};
+      if (isDeskReviewModelName(provider) && isDeskReviewModelName(model)) models.set(`${provider}/${model}`, { provider, model });
+    }
+    return [...models.values()];
+  } catch { return; } // A missing, unreadable or older plan is not evidence of a route mismatch.
+}
 
 /** Omit a PR whose session record cannot be read, so a consumer can retain its last verified badge. */
 export async function attachScopedReviewBadges(cwd: string, repo: string, snapshot: BadgeSnapshot,

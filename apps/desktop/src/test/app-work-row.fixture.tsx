@@ -17,6 +17,7 @@ const subject = (kind: "pr" | "issue", number: number) =>
 let flowDirs = ["500-existing"];
 const flagWrites: Array<{ sessionId: string; flow?: string; subject?: number }> = [];
 const calls: string[] = [];
+const sentPrompts: Array<{ sessionId: string; prompt: { type: string; text: string }[] }> = [];
 let created = 0;
 /** While set, session/new answers only once it resolves: a press can land while an open is in flight. */
 let newGate: Promise<void> | undefined;
@@ -62,7 +63,10 @@ mockIPC(async (cmd, args) => {
       const { method, id, params } = JSON.parse(String((args as { message: string }).message));
       calls.push(method);
       let result: unknown;
-      if (method === "_keryx/session_flags") {
+      if (method === "session/prompt") {
+        sentPrompts.push(params);
+        result = { stopReason: "end_turn" };
+      } else if (method === "_keryx/session_flags") {
         const { sessionId, cwd: _cwd, ...change } = params as { sessionId: string; cwd: string; flow?: string; subject?: { number: number } };
         if (change.flow) await flowGate;
         // Refused before it is recorded: nothing was written. src/acp/server.ts refuseStore answers a store
@@ -272,6 +276,34 @@ try {
   await nextFrame();
   assert.equal(shownComposer()?.value, draft, "The shown session's draft is not replaced by #16's URL");
   assert.ok(host.querySelector(".titlebar")?.textContent?.includes("PR org/project#12"), "The session the user switched to stays shown");
+
+  // Explicitly send the existing Create Flow draft after returning from another session.
+  await go("Pull requests");
+  await React.act(() => namedButton("Session for #13").click());
+  await waitFor("#13 kept the Create Flow draft", () => shownComposer()?.value === flowPrompt(pr(13)));
+  await React.act(() => namedButton("Send").click());
+  await waitFor("#13 sends the flow task", () => sentPrompts.length === 1);
+  assert.equal(sentPrompts[0]!.sessionId, "pr13-session");
+  assert.ok(sentPrompts[0]!.prompt.some(part => part.type === "text" && part.text === flowPrompt(pr(13))));
+
+  // Work on this flow starts and binds one session, with the Flow reference in its composer until Send.
+  await go("Flows");
+  const flowButton = host.querySelector<HTMLButtonElement>('.flow-card-main[title="Flow 500-existing"]');
+  assert.ok(flowButton, "Flow #500 is on the board");
+  await React.act(() => flowButton.click());
+  await waitFor("Flow #500 offers Work on this flow", () => !!findButton("Work on this flow"));
+  const beforeWork = newSessions();
+  await React.act(() => namedButton("Work on this flow").click());
+  const expected = 'Continue flow #500 "Flow 500-existing": take the next task.';
+  await waitFor("Work on this flow prefills Flow #500", () => shownComposer()?.value === expected);
+  assert.equal(newSessions(), beforeWork + 1);
+  const owner = flowWrites().find(write => write.flow === "500-existing");
+  assert.ok(owner);
+  assert.equal(sentPrompts.length, 1);
+  await React.act(() => namedButton("Send").click());
+  await waitFor("Flow #500 sends to its own session", () => sentPrompts.length === 2);
+  assert.equal(sentPrompts[1]!.sessionId, owner.sessionId);
+  assert.ok(sentPrompts[1]!.prompt.some(part => part.type === "text" && part.text === expected));
 } finally {
   await React.act(() => root.unmount());
   clearMocks();

@@ -57,6 +57,28 @@ test("a moved PR head still resumes the interrupted round at its saved range", a
   expect(messages[0]).not.toContain("state open");
 });
 
+test("a missing saved reviewer model sends no turn; restoring the model resumes the same round and exact SHA", async () => {
+  const pendingModels = [{ provider: "openai-codex", model: "saved-model" }];
+  const saved = { ...attempt, pendingModels };
+  const interrupted = { ...review, rounds: [{ ...review.rounds[0]!, attempts: [saved] }] };
+  const { session, read, messages, holds } = fixture(interrupted);
+  expect(await rejection(resumeReviewRound(session, key, interrupted, read,
+    () => [{ provider: "openai-codex", model: "current-model" }]))).toContain("openai-codex/saved-model");
+  expect(messages).toEqual([]);
+  expect(holds).toEqual([]);
+  const dispatched: unknown[] = [];
+  await resumeReviewRound({ ...session, sendManagedReviewPrompt: (text, sessionId, target) => {
+    messages.push(text);
+    dispatched.push({ sessionId, target });
+    return true;
+  } }, key, interrupted, read, () => pendingModels);
+  expect(dispatched).toEqual([{ sessionId: "original", target: {
+    reviewId: "org-repo-42-operator", round: 3, baseSha: saved.baseSha, headSha: saved.headSha,
+  } }]);
+  expect(messages[0]).toContain("Keep the current round and its existing publication settings.");
+  expect(holds).toEqual([]);
+});
+
 test("a settled or replaced round, an unavailable lease and a busy origin cannot start another turn", async () => {
   for (const update of [{ state: "ready" }, { runId: "other" }, { sessionId: "different" }, { card: null }] as const) {
     const { session, read, messages, holds } = fixture(update);

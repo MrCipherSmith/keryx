@@ -2,6 +2,8 @@ import { memo, useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import { copyText } from "../lib/format";
+import { ReviewLaunchReceipt } from "../review/ReviewTranscript";
+import { reviewLaunchReceipt } from "../review/reviewTurn";
 import { AttachmentImage } from "./AttachmentImage";
 import { replayHasFlattenedContext, type UserPromptContext } from "./userPrompt";
 
@@ -19,6 +21,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
   onEdit?: (text: string, context?: UserPromptContext, replaces?: number) => boolean;
 }) {
   const paths = context?.images ?? NO_IMAGES;
+  const review = reviewLaunchReceipt(text);
   const unavailable = !context && replayHasFlattenedContext(text);
   const hasContext = Boolean(context?.blocks.length);
   const noteId = useId();
@@ -46,7 +49,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
         {paths.length ? <div className="sent-images">{paths.map((path, i) => <AttachmentImage key={`${i}:${path}`} path={path} alt="Attached image" />)}</div> : null}
         {context?.local.map((item) => <div className="sent-image-label" key={item.path} title={item.path}>{item.kind === "folder" ? "Folder" : "File"}: {item.label}</div>)}
         {pickedLabel ? <div className="sent-image-label">{pickedLabel}</div> : null}
-        {draft === null ? text : (
+        {draft === null ? review ? <ReviewLaunchReceipt receipt={review} text={text} /> : text : (
           <form className="user-msg-edit" onSubmit={(e) => {
             e.preventDefault();
             if ((draft.trim() || hasContext) && onEdit?.(draft, context, itemId)) { returnFocus.current = true; setDraft(null); }
