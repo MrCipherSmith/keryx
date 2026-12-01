@@ -53,6 +53,16 @@ impl RemoteProject {
     pub fn flow_action(&self, name: &str, action: &FlowAction) -> Result<ActionResult, String> {
         let args = actions::build_argv(name, action)?;
         self.read_flow("exists", Some(name))?;
+        if *action == FlowAction::CheckComplete {
+            // A failed gate (1) and a CLI diagnostic (2) both carry JSON on stdout.
+            let output = self.run_with_exit_codes("keryx", &args, actions::ACTION_TIMEOUT, &[], &[1, 2])?;
+            return Ok(ActionResult {
+                ok: output.status.success(),
+                exit_code: output.status.code(),
+                stdout: output.stdout,
+                stderr: output.stderr,
+            });
+        }
         self.run_flow(&args)
     }
 

@@ -11,7 +11,7 @@ import type { ReviewCard } from "./types";
 
 interface ReviewActions {
   onOpen: (number: number) => void;
-  onReview: (card: ReviewCard) => void;
+  onReview: (card: ReviewCard, trigger: HTMLButtonElement) => void;
   onSubscribe?: (card: ReviewCard) => void;
   subscriptions?: ReadonlySet<number>;
   work: PrWork;

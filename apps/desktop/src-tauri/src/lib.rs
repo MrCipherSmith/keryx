@@ -6,6 +6,7 @@ pub mod chromium;
 pub mod framing;
 pub mod flows;
 pub mod files;
+mod folder_picker;
 pub mod fs;
 pub mod images;
 pub mod gitinfo;
@@ -124,6 +125,7 @@ pub fn run() {
             bridge::version_check,
             bridge::window_open_project,
             bridge::window_initial_cwd,
+            folder_picker::pick_folder,
             projects::project_register,
             projects::project_activity,
             projects::project_switch,

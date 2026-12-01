@@ -12,7 +12,7 @@ import { ReviewRunDialog, ReviewRunHistory } from "./ReviewRunDialog";
 import type { ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { runActive, sameRange, useReviewRuns, type RunObserver } from "./useReviewRuns";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
-import { ReviewLaunchDialog, type ReviewLaunchModel } from "./ReviewLaunchDialog";
+import { ReviewLaunchDialog, type ReviewLaunchDialogProps, type ReviewLaunchModel } from "./ReviewLaunchDialog";
 import type { ReviewCard } from "./types";
 import "./ReviewDetail.css";
 
@@ -44,7 +44,7 @@ export function RunLaunchDialog({ cwd, subject, card, stale, models, flows, defa
   onRunSnapshot?: RunObserver | undefined;
   /** Re-reads the attempts once the start is confirmed; its outcome is not used. */
   onStarted: () => Promise<unknown>;
-  onClose: () => void;
+  onClose: ReviewLaunchDialogProps["onClose"];
 }) {
   return <ReviewLaunchDialog models={models} flows={flows} defaultFlow={defaultFlow}
     fixedTarget={{ repo: subject.repo, repositoryId: subject.repositoryId, viewer: subject.viewer, card }}

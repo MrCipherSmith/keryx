@@ -37,6 +37,7 @@ interface Props {
   reviewModels?: readonly ReviewLaunchModel[];
   onOpenFlow?: (dir: string) => void;
   onClose: () => void;
+  onCancelBoardLaunch?: () => void;
   onAccessLost?: (reason: string) => void;
   load?: typeof fetchReviewDetail;
   openBrowser?: typeof openExternal;
@@ -120,7 +121,7 @@ export function ReviewDetail(props: Props) {
   return <ReviewDetailSheet key={JSON.stringify([props.cwd, props.repo, props.repositoryId, props.viewer, props.card.number])} {...props} />;
 }
 
-function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded }: Props) {
+function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded }: Props) {
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -152,13 +153,13 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
     }).finally(() => { openingLink.current = false; });
   }
   const [data, setData] = useState<ReviewDetailSnapshot | null>(null);
-  const [launchCard, setLaunchCard] = useState<ReviewCard | null>(null);
+  const [launch, setLaunch] = useState<{ card: ReviewCard; fromBoard: boolean } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const [refresh, setRefresh] = useState(0);
   const [tab, setTab] = useState<"discussion" | "checks" | "automation">("discussion");
   // Only a start reaches this panel: viewing or answering a review happens in the Reviews tab.
-  const initialLaunch = useRef<ReviewIntent | undefined>(reviewIntent?.kind === "start" ? reviewIntent : undefined);
+  const consumedLaunch = useRef<ReviewIntent>();
   const subject = useMemo(() => ({ repo, repositoryId, viewer, number: card.number }), [repo, repositoryId, viewer, card.number]);
   const rulesTarget = useMemo(() => ({ repo, repositoryId, viewer }), [repo, repositoryId, viewer]);
   // Read once (and followed while a run is active) to choose between launching and opening the Review.
@@ -175,23 +176,23 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
     ? projectFlows?.find(candidate => candidate.id === associatedFlowId)
     : flow;
   const revisionChanged = (data && data.headSha !== card.headSha) || local.staleRange;
-  const start = useCallback(() => {
-    if (reviewModels) setLaunchCard(card);
+  const start = useCallback((fromBoard: boolean) => {
+    if (reviewModels) setLaunch({ card, fromBoard });
     else void local.request({ kind: "start", baseSha: card.baseSha, headSha: card.headSha });
   }, [reviewModels, card, local.request]);
   // A board start is tied to the clicked revision, and consumed once after status resolves.
   // The backend validates this same range again before admitting the run.
   useEffect(() => {
-    const next = initialLaunch.current;
-    if (!next) return;
+    const next = reviewIntent;
+    if (next?.kind !== "start" || consumedLaunch.current === next) return;
     if (local.error || card.state !== "open" || revisionChanged || next.baseSha !== card.baseSha || next.headSha !== card.headSha) {
-      initialLaunch.current = undefined;
+      consumedLaunch.current = next;
       return;
     }
     if (!local.loaded) return;
-    initialLaunch.current = undefined;
-    if (!action.open) start();
-  }, [action.open, card.state, card.baseSha, card.headSha, local.error, local.loaded, start, revisionChanged]);
+    consumedLaunch.current = next;
+    if (!action.open) start(true);
+  }, [action.open, card.state, card.baseSha, card.headSha, local.error, local.loaded, start, revisionChanged, reviewIntent]);
   useEffect(() => {
     let live = true;
     setBusy(true);
@@ -232,7 +233,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
       <h2 className="sheet-title">{card.title}</h2>
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
         {hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={onOpenInReviews}>Open in Reviews</button>
-          : card.state === "open" && <button className="btn btn-sm btn-primary" onClick={start}
+          : card.state === "open" && <button className="btn btn-sm btn-primary" onClick={() => start(false)}
             disabled={local.working || !local.loaded || action.open || !!revisionChanged}>
             {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
           </button>}
@@ -280,8 +281,11 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
       </>}
       </>}
     </div>
-    {launchCard && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launchCard} stale={!!revisionChanged}
+    {launch && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launch.card} stale={!!revisionChanged}
       models={reviewModels} flows={projectFlows ?? []} defaultFlow={associatedFlow?.id} runCommand={runCommand}
-      onRunSnapshot={onRunSnapshot} onStarted={() => local.request({ kind: "status" })} onClose={() => setLaunchCard(null)} />}
+      onRunSnapshot={onRunSnapshot} onStarted={() => local.request({ kind: "status" })} onClose={reason => {
+        setLaunch(null);
+        if (reason === "cancel" && launch.fromBoard) onCancelBoardLaunch?.();
+      }} />}
   </aside>;
 }

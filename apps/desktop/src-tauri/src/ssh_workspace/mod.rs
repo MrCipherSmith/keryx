@@ -38,6 +38,10 @@ impl RemoteProject {
     }
 
     pub fn run_with_input(&self, program: &str, args: &[String], timeout: Duration, bytes: &[u8]) -> Result<String, String> {
+        self.run_with_exit_codes(program, args, timeout, bytes, &[]).map(|output| output.stdout)
+    }
+
+    fn run_with_exit_codes(&self, program: &str, args: &[String], timeout: Duration, bytes: &[u8], accepted: &[i32]) -> Result<child::Output, String> {
         let stdin = if bytes.is_empty() { Stdio::null() } else {
             // Anonymous, seekable stdin keeps large request bodies out of argv and shell history.
             let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
@@ -54,7 +58,7 @@ impl RemoteProject {
             child::RunError::Timeout => format!("SSH operation on {} timed out after {} s.", self.host, timeout.as_secs()),
             child::RunError::Wait(e) | child::RunError::Spawn(e) => format!("Could not run OpenSSH: {e}"),
         })?;
-        if !output.status.success() {
+        if !output.status.success() && !output.status.code().is_some_and(|code| accepted.contains(&code)) {
             let detail = if output.stderr.trim().is_empty() { output.stdout.trim() } else { output.stderr.trim() };
             let message: String = detail.chars().filter(|c| !c.is_control() || *c == '\n').take(2400).collect();
             // CLI errors use stable prefixes that existing Desktop views classify.
@@ -65,7 +69,7 @@ impl RemoteProject {
             return Err(format!("{program} on {} exited with {}. {message}", self.host, output.status));
         }
         if output.stdout.len() > MAX_OUTPUT { return Err("Remote response exceeds the desktop size limit.".into()) }
-        Ok(output.stdout)
+        Ok(output)
     }
 
     pub async fn panel<T: DeserializeOwned>(self, cwd: &str, command: &'static str, args: Value) -> Result<T, String> {

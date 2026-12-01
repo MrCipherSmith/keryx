@@ -1,5 +1,5 @@
 import { useProjectLocation } from "../project/ProjectLocation";
-import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../components/Toasts";
 import { Icon } from "../components/Icon";
 import { EmptyState, overlayOpen, Spinner } from "../components/ui";
@@ -494,8 +494,18 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
 
   const openDetails = useCallback((number: number) => setSelected({ number }), []);
   const [detailWidth, setDetailWidth] = useState(560);
+  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const restoreReviewFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (selected || !restoreReviewFocus.current) return;
+    const trigger = reviewTrigger.current;
+    restoreReviewFocus.current = false;
+    reviewTrigger.current = null;
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+    else search.current?.focus();
+  }, [selected]);
   const boardRepo = snapshot?.repo, boardRepositoryId = snapshot?.repositoryId;
-  const openReview = useCallback((card: ReviewCard) => {
+  const openReview = useCallback((card: ReviewCard, trigger: HTMLButtonElement) => {
     if (card.localReview?.sessionId && card.localReview.runState !== "interrupted" && card.localReview.runState !== "time_expired" && !card.localReview.outdated && onOpenReviewSession) {
       void onOpenReviewSession(card.localReview.sessionId).catch(() => {
         toast({ level: "error", title: "Could not open the originating review session" });
@@ -505,8 +515,10 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     const kind = card.localReview?.awaitingAnswer ? "answer" : card.localReview?.active || card.localReview?.runState ? "view" : "start";
     const reviewIntent: ReviewIntent = { kind, baseSha: card.baseSha, headSha: card.headSha };
     // Only a start runs in the PR panel; viewing or answering happens in the Reviews tab.
-    if (kind === "start") setSelected({ number: card.number, reviewIntent });
-    else if (onOpenInReviews && boardRepo && boardRepositoryId) onOpenInReviews({ repo: boardRepo, repositoryId: boardRepositoryId, number: card.number }, reviewIntent);
+    if (kind === "start") {
+      reviewTrigger.current = trigger;
+      setSelected({ number: card.number, reviewIntent });
+    } else if (onOpenInReviews && boardRepo && boardRepositoryId) onOpenInReviews({ repo: boardRepo, repositoryId: boardRepositoryId, number: card.number }, reviewIntent);
     else setSelected({ number: card.number });
   }, [onOpenInReviews, onOpenReviewSession, toast, boardRepo, boardRepositoryId]);
   const watcherPolled = useCallback(() => { refresh(); onWatcherPoll?.(); }, [refresh, onWatcherPoll]);
@@ -657,6 +669,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
       onApply={(next) => { applyFilters(next); setFiltering(false); setSelected(null); }} />}
     {tabActive && card && snapshot && <ReviewDetail key={JSON.stringify([snapshot.repositoryId, snapshot.viewer, card.number])}
       cwd={cwd} repo={snapshot.repo} repositoryId={snapshot.repositoryId} viewer={snapshot.viewer} card={card} reviewIntent={selected?.reviewIntent}
+      onCancelBoardLaunch={() => { restoreReviewFocus.current = true; setSelected(null); }}
       width={detailWidth} onResize={setDetailWidth}
       reviewModels={reviewModels} onOpenSession={openPanelSession(card)}
       onOpenInReviews={onOpenInReviews && (() => onOpenInReviews({ repo: snapshot.repo, repositoryId: snapshot.repositoryId, number: card.number }))}

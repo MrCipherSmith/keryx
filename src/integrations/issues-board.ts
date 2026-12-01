@@ -28,6 +28,8 @@ export interface ListIssueRequest {
   updatedSince?: string;
   labels?: string[];
   cursor?: string | null;
+  /** Exact lookup within the project repository, independent of list pagination. */
+  number?: number;
 }
 
 interface Repository {
@@ -104,6 +106,8 @@ function validateListRequest(request: ListIssueRequest): void {
     !["asc", "desc"].includes(sort) ||
     !Array.isArray(labels) ||
     labels.some((l) => typeof l !== "string" || l.length > 100) ||
+    (request.number !== undefined && (source !== "repository" || !!request.cursor ||
+      !Number.isInteger(request.number) || request.number < 1 || request.number > 2_147_483_647)) ||
     (updatedSince !== undefined &&
       (typeof updatedSince !== "string" || !Number.isFinite(Date.parse(updatedSince))))
   )
@@ -200,6 +204,31 @@ export async function listIssuePage(
 ): Promise<IssuePage<IssueSummary>> {
   validateListRequest(request);
   const repository = request.source === "repository" ? await projectRepository(cwd) : null;
+  if (repository && request.number !== undefined) {
+    const [owner, repo] = repository.split("/");
+    const { repository: result } = await api.graphql<{
+      repository: { hasIssuesEnabled: boolean; issueOrPullRequest: GithubIssue | { __typename: "PullRequest" } | null } | null;
+    }>(
+      `query($owner:String!,$repo:String!,$number:Int!) { repository(owner:$owner,name:$repo) {
+        hasIssuesEnabled issueOrPullRequest(number:$number) { __typename ... on Issue { ${issueFields} } }
+      } }`,
+      { owner, repo, number: request.number },
+      ["repository", "issueOrPullRequest"],
+    );
+    if (!result) throw new Error(denied);
+    if (!result.hasIssuesEnabled)
+      throw new Error(`configuration: GitHub has Issues turned off for ${repository}. Choose another source, such as Assigned to me.`);
+    const node = result.issueOrPullRequest;
+    if (!node || node.__typename !== "Issue" || !("number" in node)) {
+      return { viewer, items: [], nextCursor: null, incomplete: false };
+    }
+    const issue = graphSummary(node);
+    const stateMatches = request.state === "all" || issue.state === (request.state ?? "open");
+    const dateMatches = !request.updatedSince || Date.parse(issue.updatedAt) >= Date.parse(request.updatedSince);
+    const labelMatches = !request.labels?.length || request.labels.some(label =>
+      issue.labels.some(value => value.toLowerCase() === label.toLowerCase()));
+    return { viewer, items: stateMatches && dateMatches && labelMatches ? [issue] : [], nextCursor: null, incomplete: false };
+  }
   const base = listUrl(request, repository);
   const labels = [...(request.labels ?? [])].sort();
   // The repository joins the scope so a cursor cannot be replayed against another project's repository.

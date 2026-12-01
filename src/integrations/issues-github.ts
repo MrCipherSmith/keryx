@@ -79,10 +79,15 @@ export class IssueGithub {
     return { data: json as T, link: response.headers.get("link") ?? "" };
   }
 
-  async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+  async graphql<T>(query: string, variables: Record<string, unknown>, notFoundAt?: readonly string[]): Promise<T> {
     const { json, response } = await this.request(new URL("/graphql", API), JSON.stringify({ query, variables }));
-    const { data, errors } = json as { data?: T; errors?: unknown[] };
-    if (errors?.length || !data) throw failure(response, JSON.stringify(errors));
+    const { data, errors } = json as { data?: T; errors?: { type?: string; path?: unknown[] }[] };
+    // GitHub returns a partial response with NOT_FOUND when a number is missing.
+    // The caller may accept only the missing child, never a missing repository.
+    const missingField = notFoundAt && errors?.every(error =>
+      error?.type === "NOT_FOUND" && error.path?.length === notFoundAt.length &&
+      notFoundAt.every((segment, i) => error.path?.[i] === segment));
+    if (!data || (errors?.length && !missingField)) throw failure(response, JSON.stringify(errors));
     return data;
   }
 }

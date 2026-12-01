@@ -214,6 +214,43 @@ test("AC13 the repository source lists the project's GitHub repository and exclu
   });
 });
 
+test("a repository number lookup reads a closed issue beyond the first page and keeps state filtering", async () => {
+  const closed = { ...graphIssue, state: "CLOSED" };
+  const auth = await account(async (url, options) => {
+    expect(url.pathname).toBe("/graphql");
+    expect(JSON.parse(String(options.body)).variables).toEqual({ owner: "org", repo: "a", number: ref.number });
+    return json({ data: { repository: { hasIssuesEnabled: true, issueOrPullRequest: closed } } });
+  });
+  await withProject("https://github.com/org/a.git", async cwd => {
+    const result = await listIssuePage(auth, { source: "repository", state: "closed", number: ref.number }, cwd);
+    expect(result.items).toMatchObject([{ ref, state: "closed" }]);
+    expect(result.nextCursor).toBeNull();
+    expect((await listIssuePage(auth, { source: "repository", state: "open", number: ref.number }, cwd)).items).toEqual([]);
+  });
+});
+
+test("a repository number lookup distinguishes missing issues and PRs from loss of repository access", async () => {
+  const unavailable = { type: "NOT_FOUND" };
+  await withProject("https://github.com/org/a.git", async cwd => {
+    const query = { source: "repository", state: "all", number: 42 } as const;
+    const missing = await account(async () => json({
+      data: { repository: { hasIssuesEnabled: true, issueOrPullRequest: null } },
+      errors: [{ ...unavailable, path: ["repository", "issueOrPullRequest"] }],
+    }));
+    expect((await listIssuePage(missing, query, cwd)).items).toEqual([]);
+    const pull = await account(async () => json({
+      data: { repository: { hasIssuesEnabled: true, issueOrPullRequest: { __typename: "PullRequest" } } },
+    }));
+    expect((await listIssuePage(pull, query, cwd)).items).toEqual([]);
+    const revoked = await account(async () => json({
+      data: { repository: null }, errors: [{ ...unavailable, path: ["repository"] }],
+    }));
+    await expect(listIssuePage(revoked, query, cwd)).rejects.toThrow("access:");
+    await expect(listIssuePage(missing, { ...query, source: "assigned" }, cwd)).rejects.toThrow("Invalid Issues request");
+    await expect(listIssuePage(missing, { ...query, cursor: "another-page" }, cwd)).rejects.toThrow("Invalid Issues request");
+  });
+});
+
 test("AC13 a repository cursor follows GitHub's repository links and cannot be replayed for another repository", async () => {
   const paths: string[] = [];
   const auth = await account(async (url) => {

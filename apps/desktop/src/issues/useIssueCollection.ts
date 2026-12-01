@@ -32,6 +32,9 @@ export function useIssueCollection(cwd: string, login: string, source: IssueList
   const owner = target?.owner;
   const number = target?.number;
   const { state, since, sort } = filters;
+  const exact = source === "repository" && /^#?\d+$/.test(filters.text.trim())
+    ? Number(filters.text.trim().replace(/^#/, "")) : 0;
+  const issueNumber = exact > 0 && exact <= 2_147_483_647 ? exact : undefined;
 
   const invalidate = useCallback((message: string) => {
     newest.current++;
@@ -61,6 +64,7 @@ export function useIssueCollection(cwd: string, login: string, source: IssueList
       } else {
         const page = await request<IssuePage<IssueSummary>>(cwd, login, "list", {
           source, state, sort, ...(since ? { updatedSince: since + "T00:00:00Z" } : {}), cursor: next,
+          ...(!append && issueNumber !== undefined ? { number: issueNumber } : {}),
         });
         result = { viewer: page.viewer, rows: page.items.map(issue => ({ issue })), nextCursor: page.nextCursor, incomplete: page.incomplete, readAt: new Date() };
       }
@@ -81,14 +85,17 @@ export function useIssueCollection(cwd: string, login: string, source: IssueList
     } finally {
       if (newest.current === generation) { loading.current = false; setBusy(false); }
     }
-  }, [cwd, login, source, owner, number, state, since, sort, request, viewer, denied]);
+  }, [cwd, login, source, owner, number, state, since, sort, issueNumber, request, viewer, denied]);
 
   useEffect(() => {
     cursor.current = null;
     setSnapshot(null);
-    void load();
-    return () => { newest.current++; };
-  }, [load]);
+    setBusy(true);
+    setError("");
+    const pending = issueNumber === undefined ? undefined : window.setTimeout(() => void load(), 250);
+    if (pending === undefined) void load();
+    return () => { window.clearTimeout(pending); newest.current++; };
+  }, [load, issueNumber]);
 
   return { snapshot, busy, error, load, invalidate, setSnapshot };
 }

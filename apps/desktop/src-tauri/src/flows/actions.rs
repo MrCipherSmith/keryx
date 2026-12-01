@@ -37,6 +37,7 @@ pub enum FlowAction {
     TaskDone { task_id: String },
     Freeze,
     Next,
+    CheckComplete,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -111,6 +112,7 @@ pub fn build_argv(package: &str, action: &FlowAction) -> Result<Vec<String>, Str
         FlowAction::Unblock => push(&["unblock", dir]),
         FlowAction::Freeze => push(&["freeze", dir]),
         FlowAction::Next => push(&["next", dir, "--json"]),
+        FlowAction::CheckComplete => push(&["check-complete", dir, "--json"]),
         FlowAction::Block { reason } => push(&["block", dir, "--reason", validate_text("reason", reason)?]),
         FlowAction::TaskAdd { title, kind } => push(&[
             "task",
@@ -231,6 +233,10 @@ mod tests {
         );
         assert_eq!(build_argv(DIR, &act(json!({"type":"freeze"}))).unwrap(), s(&["flow", "freeze", DIR]));
         assert_eq!(build_argv(DIR, &act(json!({"type":"next"}))).unwrap(), s(&["flow", "next", DIR, "--json"]));
+        assert_eq!(
+            build_argv(DIR, &act(json!({"type":"checkComplete"}))).unwrap(),
+            s(&["flow", "check-complete", DIR, "--json"])
+        );
     }
 
     #[test]

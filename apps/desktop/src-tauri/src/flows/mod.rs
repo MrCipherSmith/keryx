@@ -298,13 +298,17 @@ pub async fn flows_action(
         remote.require_cwd(&cwd)?;
         return tauri::async_runtime::spawn_blocking(move || remote.flow_action(&dir, &action)).await.map_err(|e| e.to_string())?;
     }
+    let root = app.state::<crate::panels::PanelRoots>().require_project(view.label(), &cwd)?;
     // Everything here blocks (the listing, the first login-env capture, the
     // settings file, keryx itself): none of it runs on an async worker.
     tauri::async_runtime::spawn_blocking(move || {
-        let argv = prepare_action(Path::new(&cwd), &dir, &action)?;
-        let env = app.state::<AppState>().environment().clone();
+        let argv = prepare_action(&root, &dir, &action)?;
+        let mut env = app.state::<AppState>().environment().clone();
+        if action == actions::FlowAction::CheckComplete {
+            env.extend(crate::review::project_github_env(&app, &root)?);
+        }
         let settings = settings::load_settings(&app);
-        actions::run_action(&cwd, argv, env, &settings)
+        actions::run_action(&root.to_string_lossy(), argv, env, &settings)
     })
     .await
     .map_err(|e| e.to_string())?

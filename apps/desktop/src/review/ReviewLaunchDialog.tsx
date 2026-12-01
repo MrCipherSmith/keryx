@@ -36,7 +36,7 @@ export type ReviewLaunchDialogProps = {
   defaultFlow?: string;
   models: readonly ReviewLaunchModel[];
   onApply: (key: DeskRunKey, revision: DeskRevision, options: DeskReviewOptions) => Promise<void>;
-  onClose: () => void;
+  onClose: (reason: "cancel" | "started") => void;
 } & (
   | { initialTarget?: string; loadTargets: (hint?: string, signal?: AbortSignal) => Promise<ReviewLaunchTargetResult>; fixedTarget?: never }
   | { initialTarget?: never; loadTargets?: never; fixedTarget: Omit<DeskRunKey, "number"> & { card: ReviewCard } }
@@ -270,7 +270,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
           }), ...(flow && { flowId: flow }), ...(orchestrator && autoPublish && { autoPublish: true }),
           ...Object.fromEntries(limitFields.filter(field => field.number > 0).map(field => [field.key, field.number])),
         });
-      if (live.current) onClose();
+      if (live.current) onClose("started");
     } catch (cause) {
       if (live.current) {
         applyingRef.current = false;
@@ -286,8 +286,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
     setApplyError("");
     setLookup({ hint });
   }
-  return createPortal(<div className="review-launch-overlay"><Dialog title="Run review" icon="pr" width={680} onClose={applying ? null : onClose} footer={<>
-    <button type="button" className="btn btn-sm" disabled={applying} onClick={onClose}>Cancel</button>
+  const cancel = () => onClose("cancel");
+  return createPortal(<div className="review-launch-overlay"><Dialog title="Run review" icon="pr" width={680} onClose={applying ? null : cancel} footer={<>
+    <button type="button" className="btn btn-sm" disabled={applying} onClick={cancel}>Cancel</button>
     <button type="button" className="btn btn-sm btn-primary" disabled={applying || !valid || card?.state !== "open" || !card?.baseSha || !card?.headSha}
       onClick={() => void apply()}>{applying ? "Starting review…" : "Start review"}</button>
   </>}>

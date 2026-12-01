@@ -27,7 +27,7 @@ export interface PrWork {
  * The Keryx work row of a PR card or list row: three slots in a fixed order (review, Flow, session), the
  * same elements whether a slot holds a link or its labelled action, in a row of fixed height.
  */
-export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: PrWork; onReview: (card: ReviewCard) => void }) {
+export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: PrWork; onReview: (card: ReviewCard, trigger: HTMLButtonElement) => void }) {
   const subject = prSubject(card, work.repo, work.repositoryId);
   const sessions = work.index.sessions(subject);
   const flow = work.index.flows(card, sessions)[0];
@@ -65,7 +65,7 @@ export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: Pr
   return <div className="pr-work-row" role="group" aria-label={`Keryx work${of}`}>
     <span className="pr-work-slot" data-slot="review">
       <button type="button" className={"pr-work-link" + (state ? "" : " is-empty") + (waitsOnViewer ? " is-attention" : "")} title={reviewTitle}
-        aria-label={reviewText + of} disabled={!canReview} onClick={() => onReview(card)}>{reviewText}</button>
+        aria-label={reviewText + of} disabled={!canReview} onClick={event => onReview(card, event.currentTarget)}>{reviewText}</button>
     </span>
     <span ref={flowSlot} className="pr-work-slot" data-slot="flow">
       {offer ? <FlowOffer offer={offer} of={of} work={work} onAct={() => { refocusFlow.current = true; }} /> :
