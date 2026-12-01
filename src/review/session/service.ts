@@ -6,7 +6,7 @@ import { readDeskReviewerProgress } from "../desk-reviewer-progress";
 import { DeskRunStore, deskRunRoot } from "../desk-run-store";
 import type { DeskRun, DeskRunKey } from "../desk-run-types";
 
-export { stopManagedReviewRound } from "../review-state";
+export { hasReadySoloReview, stopManagedReviewRound } from "../review-state";
 
 export type SessionReviewAttempt = { key: DeskRunKey; run: DeskRun };
 const MAX_ATTEMPTS = 10;

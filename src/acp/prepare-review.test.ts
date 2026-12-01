@@ -1,4 +1,6 @@
-import { openReviewRound, readReviewState } from "../review/review-state";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openReviewRound, readReviewState, updateReviewRound } from "../review/review-state";
 import { expect, test } from "bun:test";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { callsOf, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
@@ -91,5 +93,39 @@ test.each(["managed stop", "unrelated stop", "disconnect"] as const)("only an ex
       expect((await h.waitFor(frame => frame.id === prompt)).result).toMatchObject({ stopReason: "cancelled" });
     }
     expect((await readReviewState(h.projectDir, review.id))?.rounds[0]?.state).toBe(reason === "managed stop" ? "paused" : "planning");
+  } finally { await h.end(); }
+}, 15_000);
+
+test.each([
+  ["the current solo verdict", true, true, "approve", "b", false],
+  ["no verdict", true, true, undefined, "b", true],
+  ["another revision", true, true, "approve", "c", true],
+  ["an orchestrated verdict", false, true, "approve", "b", true],
+  ["another session's verdict", true, false, "approve", "b", true],
+] as const)("the ACP completion gate respects %s", async (_case, solo, owned, verdict, head, shouldNudge) => {
+  const h = shellHarness({ storedMode: "trust", rounds: [
+    toolRound("lookup", "shell_exec", { command: "keryx review status still-open" }),
+    textRound("Local review was checked."), textRound("No further changes."),
+  ] });
+  try {
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+    const pkg = join(h.projectDir, ".metaproject", "reviews", "still-open");
+    await mkdir(pkg, { recursive: true });
+    await writeFile(join(pkg, "manifest.json"), JSON.stringify({
+      reviewId: "still-open", mode: "review-flow", status: "draft",
+    }));
+    const { review } = await openReviewRound(h.projectDir, {
+      pr: { repo: "org/repo", number: 7, url: "https://github.com/org/repo/pull/7" },
+      viewer: "lee", sessionId: owned ? sessionId : "other-session", ...revision, source: "desktop",
+      settingsKey: JSON.stringify({ mode: "manual", orchestrator: !solo, adaptive: false, modelPools: { strong: [], middle: [], light: [] } }),
+    });
+    await updateReviewRound(h.projectDir, review.id, { state: "dispatching" });
+    if (verdict) await updateReviewRound(h.projectDir, review.id, { state: "ready", verdict });
+    const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Finish review." }],
+      _meta: { keryx: { managedReview: { reviewId: review.id, round: 1, ...revision, headSha: head.repeat(40) } } } });
+    expect((await h.waitFor(frame => frame.id === prompt)).result).toMatchObject({ stopReason: "end_turn" });
+    expect(JSON.stringify(h.frames).includes("Review not complete")).toBe(shouldNudge);
   } finally { await h.end(); }
 }, 15_000);
