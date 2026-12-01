@@ -92,6 +92,9 @@ test("AC9 one action initializes verified issue source and base and supplies a p
   expect(stored.status).toBe("initializing");
   expect(await readFile(path.join(flowsRoot(ref.cwd), ref.flowDir, "context.md"), "utf8")).toContain(issue.body);
   expect(result.initialTurn?.text).toContain("prepare-only");
+  const issueRequest = JSON.stringify({ ref: issue.ref });
+  expect(result.initialTurn?.text).toContain(`keryx issues detail --login 'reader' --request '${issueRequest}' --json`);
+  expect(result.initialTurn?.text).toContain(`keryx issues comments --login 'reader' --request '${issueRequest}' --json`);
   const dir = sessionDir(project.cwd, result.session!.sessionId, dataDir);
   expect(acceptIssueTurn(dir, issueContextForSession(dir,dataDir), result.initialTurn!.launchId, result.initialTurn!.text)).toBe(true);
   expect(issueTurnReceipt(dir)?.prompt).toBe(result.initialTurn!.text);

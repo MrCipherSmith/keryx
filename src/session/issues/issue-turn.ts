@@ -2,6 +2,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createOwnerOnlyFileExclusive, writeOwnerOnlyFileAtomic } from "../../lib/config-dir";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../../lib/ask-user-contract";
+import { shellQuote } from "../../lib/shell-quote";
 import { sessionLeaseState } from "../lease";
 import { issueDigest } from "../../integrations/issue-context/service";
 import { issueContextForSession, privateJson, type BoundIssue } from "./issue-session";
@@ -13,10 +14,16 @@ export function issuePreparationPrompt(bound: BoundIssue): string {
   if (bound.preparationPrompt) return bound.preparationPrompt;
   const { launch } = bound;
   if (!launch.flow) throw new Error("Bind a Flow before preparing it.");
+  const issueReadArgs = `--login ${shellQuote(launch.viewer.login)} --request ${shellQuote(JSON.stringify({ ref: launch.issue }))} --json`;
   return [
     `Prepare existing Flow ${launch.flow.id} (${launch.flow.flowDir}) for ${launch.issue.url} in this session.`,
     "Use the project flow-orchestrator in prepare-only mode. Read the existing discussion, issue context, project instructions and skills.",
-    `Use the verified source in context.md for every worker. For additional GitHub issue reads use keryx issues detail/comments with --login ${launch.viewer.login} and the confirmed issue ref. Never use ambient gh identity for this source.`,
+    "Use the verified source in context.md for every worker. For additional GitHub reads, use the following commands with the verified issue reference and account:",
+    "```sh",
+    `keryx issues detail ${issueReadArgs}`,
+    `keryx issues comments ${issueReadArgs}`,
+    "```",
+    "Never use ambient gh identity for this source.",
     "Verify the source, collect relevant project context, write the concrete plan and verifiable acceptance criteria and register implementation tasks through the Flow CLI.",
     "When editing the plan with apply_patch, supply a unified diff with file headers and numbered hunks. If a write fails, correct it and read back the saved plan, criteria and tasks before reporting that preparation is complete.",
     "Act as the coordinator. Consolidate reviewer questions, reuse earlier answers, and ask the operator in this session only if essential.",
