@@ -1,0 +1,7 @@
+{
+  "name": "keryx-desktop-flow-qa",
+  "private": true,
+  "scripts": {
+    "test": "bun test"
+  }
+}
