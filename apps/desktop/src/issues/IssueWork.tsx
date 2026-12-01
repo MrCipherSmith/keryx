@@ -5,10 +5,11 @@ import { isTauri, invoke, listen } from "../platform/backend";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { requestIssues } from "../platform/issues";
 import { errMessage } from "../lib/format";
+import type { IssueOriginRequest } from "./IssueOriginDetail";
 
 export type WorkAction = "open-session" | "prepare-flow" | "open-flow";
-interface Intent { action: WorkAction; login: string; ref: IssueRef; flowDir?: string }
-interface Choice { signal: AbortSignal; intent: Intent; projects?: string[]; flows?: IssueFlowRef[] }
+interface Intent { action: WorkAction; login: string; ref: IssueRef; flowDir?: string; origin?: IssueOriginRequest }
+interface Choice { signal: AbortSignal; intent: Intent; checkout?: string; projects?: string[]; flows?: IssueFlowRef[] }
 interface Host {
   cwd: string;
   ready: boolean;
@@ -24,6 +25,7 @@ export function useIssueWork(host: Host, request = requestIssues) {
   const current = useRef(host);
   current.current = host;
   const [choice, setChoice] = useState<Choice | null>(null);
+  const consumedChoice = useRef<Choice | null>(null);
   const scope = useRef({ login: undefined as string | undefined, controller: new AbortController() });
   const setViewer = useCallback((login?: string) => {
     scope.current.controller.abort();
@@ -39,44 +41,61 @@ export function useIssueWork(host: Host, request = requestIssues) {
     const {login, controller: {signal}} = scope.current;
     if (signal.aborted || (login !== undefined && login !== intent.login)) return;
     const {cwd, showSession, showFlow, canPrepare} = current.current;
-    const params = {ref: intent.ref, flowDir: intent.flowDir, ...(selected ? {selectedCwd:cwd} : {})};
+    const origin = intent.origin;
+    const sourceFlow = origin && "flowDir" in origin ? origin.flowDir : undefined;
+    const selectedFlow = intent.flowDir ?? sourceFlow;
+    const pinned = selected || origin !== undefined;
+    const params = {ref: intent.ref, flowDir: selectedFlow, ...(pinned ? {selectedCwd:cwd} : {})};
     const workspace = await request<IssueWorkspace>(cwd, intent.login, "workspace", params);
     if (signal.aborted) return;
     const projects = workspace.projects.map(p => p.cwd);
-    if (!selected && projects.length !== 1) {
+    if (!pinned && projects.length !== 1) {
       setChoice({ signal, intent, projects });
       return;
     }
-    const target = selected ? cwd : projects[0]!;
+    const target = pinned ? cwd : projects[0]!;
     if (target !== cwd) {
       await transfer(target, intent);
       return;
     }
-    if (selected && workspace.problem && ["project_required", "project_ambiguous", "account_mismatch"].includes(workspace.problem.code)) throw new Error(workspace.problem.message);
-    if (intent.action !== "open-session" && !intent.flowDir && workspace.flows.length > 1) {
-      setChoice({signal, intent, flows:workspace.flows});
+    if (pinned && workspace.problem && ["project_required", "project_ambiguous", "account_mismatch"].includes(workspace.problem.code)) throw new Error(workspace.problem.message);
+    const checkout = workspace.checkout?.cwd ?? cwd;
+    const originSession = origin && "sessionId" in origin ? origin.sessionId : undefined;
+    if (originSession && (workspace.session?.sessionId !== originSession || workspace.session.project.cwd !== checkout))
+      throw new Error("The originating session is unavailable in this checkout. Reopen it from Sessions.");
+    if (originSession && intent.action === "open-session") {
+      await showSession(originSession, undefined, !!workspace.question, signal);
       return;
     }
-    const linked = workspace.flows.find(f => f.flowDir === (intent.flowDir ?? workspace.launch?.flow?.flowDir)) ?? (workspace.flows.length === 1 ? workspace.flows[0] : undefined);
-    if (intent.action === "prepare-flow" && linked && linked.cwd !== cwd) {
-      await transfer(linked.cwd, {...intent, flowDir: linked.flowDir});
+    const originFlow = sourceFlow !== undefined && sourceFlow === selectedFlow;
+    const flowDir = selectedFlow ?? (originSession ? workspace.launch?.flow?.flowDir : undefined);
+    if (intent.action !== "open-session" && !flowDir && workspace.flows.length > 1) {
+      setChoice({signal, intent, checkout, flows:workspace.flows});
+      return;
+    }
+    const linked = workspace.flows.find(f => f.flowDir === (flowDir ?? workspace.launch?.flow?.flowDir)
+      && (!originFlow || f.cwd === checkout));
+    if (originFlow && intent.action !== "open-session" && !linked)
+      throw new Error("The originating Flow is unavailable in this checkout. Reopen it from Flows.");
+    const flow = linked ?? (!flowDir && workspace.flows.length === 1 ? workspace.flows[0] : undefined);
+    if (intent.action === "prepare-flow" && flow && flow.cwd !== checkout) {
+      await transfer(flow.cwd, {...intent, origin: undefined, flowDir: flow.flowDir});
       return;
     }
     if (intent.action === "open-flow") {
-      const flow = workspace.flows.find(f => !intent.flowDir || f.flowDir === intent.flowDir);
       if (!flow) throw new Error("The linked Flow is unavailable. Refresh the issue.");
-      if (flow.cwd !== cwd) await transfer(flow.cwd, {...intent, flowDir:flow.flowDir});
+      if (flow.cwd !== checkout) await transfer(flow.cwd, {...intent, origin: undefined, flowDir: flow.flowDir});
       else showFlow(flow.flowDir);
       return;
     }
     if (intent.action === "prepare-flow" && !canPrepare) throw new Error(sshHost ? `Update Keryx on ${sshHost} to prepare issue Flows.` : "This session provider cannot prepare issue Flows. Select the bundled Keryx CLI in Settings.");
-    const result = await request<IssueWorkspace>(cwd, intent.login, intent.action, {...params, selectedCwd:cwd});
+    const result = await request<IssueWorkspace>(cwd, intent.login, intent.action, {...params, flowDir, selectedCwd:cwd});
     if (signal.aborted) return;
     const inspecting = intent.action === "open-session" && result.session && result.problem && ["resume_required", "launch_outcome_unknown"].includes(result.problem.code);
     if (result.problem && !inspecting) throw new Error(result.problem.message);
     if (!result.session) throw new Error("Keryx could not open the linked session. Refresh the issue and try again.");
-    if (result.session.project.cwd !== cwd) {
-      await transfer(result.session.project.cwd, intent);
+    if (result.session.project.cwd !== checkout) {
+      await transfer(result.session.project.cwd, {...intent, origin: undefined});
       return;
     }
     await showSession(result.session.sessionId, intent.action === "prepare-flow" ? result.initialTurn : undefined, !!result.question, signal);
@@ -106,9 +125,10 @@ export function useIssueWork(host: Host, request = requestIssues) {
   }, [host.ready, host.cwd, run]);
 
   const select = (target: string, intent: Intent, folder: boolean) => {
-    if (!choice || choice.signal.aborted) return;
+    if (!choice || choice.signal.aborted || consumedChoice.current === choice) return;
+    consumedChoice.current = choice;
     setChoice(null);
-    const promise = folder && target !== host.cwd ? transfer(target, intent) : run(intent,true);
+    const promise = folder && target !== (choice.checkout ?? host.cwd) ? transfer(target, {...intent, origin: undefined}) : run(intent,true);
     void promise.catch(error => { if (!choice.signal.aborted) current.current.notifyError(errMessage(error)); });
   };
   const chooser = choice && <Dialog title={choice.projects ? "Choose the issue checkout" : "Choose the linked Flow"} icon="folderOpen" onClose={() => setChoice(null)}>

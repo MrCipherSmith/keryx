@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
-import { type IssueDetail as Detail, type IssueViewer } from "../../../../src/integrations/issues-contract";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type IssueDetail as Detail, type IssueRef, type IssueViewer } from "../../../../src/integrations/issues-contract";
 import { errMessage } from "../lib/format";
 import { requestIssues } from "../platform/issues";
-import { IssueDetail, type WorkProps } from "./IssueDetail";
+import { IssueDetail } from "./IssueDetail";
+import type { WorkAction } from "./IssueWork";
 import { isAccessError } from "./useIssueCollection";
 
 export type IssueOriginRequest = { sessionId: string } | { flowDir: string };
-interface Props extends WorkProps {
+interface Props {
   cwd: string;
   login: string;
   origin: IssueOriginRequest;
+  onWork: (action: WorkAction, ref: IssueRef, origin: IssueOriginRequest) => Promise<void>;
   close: () => void;
   onAccessDenied?: () => void;
   request?: typeof requestIssues;
@@ -23,6 +25,7 @@ export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessD
   const [workError, setWorkError] = useState("");
   const [attempt, retry] = useState(0);
   const [busy, setBusy] = useState(false);
+  const opening = useRef(false);
   const loseAccess = useCallback((reason: string) => {
     if (isAccessError(reason)) onAccessDenied?.();
     setResult(null); setWorkError(""); setError(reason);
@@ -37,12 +40,13 @@ export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessD
     return () => { live = false; };
   }, [cwd, login, origin, attempt, loseAccess, request]);
   const row = result?.issue;
-  const work = async (action: "open-session" | "open-flow" | "prepare-flow") => {
-    if (!row || busy) return;
+  const work = async (action: WorkAction) => {
+    if (!row || opening.current) return;
+    opening.current = true;
     setBusy(true);
     setWorkError("");
     try {
-      await onWork(action, row.ref, "flowDir" in origin ? origin.flowDir : undefined);
+      await onWork(action, row.ref, origin);
       if (action === "prepare-flow") retry(n => n + 1);
     }
     catch (reason) {
@@ -52,7 +56,7 @@ export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessD
         setWorkError(message);
         if (action === "prepare-flow") retry(n => n + 1);
       }
-    } finally { setBusy(false); }
+    } finally { opening.current = false; setBusy(false); }
   };
   return <div className="issue-workspace issue-origin">
     {workError && <p role="alert">{workError}</p>}

@@ -67,6 +67,8 @@ export interface WatcherSnapshot {
   events: WatcherEvent[];
   /** Filled from the operating system by the control command. */
   installed: boolean;
+  /** The host executing the watcher, which can differ from the Desktop host. */
+  timer?: { backend: "launchd" | "systemd"; host: string } | undefined;
 }
 
 export const DEFAULT_WATCHER_MINUTES = 5;

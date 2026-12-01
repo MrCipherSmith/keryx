@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { withFileLock } from "../lib/fs";
@@ -20,7 +20,8 @@ import {
   verifyWatcherTimerTools,
   watcherLabel,
   watcherProgram,
-} from "../review/watch-launchd";
+} from "../review/watch-timer";
+import { verifySystemdWatcher } from "../review/watch-systemd";
 import { keryxDataDir } from "../session/paths";
 import type { ScheduleHost } from "../trigger/install";
 
@@ -95,17 +96,21 @@ export async function requestWatch(
 ): Promise<WatcherSnapshot> {
   const { action } = request;
   const installing = action === "enable" || action === "resume";
-  if (installing && (host.platform ?? process.platform) !== "darwin")
-    throw new Error("configuration: A local Review watcher requires macOS launchd.");
+  const platform = host.platform ?? process.platform;
+  if (installing && platform !== "darwin" && platform !== "linux")
+    throw new Error("configuration: The Review watcher needs macOS launchd or Linux systemd.");
   const order = installing || action === "pause" ? beginWatcherOperation() : 0;
-  const systemEnv = (host.platform ?? process.platform) === "darwin" ? watcherDiscoveryEnvironment() : undefined;
+  const timer = platform === "linux" || platform === "darwin"
+    ? { backend: platform === "linux" ? "systemd" as const : "launchd" as const, host: hostname() }
+    : undefined;
+  const systemEnv = timer ? watcherDiscoveryEnvironment() : undefined;
   const project = await (discovery.primary ?? mainCheckout)(cwd, systemEnv);
   let key = request.key;
   if (!key) {
     const keys = listConfiguredWatchers(project);
     if (keys.length > 1)
       throw new Error("configuration: Reconnect to GitHub and select the repository to manage its watcher.");
-    if (!keys.length) return disabled;
+    if (!keys.length) return { ...disabled, timer };
     key = keys[0]!;
   }
   const target = key;
@@ -119,7 +124,7 @@ export async function requestWatch(
   if (action === "status") {
     const snapshot = readWatcher(project, target);
     if (snapshot.state !== "disabled") snapshot.installed = await watcherInstalled(project, target, host);
-    return scopedStatus(project, request.key, snapshot, verify);
+    return scopedStatus(project, request.key, { ...snapshot, timer }, verify);
   }
   const lock = path.join(keryxDataDir(), "review-watch", watcherLabel(project, target) + ".lock");
   if (action === "pause") {
@@ -128,16 +133,17 @@ export async function requestWatch(
       if (snapshot.state !== "disabled") snapshot.installed = await reconcileWatcherTimer(project, target, host);
       return snapshot;
     }, { timeoutMs: 45_000 });
-    return scopedStatus(project, request.key, paused, verify);
+    return scopedStatus(project, request.key, { ...paused, timer }, verify);
   }
   if (action === "resume" && readWatcher(project, target).state === "disabled")
     throw new Error("configuration: Enable this watcher before resuming it.");
+  if (platform === "linux") await verifySystemdWatcher(host);
   const checkouts = await (discovery.worktrees ?? watcherWorktrees)(cwd);
   if (checkouts[0] !== project)
     throw new Error("configuration: The primary checkout changed during verification. Try again from Review.");
   const program = await watcherProgram(checkouts, host);
   const commonDir = await reviewGitCommonDir(project, { ...program.env, HOME: homedir() });
-  // The interactive credentials and the credentials launchd can use must both authorize this project.
+  // The interactive credentials and the credentials available to the scheduler must both authorize this project.
   if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN)
     await verify(project, target, { ...program.env, HOME: homedir(), GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN });
   await verify(project, target, { ...program.env, HOME: homedir() });
@@ -147,7 +153,7 @@ export async function requestWatch(
     const minutes = request.minutes ?? readWatcher(project, target).intervalMinutes;
     configureWatcher(project, target, minutes, commonDir ? { project: commonDir, order } : undefined);
     const installed = await reconcileWatcherTimer(project, target, host, { minutes, program });
-    return { ...readWatcher(project, target), installed };
+    return { ...readWatcher(project, target), installed, timer };
   }, { timeoutMs: 45_000 });
 }
 

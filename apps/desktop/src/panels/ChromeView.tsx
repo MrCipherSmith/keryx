@@ -42,8 +42,9 @@ export function ChromeView({ tab, io = hostIo }: { tab: number; io?: ChromeViewI
         const bitmap = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
         try {
           // A draw that outlived its time limit never paints over a newer frame.
-          if (f.seq < drawn) return;
+          if (c !== canvas.current || f.tab !== tabRef.current || f.seq < drawn) return;
           drawn = f.seq;
+          last.current = f;
           const dpr = window.devicePixelRatio || 1;
           const w = Math.max(1, Math.round(c.clientWidth * dpr));
           const h = Math.max(1, Math.round(c.clientHeight * dpr));
@@ -57,10 +58,7 @@ export function ChromeView({ tab, io = hostIo }: { tab: number; io?: ChromeViewI
         }
       },
     });
-    void ioRef.current.frames((f) => {
-      last.current = f;
-      pump.push(f);
-    }).catch(() => {});
+    void ioRef.current.frames(pump.push).catch(() => {});
     return () => pump.stop();
   }, []);
 
@@ -83,7 +81,7 @@ export function ChromeView({ tab, io = hostIo }: { tab: number; io?: ChromeViewI
       if (document.activeElement !== k) r.focus({ preventScroll: true });
     };
     const point = (e: MouseEvent) => {
-      const f = last.current;
+      const f = last.current?.tab === tab ? last.current : null;
       const r = c.getBoundingClientRect();
       return pagePoint(e, r, f?.width || r.width, f?.height || r.height);
     };
@@ -210,7 +208,7 @@ export function ChromeView({ tab, io = hostIo }: { tab: number; io?: ChromeViewI
 
   return (
     <div ref={root} className="chrome-view" tabIndex={-1}>
-      <canvas ref={canvas} aria-label="Page" data-testid="chrome-view" />
+      <canvas key={tab} ref={canvas} aria-label="Page" data-testid="chrome-view" />
       <textarea ref={keys} className="chrome-keys" aria-label="Page keyboard input" autoCapitalize="off" autoCorrect="off" spellCheck={false} tabIndex={-1} />
     </div>
   );

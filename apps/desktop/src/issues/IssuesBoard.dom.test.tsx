@@ -230,9 +230,69 @@ test("AC11 source issue can resume the same package and removes the action after
     onWork: async (...args) => { operations.push(args); accepted = true; },
   })); });
   await click(button("Resume preparation"));
-  expect(operations).toEqual([["prepare-flow", issue.ref, origin.flowDir]]);
+  expect(operations).toEqual([["prepare-flow", issue.ref, origin]]);
   expect(host.textContent).not.toContain("Resume preparation");
   expect(button("Open Flow")).not.toBeUndefined();
+});
+
+test("a source Issue returns to the exact session and Flow of the current checkout", async () => {
+  const { IssueOriginDetail } = await import("./IssueOriginDetail");
+  const { useIssueWork } = await import("./IssueWork");
+  const checkout = { cwd: "/private/checkout" };
+  const other = { cwd: "/other/checkout" };
+  const originSession = { sessionId: "original" };
+  const originFlow = { flowDir: "issue-flow" };
+  const calls: { action: IssuesAction; args: object }[] = [];
+  const opened: string[] = [];
+  let problem: {code: string; message: string} | undefined;
+  const request: typeof requestIssues = async <T,>(_cwd: string, _login: string, action: IssuesAction, args: object) => {
+    calls.push({action, args});
+    if (action === "origin") return {viewer, issue: {...issue, body: "Linked issue"}} as T;
+    if (action === "comments") return page([]) as T;
+    if (action !== "workspace") throw new Error("A return must not allocate an issue session");
+    const flows = [
+      {flowDir: "other-flow", cwd: checkout.cwd, status: "ready"},
+      {...originFlow, cwd: checkout.cwd, status: "ready"},
+    ];
+    return {
+      viewer, issue: issue.ref, projects: [other, checkout],
+      ...(problem ? {flows: [], problem} :
+        {checkout, flows, session: {...originSession, project: checkout}, launch: {flow: flows[1]}}),
+    } as T;
+  };
+  function Origin({origin}: {origin: {sessionId: string} | {flowDir: string}}) {
+    const work = useIssueWork({
+      cwd: "/checkout", ready: false, canPrepare: true, notifyError: () => {},
+      showFlow: dir => opened.push(dir), showSession: async id => {opened.push(id);},
+    }, request);
+    return createElement("div", null, work.chooser, createElement(IssueOriginDetail, {
+      cwd: "/checkout", login: viewer.login, origin, request, close: () => {},
+      onWork: (action, ref, source) => work.run({action, ref, login: viewer.login, origin: source}),
+    }));
+  }
+  const renderOrigin = (origin: {sessionId: string} | {flowDir: string}) =>
+    act(async () => {root.render(createElement(Origin, {origin, key: JSON.stringify(origin)}));});
+  await renderOrigin(originSession);
+  const open = button("Open session");
+  await act(async () => {open.click(); open.click();});
+  expect(opened).toEqual(["original"]);
+  expect(calls.filter(({action}) => action === "workspace")).toEqual([
+    {action:"workspace", args:{ref:issue.ref, flowDir:undefined, selectedCwd:"/checkout"}},
+  ]);
+  expect(host.textContent).not.toContain("Choose the issue checkout");
+  await click(button("Open Flow"));
+  expect(opened).toEqual(["original", "issue-flow"]);
+  await renderOrigin(originFlow);
+  await click(button("Open Flow"));
+  expect(opened).toEqual(["original", "issue-flow", "issue-flow"]);
+  problem = {code: "account_mismatch", message: "Select the account connected to this checkout."};
+  await click(button("Open Flow"));
+  expect(host.textContent).toContain("Select the account connected to this checkout.");
+  problem = {code: "project_ambiguous", message: "Open a matching checkout to work on this issue."};
+  await click(button("Open Flow"));
+  expect(host.textContent).toContain("Open a matching checkout to work on this issue.");
+  expect(host.textContent).not.toContain("Choose the issue checkout");
+  expect(opened).toHaveLength(3);
 });
 
 test("AC3 switching viewer while opening a private issue invalidates the workspace and the admitted navigation", async () => {

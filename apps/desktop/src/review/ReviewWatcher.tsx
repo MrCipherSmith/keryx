@@ -108,6 +108,7 @@ export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = t
         {snapshot && <>
           <dl className="watcher-facts">
             <dt>Status</dt><dd>{label}</dd>
+            {snapshot.timer && <><dt>Host</dt><dd>{snapshot.timer.host} · {snapshot.timer.backend}</dd></>}
             {configured && <>
               <dt>Schedule</dt><dd>Every {snapshot.intervalMinutes} {snapshot.intervalMinutes === 1 ? "minute" : "minutes"}</dd>
               <dt>System timer</dt><dd>{snapshot.installed ? "Loaded" : "Unloaded"}</dd>
@@ -120,7 +121,9 @@ export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = t
           {!target && <p>Reconnect to GitHub to manage the interval and view PR activity.</p>}
           {canConfigure && <p>{snapshot.state === "paused"
             ? "Resuming starts a fresh baseline. Changes made during the pause are skipped."
-            : "Checks PRs while this Mac is awake and you are signed in, even after you quit Desktop."}</p>}
+            : snapshot.timer?.backend === "systemd"
+              ? "Runs on the project host even after you quit Desktop. The next interval starts when the current poll and its review workers finish."
+              : "Checks PRs while the project host is awake and you are signed in, even after you quit Desktop."}</p>}
           <div className="watcher-controls">
             {canConfigure && snapshot.state !== "paused" && <label>Poll interval (minutes)
               <input type="number" className="input" min={1} max={1440} step={1} value={minutes}

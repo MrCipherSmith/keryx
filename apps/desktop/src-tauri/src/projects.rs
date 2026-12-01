@@ -300,8 +300,7 @@ fn navigation_guarded(app: &AppHandle, label: &str) -> WebviewBuilder<tauri::Wry
 pub fn create_main_window(app: &AppHandle) -> Result<(), String> {
     let window = build_host_window(app, MAIN_WINDOW)?;
     let view = add_view(app, &window, None)?;
-    bring_to_front(app, &window, &view);
-    Ok(())
+    bring_to_front(app, &window, &view)
 }
 
 /// A new host window showing `cwd`.
@@ -315,7 +314,10 @@ pub fn open_in_new_window(app: &AppHandle, cwd: String) -> Result<(), String> {
             return Err(e);
         }
     };
-    bring_to_front(app, &window, &view);
+    if let Err(error) = bring_to_front(app, &window, &view) {
+        let _ = window.close();
+        return Err(error);
+    }
     broadcast(app);
     Ok(())
 }
@@ -326,7 +328,14 @@ fn broadcast(app: &AppHandle) {
 
 /// Show `target` in `window` and hide the view it replaces (its keryx keeps running), with the
 /// browser tabs of each following its project; the window's title becomes the target's.
-fn bring_to_front(app: &AppHandle, window: &Window, target: &Webview) {
+fn bring_to_front(app: &AppHandle, window: &Window, target: &Webview) -> Result<(), String> {
+    // A newly attached child can finish loading while its parent is occluded.
+    // Apply the host's current content size on activation instead of relying
+    // on the first native resize event to lay out the layer tree.
+    let size = window.inner_size().map_err(|e| e.to_string())?;
+    target.set_bounds(Rect { position: PhysicalPosition::new(0, 0).into(), size: size.into() })
+        .map_err(|e| format!("Could not lay out the project view: {e}"))?;
+    target.show().map_err(|e| format!("Could not show the project view: {e}"))?;
     let state = app.state::<ProjectWindows>();
     let (previous, title) = {
         let mut inner = state.inner.lock().unwrap();
@@ -334,8 +343,7 @@ fn bring_to_front(app: &AppHandle, window: &Window, target: &Webview) {
         let title = inner.by_label.get(target.label()).map(|e| e.title.clone()).unwrap_or_else(|| DEFAULT_TITLE.into());
         (previous, title)
     };
-    // Show first, then hide: the window never shows an empty frame.
-    let _ = target.show();
+    // The previous project stays visible until the target has been shown.
     if let Some(prev) = &previous {
         if let Some(view) = app.get_webview(prev) {
             let _ = view.hide();
@@ -345,14 +353,13 @@ fn bring_to_front(app: &AppHandle, window: &Window, target: &Webview) {
     browser::apply_layout(app, target.label());
     let _ = target.set_focus();
     let _ = window.set_title(&title);
+    Ok(())
 }
 
 /// Move hidden view `view` (and its browser tabs) into `window`, filling it.
 fn move_view(app: &AppHandle, view: &Webview, window: &Window) -> Result<(), String> {
     view.reparent(window).map_err(|e| e.to_string())?;
-    let size = window.inner_size().map_err(|e| e.to_string())?;
-    // Recomputes the auto-resize ratios against the new window.
-    view.set_bounds(Rect { position: PhysicalPosition::new(0, 0).into(), size: size.into() }).map_err(|e| e.to_string())?;
+    // bring_to_front recomputes the auto-resize ratios against the new window.
     app.state::<ProjectWindows>().inner.lock().unwrap().move_to(view.label(), window.label());
     // After the project view, so the tabs stay above it.
     browser::reparent_tabs(app, view.label(), window);
@@ -412,7 +419,10 @@ pub fn on_close_requested(app: &AppHandle, window: &Window, api: &CloseRequestAp
     let (Some(closing), Some(next)) = (closing, next) else { return };
     let Some(next) = app.get_webview(&next) else { return };
     api.prevent_close();
-    bring_to_front(app, window, &next);
+    if let Err(error) = bring_to_front(app, window, &next) {
+        eprintln!("Cannot show project after closing the current view: {error}");
+        return;
+    }
     // Off the event loop: closing views and stopping processes goes through it.
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -526,7 +536,7 @@ pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, P
         }
         None => add_view(&app, &window, Some(cwd))?,
     };
-    bring_to_front(&app, &window, &target);
+    bring_to_front(&app, &window, &target)?;
     close_over_cap(&app, &state);
     state.broadcast(&app);
     Ok(())

@@ -582,10 +582,15 @@ fn refresh_screencast_locked(v: &View) {
     v.state.lock().unwrap().casting = want_session.clone();
     if let Some(page) = want {
         let (w, h, scale) = viewport.unwrap_or((1280.0, 800.0, 2.0));
-        let _ = page.call(
+        // Chrome does not produce frames for a background tab just because
+        // the panel requested its screencast.
+        let _ = page.call("Page.bringToFront", json!({}));
+        if page.call(
             "Page.startScreencast",
             json!({ "format": "jpeg", "quality": 80, "maxWidth": (w * scale).round() as i64, "maxHeight": (h * scale).round() as i64, "everyNthFrame": 1 }),
-        );
+        ).is_err() {
+            v.state.lock().unwrap().casting = None;
+        }
     }
 }
 
