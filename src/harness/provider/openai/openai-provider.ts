@@ -639,6 +639,8 @@ export class OpenAiProvider implements ProviderPort {
               name: tool.name,
               ...(tool.description !== undefined ? { description: tool.description } : {}),
               parameters: tool.inputSchema,
+              // Responses can make optional properties required when strict is omitted.
+              strict: false,
             })),
             parallel_tool_calls: true,
           }
