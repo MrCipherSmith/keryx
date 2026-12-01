@@ -21,6 +21,11 @@ export interface ReviewAttemptSummary {
   sessionDeadline?: string;
   /** An unfinished review.json round passed its saved time limit. */
   sessionTimeExpired?: true;
+  /** The on-disk round number, independent of a combined worker/session list's numbering. */
+  savedRound?: number;
+  settings?: DeskReviewOptions;
+  costUsd?: number;
+  assignments?: { done: number; total: number };
   sessionId?: string;
   id: string;
   round: number;

@@ -7,18 +7,22 @@ import type { SessionReviewLink } from "./sessionReview";
  * A link the cards have not reported yet stays in the timeline, so a reopened session does not flash its history pinned.
  */
 /**
- * One card per review of a range in a session. A session that ran `keryx review start` more than once for the same pull
- * request and range (a retry after a refused command, a restarted plan) registers each package as its own attempt; the
- * session shows the newest one only, so one review does not read as two cards. `links` is newest first.
+ * Show the latest attempt of each round. Legacy links with no round number still group by range.
  */
 export function oneCardPerRange(links: readonly SessionReviewLink[]): SessionReviewLink[] {
   const seen = new Set<string>();
-  return links.filter(link => {
-    const range = [link.sessionId, link.key.repo.toLowerCase(), link.key.number, link.revision.baseSha, link.revision.headSha].join("\u0000");
+  return recentSessionReviewLinks(links).filter(link => {
+    const range = JSON.stringify([link.sessionId, reviewCardGroup(link), link.revision.baseSha, link.revision.headSha,
+      link.savedRound ? link.id : link.round ?? null]);
     if (seen.has(range)) return false;
     seen.add(range);
     return true;
   });
+}
+
+/** Durable links have timestamps; fall back to the original ordering for old cached links. */
+export function recentSessionReviewLinks(links: readonly SessionReviewLink[]): SessionReviewLink[] {
+  return [...links].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
 
 export function splitReviewCards(links: readonly SessionReviewLink[], active: ReadonlySet<string>): {
@@ -26,7 +30,13 @@ export function splitReviewCards(links: readonly SessionReviewLink[], active: Re
 } {
   const pinned: SessionReviewLink[] = [];
   const timeline: SessionReviewLink[] = [];
-  for (const link of links) (active.has(link.id) ? pinned : timeline).push(link);
+  const current = new Set<string>();
+  for (const link of links) {
+    const group = JSON.stringify([link.sessionId, reviewCardGroup(link)]);
+    const first = !current.has(group);
+    current.add(group);
+    (first && active.has(link.id) ? pinned : timeline).push(link);
+  }
   return { pinned, timeline };
 }
 

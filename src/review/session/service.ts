@@ -1,15 +1,69 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { verifyVisiblePullNumbers } from "../board-badge-read";
-import { boardGraphql, projectGithubConnection, verifyGithubBindingUnchanged } from "../board-github";
+import { boardGraphql, projectGithubConnection, verifyGithubBindingUnchanged, type GithubConnection } from "../board-github";
 import { readDeskReviewerProgress } from "../desk-reviewer-progress";
 import { DeskRunStore, deskRunRoot } from "../desk-run-store";
 import type { DeskRun, DeskRunKey } from "../desk-run-types";
+import type { SessionReviewSummary } from "./contract";
+import { listReviewStates, type ReviewRecord } from "../review-state";
+import { recordMatches, roundAttempts } from "../review-state-rows";
 
 export { hasReadySoloReview, stopManagedReviewRound } from "../review-state";
 
 export type SessionReviewAttempt = { key: DeskRunKey; run: DeskRun };
 const MAX_ATTEMPTS = 10;
+
+/** A previous owner keeps its round in that conversation's history. Only the current owner can show it active. */
+export function savedSessionReviewSummaries(record: ReviewRecord, sessionId: string, key: DeskRunKey): SessionReviewSummary[] {
+  if (!recordMatches(record, key.repo, key.repositoryId, key.viewer)) return [];
+  const rounds = new Map(record.rounds.map(round => [round.number, round]));
+  return roundAttempts(record).flatMap(attempt => {
+    const round = rounds.get(attempt.round)!;
+    if (round.sessionId !== sessionId && !round.sessions.some(owner => owner.id === sessionId)) return [];
+    const historical = round.sessionId !== sessionId;
+    const savedRound: SessionReviewSummary["savedRound"] = historical && attempt.state === "running"
+      ? { ...attempt, state: "cancelled" } : attempt;
+    return [{ id: attempt.id, sessionId, key, round: attempt.round, createdAt: attempt.createdAt,
+      revision: { baseSha: attempt.baseSha, headSha: attempt.headSha }, savedRound }];
+  });
+}
+
+/** Desktop's owning conversation may read its durable session rounds after verifying the repository, account and PRs. */
+export async function readVisibleSavedSessionReviews(cwd: string, sessionId: string,
+  connection: () => Promise<GithubConnection>,
+): Promise<SessionReviewSummary[]> {
+  const { reviews } = await listReviewStates(cwd);
+  const records = reviews.filter(record => record.rounds.some(round => round.sessionId === sessionId || round.sessions.some(owner => owner.id === sessionId)));
+  if (!records.length) return [];
+  const auth = await connection();
+  const read = <T>(query: string, vars: Record<string, string | number>) => boardGraphql<T>(cwd, query, vars, auth);
+  const repositories = new Map<string, ReviewRecord[]>();
+  for (const record of records) {
+    const repo = record.pr.repo.toLowerCase();
+    const group = repositories.get(repo);
+    if (group) group.push(record);
+    else repositories.set(repo, [record]);
+  }
+  const groups = await Promise.all([...repositories].map(async ([repo, group]) => {
+    try {
+      const [owner, name] = repo.split("/") as [string, string];
+      const identity = await read<{ viewer?: { login?: string }; repository?: { id?: string } }>(
+        "query SessionReviewIdentity($owner:String!, $name:String!) { viewer { login } repository(owner:$owner,name:$name) { id } }", { owner, name });
+      const repositoryId = identity.repository?.id;
+      const viewer = identity.viewer?.login;
+      if (!repositoryId || !viewer || (auth.login && auth.login.toLowerCase() !== viewer.toLowerCase())) return [];
+      const key = { repo, repositoryId, viewer };
+      const visible = await verifyVisiblePullNumbers(key, [...new Set(group.map(record => record.pr.number))], read);
+      return group.flatMap(record => visible.has(record.pr.number)
+        ? savedSessionReviewSummaries(record, sessionId, { ...key, repo: record.pr.repo, number: record.pr.number }) : []);
+    } catch {
+      return [];
+    }
+  }));
+  verifyGithubBindingUnchanged(auth);
+  return groups.flat();
+}
 
 export function reviewBelongsToSession(cwd: string, sessionId: string, attemptId: string, storeRoot?: string): boolean {
   const store = new DeskRunStore(storeRoot, true);
@@ -30,7 +84,9 @@ export function settleSessionReviews(cwd: string, sessionId: string, activeToken
   } catch { /* Review tracking is best effort at turn and task completion. */ }
 }
 
-export async function readVisibleSessionReviews(cwd: string, sessionId: string, detailed = false): Promise<SessionReviewAttempt[]> {
+export async function readVisibleSessionReviews(cwd: string, sessionId: string, detailed = false,
+  connection = () => projectGithubConnection(cwd),
+): Promise<SessionReviewAttempt[]> {
   let store: DeskRunStore;
   try {
     store = new DeskRunStore(undefined, true);
@@ -39,7 +95,7 @@ export async function readVisibleSessionReviews(cwd: string, sessionId: string, 
   }
   try {
     if (!store.hasSessionAttempts(cwd, sessionId)) return [];
-    const auth = await projectGithubConnection(cwd);
+    const auth = await connection();
     const read = <T>(query: string, vars: Record<string, string | number>) => boardGraphql<T>(cwd, query, vars, auth);
     const viewer = auth.login ?? (await read<{ viewer?: { login?: string } }>("query { viewer { login } }", {})).viewer?.login;
     if (!viewer) return [];

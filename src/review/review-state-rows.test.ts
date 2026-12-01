@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { summarizeReview, type ReviewAttemptSummary, type ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound } from "./review-state";
 import { mergeReviewStateRows, recordMatches, roundAttempts } from "./review-state-rows";
+import { deskOptionsKey } from "./desk-run-options";
 
 const sha = (c: string) => c.repeat(40);
 
@@ -64,6 +65,15 @@ describe("review.json rounds join the Reviews list", () => {
 
   test("a paused round reads stopped", () => {
     expect(summarizeReview(mergeReviewStateRows([], [record([round({ state: "paused" })])], "gid", "me")[0]!, null).state).toBe("stopped");
+  });
+
+  test("a saved single-reviewer verdict has partial coverage even without a reviewer assignment plan", () => {
+    const settingsKey = deskOptionsKey({ mode: "manual", adaptive: false, orchestrator: false, modelPools: { strong: [], middle: [], light: [] } });
+    const solo = round({ state: "ready", settingsKey, verdict: "approve", usage: { tokens: 0, costUsd: 0 },
+      findings: { blocker: 0, major: 0, minor: 0, info: 0, carried: 0, rechecked: 0 } });
+    expect(roundAttempts(record([solo]))[0]).toMatchObject({
+      state: "completed", coverage: "partial", verdict: "approve", findings: { blocker: 0, major: 0, minor: 0, info: 0 }, tokens: 0, costUsd: 0,
+    });
   });
 
   test("a round over a new range is numbered after the Review's stored rounds", () => {

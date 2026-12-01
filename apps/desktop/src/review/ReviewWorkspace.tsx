@@ -72,6 +72,7 @@ interface Props {
   reviewIntent?: ReviewIntent | undefined;
   /** The settled attempt came from review.json. Desk-run history contains only the older worker attempts. */
   sessionReview?: { state: ReviewState; behind: boolean; result: ReactNode } | undefined;
+  savedResult?: ReactNode;
   flow?: FlowCard | undefined;
   projectFlows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
@@ -95,7 +96,7 @@ interface Props {
  * The Keryx review interface of one PR's current range: the primary action, run history, the latest
  * attempt with its report, answers, cancel, continue, publication and lifecycle actions, and the launch form.
  */
-export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sessionReview, flow, projectFlows, reviewModels, runCommand = reviewRun, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onRefreshBoard, onLeave, onIntentConsumed, children }: Props) {
+export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sessionReview, savedResult, flow, projectFlows, reviewModels, runCommand = reviewRun, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onRefreshBoard, onLeave, onIntentConsumed, children }: Props) {
   const toast = useToast();
   // The run hook re-reads whenever its key changes identity, so the key follows the target's fields.
   const { repo, repositoryId, viewer, number } = target;
@@ -263,7 +264,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       ...(planRunIsCurrent && questions.length > 0 && { operatorStep: planRun.reason || "Reply to the requested review context." }),
     }} />}
     {children}
-    {sessionReview?.result ?? <ReviewRuns headingRef={latestHeading} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
+    {sessionReview?.result ?? <ReviewRuns headingRef={latestHeading} savedResult={savedResult} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
       onCancel={id => void local.request({ kind: "cancel", id })}
       onLifecycle={lifecycle}
       onRefresh={() => void local.request({ kind: "status" })} />}

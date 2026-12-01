@@ -1,16 +1,9 @@
-import type { DeskRevision, DeskRunKey, ManagedReviewTarget } from "../review/session/contract";
+import type { ManagedReviewTarget } from "../review/session/contract";
+export type { SessionReviewSummary } from "../review/session/contract";
 
 export const SESSION_REVIEWS_METHOD = "_keryx/session_reviews";
 export const SESSION_REVIEW_REQUEST_METHOD = "_keryx/session_review_request";
 export const SESSION_REVIEW_REQUEST_LIMIT = 2000;
-
-export interface SessionReviewSummary {
-  id: string;
-  sessionId: string;
-  prompt?: string;
-  key: DeskRunKey;
-  revision: DeskRevision;
-}
 
 export function managedReviewTarget(value: unknown): ManagedReviewTarget | undefined {
   if (!value || typeof value !== "object") return;

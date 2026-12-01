@@ -203,6 +203,7 @@ interface Props extends ReportProps {
   onCancel: (id: string) => void; onRefresh: () => void; onOpenSession: (id: string) => void;
   /** The Latest review heading, a focus target once the attempt that held focus is replaced. */
   headingRef?: Ref<HTMLHeadingElement> | undefined;
+  savedResult?: ReactNode;
 }
 
 /** The attempt the Latest review section shows for the card's range. */
@@ -214,7 +215,7 @@ export function latestAttempt(runs: readonly DeskRun[], card: DeskRevision) {
     runs.find(runActive) ?? runs.find(run => !reviewIsArchived(run) && !copied(run)) ?? runs.find(run => !reviewIsArchived(run));
 }
 
-export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef }: Props) {
+export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef, savedResult }: Props) {
   const latest = latestAttempt(runs, card);
   return <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3 ref={headingRef} tabIndex={-1}>Latest review</h3><button className="btn review-icon-action" type="button"
@@ -222,7 +223,7 @@ export function ReviewRuns({ activity, card, runs, error, loaded, working, onCan
     <p className="review-detail-muted">GitHub review decision · {card.decision ? DECISION_LABEL[card.decision] : "No decision"}</p>
     {error && <p className="inline-banner tone-warn" role="alert">{error}</p>}
     {!loaded && !error && <Spinner label="Loading review history" />}
-    {loaded && !latest && <p className="review-detail-muted">{runs.length ? "Archived reviews are available in History." : "No Keryx reviews for this pull request yet."}</p>}
+    {loaded && !latest && (savedResult || <p className="review-detail-muted">{runs.length ? "Archived reviews are available in History." : "No Keryx reviews for this pull request yet."}</p>)}
     {latest && <RunAttempt key={latest.id} publication={publication} onPublicationDecision={onRefresh} onAnswer={onAnswer} answerError={error} onOpenSession={onOpenSession} activity={activity} run={latest} card={card} working={working} onCancel={onCancel} loadAttempt={loadAttempt} onAccessLost={onAccessLost} onLifecycle={onLifecycle} />}
   </section>;
 }

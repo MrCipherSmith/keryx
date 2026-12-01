@@ -7,6 +7,8 @@ import { Icon } from "../components/Icon";
 import { absoluteTime, relativeTime } from "../lib/format";
 import { CI_LABEL, DECISION_LABEL, LANES, STATE_LABEL, drawnLanes, laneReason, newestFirst, prState, reviewLane, type Filters, type Grouping, type Lane } from "./model";
 import { PrWorkRow, type PrWork } from "./PrWorkRow";
+import { SavedReviewOrigin, savedOutcomeText } from "./ReviewOutcome";
+import { sameRange } from "../../../../src/review/board-badges";
 import type { ReviewCard } from "./types";
 
 interface ReviewActions {
@@ -64,6 +66,16 @@ function ReviewAction({ card, onSubscribe, subscriptions }: Pick<ReviewActions, 
   </div>;
 }
 
+function PrSavedOutcome({ card, work }: { card: ReviewCard; work: PrWork }) {
+  const attempt = work.savedForCard?.(card);
+  if (!attempt?.reviewed) return null;
+  const revision = sameRange(card, attempt.reviewed) ? "Local review" : "Earlier local review";
+  return <div className="review-reason" role="group" aria-label={`${revision} for #${card.number}`}>
+    <div>{revision} · {savedOutcomeText(attempt)}</div>
+    <SavedReviewOrigin key={attempt.id} sessionId={attempt.sessionId} onOpen={work.onOpenReviewSession} label="Open originating session" />
+  </div>;
+}
+
 function ReviewTile({ card, onOpen, onReview, work, ...actions }: ReviewActions & { card: ReviewCard }) {
   return <article className="flow-card">
     <button className="review-card" onClick={() => onOpen(card.number)}>
@@ -82,6 +94,7 @@ function ReviewTile({ card, onOpen, onReview, work, ...actions }: ReviewActions 
       {card.reviewers.length > 0 && <span className="review-request">Requested from {card.reviewers.join(", ")}</span>}
     </button>
     <PrWorkRow card={card} work={work} onReview={onReview} />
+    <PrSavedOutcome card={card} work={work} />
     <ReviewAction card={card} {...actions} />
   </article>;
 }
@@ -132,7 +145,7 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
         <td><button className="review-list-link" onClick={() => onOpen(c.number)}><span className="flow-id">#{c.number}</span> {c.title}</button></td>
         <td>{c.author || "Unknown author"}</td><td><ReviewTags card={c} /></td><td title={reason}><span>{reason}</span></td>
         <td><span className={'review-ci ci-' + c.ci}>{CI_LABEL[c.ci]}</span></td>
-        <td><PrWorkRow card={c} work={work} onReview={onReview} /></td>
+        <td><PrWorkRow card={c} work={work} onReview={onReview} /><PrSavedOutcome card={c} work={work} /></td>
         <td><ReviewAction card={c} {...actions} /></td>
       </tr>;
     })}</tbody></table>

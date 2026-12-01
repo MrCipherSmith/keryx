@@ -3,7 +3,8 @@ import { readConfigFile } from "../lib/config-dir";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
 import { redactSensitiveText } from "../security/service";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
-import { readVisibleSessionReviews, reviewBelongsToSession, type SessionReviewAttempt } from "../review/session/service";
+import { boardGraphql, projectGithubConnection, verifyGithubBindingUnchanged, type GithubConnection } from "../review/board-github";
+import { readVisibleSavedSessionReviews, readVisibleSessionReviews, reviewBelongsToSession, type SessionReviewAttempt } from "../review/session/service";
 import { SESSION_REVIEW_REQUEST_LIMIT, type SessionReviewSummary } from "./session-reviews-contract";
 
 export { readVisibleSessionReviews };
@@ -39,9 +40,28 @@ export function sessionReviewSummaries(attempts: readonly SessionReviewAttempt[]
       sessionId,
       key,
       revision: { baseSha: run.baseSha, headSha: run.headSha },
+      ...(run.round !== undefined && { round: run.round }),
+      ...(run.createdAt && { createdAt: run.createdAt }),
       ...(stored?.ok && { prompt: stored.text.slice(0, SESSION_REVIEW_REQUEST_LIMIT) }),
     };
   });
+}
+
+export async function readSessionReviewSummaries(cwd: string, sessionId: string, sessionDir: string): Promise<SessionReviewSummary[]> {
+  let auth: Promise<GithubConnection> | undefined;
+  const connection = () => auth ??= projectGithubConnection(cwd).then(async resolved => {
+    if (resolved.login) return resolved;
+    const { viewer } = await boardGraphql<{ viewer?: { login?: string } }>(cwd, "query { viewer { login } }", {}, resolved);
+    if (!viewer?.login) throw new Error("access: The active GitHub account could not be identified.");
+    return { ...resolved, login: viewer.login };
+  });
+  const [attempts, rounds] = await Promise.all([
+    readVisibleSessionReviews(cwd, sessionId, false, connection),
+    readVisibleSavedSessionReviews(cwd, sessionId, connection).catch(() => []),
+  ]);
+  if (auth && (attempts.length || rounds.length)) verifyGithubBindingUnchanged(await auth);
+  return [...sessionReviewSummaries(attempts, sessionId, sessionDir), ...rounds]
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || (b.round ?? 0) - (a.round ?? 0)).slice(0, 10);
 }
 
 export function sessionReviewsTool(read: () => Promise<SessionReviewAttempt[]>): InteractiveTool {

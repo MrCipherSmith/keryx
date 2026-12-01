@@ -162,7 +162,7 @@ import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review"
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
-import { recordSessionReviewRequest, readVisibleSessionReviews, sessionReviewSummaries, sessionReviewsTool } from "./session-reviews";
+import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
 import {
@@ -574,6 +574,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
+    readonly managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
   }
   const activeTurns = new Map<string, AcpActiveTurn>();
 
@@ -2777,6 +2778,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       controller: new AbortController(),
       cancelled: false,
       permissionRequestIds: new Set(),
+      ...(managedReview && { managedReview }),
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
     };
     activeTurns.set(sessionId, turn);
@@ -3168,7 +3170,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const state = registry.get(sessionId);
     if (!state) return [];
     try {
-      return sessionReviewSummaries(await readVisibleSessionReviews(state.resolvedRoot, sessionId), sessionId, state.handle.dir);
+      const links = await readSessionReviewSummaries(state.resolvedRoot, sessionId, state.handle.dir);
+      const turn = activeTurns.get(sessionId);
+      return links.map(link => {
+        if (link.savedRound?.state !== "running") return link;
+        const target = turn?.managedReview;
+        const identity = link.id.slice(0, link.id.lastIndexOf("#"));
+        return target && !turn.cancelled && target.reviewId === identity &&
+          target.headSha === link.revision.headSha && target.baseSha === link.revision.baseSha &&
+          (target.round === undefined || target.round === link.round) ? link : { ...link, interrupted: true as const };
+      });
     } catch {
       return [];
     }

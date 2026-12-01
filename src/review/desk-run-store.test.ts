@@ -727,6 +727,8 @@ test("same revision reuses only the matching settings before and after completio
   const different = { ...options, maxWaves: 1 };
   const second = store.requestManual("/a", key, revision, store.latestAdmission(key), different);
   expect(second).not.toBe(first);
+  expect(store.byId(first!)?.run.round).toBe(1);
+  expect(store.byId(second!)?.run.round).toBe(2);
   expect(store.requestManual("/a", key, revision, store.latestAdmission(key), options)).toBe(first);
   expect(store.queued(key)?.run.id).toBe(second!);
   expect(store.queued(key)?.run.options).toEqual(different);

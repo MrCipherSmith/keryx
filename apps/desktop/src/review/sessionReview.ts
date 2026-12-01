@@ -1,15 +1,9 @@
-import type { DeskRevision, DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { SessionReviewSummary } from "../../../../src/acp/session-reviews-contract";
 import { prInfo } from "../platform/commands";
 import { fetchReviewBoard } from "../platform/review";
 import type { FlowCard } from "../platform/commands";
 
-export interface SessionReviewLink {
-  id: string;
-  sessionId: string;
-  prompt?: string;
-  key: DeskRunKey;
-  revision: DeskRevision;
-}
+export type SessionReviewLink = SessionReviewSummary;
 
 export function parseReviewTarget(raw: string): { repo?: string; number: number } | undefined {
   const value = raw.trim();

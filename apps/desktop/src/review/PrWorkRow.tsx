@@ -7,11 +7,14 @@ import { flowStage, prReviewAction, prSubject, reviewSlotState, type PrFlowOffer
 import { reviewProgressText } from "./ReviewProgress";
 import { reviewNote } from "./model";
 import type { ReviewCard } from "./types";
+import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 
 /** What the work row needs from the board: the repository, the indexed Flows and sessions, and where its links go. */
 export interface PrWork {
   repo: string;
   repositoryId?: string;
+  savedForCard?: ((card: ReviewCard) => ReviewAttemptSummary | undefined) | undefined;
+  onOpenReviewSession?: ((id: string) => Promise<void>) | undefined;
   /** Built once per sessions and Flows change (`prWorkIndex`), shared by every row. */
   index: PrWorkIndex;
   onOpenFlow: (dir: string) => void;

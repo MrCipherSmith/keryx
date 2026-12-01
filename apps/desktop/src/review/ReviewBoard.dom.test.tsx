@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { ReviewRule, ReviewRuleAction, ReviewRuleSnapshot } from "../../../../src/review/review-rule-types";
+import type { ReviewAttemptSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import type { reviewRules } from "../platform/reviewRules";
 import type { reviewWatcher, ReviewWatcherAction, ReviewWatcherSnapshot } from "../platform/reviewWatcher";
 import type { reviewRun } from "../platform/reviewRuns";
@@ -555,6 +556,38 @@ test("showing Pull requests revalidates a pending round already confirmed by Rev
   await show(false, { ...reviews });
   await show(true, { ...reviews });
   expect(reads).toBe(2);
+});
+
+test("Pull requests explains the saved result and opens its exact originating session only for the verified account", async () => {
+  const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
+  const attempt: ReviewAttemptSummary = { id: "org-repo-101-ann#1", round: 1, previousRunId: null, state: "completed", source: "session",
+    baseSha: pr.baseSha, headSha: pr.headSha, reviewed: { baseSha: pr.baseSha, headSha: pr.headSha }, verdict: "approve",
+    publication: "pending", coverage: "partial", findings, decision: null, flowId: null, tokens: 100, awaitingAnswer: false,
+    archived: false, createdAt: pr.updatedAt, finishedAt: pr.updatedAt, sessionId: "origin" };
+  const reviewed: ReviewCard = { ...pr, localReview: { active: false, ready: true, runState: "completed", sessionId: "origin", runId: attempt.id } };
+  const result: ReviewsSnapshot = { ...snapshot([]), reviews: [{
+    id: "review-101", number: 101, card: pr, state: "ready", freshness: { kind: "current" }, onHeadMove: "ask", closedAt: null,
+    rounds: [{ number: 1, baseSha: pr.baseSha, headSha: pr.headSha, previousRunId: null, attempts: [attempt] }], latestRound: 1,
+    reviewed: attempt.reviewed, archived: false, findings, publication: "pending", source: "session", flowId: null, tokens: 100,
+    sessionId: "origin", runId: attempt.id,
+  }] };
+  const opened: string[] = [];
+  const props = { onOpenReviewSession: async (id: string) => { opened.push(id); } };
+  const show = (list: ReviewsSnapshot) => render(async () => snapshot([reviewed]), undefined, undefined, undefined, undefined,
+    async () => ({ version: 1, runs: [] }), undefined, undefined, { ...props, reviewList: list });
+  await show({ ...result, viewer: "other-account" });
+  expect(document.querySelector('[aria-label="Local review for #101"]')).toBeNull();
+  await show(result);
+  const reviewHint = document.querySelector('[aria-label="Local review for #101"]')!;
+  expect(reviewHint.textContent).toContain("Session · Approve");
+  expect(reviewHint.textContent).toContain("some review scope remains unchecked");
+  await click(button("Open originating session"));
+  await click(document.querySelector<HTMLButtonElement>("button.review-card")!);
+  const details = [...document.querySelectorAll("summary")].find(item => item.textContent === "Local review · Round 1")!;
+  await click(details);
+  expect(details.parentElement?.textContent).toContain("0 findings recorded");
+  await click(button("Open review session"));
+  expect(opened).toEqual(["origin", "origin"]);
 });
 
 test("successful watcher ticks refresh cached cards in the background once per tick", async () => {

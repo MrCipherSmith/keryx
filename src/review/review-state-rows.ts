@@ -3,6 +3,7 @@
 // reaches the list: a retry left the card on its old v2 state and no card showed in Running.
 // Pure: the caller reads the records (`listReviewStates`) and the stored rows (`readReviewRows`).
 import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
+import { deskOptionsKey, readDeskOptionsJson } from "./desk-run-options";
 import type { DeskRunState } from "./desk-run-types";
 import type { ReviewAttemptSummary, ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound, RoundState } from "./review-state";
@@ -19,7 +20,7 @@ const ROUND_ATTEMPT_STATE: Readonly<Record<RoundState, DeskRunState>> = {
 /** Whether a review.json record belongs to this repository and viewer. */
 export function recordMatches(record: ReviewRecord, repo: string, repositoryId: string, viewer: string): boolean {
   const sameRepository = record.pr.repositoryId ? record.pr.repositoryId === repositoryId : record.pr.repo.toLowerCase() === repo.toLowerCase();
-  return sameRepository && (record.viewer === null || record.viewer === viewer);
+  return sameRepository && (record.viewer === null || record.viewer.toLowerCase() === viewer.toLowerCase());
 }
 
 const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string; headSha: string }) =>
@@ -27,30 +28,38 @@ const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string
 
 /** Session attempt IDs always identify the round in review.json, regardless of its position in the merged history. */
 export function roundAttempts(record: ReviewRecord): ReviewAttemptSummary[] {
-  return [...record.rounds].sort((a, b) => a.number - b.number).map(round => roundAttempt(record, round));
+  const rounds = [...record.rounds].sort((a, b) => a.number - b.number);
+  return rounds.map(round => roundAttempt(record, round, round === rounds.at(-1) && record.state !== "closed"));
 }
 
-function roundAttempt(record: ReviewRecord, round: ReviewRound): ReviewAttemptSummary {
+function roundAttempt(record: ReviewRecord, round: ReviewRound, current: boolean): ReviewAttemptSummary {
   const budget = sessionBudget(round.settingsKey);
   const deadline = sessionRoundDeadline(round.openedAt, budget, round.deadline);
   const elapsed = ROUND_ATTEMPT_STATE[round.state] === "running" && deadline !== undefined && deadline <= Date.now();
-  const state = elapsed ? "budget" : ROUND_ATTEMPT_STATE[round.state];
+  const state = elapsed ? "budget" : !current && ROUND_ATTEMPT_STATE[round.state] === "running" ? "cancelled" : ROUND_ATTEMPT_STATE[round.state];
   const finished = state === "completed";
   const published = record.publications.some(publication => publication.round === round.number);
+  const settings = savedReviewSettings(round.settingsKey);
+  const assignments = round.plan?.assignments;
+  const partial = settings?.orchestrator === false || (assignments && assignments.done < assignments.total);
   return {
     ...(budget && { sessionBudget: budget }),
     ...(elapsed && { sessionTimeExpired: true }),
     ...(round.deadline && { sessionDeadline: round.deadline }),
     ...(round.sessionId ? { sessionId: round.sessionId } : {}),
+    savedRound: round.number,
+    ...(settings && { settings }),
+    ...(round.usage.costUsd !== null && { costUsd: round.usage.costUsd }),
+    ...(assignments && { assignments }),
     id: `${record.id}#${round.number}`,
     round: round.number,
-    previousRunId: null,
+    previousRunId: round.previousRound === null ? null : `${record.id}#${round.previousRound}`,
     state,
     source: "session",
     baseSha: round.baseSha,
     headSha: round.headSha,
     reviewed: finished ? { baseSha: round.baseSha, headSha: round.headSha } : null,
-    coverage: null,
+    coverage: finished && partial ? "partial" : null,
     findings: round.findings
       ? { blocker: round.findings.blocker, major: round.findings.major, minor: round.findings.minor, info: round.findings.info }
       : null,
@@ -58,13 +67,20 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound): ReviewAttemptSu
     publication: published ? "published" : finished ? "pending" : null,
     decision: null,
     flowId: null,
-    tokens: round.usage.tokens > 0 ? round.usage.tokens : null,
+    tokens: round.usage.tokens > 0 || round.usage.costUsd !== null ? round.usage.tokens : null,
     // A question the session asks is shown by the session itself; review.json does not record it.
     awaitingAnswer: false,
     archived: false,
     createdAt: round.openedAt,
     finishedAt: elapsed ? new Date(deadline).toISOString() : finished || state === "cancelled" ? round.updatedAt : null,
   };
+}
+
+/** Historical labels and malformed settings have no structured settings to display. */
+export function savedReviewSettings(key: string | null) {
+  if (!key) return;
+  try { return readDeskOptionsJson(key); }
+  catch { return; }
 }
 
 /** Both stores number rounds independently. Number their combined history by opening time. A retry on the same
@@ -86,7 +102,9 @@ function chronologicalRounds(stored: readonly ReviewAttemptSummary[], session: r
   const output: ReviewAttemptSummary[] = [];
   for (const group of groups) {
     const first = group.attempts[0]!;
-    if (unpaired && unpaired.session !== group.session && sameRange(unpaired.attempts[0]!, first)) {
+    const prior = unpaired?.attempts[0];
+    if (unpaired && prior && unpaired.session !== group.session && sameRange(prior, first) &&
+        (!prior.settings || !first.settings || deskOptionsKey(prior.settings) === deskOptionsKey(first.settings))) {
       unpaired = undefined;
     } else {
       number = Math.max(number + 1, first.round);
