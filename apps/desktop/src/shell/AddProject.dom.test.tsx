@@ -51,6 +51,24 @@ const toggle = () => act(async () => input("Connect via SSH").click());
 const home: SshFolders = { path: "/home/dev", parent: "/home", folders: ["work", "docs"] };
 const directory = (path: string, parent: string | null = home.path): SshFolders => ({ path, parent, folders: [] });
 
+test("a relative remote folder explains why it cannot be opened and clears the error for an absolute path", async () => {
+  await renderDialog({ listFolders: async () => home });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  await write("Remote folder", "work");
+  const path = input("Remote folder");
+  expect(document.activeElement).toBe(path);
+  expect(path.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(path.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Enter an absolute remote folder path.");
+  expect(button("Go").disabled).toBe(true);
+  expect(button("Open Project").disabled).toBe(true);
+  await write("Remote folder", "/home/dev/work");
+  expect(path.getAttribute("aria-invalid")).toBeNull();
+  expect(path.getAttribute("aria-describedby")).toBeNull();
+  expect(button("Go").disabled).toBe(false);
+});
+
 test("connects to the home directory, navigates up and down, then opens the chosen remote project with its references", async () => {
   const requests: [string, string | undefined][] = [];
   const opened = await renderDialog({ listFolders: async (host, path) => {

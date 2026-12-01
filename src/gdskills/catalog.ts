@@ -543,7 +543,7 @@ export type BundledSkillRouting = { description: string; triggers: string[] };
 
 /** The bundled skill file in this copy of Keryx, when the skill ships one. */
 export function bundledSkillMarkdownPath(category: string, name: string): string | undefined {
-  const file = path.join(packageAssetRoot, "src/gdskills/bundled/skills", category, name, "SKILL.md");
+  const file = path.join(packageAssetRoot(), "src/gdskills/bundled/skills", category, name, "SKILL.md");
   return existsSync(file) ? file : undefined;
 }
 

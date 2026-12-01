@@ -115,7 +115,7 @@ const BUNDLED_TREE = ["src", "gdskills", "bundled"] as const;
  * without building the package (flow 360, AC10).
  */
 export function defaultBundledSourceRoot(moduleDir?: string): string {
-  if (moduleDir === undefined) return packageAssetRoot;
+  if (moduleDir === undefined) return packageAssetRoot();
   const packagedRoot = path.join(moduleDir, "..");
   if (existsSync(path.join(packagedRoot, ...BUNDLED_TREE))) {
     return packagedRoot;

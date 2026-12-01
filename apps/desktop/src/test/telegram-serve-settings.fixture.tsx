@@ -49,6 +49,14 @@ try {
   assert.match(host.textContent ?? "", /external/i);
   assert.equal(button("Stop"), undefined);
   assert.equal(button("Restart"), undefined);
+  await mount({ state: "blocked", reason: "Stop it from the terminal that started it, then restart with KERYX_DESKTOP_TELEGRAM_PREVIEW=1 and choose Retry." });
+  assert.match(host.textContent ?? "", /KERYX_DESKTOP_TELEGRAM_PREVIEW=1/);
+  assert.equal(button("Start"), undefined);
+  assert.equal(button("Stop"), undefined);
+  status = { state: "running", ownership: "external", activeSessions: 0 };
+  await act(async () => { button("Retry")?.click(); await telegramServeStatus(); });
+  assert.match(host.textContent ?? "", /Running · external/);
+  assert.doesNotMatch(host.textContent ?? "", /KERYX_DESKTOP_TELEGRAM_PREVIEW=1/);
   await mount({ state: "failed", ownership: "desktop", reason: "Startup timed out" });
   assert.ok(button("Stop"));
   assert.match(host.textContent ?? "", /may interrupt/i);

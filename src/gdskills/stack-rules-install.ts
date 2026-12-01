@@ -23,7 +23,7 @@ export type BundledStackPack = {
 
 /** The bundled `stacks/` directory, from the source tree or the published package. */
 export function bundledStacksSourcePath(): string {
-  return path.join(packageAssetRoot, "src/gdskills/bundled/stacks");
+  return path.join(packageAssetRoot(), "src/gdskills/bundled/stacks");
 }
 
 /** A pack's bundled rules directory: `<stacksRoot>/<pack>/rules`. */

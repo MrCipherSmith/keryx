@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { defaultServeConfig, saveServeConfig } from "../lib/serve-config";
 import { desktopServeStatus } from "./desktop-serve-status";
@@ -35,6 +37,7 @@ test("accepts only a proven server advertising the Desktop capability", async ()
     expect(await probe()).toEqual({ state: "running", pid: process.pid });
     capability = false;
     expect(await probe()).toMatchObject({ state: "blocked", reason: expect.stringContaining("incompatible") });
+    expect((await probe()).reason).toMatch(/stop.*started it.*KERYX_DESKTOP_TELEGRAM_PREVIEW=1.*Retry/i);
     capability = true;
     forged = true;
     expect(await probe()).toMatchObject({ state: "blocked", reason: expect.stringContaining("unverified") });
@@ -42,3 +45,18 @@ test("accepts only a proven server advertising the Desktop capability", async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Desktop preview disabled refuses setup before writing to a fresh local profile", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-no-desktop-preview-"));
+  try {
+    const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+    for (const action of ["status", "bootstrap"]) {
+      const output = execFileSync(process.execPath, [cli, "serve", "desktop-control", action], {
+        encoding: "utf8", timeout: 5000,
+        env: { PATH: process.env.PATH, XDG_DATA_HOME: dir, APPDATA: dir, KERYX_DESKTOP_TELEGRAM_PREVIEW: "0" },
+      });
+      expect(JSON.parse(output)).toMatchObject({ schemaVersion: 1, state: "blocked", reason: expect.stringContaining("Relaunch Keryx Desktop") });
+    }
+    expect(existsSync(path.join(dir, "keryx"))).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 12_000);

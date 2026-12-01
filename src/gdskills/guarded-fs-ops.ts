@@ -20,7 +20,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, rename, unlink } from "n
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { BUNDLED_GDSKILLS } from "./catalog";
 import { HARNESS_SKILL_RUNTIMES, skillBuildFileName } from "./export";
 import {
@@ -60,26 +60,7 @@ export function errorCodeOf(error: unknown): string {
  * still ships).
  */
 export function bundledSkillSourcePath(category: string, skillName: string): string {
-  const directPath = fileURLToPath(new URL(`./bundled/skills/${category}/${skillName}`, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  const packagedSourcePath = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "src",
-    "gdskills",
-    "bundled",
-    "skills",
-    category,
-    skillName,
-  );
-  if (existsSync(packagedSourcePath)) {
-    return packagedSourcePath;
-  }
-
-  return directPath;
+  return path.join(packageAssetRoot(), "src/gdskills/bundled/skills", category, skillName);
 }
 
 /**

@@ -1619,7 +1619,7 @@ async function installGdgraphCoreScripts(root: string): Promise<void> {
   for (const file of GDGRAPH_CORE_SOURCES) {
     await copyFileIfChanged(
       projectRoot,
-      path.join(packageAssetRoot, "src/gdgraph", file),
+      path.join(packageAssetRoot(), "src/gdgraph", file),
       path.join(gdgraphCoreRoot, file),
     );
   }

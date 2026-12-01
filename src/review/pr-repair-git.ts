@@ -101,7 +101,9 @@ export class RepairCheckout {
     const head = (await this.git(["rev-parse", "refs/keryx/head"])).trim();
     const base = (await this.git(["rev-parse", "refs/keryx/base"])).trim();
     if (head !== this.head || base !== this.base) throw new Error("The pull request advanced before the checkout was prepared.");
-    await this.git(["checkout", "--quiet", "--detach", ...revisionOperand(this.head)]);
+    // The SHA was validated in the constructor. A trailing `--` disambiguates it
+    // on Git versions whose checkout command does not take `--end-of-options`.
+    await this.git(["checkout", "--quiet", "--detach", this.head, "--"]);
     // The host commits with a GitHub-safe identity. No operator email is read from Git config.
     await this.git(["config", "user.name", key.viewer]);
     const emailName = Number.isSafeInteger(viewerId) && viewerId! > 0 ? `${viewerId}+${key.viewer}` : key.viewer;

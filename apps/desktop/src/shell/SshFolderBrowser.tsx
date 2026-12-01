@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
@@ -48,14 +48,19 @@ export function useSshFolders(host: string, listFolders = listSshFolders) {
 export function SshFolderBrowser({ browser, busy = false, host }: { browser: ReturnType<typeof useSshFolders>; busy?: boolean; host: string }) {
   const { listing, address, setAddress, loading, browseError, setBrowseError, browse } = browser;
   const location = useRef<HTMLInputElement>(null);
+  const addressHint = useId();
+  const validAddress = absolutePath(address);
+  const invalidAddress = address !== "" && !validAddress;
   useEffect(() => { if (listing) location.current?.focus(); }, [listing]);
   return <>
     {(listing || browseError || address) && <section className="ssh-folder-browser" aria-label="Remote project folder">
       <div className="ssh-folder-controls">
         <label>Remote folder<input ref={location} className="mono" disabled={busy} value={address} spellCheck={false} onChange={e => setAddress(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (absolutePath(address)) void browse(address); } }} /></label>
-        <button type="button" className="btn" disabled={busy || loading || !absolutePath(address) || address === listing?.path} onClick={() => void browse(address)}>Go</button>
+          aria-invalid={invalidAddress || undefined} aria-describedby={invalidAddress ? addressHint : undefined}
+          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (validAddress) void browse(address); } }} /></label>
+        <button type="button" className="btn" disabled={busy || loading || !validAddress || address === listing?.path} onClick={() => void browse(address)}>Go</button>
       </div>
+      {invalidAddress && <small id={addressHint} className="field-hint">Enter an absolute remote folder path.</small>}
       {listing && <div className="ssh-folder-entries" aria-label={`Folders in ${listing.path}`} role="group">
         {listing.parent !== null && <button type="button" className="ssh-folder-entry" disabled={busy} onClick={() => void browse(listing.parent!)}>
           <Icon name="chevronUp" /> Parent folder

@@ -779,16 +779,16 @@ export async function checkInstallFile(
 }
 
 function contractSourcePath(fileName: string): string {
-  return path.join(packageAssetRoot, "src/gdskills/contracts", fileName);
+  return path.join(packageAssetRoot(), "src/gdskills/contracts", fileName);
 }
 
 function bundledSharedSourcePath(): string {
-  return path.join(packageAssetRoot, "src/gdskills/bundled/skills/shared");
+  return path.join(packageAssetRoot(), "src/gdskills/bundled/skills/shared");
 }
 
 /** Rule layers this release installs (ADR-0001 D1). */
 export type BundledRuleLayer = KeryxRuleLayer;
 
 export function bundledRulesSourcePath(layer: BundledRuleLayer = "core"): string {
-  return path.join(packageAssetRoot, "src/gdskills/bundled/rules", layer);
+  return path.join(packageAssetRoot(), "src/gdskills/bundled/rules", layer);
 }

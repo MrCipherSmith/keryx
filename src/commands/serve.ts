@@ -181,8 +181,12 @@ export async function serveCommand(args: string[] = []): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const result = action === "status" ? await desktopServeStatus() : await bootstrapDesktopServe({ completeSetup: args[2] === "--complete-setup" });
-    console.log(JSON.stringify({ schemaVersion: 1, ...result }));
+    const preview = process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1";
+    const previewRequired = { state: "blocked", reason: "Desktop Telegram is an opt-in preview. Relaunch Keryx Desktop from a terminal with KERYX_DESKTOP_TELEGRAM_PREVIEW=1 before starting the local service." };
+    const result = action === "status" ? await desktopServeStatus()
+      : preview ? await bootstrapDesktopServe({ completeSetup: args[2] === "--complete-setup" }) : previewRequired;
+    const status = !preview && (result.state === "stopped" || result.state === "not_configured") ? previewRequired : result;
+    console.log(JSON.stringify({ schemaVersion: 1, ...status }));
     return;
   }
   if (sub === undefined || sub.startsWith("-")) {
