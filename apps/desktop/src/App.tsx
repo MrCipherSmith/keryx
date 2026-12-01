@@ -5,7 +5,6 @@ import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/
 import type { DeskReviewOptions } from "../../../src/review/desk-run-options";
 import { isTauri } from "./platform/backend";
 import {
-  acpStop,
   setFolderPrompter,
   setWindowTitle,
   settingsAddRecent,
@@ -69,7 +68,7 @@ import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders } from "./acp/providers";
-import { projectRegister, projectSwitch, returnToLocalProject } from "./platform/projects";
+import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose } from "./platform/projects";
 import { projectActivity, useProjectRail } from "./shell/projectRail";
 
 const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
@@ -237,6 +236,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   const host = config?.host;
   const s = useAcpSession(cwd, host, config?.references, identity);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [hasDrafts, setHasDrafts] = useState(false);
   const flows = useFlows(cwd);
   const providers = useProvidersDialog();
   const providersApi = useMemo<ProvidersApi>(() => ({ request: s.rpc, extensions: s.extensions, onChallenge: s.onLoginChallenge }), [s.rpc, s.extensions, s.onLoginChallenge]);
@@ -320,7 +320,13 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   }, [refreshGitHubAccount]);
 
   const activity = useMemo(() => projectActivity(s.marks), [s.marks]);
-  const { recents, projects, live, removeProject } = useProjectRail(identity, activity);
+  const activeTurns = Object.values(s.marks).filter(mark => mark.busy).length;
+  const backgroundTasks = Object.values(s.marks).reduce((total, mark) => total + mark.running, 0);
+  const waitingSessions = Object.values(s.marks).filter(mark => mark.waiting).length;
+  const queuedMessages = s.queuedMessages;
+  const exitWork = useMemo(() => ({ activeTurns, backgroundTasks, waitingSessions, queuedMessages, drafts: hasDrafts ? 1 : 0 }),
+    [activeTurns, backgroundTasks, waitingSessions, queuedMessages, hasDrafts]);
+  const { recents, projects, live, removeProject } = useProjectRail(identity, activity, exitWork);
 
   /** Switch to another project; the one we leave keeps running in its own (hidden) window. */
   const switchProject = useCallback(
@@ -337,10 +343,10 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
 
   const closeProject = async () => {
     try {
-      if (host) await returnToLocalProject();
-      onCloseProject();
+      if (isTauri()) await requestProjectClose({ ...exitWork, drafts: composer.current?.hasDrafts() ? 1 : exitWork.drafts });
+      else onCloseProject();
     } catch (error) {
-      s.notify("error", `Could not disconnect from ${host}: ${errMessage(error)}`);
+      s.notify("error", `Could not close the project: ${errMessage(error)}`);
     }
   };
 
@@ -854,16 +860,17 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       activity={activity}
       live={live}
       onRemoveProject={removeProject}
+      onCloseBackgroundProject={isTauri() ? p => void requestBackgroundProjectClose(p).catch(error => s.notify("error", errMessage(error))) : undefined}
       onOpenFolder={() => void openFolder()}
       onSwitchProject={switchProject}
       onNewWindow={(p) => void windowOpenProject(p)}
-      onCloseProject={() => activity !== "idle" || s.hasQueuedWork || composer.current?.hasDrafts() ? setConfirmClose(true) : void closeProject()}
+      onCloseProject={() => !isTauri() && (activity !== "idle" || queuedMessages > 0 || composer.current?.hasDrafts()) ? setConfirmClose(true) : void closeProject()}
       onPalette={() => setPalette("")}
       actions={<ProjectMenu run={runProject} onEnrich={() => setEnrich(true)} />}
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
+        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />
@@ -978,10 +985,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
             s.hideFatal();
             go("settings");
           }}
-          onClose={() => {
-            void acpStop();
-            void closeProject();
-          }}
+          onClose={() => void closeProject()}
         />
       ) : null}
       {!s.fatal && topPermission ? (

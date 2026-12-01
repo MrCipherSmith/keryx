@@ -5,6 +5,7 @@ import {
   findTool,
   initialState,
   newConv,
+  pendingQueueSend,
   reducer,
   sessionMarks,
   shownView,
@@ -32,6 +33,25 @@ const twoHeld = run(
   { t: "created", sessionId: "s1", show: true },
   { t: "created", sessionId: "s2", show: false },
 );
+
+test("a stopped session's queue remains paused across a connection reset without pausing another session", () => {
+  const stopped = run(twoHeld,
+    { t: "queueAdd", sessionId: "s1", text: "first" },
+    { t: "queueAdd", sessionId: "s2", text: "second" },
+    { t: "queuePause", sessionId: "s1", paused: true },
+  );
+  expect(pendingQueueSend(stopped.convs.s1!, false)).toBeNull();
+  expect(pendingQueueSend(stopped.convs.s2!, false)?.text).toBe("second");
+  const reopened = run(stopped,
+    { t: "connectionReset" },
+    { t: "loadStart", sessionId: "s1" },
+    { t: "loadDone", sessionId: "s1", show: true },
+  );
+  expect(shownView(reopened).queue.map(item => item.text)).toEqual(["first"]);
+  expect(pendingQueueSend(reopened.convs.s1!, false)).toBeNull();
+  const continued = run(reopened, { t: "queuePause", sessionId: "s1", paused: false });
+  expect(pendingQueueSend(continued.convs.s1!, false)?.text).toBe("first");
+});
 
 test("tracks a Telegram turn off-screen, ignores a mismatched finish, and clears it on owner loss", () => {
   const event = (phase: string, updateId: number) =>

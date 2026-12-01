@@ -73,6 +73,7 @@ interface ShellProps {
   /** Every project running in a window of the app, this one and those in the background. */
   live: LiveProject[];
   onRemoveProject: (cwd: string) => void;
+  onCloseBackgroundProject?: (cwd: string) => void;
   onOpenFolder: () => void;
   onSwitchProject: (cwd: string) => void;
   onNewWindow: (cwd: string) => void;
@@ -353,17 +354,19 @@ function ProjectButton({
   );
 }
 
-type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject">
+type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject">
   & Partial<Pick<ShellProps, "view" | "onView">>;
 
 export function ProjectRail(p: RailProps) {
-  const { view, onView, cwd, projects, activity, live, onSwitchProject, onOpenFolder, onNewWindow, onRemoveProject } = p;
+  const { view, onView, cwd, projects, activity, live, onSwitchProject, onOpenFolder, onNewWindow, onRemoveProject, onCloseBackgroundProject } = p;
   const [menu, setMenu] = useState<{ path: string; anchor: HTMLElement } | null>(null);
   const items: MenuItem[] = menu
     ? [
         { kind: "header", id: "h", label: <span className="truncate" title={menu.path}>{menu.path}</span> },
         ...(menu.path !== cwd ? [{ id: "open", label: "Open here", icon: "folder" as IconName, onSelect: () => onSwitchProject(menu.path) }] : []),
         { id: "win", label: "Open in a new window", icon: "external", onSelect: () => onNewWindow(menu.path) },
+        ...(onCloseBackgroundProject && menu.path !== cwd && live.some(l => l.cwd === menu.path && !l.visible)
+          ? [{ id: "close", label: "Close background project…", icon: "x" as const, onSelect: () => onCloseBackgroundProject(menu.path) }] : []),
         ...(menu.path !== cwd ? [{ id: "rm", label: "Remove from the bar", icon: "x" as IconName, onSelect: () => onRemoveProject(menu.path) }] : []),
       ]
     : [];

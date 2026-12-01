@@ -12,14 +12,15 @@
 //! (`projects://state`) so the rail can show a dot on any project, on screen or in the background.
 
 use crate::{bridge, browser, flows, panel_mcp, panels, pty};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, CloseRequestApi, Emitter, Manager, PhysicalPosition, Rect, State, Webview, WebviewUrl, Window};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 /// Background project views kept beyond this are closed, oldest idle first. A project with a
 /// turn running or an answer waiting is never closed this way.
@@ -40,6 +41,8 @@ struct Entry {
     cwd: Option<String>,
     /// "idle" | "busy" | "action", as the view reports it.
     activity: String,
+    work: ExitWork,
+    closing: bool,
     /// Order in which views were last brought to the front (higher is more recent).
     shown: u64,
     /// The host window's title while this view is in front.
@@ -60,6 +63,53 @@ pub struct ProjectWindows {
     inner: Mutex<Inner>,
     next_window: AtomicU64,
     next_view: AtomicU64,
+    quitting: AtomicBool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExitWork {
+    active_turns: u32,
+    background_tasks: u32,
+    waiting_sessions: u32,
+    queued_messages: u32,
+    drafts: u32,
+}
+
+impl ExitWork {
+    fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    fn combine(self, other: Self) -> Self {
+        Self {
+            active_turns: self.active_turns.saturating_add(other.active_turns),
+            background_tasks: self.background_tasks.saturating_add(other.background_tasks),
+            waiting_sessions: self.waiting_sessions.saturating_add(other.waiting_sessions),
+            queued_messages: self.queued_messages.saturating_add(other.queued_messages),
+            drafts: self.drafts.saturating_add(other.drafts),
+        }
+    }
+
+    fn warning(self) -> String {
+        let mut details = Vec::new();
+        if self.active_turns > 0 {
+            details.push(format!("Active turns to interrupt · {}. Saved work stays in its session.", self.active_turns));
+        }
+        if self.background_tasks > 0 {
+            details.push(format!("Running background tasks to close · {}.", self.background_tasks));
+        }
+        if self.waiting_sessions > 0 {
+            details.push(format!("Sessions with permission or question dialogs to close · {}.", self.waiting_sessions));
+        }
+        if self.queued_messages > 0 {
+            details.push(format!("Queued messages to discard · {}.", self.queued_messages));
+        }
+        if self.drafts > 0 {
+            details.push("Unsent drafts and attachments will be discarded.".into());
+        }
+        details.join("\n")
+    }
 }
 
 /// One project as every view sees it.
@@ -92,7 +142,8 @@ impl Inner {
     fn add(&mut self, label: &str, window: &str, cwd: Option<String>) {
         self.by_label.insert(
             label.to_string(),
-            Entry { window: window.to_string(), cwd, activity: "idle".into(), shown: 0, title: DEFAULT_TITLE.into() },
+            Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(),
+                closing: false, shown: 0, title: DEFAULT_TITLE.into() },
         );
     }
 
@@ -143,7 +194,7 @@ impl Inner {
         }
         let mut idle: Vec<(&String, u64)> = hidden
             .iter()
-            .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle").map(|e| (l, e.shown)))
+            .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle" && e.work.is_empty() && !e.closing).map(|e| (l, e.shown)))
             .collect();
         idle.sort_by_key(|(_, shown)| *shown);
         idle.into_iter().take(hidden.len() - max).map(|(l, _)| l.clone()).collect()
@@ -156,6 +207,23 @@ impl Inner {
             .filter(|(l, e)| e.window == window && l.as_str() != closing && !self.is_front(l))
             .max_by_key(|(_, e)| e.shown)
             .map(|(l, _)| l.clone())
+    }
+
+    fn background_view(&self, cwd: &str) -> Result<String, String> {
+        let mut matches = self.by_label.iter().filter(|(label, e)| e.cwd.as_deref() == Some(cwd) && !self.is_front(label));
+        let first = matches.next().map(|(label, _)| label.clone()).ok_or("This project is no longer in the background.")?;
+        if matches.next().is_some() {
+            return Err("This project is open in several windows. Open the one you want to close.".into());
+        }
+        Ok(first)
+    }
+
+    fn local_successor(&self, window: &str) -> Option<String> {
+        self.by_label.iter()
+            .filter(|(label, entry)| entry.window == window && !self.is_front(label)
+                && entry.cwd.as_ref().is_some_and(|cwd| !cwd.starts_with("ssh:")))
+            .max_by_key(|(_, entry)| entry.shown)
+            .map(|(label, _)| label.clone())
     }
 
     /// The most recently used local project, preferring one in the caller's window.
@@ -405,30 +473,148 @@ fn close_over_cap(app: &AppHandle, state: &ProjectWindows) {
     }
 }
 
-/// A host window is closing. While it holds another project, the window stays: only the project
-/// in front closes (its keryx stops) and the most recent other project of the window takes its
-/// place, so a project still running never closes with a window. The last one closes the window.
-pub fn on_close_requested(app: &AppHandle, window: &Window, api: &CloseRequestApi) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseScope {
+    Project,
+    Window,
+    Background,
+}
+
+const CANCEL_CLOSE: &str = "Cancel";
+const KEEP_BACKGROUND: &str = "Leave in background";
+const CLOSE_PROJECT: &str = "Close project";
+const QUIT_APP: &str = "Quit Keryx";
+
+async fn choose_close(app: AppHandle, window: Option<Window>, title: String, work: ExitWork, action: &'static str, background: bool) -> Result<MessageDialogResult, String> {
+    if work.is_empty() {
+        return Ok(MessageDialogResult::Custom(action.into()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        // The first button has the default keyboard action.
+        let buttons = if background {
+            MessageDialogButtons::YesNoCancelCustom(CANCEL_CLOSE.into(), KEEP_BACKGROUND.into(), action.into())
+        } else {
+            MessageDialogButtons::OkCancelCustom(CANCEL_CLOSE.into(), action.into())
+        };
+        let dialog = app.dialog().message(work.warning()).title(title).kind(MessageDialogKind::Warning).buttons(buttons);
+        match window {
+            Some(window) => dialog.parent(&window).blocking_show_with_result(),
+            None => dialog.blocking_show_with_result(),
+        }
+    }).await.map_err(|error| error.to_string())
+}
+
+async fn confirm_project_close(app: AppHandle, target: String, owner: Window, prompt_parent: Window, scope: CloseScope, work: Option<ExitWork>) -> Result<(), String> {
     let state = app.state::<ProjectWindows>();
-    let (closing, next) = {
-        let inner = state.inner.lock().unwrap();
-        let closing = inner.front_of(window.label());
-        let next = closing.as_deref().and_then(|c| inner.successor(window.label(), c));
-        (closing, next)
+    let (summary, title) = {
+        let mut inner = state.inner.lock().unwrap();
+        let entry = inner.by_label.get_mut(&target).ok_or("This project is already closed.")?;
+        if entry.closing {
+            return Ok(());
+        }
+        if let Some(work) = work {
+            entry.work = work;
+        }
+        entry.closing = true;
+        let project = entry.cwd.as_deref().and_then(|cwd| cwd.rsplit(['/', '\\']).find(|part| !part.is_empty()));
+        let title = match project {
+            Some(project) => format!("Close project {project}?"),
+            None => "Close this window?".into(),
+        };
+        (entry.work, title)
     };
-    let (Some(closing), Some(next)) = (closing, next) else { return };
-    let Some(next) = app.get_webview(&next) else { return };
+    let answer = choose_close(app.clone(), Some(prompt_parent), title, summary, CLOSE_PROJECT, scope != CloseScope::Background).await;
+    let result = match answer {
+        Ok(MessageDialogResult::Custom(action)) if action == CLOSE_PROJECT || action == KEEP_BACKGROUND => {
+            let keep = action == KEEP_BACKGROUND;
+            let app = app.clone();
+            let target = target.clone();
+            tauri::async_runtime::spawn_blocking(move || finish_project_close(&app, &target, &owner, scope, keep))
+                .await.map_err(|error| error.to_string()).and_then(|result| result)
+        }
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    };
+    if let Some(entry) = state.inner.lock().unwrap().by_label.get_mut(&target) {
+        entry.closing = false;
+    }
+    result
+}
+
+fn finish_project_close(app: &AppHandle, target: &str, window: &Window, scope: CloseScope, keep: bool) -> Result<(), String> {
+    let state = app.state::<ProjectWindows>();
+    let next = {
+        let inner = state.inner.lock().unwrap();
+        let entry = inner.by_label.get(target).ok_or("This project is already closed.")?;
+        if entry.window != window.label() || inner.is_front(target) != (scope != CloseScope::Background) {
+            return Err("The project moved while closing. Try again from its current window.".into());
+        }
+        let switching_from_ssh = scope == CloseScope::Project && entry.cwd.as_ref().is_some_and(|cwd| cwd.starts_with("ssh:"));
+        if switching_from_ssh {
+            inner.local_successor(window.label()).or_else(|| inner.successor(window.label(), target))
+        } else {
+            inner.successor(window.label(), target)
+        }
+    };
+    if scope != CloseScope::Background {
+        let successor = next.as_deref().and_then(|label| app.get_webview(label));
+        if let Some(successor) = successor {
+            bring_to_front(app, window, &successor)?;
+        } else if keep || scope == CloseScope::Project {
+            let welcome = add_view(app, window, None)?;
+            if let Err(error) = bring_to_front(app, window, &welcome) {
+                close_view(app, welcome.label());
+                return Err(error);
+            }
+        } else {
+            return window.destroy().map_err(|error| error.to_string());
+        }
+    }
+    // Only the session's explicit Stop sends session/cancel. Teardown lets saved work be resumed.
+    if !keep {
+        close_view(app, target);
+    }
+    broadcast(app);
+    Ok(())
+}
+
+/// Confirm the front view's work for the native close button and keyboard shortcut.
+pub fn on_close_requested(app: &AppHandle, window: &Window, api: &CloseRequestApi) {
+    let Some(closing) = app.state::<ProjectWindows>().front_of(window.label()) else { return };
     api.prevent_close();
-    if let Err(error) = bring_to_front(app, window, &next) {
-        eprintln!("Cannot show project after closing the current view: {error}");
+    let app = app.clone();
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = confirm_project_close(app.clone(), closing, window.clone(), window.clone(), CloseScope::Window, None).await {
+            app.dialog().message(error).title("Could not close the project").parent(&window).show(|_| {});
+        }
+    });
+}
+
+/// A menu Quit applies to the workspace in every window. No work can stay in a process that exits.
+pub fn request_quit(app: &AppHandle) {
+    let state = app.state::<ProjectWindows>();
+    if state.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
-    // Off the event loop: closing views and stopping processes goes through it.
+    let work = state.inner.lock().unwrap().by_label.values().fold(ExitWork::default(), |summary, e| summary.combine(e.work));
+    let window = app.windows().into_values().find(|window| window.is_focused().unwrap_or(false));
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        close_view(&app, &closing);
-        broadcast(&app);
+    tauri::async_runtime::spawn(async move {
+        let answer = choose_close(app.clone(), window, "Quit Keryx?".into(), work, QUIT_APP, false).await;
+        if matches!(answer.as_ref(), Ok(MessageDialogResult::Custom(action)) if action == QUIT_APP) {
+            app.exit(0);
+        } else {
+            if let Err(error) = answer {
+                app.dialog().message(error).title("Could not quit Keryx").show(|_| {});
+            }
+            app.state::<ProjectWindows>().quitting.store(false, Ordering::SeqCst);
+        }
     });
+}
+
+pub fn has_exit_work(app: &AppHandle) -> bool {
+    app.state::<ProjectWindows>().inner.lock().unwrap().by_label.values().any(|entry| !entry.work.is_empty())
 }
 
 /// A host window is gone, and every project view in it.
@@ -452,6 +638,9 @@ pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, Proje
         let opened = cwd.is_some();
         e.cwd = cwd;
         e.activity = "idle".into();
+        if !opened {
+            e.work = ExitWork::default();
+        }
         if opened {
             inner.touch(webview.label());
         }
@@ -461,10 +650,13 @@ pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, Proje
 
 /// What this view's project is doing: "idle", "busy" or "action" (a dialog waits for an answer).
 #[tauri::command]
-pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, activity: String) {
+pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, activity: String, work: Option<ExitWork>) {
     {
         let mut inner = state.inner.lock().unwrap();
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
+        if let Some(work) = work {
+            e.work = work;
+        }
         let next = normalize_activity(&activity);
         if e.activity == next {
             return;
@@ -472,6 +664,19 @@ pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, Proje
         e.activity = next.to_string();
     }
     state.broadcast(&app);
+}
+
+#[tauri::command]
+pub async fn project_request_close(app: AppHandle, webview: Webview, work: ExitWork) -> Result<(), String> {
+    let window = webview.window();
+    confirm_project_close(app, webview.label().into(), window.clone(), window, CloseScope::Project, Some(work)).await
+}
+
+#[tauri::command]
+pub async fn project_request_background_close(app: AppHandle, webview: Webview, cwd: String) -> Result<(), String> {
+    let target = app.state::<ProjectWindows>().inner.lock().unwrap().background_view(&cwd)?;
+    let owner = app.get_webview(&target).ok_or("This project is already closed.")?.window();
+    confirm_project_close(app, target, owner, webview.window(), CloseScope::Background, None).await
 }
 
 /// The window title this view wants; applied while it is in front, and again whenever it comes back.
@@ -556,6 +761,8 @@ mod tests {
                     window: (*window).into(),
                     cwd: (!cwd.is_empty()).then(|| (*cwd).to_string()),
                     activity: (*activity).into(),
+                    work: ExitWork::default(),
+                    closing: false,
                     shown: *shown,
                     title: DEFAULT_TITLE.into(),
                 },
@@ -632,6 +839,32 @@ mod tests {
         assert!(i.over_cap(&hidden, 5).is_empty());
         // Busy and waiting projects are never closed, even over the cap.
         assert_eq!(i.over_cap(&hidden, 0), strings(&["a", "c", "e"]));
+    }
+
+    #[test]
+    fn background_cap_protects_drafts_queues_and_open_close_prompt() {
+        let mut i = inner(&[
+            ("draft", "w", "/draft", "idle", 1), ("queue", "w", "/queue", "idle", 2),
+            ("prompt", "w", "/prompt", "idle", 3), ("idle", "w", "/idle", "idle", 4),
+        ], &[]);
+        i.by_label.get_mut("draft").unwrap().work.drafts = 1;
+        i.by_label.get_mut("queue").unwrap().work.queued_messages = 1;
+        i.by_label.get_mut("prompt").unwrap().closing = true;
+        assert_eq!(i.over_cap(&i.hidden(), 0), strings(&["idle"]));
+    }
+
+    #[test]
+    fn background_close_targets_only_an_unambiguous_hidden_view() {
+        let mut i = inner(&[
+            ("here", "w1", "/p", "idle", 1), ("other", "w2", "/p", "busy", 2),
+            ("welcome", "w2", "", "idle", 3),
+        ], &[("w1", "here"), ("w2", "welcome")]);
+        assert_eq!(i.background_view("/p").as_deref(), Ok("other"));
+        i.set_front("other");
+        assert!(i.background_view("/p").is_err());
+        i.set_front("welcome");
+        i.add("third", "w3", Some("/p".into()));
+        assert!(i.background_view("/p").is_err());
     }
 
     #[test]

@@ -32,7 +32,7 @@ mockIPC(async (cmd, args) => {
   switch (cmd) {
     case "window_initial_cwd": return target;
     case "projects_state": return availableLocal ? [{ cwd: availableLocal, activity: "busy", visible: false }] : [];
-    case "project_return_local": target = availableLocal; disconnects++; return;
+    case "project_request_close": target = availableLocal; disconnects++; return;
     case "acp_stop": stops++; return;
     case "project_switch": target = (args as { cwd: string }).cwd; return;
     case "project_register": registered.push((args as { cwd: string }).cwd); return;
@@ -174,14 +174,19 @@ try {
   await disconnect();
   assert.equal(disconnects, 1);
   assert.equal(target, local);
-  assert.equal(stops, originalStops + 1);
+  assert.equal(stops, originalStops, "Native closes the exact project view after confirmation.");
   availableLocal = null;
+  target = null;
+  await React.act(() => root.render(null));
+  await renderApp();
   await click('.recent[title="qa-host:/srv/project"]');
   await React.act(() => root.render(null));
   await renderApp();
   await disconnect();
   assert.equal(disconnects, 2);
   assert.equal(target, null);
+  await React.act(() => root.render(null));
+  await renderApp();
   assert.ok(host.querySelector(".welcome-open"), "Without an open local project, Disconnect returns to Welcome.");
 } finally {
   await React.act(() => root.unmount());

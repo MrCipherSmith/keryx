@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { settingsGet } from "../platform/commands";
-import { onProjectsState, projectsState, reportProjectActivity, type LiveProject } from "../platform/projects";
+import { onProjectsState, projectsState, reportProjectActivity, type LiveProject, type ProjectExitWork } from "../platform/projects";
 import type { SessionMark } from "../session/reducer";
 
 const KEY = "keryx.railProjects.v1";
@@ -84,7 +84,7 @@ export function projectActivity(marks: Readonly<Record<string, SessionMark>>): P
 }
 
 /** A project view's rail follows the shared saved order and activity of all native views. */
-export function useProjectRail(cwd: string, activity: ProjectActivity) {
+export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork) {
   const [recents, setRecents] = useState<string[]>([]);
   const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, []));
   useEffect(() => {
@@ -100,8 +100,8 @@ export function useProjectRail(cwd: string, activity: ProjectActivity) {
   /** Every project running in a window of this app (this one and those in the background). */
   const [live, setLive] = useState<LiveProject[]>([]);
   useEffect(() => {
-    void reportProjectActivity(activity).catch(() => {});
-  }, [activity]);
+    void reportProjectActivity(activity, work).catch(() => {});
+  }, [activity, work]);
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;

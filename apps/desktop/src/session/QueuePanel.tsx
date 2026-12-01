@@ -6,6 +6,8 @@ interface Props {
   queue: readonly QueuedPrompt[];
   /** A turn is running: Send now stops it first. */
   busy: boolean;
+  paused?: boolean;
+  onResume?: () => void;
   /** Makes the message the next one sent, stopping the running turn. */
   onForce: (index: number) => void;
   onEdit: (id: number, edit: QueueEdit) => void;
@@ -17,15 +19,16 @@ interface Props {
  * each with Send now, Edit and Delete. A message the app queued itself (an issue launch, resumed issue questions)
  * carries more than its text, so it has no Edit.
  */
-export function QueuePanel({ queue, busy, onForce, onEdit, onRemove }: Props) {
+export function QueuePanel({ queue, busy, paused = false, onResume, onForce, onEdit, onRemove }: Props) {
   if (queue.length === 0) return null;
   return (
     <section className="queue-panel" aria-label="Queued messages">
       <header className="queue-panel-head">
         <span className="queue-panel-title">Queued · {queue.length}</span>
         <span className="queue-panel-help">
-          {queue.some(q => q.editDraft !== undefined) ? "An edited message waits here until you save or cancel." : busy ? "Sent in order when the turn ends. Send now stops the turn and sends that message." : "Sent in order."}
+          {paused ? "Resume to send in order, or choose Send now to send a message first." : queue.some(q => q.editDraft !== undefined) ? "An edited message waits here until you save or cancel." : busy ? "Sent in order when the turn ends. Send now stops the turn and sends that message." : "Sent in order."}
         </span>
+        {paused && <button type="button" className="btn btn-sm" onClick={onResume}>Resume queue</button>}
       </header>
       <ol className="queue-panel-list">
         {queue.map((item, index) => (

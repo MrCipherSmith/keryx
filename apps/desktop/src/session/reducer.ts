@@ -229,12 +229,15 @@ export interface ConvState {
   title: string | null;
   /** Prompts waiting for the running turn to end. Client-side only. */
   queue: QueuedPrompt[];
+  /** An explicit Stop holds unsent messages until the user resumes the queue. */
+  queuePaused?: boolean;
   /** keryx holds it on this connection. False after `_keryx/session_released` or a lost connection: read-only until reloaded. */
   held: boolean;
   /** Why it is not held: keryx's idle cap released it, or the connection was lost. Null while held. */
   lostReason: LostReason | null;
   /** The CLI found an accepted but incomplete Issue Flow when loading this conversation. */
   pendingIssuePreparation?: boolean;
+  interrupted?: boolean;
   /** Number of operator prompts observed in this parent. */
   parentTurn: number;
   /** Children of the parent, including previous turns. */
@@ -629,7 +632,7 @@ export function applyUpdates(conv: ConvState, updates: readonly QueuedUpdate[]):
  * One per call: sending it makes the session busy again, so the next waits for that turn to end.
  */
 export function pendingQueueSend(conv: ConvState, turnRunning: boolean): QueuedPrompt | null {
-  if (conv.busy || conv.telegramTurn || turnRunning || !conv.held || conv.replaying) return null;
+  if (conv.queuePaused || conv.busy || conv.telegramTurn || turnRunning || !conv.held || conv.replaying) return null;
   const first = conv.queue[0];
   return first && first.editDraft === undefined ? first : null;
 }
@@ -699,6 +702,7 @@ export type Action =
   | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true }
   | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
+  | { t: "queuePause"; sessionId: string; paused: boolean }
   /** The prompt at the front was sent. */
   | { t: "queueShift"; sessionId: string }
   /** Make entry `index` the next one sent. */
@@ -711,7 +715,7 @@ export type Action =
   | { t: "creating"; delta: 1 | -1 }
   | { t: "created"; sessionId: string; modes?: SessionModeState | null; configOptions?: ConfigOption[] | null; show: boolean }
   | { t: "loadStart"; sessionId: string }
-  | { t: "loadDone"; sessionId: string; archive?: readonly Subagent[]; modes?: SessionModeState | null; configOptions?: ConfigOption[] | null; pendingIssuePreparation?: boolean; show: boolean }
+  | { t: "loadDone"; sessionId: string; archive?: readonly Subagent[]; modes?: SessionModeState | null; configOptions?: ConfigOption[] | null; pendingIssuePreparation?: boolean; interrupted?: boolean; show: boolean }
   | { t: "loadFailed"; sessionId: string }
   | { t: "issuePreparationPending"; sessionId: string; pending: boolean }
   /** Show a session the window already has: local, no request. */
@@ -802,6 +806,7 @@ function keepLiveRuns(loaded: ConvState, previous: readonly Item[]): ConvState {
 function releaseConversation(c: ConvState, reason: LostReason): ConvState {
   if (!c.held && !c.busy) return c;
   return { ...c, held: false, busy: false, telegram: null, telegramTurn: null, lostReason: c.held ? reason : c.lostReason,
+    interrupted: c.interrupted || (reason === "connection" && c.busy),
     subagents: c.subagents.map(row => isActiveSubagent(row) ? { ...row, status: "unknown" } : row) };
 }
 
@@ -910,14 +915,20 @@ export function reducer(state: WindowState, a: Action): WindowState {
         return { ...c, queue };
       });
     case "queueRemove":
-      return withConv(state, a.sessionId, (c) => (a.index >= 0 && a.index < c.queue.length ? { ...c, queue: c.queue.filter((_, i) => i !== a.index) } : c));
+      return withConv(state, a.sessionId, c => {
+        if (a.index < 0 || a.index >= c.queue.length) return c;
+        const queue = c.queue.filter((_, i) => i !== a.index);
+        return { ...c, queue, queuePaused: queue.length > 0 && c.queuePaused };
+      });
+    case "queuePause":
+      return withConv(state, a.sessionId, c => (Boolean(c.queuePaused) === a.paused ? c : { ...c, queuePaused: a.paused }));
     case "queueShift":
       return withConv(state, a.sessionId, (c) => (c.queue.length ? { ...c, queue: c.queue.slice(1) } : c));
     case "queueFront":
       return withConv(state, a.sessionId, (c) => {
-        if (a.index <= 0 || a.index >= c.queue.length) return c;
+        if (a.index < 0 || a.index >= c.queue.length) return c;
         const picked = c.queue[a.index]!;
-        return { ...c, queue: [picked, ...c.queue.filter((_, i) => i !== a.index)] };
+        return { ...c, queue: [picked, ...c.queue.filter((_, i) => i !== a.index)], queuePaused: false };
       });
     case "subagent":
       return withConv(state, a.sessionId, (c) => {
@@ -928,7 +939,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
       return withConv(state, a.sessionId, (c) => ({ ...c, tasks: a.tasks }));
     case "busy":
       return withConv(state, a.sessionId, (c) => (c.busy === a.busy ? c
-        : { ...c, busy: a.busy, ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
+        : { ...c, busy: a.busy, ...(a.busy && { interrupted: false }), ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
     case "telegramStatus":
       return withConv(state, a.sessionId, (c) => c.held && (c.telegram ?? null) === a.previous ? { ...c, telegram: a.value } : c);
     case "config":
@@ -958,8 +969,10 @@ export function reducer(state: WindowState, a: Action): WindowState {
         held: true,
         lostReason: null,
         pendingIssuePreparation: a.pendingIssuePreparation,
+        interrupted: a.interrupted,
         // A reload (after /compact or /rewind) keeps what the window itself holds.
         queue: held?.queue ?? [],
+        queuePaused: held?.queuePaused,
         nextId: Math.max(loaded.nextId, held?.nextId ?? 0),
         subagents: mergeArchivedSubagents(loaded.subagents, held?.subagents ?? a.archive ?? []),
         parentTurn: Math.max(loaded.parentTurn, held?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0)),
@@ -1063,6 +1076,7 @@ export interface SessionState {
   held: boolean;
   lostReason: LostReason | null;
   pendingIssuePreparation?: boolean;
+  interrupted?: boolean;
   commands: AvailableCommand[];
   modes: SessionModeState | null;
   configOptions: ConfigOption[];
@@ -1072,6 +1086,7 @@ export interface SessionState {
   usage: Usage | null;
   title: string | null;
   queue: QueuedPrompt[];
+  queuePaused?: boolean;
   subagents: readonly Subagent[];
   tasks: readonly TaskInfo[];
   /** A session/new or session/load is in flight. */
@@ -1105,6 +1120,7 @@ export function shownView(w: WindowState): SessionState {
     held: c?.held ?? false,
     lostReason: c?.lostReason ?? null,
     ...(c?.pendingIssuePreparation ? { pendingIssuePreparation: true } : {}),
+    ...(c?.interrupted ? { interrupted: true } : {}),
     commands: c?.commands ?? NO_COMMANDS,
     modes: c?.modes ?? null,
     configOptions: c?.configOptions ?? NO_CONFIG,
@@ -1114,6 +1130,7 @@ export function shownView(w: WindowState): SessionState {
     usage: c?.usage ?? null,
     title: c?.title ?? null,
     queue: c?.queue ?? NO_QUEUE,
+    ...(c?.queuePaused ? { queuePaused: true } : {}),
     subagents: c?.subagents ?? NO_SUBAGENTS,
     tasks: c?.tasks ?? NO_TASKS,
     opening: w.creating > 0 || loadingIds.length > 0,

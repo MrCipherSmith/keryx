@@ -68,6 +68,8 @@ const transcript = new Map<string, string>();
 /** The session ids whose flags write the older keryx has refused (the refusal sent to the app). */
 const refusedFlags: string[] = [];
 let newSessions = 0;
+const closeRequests: Array<{ activeTurns: number; queuedMessages: number; drafts: number }> = [];
+const stoppedSessions = new Set<string>();
 const stored = new Map<string, { sessionId: string; cwd: string; title: string; updatedAt: string; _meta: { keryx: Record<string, unknown> } }>();
 mockWindows("project-navigation");
 mockIPC(async (cmd, args) => {
@@ -75,6 +77,10 @@ mockIPC(async (cmd, args) => {
     case "window_initial_cwd": return cwd;
     case "settings_get": return { recentProjects: [] };
     case "projects_state": return [];
+    // The native close dialog's Cancel keeps the same frontend and ACP connection.
+    case "project_request_close":
+      closeRequests.push((args as { work: (typeof closeRequests)[number] }).work);
+      return;
     case "flows_list": return [{ id: "505", idValid: true, dir: "505-review", title: "Review flow", prUrl }];
     case "pr_info": return { url: prUrl, number: 12 };
     case "acp_start": return { keryxPath: "/fixture/keryx" };
@@ -101,6 +107,10 @@ mockIPC(async (cmd, args) => {
     case "acp_send": {
       const { method, id, params } = JSON.parse(String((args as {message:string}).message));
       calls.push(method);
+      if (method === "session/cancel") {
+        stoppedSessions.add(params.sessionId);
+        return;
+      }
       if (["session/load", "session/resume", "_keryx/session_shown"].includes(method)) loaded.push(String((params as { sessionId?: string }).sessionId));
       let result: unknown;
       if (method === "_keryx/session_reviews") {
@@ -132,7 +142,12 @@ mockIPC(async (cmd, args) => {
             if (!stored.has(sessionId)) stored.set(sessionId, { sessionId, cwd, title: "New session", updatedAt: "2026-11-20T00:00:00Z", _meta: { keryx: {} } });
           }
         }
-        await holdPrompt;
+        if (holdPrompt) {
+          // Native acp_send enqueues immediately. The turn's actual reply can follow other RPCs.
+          void holdPrompt.then(() => emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id,
+            result: { stopReason: stoppedSessions.delete(sessionId) ? "cancelled" : "end_turn" } })));
+          return;
+        }
         result = { stopReason: "end_turn" };
       } else if (method === "session/load") {
         const { sessionId } = params as { sessionId: string };
@@ -655,17 +670,38 @@ try {
   assert.equal(prompted.length, turnsWhileBusy, "A busy session gets no second turn");
   assert.deepEqual(boardStarts, [], "A busy session starts no detached worker");
   assert.equal(newSessions, openBeforeBoardLaunch + 1, "The busy session is reused, not replaced");
+  const composerWhileWorking = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  function editComposer(text: string) {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composerWhileWorking, text);
+    composerWhileWorking.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  await React.act(() => editComposer("Queued follow-up"));
+  await React.act(() => composerWhileWorking.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await waitFor("message queued behind the running review", () => host.querySelector(".queue-panel")?.textContent?.includes("Queued follow-up") === true);
+  await React.act(() => editComposer("Unsent draft"));
   await React.act(() => host.querySelector<HTMLButtonElement>("button.project-switcher")!.click());
   const closeProject = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes("Close project"));
   assert.ok(closeProject);
   await React.act(() => closeProject.click());
-  await waitFor("confirm closing a working project", () => !!findButton("Discard and close"));
-  await React.act(() => namedButton("Keep project open").click());
+  await waitFor("the native close warning receives the active work", () => closeRequests.length === 1);
+  assert.equal(closeRequests[0]?.activeTurns, 1);
+  assert.equal(closeRequests[0]?.queuedMessages, 1);
+  assert.equal(closeRequests[0]?.drafts, 1);
   assert.ok(host.querySelector("button.project-switcher"), "Keeping it open retains the running project");
+  assert.ok(host.querySelector('button[aria-label="Stop"]'), "Cancel leaves the original turn working");
+  assert.equal(composerWhileWorking.value, "Unsent draft");
+  await React.act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click());
+  await waitFor("the session receives explicit cancellation", () => stoppedSessions.has(boardOrigin));
   holdPrompt = undefined;
   boardRegistered = true;
   await React.act(async () => { releasePrompt(); });
   await waitFor("the review turn finishes", () => !host.querySelector('button[aria-label="Stop"]'));
+  assert.equal(prompted.length, turnsWhileBusy, "Stop leaves the next message queued.");
+  assert.match(host.textContent ?? "", /Stopped\./);
+  const resumeQueue = namedButton("Resume queue");
+  await React.act(() => resumeQueue.click());
+  await waitFor("resuming the queue sends exactly one prompt", () => prompted.length === turnsWhileBusy + 1);
+  await waitFor("the queued turn finishes", () => !host.querySelector('button[aria-label="Stop"]'));
   const boardComposer = host.querySelector<HTMLTextAreaElement>(".composer textarea");
   assert.ok(boardComposer && !boardComposer.disabled);
   await React.act(() => {

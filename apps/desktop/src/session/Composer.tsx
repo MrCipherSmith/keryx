@@ -54,6 +54,8 @@ interface Props {
   /** Context that goes out with the next message (page elements picked in the browser panel). */
   attachments?: readonly ComposerAttachment[];
   onRemoveAttachment?: (key: number) => void;
+  /** Whether any session has unsent text or attachments in this project view. */
+  onDraftsChange?: (dirty: boolean) => void;
   replyPlaceholder?: string | undefined;
   replyDraftKey?: string | undefined;
   /** Context fill for the toolbar gauge; with `onCompact` and `onDetails` it shows its menu. */
@@ -109,7 +111,7 @@ export function modelChoices(option: ConfigOption | undefined): ConfigSelectOpti
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails },
+  { sessionId, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange },
   ref,
 ) {
   const [drafts, setDrafts] = useState<Drafts>({});
@@ -138,9 +140,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const disabled = disabledReason !== null;
   const localDraft = useChatAttachments(sessionId, { saveImage, saveFile, discardFile, pickFolder: pickAttachmentFolder });
   const hasAttachments = attachments.length > 0 || localDraft.items.length > 0;
+  const hasDrafts = Object.keys(drafts).length > 0 || localDraft.hasDrafts || attachments.length > 0;
+  useLayoutEffect(() => onDraftsChange?.(hasDrafts), [hasDrafts, onDraftsChange]);
   useImperativeHandle(ref, () => ({
     focus: () => area.current?.focus(),
-    hasDrafts: () => Object.keys(drafts).length > 0 || localDraft.hasDrafts || attachments.length > 0,
+    hasDrafts: () => hasDrafts,
     setText: (t: string, targetSessionId?: string) => {
       const target = targetSessionId ?? draftKey;
       setDrafts((d) => withDraft(d, target, t));
