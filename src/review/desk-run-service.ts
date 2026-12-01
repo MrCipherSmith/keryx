@@ -257,6 +257,7 @@ export async function requestDeskRun(
   input: DeskAction,
   resolveManualOptions?: (cwd: string, options?: DeskReviewOptions) => DeskReviewOptions | undefined,
   resolveSessionProject?: (cwd: string, sessionId: string) => string | undefined,
+  isSessionInterrupted: (sessionId?: string) => boolean = () => false,
 ): Promise<DeskRunSnapshot> {
   const ownerRoot = input.action === "start" && input.sessionId !== undefined
     ? resolveSessionProject?.(cwd, input.sessionId)
@@ -323,7 +324,7 @@ export async function requestDeskRun(
     if (input.action === "status" && !selectedId) {
       const card = { number: key.number, baseSha: pr.baseRefOid, headSha: pr.headRefOid };
       const target: BadgeSnapshot = { ...key, version: 1, cards: [card] };
-      await attachScopedReviewBadges(cwd, key.repo, target, (scoped, sessionRuns) => store.attachBadges(scoped, sessionRuns));
+      await attachScopedReviewBadges(cwd, key.repo, target, (scoped, sessionRuns) => store.attachBadges(scoped, sessionRuns), isSessionInterrupted);
       snapshot.review = { ...card, open: pr.state === "OPEN", ...(!target.cards.length && { unavailable: true }) };
     }
     return startedRunId ? { ...snapshot, startedRunId } : snapshot;

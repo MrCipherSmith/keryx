@@ -162,14 +162,19 @@ echo '{"data":{"viewer":{"login":"viewer"},"repository":{"id":"node","pullReques
     await expect(call(project, "status", ["--id", id, "--activity-id", id])).rejects.toThrow("desk-run");
     expect(state.runs[0]?.state).toBe("cancelled");
     expect(state.runs[0]?.reason).toContain("cancel");
+    const sessionId = crypto.randomUUID();
     const { review } = await openReviewRound(project, {
       pr: { repo: "fixture/repo", repositoryId: "node", number: 7, url: "https://github.com/fixture/repo/pull/7" },
-      viewer: "viewer", baseSha: base, headSha: head, sessionId: "session-owner",
+      viewer: "viewer", baseSha: base, headSha: head, sessionId,
+    });
+    const interrupted = await call(project, "status");
+    expect(interrupted.review?.localReview).toMatchObject({
+      source: "session", runId: review.id + "#1", sessionId, runState: "interrupted",
     });
     await updateReviewRound(project, review.id, { state: "ready", verdict: "approve" });
     const combined = await call(project, "status");
     expect(combined.review).toMatchObject({ open: true, baseSha: base, headSha: head, localReview: {
-      source: "session", runId: review.id + "#1", sessionId: "session-owner", ready: true, runState: "completed",
+      source: "session", runId: review.id + "#1", sessionId, ready: true, runState: "completed",
     } });
     expect(combined.runs.map(run => run.id)).toEqual([id]);
     expect((await call(worktree, "status")).review?.localReview?.sessionId).toBeUndefined();

@@ -5,7 +5,8 @@ import { parseWatcherKey } from "../review/watcher-project";
 import { readBoardBadges } from "../review/board-badge-read";
 import { attachDeskRunBadges, readLocalActiveReviewNumbers, readLocalBadges } from "../review/desk-run-store";
 import type { BadgeSnapshot } from "../review/board-badges";
-import { attachScopedReviewBadges, interruptedReviewSession, sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
+import { attachScopedReviewBadges, sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
+import { interruptedReviewSession } from "./review-session-lease";
 import { parseArgs } from "node:util";
 import { attachAddressedReplies } from "../review/board-addressed-replies";
 import { listActiveReviewCards, listReviewCards } from "../review/board";
@@ -16,7 +17,7 @@ export const BOARD_USAGE = "keryx review board --json [--repo owner/name] [--sta
 
 /** A polled card without localReview clears its cached badge. Omit only the cards whose record cannot be read. */
 export async function attachPolledBadges(cwd: string, repo: string, snapshot: BadgeSnapshot): Promise<void> {
-  await attachScopedReviewBadges(cwd, repo, snapshot, readLocalBadges);
+  await attachScopedReviewBadges(cwd, repo, snapshot, readLocalBadges, id => interruptedReviewSession(cwd, id));
 }
 
 export async function runReviewBoard(args: string[], cwd = process.cwd()): Promise<void> {
