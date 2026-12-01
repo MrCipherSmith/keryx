@@ -93,7 +93,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (cwd === null) void setWindowTitle("Keryx");
+    if (cwd === null) void setWindowTitle(welcomeSettings ? "Settings — Keryx" : "Choose a project — Keryx");
+  }, [cwd, welcomeSettings]);
+
+  useEffect(() => {
     if (cwd && !cwd.startsWith("ssh:")) void settingsAddRecent(cwd).catch(() => {});
     if (cwd === null) void projectRegister(null).catch(() => {});
     if (!isTauri() && cwd !== undefined) {
@@ -804,18 +807,14 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
   }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews]);
-  const sessionTitle = reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) || "New session";
-  // The title bar names the project and the view; the page below keeps only its own toolbar.
-  const title =
-    view === "session" ? (
-      <span className="truncate">{sessionTitle}</span>
-    ) : (
-      <span className="truncate">
-        {view === "settings" ? "Settings" : `${basename(cwd)} · ${PROJECT_VIEWS.find(item => item.id === view)?.label}`}
-      </span>
-    );
-
-  useEffect(() => { void setWindowTitle(`${sessionTitle} — ${projectName}`); }, [sessionTitle, projectName]);
+  const sessionTitle = state.sessionId === null ? "No session open" :
+    reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
+    state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
+  const viewTitle = view === "session" ? sessionTitle : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
+  const windowTitle = `${viewTitle} — ${projectName}${host ? ` (SSH: ${host})` : ""}`;
+  useEffect(() => { void setWindowTitle(windowTitle); }, [windowTitle]);
+  const leasedSessionId = s.fatal?.kind === "leased" ? s.fatal.sessionId : undefined;
+  const leasedSessionTitle = leasedSessionId ? state.sessions.find(session => session.sessionId === leasedSessionId)?.title?.trim() : undefined;
   const loadReviewTargets = useCallback((hint?: string, signal?: AbortSignal) => {
     if (reviewDisconnected) return Promise.reject(new Error("Choose the project's GitHub account in Project Settings."));
     return loadSessionReviewTargets(cwd, reviewViewer, hint, signal);
@@ -838,7 +837,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       view={view}
       onView={go}
       onProjectSettings={openProjectSettings}
-      title={title}
+      title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${basename(cwd)} · ${viewTitle}`}</span>}
       titleLinks={<SessionSubjectLinks subject={shownSubject} flow={shownFlow}
         onOpenSubject={subject => {
           if (subject.kind === "issue") {
@@ -979,6 +978,8 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
           agentVersion={state.agentVersion}
           onContinue={s.continueAnyway}
           onNewSession={() => void s.newSession()}
+          leasedSessionTitle={leasedSessionTitle}
+          onRetrySession={() => { if (leasedSessionId) void s.loadSession(leasedSessionId); }}
           onDismiss={s.dismissFatal}
           onSettings={() => {
             // The failure stays on the window (banner, status); only the dialog gives way to Settings.

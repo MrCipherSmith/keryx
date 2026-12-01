@@ -626,6 +626,8 @@ export function FatalDialog({
   agentVersion,
   onContinue,
   onNewSession,
+  leasedSessionTitle,
+  onRetrySession,
   onDismiss,
   onClose,
   onSettings,
@@ -636,6 +638,8 @@ export function FatalDialog({
   agentVersion: string | null;
   onContinue: () => void;
   onNewSession: () => void;
+  leasedSessionTitle?: string;
+  onRetrySession: () => void;
   onDismiss: () => void;
   onClose: () => void;
   onSettings: () => void;
@@ -693,18 +697,19 @@ export function FatalDialog({
       onClose={onDismiss}
       footer={
         <>
-          <button className="btn" onClick={onDismiss}>
+          <button className="btn" data-autofocus onClick={onDismiss}>
             Dismiss
           </button>
-          <button className="btn btn-primary" data-autofocus onClick={onNewSession}>
+          <button className="btn" onClick={onNewSession}>
             Start new session
           </button>
+          <button className="btn btn-primary" onClick={onRetrySession}>Try again</button>
         </>
       }
     >
       <p>
-        Another keryx process holds session <code className="mono">{fatal.sessionId}</code>, so it cannot be loaded here. Close it there, or
-        start a new session in this window.
+        {leasedSessionTitle ? <strong>{leasedSessionTitle}</strong> : "This session"} is open in another window or Keryx process.
+        Switch to the window that holds it to continue. To open it here, wait for its work to finish, close its window or process, and try again.
       </p>
     </Dialog>
   );
