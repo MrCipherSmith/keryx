@@ -31,6 +31,10 @@ test("R2-HL-002: a results prompt with no answer when keryx exits or is restarte
   expect(typeof run("lost-connection")).toBe("string");
 });
 
+test("an interrupted SSH review reconnects a stale transport and sends one turn to the original session", () => {
+  expect(typeof run("ssh-review-resume")).toBe("string");
+});
+
 test("R3-FE-002: a scenario name the fixture does not know fails instead of running the delivery scenario", () => {
   let failure: unknown = null;
   try {

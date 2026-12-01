@@ -4,7 +4,9 @@ import { sessionRoundDeadline } from "../../../../src/review/session-round-budge
 import { sendSessionReviewTurn, type ReviewTurnSession } from "./prWork";
 import { assertSessionReviewBudget, reviewPullRequestUrl } from "./reviewTurn";
 
-type RecoverySession = Pick<ReviewTurnSession, "loadSession" | "releaseHold" | "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt">;
+type RecoverySession = Pick<ReviewTurnSession, "loadSession" | "releaseHold" | "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt"> & {
+  ensureReviewConnection?: () => Promise<void>;
+};
 
 function savedDeadline(attempt: ReviewAttemptSummary, session: RecoverySession): number | undefined {
   const budget = attempt.sessionBudget;
@@ -30,6 +32,7 @@ export async function resumeReviewRound(
   const saved = review.rounds.flatMap(item => item.attempts).find(item => item.id === runId);
   if (!saved) throw new Error("This round is missing from its review history.");
   const originalDeadline = savedDeadline(saved, session);
+  await session.ensureReviewConnection?.();
   try {
     if (!await session.loadSession(sessionId, { holdForCaller: true })) throw new Error("Could not open the originating review session.");
     const snapshot = await read();

@@ -17,9 +17,11 @@
 //                   keryx, which answers success for runs it had already stored. Its replay of the stored note
 //                   leaves the card before the reply that followed it (no turn runs), or, when the note ends the
 //                   history, before the reply of the turn keryx resumes for it.
+//   ssh-review-resume a held session outlives SSH: reconnect and send one managed continuation after the check.
 // Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a
 // state; the store's busy retry runs on the test's own clock (`useTestClock`).
 import assert from "node:assert/strict";
+import type { ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { registerDom, unregisterDom } from "./dom";
 
 registerDom();
@@ -29,7 +31,7 @@ const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 
 type Json = Record<string, unknown>;
-const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection"] as const;
+const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 // No argument is `delivery`; a name this fixture does not know fails instead of running `delivery` in its place.
 const requested = process.argv[2];
@@ -54,6 +56,10 @@ let nextSession = 1;
 let takesResultsNow = scenario !== "no-results";
 let holdInitialize = false;
 let heldInitialize: number | null = null;
+const starts: Json[] = [];
+let dropSessionList = false;
+let sessionListDropped = 0;
+let failStart = false;
 const inbound = (message: object) => emit("acp://message", JSON.stringify({ jsonrpc: "2.0", ...message }));
 const reply = (id: number, result: object) => inbound({ id, result });
 const refuse = (id: number, error: { code: number; message: string; data?: Json }) => inbound({ id, error });
@@ -73,7 +79,12 @@ mockWindows("runs");
 mockIPC(
   async (cmd, args) => {
     const a = (args ?? {}) as Json;
-    if (cmd === "acp_start") return { keryxPath: "/fixture/keryx" };
+    if (cmd === "acp_start") {
+      starts.push(a);
+      if (failStart) throw new Error("remote unavailable");
+      dropSessionList = false;
+      return { keryxPath: "/fixture/keryx" };
+    }
     if (cmd === "version_check") return { ok: true };
     if (cmd === "pty_open_command") {
       const id = nextTab++;
@@ -88,6 +99,10 @@ mockIPC(
     if (cmd !== "acp_send") return null;
     const { method, params, id } = JSON.parse(String(a.message)) as { method?: string; params: Json; id?: number };
     if (id === undefined || method === undefined) return null;
+    if (method === "session/list" && dropSessionList) {
+      sessionListDropped++;
+      return null;
+    }
     // Answered by the script below, as keryx would at the turn's (or the command's) end.
     if (method === "session/prompt") {
       prompts.push({ id, params });
@@ -128,12 +143,13 @@ const { useAcpSession } = await import("../session/useAcpSession");
 const { BUSY_RETRY_MS } = await import("../session/terminalRuns");
 const { sendReviewTurn, subjectOpener } = await import("../review/prWork");
 const { REVIEW_SESSION_BUSY } = await import("../review/reviewTurn");
+const { resumeReviewRound } = await import("../review/reviewRecovery");
 const bus = await import("../panels/panelBus");
 const { ptyOpenCommand } = await import("../platform/panels");
 
 let session!: ReturnType<typeof useAcpSession>;
 function Workspace() {
-  session = useAcpSession(cwd);
+  session = useAcpSession(cwd, scenario === "ssh-review-resume" ? "fixture-host" : undefined);
   return <output>{session.state.sessionId}</output>;
 }
 // The terminal panel's part (TerminalPanel.tsx, covered by RunButton.dom.test.tsx): a tab of its own per Run.
@@ -760,18 +776,69 @@ async function lostConnection(): Promise<void> {
   none();
 }
 
+async function sshReviewResume(): Promise<void> {
+  const key = { viewer: "operator", repo: "org/repo", repositoryId: "repo", number: 42 };
+  const runId = "org-repo-42-operator#3";
+  const baseSha = "a".repeat(40);
+  const headSha = "b".repeat(40);
+  const attempt = { id: runId, source: "session", sessionBudget: {}, state: "running", baseSha, headSha };
+  const review = { id: "review", number: 42, sessionId: "s1", runId, state: "interrupted", rounds: [{ attempts: [attempt] }] } as ReviewSummary;
+  const read = async (): Promise<ReviewsSnapshot> => ({ version: 1, ...key, repositories: [key.repo], warnings: [], fetchedAt: new Date().toISOString(), reviews: [review] });
+
+  await React.act(() => session.ensureReviewConnection());
+  assert.equal(starts.length, 1, "a healthy SSH connection is kept");
+  // The transport accepts the frame but never replies or emits an exit. Desktop still holds s1.
+  dropSessionList = true;
+  const realSetTimeout = globalThis.setTimeout;
+  let expireProbe: (() => void) | undefined;
+  globalThis.setTimeout = ((handler: () => void, ms?: number) => {
+    if (ms === 5_000) {
+      expireProbe = handler;
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(handler, ms);
+  }) as typeof setTimeout;
+  let recovering: Promise<void> | undefined;
+  try {
+    await React.act(() => { recovering = resumeReviewRound(session, key, review, read); });
+    await waitFor(() => sessionListDropped === 1 && !!expireProbe, "the stale SSH probe");
+    assert.equal(session.state.held, true);
+    assert.equal(prompts.length, 0);
+    await React.act(async () => { expireProbe?.(); await recovering; });
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.deepEqual(starts.map(start => start.sshHost), ["fixture-host", "fixture-host"]);
+  assert.deepEqual(loads.map(load => load.params.sessionId), ["s1"]);
+  const resumed = await next("the managed continuation on the new SSH connection");
+  assert.equal(resumed.params.sessionId, "s1");
+  assert.match(String(textOf(resumed)), /Resume round 3/);
+  assert.deepEqual(resumed.params._meta, { keryx: { managedReview: { reviewId: "org-repo-42-operator", round: 3, baseSha, headSha } } });
+  await reply(resumed.id, { stopReason: "end_turn" });
+  await idle("idle after resume");
+
+  await React.act(async () => { await emit("acp://exit", { code: 255, stderrTail: "connection lost" }); });
+  assert.equal(session.state.phase, "exited");
+  failStart = true;
+  await React.act(async () => {
+    await assert.rejects(resumeReviewRound(session, key, review, read), /Could not reconnect to Keryx over SSH/);
+  });
+  none();
+}
+
 try {
   await React.act(async () => root.render(<Workspace />));
   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
   // RR-001: this client says it returns Run results, next to the terminal it runs /delegate in.
   const keryx = (initializes[0]?.clientCapabilities as { _meta?: { keryx?: Json } } | undefined)?._meta?.keryx;
-  assert.equal(keryx?.terminal, true);
+  assert.equal(keryx?.terminal, scenario === "ssh-review-resume" ? undefined : true);
   assert.equal(keryx?.terminalResults, true);
   if (scenario === "delivery") await delivery();
   else if (scenario === "no-results") await noResults();
   else if (scenario === "refusals") await refusals();
   else if (scenario === "load-order") await loadOrder();
   else if (scenario === "review-hold") await reviewHold();
+  else if (scenario === "ssh-review-resume") await sshReviewResume();
   else await lostConnection();
 } finally {
   offRuns();
