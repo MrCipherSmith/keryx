@@ -513,6 +513,35 @@ test("project tabs reuse prefetched cards until refresh and evict them on denied
   expect(document.body.textContent).not.toContain("Upstream card");
 });
 
+test("showing Pull requests revalidates a pending round already confirmed by Reviews", async () => {
+  const key = ++renderKey;
+  const badge = { active: true, ready: false, runState: "running" as const, sessionId: "original", runId: "org-repo-101-ann#1" };
+  let persisted = false;
+  let reads = 0;
+  const load = async () => { reads++; return snapshot([{ ...pr, ...(persisted && { localReview: badge }) }]); };
+  const reviews: import("../../../../src/review/review-entity").ReviewsSnapshot = {
+    ...snapshot([]), reviews: [{ id: "review-101", number: 101, card: pr, state: "running", freshness: { kind: "current" },
+      onHeadMove: "ask", closedAt: null, rounds: [], latestRound: 1, reviewed: null, archived: false, findings: null,
+      publication: null, source: "session", flowId: null, tokens: null, sessionId: badge.sessionId, runId: badge.runId }],
+  };
+  const show = (active: boolean, reviewList?: typeof reviews) => act(async () => root.render(createElement(ReviewBoard, {
+    key, cwd: "/project", flows: [], active, load, reviewList, onOpenFlow: () => {}, watcherCommand: watcherDisabled,
+  })));
+  await show(false);
+  persisted = true;
+  await show(true, { ...reviews, viewer: "other-account" });
+  expect(reads).toBe(1);
+  expect(button("Run review for #101").disabled).toBe(false);
+  await show(false, reviews);
+  expect(reads).toBe(1);
+  await show(true, reviews);
+  expect(button("Review · running for #101").disabled).toBe(false);
+  expect(reads).toBe(2);
+  await show(false, { ...reviews });
+  await show(true, { ...reviews });
+  expect(reads).toBe(2);
+});
+
 test("successful watcher ticks refresh cached cards in the background once per tick", async () => {
   const key = ++renderKey;
   let reads = 0;

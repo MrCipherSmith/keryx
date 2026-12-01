@@ -34,7 +34,7 @@ import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewS
 import { publishSessionReview, reviewRun } from "./platform/reviewRuns";
 import { fetchReviews } from "./platform/review";
 import { resumeReviewRound } from "./review/reviewRecovery";
-import type { ReviewSummary } from "../../../src/review/review-entity";
+import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
@@ -269,6 +269,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   const [watcherPolls, setWatcherPolls] = useState(0);
   const noteWatcherPoll = useCallback(() => setWatcherPolls(n => n + 1), []);
   const [boardIdentity, setBoardIdentity] = useState<{ repo: string; repositoryId: string; viewer: string } | null>(null);
+  const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
   const [githubAccountError, setGitHubAccountError] = useState("");
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
@@ -893,7 +894,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
         ) : (githubAccount || githubAccountError) ? (
           <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
             focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={watcherPolls}
-            rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} flows={flows.cards} reviewModels={reviewModels}
+            rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
             sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
               setLinkedFlow(dir);
               setView("flows");
@@ -907,7 +908,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
           </EmptyState>
         ) : (
           <ReviewBoard key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} onIndicatorChange={updateReviewNotice} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={openInReviews} onWatcherPoll={noteWatcherPoll} onIdentityChange={setBoardIdentity}
-            sessions={subjectSessions} sessionMarks={s.marks} focus={reviewFocus} onFocusHandled={reviewFocusHandled}
+            sessions={subjectSessions} sessionMarks={s.marks} reviewList={verifiedReviewList} focus={reviewFocus} onFocusHandled={reviewFocusHandled}
             onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlowFromBoard}
             flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
         )}

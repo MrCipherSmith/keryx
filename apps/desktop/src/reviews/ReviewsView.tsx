@@ -42,6 +42,7 @@ interface Props {
   /** The Pull requests board's verified identity: Review rules stay reachable when this list cannot be read. */
   rulesTarget?: RulesTarget | null | undefined;
   onIndicatorChange?: ((indicator: ReviewsTabIndicator) => void) | undefined;
+  onVerifiedList?: ((snapshot: ReviewsSnapshot | null) => void) | undefined;
   flows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
   sessionMarks?: Readonly<Record<string, SessionMark>>;
@@ -119,7 +120,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -183,6 +184,10 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     });
     return () => { sequence.current++; };
   }, [cwd, repo, expectedViewer, showClosed, attempt, load, resetView, accessLost]);
+
+  useEffect(() => {
+    onVerifiedList?.(read.snapshot);
+  }, [read.snapshot, onVerifiedList]);
 
   useEffect(() => {
     if (restoreFocus.current && !overlayOpen()) search.current?.focus();

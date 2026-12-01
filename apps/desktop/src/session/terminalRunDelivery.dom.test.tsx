@@ -35,6 +35,10 @@ test("an interrupted SSH review reconnects a stale transport and sends one turn 
   expect(typeof run("ssh-review-resume")).toBe("string");
 });
 
+test("an interrupted local review restarts a stopped ACP and resumes its saved round before pending work", () => {
+  expect(typeof run("local-review-resume")).toBe("string");
+});
+
 test("R3-FE-002: a scenario name the fixture does not know fails instead of running the delivery scenario", () => {
   let failure: unknown = null;
   try {

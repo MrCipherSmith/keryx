@@ -936,10 +936,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   }, [startConnection]);
   connectRef.current = connect;
 
-  /** A held session can outlive the SSH transport in the UI. Confirm the process can answer
+  /** A held session can outlive its transport in the UI. Confirm the process can answer
    * before delivering a resume prompt. Restart once for callers sharing the same connection. */
   const ensureReviewConnection = useCallback(async () => {
-    if (!remote) return;
     const l = live.current;
     const gen = l.gen;
     if (connecting.current) {
@@ -958,7 +957,12 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (connecting.current) await connecting.current;
       else if (l.gen === gen) await connect({ loadSessionId: null, fallbackToNew: false, forReviewResume: true });
     }
-    if (!l.usable || !l.client) throw new Error("Could not reconnect to Keryx over SSH. Check the connection and try resuming the review again.");
+    // An automatic CLI selection can replace the first start with the bundled executable.
+    if (connecting.current) await connecting.current;
+    if (!l.usable || !l.client) {
+      throw new Error(remote ? "Could not reconnect to Keryx over SSH. Check the connection and try resuming the review again."
+        : "Could not restart the local Keryx process. Check the CLI in Settings and try resuming the review again.");
+    }
   }, [connect, cwd, remote]);
 
   useEffect(() => {

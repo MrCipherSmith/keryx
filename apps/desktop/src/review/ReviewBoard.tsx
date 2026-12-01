@@ -8,6 +8,7 @@ import type { FlowCard } from "../platform/commands";
 import { fetchReviewBadges, fetchReviewBoard, fetchReviewRepositories, type fetchReviewDetail } from "../platform/review";
 import { withRunBackoff } from "./runPolling";
 import { localBadge, type LocalBadge } from "../../../../src/review/board-badges";
+import type { ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { sameRange, type RunObserver } from "./useReviewRuns";
 import { reviewRun, subscribeSessionReview } from "../platform/reviewRuns";
 import type { reviewWatcher, ReviewWatcherKey } from "../platform/reviewWatcher";
@@ -46,6 +47,8 @@ interface Props {
   /** The project's sessions (pending Subject bindings included): the session slot lists those bound to each PR. */
   sessions?: readonly SessionInfo[];
   sessionMarks?: Readonly<Record<string, SessionMark>> | undefined;
+  /** Reviews has read a repository snapshot independently of this board's cached badges. */
+  reviewList?: ReviewsSnapshot | null | undefined;
   onOpenSubjectSession?: PrWork["onOpenSubjectSession"];
   onCreateFlow?: PrWork["onCreateFlow"];
   /** New packages offered for linking to PR-bound sessions after Create Flow: the work row asks Link / Dismiss. */
@@ -126,7 +129,7 @@ function ProjectBoard(props: Props) {
   return <RepositoryBoard key={JSON.stringify([props.cwd, repo])} {...props} repo={repo} selectRepo={setRepo} />;
 }
 
-function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, expectedViewer, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onWatcherPoll, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, watcherCommand, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, load = fetchReviewBoard, listRepositories = fetchReviewRepositories, repo, selectRepo }: Props & {
+function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, expectedViewer, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onWatcherPoll, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, watcherCommand, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, load = fetchReviewBoard, listRepositories = fetchReviewRepositories, repo, selectRepo }: Props & {
   repo?: string;
   selectRepo: (repo?: string) => void;
 }) {
@@ -379,6 +382,24 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
   }, [tabActive]);
 
   const snapshot = read.scope === scope ? read.snapshot : null;
+  const revalidatedReviews = useRef("");
+  useEffect(() => {
+    if (!tabActive || !snapshot || !reviewList || read.loading || snapshot.repositoryId !== reviewList.repositoryId ||
+        snapshot.viewer.toLowerCase() !== reviewList.viewer.toLowerCase()) return;
+    const cards = new Map(snapshot.cards.map(card => [card.number, card]));
+    const changed = reviewList.reviews.flatMap(review => {
+      const card = cards.get(review.number);
+      return card && review.card && needsReviewRevalidation(card, review, review.card)
+        ? [[review.id, review.runId, review.latestRound, review.state, review.card.baseSha, review.card.headSha]] : [];
+    });
+    if (!changed.length) { revalidatedReviews.current = ""; return; }
+    // One recheck per observed change. A newer GitHub range or a warning can still prevent a match.
+    const signature = JSON.stringify([snapshot.repositoryId, snapshot.viewer, scope, changed]);
+    if (revalidatedReviews.current === signature) return;
+    revalidatedReviews.current = signature;
+    refresh();
+  }, [tabActive, snapshot, reviewList, read.loading, scope, refresh]);
+
   useEffect(() => {
     if (!tabActive || !snapshot || selected !== null) return;
     const { repo, repositoryId, viewer } = snapshot;
@@ -698,4 +719,21 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
       projectFlows={flows} flow={panelFlow(card)} sessionMarks={sessionMarks}
       load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={updateRunSummary} onDiscussionLoaded={noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />}
   </div>;
+}
+
+function needsReviewRevalidation(card: ReviewCard, review: ReviewSummary, current: ReviewCard): boolean {
+  if (review.archived || review.state === "closed") return false;
+  if (!sameRange(card, current)) return true;
+  const badge = card.localReview;
+  if (review.runId && badge?.runId !== review.runId) return true;
+  switch (review.state) {
+    case "running":
+    case "queued":
+    case "needs_answer": return !badge?.active;
+    case "interrupted":
+    case "time_expired": return badge?.runState !== review.state;
+    case "ready":
+    case "published": return review.freshness.kind === "behind" ? !badge?.outdated : !badge?.ready;
+    case "stopped": return !badge?.runState || badge.active;
+  }
 }
