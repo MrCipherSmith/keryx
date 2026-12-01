@@ -392,9 +392,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   const openFolder = onAddProject;
 
   /** Prefill the composer; never sends. */
-  const fillComposer = useCallback((text: string) => {
+  const fillComposer = useCallback((text: string, sessionId?: string) => {
     setView("session");
-    requestAnimationFrame(() => composer.current?.setText(text));
+    composer.current?.setText(text, sessionId);
   }, []);
 
   /** Sessions linked to a flow package (their `_meta.keryx.flow`), newest first. */
@@ -411,14 +411,14 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     async (card: FlowCard, target: "new" | string) => {
       setView("session");
       const id = await s.workOnFlow(card.dir, target);
-      if (id && target === "new") fillComposer(workPrompt(card));
+      if (id && target === "new" && s.isShown(id)) fillComposer(workPrompt(card), id);
     },
     [s, fillComposer],
   );
 
   const openSessionWith = useCallback(async (reference: string, flow?: FlowCard) => {
     const id = flow ? await s.workOnFlow(flow.dir, "new") : await s.newSession();
-    if (id) fillComposer(reference);
+    if (id && s.isShown(id)) fillComposer(reference, id);
     return id;
   }, [s, fillComposer]);
 
