@@ -3,7 +3,7 @@ import { readConfigFile } from "../lib/config-dir";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
 import { redactSensitiveText } from "../security/service";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
-import { readVisibleSessionReviews, reviewBelongsToSession, type SessionReviewAttempt } from "../review/session/service";
+import { readSessionReviewRecords, readVisibleSessionReviews, reviewBelongsToSession, type SessionReviewAttempt } from "../review/session/service";
 import { SESSION_REVIEW_REQUEST_LIMIT, type SessionReviewSummary } from "./session-reviews-contract";
 
 export { readVisibleSessionReviews };
@@ -39,9 +39,17 @@ export function sessionReviewSummaries(attempts: readonly SessionReviewAttempt[]
       sessionId,
       key,
       revision: { baseSha: run.baseSha, headSha: run.headSha },
+      ...(run.round !== undefined && { round: run.round }),
+      ...(run.createdAt && { createdAt: run.createdAt }),
       ...(stored?.ok && { prompt: stored.text.slice(0, SESSION_REVIEW_REQUEST_LIMIT) }),
     };
   });
+}
+
+export async function readSessionReviewSummaries(cwd: string, sessionId: string, sessionDir: string): Promise<SessionReviewSummary[]> {
+  const { attempts, rounds } = await readSessionReviewRecords(cwd, sessionId);
+  return [...sessionReviewSummaries(attempts, sessionId, sessionDir), ...rounds]
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || (b.round ?? 0) - (a.round ?? 0)).slice(0, 10);
 }
 
 export function sessionReviewsTool(read: () => Promise<SessionReviewAttempt[]>): InteractiveTool {

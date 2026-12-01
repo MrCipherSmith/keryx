@@ -12,6 +12,8 @@ import { sameRange, useReviewRuns, type RunObserver } from "./useReviewRuns";
 import { fetchReviewDetail } from "../platform/review";
 import type { ReviewDetailSnapshot, ReviewMessage } from "./ReviewDetailTypes";
 import type { ReviewCard } from "./types";
+import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
+import { SavedReviewFacts } from "./ReviewOutcome";
 import { markRepliesRead, readReplies, subscribeReviewReads } from "./reviewReadState";
 import { DiscussionMarkdown } from "./DiscussionMarkdown";
 import { openReviewLink, ReviewBrowserLink, reviewUrl } from "./ReviewBrowserLink";
@@ -44,6 +46,8 @@ interface Props {
   load?: typeof fetchReviewDetail;
   openBrowser?: typeof openExternal;
   onOpenSession?: (() => void) | undefined;
+  savedAttempt?: ReviewAttemptSummary | undefined;
+  onOpenReviewSession?: ((id: string) => Promise<void>) | undefined;
   /** Shows this PR's Review in the Reviews tab; offered once the PR has a Review. */
   onOpenInReviews?: (() => void) | undefined;
   runCommand?: typeof reviewRun;
@@ -124,7 +128,7 @@ export function ReviewDetail(props: Props) {
   return <ReviewDetailSheet key={JSON.stringify([props.cwd, props.repo, props.repositoryId, props.viewer, props.card.number])} {...props} />;
 }
 
-function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
+function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -176,8 +180,9 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
   const localReview = badgeWithSessionActivity(badge, badge?.sessionId ? sessionMarks?.[badge.sessionId] : undefined);
   const primary = prReviewAction({ ...card, localReview });
   // An archived run still has its Review in the Reviews tab (under Show closed), where History restores or deletes it.
-  const hasReview = local.runs.length > 0 || primary !== "start";
-  const launchBlocked = (primary !== "start" && primary !== "update") || !!local.error || local.review?.open === false || local.review?.unavailable === true;
+  const hasSavedResult = !!savedAttempt?.reviewed;
+  const hasReview = local.runs.length > 0 || primary !== "start" || hasSavedResult;
+  const launchBlocked = (primary !== "update" && (primary !== "start" || hasSavedResult)) || !!local.error || local.review?.open === false || local.review?.unavailable === true;
   const reviewLinkLabel = primary === "resume" ? "Resume review" : primary === "update" ? "New review round"
     : sessionBadge(localReview) && localReview?.ready ? "View review result" : "Open in Reviews";
   const associatedFlowId = local.runs.find(run => sameRange(run, card))?.options?.flowId;
@@ -260,6 +265,10 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
         : <span className="review-associated-flow">Flow #{associatedFlow.id} · {associatedFlow.title}</span>)
         : associatedFlowId && <span className="review-associated-flow">Flow #{associatedFlowId}</span>}
     </header>
+    {savedAttempt && <details className="review-flow-context">
+      <summary>Local review · Round {savedAttempt.savedRound ?? savedAttempt.round}</summary>
+      <SavedReviewFacts key={savedAttempt.id} attempt={savedAttempt} currentRange={revisionChanged ? null : card} onOpenOriginSession={onOpenReviewSession} />
+    </details>}
     {data?.projectContext && <details className="review-flow-context">
       <summary>{data.projectContext.totalFlows ? `Review context · ${data.projectContext.totalFlows} linked ${data.projectContext.totalFlows === 1 ? "Flow" : "Flows"}` : "Standalone review context"}</summary>
       <code>keryx review pr-context --pr {card.url}</code>

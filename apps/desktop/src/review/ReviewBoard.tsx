@@ -8,7 +8,7 @@ import type { FlowCard } from "../platform/commands";
 import { fetchReviewBadges, fetchReviewBoard, fetchReviewRepositories, type fetchReviewDetail } from "../platform/review";
 import { withRunBackoff } from "./runPolling";
 import { localBadge, type LocalBadge } from "../../../../src/review/board-badges";
-import type { ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
+import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { sameRange, type RunObserver } from "./useReviewRuns";
 import { reviewRun, subscribeSessionReview } from "../platform/reviewRuns";
 import type { reviewWatcher, ReviewWatcherKey } from "../platform/reviewWatcher";
@@ -16,6 +16,7 @@ import { reviewRules } from "../platform/reviewRules";
 import { PrSubscriptionDialog } from "./PrSubscriptionDialog";
 import { ReviewWatcher } from "./ReviewWatcher";
 import { ReviewDetail, type ReviewIntent } from "./ReviewDetail";
+import { savedReviewAttempt } from "../reviews/model";
 import { readReplies, subscribeReviewReads } from "./reviewReadState";
 import type { ReviewDetailSnapshot } from "./ReviewDetailTypes";
 import { mentionsViewer } from "../../../../src/review/board-addressed-replies";
@@ -549,9 +550,17 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
   const boardRepo = snapshot?.repo, boardRepositoryId = snapshot?.repositoryId, boardViewer = snapshot?.viewer;
   const openReview = useCallback((card: ReviewCard, trigger: HTMLButtonElement) => {
     const action = prReviewAction(card);
+    const openSaved = (intent: ReviewIntent) => {
+      if (onOpenInReviews && boardRepo && boardRepositoryId && boardViewer) {
+        onOpenInReviews({ repo: boardRepo, repositoryId: boardRepositoryId, viewer: boardViewer, number: card.number }, intent);
+      } else setSelected({ number: card.number });
+    };
     if (card.localReview?.sessionId && card.localReview.active && action === "view" && onOpenReviewSession) {
       void onOpenReviewSession(card.localReview.sessionId).catch(() => {
-        toast({ level: "error", title: "Could not open the originating review session" });
+        toast({ level: "error", title: "The originating review session is unavailable in this project" });
+        if (identity.current === JSON.stringify([boardRepositoryId, boardViewer])) {
+          openSaved({ kind: "view", baseSha: card.baseSha, headSha: card.headSha });
+        }
       });
       return;
     }
@@ -561,8 +570,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     if (kind === "start" || kind === "update") {
       reviewTrigger.current = trigger;
       setSelected({ number: card.number, reviewIntent });
-    } else if (onOpenInReviews && boardRepo && boardRepositoryId && boardViewer) onOpenInReviews({ repo: boardRepo, repositoryId: boardRepositoryId, viewer: boardViewer, number: card.number }, reviewIntent);
-    else setSelected({ number: card.number });
+    } else openSaved(reviewIntent);
   }, [onOpenInReviews, onOpenReviewSession, toast, boardRepo, boardRepositoryId, boardViewer]);
   const watcherPolled = useCallback(() => { refresh(); onWatcherPoll?.(); }, [refresh, onWatcherPoll]);
   useEffect(() => { onIdentityChange?.(watcherTarget); }, [watcherTarget, onIdentityChange]);
@@ -602,9 +610,22 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     const bySession = new Map(flowOffers.map(offer => [offer.sessionId, offer]));
     return (bound: readonly SessionInfo[]) => bound.map(session => bySession.get(session.sessionId)).find(offer => offer !== undefined);
   }, [flowOffers]);
-  const work = useMemo<PrWork>(() => ({ repo: workRepo, ...(repositoryId && { repositoryId }), index, onOpenFlow, onCreateFlow, onOpenSubjectSession,
-    flowOffer, onLinkFlowOffer, onDismissFlowOffer }),
-    [workRepo, repositoryId, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, flowOffer, onLinkFlowOffer, onDismissFlowOffer]);
+  const savedForCard = useMemo(() => {
+    const results = new Map<number, { attempt: ReviewAttemptSummary; revision: ReviewCard }>();
+    if (reviewList && reviewList.repositoryId === boardRepositoryId && reviewList.viewer.toLowerCase() === boardViewer?.toLowerCase()) {
+      for (const review of reviewList.reviews) {
+        const attempt = savedReviewAttempt(review);
+        if (attempt && review.card && !review.archived) results.set(review.number, { attempt, revision: review.card });
+      }
+    }
+    return (item: ReviewCard) => {
+      const saved = results.get(item.number);
+      return saved && sameRange(item, saved.revision) ? saved.attempt : undefined;
+    };
+  }, [reviewList, boardRepositoryId, boardViewer]);
+  const work = useMemo<PrWork>(() => ({ repo: workRepo, ...(repositoryId && { repositoryId }), index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession,
+    flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard }),
+    [workRepo, repositoryId, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession, flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard]);
   const subscribe = useCallback((item: ReviewCard) => setSubscriptionNumber(item.number), []);
   const openPanelSession = (item: ReviewCard) => onOpenSubjectSession
     && (() => onOpenSubjectSession(item, "latest", prSubject(item, workRepo, repositoryId)));
@@ -717,6 +738,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
       reviewModels={reviewModels} onOpenSession={openPanelSession(card)}
       onOpenInReviews={onOpenInReviews && (() => onOpenInReviews({ repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer, number: card.number }))}
       projectFlows={flows} flow={panelFlow(card)} sessionMarks={sessionMarks}
+      savedAttempt={savedForCard(card)} onOpenReviewSession={onOpenReviewSession}
       load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={updateRunSummary} onDiscussionLoaded={noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />}
   </div>;
 }

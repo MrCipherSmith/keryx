@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ReviewAttemptSummary, ReviewSummary } from "../../../../src/review/review-entity";
-import { filterReviewList, fixFindingsPrompt, fixFindingsTarget, matchesSearch, openFindingCount, reviewColumn, reviewedCommit, roundLabel, reviewStateLabel, EMPTY_REVIEW_FILTERS } from "./model";
+import { filterReviewList, fixFindingsPrompt, fixFindingsTarget, matchesSearch, openFindingCount, reviewColumn, reviewDisplayFacts, reviewedCommit, roundLabel, reviewStateLabel, EMPTY_REVIEW_FILTERS } from "./model";
 
 const time = "2026-11-20T10:00:00Z";
 function attempt(id: string, extra: Partial<ReviewAttemptSummary> = {}): ReviewAttemptSummary {
@@ -50,6 +50,18 @@ test("an archived Review is listed only under Show closed, in the Closed column,
 test("the Review panel's workspace block keeps the panel's 12px column gap", () => {
   const css = readFileSync(new URL("../review/ReviewDetail.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.review-workspace-block\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*var\(--sp-3\)/);
+});
+
+test("coverage follows the accepted attempt in the latest round, including after a failed retry", () => {
+  const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
+  const saved = attempt("saved", { state: "partial", coverage: "partial", findings });
+  const retry = attempt("retry", { state: "failed", reviewed: null });
+  const item = review(7, { findings, reviewed: saved.reviewed, rounds: [{
+    number: 1, baseSha: saved.baseSha, headSha: saved.headSha, previousRunId: null, attempts: [retry, saved],
+  }] });
+  expect(reviewDisplayFacts(item)).toMatchObject({ attempt: { id: saved.id }, state: "Partial coverage", findings: "0 findings recorded" });
+  expect(reviewDisplayFacts({ ...item, state: "running" }).state).toBe("Running");
+  expect(reviewDisplayFacts({ ...item, archived: true }).state).toBe("Archived");
 });
 
 const own = { number: 7, title: "Own PR", url: "https://github.com/org/repo/pull/7", state: "open", draft: false, author: "Me",

@@ -37,6 +37,7 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 const PANEL_MENU_PALETTE: &str = "panel-palette";
 const PANEL_MENU_TERMINAL: &str = "panel-terminal";
 const PANEL_MENU_BROWSER: &str = "panel-browser";
+const QUIT_MENU_ITEM: &str = "quit-keryx";
 
 pub fn run() {
     // An import interrupted by a crash leaves a private copy of Chrome's cookie database behind.
@@ -66,6 +67,14 @@ pub fn run() {
             // Panel shortcuts as menu key equivalents: they also fire while a browser tab of the side
             // panel has the keyboard, where the app page's own key handler never sees the keys.
             let menu = Menu::default(handle)?;
+            #[cfg(target_os = "macos")]
+            if let Some(app_menu) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+                // Tauri's default macOS application menu ends with the built-in Quit selector.
+                if let Some(last) = app_menu.items()?.len().checked_sub(1) {
+                    app_menu.remove_at(last)?;
+                    app_menu.append(&MenuItem::with_id(handle, QUIT_MENU_ITEM, "Quit Keryx", true, Some("CmdOrCtrl+Q"))?)?;
+                }
+            }
             let panels = Submenu::with_items(
                 handle,
                 "Panels",
@@ -89,6 +98,10 @@ pub fn run() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            if id == QUIT_MENU_ITEM {
+                projects::request_quit(app);
+                return;
+            }
             if ![PANEL_MENU_PALETTE, PANEL_MENU_TERMINAL, PANEL_MENU_BROWSER].contains(&id) {
                 return;
             }
@@ -132,6 +145,8 @@ pub fn run() {
             projects::project_return_local,
             projects::project_title,
             projects::projects_state,
+            projects::project_request_close,
+            projects::project_request_background_close,
             flows::flows_create,
             flows::flows_list,
             flows::flows_get,
@@ -194,8 +209,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building the Keryx app");
 
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|handle, event| match event {
+        RunEvent::ExitRequested { code: None, api, .. } if projects::has_exit_work(handle) => {
+            api.prevent_exit();
+            projects::request_quit(handle);
+        }
+        RunEvent::Exit => {
             handle.state::<std::sync::Arc<telegram_serve::TelegramServe>>().shutdown();
             handle.state::<pty::PtyManager>().close_all();
             chromium::engine::close_all(handle);
@@ -203,5 +222,6 @@ pub fn run() {
             handle.state::<bridge::AppState>().stop_all();
             handle.state::<images::ChatImages>().clear();
         }
+        _ => {}
     });
 }

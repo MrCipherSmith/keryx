@@ -11,6 +11,7 @@ import {
   runKeryxExternalWorker,
 } from "../../commands/review-agents-runtime/keryx-general-worker";
 import { scopedProviderCredentials } from "../../commands/review-agents-runtime/keryx-general-worker-entry";
+import { createRequestBudget } from "../request-budget";
 
 function request(signal: AbortSignal): ReviewAgentAdapterRequest {
   return {
@@ -62,6 +63,31 @@ test("worker reports each provider request before a later request fails", async 
   expect(observations).toEqual([[1, undefined], [1, { ...receipt, totalTokens: 40 }], [2, undefined]]);
 });
 
+test("the dedicated reviewer cannot start a second provider call after its reported overshoot", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "keryx-dedicated-budget-test-"));
+  try {
+    const budget = createRequestBudget(directory, 25)!;
+    const receipt = { inputTokens: 36, outputTokens: 4, cost: { amount: 0.012, currency: "USD" } };
+    const scripted = scriptedProvider([
+      [...callRound("read", "review_agents_bridge_status", '{"dispatchId":"child"}').slice(0, -1),
+        { kind: "usage_update", usage: receipt }, { kind: "model_end" }],
+      okReply,
+    ]);
+    const signal = new AbortController().signal;
+    const observations: unknown[] = [];
+    await expect(runKeryxExternalWorker({
+      request: request(signal), provider: scripted.provider, providerId: "scripted", modelId: "test", signal,
+      bridge: { invoke: async () => ({ ok: true, value: {} }) }, budgetFile: budget.file,
+      observeRequest: (number, usage) => observations.push([number, usage]),
+    })).rejects.toThrow();
+    expect(scripted.requests).toHaveLength(1);
+    expect(observations).toEqual([[1, undefined], [1, { ...receipt, totalTokens: 40 }]]);
+    expect(budget.reportedTokens()).toBe(40);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("bridge spawn schema rejects host-only reserve selection and nested coordinators", () => {
   const tools = createKeryxExternalBridgeTools({ invoke: async () => ({ ok: true, value: {} }) });
   const schema = tools.find((tool) => tool.definition.name === "review_agents_bridge_spawn")?.definition.inputSchema as {
@@ -73,9 +99,10 @@ test("bridge spawn schema rejects host-only reserve selection and nested coordin
   expect(schema.properties.role).toEqual({ type: "string", enum: ["worker", "scout", "validator"] });
 });
 
-test("a model request for shell_exec cannot reach any process or bridge operation", async () => {
+test("reviewer shell and file-write requests cannot reach a process or bridge operation", async () => {
   const scripted = scriptedProvider([
     callRound("escape", "shell_exec", JSON.stringify({ command: "keryx review agents start" })),
+    callRound("write", "write_file", JSON.stringify({ path: "usage.sqlite", content: "reset budget" })),
     okReply.map((event) => event.kind === "text_delta" ? { ...event, text: "finished without escape" } : event),
   ]);
   let bridgeCalls = 0;

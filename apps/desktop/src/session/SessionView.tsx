@@ -43,6 +43,7 @@ type Session = ReturnType<typeof useAcpSession>;
 
 interface Props {
   s: Session;
+  onDraftsChange?: (dirty: boolean) => void;
   cwd: string;
   projectName: string;
   host?: string;
@@ -73,7 +74,7 @@ const SUGGESTIONS = [
   { icon: "search" as const, text: "Find TODO and FIXME comments and group them by area." },
 ];
 
-export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks }, composerRef) {
+export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange }, composerRef) {
   const { state } = s;
   const { chooseFolder } = useProjectLocation();
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
@@ -383,6 +384,14 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           </div>
         ) : null}
         {state.phase === "exited" ? <ExitBanner host={host} exit={state.exit} onRestart={s.restart} /> : null}
+        {state.interrupted && !state.pendingIssuePreparation && (
+          <div className="session-banners">
+            <div className="inline-banner tone-warn" role="status">
+              <Icon name="alert" size={14} />
+              <span><strong>Interrupted.</strong> You can continue from the saved conversation.</span>
+            </div>
+          </div>
+        )}
         {ready && state.sessionId && !state.busy && state.pendingIssuePreparation ? (
           <div className="session-banners">
             <div className="inline-banner tone-warn" role="status">
@@ -455,12 +464,15 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           <QueuePanel
             queue={state.queue}
             busy={state.busy}
+            paused={state.queuePaused}
+            onResume={s.resumeQueue}
             onForce={s.forceQueued}
             onRemove={s.removeQueued}
             onEdit={s.editQueued}
           />
           <Composer
             ref={composerRef}
+            onDraftsChange={onDraftsChange}
             sessionId={state.sessionId}
             busy={state.busy}
             disabledReason={disabledReason}

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { DeskRun, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
+import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import type { ReviewRunAction, reviewRun as ReviewRun } from "../platform/reviewRuns";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { SessionReviewLink } from "./sessionReview";
@@ -86,6 +87,33 @@ function continueButton() {
   expect(button).not.toBeUndefined();
   return button!;
 }
+
+test("a current durable round reports active while the previous partial round remains readable in session history", async () => {
+  const initial: ReviewAttemptSummary = {
+    ...link.revision, id: "review#1", round: 1, previousRunId: null, source: "session", state: "completed", reviewed: link.revision,
+    coverage: "partial", findings: { blocker: 0, major: 0, minor: 0, info: 0 }, verdict: "comment", publication: "pending",
+    decision: null, flowId: null, tokens: 1500, awaitingAnswer: false, archived: false, createdAt: "2026-11-20T00:00:00Z",
+    finishedAt: "2026-11-20T00:10:00Z",
+  };
+  const next: ReviewAttemptSummary = { ...initial, id: "review#2", round: 2, headSha: "c".repeat(40),
+    state: "running", coverage: null, verdict: null, reviewed: null, findings: null, createdAt: "2026-11-21T00:00:00Z", finishedAt: null };
+  const links: SessionReviewLink[] = [initial, next].map(savedRound => ({ ...link, id: savedRound.id, round: savedRound.round,
+    createdAt: savedRound.createdAt, revision: { baseSha: savedRound.baseSha, headSha: savedRound.headSha }, savedRound }));
+  const active = new Map<string, boolean>();
+  const rig = harness(false);
+  await act(() => root.render(createElement(SessionReviewActivity, {
+    cwd: "/dev/project", links, visible: true, onContinueTurn: rig.onContinueTurn, runCommand: rig.runCommand,
+    onActiveChange: (id, value) => active.set(id, value),
+  })));
+  expect(active).toEqual(new Map([[initial.id, false], [next.id, true]]));
+  const summaries = Array.from(host.querySelectorAll(".session-review-item > details > summary"));
+  const earlier = summaries.find(item => item.textContent?.includes("Round 1")) as HTMLElement;
+  expect(earlier.textContent).toContain("Partial · Earlier round");
+  await act(() => earlier.click());
+  expect(earlier.parentElement?.textContent).toContain("0 findings recorded");
+  expect(summaries.find(item => item.textContent?.includes("Round 2"))?.textContent).not.toContain("Earlier round");
+  expect(rig.actions).toEqual([]);
+});
 
 test("AC7 Continue review sends the continue turn into the shown session and no review_run continue", async () => {
   const rig = harness(true);

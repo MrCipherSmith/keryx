@@ -1,4 +1,5 @@
 import { sumCounts, usageCounts, type ReviewUsageCounts } from "../../review/run-usage";
+import { guardReviewRequests } from "../../review/request-budget";
 import { AGENT_CONDUCT_PROMPT_BLOCK } from "../../lib/agent-conduct";
 import { randomUUID } from "node:crypto";
 import { runAgentTurn, type AgentIO } from "../agent";
@@ -32,6 +33,7 @@ export interface KeryxExternalWorkerInput {
   readonly maxOutputTokens?: number;
   readonly id?: () => string;
   readonly observeRequest?: ReviewAgentRequestObservation;
+  readonly budgetFile?: string;
 }
 
 export interface KeryxExternalWorkerResult {
@@ -171,7 +173,7 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
     })(),
   };
   const result = await runAgentTurn(io, {
-    provider: monitoredProvider,
+    provider: guardReviewRequests(monitoredProvider, input.budgetFile),
     providerId: input.providerId,
     modelId: input.modelId,
     tools,

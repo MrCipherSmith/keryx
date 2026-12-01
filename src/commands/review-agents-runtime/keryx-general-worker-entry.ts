@@ -6,6 +6,7 @@ import { providerByName } from "../providers";
 import { oauthEnvKeyFor } from "../../lib/oauth/grants";
 import type { ReviewAgentAdapterRequest } from "../../review/agents/types";
 import { createExternalBridgeClientFromEnv } from "../../review/agents/external-transport";
+import { requestBudgetFile } from "../../review/request-budget";
 import { reviewUsagePrefix } from "./keryx-general-usage";
 import { runKeryxExternalWorker } from "./keryx-general-worker";
 
@@ -81,8 +82,10 @@ export async function runKeryxExternalWorkerEntry(
       throw new Error("configured provider is not authorized");
     }
     const { client } = createExternalBridgeClientFromEnv(env);
+    const budgetFile = requestBudgetFile(env);
     const result = await runKeryxExternalWorker({
       request, provider, providerId: parsed.provider, modelId: parsed.model, bridge: client, signal: abort.signal,
+      ...(budgetFile && { budgetFile }),
       observeRequest: (number, usage) => {
         writeSync(1, `${reviewUsagePrefix}${JSON.stringify({ number, usage })}\n`);
       },

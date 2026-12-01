@@ -14,6 +14,7 @@ import { summarizeReviewerAssignments } from "./reviewer-activity";
 import type { ReviewAttemptSummary, ReviewOnHeadMove, ReviewRow, ReviewSource } from "./review-entity";
 import type { DeskFinish, DeskQuestion, DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot, DeskSchedule } from "./desk-run-types";
 import type { RoundPlacement } from "./update-round";
+import { savedReviewSettings } from "./review-state-rows";
 
 export const deskRunRoot = () => path.join(keryxDataDir(), "desktop-review");
 export const MAX_SCHEDULED_PREFLIGHT_ATTEMPTS = 3;
@@ -101,11 +102,11 @@ function finalizeReviewerProgress(run: DeskRun) {
   Object.assign(progress, summary, { completed: progress.completed ?? summary.completed });
 }
 
-type PlacedAttempt = { seq: number; id: string; round: number; created: string | null; base: string | null; head: string | null; superseded: number };
-/** Rounds follow time. A continuation joins its predecessor's round; an attempt repeating the current highest
- * round's range is a retry in it; any other attempt, a return to an earlier range included, opens the next round.
+type PlacedAttempt = { seq: number; id: string; round: number; created: string | null; base: string | null; head: string | null; settings: string | null; superseded: number };
+/** Rounds follow time. A continuation joins its predecessor's round; a same-range, same-settings attempt in the
+ * current round is a retry. Other attempts, including a return to an earlier range, open the next round.
  * A request superseded before it started counts for none of this, so the next request takes its round. */
-function roundFor(placed: PlacedAttempt[], run: { base: string | null; head: string | null; previousId: string | null }) {
+function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "head" | "settings"> & { previousId: string | null }) {
   const linked = run.previousId === null ? undefined : placed.find(attempt => attempt.id === run.previousId);
   if (linked) return { round: linked.round, previous: linked.id };
   const counted = placed.filter(attempt => !attempt.superseded);
@@ -113,7 +114,9 @@ function roundFor(placed: PlacedAttempt[], run: { base: string | null; head: str
   if (top === null) return { round: 1, previous: null };
   const inTop = counted.filter(attempt => attempt.round === top);
   const previous = inTop.reduce((a, b) => ((b.created ?? "") > (a.created ?? "") || (b.created === a.created && b.seq > a.seq) ? b : a)).id;
-  const retry = inTop.some(attempt => attempt.base === run.base && attempt.head === run.head);
+  const matching = inTop.filter(attempt => attempt.base === run.base && attempt.head === run.head);
+  const retry = matching.length > 0 && (run.settings === null ||
+    !matching.some(attempt => attempt.settings !== null) || matching.some(attempt => attempt.settings === run.settings));
   return { round: retry ? top : top + 1, previous };
 }
 
@@ -190,6 +193,7 @@ export class DeskRunStore {
     type Pending = PlacedAttempt & { repo: string; pr: number; viewer: string; previousId: string | null };
     const pending = this.db.query<Pending, []>(`SELECT rowid AS seq, id, repo, pr, viewer, json_extract(details,'$.createdAt') AS created,
         json_extract(details,'$.baseSha') AS base, json_extract(details,'$.headSha') AS head,
+        coalesce(json_extract(details,'$.effectiveOptionsKey'),json_extract(details,'$.options')) AS settings,
         json_extract(details,'$.continuation.previousId') AS previousId, ${neverStarted()} AS superseded
       FROM runs WHERE review_id IS NULL ORDER BY json_extract(details,'$.createdAt'), rowid`).all();
     const placed = new Map<string, PlacedAttempt[]>();
@@ -198,7 +202,8 @@ export class DeskRunStore {
       let attempts = placed.get(reviewId);
       if (!attempts) {
         attempts = this.db.query<PlacedAttempt, [string]>(`SELECT rowid AS seq, id, round, json_extract(details,'$.createdAt') AS created,
-            json_extract(details,'$.baseSha') AS base, json_extract(details,'$.headSha') AS head, ${neverStarted()} AS superseded
+            json_extract(details,'$.baseSha') AS base, json_extract(details,'$.headSha') AS head,
+            coalesce(json_extract(details,'$.effectiveOptionsKey'),json_extract(details,'$.options')) AS settings, ${neverStarted()} AS superseded
           FROM runs WHERE review_id=? AND round IS NOT NULL`).all(reviewId);
         placed.set(reviewId, attempts);
       }
@@ -382,8 +387,10 @@ export class DeskRunStore {
   requestContinuation(cwd: string, key: DeskRunKey, id: string, guidance?: string) {
     const original = this.continuationSource(key, id);
     const { run } = original;
+    const savedBudget = run.schedule ?? run.continuation?.ruleBudget;
+    const ruleBudget = savedBudget && { budgetMinutes: savedBudget.budgetMinutes, budgetTokens: savedBudget.budgetTokens };
     const result = this.requestAttempt(run.sessionId ? original.cwd : cwd, key, { baseSha: run.baseSha, headSha: run.headSha }, undefined, run.options,
-      { previousId: id, ...(guidance && { guidance }) }, undefined, run.sessionId);
+      { previousId: id, ...(guidance && { guidance }), ...(ruleBudget && { ruleBudget }) }, undefined, run.sessionId);
     return result?.id ?? null;
   }
 
@@ -691,6 +698,7 @@ export class DeskRunStore {
       baseSha: string; headSha: string; reviewedBase: string | null; reviewedHead: string | null;
       coverage: ReviewAttemptSummary["coverage"]; findings: string | null; verdict: string | null; decision: ReviewAttemptSummary["decision"];
       flowId: string | null; tokens: number | null; awaitingAnswer: number; createdAt: string; finishedAt: string | null;
+      settings: string | null; costUsd: number | null;
     };
     const placement = this.placement("r.");
     const rows = this.db.query<Item, [string, string]>(`
@@ -700,9 +708,12 @@ export class DeskRunStore {
         json_extract(r.details,'$.source') AS source,
         json_extract(r.details,'$.baseSha') AS baseSha, json_extract(r.details,'$.headSha') AS headSha,
         json_extract(r.details,'$.result.reviewed.baseSha') AS reviewedBase, json_extract(r.details,'$.result.reviewed.headSha') AS reviewedHead,
-        json_extract(r.details,'$.result.coverage') AS coverage, json_extract(r.details,'$.result.findings') AS findings,
+        json_extract(r.details,'$.result.coverage') AS coverage,
+        CASE WHEN json_type(r.details,'$.result.findingsKnown')='false' THEN NULL ELSE json_extract(r.details,'$.result.findings') END AS findings,
         json_extract(r.details,'$.result.verdict') AS verdict, json_extract(r.details,'$.decision.action') AS decision,
         json_extract(r.details,'$.options.flowId') AS flowId, json_extract(r.details,'$.usage.total.totalTokens') AS tokens,
+        coalesce(json_extract(r.details,'$.effectiveOptionsKey'),json_extract(r.details,'$.options')) AS settings,
+        CASE WHEN json_extract(r.details,'$.usage.total.cost.currency')='USD' THEN json_extract(r.details,'$.usage.total.cost.amount') ELSE NULL END AS costUsd,
         CASE WHEN r.state='running' AND json_extract(r.details,'$.source')='manual'
           THEN EXISTS(SELECT 1 FROM (${questionRows}) q WHERE q.run_id=r.id AND q.answer IS NULL) ELSE 0 END AS awaitingAnswer,
         json_extract(r.details,'$.createdAt') AS createdAt, json_extract(r.details,'$.finishedAt') AS finishedAt
@@ -721,6 +732,7 @@ export class DeskRunStore {
       const archived = item.decision === "archive";
       // An imported package and an archived attempt are never offered for publication.
       const publication = reviewed && item.source !== "existing" && !archived ? this.publication(item.id, item.state, item.coverage) : undefined;
+      const settings = savedReviewSettings(item.settings);
       review.attempts.push({
         id: item.id, ...(item.sessionId && { sessionId: item.sessionId }), round: item.round, previousRunId: item.previousRunId, state: item.state, source: item.source,
         baseSha: item.baseSha, headSha: item.headSha, reviewed, coverage: item.coverage,
@@ -728,6 +740,7 @@ export class DeskRunStore {
         verdict: item.verdict, publication: publication ?? null, decision: item.decision, flowId: item.flowId,
         tokens: Number.isSafeInteger(item.tokens) ? item.tokens : null, awaitingAnswer: !!item.awaitingAnswer, archived,
         createdAt: item.createdAt, finishedAt: item.finishedAt,
+        ...(settings && { settings }), ...(item.costUsd !== null && Number.isFinite(item.costUsd) && { costUsd: item.costUsd }),
       });
     }
     return [...reviews.values()];

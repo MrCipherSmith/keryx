@@ -1,4 +1,4 @@
-import type { DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
+import type { DeskRevision, DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewRound, ReviewSummary } from "../../../../src/review/review-entity";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -11,21 +11,25 @@ import { PanelResizer } from "../review/PanelResizer";
 import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
 import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
+import { SavedReviewFacts } from "../review/ReviewOutcome";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
-import { findingsLabel, fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL } from "./model";
+import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, roundLabel, reviewTitle, SOURCE_LABEL } from "./model";
 
 const ATTEMPT_STATE: Record<DeskRunState, string> = {
   queued: "Queued", running: "Running", cancelling: "Stopping", completed: "Completed", partial: "Partial",
   blocked: "Blocked", failed: "Failed", cancelled: "Cancelled", skipped: "Skipped", budget: "Budget reached",
 };
 
-const SESSION_VERDICTS = new Map([["approve", "Approve"], ["comment", "Comment"], ["request-changes", "Request changes"]]);
-
 const short = (sha: string) => sha.slice(0, 7) || "unknown";
 const attemptAnchor = (scope: string, id: string) => `${scope}-attempt-${id}`;
 
-function Attempt({ attempt, scope, known, interrupted }: { interrupted: boolean; attempt: ReviewAttemptSummary; scope: string; known: ReadonlySet<string> }) {
+interface AttemptContext {
+  currentRange?: DeskRevision | null | undefined;
+  onOpenOriginSession?: ((id: string) => Promise<void>) | undefined;
+}
+
+function Attempt({ attempt, scope, known, interrupted, currentRange, onOpenOriginSession }: AttemptContext & { interrupted: boolean; attempt: ReviewAttemptSummary; scope: string; known: ReadonlySet<string> }) {
   const state = interrupted ? "Interrupted" : attempt.awaitingAnswer && attempt.state === "running" ? "Awaiting your answer" : ATTEMPT_STATE[attempt.state] ?? attempt.state;
   const previous = attempt.previousRunId;
   return <li id={attemptAnchor(scope, attempt.id)} tabIndex={-1} className="review-round-attempt">
@@ -37,10 +41,14 @@ function Attempt({ attempt, scope, known, interrupted }: { interrupted: boolean;
       ? <button type="button" className="link-btn" aria-label={`after ${previous.slice(0, 8)} — go to the attempt this one follows`}
         onClick={() => document.getElementById(attemptAnchor(scope, previous))?.focus()}>after {previous.slice(0, 8)}</button>
       : <span className="mono" title={previous}>after {previous.slice(0, 8)}</span>)}
+    <details>
+      <summary>View saved attempt</summary>
+      <SavedReviewFacts attempt={attempt} currentRange={currentRange} onOpenOriginSession={onOpenOriginSession} originLabel="Open originating session" />
+    </details>
   </li>;
 }
 
-function Rounds({ rounds, interruptedId }: { rounds: ReviewRound[]; interruptedId?: string | undefined }) {
+function Rounds({ rounds, interruptedId, currentRange, onOpenOriginSession }: AttemptContext & { rounds: ReviewRound[]; interruptedId?: string | undefined }) {
   const scope = useId();
   const known = useMemo(() => new Set(rounds.flatMap(round => round.attempts.map(attempt => attempt.id))), [rounds]);
   return <section className="review-rounds" aria-label="Rounds">
@@ -51,7 +59,8 @@ function Rounds({ rounds, interruptedId }: { rounds: ReviewRound[]; interruptedI
         <span className="mono" title={`${round.baseSha} → ${round.headSha}`}>{short(round.baseSha)} → {short(round.headSha)}</span>
         <span>{round.attempts.length === 1 ? "1 attempt" : `${round.attempts.length} attempts`}</span>
       </div>
-      <ul>{round.attempts.map(attempt => <Attempt interrupted={attempt.id === interruptedId} key={attempt.id} attempt={attempt} scope={scope} known={known} />)}</ul>
+      <ul>{round.attempts.map(attempt => <Attempt interrupted={attempt.id === interruptedId} key={attempt.id} attempt={attempt} scope={scope} known={known}
+        currentRange={currentRange} onOpenOriginSession={onOpenOriginSession} />)}</ul>
     </li>)}</ol>
   </section>;
 }
@@ -134,28 +143,19 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     }
   }
   const flow = card ? flows?.find(item => item.prUrl?.replace(/\/$/, "").toLowerCase() === card.url.toLowerCase()) : undefined;
-  const findings = findingsLabel(review.findings);
+  const { attempt: current, findings, state } = reviewDisplayFacts(review);
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
-  const attempts = review.rounds.find(round => round.number === review.latestRound)?.attempts ?? [];
-  const current = review.runId ? attempts.find(attempt => attempt.id === review.runId) : attempts.find(attempt => !attempt.archived && attempt.source === review.source);
-  const origin = current?.sessionId;
+  const facts = current && <SavedReviewFacts key={current.id} attempt={current} currentRange={card} onOpenOriginSession={onOpenOriginSession} />;
   const sessionResult = current?.source === "session" ? <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3>Latest review</h3>
       <button type="button" className="btn review-icon-action" aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></button>
     </header>
     {review.state === "time_expired" && <p className="review-detail-muted">The round reached its time limit. Start a new round to continue reviewing this pull request.</p>}
     <dl className="desk-run-facts">
-      <dt>Session round</dt><dd>{current.round} · {reviewStateLabel(review)}</dd>
-      {current.verdict && <><dt>Local verdict</dt><dd>{SESSION_VERDICTS.get(current.verdict) ?? current.verdict}</dd></>}
-      {current.findings && <><dt>Findings</dt><dd>{findingsLabel(current.findings)}</dd></>}
-      <dt>Coverage</dt><dd>{current.coverage ?? "Unconfirmed"}</dd>
+      <dt>Session round</dt><dd>{current.savedRound ?? current.round} · {state}</dd>
     </dl>
-    {onOpenOriginSession && origin && <button type="button" className="btn btn-sm" onClick={() => {
-      void onOpenOriginSession(origin).catch(cause => {
-        if (mounted.current) toast({ level: "error", title: "Could not open the review session", detail: errMessage(cause) });
-      });
-    }}>Open review session</button>}
+    {facts}
   </section> : null;
   const fix = onFixFindings ? fixFindingsTarget(review, target.viewer) : null;
   return <aside ref={panel} id={panelId} className="side-panel review-detail-panel review-panel" style={{ width }} aria-label={`Review of pull request #${review.number}`}
@@ -177,7 +177,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       </div>
       <h2 className="sheet-title">{reviewTitle(review)}</h2>
       <div className="review-detail-meta review-panel-facts">
-        <strong>{reviewStateLabel(review)}</strong>
+        <strong>{state}</strong>
         <span>Round {roundLabel(review)}</span>
         <span className="mono">{reviewedCommit(review)}</span>
         {freshness && <span>{freshness}</span>}
@@ -185,7 +185,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         {publication && <span>{publication}</span>}
         <span>{SOURCE_LABEL[review.source] ?? review.source}</span>
         {review.flowId && <span>Flow #{review.flowId}</span>}
-        {review.tokens !== null && <span>{review.tokens.toLocaleString()} tokens</span>}
+        {review.tokens !== null && <span title="Total across all visible attempts">{review.tokens.toLocaleString()} tokens total</span>}
       </div>
     </header>
     <div className="sheet-body review-detail-body">
@@ -199,19 +199,20 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
             {resuming ? "Resuming…" : "Resume review"}
           </button>}
         </div>
-        <Rounds rounds={review.rounds} interruptedId={review.runId} />
+        <Rounds rounds={review.rounds} interruptedId={review.runId} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
         sessionReview={sessionResult ? { state: review.state, behind: isBehind(review.freshness), result: sessionResult } : undefined}
+        savedResult={(review.state === "ready" || review.state === "published") && facts}
         reviewIntent={reviewIntent} flow={flow} projectFlows={flows} reviewModels={reviewModels} runCommand={runCommand}
         publishCommand={publishCommand} onRunSnapshot={onRunSnapshot} onAccessLost={onAccessLost}
         onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onRefreshBoard={onRefresh} onLeave={onClose} onIntentConsumed={onIntentConsumed}>
-        <Rounds rounds={review.rounds} />
+        <Rounds rounds={review.rounds} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </ReviewWorkspace> : <>
         <div className="inline-banner tone-warn" role="status">
           <span>GitHub did not return this pull request, so its current range is unknown. Refresh the Reviews list to try again.</span>
           <button className="btn btn-sm" onClick={onRefresh}>Refresh</button>
         </div>
-        <Rounds rounds={review.rounds} />
+        <Rounds rounds={review.rounds} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
         {sessionResult}
       </>}
     </div>

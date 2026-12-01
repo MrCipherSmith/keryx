@@ -9,6 +9,7 @@ import { withoutGithubCredentials } from "./github-cli";
 
 import { execFile, spawn as nodeSpawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { invocationArgv, resolveKeryxInvocation } from "../trigger/schedule";
 import { ARBITER_LOG_NAME, ENV_ARBITER_LOG, copyArbiterLogToPackage } from "./arbiter-log";
@@ -30,6 +31,7 @@ import { createEventTail, type Progress } from "./autonomous-progress";
 import { countFindings, knownFindingList, validateSummary, writeSummary, type AutonomousSummary } from "./autonomous-summary";
 import { reviewsRoot } from "./package-location";
 import { ENV_REVIEW_SYSTEM } from "./review-system";
+import { createRequestBudget, REVIEW_REQUEST_BUDGET, timeLimitReason, tokenThresholdReason } from "./request-budget";
 import type { ManagedReviewManifest, ReviewPackageStatus } from "./types";
 
 export interface ChildSpec {
@@ -357,6 +359,9 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
   }
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
+  const budgetMs = options.budgetMinutes === undefined ? undefined : options.budgetMinutes * 60_000;
+  const budget = createRequestBudget(tmpdir(), options.budgetTokens, budgetMs === undefined ? undefined : startedAtMs + budgetMs);
+  if (budget) ownChild(async () => { budget.close(); });
 
   const spec: ChildSpec = {
     argv: buildAutonomousShellArgv({
@@ -365,7 +370,8 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       provider: options.provider,
       model: options.model,
     }),
-    env: { KERYX_DESK_OPERATOR_RUN: options.operatorRunId ?? "", [ENV_REVIEW_SYSTEM]: AUTONOMOUS_PROFILE.reviewSystem, [ENV_AUTONOMOUS_ANSWERS_FILE]: answersFile, [ENV_ARBITER_LOG]: arbiterLog },
+    env: { KERYX_DESK_OPERATOR_RUN: options.operatorRunId ?? "", [ENV_REVIEW_SYSTEM]: AUTONOMOUS_PROFILE.reviewSystem, [ENV_AUTONOMOUS_ANSWERS_FILE]: answersFile, [ENV_ARBITER_LOG]: arbiterLog,
+      [REVIEW_REQUEST_BUDGET]: budget?.file ?? "" },
     cwd,
     runDir,
     eventsFile,
@@ -376,7 +382,6 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
 
   const pollMs = options.pollMs ?? 1000;
   const stallMs = options.stallMs ?? AUTONOMOUS_PROFILE.stallMinutes * 60_000;
-  const budgetMs = options.budgetMinutes === undefined ? undefined : options.budgetMinutes * 60_000;
   const graceMs = options.budgetGraceMs ?? 30_000;
   const killGraceMs = options.killGraceMs ?? 5000;
 
@@ -399,7 +404,10 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       await child.exited.catch(() => undefined);
     }
   };
-  ownChild(terminate);
+  ownChild(async () => {
+    try { await terminate(); }
+    finally { budget?.close(); }
+  });
 
   // RunState already contains usage before this invocation.
   const tail = createEventTail(eventsFile, observe, eventStart);
@@ -424,6 +432,18 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       ? { total: { totalTokens: state.tokens }, coordinator: {}, reviewers: [], partial: true } : undefined);
     return { usage: mergeRunUsage(priorUsage, progress.usage) };
   };
+
+  function reachedBudget(now: number, final = false): string | undefined {
+    if (budgetMs !== undefined && now - startedAtMs >= budgetMs) return timeLimitReason(options.budgetMinutes!);
+    if (options.budgetTokens !== undefined) {
+      let used = progress.tokens;
+      if (final && budget && used < options.budgetTokens) {
+        try { used = Math.max(used, budget.reportedTokens()); }
+        catch { /* The durable event stream remains usable if the live gate was lost. */ }
+      }
+      if (used >= options.budgetTokens) return tokenThresholdReason(options.budgetTokens, used);
+    }
+  }
 
   const publish = (stateName: RunProgress["state"], extra: { exitCode?: number; reason?: string } = {}): void => {
     const answers = readAutoAnswers(answersFile);
@@ -488,11 +508,7 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       break;
     }
     if (budgetReason === undefined) {
-      if (budgetMs !== undefined && now - startedAtMs >= budgetMs) {
-        budgetReason = `wall-clock minute budget ${options.budgetMinutes} exceeded`;
-      } else if (options.budgetTokens !== undefined && progress.tokens >= options.budgetTokens) {
-        budgetReason = `token budget ${options.budgetTokens} reached (${progress.tokens} used)`;
-      }
+      budgetReason = reachedBudget(now);
       if (budgetReason !== undefined) budgetHitAt = now;
     }
     if (budgetReason !== undefined && (progress.openCalls === 0 || now - budgetHitAt >= graceMs)) {
@@ -501,6 +517,9 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
     }
   }
   progress = tail.poll();
+  // The child can close immediately after its last receipt or an admission
+  // refusal, without waiting for the parent's next poll.
+  budgetReason ??= reachedBudget(Date.now(), true);
 
   const found = currentPackage();
   const answers = readAutoAnswers(answersFile);
@@ -512,7 +531,7 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
   if (found?.status === "closed") {
     status = "complete";
     reason = `package ${found.id} closed`;
-  } else if (stopped) {
+  } else if (stopped || options.signal?.aborted) {
     status = "incomplete";
     reason = `stopped by the operator; last phase: ${progress.phase}${found === undefined ? "" : `; package ${found.id} kept at ${found.status}`}`;
   } else if (stalled) {

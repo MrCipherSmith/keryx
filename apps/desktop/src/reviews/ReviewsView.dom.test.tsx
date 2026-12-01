@@ -840,6 +840,70 @@ test("a completed session result shows the saved verdict, findings, coverage and
   expect(opened).toEqual(["origin"]);
 });
 
+test("a saved review with partial coverage and zero findings is labelled on the board, in details and in the list", async () => {
+  const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
+  const reviewed = { baseSha: "b".repeat(40), headSha: "c".repeat(40) };
+  const partial = attempt("06ef83ae", 2, { state: "partial", coverage: "partial", findings, verdict: null,
+    ...reviewed, reviewed, assignments: { done: 29, total: 32 } });
+  const complete = attempt("complete", 2, { coverage: "complete", findings, ...reviewed, reviewed });
+  const previous = attempt("older-partial", 1, { state: "partial", coverage: "partial", findings, ...reviewed, reviewed });
+  function outcome(number: number, result: ReviewAttemptSummary) {
+    return review(number, { card: { ...card(number), ...reviewed }, latestRound: 2, findings, reviewed, rounds: [
+      { number: 2, ...reviewed, previousRunId: previous.id, attempts: [result] },
+      { number: 1, ...reviewed, previousRunId: null, attempts: [previous] },
+    ] });
+  }
+  await render(async () => snapshot([outcome(1277, partial), outcome(1278, complete)]));
+  expect(numbersIn(lane("Waiting on you"))).toEqual(["#1277", "#1278"]);
+  expect(tile(1277).querySelector(".badge")?.textContent).toBe("Partial coverage");
+  expect(tile(1277).textContent).toContain("0 findings recorded");
+  expect(tile(1278).querySelector(".badge")?.textContent).toBe("Ready");
+  expect(tile(1278).textContent).toContain("No findings");
+  await click(tile(1277));
+  const header = document.querySelector(".review-panel-facts")!;
+  expect(header.querySelector("strong")?.textContent).toBe("Partial coverage");
+  expect(header.textContent).toContain("0 findings recorded");
+  await click(button("List"));
+  const row = [...document.querySelectorAll("tbody tr")].find(item => item.textContent?.includes("#1277"));
+  expect(row?.textContent).toContain("Partial coverage");
+  expect(row?.textContent).toContain("0 findings recorded");
+});
+
+test("a saved partial result previews current and older revisions locally with publication disabled", async () => {
+  const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
+  const prior = attempt("review-71#1", 1, { source: "session", coverage: "partial", verdict: "comment", findings,
+    assignments: { done: 1, total: 3 }, tokens: 1500, costUsd: 0.0123,
+    settings: { mode: "manual", adaptive: false, maxTokens: 3000, modelPools: { strong: [], middle: [], light: [] } } });
+  const current = attempt("review-72#1", 1, { ...prior, id: "review-72#1", sessionId: "inaccessible" });
+  function result(number: number, saved: ReviewAttemptSummary, moved: boolean): ReviewSummary {
+    return review(number, { card: { ...card(number), baseSha: saved.baseSha, headSha: moved ? "d".repeat(40) : saved.headSha },
+      runId: saved.id, sessionId: saved.sessionId, source: "session", freshness: moved ? behind : { kind: "current" },
+      rounds: [{ number: 1, baseSha: saved.baseSha, headSha: saved.headSha, previousRunId: null, attempts: [saved] }] });
+  }
+  let publications = 0;
+  await render(async () => snapshot([result(71, prior, true), result(72, current, false)]), {
+    onOpenOriginSession: async () => { throw new Error("Access denied"); },
+    publishCommand: async () => { publications++; throw new Error("Publication disabled"); },
+  });
+  for (const [number, scope] of [[71, "Earlier pull request revision"], [72, "Current pull request revision"]] as const) {
+    await click(number === 71 ? tile(number) : button(`Review details for #${number}`));
+    const latest = document.querySelector('section[aria-label="Latest Keryx review"]')!;
+    const preview = [...latest.querySelectorAll("summary")].find(item => item.textContent === "Preview local verdict")!;
+    await click(preview);
+    expect(preview.parentElement?.textContent).toContain(scope);
+    expect(preview.parentElement?.textContent).toContain(prior.headSha);
+    expect(preview.parentElement?.textContent).toContain("0 findings recorded");
+    expect(preview.parentElement?.textContent).toContain("Some review scope remains unchecked");
+    expect(latest.textContent).toContain("1 of 3 completed");
+    expect(latest.textContent).toContain("USD");
+    expect(latest.textContent).toContain("Automatic publicationOff");
+    expect(latest.textContent).not.toContain("No Keryx reviews");
+  }
+  await click(button("Open review session"));
+  expect(document.body.textContent).toContain("The originating review session is unavailable in this project.");
+  expect(publications).toBe(0);
+});
+
 test("an expired cached interrupted round explains the limit and starts a new round from Details", async () => {
   const id = "org-repo-22-ann#1";
   const run = attempt(id, 1, { source: "session", sessionId: "origin", state: "running", sessionDeadline: "2020-01-01T00:05:00.000Z", reviewed: null, verdict: null, findings: null });

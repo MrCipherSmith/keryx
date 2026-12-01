@@ -13,13 +13,21 @@ export interface LiveProject {
   visible: boolean;
 }
 
+export interface ProjectExitWork {
+  activeTurns: number;
+  backgroundTasks: number;
+  waitingSessions: number;
+  queuedMessages: number;
+  drafts: number;
+}
+
 /** Tell the other windows which project this window shows (null: none, e.g. the welcome screen). */
 export function projectRegister(cwd: string | null): Promise<void> {
   return isTauri() ? invoke<void>("project_register", { cwd }) : Promise.resolve();
 }
 
-export function reportProjectActivity(activity: ProjectActivity): Promise<void> {
-  return isTauri() ? invoke<void>("project_activity", { activity }) : Promise.resolve();
+export function reportProjectActivity(activity: ProjectActivity, work: ProjectExitWork): Promise<void> {
+  return isTauri() ? invoke<void>("project_activity", { activity, work }) : Promise.resolve();
 }
 
 /** Switch this window to `cwd`, keeping the current project running in the background. False when the host cannot (browser dev mode). */
@@ -37,5 +45,8 @@ export function onProjectsState(handler: (projects: LiveProject[]) => void): Pro
   return isTauri() ? listen<LiveProject[]>("projects://state", handler, "app") : Promise.resolve(() => {});
 }
 
-/** Bring an already open local project to the front before disconnecting this SSH view. */
-export const returnToLocalProject = (): Promise<void> => invoke<void>("project_return_local");
+/** Close this project view, or leave all of its work running in the background. */
+export const requestProjectClose = (work: ProjectExitWork): Promise<void> => invoke<void>("project_request_close", { work });
+
+/** Close a single background view without switching away from this window. */
+export const requestBackgroundProjectClose = (cwd: string): Promise<void> => invoke<void>("project_request_background_close", { cwd });

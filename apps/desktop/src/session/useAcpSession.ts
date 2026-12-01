@@ -48,6 +48,7 @@ import {
   type SessionUpdate,
 } from "../acp/types";
 import { initialState, pendingQueueSend, reducer, sessionMarks, shownView, type Action, type QueueEdit, type RoutedUpdate, type WindowState } from "./reducer";
+import { finishPendingTurn, hasPendingTurn, rememberPendingTurn } from "./pendingTurn";
 import { desktopReviewCommands, runCommandLine, type RunOptions, type UiActions } from "./commandRunner";
 import { DialogQueue, type PendingAsk, type PendingPermission } from "./dialogQueue";
 import { readSubagentHistory, subagentHistoryWriter } from "./subagentHistory";
@@ -438,6 +439,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const runTurn = useCallback(
     (client: AcpClient, sessionId: string, params: Record<string, unknown>, onFailed: (e: unknown) => void, onLost?: (e: unknown) => void): Promise<void> => {
       const l = live.current;
+      const attempt = crypto.randomUUID();
+      rememberPendingTurn(identity, sessionId, attempt);
       dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
       const turn = { client } as Turn;
       l.reg.turns.set(sessionId, turn);
@@ -448,6 +451,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         let busyRefusal = false;
         try {
           const r = await client.request<{ stopReason?: string; _meta?: { keryx?: { reviewDeadlineReached?: boolean; pendingIssuePreparation?: boolean } } }>("session/prompt", { sessionId, ...params });
+          finishPendingTurn(identity, sessionId, attempt);
           if (l.client !== client) return;
           const pending = r?._meta?.keryx?.pendingIssuePreparation;
           if (typeof pending === "boolean") dispatch({ t: "issuePreparationPending", sessionId, pending });
@@ -459,6 +463,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           else if (r?.stopReason === "cancelled") notice("info", "Stopped.");
         } catch (e) {
           if (l.client === client) {
+            finishPendingTurn(identity, sessionId, attempt);
             busyRefusal = isBusyRefusal(e);
             onFailed(e);
           } else onLost?.(e);
@@ -476,7 +481,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       })();
       return turn.done;
     },
-    [cwd, dialogs, dispatch, refreshSessions, applyPendingFlow, subjects],
+    [cwd, identity, dialogs, dispatch, refreshSessions, applyPendingFlow, subjects],
   );
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
@@ -665,7 +670,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (l.gen !== gen) return false;
         const show = l.reg.loadDone(sessionId);
         dispatch({ t: "loadDone", sessionId, archive, modes: r?.modes, configOptions: r?.configOptions,
-          pendingIssuePreparation: r?._meta?.keryx?.pendingIssuePreparation === true, show });
+          pendingIssuePreparation: r?._meta?.keryx?.pendingIssuePreparation === true, interrupted: hasPendingTurn(identity, sessionId), show });
         // Held again: Run results that waited for it (released, keryx restarting, a lost connection) may go
         // again, from the window's arbiter. The issue questions resumed below are sent before this returns, so
         // they take the slot first. A caller that starts a turn itself (a review) holds the slot from the
@@ -1009,14 +1014,16 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   // ---- user actions -------------------------------------------------------
 
   /** Stop the shown session's turn only; every other session keeps running. */
-  const cancel = useCallback(() => {
+  const interruptShown = useCallback((pauseQueue: boolean) => {
     const l = live.current;
     const sessionId = l.reg.shown;
     const client = l.client;
     if (!client || !sessionId || !l.reg.held.has(sessionId)) return;
+    if (pauseQueue && winRef.current.convs[sessionId]?.queue.length) dispatch({ t: "queuePause", sessionId, paused: true });
     client.notify("session/cancel", { sessionId });
     dialogs.dropSession(sessionId);
-  }, [dialogs]);
+  }, [dialogs, dispatch]);
+  const cancel = useCallback(() => interruptShown(true), [interruptShown]);
 
   /**
    * Show a session: local when the window holds it, session/load otherwise. Nothing is cancelled or released.
@@ -1337,7 +1344,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     state,
     /** The shown session's dialogs; other sessions keep theirs queued. */
     supportsReviewDeadline: live.current.reviewDeadline,
-    hasQueuedWork: Object.values(win.convs).some(conversation => conversation.queue.length > 0),
+    queuedMessages: Object.values(win.convs).reduce((total, conversation) => total + conversation.queue.length, 0),
     reviewDraftRequest: reviewDrafts.find(request => request.sessionId === win.shownId) ?? null,
     dismissReviewDraftRequest,
     permissions: shownDialogs.permissions,
@@ -1409,7 +1416,11 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const conv = winRef.current.convs[sessionId];
       if (!conv?.queue[index]) return;
       dispatch({ t: "queueFront", sessionId, index });
-      if (conv.busy || conv.telegramTurn) cancel();
+      if (conv.busy || conv.telegramTurn) interruptShown(false);
+    },
+    resumeQueue: () => {
+      const sessionId = live.current.reg.shown;
+      if (sessionId) dispatch({ t: "queuePause", sessionId, paused: false });
     },
     cancel,
     newSession,

@@ -13,6 +13,7 @@ import { ReviewOutcome } from "./ReviewOutcome";
 import { runActive } from "./useReviewRuns";
 import { ReviewerDialog, sessionForQuestion } from "./ReviewSessions";
 import { ReviewQuestion } from "./ReviewQuestion";
+import { runLimits } from "./ReviewRuleInfo";
 
 export function ReviewRunHistory({ runs, onSelect }: { runs: DeskRun[]; onSelect: (id: string) => void }) {
   const anchor = useRef<HTMLButtonElement>(null);
@@ -69,17 +70,22 @@ export function ReviewRunDialog({ onClose, error, onAnswer, onRefresh, onOpenWor
       onClose={onClose} onCoordinator={() => setChosen(undefined)} />;
   }
   const terminal = !runActive(run);
+  const reportedCosts = run.usage?.total.cost ? [run.usage.total.cost] : run.usage?.total.reportedCosts ?? [];
+  const ruleBudget = run.continuation?.ruleBudget;
   return createPortal(<div className="review-session-overlay"><Dialog icon="chat" width={1120} onClose={onClose}
     title={<span className="review-session-heading"><span>Review session · PR #{card.number}</span>
       <span className="review-session-status" data-state={run.state}>{runStatusLabel(run)}</span>
       <small>{hasCoordinator ? "Coordinator" : SOURCE_LABEL[run.source]} · Run {run.id.slice(0, 8)}</small></span>}
     footer={<><div className="review-session-footer">
       {run.reviewerProgress?.wave != null && <span className="review-wave">Wave {run.reviewerProgress.wave}</span>}
-      {run.usage?.total.totalTokens != null && <span>{run.usage.total.totalTokens.toLocaleString()} tokens</span>}
+      {run.usage?.total.totalTokens != null && <span>{run.usage.total.totalTokens.toLocaleString()} reported tokens{run.usage.partial && " · Partial"}</span>}
+      {reportedCosts.length > 0 && <span>Reported cost {reportedCosts.map(cost =>
+        `${cost.amount.toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${cost.currency}`).join(" + ")}</span>}
       <time dateTime={run.createdAt}>{absoluteTime(run.createdAt)}</time>
     </div>{onOpenWorkspace && <button className="btn btn-sm btn-primary" onClick={() => void openWorkspace()}
       disabled={openingWorkspace}>Open in Sessions</button>}<button className="btn btn-sm" onClick={onClose} data-autofocus>Close</button></>}>
     <div className="review-run-dialog">
+      {ruleBudget && <p className="review-detail-muted">Inherited rule budget · {runLimits(ruleBudget.budgetMinutes, ruleBudget.budgetTokens)}</p>}
       {workspaceError && <p role="alert" className="inline-banner tone-warn">{workspaceError}</p>}
       {error && <p role="alert" className="inline-banner tone-warn">{error} <button className="btn btn-sm" onClick={onRefresh} disabled={working}>Refresh session</button></p>}
       {questions.length > 0 && !visibleCoordinator && <section className="review-question-chooser">

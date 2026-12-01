@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { DeskRunStore } from "../review/desk-run-store";
 import type { DeskRun, DeskRunKey } from "../review/desk-run-types";
+import { deskOptionsKey, type DeskReviewOptions } from "../review/desk-run-options";
+import { openReviewRound, updateReviewRound } from "../review/review-state";
+import { savedSessionReviewSummaries } from "../review/session/service";
 import { recordSessionReviewRequest, sessionReviewSummaries, sessionReviewsTool } from "./session-reviews";
 
 const key: DeskRunKey = { repo: "org/repo", repositoryId: "r", viewer: "operator", number: 13 };
@@ -17,6 +20,35 @@ test("review metadata presents the original session and exact pinned attempt wit
   expect(sessionReviewSummaries([{ key, run }], "origin")).toEqual([{
     id: "attempt", sessionId: "origin", key, revision: { baseSha: run.baseSha, headSha: run.headSha },
   }]);
+});
+
+test("durable session history exposes distinct settings rounds and keeps a same-round restart in the original history", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "keryx-session-rounds-"));
+  try {
+    const settings: DeskReviewOptions = { mode: "manual", adaptive: false, maxTokens: 2000, modelPools: { strong: [], middle: [], light: [] } };
+    const input = { pr: { repo: key.repo, repositoryId: key.repositoryId, number: key.number, url: "https://github.com/org/repo/pull/13" },
+      viewer: key.viewer, baseSha: run.baseSha, headSha: run.headSha, settingsKey: deskOptionsKey(settings), sessionId: "origin" };
+    const first = await openReviewRound(temp, input);
+    const findings = { blocker: 0, major: 0, minor: 0, info: 0, carried: 0, rechecked: 0 };
+    const assignments = { done: 1, total: 3 };
+    await updateReviewRound(temp, first.review.id, { state: "ready", verdict: "comment", findings,
+      plan: { slices: 3, waves: 1, assignments }, usage: { tokens: 1500, costUsd: 0.0123 } });
+    const changed = { ...settings, maxTokens: 4000 };
+    const second = await openReviewRound(temp, { ...input, settingsKey: deskOptionsKey(changed) });
+    const retry = await openReviewRound(temp, { ...input, settingsKey: deskOptionsKey(changed), sessionId: "retry" });
+    expect([second.action, retry.action]).toEqual(["advanced", "reused"]);
+    const history = savedSessionReviewSummaries(retry.review, "origin", key);
+    expect(history.map(link => link.id)).toEqual([`${first.review.id}#1`, `${first.review.id}#2`]);
+    expect(history[0]?.savedRound).toMatchObject({ source: "session", coverage: "partial", verdict: "comment", settings,
+      findings: { blocker: 0, major: 0, minor: 0, info: 0 }, assignments, tokens: 1500, costUsd: 0.0123, state: "completed" });
+    expect(history[0]?.revision).toEqual({ baseSha: run.baseSha, headSha: run.headSha });
+    expect(history[1]?.savedRound).toMatchObject({ round: 2, state: "cancelled", settings: changed });
+    expect(savedSessionReviewSummaries(retry.review, "retry", key)[0]?.savedRound).toMatchObject({ round: 2, state: "running", sessionId: "retry" });
+    expect(savedSessionReviewSummaries(retry.review, "origin", { ...key, viewer: "other" })).toEqual([]);
+    expect(savedSessionReviewSummaries(retry.review, "origin", { ...key, repositoryId: "other" })).toEqual([]);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });
 
 test("the ordinary session tool reads live review progress and bounds untrusted report text", async () => {

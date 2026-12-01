@@ -1,9 +1,10 @@
 //! The few WKWebView calls Tauri does not expose, for the browser panel (D-13):
 //! JavaScript with a result in a chosen content world, a snapshot as PNG, and
-//! back/forward. Each runs on the main thread through `Webview::with_webview`
-//! and hands its result back over a channel; callers must not be on the main
-//! thread.
+//! back/forward, and positioning in the window's content area. WebKit calls
+//! run on the main thread through `Webview::with_webview`. Callers waiting for
+//! a result over a channel must call from another thread.
 
+use crate::browser::Bounds;
 use std::sync::mpsc;
 use std::time::Duration;
 use tauri::Webview;
@@ -41,6 +42,32 @@ mod imp {
     use objc2_foundation::{NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView};
     use std::sync::Mutex;
+
+    fn content_frame(content: NSRect, bounds: Bounds) -> NSRect {
+        // The panel uses a top-left origin. AppKit's window coordinates use bottom-left.
+        NSRect::new(
+            NSPoint::new(
+                content.origin.x + bounds.x,
+                content.origin.y + content.size.height - bounds.y - bounds.height,
+            ),
+            NSSize::new(bounds.width, bounds.height),
+        )
+    }
+
+    pub fn show_in_content(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
+        webview.with_webview(move |pw| {
+            // SAFETY: `with_webview` supplies a live WKWebView on the main thread.
+            let wk = unsafe { &*(pw.inner() as *const WKWebView) };
+            // SAFETY: the view hierarchy is accessed on the main thread.
+            let Some(parent) = (unsafe { wk.superview() }) else { return };
+            let Some(window) = wk.window() else { return };
+            // The project page starts below the title bar, while the tabs' parent can span
+            // the full window. Use AppKit's content area, which also follows fullscreen.
+            let frame = content_frame(window.contentLayoutRect(), bounds);
+            wk.setFrame(parent.convertRect_fromView(frame, None));
+            wk.setHidden(false);
+        })
+    }
 
     fn on_webview<T: Send + 'static>(
         webview: &Webview,
@@ -169,7 +196,16 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{call_js, call_js_within, go, snapshot_png, snapshot_png_rect};
+pub use imp::{call_js, call_js_within, go, show_in_content, snapshot_png, snapshot_png_rect};
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_in_content(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
+    webview.set_bounds(tauri::Rect {
+        position: tauri::LogicalPosition::new(bounds.x, bounds.y).into(),
+        size: tauri::LogicalSize::new(bounds.width, bounds.height).into(),
+    })?;
+    webview.show()
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn call_js(_: &Webview, _: String, _: World) -> Result<String, String> {

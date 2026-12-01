@@ -9,8 +9,10 @@ import { ReviewRunDialog } from "./ReviewRunDialog";
 import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
-import { ReviewOutcome } from "./ReviewOutcome";
+import { localVerdict, ReviewOutcome, SavedReviewFacts } from "./ReviewOutcome";
+import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { readRunStatus } from "./runPolling";
+import { recentSessionReviewLinks, reviewCardGroup } from "./reviewPlacement";
 import { runActive } from "./useReviewRuns";
 import type { SessionReviewLink } from "./sessionReview";
 import type { ReviewLifecycleCommand } from "./ReviewLifecycle";
@@ -85,13 +87,19 @@ function useRemembered<K extends "expanded" | "open" | "guidance" | "run">(memor
 /** Reports whether a round's card belongs pinned above the composer (running or waiting) or in the timeline. */
 export type ReviewActiveChange = (id: string, active: boolean) => void;
 
-/** Whether `link` may offer Continue: no newer link (earlier in `all`) follows the same PR, account and range. */
+/** Whether `link` may offer Continue: no newer link follows the same PR, account and range. */
 export function continuableLink(all: readonly SessionReviewLink[], link: SessionReviewLink): boolean {
-  const index = all.findIndex(item => item.id === link.id && item.sessionId === link.sessionId);
-  const newer = index < 0 ? [] : all.slice(0, index);
+  const recent = recentSessionReviewLinks(all);
+  const index = recent.findIndex(item => item.id === link.id && item.sessionId === link.sessionId);
+  const newer = index < 0 ? [] : recent.slice(0, index);
   return !newer.some(next => next.key.repositoryId === link.key.repositoryId && next.key.number === link.key.number &&
     next.key.viewer.toLowerCase() === link.key.viewer.toLowerCase() && next.revision.headSha === link.revision.headSha &&
     next.revision.baseSha === link.revision.baseSha);
+}
+
+function currentReviewLink(all: readonly SessionReviewLink[], link: SessionReviewLink): boolean {
+  const first = recentSessionReviewLinks(all).find(candidate => candidate.sessionId === link.sessionId && reviewCardGroup(candidate) === reviewCardGroup(link));
+  return !first || first.id === link.id;
 }
 
 /**
@@ -115,14 +123,40 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
 }) {
   return <section className={`session-review-activity${pinned ? " session-review-pinned" : ""}`}
     aria-label={pinned ? "Review in progress" : "Review activity"}>
-    {links.map(link => <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
-      canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
+    {links.map(link => link.savedRound ? <SavedSessionRound key={`${link.sessionId}:${link.id}`} link={link} attempt={link.savedRound}
+      current={currentReviewLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews} />
+      : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
+      current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
       memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} />).reverse()}
   </section>;
 }
 
-function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews }: {
-  cwd: string; link: SessionReviewLink; visible: boolean; canContinue: boolean;
+function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInReviews }: {
+  link: SessionReviewLink; attempt: ReviewAttemptSummary; current: boolean;
+  onActiveChange?: ReviewActiveChange | undefined;
+  onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+}) {
+  const active = current && !link.interrupted && attempt.state === "running";
+  useEffect(() => { onActiveChange?.(link.id, active); }, [link.id, active, onActiveChange]);
+  const state = link.interrupted ? "Interrupted" : attempt.sessionTimeExpired ? "Time limit reached"
+    : attempt.coverage === "partial" ? "Partial" : attempt.state === "completed" ? "Ready"
+    : attempt.state === "running" ? "Running" : "Stopped";
+  const verdict = localVerdict(attempt);
+  return <article className="session-review-item">
+    <details>
+      <summary>
+        <strong role="status">Review #{link.key.number} · Round {attempt.savedRound ?? attempt.round} · {state}</strong>
+        {!current && <span> · Earlier round</span>}
+        {verdict && <span> · {verdict}</span>}
+      </summary>
+      <SavedReviewFacts attempt={attempt} hideOrigin />
+      {onOpenInReviews && <button type="button" className="btn btn-sm" onClick={() => onOpenInReviews(link.key)}>Open in Reviews</button>}
+    </details>
+  </article>;
+}
+
+function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews }: {
+  cwd: string; link: SessionReviewLink; visible: boolean; current: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   memory?: ReviewCardMemory | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
@@ -325,7 +359,7 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
         <div className="session-review-heading">
           <strong role="status"><span className="session-review-number">{prefix}</span> <span className="session-review-state"
             data-tone={statusTone(run, awaitAnswer)}>{status}</span></strong>
-          {run && <span className="session-review-summary">{compactSummary(run)}</span>}
+      {run && <span className="session-review-summary">{compactSummary(run)}{!current && " · Earlier round"}</span>}
         </div>
         {(needsPublication || canResume || awaitAnswer) && <span className="badge review-publication-pending">Action required</span>}
         {run && <div className="review-action-row">

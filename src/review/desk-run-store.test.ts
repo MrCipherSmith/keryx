@@ -316,6 +316,19 @@ const scheduled = {
   budgetMinutes: 3,
   budgetTokens: 900,
 };
+test("manual continuations keep the saved rule limits without inheriting automation authority", () => {
+  const initial = store.request("/project", key, revision, scheduled)!;
+  store.end(store.byId(initial)!, { ...finish, state: "budget", result: null });
+  const first = store.atomic(() => store.requestContinuation("/project", key, initial, "private guidance"))!;
+  const ruleBudget = { budgetMinutes: 3, budgetTokens: 900 };
+  const projected = store.history(key, first).runs[0];
+  expect(projected?.source).toBe("manual");
+  expect(projected?.schedule).toBeUndefined();
+  expect(projected?.continuation).toEqual({ previousId: initial, ruleBudget });
+  store.end(store.byId(first)!, { ...finish, state: "cancelled", result: null });
+  const next = store.atomic(() => store.requestContinuation("/project", key, first))!;
+  expect(store.byId(next)?.run.continuation).toEqual({ previousId: first, ruleBudget });
+});
 test("scheduled workers share four local slots and reuse an existing attempt at capacity", () => {
   const keys = Array.from({ length: 6 }, (_, index) => ({ ...key, number: 100 + index }));
   const ids = keys.slice(0, 4).map((target, index) =>
@@ -727,6 +740,8 @@ test("same revision reuses only the matching settings before and after completio
   const different = { ...options, maxWaves: 1 };
   const second = store.requestManual("/a", key, revision, store.latestAdmission(key), different);
   expect(second).not.toBe(first);
+  expect(store.byId(first!)?.run.round).toBe(1);
+  expect(store.byId(second!)?.run.round).toBe(2);
   expect(store.requestManual("/a", key, revision, store.latestAdmission(key), options)).toBe(first);
   expect(store.queued(key)?.run.id).toBe(second!);
   expect(store.queued(key)?.run.options).toEqual(different);

@@ -401,6 +401,7 @@ export async function runDeskWorker(
       const previousRuns = previousRunInputs(store.history(key).runs, run, (attemptId) => store.directory(attemptId));
       const context = await collectPrContext(cwd, key, pr, store, undefined, run.options?.flowId);
       const workerRoster = createWorkerRoster(runDir, key, run);
+      const ruleBudget = schedule ?? run.continuation?.ruleBudget;
       const out = await executeDeskReview({
         context,
         ...(options ? { options } : {}),
@@ -416,9 +417,8 @@ export async function runDeskWorker(
           resumeRunDir: store.directory(run.continuation.previousId),
           ...(run.continuation.guidance && { guidance: run.continuation.guidance }),
         }),
+        ...(ruleBudget ? { budgetMinutes: ruleBudget.budgetMinutes, budgetTokens: ruleBudget.budgetTokens } : {}),
         ...(schedule ? {
-          budgetMinutes: schedule.budgetMinutes,
-          budgetTokens: schedule.budgetTokens,
           authorizeSpawn: <T>(commit: () => T) => withScheduledPermission(schedule.project, key, run, schedule, commit),
         } : {}),
         verifyBeforeExecution: async () => {
