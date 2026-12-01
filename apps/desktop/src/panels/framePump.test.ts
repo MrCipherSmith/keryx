@@ -86,4 +86,21 @@ describe("framePump", () => {
     await settle();
     expect(drawn).toEqual([]);
   });
+
+  test("a fetch started before a tab switch cannot draw into the newly selected tab", async () => {
+    let shown = 1;
+    let finishOldFetch!: (jpeg: ArrayBuffer) => void;
+    const drawn: number[] = [];
+    const pump = framePump({
+      fetch: tab => tab === 1 ? new Promise(resolve => { finishOldFetch = resolve; }) : Promise.resolve(bytes(2)),
+      draw: async (_jpeg, frame) => { drawn.push(frame.tab); },
+      shown: () => shown,
+    });
+    pump.push(notice(1, 1));
+    shown = 2;
+    pump.push(notice(2, 2));
+    finishOldFetch(bytes(1));
+    await settle();
+    expect(drawn).toEqual([2]);
+  });
 });

@@ -31,7 +31,7 @@ export function framePump({ fetch, draw, shown, timeoutMs = 3000 }: FramePumpDep
     busy = true;
     try {
       const jpeg = await within(fetch(f.tab), timeoutMs);
-      if (!stopped && jpeg.byteLength > 0) await within(draw(jpeg, f), timeoutMs);
+      if (!stopped && f.tab === shown() && jpeg.byteLength > 0) await within(draw(jpeg, f), timeoutMs);
     } catch {
       // This frame is lost; the next notice brings a newer one.
     } finally {
@@ -41,7 +41,7 @@ export function framePump({ fetch, draw, shown, timeoutMs = 3000 }: FramePumpDep
   };
   return {
     push(frame) {
-      if (stopped) return;
+      if (stopped || frame.tab !== shown()) return;
       pending = frame;
       void run();
     },
