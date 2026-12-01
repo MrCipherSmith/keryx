@@ -30,7 +30,7 @@ export function savedSessionReviewSummaries(record: ReviewRecord, sessionId: str
 }
 
 /** Desktop's owning conversation may read its durable session rounds after verifying the repository, account and PRs. */
-export async function readVisibleSavedSessionReviews(cwd: string, sessionId: string,
+async function readVisibleSavedSessionReviews(cwd: string, sessionId: string,
   connection: () => Promise<GithubConnection>,
 ): Promise<SessionReviewSummary[]> {
   const { reviews } = await listReviewStates(cwd);
@@ -63,6 +63,26 @@ export async function readVisibleSavedSessionReviews(cwd: string, sessionId: str
   }));
   verifyGithubBindingUnchanged(auth);
   return groups.flat();
+}
+
+/** Read both histories against one GitHub binding and reject a mid-read account switch. */
+export async function readSessionReviewRecords(cwd: string, sessionId: string): Promise<{
+  attempts: SessionReviewAttempt[];
+  rounds: SessionReviewSummary[];
+}> {
+  let auth: Promise<GithubConnection> | undefined;
+  const connection = () => auth ??= projectGithubConnection(cwd).then(async resolved => {
+    if (resolved.login) return resolved;
+    const { viewer } = await boardGraphql<{ viewer?: { login?: string } }>(cwd, "query { viewer { login } }", {}, resolved);
+    if (!viewer?.login) throw new Error("access: The active GitHub account could not be identified.");
+    return { ...resolved, login: viewer.login };
+  });
+  const [attempts, rounds] = await Promise.all([
+    readVisibleSessionReviews(cwd, sessionId, false, connection),
+    readVisibleSavedSessionReviews(cwd, sessionId, connection).catch(() => []),
+  ]);
+  if (auth && (attempts.length || rounds.length)) verifyGithubBindingUnchanged(await auth);
+  return { attempts, rounds };
 }
 
 export function reviewBelongsToSession(cwd: string, sessionId: string, attemptId: string, storeRoot?: string): boolean {
