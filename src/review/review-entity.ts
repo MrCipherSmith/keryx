@@ -2,7 +2,7 @@
 // Pure: the store supplies rows, GitHub supplies the PR card and the head comparison.
 import type { ReviewCard } from "./board-types";
 import type { PublicationOutcome } from "./desk-publication-types";
-import type { DeskReviewOptions } from "./desk-run-options";
+import type { DeskReviewModel, DeskReviewOptions } from "./desk-run-options";
 import type { DeskResult, DeskReviewAction, DeskRevision, DeskRunState } from "./desk-run-types";
 
 export type ReviewState = "queued" | "running" | "needs_answer" | "interrupted" | "time_expired" | "stopped" | "ready" | "published" | "closed";
@@ -24,6 +24,8 @@ export interface ReviewAttemptSummary {
   /** The on-disk round number, independent of a combined worker/session list's numbering. */
   savedRound?: number;
   settings?: DeskReviewOptions;
+  /** The pending assignments' explicit model pins in the saved dispatch plan, when readable. */
+  pendingModels?: DeskReviewModel[];
   costUsd?: number;
   assignments?: { done: number; total: number };
   sessionId?: string;

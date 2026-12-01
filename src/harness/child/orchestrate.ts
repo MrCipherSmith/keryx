@@ -150,10 +150,11 @@ export function spawnSubagent(
   }
 
   const runModel = childRunModel(spawned.extension);
-  if (request.expectedModel &&
-      (request.expectedModel.providerId !== (runModel?.provider ?? ctx.parentModel.providerId) ||
-       request.expectedModel.modelId !== (runModel?.model ?? ctx.parentModel.modelId))) {
-    return { ok: false, kind: "model-mismatch", reason: "the authorized child model does not match the review plan. Check project review and subagent routing." };
+  const provider = runModel?.provider ?? ctx.parentModel.providerId;
+  const model = runModel?.model ?? ctx.parentModel.modelId;
+  if (request.expectedModel && (request.expectedModel.providerId !== provider || request.expectedModel.modelId !== model)) {
+    const expected = `${request.expectedModel.providerId}/${request.expectedModel.modelId}`;
+    return { ok: false, kind: "model-mismatch", reason: `the authorized child model does not match the review plan. The saved assignment requires ${expected}, but routing selected ${provider}/${model}. Check project Review and Subagents routing. Restore the saved route or update the reviewer plan for the same revision before retrying.` };
   }
 
   // Commit the reservation to the single run-scoped authority AFTER a granted

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runAgentTurn } from "./agent";
@@ -77,6 +77,27 @@ test("a plan_update with several items moves the plan in one revision and restar
   const window = systems.slice(updatedAt, updatedAt + EXECUTION_PLAN_STALE_ROUNDS);
   expect(window.some((system) => system.includes(EXECUTION_PLAN_STALE_NOTE))).toBe(false);
   expect(systems[updatedAt + EXECUTION_PLAN_STALE_ROUNDS]).toContain(EXECUTION_PLAN_STALE_NOTE);
+});
+
+test("a conflicting plan_update keeps the last accepted plan and tells the agent how to retry", async () => {
+  const dir = await planSession(0);
+  try {
+    const update = executionPlanTools(() => dir).find(tool => tool.definition.name === "plan_update")!;
+    const before = await getExecutionPlan(dir);
+    const single = { expectedRevision: 1, itemId: "implement", status: "completed" };
+    const batch = { expectedRevision: 1, updates: [{ itemId: "implement", status: "completed" }, { itemId: "verify", status: "in_progress" }] };
+    const refusal = await update.invoke({ ...single, ...batch });
+    expect(refusal.isError).toBe(true);
+    expect(await getExecutionPlan(dir)).toEqual(before);
+    expect(refusal.output).toContain("The saved plan is unchanged.");
+    expect(refusal.output).toContain("Retry with expectedRevision and updates only");
+    const applied = await update.invoke(batch);
+    expect(applied.isError).toBe(false);
+    expect((await getExecutionPlan(dir))?.revision).toBe(2);
+    expect((await getExecutionPlan(dir))?.items.map(item => item.status)).toEqual(["completed", "in_progress"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a plan with no open step is never called stale", async () => {

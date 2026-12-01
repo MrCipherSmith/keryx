@@ -81,7 +81,8 @@ export function executionPlanTools(getSessionDir: () => string | undefined): Int
       name: "plan_update",
       description:
         "Update execution-plan item statuses using optimistic revision control: one item with `itemId` and `status`, " +
-        "or several at once with `updates` (all applied in one revision, e.g. finish one step and start the next).",
+        "or several at once with `updates` (all applied in one revision, e.g. finish one step and start the next). " +
+        "Send exactly one form with expectedRevision. Omit the other form's fields entirely.",
       inputSchema: {
         type: "object",
         properties: {
@@ -110,7 +111,8 @@ export function executionPlanTools(getSessionDir: () => string | undefined): Int
       const single = input.itemId !== undefined || input.status !== undefined;
       const batch = input.updates !== undefined;
       if (single === batch || (single && (input.itemId === undefined || input.status === undefined))) {
-        return { output: "plan_update: give exactly one form, `itemId` with `status` or an `updates` list", isError: true };
+        return { output: "plan_update: The saved plan is unchanged. Retry with expectedRevision and updates only (omit itemId and status), " +
+          "or with expectedRevision, itemId and status only (omit updates). Use plan_get if you need the current revision.", isError: true };
       }
       try {
         const plan = await updateExecutionPlanItems(dir, {

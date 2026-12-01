@@ -1,8 +1,9 @@
 import type { DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { DeskReviewModel } from "../../../../src/review/desk-run-options";
 import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { sessionRoundDeadline } from "../../../../src/review/session-round-budget";
 import { sendSessionReviewTurn, type ReviewTurnSession } from "./prWork";
-import { assertSessionReviewBudget, reviewPullRequestUrl } from "./reviewTurn";
+import { assertSessionReviewBudget, reviewPullRequestUrl, unavailableReviewModelMessage, unavailableReviewModels } from "./reviewTurn";
 
 type RecoverySession = Pick<ReviewTurnSession, "loadSession" | "releaseHold" | "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt"> & {
   ensureReviewConnection?: () => Promise<void>;
@@ -24,7 +25,7 @@ function savedDeadline(attempt: ReviewAttemptSummary, session: RecoverySession):
  * session's lease and checking that its range, owner and unfinished state still match the card. */
 export async function resumeReviewRound(
   session: RecoverySession,
-  key: DeskRunKey, review: ReviewSummary, read: () => Promise<ReviewsSnapshot>,
+  key: DeskRunKey, review: ReviewSummary, read: () => Promise<ReviewsSnapshot>, availableModels?: () => readonly DeskReviewModel[],
 ): Promise<void> {
   const { sessionId, runId } = review;
   const round = /^([a-z0-9][a-z0-9-]*)#([1-9]\d*)$/.exec(runId ?? "");
@@ -46,6 +47,8 @@ export async function resumeReviewRound(
     }
     const currentDeadline = savedDeadline(attempt, session);
     if (originalDeadline !== currentDeadline) throw new Error("The time limit changed. Check the latest round before resuming.");
+    const unavailable = unavailableReviewModels(attempt.pendingModels ?? [], availableModels?.());
+    if (unavailable.length) throw new Error(unavailableReviewModelMessage(unavailable));
     const text = [
       `Resume round ${round[2]} of the Desktop review of ${reviewPullRequestUrl(key)} in this session.`,
       `Read the saved round with \`keryx review state show --review ${round[1]}\`. Continue its existing package and settings on base ${attempt.baseSha}, head ${attempt.headSha}.`,

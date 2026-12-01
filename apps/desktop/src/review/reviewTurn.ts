@@ -3,7 +3,7 @@
 // A literal `/review` would be keryx's review-inbox view in the ACP shell, so the turn names the skill in plain text.
 import type { DeskRevision, DeskRunKey, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 import { sameRange } from "../../../../src/review/board-badges";
-import { DESK_REVIEW_POOLS, deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
+import { DEFAULT_REVIEW_PARALLEL, DESK_REVIEW_POOLS, deskOptionsKey, readDeskOptionsJson, type DeskReviewModel, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { reviewStateId } from "../../../../src/review/review-state-id";
 
 export const REVIEW_SKILL_PATH = ".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md";
@@ -60,6 +60,50 @@ export function describeLaunchSettings(options?: DeskReviewOptions): string {
   if (options.autoPublish) parts.push("publish automatically");
   parts.push(options.flowId ? `Flow ${options.flowId}` : "no Flow");
   return parts.join("; ");
+}
+
+/** The transcript already persists the generated request. Decode its display facts without using it to start a turn. */
+export function reviewLaunchReceipt(text: string) {
+  if (!text.startsWith("Review pull request https://github.com/")) return;
+  const [target, , revision, command, settings, ...request] = text.split("\n");
+  const subject = /^Review pull request https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*) (as the single reviewer\.|with the review-orchestrator skill \()/.exec(target!);
+  const range = /^Review this revision: base ([a-f0-9]{40}), head ([a-f0-9]{40})\.$/.exec(revision ?? "");
+  if (!subject || !range || !settings?.startsWith("Launch settings: ")) return;
+  const pin = `--pr https://github.com/${subject[1]}/pull/${subject[2]} --base ${range[1]} --head ${range[2]}`;
+  if (!command?.startsWith(`First run: keryx review state open ${pin} `)) return;
+  const serialized = / --settings '([^']*)'/.exec(command)?.[1];
+  let options: DeskReviewOptions | undefined;
+  if (serialized) {
+    try { options = readDeskOptionsJson(serialized); }
+    catch { /* A legacy request may carry no portable settings. */ }
+  }
+  const unknown = !!serialized && !options;
+  const oneReviewer = subject[3] === "as the single reviewer.";
+  const limits = [
+    options?.maxMinutes === undefined ? "No added time limit" : `${options.maxMinutes} min`,
+    options?.maxTokens === undefined ? "No added token limit" : `${options.maxTokens.toLocaleString()} tokens`,
+    !oneReviewer && options?.maxWaves !== undefined ? `${options.maxWaves} waves` : "",
+  ].filter(Boolean).join(" · ");
+  return {
+    pr: `${subject[1]} #${subject[2]}`, baseSha: range[1]!, headSha: range[2]!,
+    mode: options ? options.mode === "auto" ? "Auto" : "Manual" : unknown ? "Unrecorded" : "Session defaults",
+    reviewers: oneReviewer ? "1 reviewer" : unknown ? "Total set by the plan" : `Up to ${options?.maxParallel ?? DEFAULT_REVIEW_PARALLEL} in parallel · total set by the plan`,
+    limits: unknown ? "Unrecorded" : limits,
+    publication: unknown ? "Unrecorded" : options?.autoPublish ? "Automatic publication requested" : "Automatic publication off",
+    request: request[0]?.startsWith("Request: ") ? request.join("\n").slice("Request: ".length) : "",
+  };
+}
+
+/** A live model catalogue may be unavailable until the project connects. Unknown inventory makes no claim. */
+export function unavailableReviewModels(required: readonly DeskReviewModel[], available?: readonly DeskReviewModel[]): string[] {
+  if (!available?.length) return [];
+  const key = (model: DeskReviewModel) => `${model.provider}/${model.model}`;
+  const inventory = new Set(available.map(key));
+  return [...new Set(required.map(key))].filter(value => !inventory.has(value));
+}
+
+export function unavailableReviewModelMessage(models: readonly string[]): string {
+  return `The saved reviewer plan requires ${models.join(", ")}, unavailable in this project’s model list. Check model routing. Restore the saved route before resuming, or prepare updated reviewer assignments for the same revision with the existing review settings.`;
 }
 
 export interface ReviewStartTurnInput {

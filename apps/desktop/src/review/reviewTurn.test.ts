@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
-import { assertReviewLaunch, describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
+import { assertReviewLaunch, describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
 import type { DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 
 const key = { repo: "Org/Project", repositoryId: "RID", viewer: "Me", number: 12 };
@@ -46,6 +46,18 @@ test("single reviewer runs the review directly and still records the managed rou
   expect(text).toContain("as the single reviewer");
   expect(text).not.toContain("review-orchestrator");
   expect(text).toContain("keryx review state open");
+});
+
+test("the generated request shows exact launch facts immediately, including the raw revision and original request", () => {
+  const request = "Review this migration.\nCheck the generated schema as well.";
+  const team = reviewStartTurn({ key, revision, sessionId: "s1", options, request });
+  expect(reviewLaunchReceipt(team)).toEqual({
+    pr: "Org/Project #12", ...revision, mode: "Auto", reviewers: "Up to 4 in parallel · total set by the plan",
+    limits: `30 min · ${(200000).toLocaleString()} tokens`, publication: "Automatic publication off", request,
+  });
+  const solo = reviewStartTurn({ key, revision, sessionId: "s2", options: { ...options, mode: "manual", orchestrator: false } });
+  expect(reviewLaunchReceipt(solo)).toMatchObject({ mode: "Manual", reviewers: "1 reviewer" });
+  expect(reviewLaunchReceipt(`Review pull request ${url} for me`)).toBeUndefined();
 });
 
 test("the start turn carries the user's request and is never truncated", () => {

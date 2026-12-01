@@ -191,9 +191,12 @@ test("an unknown PR head reads head unknown on card and list, goes by state, and
 });
 
 test("an empty list says so, and the Review rules moved to this toolbar", async () => {
-  await render(async () => snapshot([]));
+  let chose = 0;
+  await render(async () => snapshot([]), { onChoosePullRequest: () => { chose++; } });
   expect(document.body.textContent).toContain("No Keryx reviews yet");
   expect(has("Review rules")).toBe(true);
+  await click(button("Choose a pull request"));
+  expect(chose).toBe(1);
 });
 
 test("AC8 the indicator lights for needs_answer, ready with a publication to choose and stopped, and stays off otherwise", async () => {
@@ -788,6 +791,26 @@ test("an interrupted session round waits for the operator and resumes from its d
   expect(requests).toBe(1);
   expect(action.disabled).toBe(true);
   await act(async () => { resume(); });
+});
+
+test("an obsolete model is explained before resume and routing opens the originating session without resuming", async () => {
+  const id = "org-repo-22-ann#1";
+  const saved = attempt(id, 1, { source: "session", sessionId: "origin", state: "running", reviewed: null,
+    pendingModels: [{ provider: "openai-codex", model: "obsolete" }] });
+  const interrupted = review(22, { source: "session", runId: id, sessionId: "origin", state: "interrupted",
+    rounds: [{ number: 1, baseSha: saved.baseSha, headSha: saved.headSha, previousRunId: null, attempts: [saved] }] });
+  let resumes = 0;
+  const checks: string[] = [];
+  await render(async () => snapshot([interrupted]), {
+    reviewModels: [{ provider: "openai-codex", model: "current", label: "Current" }],
+    onResumeReview: async () => { resumes++; }, onCheckReviewRouting: async sessionId => { checks.push(sessionId); },
+  });
+  await click(tile(22));
+  expect(document.body.textContent).toContain("openai-codex/obsolete");
+  expect(document.body.textContent).toContain("same revision with the existing review settings");
+  await click(button("Check model routing"));
+  expect(checks).toEqual(["origin"]);
+  expect(resumes).toBe(0);
 });
 
 test("a local busy owner overrides a stale interrupted snapshot; a held idle owner overrides stale Running", async () => {

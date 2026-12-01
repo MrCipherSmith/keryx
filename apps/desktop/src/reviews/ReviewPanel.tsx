@@ -12,6 +12,7 @@ import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
 import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
 import { SavedReviewFacts } from "../review/ReviewOutcome";
+import { unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
 import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, roundLabel, reviewTitle, SOURCE_LABEL } from "./model";
@@ -78,6 +79,7 @@ interface Props {
   onAccessLost?: ((reason: string) => void) | undefined;
   onOpenOriginSession?: ((sessionId: string) => Promise<void>) | undefined;
   onResumeReview?: ((key: DeskRunKey, review: ReviewSummary) => Promise<void>) | undefined;
+  onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
   /**
@@ -97,7 +99,7 @@ interface Props {
 }
 
 /** One Review: its state, rounds timeline and the review interface of the PR's current range. */
-export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onOpenReviewSession, onOpenFlow, onFixFindings, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
+export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onCheckReviewRouting, onOpenReviewSession, onOpenFlow, onFixFindings, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
   const panelId = useId();
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
@@ -144,6 +146,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
   }
   const flow = card ? flows?.find(item => item.prUrl?.replace(/\/$/, "").toLowerCase() === card.url.toLowerCase()) : undefined;
   const { attempt: current, findings, state } = reviewDisplayFacts(review);
+  const missingModels = unavailableReviewModels(current?.pendingModels ?? [], reviewModels);
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
   const facts = current && <SavedReviewFacts key={current.id} attempt={current} currentRange={card} onOpenOriginSession={onOpenOriginSession} />;
@@ -192,13 +195,19 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       {resumeError && <p role="alert" className="inline-banner tone-warn">{resumeError}</p>}
       {review.state === "interrupted" ? <>
         <div className="inline-banner tone-warn" role="status">
-          <span>{card ? "The session stopped before this round finished. Resume it in the original session with its current permissions."
+          <span>{card ? "Resume continues the saved round in its original session with its current permissions."
             : "This round was interrupted and its pull request could not be read. Refresh access before resuming."}</span>
           {!card && <button type="button" className="btn btn-sm" onClick={onRefresh}>Refresh pull request access</button>}
           {onResumeReview && card && <button type="button" className="btn btn-primary" disabled={resuming} onClick={() => void resume()}>
             {resuming ? "Resuming…" : "Resume review"}
           </button>}
         </div>
+        {card && missingModels.length > 0 && <div className="inline-banner tone-warn">
+          <span>{unavailableReviewModelMessage(missingModels)}</span>
+          {onCheckReviewRouting && review.sessionId && <button type="button" className="btn btn-sm" onClick={() => {
+            void onCheckReviewRouting(review.sessionId!).catch(error => { if (mounted.current) setResumeError(errMessage(error)); });
+          }}>Check model routing</button>}
+        </div>}
         <Rounds rounds={review.rounds} interruptedId={review.runId} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
         sessionReview={sessionResult ? { state: review.state, behind: isBehind(review.freshness), result: sessionResult } : undefined}

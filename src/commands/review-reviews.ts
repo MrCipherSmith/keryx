@@ -6,7 +6,7 @@ import { boardGh, boardGraphql, projectGithubConnection, reviewRepositories, sel
 import type { ReviewCard } from "../review/board-types";
 import { deskRunRoot, readReviewRows } from "../review/desk-run-store";
 import { headComparison, summarizeReview, type ReviewCompare, type ReviewRow, type ReviewsSnapshot } from "../review/review-entity";
-import { sessionReviewRecords } from "../review/session-review-records";
+import { savedReviewPlanModels, sessionReviewRecords } from "../review/session-review-records";
 import { mergeReviewStateRows } from "../review/review-state-rows";
 import { interruptedReviewSession } from "./review-session-lease";
 
@@ -74,6 +74,20 @@ export async function readReviews({ repo, repositories, query, compare, root = d
     }
     return review;
   });
+  if (projectRoot) {
+    const byId = new Map(records.map(record => [record.id, record]));
+    await mapPool(snapshot.reviews, CARD_PARALLEL, async review => {
+      if (!review.card || (review.state !== "running" && review.state !== "interrupted") || !review.runId || review.source !== "session") return;
+      const [id, number] = review.runId.split("#");
+      const record = id ? byId.get(id) : undefined;
+      const round = record?.rounds.find(item => item.number === Number(number));
+      if (!record || !round || round.sessionId !== review.sessionId) return;
+      const attempt = review.rounds.flatMap(item => item.attempts).find(item => item.id === review.runId);
+      if (!attempt) return;
+      const pendingModels = await savedReviewPlanModels(projectRoot, record, round);
+      if (pendingModels) attempt.pendingModels = pendingModels;
+    });
+  }
   return snapshot;
 }
 

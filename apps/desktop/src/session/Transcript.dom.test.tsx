@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
+import { reviewStartTurn } from "../review/reviewTurn";
 import type { Item } from "./reducer";
 
 let root: Root;
@@ -27,6 +28,24 @@ afterAll(async () => {
 });
 
 const show = (items: Item[]) => act(() => root.render(createElement(Transcript, { items, busy: false, replaying: false, empty: null })));
+
+test("a live or replayed review launch shows pinned facts and keeps the exact technical request collapsed", async () => {
+  const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+  const text = reviewStartTurn({ key: { repo: "org/repo", number: 42, viewer: "operator", repositoryId: "repo" },
+    revision, sessionId: "reviewer", options: { mode: "manual", adaptive: false, orchestrator: false, maxMinutes: 12,
+      modelPools: { strong: [], middle: [], light: [] } } });
+  await show([{ kind: "user", id: 1, text }]);
+  const receipt = host.querySelector('section[aria-label="Review request"]')!;
+  expect(Array.from(receipt.querySelectorAll("dd"), value => value.textContent)).toEqual([
+    "aaaaaaaaa → bbbbbbbbb", "Manual", "1 reviewer", "12 min · No added token limit", "Automatic publication off",
+  ]);
+  expect(receipt.querySelector("strong")?.textContent).toBe("Review org/repo #42");
+  expect(receipt.querySelector("code:last-child")?.getAttribute("title")).toBe(revision.headSha);
+  const technical = receipt.querySelector("details")!;
+  expect(technical.open).toBe(false);
+  expect(technical.querySelector("summary")?.textContent).toBe("Technical request");
+  expect(technical.querySelector(".review-returned-text")?.textContent).toBe(text);
+});
 
 test("keryx's gate note renders apart from the reply, with its tag and its list of reasons", async () => {
   await show([

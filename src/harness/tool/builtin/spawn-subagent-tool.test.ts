@@ -984,7 +984,11 @@ test("an isolated reviewer reads the approved host project routing and verifies 
   const request = { task: "Inspect the changes", mode: "read_only", expected_model: { provider: "ollama", model: "session-model" } };
   expect((await tool.invoke(request)).output).toContain("candidate-unverified");
   expect(approveProjectRouting(location).ok).toBe(true);
-  expect((await tool.invoke({ ...request, expected_model: { provider: "ollama", model: "different" } })).output).toContain("does not match the review plan");
+  const mismatch = await tool.invoke({ ...request, expected_model: { provider: "ollama", model: "different" } });
+  expect(mismatch.isError).toBe(true);
+  expect(mismatch.output).toContain("does not match the review plan");
+  expect(mismatch.output).toContain("ollama/different");
+  expect(mismatch.output).toContain("ollama/session-model");
   expect(children).toBe(0);
   expect((await tool.invoke(request)).isError).toBe(false);
   expect(children).toBe(1);

@@ -47,6 +47,8 @@ interface Props {
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
   sessionMarks?: Readonly<Record<string, SessionMark>>;
   onResumeReview?: (key: DeskRunKey, review: ReviewSummary) => Promise<void>;
+  onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
+  onChoosePullRequest?: (() => void) | undefined;
   onOpenOriginSession?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
@@ -120,7 +122,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onCheckReviewRouting, onChoosePullRequest, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -388,12 +390,13 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
         : <EmptyState icon={narrowed ? "search" : "checklist"}
           title={narrowed ? "No matching reviews" : snapshot.reviews.length ? "No open reviews" : "No Keryx reviews yet"}
           actions={narrowed ? <button className="btn" onClick={resetFilters}>Reset search and filters</button>
-            : !snapshot.reviews.length ? undefined : closedCount && !showClosed ? <button className="btn" onClick={() => setIncludeClosed(true)}>Show closed</button> : undefined}>
+            : !snapshot.reviews.length ? onChoosePullRequest && <button className="btn" onClick={onChoosePullRequest}>Choose a pull request</button>
+              : closedCount && !showClosed ? <button className="btn" onClick={() => setIncludeClosed(true)}>Show closed</button> : undefined}>
           {narrowed ? "Try another title, number, or filter." : snapshot.reviews.length ? undefined : "Start a review from a pull request; its rounds appear here."}
         </EmptyState>)}
     </section>
     {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
-      onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
+      onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
       onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
       width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
   </div>;

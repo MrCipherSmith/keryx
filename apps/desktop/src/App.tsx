@@ -640,6 +640,15 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
 
   const currentNotice = !reviewDisconnected && reviewNotice?.binding === reviewViewer ? reviewNotice : undefined;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
+  const sessionModel = modelOption(state.configOptions);
+  const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
+    const provider = providerOf(option);
+    const model = provider ? option.value.slice(provider.length + 1) : "";
+    return provider && model ? [{ provider, model, label: option.name }] : [];
+  }), [sessionModel]);
+  const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
+  const reviewModelInventory = useRef(reviewModels);
+  reviewModelInventory.current = reviewModels;
   // Links Desktop remembered from v2 launches; v3 starts are turns in the session, so nothing is added here any more.
   const [reviewLinks] = useState(() => readSessionReviewLinks(identity));
   const openOriginReviewSession = useCallback(async (sessionId: string) => {
@@ -648,13 +657,19 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     }
     setView("session");
   }, [s.loadSession]);
+  const [routingSession, setRoutingSession] = useState<string | null>(null);
+  const checkReviewRouting = useCallback(async (sessionId: string) => {
+    await acp.current.ensureReviewConnection();
+    await openOriginReviewSession(sessionId);
+    setRoutingSession(sessionId);
+  }, [openOriginReviewSession]);
   const resumingSessions = useRef(new Set<string>());
   const resumeInterruptedReview = useCallback(async (key: DeskRunKey, review: ReviewSummary) => {
     const id = review.sessionId;
     if (!id || resumingSessions.current.has(id)) throw new Error("This session is already being resumed.");
     resumingSessions.current.add(id);
     try {
-      await resumeReviewRound(acp.current, key, review, () => fetchReviews(cwd, key.repo, key.viewer));
+      await resumeReviewRound(acp.current, key, review, () => fetchReviews(cwd, key.repo, key.viewer), () => reviewModelInventory.current);
       setView("session");
     } finally {
       resumingSessions.current.delete(id);
@@ -751,7 +766,6 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   }, [startSessionReview, advanceSessionReview]);
 
   const draftReview = s.reviewDraftRequest;
-  const [routingSession, setRoutingSession] = useState<string | null>(null);
   useEffect(() => {
     if (routingSession !== null && (routingSession !== state.sessionId || view !== "session")) setRoutingSession(null);
   }, [routingSession, state.sessionId, view]);
@@ -819,13 +833,6 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     if (reviewDisconnected) return Promise.reject(new Error("Choose the project's GitHub account in Project Settings."));
     return loadSessionReviewTargets(cwd, reviewViewer, hint, signal);
   }, [cwd, reviewViewer, reviewDisconnected]);
-  const sessionModel = modelOption(state.configOptions);
-  const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
-    const provider = providerOf(option);
-    const model = provider ? option.value.slice(provider.length + 1) : "";
-    return provider && model ? [{ provider, model, label: option.name }] : [];
-  }), [sessionModel]);
-  const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
 
   return (
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
@@ -901,6 +908,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
           <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
             focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={watcherPolls}
             rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
+            onChoosePullRequest={() => go("review")} onCheckReviewRouting={checkReviewRouting}
             sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
               setLinkedFlow(dir);
               setView("flows");
