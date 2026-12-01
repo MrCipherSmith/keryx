@@ -187,7 +187,7 @@ export interface SubjectSessionDeps {
   /** Bind the new session to the subject (pending until keryx stores it). */
   bind: (id: string, subject: SessionSubject) => void;
   /** Prefill the composer of the shown session; never sends. */
-  fill: (text: string) => void;
+  fill: (text: string, sessionId: string) => void;
   /** Whether `id` is the session shown now: the user may have switched elsewhere while it opened. */
   isShown: (id: string) => boolean;
 }
@@ -221,7 +221,7 @@ export async function openSubjectSession(deps: SubjectSessionDeps, subject: Sess
 
 function fillShown(deps: SubjectSessionDeps, id: string, prompt: string): boolean {
   if (!deps.isShown(id)) return false;
-  deps.fill(prompt);
+  deps.fill(prompt, id);
   return true;
 }
 

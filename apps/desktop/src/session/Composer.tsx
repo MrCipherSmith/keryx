@@ -14,7 +14,8 @@ import { adoptNoSessionDraft, draftOf, withDraft, type Drafts } from "./drafts";
 export interface ComposerHandle {
   focus(): void;
   hasDrafts(): boolean;
-  setText(text: string): void;
+  /** Prefill the target session independently of which session the view has rendered. */
+  setText(text: string, sessionId?: string): void;
   /** Open the mode or model picker (the /mode and /model commands). */
   openMenu(kind: "mode" | "model"): void;
   /** Attach a remark on a changed line to the next message (the Changes tab). False when it was not added. */
@@ -115,6 +116,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // A prefill made before the first session exists waits in the no-session slot; the session inherits it.
   useLayoutEffect(() => setDrafts((d) => adoptNoSessionDraft(d, sessionId)), [sessionId]);
   const draftKey = replyDraftKey ?? sessionId;
+  const renderedDraftKey = useRef(draftKey);
+  useLayoutEffect(() => { renderedDraftKey.current = draftKey; }, [draftKey]);
   const text = draftOf(drafts, draftKey);
   const setText = (t: string) => setDrafts((d) => withDraft(d, draftKey, t));
   const [sel, setSel] = useState(0);
@@ -138,9 +141,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   useImperativeHandle(ref, () => ({
     focus: () => area.current?.focus(),
     hasDrafts: () => Object.keys(drafts).length > 0 || localDraft.hasDrafts || attachments.length > 0,
-    setText: (t: string) => {
-      setText(t);
+    setText: (t: string, targetSessionId?: string) => {
+      const target = targetSessionId ?? draftKey;
+      setDrafts((d) => withDraft(d, target, t));
       requestAnimationFrame(() => {
+        if (renderedDraftKey.current !== target) return;
         const el = area.current;
         if (!el) return;
         el.focus();

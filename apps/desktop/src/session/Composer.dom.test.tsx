@@ -55,6 +55,18 @@ test("a prefill made with no session is still in the textarea once the session a
   expect(host.querySelector("textarea")!.value).toBe("from flows");
 });
 
+test("a handoff prefills its target while the previous session is still rendered", async () => {
+  const ref = createRef<import("./Composer").ComposerHandle>();
+  await act(() => root.render(createElement(Composer, props("previous", ref))));
+  await act(() => ref.current!.setText("existing draft"));
+
+  await act(() => ref.current!.setText("work for target", "target"));
+  expect(host.querySelector("textarea")!.value).toBe("existing draft");
+
+  await act(() => root.render(createElement(Composer, props("target", ref))));
+  expect(host.querySelector("textarea")!.value).toBe("work for target");
+});
+
 // ---- height -----------------------------------------------------------------------------------------
 // Regression: on the empty session screen the box was half the window tall. Its height was measured only when
 // the text changed, and a narrow moment (a side panel opening) wraps the placeholder into many lines; that
