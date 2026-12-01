@@ -141,6 +141,16 @@ test("local project and reference folder selections survive a visit to SSH setti
   expect(opened).toEqual([{ name: "project", path: "/project", references: ["/docs"] }]);
 });
 
+test("an absolute local path opens a project after the native picker is cancelled", async () => {
+  const opened = await renderDialog({ chooseFolder: async () => null });
+  await click("Choose project folder…");
+  await write("Project folder", "relative/path");
+  expect(input("Project folder").getAttribute("aria-invalid")).toBe("true");
+  expect(button("Open Project").disabled).toBe(true);
+  await write("Project folder", "/work/Project QA");
+  await click("Open Project");
+  expect(opened).toEqual([{ name: "Project QA", path: "/work/Project QA", references: [] }]);
+});
 
 test("the browser keeps SSH visible and explains the native desktop requirement", async () => {
   await renderDialog({ allowSsh: false });
