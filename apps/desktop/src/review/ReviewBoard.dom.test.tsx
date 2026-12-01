@@ -701,6 +701,33 @@ test("an outdated review's work-row link starts a new review in board and list",
   }
 });
 
+test("cancelling a card's launch returns to its review button, while a launch from details keeps the details", async () => {
+  const starts: string[] = [];
+  await render(async () => snapshot([pr]), "/project", ++renderKey, undefined,
+    async () => ({ version: 1, viewer: "ann", repositoryId: "repo1", number: pr.number,
+      headSha: pr.headSha, fetchedAt: pr.updatedAt, comments: [], reviews: [], threads: [], checks: [], warnings: [] }),
+    async (_cwd, _key, action) => {
+      if (action.kind === "start") starts.push(action.kind);
+      return { version: 1, runs: [] };
+    }, undefined, undefined, { reviewModels: [] });
+
+  const trigger = button("Run review for #101");
+  await click(trigger);
+  await click(button("Cancel"));
+  expect(document.body.querySelector('[aria-label="Pull request #101"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  const detailsButton = document.body.querySelector<HTMLButtonElement>("button.review-card");
+  expect(detailsButton).not.toBeNull();
+  await click(detailsButton!);
+  const start = document.body.querySelector<HTMLButtonElement>('[aria-label="Pull request #101"] .btn-primary');
+  expect(start?.textContent).toBe("Start review");
+  await click(start!);
+  await click(button("Cancel"));
+  expect(document.body.querySelector('[aria-label="Pull request #101"]')).not.toBeNull();
+  expect(starts).toEqual([]);
+});
+
 test("the reason line shows GitHub data only, whatever the local review, in board and list", async () => {
   const outdated = { active: false, ready: false, outdated: { headSha: "abcdef0123456", state: "completed" as const } };
   const cards: ReviewCard[] = [

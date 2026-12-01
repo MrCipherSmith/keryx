@@ -163,6 +163,8 @@
 .journal-detail .link-btn { margin-left: 6px; font-size: var(--fs-sm); }
 
 .gates { display: grid; gap: var(--sp-5); }
+.gate-readiness-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.gate-readiness-heading .section-title { margin: 0; }
 .gate-attempt { border: 1px solid var(--border); border-radius: var(--r-lg); margin-bottom: var(--sp-2); }
 .gate-attempt summary { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); cursor: default; font-weight: 600; list-style: none; }
 .gate-attempt summary::-webkit-details-marker { display: none; }

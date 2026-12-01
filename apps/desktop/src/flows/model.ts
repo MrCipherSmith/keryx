@@ -1,4 +1,43 @@
-import type { FlowCard } from "../platform/commands";
+import type { ActionResult, FlowCard } from "../platform/commands";
+
+export interface GateView {
+  name?: string;
+  status?: string;
+  detail?: string;
+}
+
+interface CompletionReadiness {
+  passed: boolean;
+  updatedAt: string;
+  checkedAt: string;
+  transition: { allowed: boolean; detail: string };
+  merge: { detail: string };
+  gates: GateView[];
+}
+
+export function readCompletionReadiness(result: ActionResult): CompletionReadiness {
+  let check: Partial<CompletionReadiness> & { error?: { message?: string } };
+  try {
+    check = JSON.parse(result.stdout) ?? {};
+  } catch {
+    throw new Error(result.stderr.trim() || "The Keryx CLI did not return a readiness report.");
+  }
+  if (check.error?.message) throw new Error(check.error.message);
+  if (
+    (result.exitCode !== 0 && result.exitCode !== 1) ||
+    typeof check.passed !== "boolean" ||
+    typeof check.updatedAt !== "string" ||
+    typeof check.checkedAt !== "string" ||
+    typeof check.transition?.allowed !== "boolean" ||
+    typeof check.transition.detail !== "string" ||
+    typeof check.merge?.detail !== "string" ||
+    !Array.isArray(check.gates)
+  ) {
+    throw new Error("The Keryx CLI returned an incomplete readiness report.");
+  }
+  const { passed, updatedAt, checkedAt, transition, merge, gates } = check;
+  return { passed, updatedAt, checkedAt, transition, merge, gates };
+}
 
 export const LANES = [
   { id: "initializing", label: "Initializing" },

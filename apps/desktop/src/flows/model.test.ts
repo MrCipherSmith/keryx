@@ -2,7 +2,37 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import type { FlowCard } from "../platform/commands";
-import { flowRef, terminalCommands, workPrompt } from "./model";
+import { flowRef, readCompletionReadiness, terminalCommands, workPrompt } from "./model";
+
+describe("completion readiness", () => {
+  const payload = {
+    updatedAt: "2026-12-01T08:00:00Z",
+    checkedAt: "2026-12-01T08:01:00Z",
+    transition: { allowed: true, detail: "implemented → completing" },
+    merge: { detail: "PR open, not merged" },
+  };
+
+  test("keeps PR merge state separate and displays failed gates from exit 1", () => {
+    const report = {
+      ...payload,
+      passed: false,
+      gates: [{ name: "review", status: "fail", detail: "no completed review" }],
+    };
+    expect(readCompletionReadiness({ ok: false, exitCode: 1, stdout: JSON.stringify(report), stderr: "" })).toEqual(report);
+  });
+
+  test("allows an open PR with passing gates", () => {
+    const report = { ...payload, passed: true, gates: [] };
+    expect(readCompletionReadiness({ ok: true, exitCode: 0, stdout: JSON.stringify(report), stderr: "" })).toEqual(report);
+  });
+
+  test("reports execution errors and incomplete responses as diagnostics", () => {
+    const failed = { ok: false, exitCode: 2, stdout: '{"error":{"message":"No such flow"}}', stderr: "" };
+    expect(() => readCompletionReadiness(failed)).toThrow("No such flow");
+    expect(() => readCompletionReadiness({ ...failed, stdout: "", stderr: "Unknown subcommand" })).toThrow("Unknown subcommand");
+    expect(() => readCompletionReadiness({ ...failed, stdout: "{}" })).toThrow("incomplete readiness report");
+  });
+});
 
 function card(over: Partial<FlowCard> = {}): FlowCard {
   return {

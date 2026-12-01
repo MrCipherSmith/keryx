@@ -15,7 +15,7 @@ const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
 mockIPC(async (command, args) => {
   const payload = (args ?? {}) as Record<string, unknown>;
   calls.push({ command, args: payload });
-  if (command === "plugin:dialog|open") return picked;
+    if (command === "pick_folder") return picked;
   if (command !== "linked_projects") throw new Error("Unexpected command");
   if (nextError) { const message = nextError; nextError = null; throw new Error(message); }
   if (payload.action === "list" && holdList) {
@@ -61,7 +61,7 @@ try {
   // Add: a folder from the picker, handed to `keryx ref add` as is.
   await act(async () => { button("Add folder…")?.click(); });
   await until("the added project", () => /vantage-frontend/.test(text()) && button("Add folder…")?.disabled === false);
-  assert.ok(calls.some(({ command }) => command === "plugin:dialog|open"));
+  assert.ok(calls.some(({ command }) => command === "pick_folder"));
   assert.deepEqual(calls.at(-1), { command: "linked_projects", args: { cwd: "/work/synergy", action: "add", target: "/work/vantage-frontend" } });
   assert.match(host.textContent ?? "", /vantage-frontend/);
   assert.match(host.textContent ?? "", /Node\.js, React · keryx context/);
@@ -70,7 +70,7 @@ try {
   picked = null;
   const before = calls.length;
   await act(async () => { button("Add folder…")?.click(); });
-  await until("the picker to close", () => calls.at(-1)?.command === "plugin:dialog|open" && button("Add folder…")?.disabled === false);
+  await until("the picker to close", () => calls.at(-1)?.command === "pick_folder" && button("Add folder…")?.disabled === false);
   assert.equal(calls.filter(({ command }) => command === "linked_projects").length, calls.slice(0, before).filter(({ command }) => command === "linked_projects").length);
 
   // Remove by name; the CLI's refusal is shown, and the list stays.

@@ -16,7 +16,7 @@ import { Dialog, EmptyState, Sheet, Spinner } from "../components/ui";
 import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
-import { flowRef, nextStepHint, stateActions, terminalCommands, validateArg, type StateActionId } from "./model";
+import { flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
 
 const ACTION_ICON: Record<StateActionId, IconName> = {
   freeze: "snowflake",
@@ -302,7 +302,7 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           ) : tab === "journal" ? (
             <Journal d={detail} />
           ) : (
-            <Gates d={detail} />
+            <Gates d={detail} cwd={cwd} />
           )
         ) : null}
       </div>
@@ -709,22 +709,73 @@ interface AttemptView {
   at?: string;
   passed?: boolean;
   cleanCompletion?: boolean;
-  gates?: Array<{ name?: string; status?: string; detail?: string }>;
+  gates?: GateView[];
   exceptions?: unknown[];
 }
 
-function Gates({ d }: { d: FlowDetail }) {
+function GateList({ gates }: { gates: GateView[] }) {
+  return (
+    <ul className="gate-list">
+      {gates.map((g, i) => (
+        <li key={i} className={`gate gate-${g.status ?? "unknown"}`}>
+          <span className="gate-status">{g.status}</span>
+          <span className="mono gate-name">{g.name}</span>
+          {g.detail ? <span className="gate-detail">{g.detail}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
   const sigs = d.signatures as SignatureView[];
   const attempts = (d.completionAttempts as AttemptView[]).slice().reverse();
-  if (sigs.length === 0 && attempts.length === 0) {
-    return (
-      <EmptyState icon="shieldCheck" title="No gate records yet">
-        <p>Signatures and completion attempts appear here after criteria are confirmed or completion is tried.</p>
-      </EmptyState>
-    );
+  const [check, setCheck] = useState<ReturnType<typeof readCompletionReadiness> | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const { dir, status, updatedAt } = d.card;
+  const current = check?.updatedAt === updatedAt ? check : null;
+  async function checkReadiness() {
+    setChecking(true);
+    setCheck(null);
+    setCheckError(null);
+    try {
+      setCheck(readCompletionReadiness(await flowsAction(cwd, dir, { type: "checkComplete" })));
+    } catch (e) {
+      setCheckError(errMessage(e));
+    } finally {
+      setChecking(false);
+    }
   }
+
   return (
     <div className="gates">
+      {status !== "done" ? (
+        <section>
+          <div className="gate-readiness-heading">
+            <h3 className="section-title">Completion readiness</h3>
+            <button className="btn" disabled={checking} onClick={() => void checkReadiness()}>
+              {checking ? "Checking…" : "Check readiness"}
+            </button>
+          </div>
+          {checkError ? <p className="inline-banner tone-danger" role="alert">{checkError}</p> : null}
+          {current ? (
+            <details className="gate-attempt" open>
+              <summary>
+                <Icon name={current.passed ? "circleCheck" : "circleX"} size={15} className={current.passed ? "tone-ok" : "tone-danger"} />
+                <span role="status">{current.passed ? "Ready to complete" : "Completion is blocked"}</span>
+                <span className="grow" />
+                <time title={absoluteTime(current.checkedAt)}>{relativeTime(current.checkedAt)}</time>
+              </summary>
+              <GateList gates={[
+                { name: "Flow status", status: current.transition.allowed ? "pass" : "fail", detail: current.transition.detail },
+                ...current.gates,
+                { name: "PR merge", detail: current.merge.detail },
+              ]} />
+            </details>
+          ) : check ? <p role="status">Flow changed. Check readiness again for the latest state.</p> : null}
+        </section>
+      ) : null}
       {attempts.length > 0 ? (
         <section>
           <h3 className="section-title">Completion attempts</h3>
@@ -736,15 +787,7 @@ function Gates({ d }: { d: FlowDetail }) {
                 <span className="grow" />
                 <time title={absoluteTime(a.at)}>{relativeTime(a.at)}</time>
               </summary>
-              <ul className="gate-list">
-                {(a.gates ?? []).map((g, j) => (
-                  <li key={j} className={`gate gate-${g.status ?? "unknown"}`}>
-                    <span className="gate-status">{g.status}</span>
-                    <span className="mono gate-name">{g.name}</span>
-                    {g.detail ? <span className="gate-detail">{g.detail}</span> : null}
-                  </li>
-                ))}
-              </ul>
+              <GateList gates={a.gates ?? []} />
             </details>
           ))}
         </section>
@@ -770,6 +813,11 @@ function Gates({ d }: { d: FlowDetail }) {
               ))}
           </ul>
         </section>
+      ) : null}
+      {sigs.length === 0 && attempts.length === 0 ? (
+        <EmptyState icon="shieldCheck" title="No gate records yet">
+          <p>Signatures and completion attempts appear here after criteria are confirmed or completion is tried.</p>
+        </EmptyState>
       ) : null}
     </div>
   );

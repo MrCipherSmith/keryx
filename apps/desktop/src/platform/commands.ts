@@ -160,9 +160,7 @@ export function setFolderPrompter(p: FolderPrompter | null): void {
 
 export async function pickFolder(title = "Open a project folder"): Promise<string | null> {
   if (isTauri()) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const picked = await open({ directory: true, multiple: false, title });
-    return typeof picked === "string" ? picked : null;
+    return invoke<string | null>("pick_folder", { title });
   }
   return folderPrompter ? folderPrompter(title) : window.prompt(title);
 }
@@ -262,7 +260,8 @@ export type FlowAction =
   | { type: "taskAttempt"; taskId: string; outcome: AttemptOutcome; detail: string }
   | { type: "taskDone"; taskId: string }
   | { type: "freeze" }
-  | { type: "next" };
+  | { type: "next" }
+  | { type: "checkComplete" };
 
 export interface ActionResult {
   ok: boolean;

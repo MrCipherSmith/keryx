@@ -395,6 +395,8 @@ function flowArgv(dir: string, action: Json): string[] {
       return ["flow", "freeze", dir];
     case "next":
       return ["flow", "next", dir, "--json"];
+    case "checkComplete":
+      return ["flow", "check-complete", dir, "--json"];
     default:
       throw new Error(`Action not allowed: ${String(action.type)}`);
   }

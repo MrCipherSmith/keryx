@@ -109,6 +109,34 @@ test("partial pages with zero issues need an explicit continuation; double pagin
   expect(host.querySelectorAll(".flow-card")).toHaveLength(1);
 });
 
+test("searching a closed issue by number requests it without loading more pages", async () => {
+  localStorage.setItem(account + ".filters." + JSON.stringify(["repository", null]), JSON.stringify({ filters: { state: "closed" } }));
+  const closed = { ...issue, title: "An older closed issue", state: "closed" };
+  const requests: object[] = [];
+  let notifyLookup = () => {};
+  const lookup = new Promise<void>(resolve => { notifyLookup = resolve; });
+  await render(async (_login, action, args) => {
+    expect(action).toBe("list");
+    requests.push(args);
+    if (!("number" in args)) return page([], "more");
+    notifyLookup();
+    return page([closed]);
+  });
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search issues"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter!.call(search, "#3");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { await lookup; });
+  expect(requests).toEqual([
+    { source: "repository", state: "closed", sort: "desc", cursor: null },
+    { source: "repository", state: "closed", sort: "desc", cursor: null, number: 3 },
+  ]);
+  expect(host.querySelector('[aria-label="Closed"] .flow-card')?.textContent).toContain(closed.title);
+  expect(host.querySelector(".issue-more")).toBeNull();
+});
+
 test("AC6 remote Markdown links use the verified HTTPS repository and cannot create local commands", async () => {
   await render(async (_login, action) => {
     if (action === "list") return page([issue]);
