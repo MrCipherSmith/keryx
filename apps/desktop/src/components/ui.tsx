@@ -90,6 +90,9 @@ interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
+  overlayClassName?: string;
+  /** Name and focus target for a dialog's scrollable details. */
+  bodyLabel?: string;
   /** Esc is handled by the caller (permission dialogs answer instead of closing). */
   ownEscape?: boolean;
   /** Focus the dialog container instead of a control, so a stray Enter cannot hit a default action. */
@@ -98,14 +101,14 @@ interface DialogProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
 }
 
-export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, ownEscape, focusRoot, onKeyDown }: DialogProps) {
+export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
   useFocusTrap(ref, true, focusRoot);
   useEscape(ownEscape ? null : onClose);
   return (
     // The backdrop never dismisses (an accidental click must not decline a request) and never steals focus.
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"} onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
       <div
         ref={ref}
         className={`dialog tone-${tone}`}
@@ -124,7 +127,7 @@ export function Dialog({ title, icon, tone = "default", onClose, children, foote
           ) : null}
           <h2 id={id}>{title}</h2>
         </header>
-        <div className="dialog-body">{children}</div>
+        <div className="dialog-body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{children}</div>
         {footer ? <footer className="dialog-foot">{footer}</footer> : null}
       </div>
     </div>

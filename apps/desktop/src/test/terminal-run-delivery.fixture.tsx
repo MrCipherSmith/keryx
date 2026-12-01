@@ -782,7 +782,8 @@ async function sshReviewResume(): Promise<void> {
   const baseSha = "a".repeat(40);
   const headSha = "b".repeat(40);
   const attempt = { id: runId, source: "session", sessionBudget: {}, state: "running", baseSha, headSha };
-  const review = { id: "review", number: 42, sessionId: "s1", runId, state: "interrupted", rounds: [{ attempts: [attempt] }] } as ReviewSummary;
+  const review = { id: "review", number: 42, sessionId: "s1", runId, state: "interrupted",
+    card: { number: key.number, baseSha, headSha, state: "open" }, rounds: [{ attempts: [attempt] }] } as ReviewSummary;
   const read = async (): Promise<ReviewsSnapshot> => ({ version: 1, ...key, repositories: [key.repo], warnings: [], fetchedAt: new Date().toISOString(), reviews: [review] });
 
   await React.act(() => session.ensureReviewConnection());

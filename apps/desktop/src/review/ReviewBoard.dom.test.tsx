@@ -782,9 +782,9 @@ for (const state of ["running", "interrupted"] as const) {
         headSha: pr.headSha, fetchedAt: pr.updatedAt, comments: [], reviews: [], threads: [], checks: [], warnings: [] }),
       async (_cwd, _key, action) => { calls.push(action.kind); return { version: 1, runs: [] }; }, watcherDisabled, undefined,
       { onOpenInReviews: (target, intent) => { opened.push([target, intent]); } });
-    await click(button(`Review · ${state} for #101`));
+    await click(button(state === "interrupted" ? "Resume review for #101" : "Review · running for #101"));
     // The Reviews tab keeps its own base repository, so the request names the board's.
-    expect(opened).toEqual([[{ repo: "org/repo", repositoryId: "repo1", number: 101 }, { kind: "view", baseSha: pr.baseSha, headSha: pr.headSha }]]);
+    expect(opened).toEqual([[{ repo: "org/repo", repositoryId: "repo1", viewer: "ann", number: 101 }, { kind: "view", baseSha: pr.baseSha, headSha: pr.headSha }]]);
     expect(document.body.querySelector(".review-detail-panel")).toBeNull();
     expect(calls).toEqual([]);
   });

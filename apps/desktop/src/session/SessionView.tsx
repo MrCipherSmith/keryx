@@ -383,6 +383,15 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           </div>
         ) : null}
         {state.phase === "exited" ? <ExitBanner host={host} exit={state.exit} onRestart={s.restart} /> : null}
+        {ready && state.sessionId && !state.busy && state.pendingIssuePreparation ? (
+          <div className="session-banners">
+            <div className="inline-banner tone-warn" role="status">
+              <Icon name="alert" size={14} />
+              <span>Flow preparation stopped before it was ready. Continue from the saved work and review any new permission requests.</span>
+              <button className="btn btn-sm btn-primary" onClick={() => state.sessionId && s.resumeIssuePreparation(state.sessionId)}>Resume preparation</button>
+            </div>
+          </div>
+        ) : null}
         {state.phase === "ready" && state.sessionId && !state.held && !state.loadingIds.includes(state.sessionId) ? (
           <div className="session-banners">
             <div className="inline-banner tone-neutral">

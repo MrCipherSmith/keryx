@@ -428,6 +428,18 @@ test("an answer intent carried from Pull requests opens the waiting question in 
   expect(document.querySelector(".review-question")?.textContent).toContain("Which scope?");
 });
 
+test("a handoff from a different viewer never opens or starts the same PR in the current account", async () => {
+  const actions: string[] = [];
+  await render(async () => snapshot([review(4)]), {
+    focus: { repo: "org/repo", repositoryId: "repo1", viewer: "previous-account", number: 4, nonce: 1,
+      intent: { kind: "start", baseSha: "base4", headSha: "head4" } },
+    runCommand: async (_cwd, _key, action) => { actions.push(action.kind); return { version: 1, runs: [] }; },
+  });
+  expect(document.querySelector(".review-panel")).toBeNull();
+  expect(document.body.textContent).toContain("The GitHub account changed");
+  expect(actions).toEqual([]);
+});
+
 test("an answer intent is consumed once: returning to the tab does not open the question again", async () => {
   const run: DeskRun = { id: "run-4", baseSha: "base4", headSha: "head4", source: "manual", state: "running", phase: "Review", reason: "",
     createdAt: time, startedAt: time, finishedAt: null, result: null, pendingQuestion: { id: "scope", question: "Which scope?", options: [], allowFreeform: true } };
@@ -823,6 +835,7 @@ test("a completed session result shows the saved verdict, findings, coverage and
   expect(latest.textContent).toContain("Local verdictRequest changes");
   expect(latest.textContent).toContain("Findings1 major");
   expect(latest.textContent).toContain("CoverageUnconfirmed");
+  expect(has("Start review")).toBe(false);
   await click(button("Open review session"));
   expect(opened).toEqual(["origin"]);
 });

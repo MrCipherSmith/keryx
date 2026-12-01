@@ -142,14 +142,33 @@ test("local project and reference folder selections survive a visit to SSH setti
 });
 
 test("an absolute local path opens a project after the native picker is cancelled", async () => {
-  const opened = await renderDialog({ chooseFolder: async () => null });
+  let completePick: (path: string | null) => void = () => {};
+  let pickerMessage: string | undefined;
+  const opened = await renderDialog({ chooseFolder: (_title, message) => new Promise(resolve => {
+    pickerMessage = message;
+    completePick = resolve;
+  }) });
+  const path = input("Project folder");
+  expect(document.getElementById(path.getAttribute("aria-describedby") ?? "")?.textContent ?? "").toContain("absolute path");
   await click("Choose project folder…");
+  expect(pickerMessage ?? "").toContain("click Cancel and paste the absolute path");
+  expect(path.disabled).toBe(true);
+  await act(async () => completePick(null));
+  expect(path.disabled).toBe(false);
+  expect(document.activeElement === path).toBe(true);
   await write("Project folder", "relative/path");
   expect(input("Project folder").getAttribute("aria-invalid")).toBe("true");
   expect(button("Open Project").disabled).toBe(true);
   await write("Project folder", "/work/Project QA");
   await click("Open Project");
   expect(opened).toEqual([{ name: "Project QA", path: "/work/Project QA", references: [] }]);
+});
+
+test("a project picker error is shown while the project path regains focus", async () => {
+  await renderDialog({ chooseFolder: async () => { throw new Error("macOS could not open the folder picker."); } });
+  await click("Choose project folder…");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("macOS could not open the folder picker.");
+  expect(document.activeElement === input("Project folder")).toBe(true);
 });
 
 test("the browser keeps SSH visible and explains the native desktop requirement", async () => {

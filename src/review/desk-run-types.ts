@@ -182,6 +182,8 @@ export interface DeskRun extends DeskRevision {
   previousRunId?: string | null;
 }
 export interface DeskRunSnapshot {
+  /** The verified pull request range and badge from both local review stores, on a plain status read. */
+  review?: import("./board-badges").BadgeCard & { open: boolean; unavailable?: true };
   completion?: { checks: DeskReviewCheck[] };
   startedRunId?: string;
   /** Desktop Review v3: the session a review turn was sent into, when a start ran as a session turn and not as an attempt. */

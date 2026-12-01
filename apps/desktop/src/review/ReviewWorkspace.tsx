@@ -1,4 +1,5 @@
 import type { DeskRevision, DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { ReviewState } from "../../../../src/review/review-entity";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useToast } from "../components/Toasts";
 import { errMessage } from "../lib/format";
@@ -14,10 +15,11 @@ import { runActive, sameRange, useReviewRuns, type RunObserver } from "./useRevi
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
 import { ReviewLaunchDialog, type ReviewLaunchDialogProps, type ReviewLaunchModel } from "./ReviewLaunchDialog";
 import type { ReviewCard } from "./types";
+import { sessionBadge } from "./prWork";
 import "./ReviewDetail.css";
 
 /** What a board action asked of the review interface, tied to the revision it was clicked on. */
-export interface ReviewIntent { kind: "start" | "view" | "answer"; baseSha: string; headSha: string }
+export interface ReviewIntent { kind: "start" | "update" | "view" | "answer"; baseSha: string; headSha: string }
 
 function pinnedPlanSummary(run: DeskRun) {
   const plan = run.reviewerProgress?.planSummary;
@@ -69,7 +71,7 @@ interface Props {
   card: ReviewCard;
   reviewIntent?: ReviewIntent | undefined;
   /** The settled attempt came from review.json. Desk-run history contains only the older worker attempts. */
-  sessionReview?: { active: boolean; expired: boolean; result: ReactNode } | undefined;
+  sessionReview?: { state: ReviewState; behind: boolean; result: ReactNode } | undefined;
   flow?: FlowCard | undefined;
   projectFlows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
@@ -134,11 +136,17 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
     return snapshot;
   }, [cwd, subject, runCommand, onRunSnapshot, card.baseSha, card.headSha, syncRuns]);
   const session = sessionId && local.runs.find(run => run.id === sessionId);
-  const sessionActive = sessionReview?.active === true;
-  useEffect(() => { if (sessionActive) setLaunchCard(null); }, [sessionActive]);
-  const action = launchAction(local.runs, card);
   const active = local.runs.find(run => runActive(run) && sameRange(run, card));
-  const startNewRound = sessionReview?.expired === true && !active;
+  const badge = local.review?.localReview;
+  const sessionState = sessionReview?.state;
+  const sessionBehind = !!sessionReview && (sessionReview.behind || !!badge?.outdated);
+  const sessionActive = sessionState === "running" || (sessionBadge(badge) && !!badge?.active);
+  const sessionReady = !sessionBehind && (sessionState === "ready" || sessionState === "published" || (sessionBadge(badge) && !!badge?.ready));
+  const sessionInterrupted = sessionState === "interrupted" || badge?.runState === "interrupted";
+  const sessionOwnsAction = sessionActive || sessionReady || sessionInterrupted;
+  useEffect(() => { if (sessionOwnsAction) setLaunchCard(null); }, [sessionOwnsAction]);
+  const action = launchAction(local.runs, card);
+  const startNewRound = !action.open && (sessionState === "time_expired" || sessionBehind);
   const planRun = active ?? (!local.runs.some(runActive) ? latestTerminalPlanRun(local.runs) : undefined);
   const planRunIsCurrent = planRun !== undefined && planRun === active;
   const questions = active ? pendingManualQuestions(active) : [];
@@ -189,16 +197,16 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
   }, [card, sessionActive, local.runs, local.request, onRefreshBoard, toast]);
   const publication = { cwd, target: subject, url: card.url, publishCommand, onUpdateReview: updateReview };
   const start = useCallback(() => {
-    if (sessionActive) return;
+    if (sessionOwnsAction || local.review?.unavailable) return;
     if (reviewModels) setLaunchCard(card);
     else void local.request({ kind: "start", baseSha: card.baseSha, headSha: card.headSha });
-  }, [sessionActive, reviewModels, card, local.request]);
+  }, [sessionOwnsAction, reviewModels, card, local.review?.unavailable, local.request]);
   // A board action is tied to the clicked revision, and consumed once after status resolves.
   // The backend validates this same range again before admitting the run.
   useEffect(() => {
     const next = initialLaunch.current;
     if (!next) return;
-    if (local.error || (next.kind === "start" && (card.state !== "open" || revisionChanged)) ||
+    if (local.error || ((next.kind === "start" || next.kind === "update") && (card.state !== "open" || revisionChanged)) ||
       next.baseSha !== card.baseSha || next.headSha !== card.headSha) {
       initialLaunch.current = undefined;
       intentConsumed.current?.();
@@ -207,12 +215,12 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
     if (!local.loaded) return;
     initialLaunch.current = undefined;
     intentConsumed.current?.();
-    if (next.kind === "answer" && action.sessionId && local.runs.some(run => run.id === action.sessionId && pendingManualQuestions(run).length > 0)) {
+    if (next.kind === "answer" && action.sessionId && local.runs.some(run => run.id === action.sessionId && sameRange(run, card) && pendingManualQuestions(run).length > 0)) {
       setSessionId(action.sessionId);
-    } else if (next.kind === "start" && !action.open) {
+    } else if ((next.kind === "start" || next.kind === "update") && !action.open) {
       start();
     }
-  }, [action.open, action.sessionId, local.runs, card.state, card.baseSha, card.headSha, local.error, local.loaded, start, revisionChanged]);
+  }, [action.open, action.sessionId, card, local.runs, local.error, local.loaded, start, revisionChanged]);
 
   function answerQuestion(id: string, questionId: string, answer: string) {
     void local.request({ kind: "answer", id, questionId, answer });
@@ -220,15 +228,18 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
   function launch() {
     if (startNewRound) start();
     else if (action.sessionId) setSessionId(action.sessionId);
-    else if (!action.open) start();
+    else if (action.open) latestHeading.current?.focus();
+    else start();
   }
 
   return <div className="review-workspace-block" aria-busy={local.working}>
     <div className="sheet-actions review-detail-actions">
-      {!sessionActive && card.state === "open" && <button className="btn btn-sm btn-primary" onClick={launch}
-        disabled={local.working || !local.loaded || ((startNewRound || !action.open) && revisionChanged)}>
-        {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : startNewRound ? "Start new round" : action.label}
+      {!sessionOwnsAction && card.state === "open" && <button className="btn btn-sm btn-primary" onClick={launch}
+        disabled={local.working || !local.loaded || ((startNewRound || !action.open) && (revisionChanged || local.review?.open === false || local.review?.unavailable))}>
+        {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : startNewRound ? (sessionBehind ? "New review round" : "Start new round") : action.label}
       </button>}
+      {!sessionOwnsAction && card.state === "open" && action.retry && <button className="btn btn-sm" onClick={start}
+        disabled={local.working || !local.loaded || revisionChanged || local.review?.open === false || local.review?.unavailable}>Retry review</button>}
       <ReviewRunHistory runs={local.runs} onSelect={setSessionId} />
     </div>
     {associatedFlow ? (onOpenFlow ? <button className="link-btn review-associated-flow" onClick={() => onOpenFlow(associatedFlow.dir)}>Flow #{associatedFlow.id} · {associatedFlow.title}</button>
@@ -238,6 +249,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       <span>The PR revision changed. Refresh to load the latest range.</span>
       {onRefreshBoard && <button className="btn btn-sm" onClick={onRefreshBoard}>Refresh</button>}
     </div>}
+    {local.review?.unavailable && <p className="inline-banner tone-warn" role="alert">The local review status could not be read. Refresh runs before starting a round.</p>}
     {planRun && <ReviewPlanSummary data={{
       title: planRunIsCurrent ? (card.title || planRun.pullRequestTitle || `${target.repo} #${target.number}`)
         : (planRun.pullRequestTitle || `${target.repo} #${target.number}`),
@@ -268,7 +280,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       onLifecycle={lifecycle}
       onRefresh={() => void local.request({ kind: "status" })}
       onAnswer={answerQuestion} />}
-    {!sessionActive && launchCard && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launchCard} stale={revisionChanged}
+    {!sessionOwnsAction && launchCard && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launchCard} stale={revisionChanged}
       models={reviewModels} flows={projectFlows ?? []} defaultFlow={associatedFlow?.id} runCommand={runCommand}
       onRunSnapshot={onRunSnapshot} onStarted={() => local.request({ kind: "status" })} onClose={() => setLaunchCard(null)} />}
   </div>;

@@ -13,7 +13,7 @@ import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
-import { findingsLabel, fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL } from "./model";
+import { findingsLabel, fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL } from "./model";
 
 const ATTEMPT_STATE: Record<DeskRunState, string> = {
   queued: "Queued", running: "Running", cancelling: "Stopping", completed: "Completed", partial: "Partial",
@@ -192,14 +192,16 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       {resumeError && <p role="alert" className="inline-banner tone-warn">{resumeError}</p>}
       {review.state === "interrupted" ? <>
         <div className="inline-banner tone-warn" role="status">
-          <span>The session stopped before this round finished. Resume it in the original session with its current permissions.</span>
-          {onResumeReview && <button type="button" className="btn btn-primary" disabled={resuming} onClick={() => void resume()}>
+          <span>{card ? "The session stopped before this round finished. Resume it in the original session with its current permissions."
+            : "This round was interrupted and its pull request could not be read. Refresh access before resuming."}</span>
+          {!card && <button type="button" className="btn btn-sm" onClick={onRefresh}>Refresh pull request access</button>}
+          {onResumeReview && card && <button type="button" className="btn btn-primary" disabled={resuming} onClick={() => void resume()}>
             {resuming ? "Resuming…" : "Resume review"}
           </button>}
         </div>
         <Rounds rounds={review.rounds} interruptedId={review.runId} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
-        sessionReview={sessionResult ? { active: review.state === "running", expired: review.state === "time_expired", result: sessionResult } : undefined}
+        sessionReview={sessionResult ? { state: review.state, behind: isBehind(review.freshness), result: sessionResult } : undefined}
         reviewIntent={reviewIntent} flow={flow} projectFlows={flows} reviewModels={reviewModels} runCommand={runCommand}
         publishCommand={publishCommand} onRunSnapshot={onRunSnapshot} onAccessLost={onAccessLost}
         onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onRefreshBoard={onRefresh} onLeave={onClose} onIntentConsumed={onIntentConsumed}>

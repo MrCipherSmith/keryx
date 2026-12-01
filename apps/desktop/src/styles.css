@@ -554,6 +554,10 @@ button { font: inherit; }
 .usage-meter > span { display: block; height: 100%; background: var(--fg-subtle); }
 
 /* ---------------- approvals ---------------- */
+.overlay.permission-overlay { z-index: 75; animation: none; }
+.permission-overlay .dialog { max-height: calc(100dvh - 2 * var(--sp-5)); animation: none; }
+.permission-overlay .dialog-body { min-height: 0; overscroll-behavior: contain; }
+.permission-overlay .dialog-head, .permission-overlay .dialog-foot { flex: none; }
 .approval-tool { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); min-width: 0; }
 .approval-title { font-weight: 600; overflow-wrap: anywhere; }
 .approval-what { display: grid; gap: 4px; margin-bottom: var(--sp-3); }
@@ -580,8 +584,8 @@ button { font: inherit; }
 .approval-hint.is-blocked { color: var(--warn); font-weight: 500; }
 .operator-card-lines { list-style: none; margin: var(--sp-3) 0 0; padding: var(--sp-3); display: grid; gap: 4px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--r-md); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .approval-queue { margin: 4px 0 0 !important; font-size: var(--fs-sm); color: var(--fg-subtle); }
-.approval-foot { display: grid; gap: var(--sp-3); width: 100%; }
-.approval-main { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+.approval-foot { display: grid; gap: var(--sp-3); min-width: 0; width: 100%; }
+.approval-main { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 .approval-always { display: flex; align-items: center; gap: 4px; padding-top: var(--sp-3); border-top: 1px dashed var(--border-strong); flex-wrap: wrap; }
 .approval-always-label { font-size: var(--fs-xs); color: var(--fg-muted); margin-right: auto; }
 .btn .kbd { background: transparent; border-color: color-mix(in srgb, currentColor 30%, transparent); color: inherit; opacity: 0.8; }

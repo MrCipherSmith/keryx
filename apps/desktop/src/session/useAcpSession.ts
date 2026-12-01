@@ -447,8 +447,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       turn.done = (async () => {
         let busyRefusal = false;
         try {
-          const r = await client.request<{ stopReason?: string; _meta?: { keryx?: { reviewDeadlineReached?: boolean } } }>("session/prompt", { sessionId, ...params });
+          const r = await client.request<{ stopReason?: string; _meta?: { keryx?: { reviewDeadlineReached?: boolean; pendingIssuePreparation?: boolean } } }>("session/prompt", { sessionId, ...params });
           if (l.client !== client) return;
+          const pending = r?._meta?.keryx?.pendingIssuePreparation;
+          if (typeof pending === "boolean") dispatch({ t: "issuePreparationPending", sessionId, pending });
           const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
           if (r?._meta?.keryx?.reviewDeadlineReached) notice("warn", "Review stopped at its time limit.");
           else if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
@@ -479,7 +481,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -487,12 +489,15 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.turns.has(sessionId) ||
         l.reg.telegramTurns.has(sessionId) || (!text.trim() && extra.length === 0)) return false;
       const restoringQuestions = !!issue && "resumeIssueQuestions" in issue;
+      const resumingPreparation = !!issue && "resumeIssuePreparation" in issue;
       const sendId = ++sendSequence.current;
       if (!restoringQuestions) dispatch({ t: "userSent", sessionId, sendId, text, context, ...(replaces !== undefined ? { replaces } : {}) });
+      if (resumingPreparation) dispatch({ t: "issuePreparationPending", sessionId, pending: false });
       const prompt = buildUserPrompt(text, extra, literal);
       void runTurn(client, sessionId, { prompt, ...(issue ? { _meta: { keryx: issue } } : {}) }, (e) => {
         const busyRefusal = isBusyRefusal(e);
         if (!restoringQuestions) dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
+        if (resumingPreparation) dispatch({ t: "issuePreparationPending", sessionId, pending: true });
         dispatch({ t: "notice", sessionId, level: busyRefusal ? "warn" : "error",
           text: busyRefusal ? "This session is already running a turn. Edit your message to retry once it finishes." : errMessage(e) });
       });
@@ -659,7 +664,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         ]);
         if (l.gen !== gen) return false;
         const show = l.reg.loadDone(sessionId);
-        dispatch({ t: "loadDone", sessionId, archive, modes: r?.modes, configOptions: r?.configOptions, show });
+        dispatch({ t: "loadDone", sessionId, archive, modes: r?.modes, configOptions: r?.configOptions,
+          pendingIssuePreparation: r?._meta?.keryx?.pendingIssuePreparation === true, show });
         // Held again: Run results that waited for it (released, keryx restarting, a lost connection) may go
         // again, from the window's arbiter. The issue questions resumed below are sent before this returns, so
         // they take the slot first. A caller that starts a turn itself (a review) holds the slot from the
@@ -1293,7 +1299,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** A new keryx process; the shown session is reloaded (a new one when that fails). */
   const restart = useCallback(() => {
-    void connect({ loadSessionId: live.current.reg.shown, fallbackToNew: true });
+    void connect({ loadSessionId: live.current.reg.shown ?? winRef.current.shownId, fallbackToNew: true });
   }, [connect]);
 
   /** Reopen the shown session after keryx released it. */
@@ -1349,6 +1355,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       return sendPrompt(text, sessionId, undefined, false, undefined, { reviewDeadline: deadline });
     },
     canPrepareIssue,
+    resumeIssuePreparation: (sessionId: string) => {
+      if (live.current.reg.shown !== sessionId || !winRef.current.convs[sessionId]?.pendingIssuePreparation) return;
+      sendPrompt("Resume Flow preparation.", sessionId, undefined, false, undefined, { resumeIssuePreparation: true });
+    },
     openIssueSession: async (sessionId: string, initialTurn?: { launchId: string; text: string }, pendingQuestions = false, issueScope?: AbortSignal) => {
       const l = live.current;
       const alreadyHeld = l.reg.held.has(sessionId);

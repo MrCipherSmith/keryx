@@ -295,6 +295,19 @@ test("a closed result from an earlier review scope stays readable and allows a n
   expect(requests.at(-1)).toEqual({ kind: "start", baseSha: pr.baseSha, headSha: pr.headSha });
 });
 
+test("a partial worker result is the primary action and a separate retry starts the review", async () => {
+  const partial: DeskRun = { ...complete, state: "partial", result: { ...complete.result!, coverage: "partial" } };
+  const actions: ReviewRunAction[] = [];
+  await show(async (_cwd, _key, action) => {
+    actions.push(action);
+    return { version: 1, runs: action.kind === "start" ? [running, partial] : [partial] };
+  }, pr);
+  await click("View review result");
+  expect(actions).toEqual([{ kind: "status" }]);
+  await click("Retry review");
+  expect(actions).toContainEqual({ kind: "start", baseSha: pr.baseSha, headSha: pr.headSha });
+});
+
 test("docked review actions let Tab and Shift+Tab leave the panel", async () => {
   await show(async () => ({ version: 1, runs: [complete] }), { ...pr, number: 105 });
   await click("View review result");

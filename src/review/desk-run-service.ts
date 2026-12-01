@@ -7,6 +7,8 @@ import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { isCompiledBinaryEntry } from "../lib/self-invocation";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 import { verifyVisiblePullNumbers } from "./board-badge-read";
+import type { BadgeSnapshot } from "./board-badges";
+import { attachScopedReviewBadges } from "./session-review-records";
 import { resolveWatcherCheckout } from "./watcher-project";
 import type { ReviewFile } from "./board-detail-types";
 import { changeStats, verifyScheduledSubject } from "./board";
@@ -317,6 +319,12 @@ export async function requestDeskRun(
         const progress = readDeskReviewerProgress(store.directory(run.id), key, run, detailed);
         if (progress) run.reviewerProgress = progress;
       }
+    }
+    if (input.action === "status" && !selectedId) {
+      const card = { number: key.number, baseSha: pr.baseRefOid, headSha: pr.headRefOid };
+      const target: BadgeSnapshot = { ...key, version: 1, cards: [card] };
+      await attachScopedReviewBadges(cwd, key.repo, target, (scoped, sessionRuns) => store.attachBadges(scoped, sessionRuns));
+      snapshot.review = { ...card, open: pr.state === "OPEN", ...(!target.cards.length && { unavailable: true }) };
     }
     return startedRunId ? { ...snapshot, startedRunId } : snapshot;
   } finally {

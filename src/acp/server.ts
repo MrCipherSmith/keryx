@@ -115,7 +115,7 @@ import {
   type AcpSetSessionConfigOptionResponse,
   type AcpStopReason,
 } from "./protocol";
-import { acceptIssueTurn, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
+import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
 import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
 import { SessionMcpGrants } from "./mcp-grants";
@@ -835,9 +835,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
   };
 
-  function recoveryMeta(state: AcpSessionState): Pick<AcpLoadSessionResponse, "_meta"> {
-    if (shellProfile && clientAnswersAskUser(state.clientCapabilities) && issueContextForSession(state.handle.dir, options.dataDir)?.launch.flow
-      && issueQuestionsToRestore(state.handle.dir).length) return { _meta: { keryx: { pendingIssueQuestions: true } } };
+  async function recoveryMeta(state: AcpSessionState): Promise<Pick<AcpLoadSessionResponse, "_meta">> {
+    if (!shellProfile || !clientAnswersAskUser(state.clientCapabilities)) return {};
+    const { dir } = state.handle;
+    const bound = issueContextForSession(dir, options.dataDir);
+    if (!bound?.launch.flow) return {};
+    if (issueQuestionsToRestore(dir).length) return { _meta: { keryx: { pendingIssueQuestions: true } } };
+    if (!activeTurns.has(state.sessionId) && !issueTurnWorking(dir, bound, options.dataDir) && await issuePreparationIncomplete(dir, bound)) {
+      return { _meta: { keryx: { pendingIssuePreparation: true } } };
+    }
     return {};
   }
 
@@ -2391,9 +2397,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (raw === undefined) return undefined;
     const parsed = parseTerminalResults(raw);
     if (!parsed.ok) refuse(invalidParams(`${method}: _meta.keryx.${parsed.reason}`, { field: "_meta.keryx.terminalResults" }));
-    const keryx = (params["_meta"] as { keryx?: { issueLaunchId?: unknown; resumeIssueQuestions?: unknown } } | undefined)?.keryx;
-    if (keryx?.issueLaunchId !== undefined || keryx?.resumeIssueQuestions !== undefined) {
-      refuse(invalidParams(`${method}: _meta.keryx.terminalResults cannot be combined with issueLaunchId or resumeIssueQuestions`, { field: "_meta.keryx.terminalResults" }));
+    const keryx = (params["_meta"] as { keryx?: { issueLaunchId?: unknown; resumeIssueQuestions?: unknown; resumeIssuePreparation?: unknown } } | undefined)?.keryx;
+    if (keryx?.issueLaunchId !== undefined || keryx?.resumeIssueQuestions !== undefined || keryx?.resumeIssuePreparation !== undefined) {
+      refuse(invalidParams(`${method}: _meta.keryx.terminalResults cannot be combined with issue preparation or recovery`, { field: "_meta.keryx.terminalResults" }));
     }
     return parsed.results;
   }
@@ -2658,8 +2664,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const storedAnswer = allStored ? { _meta: { keryx: { terminalResults: { stored: 0, duplicates: freshResults.duplicates, resumed: true } } } } : {};
     // Read ONCE, here: this turn runs with this model to its end, whatever a
     // `session/set_config_option` arriving meanwhile does (flow 288, AC6).
-    if ((obj["_meta"] as { keryx?: { resumeIssueQuestions?: unknown } } | undefined)?.keryx?.resumeIssueQuestions === true)
-      return resumeIssueQuestions(state);
+    const issue = (obj["_meta"] as { keryx?: {
+      issueLaunchId?: unknown; resumeIssueQuestions?: unknown; resumeIssuePreparation?: unknown;
+    } } | undefined)?.keryx;
+    const launchId = issue?.issueLaunchId;
+    const resumePreparation = issue?.resumeIssuePreparation === true;
+    if (issue?.resumeIssuePreparation !== undefined && (!resumePreparation || !shellProfile || telegram ||
+      launchId !== undefined || issue.resumeIssueQuestions !== undefined || managedReview || deadline !== undefined)) {
+      refuse(invalidParams("Flow preparation recovery must target the linked issue session by itself."));
+    }
+    if (issue?.resumeIssueQuestions === true) return resumeIssueQuestions(state);
     const model = sessionModel(sessionId, ACP_AGENT_METHODS.sessionPrompt);
 
     // A slash command (flow 288, AC4) is keryx's to answer; it never reaches
@@ -2667,7 +2681,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // turn slot while it runs, like a turn: `/model` builds a provider, and a
     // prompt slipping in beside it would race the switch. A terminal-results prompt's text is the
     // client's display text, never read: it is not a command either.
-    const command = terminalResults === undefined ? parseAcpSlashPrompt(promptField) : undefined;
+    const command = terminalResults === undefined && !resumePreparation ? parseAcpSlashPrompt(promptField) : undefined;
     if (command !== undefined) {
       const slot: AcpActiveTurn = { controller: new AbortController(), cancelled: false, permissionRequestIds: new Set() };
       activeTurns.set(sessionId, slot);
@@ -2688,14 +2702,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }
     }
 
-    const launchId = (obj["_meta"] as { keryx?: { issueLaunchId?: unknown } } | undefined)?.keryx?.issueLaunchId;
     const bound = shellProfile ? issueContextForSession(state.handle.dir, options.dataDir) : undefined;
-    const includeSource = bound && (launchId !== undefined || !state.history.some(message => message.role === "user" && !message.injected));
+    if (resumePreparation && !bound?.launch.flow) {
+      refuse(invalidParams("Flow preparation recovery must target the linked issue session."));
+    }
+    const input = resumePreparation && bound ? [textBlock([
+      "Continue the existing issue Flow from its saved work. Inspect current artifacts before proposing any edits.",
+      "Fresh approval is needed for any gated action. Never assume an earlier request was approved.",
+      issuePreparationPrompt(bound),
+    ].join("\n"))] : promptField;
+    const includeSource = bound && (launchId !== undefined || resumePreparation || !state.history.some(message => message.role === "user" && !message.injected));
     // A terminal-results turn's user line is keryx's own continuation sentence, untrusted from its start
     // (the existing untrusted-prompt floor below), with no operator text in it.
-    const rendered = terminalResults !== undefined ? TERMINAL_RESULTS_PROMPT : renderAcpPrompt(includeSource ? [...promptField,
+    const rendered = terminalResults !== undefined ? TERMINAL_RESULTS_PROMPT : renderAcpPrompt(includeSource ? [...input,
       { type: "resource", _meta: { keryx: { untrusted: true } },
-        resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : promptField);
+        resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : input);
     const userLine = rendered.text;
     // The roster, and why it is exactly what it is: `roster.ts`.
     const tools = sessionTools(sessionId, state);
@@ -2781,11 +2802,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // is taken, so the busy guard above still holds while this waits.
       await sessionMcp.get(sessionId)?.mcp.ready;
       if (telegram !== undefined && !telegramBindings.isCurrent(sessionId, telegram.generation)) throw new Error("Telegram attachment is no longer active");
-      if (launchId !== undefined) {
+      if (launchId !== undefined || resumePreparation) {
         const missing = ["ask_user", "spawn_subagent", "shell_exec", "apply_patch"].filter(name => !toolNames.includes(name));
-        if (typeof launchId !== "string" || !shellProfile || missing.length || sessionReadOnly.get(sessionId))
+        if (!shellProfile || missing.length || sessionReadOnly.get(sessionId))
           throw new Error(`capability_missing: Issue preparation needs the writable shell coordinator with interactive tools (${missing.join(", ")}).`);
-        if (!acceptIssueTurn(state.handle.dir, bound, launchId, rendered.trustedText)) return { stopReason: "end_turn" };
+        const { dir } = state.handle;
+        if (resumePreparation) {
+          if (!bound || issueQuestionsToRestore(dir).length || issueTurnWorking(dir, bound, options.dataDir) ||
+            !await issuePreparationIncomplete(dir, bound)) {
+            throw new Error("There is no interrupted Flow preparation to resume. Refresh the linked issue.");
+          }
+          if (turn.cancelled) return { stopReason: "cancelled" };
+        } else {
+          if (typeof launchId !== "string") refuse(invalidParams("The issue launch ID must be a string."));
+          if (!acceptIssueTurn(dir, bound, launchId, rendered.trustedText)) return { stopReason: "end_turn" };
+        }
       }
       if (bound?.launch.flow) finishIssueActivity = startIssueSessionActivity(state.handle.dir, options.dataDir);
       let finalText = "";
@@ -2944,6 +2975,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       registry.updateHandle(sessionId, updatedHandle);
       if (!turn.cancelled && finalText.trim()) mirror(finalText, true);
       if (bound?.launch.flow) settleIssueTurn(state.handle.dir);
+      const pendingIssuePreparation = bound && (launchId !== undefined || resumePreparation)
+        ? !issueQuestionsToRestore(state.handle.dir).length && await issuePreparationIncomplete(state.handle.dir, bound)
+        : undefined;
       if (shellProfile && updatedHandle.summary.title !== state.handle.summary.title) {
         sendUpdate(sessionId, {
           sessionUpdate: "session_info_update",
@@ -2960,7 +2994,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // maps to `cancelled`.)
       return {
         stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason),
-        ...(timedOut ? { _meta: { keryx: { ...storedAnswer._meta?.keryx, reviewDeadlineReached: true } } } : storedAnswer),
+        ...(timedOut || pendingIssuePreparation !== undefined ? { _meta: { keryx: { ...storedAnswer._meta?.keryx,
+            ...(timedOut ? { reviewDeadlineReached: true } : {}),
+          ...(pendingIssuePreparation !== undefined && { pendingIssuePreparation }),
+        } } } : storedAnswer),
       };
     } finally {
       clearTimeout(timer);
@@ -3429,8 +3466,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const mode = shellProfile ? bindShellSession(loaded, requestId, true) : undefined;
         const configOptions = await configOptionsFor(sessionId, method);
         refuseIfStopping(method);
+        const recovery = await recoveryMeta(loaded);
+        refuseIfStopping(method);
         enforceIdleCap();
-        return { ...(mode !== undefined ? { modes: acpModeState(modeOf(sessionId)) } : {}), configOptions, ...recoveryMeta(loaded) };
+        return { ...(mode !== undefined ? { modes: acpModeState(modeOf(sessionId)) } : {}), configOptions, ...recovery };
       } catch (error) {
         abandonOpen(sessionId);
         throw error;
@@ -3465,8 +3504,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       announceCommands(sessionId, requestId);
       bindShellSession(state, requestId, true);
       const configOptions = await configOptionsFor(sessionId, method);
+      const recovery = await recoveryMeta(state);
       refuseIfStopping(method);
-      return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recoveryMeta(state) };
+      return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recovery };
     });
   }
 

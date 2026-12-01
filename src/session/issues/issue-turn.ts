@@ -5,6 +5,8 @@ import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../../
 import { shellQuote } from "../../lib/shell-quote";
 import { sessionLeaseState } from "../lease";
 import { issueDigest } from "../../integrations/issue-context/service";
+import { artifactsPrepared } from "../../integrations/issues/service";
+import { issueSourceUrl, readFlow } from "../../flow/service";
 import { issueContextForSession, privateJson, type BoundIssue } from "./issue-session";
 
 interface Receipt { launchId: string; turnId: string; prompt: string; settled?: boolean }
@@ -61,6 +63,16 @@ export function issueTurnWorking(dir: string, bound: BoundIssue, dataDir?: strin
   if (!activity?.running || activity.launchId !== bound.launch.launchId || !bound.launch.sessionId) return false;
   const lease = sessionLeaseState(bound.launch.project.cwd, bound.launch.sessionId, dataDir);
   return (lease.state === "mine" || lease.state === "live") && !!lease.holder && activity.leaseKey === issueDigest(lease.holder.token);
+}
+
+/** An accepted preparation can continue against an intact, unfinished package in its own checkout. */
+export async function issuePreparationIncomplete(dir: string, bound: BoundIssue): Promise<boolean> {
+  const { flow, project, launchId } = bound.launch;
+  if (!flow || flow.cwd !== project.cwd || issueTurnReceipt(dir)?.launchId !== launchId) return false;
+  const saved = await readFlow(flow.cwd, flow.flowDir).catch(() => undefined);
+  const source = issueSourceUrl(bound.flowSourceUrl ?? bound.launch.issue.url);
+  return !!source && saved?.id === flow.id && saved.status === "initializing" && saved.source?.type === "github-issue" &&
+    issueSourceUrl(saved.source.ref ?? "") === source && !await artifactsPrepared(flow);
 }
 
 export function startIssueSessionActivity(dir?: string, dataDir?: string): (() => void) | undefined {

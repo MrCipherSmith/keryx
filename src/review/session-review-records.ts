@@ -1,6 +1,31 @@
+import { isSessionId } from "../remote/protocol";
+import { sessionLeaseState } from "../session/lease";
 import { listReviewStates, type ReviewRecord } from "./review-state";
+import { reviewStateId } from "./review-state-id";
 import { recordMatches, roundAttempts } from "./review-state-rows";
-import type { BadgeRun } from "./board-badges";
+import type { BadgeRun, BadgeSnapshot } from "./board-badges";
+
+export function interruptedReviewSession(projectRoot: string, sessionId: string | null | undefined, warnings?: string[]): boolean {
+  if (!isSessionId(sessionId)) return false;
+  try { return sessionLeaseState(projectRoot, sessionId).state === "free"; }
+  catch {
+    // Unreadable ownership is not evidence that a round can safely be resumed.
+    const warning = "Some review sessions could not be checked for an active owner.";
+    if (warnings && !warnings.includes(warning)) warnings.push(warning);
+    return false;
+  }
+}
+
+/** Omit a PR whose session record cannot be read, so a consumer can retain its last verified badge. */
+export async function attachScopedReviewBadges(cwd: string, repo: string, snapshot: BadgeSnapshot,
+  attach: (snapshot: BadgeSnapshot, sessionRuns: ReadonlyMap<number, BadgeRun[]>) => void): Promise<void> {
+  const { records, unreadable } = await listSessionReviewRecords(cwd, repo, snapshot.repositoryId, snapshot.viewer);
+  if (unreadable.size) {
+    snapshot.cards = snapshot.cards.filter(({ number }) =>
+      !unreadable.has(reviewStateId(repo, number, snapshot.viewer)) && !unreadable.has(reviewStateId(repo, number)));
+  }
+  attach(snapshot, sessionBadgeRuns(records, id => interruptedReviewSession(cwd, id)));
+}
 
 /** The directory names of unreadable records survive even when their review.json does not parse. */
 export async function listSessionReviewRecords(projectRoot: string, repo: string, repositoryId: string, viewer: string) {

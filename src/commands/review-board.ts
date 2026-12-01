@@ -1,4 +1,3 @@
-import { interruptedReviewSession } from "./review-session-lease";
 // Read-only data for the Desktop Review board. The two hosts invoke the same CLI.
 import { readLinkedFlows } from "../review/pr-context";
 import { decodeBoardCursor, splitBoardCard } from "../review/board-transport";
@@ -6,8 +5,7 @@ import { parseWatcherKey } from "../review/watcher-project";
 import { readBoardBadges } from "../review/board-badge-read";
 import { attachDeskRunBadges, readLocalActiveReviewNumbers, readLocalBadges } from "../review/desk-run-store";
 import type { BadgeSnapshot } from "../review/board-badges";
-import { reviewStateId } from "../review/review-state-id";
-import { listSessionReviewRecords, sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
+import { attachScopedReviewBadges, interruptedReviewSession, sessionReviewRecords, sessionBadgeRuns } from "../review/session-review-records";
 import { parseArgs } from "node:util";
 import { attachAddressedReplies } from "../review/board-addressed-replies";
 import { listActiveReviewCards, listReviewCards } from "../review/board";
@@ -18,12 +16,7 @@ export const BOARD_USAGE = "keryx review board --json [--repo owner/name] [--sta
 
 /** A polled card without localReview clears its cached badge. Omit only the cards whose record cannot be read. */
 export async function attachPolledBadges(cwd: string, repo: string, snapshot: BadgeSnapshot): Promise<void> {
-  const { records, unreadable } = await listSessionReviewRecords(cwd, repo, snapshot.repositoryId, snapshot.viewer);
-  if (unreadable.size) {
-    snapshot.cards = snapshot.cards.filter(({ number }) =>
-      !unreadable.has(reviewStateId(repo, number, snapshot.viewer)) && !unreadable.has(reviewStateId(repo, number)));
-  }
-  readLocalBadges(snapshot, sessionBadgeRuns(records, id => interruptedReviewSession(cwd, id)));
+  await attachScopedReviewBadges(cwd, repo, snapshot, readLocalBadges);
 }
 
 export async function runReviewBoard(args: string[], cwd = process.cwd()): Promise<void> {

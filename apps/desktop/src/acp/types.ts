@@ -354,7 +354,7 @@ export interface NewSessionResult {
 }
 
 export interface LoadSessionResult {
-  _meta?: { keryx?: { pendingIssueQuestions?: boolean } };
+  _meta?: { keryx?: { pendingIssueQuestions?: boolean; pendingIssuePreparation?: boolean } };
   modes?: SessionModeState | null;
   configOptions?: ConfigOption[] | null;
 }

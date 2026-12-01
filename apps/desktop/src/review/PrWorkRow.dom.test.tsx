@@ -148,6 +148,29 @@ test("the slots open the review panel, the Flow, the newest bound session and th
   expect(calls.sessions.slice(1).map(([, target]) => target)).toEqual(["s1", "new"]);
 });
 
+test("an idle held review is interrupted in both PR surfaces, and worker-only reads cannot clear it", async () => {
+  const current: ReviewCard = { ...pr, localReview: { active: true, ready: false, runState: "running",
+    sessionId: "origin", runId: "org-repo-101-ann#1" } };
+  const routed: unknown[] = [];
+  await act(async () => {
+    root.render(createElement(ReviewBoard, {
+      key: ++renderKey, cwd: "/project", flows: [], onOpenFlow: () => {},
+      sessionMarks: { origin: { held: true, busy: false, waiting: false, running: 0, lostReason: null, title: null, subagents: [] } },
+      load: async () => board([current]), listRepositories: async () => [], rulesCommand: rules,
+      loadDetail: async () => ({ version: 1 as const, viewer: "ann", repositoryId: "repo1", number: 101,
+        fetchedAt: pr.updatedAt, headSha: pr.headSha, comments: [], reviews: [], threads: [], checks: [], warnings: [] }),
+      runCommand: async () => ({ version: 1 as const, runs: [] }),
+      onOpenInReviews: (target, intent) => routed.push([target, intent]),
+    }));
+  });
+  await click(document.querySelector("button.review-card")!);
+  expect(document.querySelector(".review-detail-panel")?.textContent).not.toContain("Start review");
+  expect(document.querySelector(".review-detail-panel")?.textContent).toContain("Resume review");
+  expect(rows()[0]?.querySelector('[data-slot="review"]')?.textContent).toContain("Resume review");
+  await click(button("Resume review"));
+  expect(routed).toHaveLength(1);
+});
+
 test("an outdated review's slot title names the round it follows and offers a new review round", async () => {
   const outdated = (round?: number): ReviewCard => ({ ...pr, localReview: { active: false, ready: false,
     outdated: { headSha: "abcdef0123456", state: "completed", ...(round !== undefined && { round }) } } });

@@ -103,17 +103,40 @@ export function reviewSlotState(badge: ReviewCard["localReview"]): string | null
     case "time_expired": return "time limit reached";
     case "queued": return "queued";
     case "running": case "cancelling": return "running";
-    case "completed": case "budget": return "ready";
+    case "completed": return "ready";
+    case "budget": return badge.ready ? "ready" : "stopped";
     case "partial": return "partial";
     case "failed": case "blocked": return "failed";
     case "cancelled": case "skipped": return "stopped";
-    case "other-revision": return "outdated";
+    case "other-revision": return badge.active ? "running" : "outdated";
     default: break;
   }
   if (badge.active) return "running";
   if (badge.ready) return "ready";
   if (badge.outdated) return "outdated";
   return null;
+}
+
+export function sessionBadge(badge: ReviewCard["localReview"]): boolean {
+  return badge?.source === "session" || badge?.runId?.includes("#") === true;
+}
+
+/** A held session may be idle after interrupting its turn. Other owners are still determined by the CLI lease. */
+export function badgeWithSessionActivity(badge: ReviewCard["localReview"], mark?: { held: boolean; busy: boolean; waiting: boolean; running: number }): ReviewCard["localReview"] {
+  if (!badge || !sessionBadge(badge) || !mark?.held ||
+      (badge.runState !== "running" && badge.runState !== "interrupted" && badge.runState !== "other-revision")) return badge;
+  const active = mark.busy || mark.waiting || mark.running > 0;
+  const runState = active ? (badge.runState === "other-revision" ? badge.runState : "running") : "interrupted";
+  return badge.runState === runState ? badge : { ...badge, active, runState };
+}
+
+/** The primary pull-request action updates a historical result on the current range, or opens existing work. */
+export function prReviewAction(card: ReviewCard): "start" | "update" | "resume" | "answer" | "view" {
+  const badge = card.localReview;
+  if (badge?.runState === "interrupted") return "resume";
+  if (badge?.awaitingAnswer) return "answer";
+  if (card.state === "open" && badge?.outdated && !badge.active) return "update";
+  return reviewSlotState(badge) ? "view" : "start";
 }
 
 /** The composer text "Create Flow" prefills: names the PR, never sent. */

@@ -25,7 +25,7 @@ import { ReviewPanel } from "./ReviewPanel";
 export type ReviewsTabIndicator = "attention" | null;
 
 /** A request from another tab to show one PR's Review of the named repository; a new nonce repeats it. */
-export interface ReviewsFocus { repo: string; repositoryId?: string | undefined; number: number; nonce: number; intent?: ReviewIntent | undefined }
+export interface ReviewsFocus { repo: string; repositoryId?: string | undefined; viewer?: string | undefined; number: number; nonce: number; intent?: ReviewIntent | undefined }
 
 type RulesTarget = Omit<DeskRunKey, "number">;
 
@@ -246,6 +246,11 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     if (!pending || read.loading || (!snapshot && !read.error)) return;
     const wanted = pending.repo.toLowerCase();
     const shown = snapshot?.repo.toLowerCase();
+    if (snapshot && pending.viewer && pending.viewer.toLowerCase() !== snapshot.viewer.toLowerCase()) {
+      settlePending();
+      setNotice("The GitHub account changed. Open the review again from Pull requests.");
+      return;
+    }
     if (shown !== wanted && repo?.toLowerCase() !== wanted) {
       focusRepo(pending.repo);
       return;
@@ -276,11 +281,15 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
   useEffect(() => { if (!active) consumeIntent(); }, [active, consumeIntent]);
 
   // A mutation in the panel (start, cancel, answer, decision, publication) changes the Review's summary.
-  const seenRuns = useRef(new Map<number, string>());
+  const seenRuns = useRef(new Map<string, string>());
   const observeRuns = useCallback<RunObserver>((key, _revision, runs) => {
-    const signature = JSON.stringify(runs.runs.map(run => [run.id, run.state, run.publication ?? null, run.decision?.action ?? null, !!run.result]));
-    const previous = seenRuns.current.get(key.number);
-    seenRuns.current.set(key.number, signature);
+    if (identity.current !== JSON.stringify([key.repositoryId, key.viewer.toLowerCase()])) return;
+    const id = JSON.stringify([key.repositoryId, key.viewer.toLowerCase(), key.number]);
+    const badge = runs.review?.localReview;
+    const signature = JSON.stringify([badge?.runId, badge?.runState, badge?.outdated?.headSha,
+      runs.runs.map(run => [run.id, run.state, run.publication ?? null, run.decision?.action ?? null, !!run.result])]);
+    const previous = seenRuns.current.get(id);
+    seenRuns.current.set(id, signature);
     if (previous !== undefined && previous !== signature) refresh();
   }, [refresh]);
 
@@ -300,7 +309,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, rel
     (!repo || boardRules.repo.toLowerCase() === repo.toLowerCase()) ? boardRules : null);
   const openDetails = useCallback((id: string) => { setNotice(""); setSelected({ id }); }, []);
   const openReview = useCallback((review: ReviewSummary) => {
-    if (review.state === "interrupted" || review.state === "time_expired" || !review.sessionId || !onOpenOriginSession) {
+    if ((review.state !== "running" && review.state !== "queued") || !review.sessionId || !onOpenOriginSession) {
       openDetails(review.id);
       return;
     }

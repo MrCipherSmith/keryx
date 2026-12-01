@@ -233,6 +233,8 @@ export interface ConvState {
   held: boolean;
   /** Why it is not held: keryx's idle cap released it, or the connection was lost. Null while held. */
   lostReason: LostReason | null;
+  /** The CLI found an accepted but incomplete Issue Flow when loading this conversation. */
+  pendingIssuePreparation?: boolean;
   /** Number of operator prompts observed in this parent. */
   parentTurn: number;
   /** Children of the parent, including previous turns. */
@@ -709,8 +711,9 @@ export type Action =
   | { t: "creating"; delta: 1 | -1 }
   | { t: "created"; sessionId: string; modes?: SessionModeState | null; configOptions?: ConfigOption[] | null; show: boolean }
   | { t: "loadStart"; sessionId: string }
-  | { t: "loadDone"; sessionId: string; archive?: readonly Subagent[]; modes?: SessionModeState | null; configOptions?: ConfigOption[] | null; show: boolean }
+  | { t: "loadDone"; sessionId: string; archive?: readonly Subagent[]; modes?: SessionModeState | null; configOptions?: ConfigOption[] | null; pendingIssuePreparation?: boolean; show: boolean }
   | { t: "loadFailed"; sessionId: string }
+  | { t: "issuePreparationPending"; sessionId: string; pending: boolean }
   /** Show a session the window already has: local, no request. */
   | { t: "show"; sessionId: string }
   | { t: "released"; sessionId: string }
@@ -954,6 +957,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
         replaying: false,
         held: true,
         lostReason: null,
+        pendingIssuePreparation: a.pendingIssuePreparation,
         // A reload (after /compact or /rewind) keeps what the window itself holds.
         queue: held?.queue ?? [],
         nextId: Math.max(loaded.nextId, held?.nextId ?? 0),
@@ -977,6 +981,8 @@ export function reducer(state: WindowState, a: Action): WindowState {
       return state.convs[a.sessionId] && state.shownId !== a.sessionId ? { ...state, shownId: a.sessionId } : state;
     case "released":
       return withConv(state, a.sessionId, (c) => releaseConversation(c, "idle-cap"));
+    case "issuePreparationPending":
+      return withConv(state, a.sessionId, (c) => ({ ...c, pendingIssuePreparation: a.pending }));
     case "connectionReset": {
       const convs: Record<string, ConvState> = {};
       for (const [sid, c] of Object.entries(state.convs)) convs[sid] = releaseConversation(c, "connection");
@@ -1056,6 +1062,7 @@ export interface SessionState {
   /** The shown session is still held by keryx; false means read-only until it is reopened. */
   held: boolean;
   lostReason: LostReason | null;
+  pendingIssuePreparation?: boolean;
   commands: AvailableCommand[];
   modes: SessionModeState | null;
   configOptions: ConfigOption[];
@@ -1097,6 +1104,7 @@ export function shownView(w: WindowState): SessionState {
     replaying: c?.replaying ?? false,
     held: c?.held ?? false,
     lostReason: c?.lostReason ?? null,
+    ...(c?.pendingIssuePreparation ? { pendingIssuePreparation: true } : {}),
     commands: c?.commands ?? NO_COMMANDS,
     modes: c?.modes ?? null,
     configOptions: c?.configOptions ?? NO_CONFIG,

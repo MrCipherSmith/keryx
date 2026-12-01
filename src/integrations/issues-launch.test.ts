@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createFlowService, flowsRoot, githubAdapter, readFlow } from "../flow/service";
 import { shellHarness, textRound, toolRound } from "../acp/shell-profile.test-helpers";
+import { AcpProcessClient } from "../acp/process-client.test-helpers";
+import { ACP_PROTOCOL_VERSION } from "../acp/protocol";
 import { listSessions, openSession, persistHistory, sessionDir } from "../session";
 import { readSessionFlags } from "../session/organize";
 import { issueWorkspace, issueWorkspaceStages, type IssueWorkAction, type IssueWorkPorts, type IssueWorkRequest } from "../session/issues/issues-launch";
@@ -161,12 +163,79 @@ test("AC10 cold ACP restores outstanding questions through an admitted prompt an
     const replay = resumed.request("session/prompt",params);
     await resumed.waitFor(f => f.id === replay);
     const reopened = load();
-    expect((await resumed.waitFor(f => f.id === reopened)).result?.["_meta"]).toBeUndefined();
+    expect((await resumed.waitFor(f => f.id === reopened)).result?.["_meta"]).toEqual({keryx:{pendingIssuePreparation:true}});
     const handoffs = openSession({cwd:project.cwd,dataDir,resumeId:id}).history.filter(m => m.role === "user" && m.content.includes("keryx:issue-questions/"));
     expect(handoffs).toHaveLength(1);
     expect(handoffs[0]?.content).toContain(askAudience.question);
     expect(handoffs[0]?.content).toContain(askDate.question);
     expect((await run("workspace")).question).toBeUndefined();
+  } finally { await resumed.end(); }
+}, 15_000);
+
+test("interrupted issue preparation offers an explicit resume and asks for fresh approval", async () => {
+  const work = await run("prepare-flow");
+  const first = work.initialTurn!;
+  const sessionId = work.session!.sessionId;
+  const opts = { storedMode: "ask" as const, clientCapabilities:{ _meta:{keryx:{askUser:true}} }, serverOptions:{dataDir} };
+  const old = shellHarness({ ...opts, rounds:[toolRound("old", "shell_exec", {command:"touch interrupted-fixture"}), textRound("Prepared.")] });
+  const prompt = [{type:"text", text:first.text}];
+  const load = {cwd:project.cwd, sessionId, mcpServers:[]};
+  try {
+    await old.initialize();
+    const opened = old.request("session/load", load);
+    expect((await old.waitFor(f => f.id === opened)).result?.["_meta"]).toBeUndefined();
+    old.request("session/prompt", {sessionId, prompt, _meta:{keryx:{issueLaunchId:first.launchId}}});
+    await old.waitFor(f => f.method === "session/request_permission");
+  } finally { await old.end(); }
+  await expect(readFile(path.join(project.cwd, "interrupted-fixture"))).rejects.toThrow("ENOENT");
+
+  const resumed = shellHarness({ ...opts, rounds:[
+    toolRound("fresh", "shell_exec", {command:"touch interrupted-fixture"}), textRound("Rejected."),
+    toolRound("retry", "shell_exec", {command:"touch interrupted-fixture"}), textRound("Prepared."),
+  ] });
+  try {
+    await resumed.initialize();
+    const opened = resumed.request("session/load", load);
+    expect((await resumed.waitFor(f => f.id === opened)).result?.["_meta"]).toEqual({keryx:{pendingIssuePreparation:true}});
+    expect(resumed.frames.some(f => f.method === "session/request_permission")).toBe(false);
+    const continuation = {sessionId, prompt: [{type:"text", text:"Resume Flow preparation."}], _meta:{keryx:{resumeIssuePreparation:true}}};
+    const turn = resumed.request("session/prompt", continuation);
+    const permission = await resumed.waitFor(f => f.method === "session/request_permission");
+    expect(permission.params).toMatchObject({sessionId});
+    const duplicate = resumed.request("session/prompt", continuation);
+    expect((await resumed.waitFor(f => f.id === duplicate)).error).toBeDefined();
+
+    const fixture = path.join(root, "contending-acp-fixture.json");
+    await writeFile(fixture, JSON.stringify({ turns: [textRound("No turn should start.")] }));
+    const other = new AcpProcessClient({ fixture, cwd: project.cwd, dataDir, homeRoot: root, extraArgs: ["--profile", "shell"] });
+    try {
+      const initialized = other.request("initialize", {
+        protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: opts.clientCapabilities, clientInfo: { name: "fixture", version: "1" },
+      });
+      expect((await other.waitFor(f => f.id === initialized, "initialize", 5_000)).error).toBeUndefined();
+      const contending = other.request("session/load", load);
+      expect((await other.waitFor(f => f.id === contending, "a leased session refusal", 5_000)).error?.message).toContain("is open in");
+    } finally { await other.end(); }
+
+    resumed.respond(permission.id, {result:{outcome:{outcome:"selected",optionId:"reject_once"}}});
+    expect((await resumed.waitFor(f => f.id === turn)).result).toMatchObject({ stopReason: "end_turn", _meta: { keryx: { pendingIssuePreparation: true } } });
+    await expect(readFile(path.join(project.cwd, "interrupted-fixture"))).rejects.toThrow("ENOENT");
+    expect(resumed.frames.filter(f => f.method === "session/request_permission")).toHaveLength(1);
+
+    const retry = resumed.request("session/prompt", continuation);
+    const nextPermission = await resumed.waitFor(f => f.method === "session/request_permission" && f.id !== permission.id);
+    const flow = work.launch!.flow!;
+    const dir = path.join(flowsRoot(flow.cwd), flow.flowDir);
+    await writeFile(path.join(dir, "plan.md"), "# Plan\nImplement the confirmed change.\n");
+    await writeFile(path.join(dir, "acceptance-criteria.md"), "- AC1: Verify the confirmed change.\n");
+    await service().taskAdd({ cwd: flow.cwd, id: flow.id, title: "Implement the confirmed change." });
+    resumed.respond(nextPermission.id, {result:{outcome:{outcome:"selected",optionId:"allow_once"}}});
+    expect((await resumed.waitFor(f => f.id === retry)).result).toMatchObject({ stopReason: "end_turn", _meta: { keryx: { pendingIssuePreparation: false } } });
+    expect((await run("workspace")).launch?.stage).toBe("prepared");
+    const reopened = resumed.request("session/load", load);
+    expect((await resumed.waitFor(f => f.id === reopened)).result?.["_meta"]).toBeUndefined();
+    const stale = resumed.request("session/prompt", continuation);
+    expect((await resumed.waitFor(f => f.id === stale)).error?.message).toContain("no interrupted Flow preparation");
   } finally { await resumed.end(); }
 }, 15_000);
 

@@ -49,7 +49,8 @@ export function useReviewRuns(
       // The board observer checks viewer, repository and revision before updating a badge.
       if (action.kind !== "status") onSnapshot?.(key, { baseSha, headSha }, next);
       if (id !== generation.current) return "done";
-      setSnapshot(next);
+      setSnapshot(previous => action.kind === "status" && action.activityId && previous?.review && !next.review
+        ? { ...next, review: previous.review } : next);
       setActivityLoaded(action.kind === "status" ? action.activityId : undefined);
       setReadError("");
       if (action.kind === "status") {
@@ -98,7 +99,7 @@ export function useReviewRuns(
     return () => { followers.current.delete(subscriber); };
   }, [request, followedId]);
 
-  const active = snapshot?.runs.some(runActive) ?? false;
+  const active = !!snapshot?.review?.localReview?.active || (snapshot?.runs.some(runActive) ?? false);
   useEffect(() => {
     if (!active && !visible) return;
     function poll() {
@@ -109,8 +110,10 @@ export function useReviewRuns(
     return () => { window.clearInterval(timer); window.removeEventListener("focus", poll); };
   }, [active, visible, request]);
 
-  return { activity: { follow, loaded: activityLoaded, error: readError }, runs: snapshot?.runs ?? [], loaded: snapshot !== null, error: actionError?.message || readError,
+  return { activity: { follow, loaded: activityLoaded, error: readError }, runs: snapshot?.runs ?? [], review: snapshot?.review,
+    loaded: snapshot !== null, error: actionError?.message || readError,
     // An update round refused because the pull request moved again is a moved range too: the board must be re-read.
-    staleRange: !!actionError && ((actionError.kind === "start" && /^stale:/i.test(actionError.message)) ||
-      (actionError.kind === "advance" && /^stale: The pull request revision has changed/i.test(actionError.message))), working, request };
+    staleRange: (!!snapshot?.review && (snapshot.review.headSha !== headSha || snapshot.review.baseSha !== baseSha)) ||
+      (!!actionError && ((actionError.kind === "start" && /^stale:/i.test(actionError.message)) ||
+      (actionError.kind === "advance" && /^stale: The pull request revision has changed/i.test(actionError.message)))), working, request };
 }
