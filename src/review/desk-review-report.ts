@@ -125,7 +125,7 @@ export function renderDeskReviewReport(input: Revision & {
   const scope = bodyFindings.filter(finding => finding.locationClass === "pr-process");
   return [
     input.slots?.["pre-verdict"],
-    `**${heading}.**\n\nReviewed \`${input.head.slice(0, 12)}\` against \`${input.base.slice(0, 12)}\` · round ${round}.\n\nEvidence level: ${input.evidenceLevel}`,
+    `**${heading}.**\n\nReviewed \`${input.head.slice(0, 12)}\` against \`${input.base.slice(0, 12)}\` · package round ${round}.\n\nEvidence level: ${input.evidenceLevel}`,
     input.slots?.["after-verdict"], input.coverageNote, ...groups,
     questions.length && `### Questions\n\n${questions.map((finding, index) => `${index + 1}. ${singleLine(finding.problem)}`).join("\n")}`,
     !!input.refuted?.length && `### Refuted and narrowed\n\n${input.refuted.map(item => `- **${bold(item.id)}.** ${singleLine(item.decision)}`).join("\n")}`,

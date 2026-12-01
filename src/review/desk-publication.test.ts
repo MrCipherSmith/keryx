@@ -142,6 +142,7 @@ test("draft questions, template and saved settings are local until one explicit 
   expect(preview.canSubmit).toBe(false);
   expect(preview.overlayAvailable).toBe(true);
   expect(preview.body).toContain("## Team review\n\n**Changes requested — 1 Major.**");
+  expect(preview.body).toContain("· package round 1.");
   expect(preview.body).toContain("Evidence level: static only — did not run: tests");
   expect(preview.body).toContain("### Major");
   expect(preview.body).toContain(`/blob/${revision.headSha}/src/a.ts#L1`);
