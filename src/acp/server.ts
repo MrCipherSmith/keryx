@@ -161,7 +161,7 @@ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
+import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
 import { recordSessionReviewRequest, readVisibleSessionReviews, sessionReviewSummaries, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
@@ -2912,6 +2912,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
+        ...(managedReview && { hasReadySoloReview: async () =>
+          registry.canPersist(sessionId)
+          && await hasReadySoloReview(state.resolvedRoot, sessionId, managedReview)
+          && registry.canPersist(sessionId) }),
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
         ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),

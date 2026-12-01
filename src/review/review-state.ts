@@ -5,6 +5,7 @@
 import { appendFile, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
+import { readDeskOptionsJson } from "./desk-run-options";
 import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
 import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, reviewStateId, reviewStateRelativeDir, type ManagedReviewTarget } from "./review-state-id";
 
@@ -338,6 +339,22 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       result: { review, round, action },
     };
   });
+}
+
+/** A Desk session can finish a solo round by writing a local verdict, without a managed package. */
+export async function hasReadySoloReview(root: string, sessionId: string, target: ManagedReviewTarget): Promise<boolean> {
+  try {
+    const review = await readReviewState(root, target.reviewId);
+    if (!review || review.source !== "desktop" || review.state !== "ready") return false;
+    const round = currentRound(review);
+    return !!round && round.state === "ready" && round.verdict !== null && VERDICTS.includes(round.verdict)
+      && round.sessionId === sessionId && round.baseSha === target.baseSha && round.headSha === target.headSha
+      && (target.round === undefined || round.number === target.round)
+      && !!round.settingsKey && readDeskOptionsJson(round.settingsKey).orchestrator === false;
+  } catch {
+    // Missing, unfamiliar or unreadable evidence leaves the usual completion gate in place.
+    return false;
+  }
 }
 
 /** Persist an explicit operator Stop only while this session still owns the named unfinished round. */

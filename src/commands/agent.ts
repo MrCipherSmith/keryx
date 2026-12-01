@@ -957,6 +957,8 @@ function retryStructuredError(error: NormalizedError | undefined): boolean {
 
 
 export interface RunAgentTurnOptions {
+  /** Host validation of this turn's saved, single-reviewer Desktop verdict. */
+  hasReadySoloReview?: () => Promise<boolean>;
   /** Host-verified transport label, stored with the operator's transcript entry. */
   source?: "telegram";
   /** Interactive hosts only. Absent for print, unattended and child runs. */
@@ -3687,6 +3689,8 @@ async function runAgentTurnCore(
     const named = sessionReviewNames(history, deps.cwd ?? process.cwd());
     const runSeen = named.runSeen === true;
     // An interrupted turn gets no nudge: the operator has already taken the turn back.
+    if (isAborted()) return false;
+    if (runSeen && await options.hasReadySoloReview?.()) return false;
     if (isAborted()) return false;
     const scan = deps.reviewGateState ?? findReviewGateState;
     const open = runSeen
