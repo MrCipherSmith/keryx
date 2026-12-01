@@ -1,7 +1,8 @@
 import { sessionRoundDeadline } from "../../../../src/review/session-round-budget";
 import type { ReviewCard } from "../../../../src/review/board-types";
+import { sameRange } from "../../../../src/review/board-badges";
 import type { DeskRevision, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
-import type { ReviewAttemptSummary, ReviewFreshness, ReviewSource, ReviewState, ReviewSummary } from "../../../../src/review/review-entity";
+import { isImportedCopy, type ReviewAttemptSummary, type ReviewFreshness, type ReviewSource, type ReviewState, type ReviewSummary } from "../../../../src/review/review-entity";
 
 export type ReviewColumn = "running" | "waiting" | "behind" | "published" | "closed";
 
@@ -100,10 +101,22 @@ export function isClosedOrArchived(review: Pick<ReviewSummary, "state"> & { arch
 
 const SEVERITIES = ["blocker", "major", "minor", "info"] as const;
 
-export function findingsLabel(findings: ReviewSummary["findings"]): string {
+export function findingsLabel(findings: ReviewSummary["findings"], limitedCoverage = false): string {
   if (!findings) return "";
   const parts = SEVERITIES.filter(severity => (findings[severity] ?? 0) > 0).map(severity => `${findings[severity]} ${severity}`);
-  return parts.length ? parts.join(" · ") : "No findings";
+  return parts.length ? parts.join(" · ") : limitedCoverage ? "0 findings recorded" : "No findings";
+}
+
+/** Present the current result's coverage without changing the lifecycle used for grouping and actions. */
+export function reviewDisplayFacts(review: ReviewSummary) {
+  const attempt = savedReviewAttempt(review);
+  const partial = !review.archived && review.state === "ready" && attempt?.round === review.latestRound &&
+    finishedReviewResult(attempt) && sameRange(review.reviewed, attempt.reviewed) && attempt.coverage === "partial";
+  return {
+    attempt,
+    state: partial ? "Partial coverage" : reviewStateLabel(review),
+    findings: partial ? findingsLabel(attempt.findings, true) || "Findings unrecorded" : findingsLabel(review.findings),
+  };
 }
 
 /** The findings a fix addresses: blocker, major and minor. Info findings are not a fix target. */
@@ -124,6 +137,22 @@ export interface FixFindingsTarget {
 const FINISHED_ATTEMPT: ReadonlySet<DeskRunState> = new Set(["completed", "partial", "budget"]);
 /** The Review's state while nothing can be fixed yet: a round is queued, running or waits on an answer. */
 const LIVE_STATE: ReadonlySet<ReviewState> = new Set(["queued", "running", "needs_answer", "interrupted"]);
+
+function finishedReviewResult(attempt: ReviewAttemptSummary): attempt is ReviewAttemptSummary & { reviewed: DeskRevision } {
+  return !attempt.archived && FINISHED_ATTEMPT.has(attempt.state) && !!attempt.reviewed;
+}
+
+export function savedReviewAttempt(review: ReviewSummary): ReviewAttemptSummary | undefined {
+  const attempts = review.rounds.flatMap(round => round.attempts);
+  const selected = review.runId && attempts.find(attempt => attempt.id === review.runId);
+  if (selected) return selected;
+  if (review.state === "ready" || review.state === "published") {
+    const saved = attempts.find(attempt => finishedReviewResult(attempt) &&
+      sameRange(review.reviewed, attempt.reviewed) && !isImportedCopy(attempt, attempts, finishedReviewResult));
+    if (saved) return saved;
+  }
+  return attempts.find(attempt => !attempt.archived && attempt.round === review.latestRound && attempt.source === review.source);
+}
 
 /** The newest unarchived attempt that finished with a reviewed range; rounds and their attempts are newest first. */
 function referenceAttempt(rounds: ReviewSummary["rounds"]): (ReviewAttemptSummary & { reviewed: DeskRevision }) | undefined {

@@ -840,6 +840,35 @@ test("a completed session result shows the saved verdict, findings, coverage and
   expect(opened).toEqual(["origin"]);
 });
 
+test("a saved review with partial coverage and zero findings is labelled on the board, in details and in the list", async () => {
+  const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
+  const reviewed = { baseSha: "b".repeat(40), headSha: "c".repeat(40) };
+  const partial = attempt("06ef83ae", 2, { state: "partial", coverage: "partial", findings, verdict: null,
+    ...reviewed, reviewed, assignments: { done: 29, total: 32 } });
+  const complete = attempt("complete", 2, { coverage: "complete", findings, ...reviewed, reviewed });
+  const previous = attempt("older-partial", 1, { state: "partial", coverage: "partial", findings, ...reviewed, reviewed });
+  function outcome(number: number, result: ReviewAttemptSummary) {
+    return review(number, { card: { ...card(number), ...reviewed }, latestRound: 2, findings, reviewed, rounds: [
+      { number: 2, ...reviewed, previousRunId: previous.id, attempts: [result] },
+      { number: 1, ...reviewed, previousRunId: null, attempts: [previous] },
+    ] });
+  }
+  await render(async () => snapshot([outcome(1277, partial), outcome(1278, complete)]));
+  expect(numbersIn(lane("Waiting on you"))).toEqual(["#1277", "#1278"]);
+  expect(tile(1277).querySelector(".badge")?.textContent).toBe("Partial coverage");
+  expect(tile(1277).textContent).toContain("0 findings recorded");
+  expect(tile(1278).querySelector(".badge")?.textContent).toBe("Ready");
+  expect(tile(1278).textContent).toContain("No findings");
+  await click(tile(1277));
+  const header = document.querySelector(".review-panel-facts")!;
+  expect(header.querySelector("strong")?.textContent).toBe("Partial coverage");
+  expect(header.textContent).toContain("0 findings recorded");
+  await click(button("List"));
+  const row = [...document.querySelectorAll("tbody tr")].find(item => item.textContent?.includes("#1277"));
+  expect(row?.textContent).toContain("Partial coverage");
+  expect(row?.textContent).toContain("0 findings recorded");
+});
+
 test("a saved partial result previews current and older revisions locally with publication disabled", async () => {
   const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
   const prior = attempt("review-71#1", 1, { source: "session", coverage: "partial", verdict: "comment", findings,

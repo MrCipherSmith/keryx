@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { DeskRevision, DeskRun } from "../../../../src/review/desk-run-types";
-import type { ReviewAttemptSummary, ReviewSummary } from "../../../../src/review/review-entity";
+import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { sameRange } from "../../../../src/review/board-badges";
 import { findingsLabel, SOURCE_LABEL } from "../reviews/model";
 import { describeLaunchSettings } from "./reviewTurn";
@@ -8,18 +8,6 @@ import { RUN_STATE_LABEL, singleReviewerFinished } from "./ReviewProgress";
 
 const severity = ["blocker", "major", "minor", "info"] as const;
 const VERDICTS: Record<string, string> = { approve: "Approve", comment: "Comment", "request-changes": "Request changes" };
-
-export function savedReviewAttempt(review: ReviewSummary): ReviewAttemptSummary | undefined {
-  const attempts = review.rounds.flatMap(round => round.attempts);
-  const selected = review.runId && attempts.find(attempt => attempt.id === review.runId);
-  if (selected) return selected;
-  if (review.state === "ready" || review.state === "published") {
-    const saved = attempts.find(attempt => !attempt.archived &&
-      attempt.reviewed && sameRange(review.reviewed, attempt.reviewed));
-    if (saved) return saved;
-  }
-  return attempts.find(attempt => !attempt.archived && attempt.round === review.latestRound && attempt.source === review.source);
-}
 
 export function localVerdict(attempt: ReviewAttemptSummary): string | null {
   return attempt.verdict ? VERDICTS[attempt.verdict.toLowerCase().replaceAll("_", "-")] ?? attempt.verdict : null;
@@ -36,9 +24,7 @@ export function savedOutcomeText(attempt: ReviewAttemptSummary): string {
 }
 
 function coveredFindings(attempt: ReviewAttemptSummary) {
-  if (!attempt.findings) return "Findings unrecorded";
-  const label = findingsLabel(attempt.findings);
-  return attempt.coverage !== "complete" && label === "No findings" ? "0 findings recorded" : label;
+  return findingsLabel(attempt.findings, attempt.coverage !== "complete") || "Findings unrecorded";
 }
 
 export function SavedReviewFacts({ attempt, currentRange, onOpenOriginSession, hideOrigin = false, originLabel = "Open review session" }: {

@@ -15,8 +15,8 @@ import type { ReviewCard } from "../review/types";
 import type { ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
 import {
-  COLUMNS, EMPTY_REVIEW_FILTERS, activeSessionDeadline, filterReviewList, filtersActive, findingsLabel, freshnessLabel, groupByColumn, isBehind, isClosedOrArchived,
-  publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, withSessionActivity, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
+  COLUMNS, EMPTY_REVIEW_FILTERS, activeSessionDeadline, filterReviewList, filtersActive, freshnessLabel, groupByColumn, isBehind, isClosedOrArchived,
+  publicationLabel, reviewDisplayFacts, reviewedCommit, roundLabel, reviewTitle, SOURCE_LABEL, STATE_LABEL, withSessionActivity, type FixFindingsFlow, type ReviewColumn, type ReviewFilters,
 } from "./model";
 import type { SessionMark } from "../session/reducer";
 import { ReviewPanel } from "./ReviewPanel";
@@ -399,8 +399,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   </div>;
 }
 
-function ReviewFacts({ review }: { review: ReviewSummary }) {
-  const findings = findingsLabel(review.findings);
+function ReviewFacts({ review, findings }: { review: ReviewSummary; findings: string }) {
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
   return <>
@@ -425,14 +424,15 @@ function ReviewDetailsAction({ review, onDetails }: Pick<ReviewListActions, "onD
 }
 
 function ReviewTile({ review, selected, onOpen, onDetails }: ReviewListActions & { review: ReviewSummary; selected: boolean }) {
+  const { findings, state } = reviewDisplayFacts(review);
   return <article className="flow-card review-summary-card" aria-current={selected || undefined}>
     <button className="review-card" onClick={() => onOpen(review)}>
       <span className="flow-card-top"><span className="flow-id">#{review.number}</span><span className="grow" />
-        <span className="badge">{reviewStateLabel(review)}</span></span>
+        <span className="badge">{state}</span></span>
       <span className="flow-title">{reviewTitle(review)}</span>
       {/* Without its PR card (a closed Review read while Show closed was off) the PR number stands alone. */}
       {review.card && <span className="flow-meta"><span className="meta-item"><Icon name="user" size={12} />{review.card.author || "Unknown author"}</span></span>}
-      <span className="flow-meta review-summary-facts"><ReviewFacts review={review} /></span>
+      <span className="flow-meta review-summary-facts"><ReviewFacts review={review} findings={findings} /></span>
     </button>
     <ReviewDetailsAction review={review} onDetails={onDetails} />
   </article>;
@@ -458,17 +458,20 @@ const ReviewList = memo(function ReviewList({ view, reviews, showClosed, selecte
   return <div className="flow-list-wrap">
     <table className="flow-list review-table reviews-table"><thead><tr>
       <th>Pull request</th><th>Author</th><th>State</th><th>Round</th><th>Reviewed</th><th>Findings</th><th>Publication</th><th>Source</th><th>Flow</th><th>Tokens</th>
-    </tr></thead><tbody>{reviews.map(review => <tr key={review.id} aria-current={review.id === selectedId || undefined}>
-      <td><button className="review-list-link" onClick={() => onOpen(review)}><span className="flow-id">#{review.number}</span> {reviewTitle(review)}</button><ReviewDetailsAction review={review} onDetails={onDetails} /></td>
-      <td>{review.card ? review.card.author || "Unknown author" : ""}</td>
-      <td>{reviewStateLabel(review)}</td>
-      <td>{roundLabel(review)}</td>
-      <td><span className="mono">{reviewedCommit(review)}</span> {freshnessLabel(review.freshness)}</td>
-      <td>{findingsLabel(review.findings)}</td>
-      <td>{publicationLabel(review)}</td>
-      <td>{SOURCE_LABEL[review.source] ?? review.source}</td>
-      <td>{review.flowId ? `#${review.flowId}` : ""}</td>
-      <td>{review.tokens !== null ? review.tokens.toLocaleString() : ""}</td>
-    </tr>)}</tbody></table>
+    </tr></thead><tbody>{reviews.map(review => {
+      const { findings, state } = reviewDisplayFacts(review);
+      return <tr key={review.id} aria-current={review.id === selectedId || undefined}>
+        <td><button className="review-list-link" onClick={() => onOpen(review)}><span className="flow-id">#{review.number}</span> {reviewTitle(review)}</button><ReviewDetailsAction review={review} onDetails={onDetails} /></td>
+        <td>{review.card ? review.card.author || "Unknown author" : ""}</td>
+        <td>{state}</td>
+        <td>{roundLabel(review)}</td>
+        <td><span className="mono">{reviewedCommit(review)}</span> {freshnessLabel(review.freshness)}</td>
+        <td>{findings}</td>
+        <td>{publicationLabel(review)}</td>
+        <td>{SOURCE_LABEL[review.source] ?? review.source}</td>
+        <td>{review.flowId ? `#${review.flowId}` : ""}</td>
+        <td>{review.tokens !== null ? review.tokens.toLocaleString() : ""}</td>
+      </tr>;
+    })}</tbody></table>
   </div>;
 });

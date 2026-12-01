@@ -16,7 +16,7 @@ import { reviewRules } from "../platform/reviewRules";
 import { PrSubscriptionDialog } from "./PrSubscriptionDialog";
 import { ReviewWatcher } from "./ReviewWatcher";
 import { ReviewDetail, type ReviewIntent } from "./ReviewDetail";
-import { savedReviewAttempt } from "./ReviewOutcome";
+import { savedReviewAttempt } from "../reviews/model";
 import { readReplies, subscribeReviewReads } from "./reviewReadState";
 import type { ReviewDetailSnapshot } from "./ReviewDetailTypes";
 import { mentionsViewer } from "../../../../src/review/board-addressed-replies";

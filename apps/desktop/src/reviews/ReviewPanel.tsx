@@ -11,10 +11,10 @@ import { PanelResizer } from "../review/PanelResizer";
 import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
 import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
-import { SavedReviewFacts, savedReviewAttempt } from "../review/ReviewOutcome";
+import { SavedReviewFacts } from "../review/ReviewOutcome";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
-import { findingsLabel, fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewedCommit, roundLabel, reviewStateLabel, reviewTitle, SOURCE_LABEL } from "./model";
+import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, roundLabel, reviewTitle, SOURCE_LABEL } from "./model";
 
 const ATTEMPT_STATE: Record<DeskRunState, string> = {
   queued: "Queued", running: "Running", cancelling: "Stopping", completed: "Completed", partial: "Partial",
@@ -143,10 +143,9 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     }
   }
   const flow = card ? flows?.find(item => item.prUrl?.replace(/\/$/, "").toLowerCase() === card.url.toLowerCase()) : undefined;
-  const findings = findingsLabel(review.findings);
+  const { attempt: current, findings, state } = reviewDisplayFacts(review);
   const publication = publicationLabel(review);
   const freshness = freshnessLabel(review.freshness);
-  const current = savedReviewAttempt(review);
   const facts = current && <SavedReviewFacts key={current.id} attempt={current} currentRange={card} onOpenOriginSession={onOpenOriginSession} />;
   const sessionResult = current?.source === "session" ? <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3>Latest review</h3>
@@ -154,7 +153,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     </header>
     {review.state === "time_expired" && <p className="review-detail-muted">The round reached its time limit. Start a new round to continue reviewing this pull request.</p>}
     <dl className="desk-run-facts">
-      <dt>Session round</dt><dd>{current.savedRound ?? current.round} · {reviewStateLabel(review)}</dd>
+      <dt>Session round</dt><dd>{current.savedRound ?? current.round} · {state}</dd>
     </dl>
     {facts}
   </section> : null;
@@ -178,7 +177,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       </div>
       <h2 className="sheet-title">{reviewTitle(review)}</h2>
       <div className="review-detail-meta review-panel-facts">
-        <strong>{reviewStateLabel(review)}</strong>
+        <strong>{state}</strong>
         <span>Round {roundLabel(review)}</span>
         <span className="mono">{reviewedCommit(review)}</span>
         {freshness && <span>{freshness}</span>}
