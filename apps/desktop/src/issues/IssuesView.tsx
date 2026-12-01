@@ -13,7 +13,7 @@ export function IssuesView({cwd, preferred, onWork, onViewerChange, onSettings, 
   sessions?: readonly SessionInfo[];
   cwd: string; preferred?: string; onSettings: () => void;
   onViewerChange: (login?: string) => void;
-  onWork: (login: string, action: WorkAction, issue: IssueRef, flowDir?: string) => Promise<void>;
+  onWork: (login: string, action: WorkAction, issue: IssueRef, flowDir?: string, origin?: IssueOriginRequest) => Promise<void>;
 }) {
   const [accounts, setAccounts] = useState<GitHubAccount[]>([]);
   const [chosen, choose] = useState("");
@@ -44,7 +44,7 @@ export function IssuesView({cwd, preferred, onWork, onViewerChange, onSettings, 
     </select></label>
       {origin && onCloseOrigin
         ? <IssueOriginDetail key={JSON.stringify([cwd,login,origin])} cwd={cwd} login={login} origin={origin} close={onCloseOrigin} onAccessDenied={invalidateWork}
-            onWork={(action, issue, flowDir) => onWork(login, action, issue, flowDir)} />
+            onWork={(action, issue, source) => onWork(login, action, issue, undefined, source)} />
         : <IssuesBoard key={JSON.stringify([cwd,login])} cwd={cwd} login={login} onSettings={onSettings} onAccessDenied={invalidateWork} {...(sessions ? {sessions} : {})}
         onWork={(action, issue, flowDir) => onWork(login, action, issue, flowDir)} />}</>}
     {!loaded && <p role="status">Loading GitHub accounts…</p>}

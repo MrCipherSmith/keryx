@@ -80,6 +80,7 @@ export async function issueWorkspace(action: IssueWorkAction, cwd: string, login
       message: projects.length ? "Open a matching checkout to work on this issue." : "Connect a checkout of this repository to work on this issue." } };
   if (!await (ports.authorized ?? projectIsAuthorized)(project, viewer))
     return { ...result, problem: { code: "account_mismatch", message: "Select the GitHub account connected to this checkout." } };
+  result.checkout = project;
   const record = privateJson<BoundIssue>(issueBindingFile(viewer, project, issue.ref, ports.dataDir));
   const source = issueSourceUrl(issue.ref.url)!;
   const urls = new Set([source]);

@@ -8,7 +8,7 @@ import { listGithubAccounts, namedGithubEnvironment, validGithubLogin } from "..
 import { projectGithubEnvironment } from "../review/project-github-env";
 import { beginWatcherOperation, changeProjectGithubBinding, readWatcher } from "../review/watcher";
 import { mainCheckout } from "../review/watcher-project";
-import { reconcileWatcherTimer, watcherLabel } from "../review/watch-launchd";
+import { reconcileWatcherTimer, watcherLabel } from "../review/watch-timer";
 
 export const ACCOUNTS_USAGE = `keryx review accounts list --json
   keryx review accounts project --json

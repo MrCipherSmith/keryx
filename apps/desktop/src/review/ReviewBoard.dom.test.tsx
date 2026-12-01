@@ -307,15 +307,17 @@ test("a board refresh started before a local launch keeps the live progress and 
 });
 
 test("Review controls the schedule for the base repository and displays persisted PR activity", async () => {
-  let state = watcherOff;
+  let state: ReviewWatcherSnapshot = { ...watcherOff, timer: { host: "geekom", backend: "systemd" } };
+  let managerAvailable = true;
   const actions: ReviewWatcherAction[] = [];
   const watcher: typeof reviewWatcher = async (cwd, target, action) => {
     expect(cwd).toBe("/project");
     if (!target) return watcherOff;
     expect(target).toEqual({ repo: "org/repo", repositoryId: "repo1", viewer: "ann" });
     actions.push(action);
+    if (!managerAvailable) throw new Error("unavailable: Cannot reach the Linux systemd user manager.");
     if (action.kind === "enable") state = { ...state, state: "enabled", installed: true, intervalMinutes: action.intervalMinutes };
-    if (action.kind === "pause") return { ...state, state: "paused", installed: false, events: [], historyAvailable: false };
+    if (action.kind === "pause") state = { ...state, state: "paused", installed: false, events: [], historyAvailable: false };
     if (action.kind === "resume") state = { ...state, state: "enabled", installed: true, lastSuccessAt: null, lastError: null };
     return state;
   };
@@ -331,6 +333,7 @@ test("Review controls the schedule for the base repository and displays persiste
   expect(document.body.textContent).toContain("Snapshot 2");
   expect(actions.every(action => action.kind === "status")).toBe(true);
   await click(button("PR watcher · Off"));
+  expect(document.body.textContent).toContain("geekom · systemd");
   const changeMinutes = (n: string) => act(async () => {
     const input = document.body.querySelector<HTMLInputElement>('input[type="number"]')!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, n);
@@ -342,6 +345,7 @@ test("Review controls the schedule for the base repository and displays persiste
   await click(button("Enable watcher"));
   expect(actions.at(-1)).toEqual({ kind: "enable", intervalMinutes: 7 });
   expect(document.body.textContent).toContain("Every 7 minutes");
+  expect(document.body.textContent).toContain("The next interval starts when the current poll and its review workers finish.");
   expect(document.body.textContent).toContain("first complete poll");
   const at = "2026-11-19T02:15:00Z";
   state = { ...state, lastSuccessAt: at, lastAttemptAt: at, lastError: "Connection timed out",
@@ -354,6 +358,17 @@ test("Review controls the schedule for the base repository and displays persiste
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(button("PR watcher · Watching").disabled).toBe(false);
   expect(document.body.textContent).toContain("One earlier review could not be recovered.");
+  managerAvailable = false;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(button("PR watcher · Status unavailable").disabled).toBe(false);
+  expect(document.body.textContent).toContain("Cannot reach the Linux systemd user manager.");
+  managerAvailable = true;
+  state = { ...state, installed: false };
+  await click(button("Retry status"));
+  expect(button("PR watcher · Needs repair").disabled).toBe(false);
+  await click(button("Restore timer"));
+  expect(actions.at(-1)).toEqual({ kind: "enable", intervalMinutes: 7 });
+  expect(button("PR watcher · Watching").disabled).toBe(false);
   await click(button("Pause watcher"));
   expect(document.body.textContent).toContain("fresh baseline");
   expect(document.body.textContent).toContain("Reconnect to GitHub to view PR activity.");

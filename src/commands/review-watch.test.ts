@@ -8,7 +8,7 @@ import { parseWatchArgs, requestWatch } from "./review-watch";
 import { pollWatcher } from "../review/watcher";
 import type { ReviewBoardSnapshot, ReviewCard } from "../review/board-types";
 import { reviewTool } from "../review/board-github";
-import { verifyWatcherTimerTools, watcherLabel } from "../review/watch-launchd";
+import { verifyWatcherTimerTools, watcherLabel } from "../review/watch-timer";
 import type { ScheduleHost } from "../trigger/install";
 
 const key = { repo: "org/repo", repositoryId: "R_test", viewer: "alice" };
@@ -388,4 +388,150 @@ test("moving the installed Keryx app marks its job unavailable and enables repai
   expect((await control("enable", 3)).installed).toBe(true);
   expect((await control("status")).installed).toBe(true);
   expect(calls.filter((c) => c === "bootout")).toHaveLength(1);
+});
+
+function systemdFixture() {
+  const unitDir = path.join(dir, "systemd/user");
+  const label = watcherLabel(project, key);
+  const timerName = label + ".timer", serviceName = label + ".service";
+  const timer = path.join(unitDir, timerName), service = path.join(unitDir, serviceName);
+  const manager = { connected: true, version: "255", dropIn: "", failEnable: false, needsReload: false };
+  const commands: string[][] = [];
+  const active = new Set<string>(), enabled = new Set<string>();
+  const linux: ScheduleHost = { platform: "linux", uid: 502, unitDir, invocation: { execPath: process.execPath },
+    run: async (command, args) => {
+      expect(command).toBe("/usr/bin/env");
+      expect(args).toContain("--user");
+      expect(args).toContain("--no-ask-password");
+      expect(args.some(arg => arg.startsWith("XDG_RUNTIME_DIR=") && arg.length > "XDG_RUNTIME_DIR=".length)).toBe(true);
+      const operation = args.slice(args.indexOf("--no-ask-password") + 1);
+      commands.push(operation);
+      const name = operation.at(-1)!;
+      const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+      if (!manager.connected) return { code: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" };
+      switch (operation[0]) {
+        case "show": {
+          if (operation.includes("--property=Version")) return ok(manager.version);
+          const file = path.join(unitDir, name);
+          const present = await Bun.file(file).exists();
+          return ok([
+            "LoadState=" + (present ? "loaded" : "not-found"),
+            "ActiveState=" + (active.has(name) ? "active" : "inactive"),
+            "UnitFileState=" + (enabled.has(name) ? "enabled" : ""),
+            "FragmentPath=" + (present ? file : ""),
+            "DropInPaths=" + manager.dropIn,
+            "NeedDaemonReload=" + (manager.needsReload ? "yes" : "no"),
+          ].join("\n"));
+        }
+        case "stop": active.delete(name); break;
+        case "disable": active.delete(name); enabled.delete(name); break;
+        case "enable":
+          if (manager.failEnable) return { code: 1, stdout: "", stderr: "synthetic failure" };
+          active.add(name); enabled.add(name); break;
+        case "daemon-reload": manager.needsReload = false; break;
+        default: throw new Error("Unexpected control command " + operation.join(" "));
+      }
+      return ok();
+    },
+  };
+  const request = (action: "status" | "enable" | "pause" | "resume", minutes?: number, selectedHost = linux) =>
+    requestWatch(project, { action, key, minutes }, selectedHost, verify);
+  return { linux, request, service, timer, unitDir, timerName, serviceName, manager, commands, active, enabled };
+}
+
+test("Linux restores one systemd timer across independent controls, checks twice, then removes the timer and service on pause", async () => {
+  const fixture = systemdFixture();
+  expect(await fixture.request("status")).toMatchObject({ state: "disabled", timer: { backend: "systemd", host: expect.any(String) } });
+  const simultaneous = await Promise.all([fixture.request("enable", 5), fixture.request("enable", 5)]);
+  expect(simultaneous.map(result => result.installed)).toEqual([true, true]);
+  expect(fixture.commands.filter(call => call[0] === "enable")).toHaveLength(1);
+  const service = await readFile(fixture.service, "utf8");
+  expect(service).toContain("ExitType=cgroup");
+  expect(service).toContain('ExecStart=:/usr/bin/env --ignore-environment --chdir "' + project + '"');
+  expect(service).toContain("review watch tick --repo org/repo --repository-id R_test --viewer alice --json");
+  expect(service).not.toMatch(/GH_TOKEN|GITHUB_TOKEN|test-only-login/);
+  const timer = await readFile(fixture.timer, "utf8");
+  expect(timer).toContain("OnActiveSec=1s");
+  expect(timer).toContain("OnUnitInactiveSec=5min");
+  expect(await fixture.request("status", undefined, { ...fixture.linux })).toMatchObject({
+    installed: true, state: "enabled", intervalMinutes: 5, lastSuccessAt: null,
+  });
+
+  const card: ReviewCard = {
+    number: 14, state: "open", draft: false, title: "Fixture PR", url: "", author: "alice", assignees: [], reviewers: [],
+    ci: "passed", decision: null, updatedAt: "1", baseSha: "base", headSha: "head",
+  };
+  for (const cards of [[], [card]]) {
+    await pollWatcher(project, key, { fetch: async () => ({
+      version: 1, ...key, repositories: [key.repo], fetchedAt: new Date().toISOString(), cards, warnings: [],
+    }) });
+  }
+  expect(await fixture.request("status")).toMatchObject({
+    lastSuccessAt: expect.any(String),
+    events: [expect.objectContaining({ kind: "opened", number: 14 })],
+  });
+  fixture.active.add(fixture.serviceName);
+  expect(await fixture.request("pause")).toMatchObject({ installed: false, state: "paused", intervalMinutes: 5 });
+  expect(await readdir(fixture.unitDir)).toEqual([]);
+  expect(fixture.active.size).toBe(0);
+  expect(fixture.enabled.size).toBe(0);
+  expect((await fixture.request("pause")).installed).toBe(false);
+  expect(await fixture.request("resume")).toMatchObject({ installed: true, state: "enabled", intervalMinutes: 5 });
+  expect((await fixture.request("enable", 7)).intervalMinutes).toBe(7);
+  expect(await readFile(fixture.timer, "utf8")).toContain("OnUnitInactiveSec=7min");
+  expect([...fixture.active]).toEqual([fixture.timerName]);
+});
+
+test("Linux reports an unavailable or older user manager without configuring a watcher", async () => {
+  const fixture = systemdFixture();
+  fixture.manager.connected = false;
+  await expect(fixture.request("enable", 5)).rejects.toThrow("systemctl --user status");
+  expect(await Bun.file(fixture.timer).exists()).toBe(false);
+  expect(await fixture.request("status")).toMatchObject({ state: "disabled", installed: false });
+  fixture.manager.connected = true;
+  fixture.manager.version = "249.1";
+  await expect(fixture.request("enable", 5)).rejects.toThrow("systemd 250 or newer");
+  expect(await fixture.request("status")).toMatchObject({ state: "disabled", installed: false });
+});
+
+test("Linux repairs a failed activation and leaves foreign units or manager overrides alone", async () => {
+  const fixture = systemdFixture();
+  await mkdir(fixture.unitDir, { recursive: true });
+  await writeFile(fixture.service, "foreign unit");
+  await expect(fixture.request("enable", 5)).rejects.toThrow("does not manage");
+  expect(await readFile(fixture.service, "utf8")).toBe("foreign unit");
+  expect(await Bun.file(fixture.timer).exists()).toBe(false);
+  await rm(fixture.service);
+  fixture.manager.failEnable = true;
+  await expect(fixture.request("enable", 5)).rejects.toThrow("Restore timer");
+  expect(await fixture.request("status")).toMatchObject({ installed: false, state: "enabled" });
+  fixture.manager.failEnable = false;
+  expect((await fixture.request("enable", 5)).installed).toBe(true);
+  fixture.manager.needsReload = true;
+  expect((await fixture.request("status")).installed).toBe(false);
+  expect((await fixture.request("enable", 5)).installed).toBe(true);
+  expect(fixture.manager.needsReload).toBe(false);
+  fixture.manager.dropIn = "/foreign/unit.conf";
+  await expect(fixture.request("pause")).rejects.toThrow("Another systemd user configuration");
+  expect(fixture.active.has(fixture.timerName)).toBe(true);
+  expect(fixture.commands.some(call => call[0] === "disable")).toBe(false);
+});
+
+test("Linux separates projects watching the same repo and treats path metacharacters literally", async () => {
+  const fixture = systemdFixture();
+  await fixture.request("enable", 5);
+  const otherProject = path.join(dir, "work %p $HOME");
+  await mkdir(otherProject);
+  execFileSync("/usr/bin/git", ["init", "-q", otherProject], { env: fixtureGitEnv() });
+  const other = (action: "enable" | "pause") => requestWatch(
+    otherProject, { action, key, minutes: action === "enable" ? 5 : undefined }, fixture.linux, verify,
+  );
+  const otherLabel = watcherLabel(otherProject, key);
+  expect((await other("enable")).installed).toBe(true);
+  const worker = await readFile(path.join(fixture.unitDir, otherLabel + ".service"), "utf8");
+  expect(worker).toContain('ExecStart=:/usr/bin/env --ignore-environment --chdir "' + otherProject.replace("%", "%%") + '"');
+  expect(fixture.enabled).toEqual(new Set([fixture.timerName, otherLabel + ".timer"]));
+  await other("pause");
+  expect(fixture.enabled).toEqual(new Set([fixture.timerName]));
+  expect((await fixture.request("status")).installed).toBe(true);
 });

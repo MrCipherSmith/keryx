@@ -6,6 +6,7 @@ import { isNotFound, writeFileAtomic } from "../lib/fs";
 import { createOwnerOnlyDirectory, ensureKeryxSubdir, keryxDataDir, readConfigFile } from "../lib/config-dir";
 import { launchAgentsDir, runner, xml, type ScheduleHost } from "../trigger/install";
 import { invocationArgv, resolveKeryxInvocation } from "../trigger/schedule";
+import { reconcileSystemdWatcher, systemdWatcherInstalled } from "./watch-systemd";
 import type { WatcherKey } from "./watcher-types";
 
 export function watcherLabel(project: string, key: WatcherKey): string {
@@ -57,6 +58,9 @@ export async function watcherInstalled(
   key: WatcherKey,
   host: ScheduleHost,
 ): Promise<boolean> {
+  if ((host.platform ?? process.platform) === "linux") {
+    return systemdWatcherInstalled(watcherLabel(project, key), host, verifyWatcherTimerTools);
+  }
   const loaded = await watcherLoaded(project, key, host);
   if (!loaded) return false;
   const { plist, label } = service(project, key, host);
@@ -235,9 +239,17 @@ export async function reconcileWatcherTimer(
   host: ScheduleHost,
   active?: { minutes: number; program: Awaited<ReturnType<typeof watcherProgram>> },
 ): Promise<boolean> {
-  if ((host.platform ?? process.platform) !== "darwin") {
+  const platform = host.platform ?? process.platform;
+  const tickArgv = (argv: string[]) => [
+    ...argv, "review", "watch", "tick", "--repo", key.repo, "--repository-id", key.repositoryId, "--viewer", key.viewer, "--json",
+  ];
+  if (platform === "linux") {
+    const planned = active && { ...active, args: tickArgv(active.program.argv) };
+    return reconcileSystemdWatcher(project, watcherLabel(project, key), host, planned);
+  }
+  if (platform !== "darwin") {
     if (!active) return false;
-    throw new Error("configuration: A local Review watcher requires macOS launchd.");
+    throw new Error("configuration: The Review watcher needs macOS launchd or Linux systemd.");
   }
   const { label, name, domain, plist } = service(project, key, host);
   const run = runner(host);
@@ -246,19 +258,7 @@ export async function reconcileWatcherTimer(
 
   let contents: string | undefined;
   if (active) {
-    const args = [
-      ...active.program.argv,
-      "review",
-      "watch",
-      "tick",
-      "--repo",
-      key.repo,
-      "--repository-id",
-      key.repositoryId,
-      "--viewer",
-      key.viewer,
-      "--json",
-    ];
+    const args = tickArgv(active.program.argv);
     const pairs = Object.entries(active.program.env);
     // XML 1.0 cannot encode these characters even as entities.
     if (

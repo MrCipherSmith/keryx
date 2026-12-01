@@ -143,6 +143,8 @@ export interface IssueWorkspace {
   issue: IssueRef;
   viewer: IssueViewer;
   projects: IssueProjectRef[];
+  /** The checked and authorized checkout, with its resolved path. */
+  checkout?: IssueProjectRef;
   flows: IssueFlowRef[];
   session?: IssueSessionRef;
   launch?: IssueLaunch;
