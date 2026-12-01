@@ -76,7 +76,7 @@ const SUGGESTIONS = [
 
 export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange }, composerRef) {
   const { state } = s;
-  const { chooseFolder } = useProjectLocation();
+  const { chooseFolder, identity } = useProjectLocation();
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
   const prefs = usePrefs();
   const sidebarOpen = prefs.sessionSidebar && !narrow;
@@ -472,6 +472,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           />
           <Composer
             ref={composerRef}
+            projectIdentity={identity}
             onDraftsChange={onDraftsChange}
             sessionId={state.sessionId}
             busy={state.busy}

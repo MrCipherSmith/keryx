@@ -106,7 +106,7 @@ impl ExitWork {
             details.push(format!("Queued messages to discard · {}.", self.queued_messages));
         }
         if self.drafts > 0 {
-            details.push("Unsent drafts and attachments will be discarded.".into());
+            details.push("Draft text and line comments are saved for reopening. Reattach files, images and folders after reopening.".into());
         }
         details.join("\n")
     }

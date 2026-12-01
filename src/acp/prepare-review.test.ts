@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openReviewRound, readReviewState, updateReviewRound } from "../review/review-state";
@@ -127,5 +128,29 @@ test.each([
       _meta: { keryx: { managedReview: { reviewId: review.id, round: 1, ...revision, headSha: head.repeat(40) } } } });
     expect((await h.waitFor(frame => frame.id === prompt)).result).toMatchObject({ stopReason: "end_turn" });
     expect(JSON.stringify(h.frames).includes("Review not complete")).toBe(shouldNudge);
+  } finally { await h.end(); }
+}, 15_000);
+
+test("an ordinary Fix findings turn commits and finishes even with unfinished review evidence in its session", async () => {
+  const h = shellHarness({ storedMode: "trust", rounds: [
+    toolRound("fix", "shell_exec", { command: "printf 'fixed\\n' > correction.txt" }),
+    toolRound("stage", "shell_exec", { command: "git add correction.txt" }),
+    toolRound("commit", "shell_exec", { command: "git -c user.name=Fixture -c user.email=fixture@example.test -c core.hooksPath=/dev/null commit -m 'fix: update fixture'" }),
+    textRound("The fixture correction is committed."),
+  ] });
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: h.projectDir, encoding: "utf8" }).trim();
+    git("init", "-q");
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const pkg = join(h.projectDir, ".metaproject", "reviews", "still-open");
+    await mkdir(pkg, { recursive: true });
+    await writeFile(join(pkg, "manifest.json"), JSON.stringify({ reviewId: "still-open", mode: "review-flow", status: "draft" }));
+
+    const id = h.prompt(sessionId, "Fix findings of review round 2 by correcting the fixture file, then commit the change.");
+    expect((await h.waitFor(frame => frame.id === id)).result).toMatchObject({ stopReason: "end_turn" });
+    expect(git("show", "HEAD:correction.txt")).toBe("fixed");
+    expect(JSON.stringify(h.frames)).toContain("The fixture correction is committed.");
+    expect(JSON.stringify(h.frames)).not.toContain("Review not complete");
   } finally { await h.end(); }
 }, 15_000);

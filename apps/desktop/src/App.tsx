@@ -970,9 +970,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
 
       {confirmClose && <Dialog title="Close this project?" onClose={() => setConfirmClose(false)} footer={<>
         <button className="btn" data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</button>
-        <button className="btn btn-danger" onClick={() => void closeProject()}>Discard and close</button>
+        <button className="btn btn-danger" onClick={() => void closeProject()}>Close project</button>
       </>}>
-        <p>Closing stops any active work and discards drafts and queued messages.</p>
+        <p>Closing stops active work and clears queued messages. Draft text and line comments are saved for reopening. Reattach files, images and folders after reopening.</p>
       </Dialog>}
       {providers.request ? <ProvidersDialog request={providers.request} api={providersApi} onClose={providers.close} /> : null}
       {enrich ? <WikiEnrichDialog listProviders={listProviders} onRun={(args, title) => void runProject(args, title)} onClose={() => setEnrich(false)} /> : null}

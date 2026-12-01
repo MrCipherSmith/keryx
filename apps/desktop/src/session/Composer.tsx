@@ -9,7 +9,8 @@ import { ContextMeter } from "./ContextMeter";
 import type { Usage } from "./reducer";
 import { lineCommentRange, type LineComment } from "./lineComments";
 import { useChatAttachments, type LocalAttachment, type SaveChatFile, type SaveChatImage } from "./chatImages";
-import { adoptNoSessionDraft, draftOf, withDraft, type Drafts } from "./drafts";
+import { adoptNoSessionDraft, draftOf, withDraft } from "./drafts";
+import { decodeDraftText, useDraftStorage } from "./draftStorage";
 
 export interface ComposerHandle {
   focus(): void;
@@ -25,6 +26,8 @@ export interface ComposerHandle {
 interface Props {
   /** The session the draft belongs to; each session keeps its own draft. */
   sessionId: string | null;
+  /** Stable project identity, including the host for remote workspaces. */
+  projectIdentity?: string;
   busy: boolean;
   /** Why sending is impossible right now; null when it is possible. */
   disabledReason: string | null;
@@ -111,10 +114,10 @@ export function modelChoices(option: ConfigOption | undefined): ConfigSelectOpti
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange },
+  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange },
   ref,
 ) {
-  const [drafts, setDrafts] = useState<Drafts>({});
+  const [drafts, setDrafts, draftSaveFailed] = useDraftStorage(projectIdentity, "text", decodeDraftText);
   // A prefill made before the first session exists waits in the no-session slot; the session inherits it.
   useLayoutEffect(() => setDrafts((d) => adoptNoSessionDraft(d, sessionId)), [sessionId]);
   const draftKey = replyDraftKey ?? sessionId;
@@ -138,7 +141,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // The model each provider last ran in this window; picking that provider again returns to it.
   const lastModel = useRef(new Map<string, string>());
   const disabled = disabledReason !== null;
-  const localDraft = useChatAttachments(sessionId, { saveImage, saveFile, discardFile, pickFolder: pickAttachmentFolder });
+  const localDraft = useChatAttachments(sessionId, { projectIdentity, saveImage, saveFile, discardFile, pickFolder: pickAttachmentFolder });
+  const hasUnavailableAttachments = localDraft.items.some(item => item.kind === "unavailable");
   const hasAttachments = attachments.length > 0 || localDraft.items.length > 0;
   const hasDrafts = Object.keys(drafts).length > 0 || localDraft.hasDrafts || attachments.length > 0;
   useLayoutEffect(() => onDraftsChange?.(hasDrafts), [hasDrafts, onDraftsChange]);
@@ -261,7 +265,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const send = async () => {
     // A command line is trimmed; other text keeps a leading space, which is what makes "/x" text for the model.
     const t = text.startsWith("/") ? text.trim() : text.replace(/^[\r\n]+/, "").trimEnd();
-    if ((!t.trim() && !hasAttachments) || disabled) return;
+    if ((!t.trim() && !hasAttachments) || disabled || hasUnavailableAttachments) return;
     if (localDraft.isSaving()) {
       localDraft.warn("Wait for the attachments to finish, then send again.");
       return;
@@ -462,13 +466,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <ul className="composer-attachments" aria-label="Local attachments">
           {localDraft.items.map((item, i) => (
             <li className={`attach-chip${item.kind === "image" ? " image-chip" : ""}${item.kind === "line-comment" ? " comment-chip" : ""}`} key={item.path}
-              title={item.kind === "image" ? undefined : item.kind === "line-comment" ? item.comment.text : item.path}>
+              title={item.kind === "image" ? undefined : item.kind === "line-comment" ? item.comment.text : item.kind === "unavailable" ? item.label : item.path}>
               {item.kind === "image" ? <AttachmentImage path={item.path} alt={`Attached image ${i + 1}`} eager load={loadImage} /> : item.kind === "line-comment" ? <>
                 <Icon name="comment" size={12} />
                 <span className="truncate">{lineCommentRange(item.comment)} {item.comment.text}</span>
               </> : <>
-                <Icon name={item.kind === "folder" ? "folder" : "file"} size={12} />
-                <span className="truncate">{item.label}</span>
+                <Icon name={item.kind === "unavailable" ? "alert" : item.kind === "folder" ? "folder" : "file"} size={12} />
+                <span className="truncate">{item.label}{item.kind === "unavailable" ? " · unavailable" : ""}</span>
               </>}
               <button type="button" className="icon-btn icon-btn-sm" disabled={localDraft.pending} onClick={() => void localDraft.discard(item)}
                 aria-label={`Remove ${item.kind === "image" ? `image ${i + 1}` : item.kind === "line-comment" ? `comment on ${lineCommentRange(item.comment)}` : item.label}`} title="Remove attachment"><Icon name="x" size={12} /></button>
@@ -476,6 +480,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           ))}
         </ul>
       ) : null}
+      {hasUnavailableAttachments && (
+        <div className="composer-image-status" role="status">Remove unavailable items before sending. Add them again to include them.</div>
+      )}
+      {(draftSaveFailed || localDraft.saveFailed) && (
+        <div className="composer-image-status" role="alert">Draft changes could not be saved for reopening.</div>
+      )}
       {localDraft.pending || localDraft.error ? (
         <div className="composer-image-status" role={localDraft.error ? "alert" : "status"}>
           {localDraft.error ?? "Adding attachments…"}
@@ -580,7 +590,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                   <Icon name="stop" size={24} strokeWidth={0} className="filled" />
           </button>
         ) : (
-          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || (!text.trim() && !hasAttachments)} title="Send" aria-label="Send">
+          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} title="Send" aria-label="Send">
             <Icon name="arrowUp" size={16} strokeWidth={2.25} />
           </button>
         )}
