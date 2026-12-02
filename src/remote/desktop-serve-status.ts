@@ -32,7 +32,10 @@ export async function desktopServeStatus(
         return { state: "blocked", reason: "The serve endpoint changed during verification; retry." };
       }
       const value = result.value;
-      if (value.capabilities?.desktopTelegram !== 1) return { state: "blocked", reason: "The running serve is incompatible with Desktop Telegram. Update it before connecting." };
+      if (value.capabilities?.desktopTelegram !== 1) return {
+        state: "blocked",
+        reason: "The running local service is incompatible with Desktop Telegram. Stop it from the terminal or service that started it. Restart a compatible Keryx with KERYX_DESKTOP_TELEGRAM_PREVIEW=1, then choose Retry.",
+      };
       const sessions = value.telegram.sessions;
       return { state: "running", pid: endpoint.value.pid, ...(Number.isSafeInteger(sessions) && sessions >= 0 ? { activeSessions: sessions } : {}) };
     }

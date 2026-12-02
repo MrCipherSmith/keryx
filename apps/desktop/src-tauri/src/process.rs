@@ -23,7 +23,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,6 +40,8 @@ const STDIN_QUEUE_BYTES: usize = 1024 * 1024;
 const NOT_RUNNING: &str = "keryx is not running";
 const NOT_READING: &str = "keryx is not reading its input; the message was not sent";
 const EXIT_POLL: Duration = Duration::from_millis(40);
+// A raw record separator cannot occur in a JSON-RPC message.
+pub(crate) const SSH_ACP_EXIT_PREFIX: &str = "\x1ekeryx-acp-exit:";
 /// How long keryx gets after stdin closes and SIGTERM lands. Its own shutdown
 /// waits for aborted turns (up to 2 s, `SHUTDOWN_TURN_GRACE_MS`), drains
 /// background shell tasks (2 s) and closes MCP servers (up to 4.5 s). This
@@ -53,6 +55,7 @@ pub struct SpawnConfig {
     pub cwd: PathBuf,
     pub env: HashMap<String, String>,
     pub log_path: Option<PathBuf>,
+    pub ssh_supervised: bool,
 }
 
 #[derive(Debug)]
@@ -61,7 +64,7 @@ pub enum ProcessEvent {
     Line(String),
     /// A stdout line exceeded the 16 MiB guard and was dropped.
     Oversized,
-    /// The child exited on its own (not via `kill`).
+    /// The ACP process exited on its own (not via `kill`).
     Exit { code: Option<i32>, stderr_tail: String },
 }
 
@@ -234,31 +237,44 @@ impl AcpProcess {
         let on_event = Arc::new(on_event);
         let tail: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let stdout_done = Arc::new(AtomicBool::new(false));
+        let remote_exit = Arc::new(AtomicI32::new(-1));
 
         // stdout -> decoder -> events
         {
             let proc = proc.clone();
             let on_event = on_event.clone();
             let done = stdout_done.clone();
+            let remote_exit = remote_exit.clone();
+            let ssh_supervised = cfg.ssh_supervised;
             std::thread::spawn(move || {
                 let mut decoder = LineDecoder::default();
                 let mut buf = vec![0u8; 64 * 1024];
-                loop {
+                'read: loop {
                     match stdout.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             for frame in decoder.push(&buf[..n]) {
                                 match frame {
-                                    Frame::Line(l) => on_event(&proc, ProcessEvent::Line(l)),
+                                    Frame::Line(l) => {
+                                        if ssh_supervised {
+                                            if let Some(code) = l.strip_prefix(SSH_ACP_EXIT_PREFIX).and_then(|text| text.parse::<u8>().ok()) {
+                                                remote_exit.store(i32::from(code), Ordering::SeqCst);
+                                                break 'read;
+                                            }
+                                        }
+                                        on_event(&proc, ProcessEvent::Line(l));
+                                    }
                                     Frame::Oversized => on_event(&proc, ProcessEvent::Oversized),
                                 }
                             }
                         }
                     }
                 }
-                for frame in decoder.finish() {
-                    if let Frame::Line(l) = frame {
-                        on_event(&proc, ProcessEvent::Line(l));
+                if remote_exit.load(Ordering::SeqCst) < 0 {
+                    for frame in decoder.finish() {
+                        if let Frame::Line(l) = frame {
+                            on_event(&proc, ProcessEvent::Line(l));
+                        }
                     }
                 }
                 done.store(true, Ordering::SeqCst);
@@ -294,11 +310,12 @@ impl AcpProcess {
             let proc = proc.clone();
             let tail = tail.clone();
             std::thread::spawn(move || {
-                while !proc.has_exited() {
+                while remote_exit.load(Ordering::SeqCst) < 0 && !proc.has_exited() {
                     std::thread::sleep(EXIT_POLL);
                 }
-                // Sweep what keryx left in its group, then reap (no-op when a
-                // concurrent stop already did both).
+                // A remote exit frame may arrive before OpenSSH closes. End the
+                // local transport and close the queue even when the channel is held.
+                proc.stdin.close();
                 let status = proc.sweep_and_reap();
                 // Let the stdout reader drain what the child wrote before exiting.
                 let deadline = Instant::now() + Duration::from_secs(2);
@@ -310,7 +327,9 @@ impl AcpProcess {
                     return;
                 }
                 let stderr_tail = String::from_utf8_lossy(&tail.lock().unwrap()).into_owned();
-                on_event(&proc, ProcessEvent::Exit { code: status.and_then(|s| s.code()), stderr_tail });
+                let remote_code = remote_exit.load(Ordering::SeqCst);
+                let code = (remote_code >= 0).then_some(remote_code).or_else(|| status.and_then(|s| s.code()));
+                on_event(&proc, ProcessEvent::Exit { code, stderr_tail });
             });
         }
 
@@ -464,6 +483,7 @@ mod tests {
                 cwd: dir.to_path_buf(),
                 env: HashMap::from([("PATH".to_string(), "/bin:/usr/bin".to_string())]),
                 log_path: None,
+                ssh_supervised: false,
             },
             |_, _| {},
         )
@@ -614,6 +634,7 @@ mod tests {
                 cwd: dir.to_path_buf(),
                 env: HashMap::from([("PATH".to_string(), "/bin:/usr/bin".to_string())]),
                 log_path: None,
+                ssh_supervised: false,
             },
             |_, _| {},
         )
@@ -681,6 +702,7 @@ mod tests {
                 cwd: dir.path().to_path_buf(),
                 env: HashMap::new(),
                 log_path: None,
+                ssh_supervised: false,
             },
             move |_, event| {
                 if let ProcessEvent::Exit { code, .. } = event {
@@ -717,6 +739,7 @@ mod tests {
                 cwd: dir.path().to_path_buf(),
                 env: HashMap::from([("PATH".to_string(), "/bin:/usr/bin".to_string())]),
                 log_path: None,
+                ssh_supervised: false,
             },
             |_, _| {},
         )

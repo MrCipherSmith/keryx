@@ -416,6 +416,7 @@ fn launch(app: &AppHandle, label: &str, cwd: &str, no_profile: bool, prefer_bund
             cwd: root,
             env,
             log_path: Some(log_path.clone()),
+            ssh_supervised: false,
         },
         Some(FsPool::new(fs_root)),
     )?;
@@ -450,7 +451,7 @@ fn launch_ssh(app: &AppHandle, label: &str, host: &str, cwd: &str) -> Result<(Ar
     let proc = spawn_bridge(
         app,
         label,
-        SpawnConfig { program, args, cwd: local_cwd, env, log_path: Some(log_path) },
+        SpawnConfig { program, args, cwd: local_cwd, env, log_path: Some(log_path), ssh_supervised: true },
         None,
     )?;
     Ok((proc, info))
@@ -564,6 +565,7 @@ mod tests {
                 cwd: std::env::temp_dir(),
                 env: HashMap::new(),
                 log_path: None,
+                ssh_supervised: false,
             },
             |_, _| {},
         )

@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { desktopResourceDirectory } from "../lib/self-invocation";
+import { packageAssetRoot } from "../lib/package-assets";
 
 export type ContractName =
   | "agent-event"
@@ -458,32 +457,9 @@ export async function loadSchema(name: ContractName): Promise<JsonSchema> {
  * original `contracts/<fileName>` lookup.
  */
 export function contractPath(contract: ContractInfo): string {
-  if (desktopResources !== undefined) {
-    return contract.sourcePath
-      ? path.join(desktopResources, "src/gdskills/bundled/skills", path.relative("src/gdskills/bundled/skills", contract.sourcePath))
-      : path.join(desktopResources, "src/gdskills/contracts", contract.fileName);
-  }
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  if (contract.sourcePath) {
-    for (const root of [path.join(here, "..", ".."), path.join(here, ".."), here]) {
-      const candidate = path.resolve(root, contract.sourcePath);
-      if (existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  const directPath = fileURLToPath(new URL(`./contracts/${contract.fileName}`, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  const packagedSourcePath = path.join(here, "..", "src", "gdskills", "contracts", contract.fileName);
-  if (existsSync(packagedSourcePath)) {
-    return packagedSourcePath;
-  }
-
-  return directPath;
+  const root = packageAssetRoot();
+  const bundled = contract.sourcePath && path.join(root, contract.sourcePath);
+  return bundled && existsSync(bundled) ? bundled : path.join(root, "src/gdskills/contracts", contract.fileName);
 }
 
 async function validateValue(
@@ -723,7 +699,7 @@ async function resolveRef(
   // roots; `resolves every sibling ref` in `review-input-fix-round.test.ts`
   // fails if that stops being true.
   if (ref.endsWith(".schema.json") && !ref.includes("..") && !ref.includes("/")) {
-    for (const dir of SCHEMA_ROOTS) {
+    for (const dir of schemaRoots()) {
       const candidate = path.join(dir, ref);
       if (existsSync(candidate)) {
         const schema = JSON.parse(await readFile(candidate, "utf8")) as JsonSchema;
@@ -736,18 +712,11 @@ async function resolveRef(
   throw new Error(`Unsupported schema ref: ${ref}`);
 }
 
-// Compiled Desktop runs inside the app bundle. Its own schemas remain authoritative even in a PR checkout.
-const desktopResources = desktopResourceDirectory();
-
 /** Directories that hold a resolvable `$ref` target, in precedence order. */
-const SCHEMA_ROOTS: string[] = [
-  ...(desktopResources ? [path.join(desktopResources, "src/gdskills/contracts"), path.join(desktopResources, "src/gdskills/bundled/skills/review/review-orchestrator")] : []),
-  fileURLToPath(new URL("./contracts/", import.meta.url)),
-  fileURLToPath(new URL("./bundled/skills/review/review-orchestrator/", import.meta.url)),
-  // the packaged build runs from dist/, with the schemas under src/gdskills/ one level up
-  fileURLToPath(new URL("../src/gdskills/contracts/", import.meta.url)),
-  fileURLToPath(new URL("../src/gdskills/bundled/skills/review/review-orchestrator/", import.meta.url)),
-];
+function schemaRoots(): string[] {
+  const root = packageAssetRoot();
+  return [path.join(root, "src/gdskills/contracts"), path.join(root, "src/gdskills/bundled/skills/review/review-orchestrator")];
+}
 
 function matchesType(value: unknown, type: string | string[]): boolean {
   const types = Array.isArray(type) ? type : [type];

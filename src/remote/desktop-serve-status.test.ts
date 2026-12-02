@@ -35,6 +35,7 @@ test("accepts only a proven server advertising the Desktop capability", async ()
     expect(await probe()).toEqual({ state: "running", pid: process.pid });
     capability = false;
     expect(await probe()).toMatchObject({ state: "blocked", reason: expect.stringContaining("incompatible") });
+    expect((await probe()).reason).toMatch(/stop.*started it.*KERYX_DESKTOP_TELEGRAM_PREVIEW=1.*Retry/i);
     capability = true;
     forged = true;
     expect(await probe()).toMatchObject({ state: "blocked", reason: expect.stringContaining("unverified") });

@@ -24,6 +24,7 @@
 // session.
 
 import { randomUUID } from "node:crypto";
+import { httpUrl, isCustomProviderName } from "./provider-input";
 import { detectProviders, type DetectedProvider } from "../commands/select";
 import {
   ANTHROPIC_PICKER,
@@ -139,16 +140,6 @@ function optionalString(obj: Record<string, unknown>, field: string, method: str
   return value;
 }
 
-/** An `http`/`https` URL, as typed; `undefined` for anything else. */
-function httpUrl(raw: string): string | undefined {
-  try {
-    const url = new URL(raw);
-    return url.protocol === "http:" || url.protocol === "https:" ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function methodsOf(provider: string, fallback: readonly ProviderAuthMethod[]): ProviderAuthMethod[] {
   if (authCatalogEntry(provider) === undefined) return [...fallback];
   const kinds: readonly AuthMethodKind[] = catalogMethods(provider);
@@ -158,7 +149,6 @@ function methodsOf(provider: string, fallback: readonly ProviderAuthMethod[]): P
 /** Gemini is only "detected" once its key is set; the Add tab must offer it before that. */
 const GEMINI_ENTRY: DetectedProvider = { name: "gemini", models: [], label: "Google Gemini", envKey: "GEMINI_API_KEY" };
 
-const CUSTOM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Names a custom provider may not take: built-ins win over a custom entry of the same name, so it would never be used. */
 const RESERVED_NAMES: readonly string[] = ["fake", "ollama", "anthropic", "gemini", "openai", "openai-codex"];
 
@@ -468,7 +458,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     const name = typeof custom["name"] === "string" ? custom["name"].trim() : "";
     const baseUrlRaw = typeof custom["baseUrl"] === "string" ? custom["baseUrl"].trim() : "";
     const apiKey = typeof custom["apiKey"] === "string" && custom["apiKey"].length > 0 ? custom["apiKey"] : undefined;
-    if (!CUSTOM_NAME.test(name)) {
+    if (!isCustomProviderName(name)) {
       return { ok: false, error: "A provider name is letters, digits, '.', '_' or '-' (up to 64, starting with a letter or digit)." };
     }
     if (RESERVED_NAMES.includes(name) || providerByName(name, dir) !== undefined) {

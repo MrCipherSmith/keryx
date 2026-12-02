@@ -40,6 +40,7 @@ fn initialize_and_new_session_round_trip() {
             cwd: cwd.path().to_path_buf(),
             env,
             log_path: Some(cwd.path().join("stderr.log")),
+            ssh_supervised: false,
         },
         move |_p, ev| {
             let _ = tx.lock().unwrap().send(ev);

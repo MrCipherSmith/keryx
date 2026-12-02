@@ -228,6 +228,9 @@ jobs:
           set -euo pipefail
           bun install --os='*' --cpu='*'
           mkdir -p ./.release
+          # Init and Update read source assets from disk in source/npm builds. Export the same
+          # package-relative tree into the standalone executable for hosts without a checkout.
+          asset_root="$(bun scripts/stage-standalone-assets.ts "$(mktemp -d)")"
           for target in bun-darwin-arm64 bun-darwin-x64 bun-linux-x64 bun-linux-arm64; do
             asset="./.release/keryx-$target"
             echo "building $target"
@@ -238,6 +241,7 @@ jobs:
             # `bunfig.toml` same as an unpatched `bun <script>` would. See
             # `src/lib/safe-exec.ts` and `src/cli.ts`'s shebang comment.
             bun build ./src/cli.ts --compile --target=$target \
+              --asset "$asset_root" \
               --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
               --outfile "$asset"
 
@@ -252,6 +256,16 @@ jobs:
               # The one target that matches this runner's own OS/arch — actually
               # executable here, so it gets the same rigor as the npm smoke test.
               "$asset" --help > /dev/null
+              mkdir -p "$RUNNER_TEMP/keryx-standalone-smoke/bin" "$RUNNER_TEMP/keryx-standalone-smoke/project"
+              cp "$asset" "$RUNNER_TEMP/keryx-standalone-smoke/bin/keryx"
+              (
+                cd "$RUNNER_TEMP/keryx-standalone-smoke/project"
+                git init -q
+                ../bin/keryx init --yes
+                test -s .metaproject/core/gdgraph/build.ts
+                test -s .metaproject/core/gdskills/contracts/subagent-dispatch.schema.json
+                test -s .metaproject/skills/gdskills/review/review-orchestrator/reviewer-input.schema.json
+              )
               echo "$target: the binary runs"
             else
               # Cross-compiled for a different OS/arch than this runner. It

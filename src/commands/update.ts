@@ -1758,7 +1758,7 @@ async function installGdgraphCoreScripts(metaprojectRoot: string): Promise<void>
   // Shared with `init` — see the note there. Two hand-maintained copies of this
   // list is how the copied core silently stopped being import-closed.
   for (const file of GDGRAPH_CORE_SOURCES) {
-    await copyFileIfChanged(path.join(packageAssetRoot, "src/gdgraph", file), path.join(gdgraphCoreRoot, file));
+    await copyFileIfChanged(path.join(packageAssetRoot(), "src/gdgraph", file), path.join(gdgraphCoreRoot, file));
   }
   await writeTextIfChanged(path.join(gdgraphCoreRoot, "cli.ts"), renderGdgraphCoreCli());
 }

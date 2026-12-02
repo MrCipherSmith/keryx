@@ -1205,9 +1205,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   }, [win.shownId, win.phase, extensions, refreshTasks]);
 
   /** One request to keryx for the Providers dialog and the Activity panel. */
-  const rpc = useCallback(<T,>(method: string, params?: unknown): Promise<T> => {
+  const rpc = useCallback(<T,>(method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
     const client = live.current.client;
-    return client ? client.request<T>(method, params) : Promise.reject(new Error("keryx is not running"));
+    return client ? client.request<T>(method, params, timeoutMs) : Promise.reject(new Error("keryx is not running"));
   }, []);
   const telegramSession = useCallback(async (sessionId: string, operation: "status" | "attach" | "detach", topicName?: string) => {
     const l = live.current;

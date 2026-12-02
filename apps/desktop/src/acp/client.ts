@@ -11,6 +11,13 @@ export class RpcError extends Error {
   }
 }
 
+export class AcpRequestTimeout extends Error {
+  constructor(method: string) {
+    super(`keryx did not answer ${method} in time`);
+    this.name = "AcpRequestTimeout";
+  }
+}
+
 type Id = number | string;
 interface Pending {
   resolve: (v: unknown) => void;
@@ -46,7 +53,7 @@ export class AcpClient {
     return new Promise<T>((resolve, reject) => {
       const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`keryx did not answer ${method} in time`));
+        reject(new AcpRequestTimeout(method));
       }, timeoutMs);
       const fail = (error: Error) => {
         clearTimeout(timer);

@@ -1,4 +1,5 @@
 use crate::{bridge::AppState, child, locator, slots};
+use crate::process::SSH_ACP_EXIT_PREFIX;
 use serde::Serialize;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,7 +42,7 @@ pub(crate) fn command_args(alias: &str, command: String) -> Result<Vec<String>, 
 // The common case uses the environment supplied by sshd. Only a missing CLI
 // requires an interactive login shell (for tools such as nvm initialized in .zshrc).
 const START_ACP: &str = r#"cd "$1" || exit 1
-if command -v keryx >/dev/null 2>&1; then exec keryx acp --profile shell; fi
+if command -v keryx >/dev/null 2>&1; then exec /bin/sh -c "$3"; fi
 shell=${SHELL:-/bin/sh}
 if ! test -x "$shell"; then
   echo "Keryx CLI was not found on the remote SSH PATH and its login shell is unavailable." >&2
@@ -57,14 +58,27 @@ if ! command -v keryx >/dev/null 2>&1; then
   echo "Keryx CLI was not found on the remote SSH or login shell PATH." >&2
   exit 127
 fi
-exec keryx acp --profile shell"#;
+exec /bin/sh -c "$2""#;
+
+// A detached task can inherit the SSH streams. OpenSSH may keep the channel open
+// after keryx exits, so send its exit status after the last ACP frame ourselves.
+// Preserve stdin explicitly because a non-interactive shell redirects it for '&'.
+const SUPERVISE_ACP: &str = r#"exec 3<&0
+keryx acp --profile shell 0<&3 3<&- &
+acp=$!
+exec 3<&-
+status=0
+wait "$acp" || status=$?
+printf '\n%s%d\n' "$1" "$status"
+exit "$status""#;
 
 /// OpenSSH passes the command to the remote user's shell, so quote each argument.
 pub fn ssh_args(alias: &str, cwd: &str) -> Result<Vec<String>, String> {
     validate_path(cwd)?;
     let cwd = shell_word(cwd);
-    let login = format!("exec /bin/sh -c {} keryx-ssh {cwd}", shell_word(LOGIN_ACP));
-    command_args(alias, format!("exec /bin/sh -c {} keryx-ssh {cwd} {}", shell_word(START_ACP), shell_word(&login)))
+    let run = format!("exec /bin/sh -c {} keryx-acp {}", shell_word(SUPERVISE_ACP), shell_word(SSH_ACP_EXIT_PREFIX));
+    let login = format!("exec /bin/sh -c {} keryx-ssh {cwd} {}", shell_word(LOGIN_ACP), shell_word(&run));
+    command_args(alias, format!("exec /bin/sh -c {} keryx-ssh {cwd} {} {}", shell_word(START_ACP), shell_word(&login), shell_word(&run)))
 }
 
 // Start in the remote account's home. Read one level, including dot directories and

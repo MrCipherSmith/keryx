@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
+import { AcpClient } from "../acp/client";
 import type { LoginChallenge, ProviderInfo } from "../acp/providers";
 import type { ProvidersApi } from "./ProvidersDialog";
 import { registerDom, unregisterDom } from "../test/dom";
@@ -134,6 +135,28 @@ for (const name of ["connect", "search-provider"]) {
     expect(document.querySelector(".providers-list")).not.toBeNull();
     expect(document.querySelector(".loading-row")).toBeNull();
   });
+
+  test(`a silent ACP ${name} reply times out and Retry ignores its late answer`, async () => {
+    const messages: { id: number; method: string }[] = [];
+    const client = new AcpClient({ send: async (line) => { messages.push(JSON.parse(line)); } });
+    const transport: ProvidersApi = { ...api(), request: <T,>(method: string, params?: unknown, timeoutMs?: number) =>
+      client.request<T>(method, params, timeoutMs === undefined ? undefined : 15) };
+    try {
+      await open(name, "", transport);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("Loading providers timed out.");
+      await click(button("Retry"));
+      const method = name === "connect" ? "_keryx/providers/list" : "_keryx/search_providers/list";
+      const requests = messages.filter(message => message.method === method);
+      expect(requests).toHaveLength(2);
+      await act(() => client.handleLine(JSON.stringify({ jsonrpc: "2.0", id: requests[0]!.id, result: { providers: [] } })));
+      expect(document.querySelector(".loading-row")).not.toBeNull();
+      const result = name === "connect" ? PROVIDERS : [{ id: "fixture", label: "Search fixture", connected: true }];
+      await act(() => client.handleLine(JSON.stringify({ jsonrpc: "2.0", id: requests[1]!.id, result: { providers: result } })));
+      expect(document.querySelector(".providers-list")?.textContent).toContain(name === "connect" ? "Anthropic" : "Search fixture");
+      expect(document.querySelector(".loading-row")).toBeNull();
+    } finally { await act(() => client.close()); }
+  });
 }
 
 test("local form validation retains the key until either connection request is sent", async () => {
@@ -147,12 +170,23 @@ test("local form validation retains the key until either connection request is s
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("Enter the base URL.");
   expect(callsToConnect()).toHaveLength(0);
   expect(localKey.value).toBe("test-input");
+  await setValue(localUrl, "file:///tmp/not-a-provider");
+  await submit(localKey);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("The base URL must start with http:// or https://.");
+  expect(callsToConnect()).toHaveLength(0);
+  expect(localKey.value).toBe("test-input");
   await click(button("All providers"));
   await click(document.querySelector('[data-provider="__custom__"] button')!);
   const customKey = document.querySelector<HTMLInputElement>('[name="custom-api-key"]')!;
   customKey.value = "test-input";
   await submit(customKey);
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("A name and a base URL are required.");
+  expect(callsToConnect()).toHaveLength(0);
+  expect(customKey.value).toBe("test-input");
+  await setValue(document.querySelector<HTMLInputElement>('[name="custom-name"]')!, "My LLM");
+  await setValue(document.querySelector<HTMLInputElement>('[name="custom-base-url"]')!, "http://127.0.0.1:11434/v1");
+  await submit(customKey);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Start with a letter or digit.");
   expect(callsToConnect()).toHaveLength(0);
   expect(customKey.value).toBe("test-input");
 });
@@ -225,13 +259,16 @@ test("a provider that needs a base URL sends it; the custom provider sends name,
 
   await click(tab("Add"));
   await click(document.querySelector('[data-provider="__custom__"] button')!);
-  await setValue(document.querySelector('input[name="custom-name"]') as HTMLInputElement, "My LLM");
-  await setValue(document.querySelector('input[name="custom-base-url"]') as HTMLInputElement, "https://llm.example/v1");
+  await setValue(document.querySelector('input[name="custom-name"]') as HTMLInputElement, "my-llm");
+  const customUrl = document.querySelector<HTMLInputElement>('input[name="custom-base-url"]')!;
+  expect(customUrl.placeholder).toBe("https://host.example");
+  expect(document.getElementById(customUrl.getAttribute("aria-describedby")!)?.textContent).toContain("before /v1");
+  await setValue(customUrl, "https://llm.example");
   const ck = document.querySelector('input[name="custom-api-key"]') as HTMLInputElement;
   ck.value = "k2";
   await submit(ck);
   await flush();
-  expect(calls.filter((c) => c.method === "_keryx/providers/connect")[1]!.params).toEqual({ custom: { name: "My LLM", baseUrl: "https://llm.example/v1", apiKey: "k2" } });
+  expect(calls.filter((c) => c.method === "_keryx/providers/connect")[1]!.params).toEqual({ custom: { name: "my-llm", baseUrl: "https://llm.example", apiKey: "k2" } });
 });
 
 test("device code: the challenge shows the code, Open browser opens the complete URL, Cancel sends login_cancel", async () => {

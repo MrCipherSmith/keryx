@@ -55,7 +55,18 @@ function createRemote() {
   const bin = path.join(fixture, "bin");
   mkdirSync(bin);
   symlinkSync(Bun.which("git")!, path.join(bin, "fixture-git"));
-  writeFileSync(path.join(bin, "git"), '#!/bin/sh\nexport GIT_ALLOW_PROTOCOL=file\nexec "$HOME/bin/fixture-git" -c "url.file://$HOME/upstream.git.insteadOf=https://github.com/example/fixture.git" "$@"\n', { mode: 0o700 });
+  // Git 2.43's checkout does not accept --end-of-options. Reproduce that behavior even on newer Git.
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh
+export GIT_ALLOW_PROTOCOL=file
+command=
+for arg do
+  case "$arg" in
+    checkout) command=checkout ;;
+    --end-of-options) [ "$command" != checkout ] || exit 128 ;;
+  esac
+done
+exec "$HOME/bin/fixture-git" -c "url.file://$HOME/upstream.git.insteadOf=https://github.com/example/fixture.git" "$@"
+`, { mode: 0o700 });
   return { base, repo, head: () => git(repo, "rev-parse", branch), env: { HOME: fixture, PATH: bin + path.delimiter + process.env.PATH } };
 }
 

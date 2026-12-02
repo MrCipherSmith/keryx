@@ -1,5 +1,38 @@
 use super::ssh_args;
 
+#[cfg(unix)]
+#[test]
+fn ssh_reports_acp_exit_even_while_a_descendant_keeps_the_channel_open() {
+    use crate::process::{AcpProcess, ProcessEvent, SpawnConfig};
+    use std::{collections::HashMap, fs, os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+
+    let project = tempfile::tempdir().unwrap();
+    let cli = project.path().join("keryx");
+    fs::write(&cli, "#!/bin/sh\nIFS= read -r frame || exit 4\nsleep 30 &\nprintf '%s\\n' \"$frame\"\nexit 42\n").unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let args = ssh_args("dev", project.path().to_str().unwrap()).unwrap();
+    let (send, receive) = mpsc::channel();
+    let process = AcpProcess::spawn(
+        SpawnConfig {
+            program: "/bin/sh".into(),
+            // The relay waits for EOF just as SSH does when a remote descendant still owns stdout.
+            args: vec!["-c".into(), "/bin/sh -c \"$1\" | cat".into(), "ssh-fixture".into(), args.last().unwrap().clone()],
+            cwd: project.path().into(),
+            env: HashMap::from([("PATH".into(), format!("{}:/usr/bin:/bin", project.path().display()))]),
+            log_path: None,
+            ssh_supervised: true,
+        },
+        move |_, event| { let _ = send.send(event); },
+    ).unwrap();
+    process.send_line(r#"{"jsonrpc":"2.0","id":1,"result":null}"#).unwrap();
+    let last_reply = receive.recv_timeout(Duration::from_secs(3));
+    let exit = receive.recv_timeout(Duration::from_secs(3));
+    process.kill_with_grace(Duration::ZERO);
+    assert!(matches!(last_reply, Ok(ProcessEvent::Line(line)) if line.contains("\"result\":null")));
+    assert!(matches!(exit, Ok(ProcessEvent::Exit { code: Some(42), .. })), "{exit:?}");
+    assert!(receive.try_recv().is_err(), "only one exit should be sent");
+}
+
 #[test]
 fn ssh_uses_noninteractive_stdio_with_verified_host_keys() {
     let args = ssh_args("dev-box", "/srv/project").unwrap();
@@ -108,7 +141,7 @@ exec /bin/sh -c "$2"
         let out = run(path);
         assert!(out.status.success(), "{:?}", out.status);
         assert!(out.stderr.is_empty());
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{}\nacp --profile shell\nrequest-frame\n{mode}\n", project.display()));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{}\nacp --profile shell\nrequest-frame\n{mode}\n\n{}0\n", project.display(), super::SSH_ACP_EXIT_PREFIX));
     }
     fs::remove_file(bin.join("keryx")).unwrap();
     let missing = run("/usr/bin:/bin");

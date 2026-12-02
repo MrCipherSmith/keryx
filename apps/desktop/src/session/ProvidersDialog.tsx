@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { httpUrl, isCustomProviderName } from "../../../../src/acp/provider-input";
+import { AcpRequestTimeout } from "../acp/client";
 import {
   PROVIDERS_CONNECT,
   PROVIDERS_DISCONNECT,
@@ -33,7 +35,7 @@ export interface ProvidersRequest {
 
 /** What the dialog needs from the connection to keryx. */
 export interface ProvidersApi {
-  request<T>(method: string, params?: unknown): Promise<T>;
+  request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
   /** `initialize._meta.keryx.extensions`. */
   extensions: readonly string[];
   /** Subscribe to `_keryx/providers/login_challenge`; returns the unsubscribe. */
@@ -58,6 +60,8 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 type Tab = "connected" | "add" | "search";
 
 const UPDATE_KERYX = "This keryx does not offer this yet. Update keryx to use it.";
+const LIST_TIMEOUT_MS = 10_000;
+const INVALID_BASE_URL = "The base URL must start with http:// or https://.";
 
 function useProviderList<T>(api: ProvidersApi, method: string, enabled = true) {
   const [list, setList] = useState<T[] | null>(null);
@@ -69,10 +73,10 @@ function useProviderList<T>(api: ProvidersApi, method: string, enabled = true) {
     setList(null);
     setError(null);
     try {
-      const result = await api.request<{ providers: T[] }>(method, {});
+      const result = await api.request<{ providers: T[] }>(method, {}, LIST_TIMEOUT_MS);
       if (requestId === generation.current) setList(Array.isArray(result?.providers) ? result.providers : []);
     } catch (e) {
-      if (requestId === generation.current) setError(errText(e) || "Could not load providers.");
+      if (requestId === generation.current) setError(e instanceof AcpRequestTimeout ? "Loading providers timed out." : errText(e) || "Could not load providers.");
     }
   }, [api, method, enabled]);
   useEffect(() => {
@@ -372,6 +376,10 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
       setError("Enter the base URL.");
       return;
     }
+    if (provider.needsBaseUrl && httpUrl(url) === undefined) {
+      setError(INVALID_BASE_URL);
+      return;
+    }
     if (el) el.value = "";
     const scrub = (t: string): string => (key ? t.split(key).join("•••") : t);
     setBusy(true);
@@ -402,7 +410,7 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
       {provider.needsBaseUrl ? (
         <label className="field">
           <span className="field-label">Base URL</span>
-          <input className="mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://host.example/v1" spellCheck={false} />
+          <input className="mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://host.example" spellCheck={false} />
         </label>
       ) : null}
       {hasKey ? (
@@ -433,8 +441,18 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
   const submit = async () => {
     const el = keyRef.current;
     const key = el?.value ?? "";
-    if (!name.trim() || !baseUrl.trim()) {
+    const providerName = name.trim();
+    const url = baseUrl.trim();
+    if (!providerName || !url) {
       setError("A name and a base URL are required.");
+      return;
+    }
+    if (!isCustomProviderName(providerName)) {
+      setError("Use up to 64 letters, digits, dots, underscores or hyphens. Start with a letter or digit.");
+      return;
+    }
+    if (httpUrl(url) === undefined) {
+      setError(INVALID_BASE_URL);
       return;
     }
     if (el) el.value = "";
@@ -442,10 +460,10 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
     setBusy(true);
     setError(null);
     try {
-      const custom: Record<string, string> = { name: name.trim(), baseUrl: baseUrl.trim() };
+      const custom: Record<string, string> = { name: providerName, baseUrl: url };
       if (key) custom.apiKey = key;
       const r = await api.request<ProviderConnectResult>(PROVIDERS_CONNECT, { custom });
-      if (r?.ok) onConnected(name.trim());
+      if (r?.ok) onConnected(providerName);
       else setError(scrub(retryHint(r ?? { ok: false })));
     } catch (e) {
       setError(scrub(errText(e)));
@@ -465,11 +483,13 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
       <h3 className="providers-form-title">Custom provider</h3>
       <label className="field">
         <span className="field-label">Name</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} name="custom-name" />
+        <input value={name} onChange={(e) => setName(e.target.value)} name="custom-name" aria-describedby="custom-name-hint" />
+        <span id="custom-name-hint" className="field-hint">Letters, digits, dots, underscores and hyphens.</span>
       </label>
       <label className="field">
         <span className="field-label">Base URL</span>
-        <input className="mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://host.example/v1" spellCheck={false} name="custom-base-url" />
+        <input className="mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://host.example" spellCheck={false} name="custom-base-url" aria-describedby="custom-url-hint" />
+        <span id="custom-url-hint" className="field-hint">Enter the server URL before /v1. Keryx adds the API paths.</span>
       </label>
       <label className="field">
         <span className="field-label">API key (optional)</span>
