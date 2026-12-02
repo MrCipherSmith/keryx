@@ -26,6 +26,9 @@ let initialize: { fs?: { readTextFile: boolean }; _meta?: { keryx?: Record<strin
 let session: { cwd?: string; mcpServers?: unknown[] } | undefined;
 const reads: string[] = [];
 const boardReads: string[] = [];
+const githubReads: { surface: string; login: string }[] = [];
+let binding = "remote-reader";
+let accountAvailable = true;
 const linked: string[] = [];
 mockWindows("ssh-workspace");
 mockIPC(async (cmd, args) => {
@@ -39,14 +42,37 @@ mockIPC(async (cmd, args) => {
     case "flows_list":
       assert.equal((args as {cwd: string}).cwd, ssh.path);
       return [{ id: "245", dir: "245-remote", idValid: true, title: "SSH workspace flow", status: "ready" }];
-    case "github_accounts":
-      return (args as {action: string}).action === "list" ? { accounts: [] } : { configured: true, eligible: true, login: "remote-reader" };
+    case "github_accounts": {
+      const request = args as { action: string; cwd?: string; login?: string; boundLogin?: string };
+      if (!request.cwd && request.action === "list") return { accounts: [{ login: "mac-user", active: true }] };
+      assert.equal(request.cwd, projectTarget(ssh));
+      if (request.action === "bind") {
+        assert.equal(request.login, "remote-second");
+        binding = request.login;
+      }
+      if (request.action === "list") {
+        assert.equal(request.boundLogin, binding);
+        return { limited: true, accounts: [
+          { login: "remote-reader", active: true, state: "success" },
+          ...(accountAvailable ? [{ login: "remote-second", active: false, state: "success" }] : []),
+        ] };
+      }
+      return { configured: true, eligible: true, login: binding };
+    }
+    case "issues_request": {
+      const request = args as { cwd: string; login: string };
+      assert.equal(request.cwd, ssh.path);
+      githubReads.push({ surface: "issues", login: request.login });
+      return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, items: [], nextCursor: null, incomplete: false };
+    }
     case "review_board": {
       assert.equal((args as {cwd: string}).cwd, ssh.path);
       const reviews = (args as {reviewsOnly?: boolean}).reviewsOnly;
-      boardReads.push(reviews ? "reviews" : "pull requests");
+      const surface = reviews ? "reviews" : "pull requests";
+      boardReads.push(surface);
+      githubReads.push({ surface, login: binding });
       return { version: 1, repo: "remote/project", repositories: ["remote/project"], repositoryId: "remote-id",
-        viewer: "remote-reader", fetchedAt: "2026-11-28T00:00:00Z", warnings: [], reviews: [], cards: [], truncated: false };
+        viewer: binding, fetchedAt: "2026-11-28T00:00:00Z", warnings: [], reviews: [], cards: [], truncated: false };
     }
     case "ssh_list_folders": {
       const {host, path} = args as {host: string; path: string};
@@ -153,6 +179,32 @@ try {
   assert.ok(boardReads.includes("reviews"), "The Reviews tab reads the SSH checkout");
   await React.act(() => views[3]!.click());
   assert.ok(boardReads.includes("pull requests"), "Pull requests reads the same checkout");
+  await React.act(() => views[4]!.click());
+  assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "remote-reader"));
+  await clickNamed("GitHub · @remote-reader on qa-host");
+  const pick = host.querySelector<HTMLSelectElement>('[role="dialog"] select');
+  assert.ok(pick);
+  assert.equal(pick.value, "remote-reader");
+  assert.deepEqual([...pick.options].map(option => option.value), ["", "remote-reader", "remote-second"]);
+  await React.act(async () => { pick.value = "remote-second"; pick.dispatchEvent(new Event("change", { bubbles: true })); });
+  await clickNamed("Use account", '[role="dialog"] button');
+  for (const view of views.slice(2, 5)) {
+    await React.act(() => view.click());
+    assert.match(host.querySelector(".titlebar")?.textContent ?? "", /GitHub · @remote-second on qa-host/);
+  }
+  for (const surface of ["issues", "pull requests", "reviews"]) {
+    assert.ok(githubReads.some(read => read.surface === surface && read.login === "remote-second"), surface);
+  }
+  accountAvailable = false;
+  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+  const readsAfterAccountLoss = githubReads.length;
+  for (const view of views.slice(2, 5)) {
+    await React.act(() => view.click());
+    assert.match(host.querySelector('.project-content .view:not([hidden])')?.textContent ?? "", /@remote-second is unavailable on qa-host/);
+  }
+  assert.equal(githubReads.length, readsAfterAccountLoss, "No tab falls back to the active gh account when the binding is unavailable");
+  accountAvailable = true;
+  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
   await React.act(() => views[0]!.click());
   await click(".project-switcher");
   await clickNamed("Project Settings", '[role="menuitem"]');

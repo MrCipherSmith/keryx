@@ -1,5 +1,5 @@
 import { reviewStateId } from "../../../src/review/review-state-id";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
 import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
 import type { DeskReviewOptions } from "../../../src/review/desk-run-options";
@@ -60,10 +60,10 @@ import { ProjectLocationProvider } from "./project/ProjectLocation";
 import { showTerminalTab } from "./panels/panelBus";
 import { ptyOpenRun } from "./platform/panels";
 import { ProjectMenu } from "./project/ProjectMenu";
-import { GitHubIntegrations, ProjectGitHubSettings } from "./project/GitHubSettings";
+import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubUnavailable } from "./project/GitHubSettings";
 import { TelegramServeSettings } from "./project/TelegramServeSettings";
 import { TelegramBotSettings } from "./project/TelegramBotSettings";
-import { getProjectGitHubAccount, type ProjectGitHubAccount } from "./platform/githubAccounts";
+import { getProjectGitHubAccount, listSshGitHubAccounts, sshGitHubLogin, type AccountList, type ProjectGitHubAccount, type SshGitHubAccounts } from "./platform/githubAccounts";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
@@ -251,7 +251,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   const settingsProjectReturn = useRef(false);
   const [settingsTab, setSettingsTab] = useState<"appearance" | "integrations">("appearance");
   const [githubAccount, setGitHubAccount] = useState<ProjectGitHubAccount | null>(null);
-  const reviewViewer = githubAccount?.login ?? undefined;
+  const [sshAccountList, setSshAccountList] = useState<AccountList | null>(null);
+  const [sshAccountError, setSshAccountError] = useState("");
+  const reviewViewer = host ? sshGitHubLogin(githubAccount, sshAccountList) : githubAccount?.login ?? undefined;
   const [reviewNotice, setReviewNotice] = useState<{ binding?: string; viewer?: string; indicator: ReviewTabIndicator }>();
   const updateReviewNotice = useCallback((indicator: ReviewTabIndicator, viewer?: string) => {
     setReviewNotice({ binding: reviewViewer, viewer, indicator });
@@ -306,14 +308,27 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
         throw failure;
       });
       await registration.current;
-      const account = await getProjectGitHubAccount(cwd);
+      const account = await getProjectGitHubAccount(host ? identity : cwd);
+      let list: AccountList | null = null;
+      let accountListError = "";
+      if (host) {
+        try { list = await listSshGitHubAccounts(identity, account.login); }
+        catch (failure) { accountListError = errMessage(failure); }
+      }
       if (revision !== accountRevision.current) return;
       setGitHubAccount(account);
       setGitHubAccountError("");
+      setSshAccountList(list);
+      setSshAccountError(accountListError);
     } catch (failure) {
-      if (revision === accountRevision.current) setGitHubAccountError(errMessage(failure));
+      if (revision !== accountRevision.current) return;
+      setGitHubAccountError(errMessage(failure));
+      if (host) setSshAccountList(null);
     }
-  }, [cwd, identity]);
+  }, [cwd, host, identity]);
+  const sshGitHub: SshGitHubAccounts | undefined = host ? {
+    host, identity, list: sshAccountList, error: githubAccountError || sshAccountError, reload: () => void refreshGitHubAccount(),
+  } : undefined;
 
   useEffect(() => {
     const refresh = () => void refreshGitHubAccount();
@@ -628,12 +643,12 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   const workView = view === "settings" ? settingsReturn.current : view;
   const offerGitHub = githubAccount?.eligible && !githubAccount.configured && !onboardingDismissed
     && view !== "settings" && !s.fatal && !topAsk && !topPermission && !providers.request && !enrich && palette === null;
-  const reviewDisconnected = githubAccount?.configured && !githubAccount.login;
+  const reviewDisconnected = host ? !reviewViewer : githubAccount?.configured && !githubAccount.login;
   const reviewAccount = useRef({ viewer: reviewViewer, disconnected: reviewDisconnected });
   reviewAccount.current = { viewer: reviewViewer, disconnected: reviewDisconnected };
 
   const issueWork = useIssueWork({
-    cwd, ready: state.phase === "ready", canPrepare: s.canPrepareIssue,
+    cwd, ready: state.phase === "ready" && (!sshGitHub || !!(sshGitHub.list || sshGitHub.error)), canPrepare: s.canPrepareIssue,
     showSession: async (id, turn, pendingQuestions, signal) => {
       await s.openIssueSession(id, turn, pendingQuestions, signal);
       if (!signal?.aborted) setView("session");
@@ -641,6 +656,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     showFlow: dir => { setLinkedFlow(dir); setView("flows"); },
     notifyError: message => s.notify("error", message),
   });
+  useLayoutEffect(() => {
+    if (host) issueWork.setViewer(reviewViewer ?? "");
+  }, [host, reviewViewer, issueWork.setViewer]);
 
   const currentNotice = !reviewDisconnected && reviewNotice?.binding === reviewViewer ? reviewNotice : undefined;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
@@ -837,6 +855,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
     if (reviewDisconnected) return Promise.reject(new Error("Choose the project's GitHub account in Project Settings."));
     return loadSessionReviewTargets(cwd, reviewViewer, hint, signal);
   }, [cwd, reviewViewer, reviewDisconnected]);
+  const sshGitHubBlocked = sshGitHub && !reviewViewer
+    ? <SshGitHubUnavailable ssh={sshGitHub} account={githubAccount} onSettings={openProjectSettings} /> : null;
+  const showSshGitHub = host && (view === "issues" || view === "review" || view === "reviews");
 
   return (
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
@@ -849,7 +870,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       onView={go}
       onProjectSettings={openProjectSettings}
       title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${basename(cwd)} · ${viewTitle}`}</span>}
-      titleLinks={<SessionSubjectLinks subject={shownSubject} flow={shownFlow}
+      titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={host}
+        account={{ configured: true, login: reviewViewer ?? null }} onOpen={openProjectSettings} />
+        : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
         onOpenSubject={subject => {
           if (subject.kind === "issue") {
             if (state.sessionId) openIssueOrigin({ sessionId: state.sessionId });
@@ -894,9 +917,10 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       ) : null}
       {issueWork.chooser}
       {workView === "issues" && <div className="view" hidden={view !== "issues"}>
-        <IssuesView onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd} preferred={reviewViewer} onSettings={() => openSettings("integrations")}
+        {sshGitHubBlocked ?? <IssuesView onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd}
+          preferred={host ? undefined : reviewViewer} projectLogin={host ? reviewViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
           sessions={state.sessions}
-          onWork={(login, action, ref, flowDir, origin) => issueWork.run({login, action, ref, flowDir, origin})} />
+          onWork={(login, action, ref, flowDir, origin) => issueWork.run({login, action, ref, flowDir, origin})} />}
       </div>}
       {/* Kept mounted after its first visit so mode, query, selection, filters and Back survive view switches. */}
       <MetaprojectWork cwd={cwd} view={view} workView={workView} onRebuild={rebuildGraph} onDraft={async task => {
@@ -906,7 +930,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       {/* Mounted while hidden: it re-reads on a session review, a PR watcher poll and, while a Review runs, every minute,
           so the Reviews indicator follows those on every tab. Mounted once the account read settled, so it reads once. */}
       <div className="view" hidden={view !== "reviews"}>
-        {reviewDisconnected ? (
+        {sshGitHubBlocked ?? (reviewDisconnected ? (
           <EmptyState title="GitHub is not connected" icon="checklist">
             <button className="btn" onClick={openProjectSettings}>Choose an account</button>
           </EmptyState>
@@ -919,10 +943,10 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
               setLinkedFlow(dir);
               setView("flows");
             }} />
-        ) : null}
+        ) : null)}
       </div>
       <div className="view" hidden={view !== "review"}>
-        {reviewDisconnected ? (
+        {sshGitHubBlocked ?? (reviewDisconnected ? (
           <EmptyState title="GitHub is not connected" icon="pr">
             <button className="btn" onClick={openProjectSettings}>Choose an account</button>
           </EmptyState>
@@ -931,11 +955,11 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
             sessions={subjectSessions} sessionMarks={s.marks} reviewList={verifiedReviewList} focus={reviewFocus} onFocusHandled={reviewFocusHandled}
             onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlowFromBoard}
             flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
-        )}
+        ))}
       </div>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} integrations={<GitHubIntegrations onRemoteLogin={remoteLogin} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} integrations={<GitHubIntegrations onRemoteLogin={remoteLogin} ssh={sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>
@@ -955,13 +979,15 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
           onClose={() => s.dismissReviewDraftRequest(draftReview.nonce)} />}
 
       {projectSettings || offerGitHub ? (
-        <ProjectGitHubSettings cwd={cwd} account={githubAccount} accountError={githubAccountError} onRetryAccount={() => void refreshGitHubAccount()}
+        <ProjectGitHubSettings cwd={cwd} account={githubAccount} ssh={sshGitHub} effectiveLogin={host ? reviewViewer : undefined}
+          accountError={githubAccountError} onRetryAccount={() => void refreshGitHubAccount()}
           onboarding={!projectSettings}
           onSaved={(account) => {
             accountRevision.current += 1;
             setGitHubAccount(account);
             setGitHubAccountError("");
             setProjectSettings(false);
+            if (host) void refreshGitHubAccount();
           }}
           onClose={() => {
             setOnboardingDismissed(true);

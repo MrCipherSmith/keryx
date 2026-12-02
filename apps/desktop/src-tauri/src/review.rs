@@ -191,8 +191,12 @@ async fn invoke_remote_review(remote: RemoteProject, args: Vec<String>, read_onl
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let timeout = Duration::from_secs(150);
-        let output = if desktop_review_action(&args) {
-            let mut argv = vec!["KERYX_DESKTOP_REVIEW_ACTION=1".into(), "keryx".into()];
+        let output = if matches!(args.first().map(String::as_str), Some("review" | "issues")) {
+            // Match the account picker: use gh's saved credentials on this host. A project binding
+            // selects a named credential inside keryx; shell tokens must not override the active account.
+            let mut argv = without_github_credentials_args();
+            if desktop_review_action(&args) { argv.push("KERYX_DESKTOP_REVIEW_ACTION=1".into()); }
+            argv.push("keryx".into());
             argv.extend(args);
             remote.run("env", &argv, timeout)?
         } else {
@@ -296,44 +300,80 @@ fn github_accounts_args(action: &str, login: Option<&str>, skip: bool) -> Result
 #[tauri::command]
 pub async fn github_accounts(
     app: AppHandle, view: Webview, action: String, cwd: Option<String>, login: Option<String>, skip: Option<bool>,
+    bound_login: Option<String>,
 ) -> Result<Value, String> {
     let args = github_accounts_args(&action, login.as_deref(), skip.unwrap_or(false))?;
-    if action == "list" && cwd.is_none() {
-        if let Some(remote) = RemoteProject::for_view(&app, &view)? {
-            return tauri::async_runtime::spawn_blocking(move || remote_accounts(&remote, &args)).await.map_err(|e| e.to_string())?;
+    if let Some(login) = &bound_login {
+        if action != "list" || cwd.is_none() { return Err("configuration: Invalid GitHub account request.".into()); }
+        github_accounts_args("bind", Some(login), false)?;
+    }
+    if action == "list" {
+        if let Some(identity) = cwd {
+            let remote = RemoteProject::for_view(&app, &view)?
+                .ok_or("configuration: The SSH workspace is not connected.")?;
+            remote.require_cwd(&identity)?;
+            let permit = ReadPermit::acquire(&READERS)?;
+            return tauri::async_runtime::spawn_blocking(move || {
+                let _permit = permit;
+                account_list_from(&args, bound_login.as_deref(), |program, args| remote.run(program, args, Duration::from_secs(30)))
+            }).await.map_err(|e| e.to_string())?;
         }
         let context = app.clone();
         return invoke_review_at(app, args, true, move || {
             context.path().home_dir().map_err(|_| "configuration: Could not locate the home directory.".into())
         }).await;
     }
-    if action == "list" {
-        return Err("configuration: List GitHub accounts without a project folder.".into());
-    }
     let cwd = cwd.ok_or("configuration: Open a project to select its GitHub account.")?;
     invoke_review(app, view, cwd, args, action == "project").await
 }
 
-/// Older gh versions authenticate per account but lack JSON output for `auth status`.
-/// Resolve only the verified active login in that case. An inherited token is not a saved account.
-fn remote_accounts(remote: &RemoteProject, args: &[String]) -> Result<Value, String> {
-    account_list_from(args, |program, args| remote.run(program, args, Duration::from_secs(30)))
+fn without_github_credentials_args() -> Vec<String> {
+    ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GH_ENTERPRISE_TOKEN", "-u", "GITHUB_ENTERPRISE_TOKEN", "-u", "GH_DEBUG"]
+        .into_iter().map(String::from).collect()
 }
 
-fn account_list_from(args: &[String], run: impl Fn(&str, &[String]) -> Result<String, String>) -> Result<Value, String> {
+/// Older gh can resolve a named saved account even when it cannot enumerate the full list.
+fn account_list_from(args: &[String], bound_login: Option<&str>, run: impl Fn(&str, &[String]) -> Result<String, String>) -> Result<Value, String> {
     match run("keryx", args) {
-        Ok(raw) => serde_json::from_str(&raw).map_err(|_| "unavailable: Invalid remote account list.".into()),
-        Err(error) if error.contains("Check that GitHub CLI supports multiple accounts") => {
-            let args = ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GH_ENTERPRISE_TOKEN",
-                "-u", "GITHUB_ENTERPRISE_TOKEN", "-u", "GH_DEBUG", "gh", "api", "--hostname",
-                "github.com", "user", "--jq", ".login"].map(String::from);
-            let raw = run("env", &args).map_err(|_| error)?;
+        Ok(raw) => return serde_json::from_str(&raw).map_err(|_| "unavailable: Invalid remote account list.".into()),
+        Err(error) if error.contains("Check that GitHub CLI supports multiple accounts") => {}
+        Err(error) => return Err(error),
+    }
+    let mut args = without_github_credentials_args();
+    args.extend(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"].map(String::from));
+    // Desktop never receives a credential. The named-account lookup runs entirely on the SSH host.
+    let active = match run("env", &args) {
+        Ok(raw) => {
             let login = raw.trim();
             github_accounts_args("bind", Some(login), false)?;
-            Ok(serde_json::json!({"accounts":[{"login":login, "active":true, "state":"success"}]}))
+            Ok(Some(login.to_owned()))
         }
-        Err(error) => Err(error),
+        Err(error) if error.contains("gh auth login") => Ok(None),
+        Err(_) => Err("unavailable: Could not verify the active GitHub account on the SSH host."),
+    };
+    let active_login = active.as_ref().ok().and_then(|login| login.as_deref());
+    let mut accounts = Vec::new();
+    if let Some(login) = active_login {
+        accounts.push(serde_json::json!({"login":login, "active":true, "state":"success"}));
     }
+    if let Some(login) = bound_login.filter(|login| !active_login.is_some_and(|active| active.eq_ignore_ascii_case(login))) {
+        let args = ["issues", "viewer", "--login", login, "--request", "{}", "--json"].map(String::from);
+        match run("keryx", &args) {
+            Ok(raw) => {
+                let value: Value = serde_json::from_str(&raw).map_err(|_| "unavailable: Invalid remote account verification.")?;
+                let verified = value.pointer("/viewer/login").and_then(Value::as_str)
+                    .filter(|candidate| candidate.eq_ignore_ascii_case(login))
+                    .ok_or("access: The remote GitHub account changed. Refresh accounts.")?;
+                accounts.push(serde_json::json!({"login":verified, "active":false, "state":"success"}));
+            }
+            Err(error) if error.starts_with("access:") => {
+                accounts.push(serde_json::json!({"login":login, "active":false, "state":"error"}));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if accounts.is_empty() { active?; }
+    Ok(serde_json::json!({"accounts":accounts, "limited":true}))
 }
 
 /// `keryx ref <action> ... --json`: the project's linked projects. The folder and the name are
@@ -794,7 +834,7 @@ pub async fn review_watcher(
 mod tests {
     #[test]
     fn older_remote_gh_only_offers_a_verified_saved_login() {
-        let read = |fallback: &str| super::account_list_from(&[], |program, args| match program {
+        let read = |fallback: &str| super::account_list_from(&[], None, |program, args| match program {
             "keryx" => Err("unavailable: Could not list accounts. Check that GitHub CLI supports multiple accounts.".into()),
             "env" => {
                 assert!(args.windows(2).any(|pair| pair == ["-u", "GH_TOKEN"]));
@@ -804,13 +844,38 @@ mod tests {
             }
             _ => unreachable!(),
         });
-        assert_eq!(read("remote-user\n").unwrap()["accounts"][0]["login"], "remote-user");
+        let accounts = read("remote-user\n").unwrap();
+        assert_eq!(accounts["accounts"][0]["login"], "remote-user");
+        assert_eq!(accounts["limited"], true);
         assert!(read("an error, not a login").is_err());
-        let result = super::account_list_from(&[], |program, _| {
+        let result = super::account_list_from(&[], None, |program, _| {
             assert_eq!(program, "keryx");
             Err("SSH timed out".into())
         });
         assert_eq!(result.unwrap_err(), "SSH timed out");
+    }
+
+    #[test]
+    fn legacy_remote_gh_keeps_the_verified_inactive_project_account() {
+        let read = |active: Result<String, String>, bound: Result<String, String>| super::account_list_from(&["review".into()], Some("bound-user"), |program, args| {
+            match (program, args.first().map(String::as_str)) {
+                ("keryx", Some("review")) => Err("Check that GitHub CLI supports multiple accounts".into()),
+                ("env", _) => active.clone(),
+                ("keryx", Some("issues")) => {
+                    assert_eq!(args, ["issues", "viewer", "--login", "bound-user", "--request", "{}", "--json"]);
+                    bound.clone()
+                }
+                _ => unreachable!(),
+            }
+        });
+        let active = Ok("active-user\n".into());
+        let bound = Ok(r#"{"viewer":{"login":"Bound-User"}}"#.into());
+        let account = serde_json::json!({"login":"Bound-User", "active":false, "state":"success"});
+        assert_eq!(read(active.clone(), bound.clone()).unwrap()["accounts"][1], account);
+        assert_eq!(read(Err("HTTP 401".into()), bound).unwrap()["accounts"], serde_json::json!([account]));
+        let result = read(active.clone(), Err("access: Reconnect @bound-user".into())).unwrap();
+        assert_eq!(result["accounts"][1]["state"], "error");
+        assert!(read(active, Ok(r#"{"viewer":{"login":"other-user"}}"#.into())).is_err());
     }
 
     #[cfg(unix)]

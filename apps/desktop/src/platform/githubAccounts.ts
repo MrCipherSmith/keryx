@@ -15,10 +15,17 @@ export interface ProjectGitHubAccount {
   login: string | null;
 }
 
-type AccountList = { accounts: GitHubAccount[] };
+export type AccountList = { accounts: GitHubAccount[]; limited?: boolean };
+export interface SshGitHubAccounts {
+  host: string;
+  identity: string;
+  list: AccountList | null;
+  error: string;
+  reload: () => void;
+}
 let pendingList: Promise<AccountList> | undefined;
 
-async function requestAccounts<T>(args: Record<string, unknown>, isResponse: (value: unknown) => value is T): Promise<T> {
+async function requestAccounts<T>(args: Record<string, unknown>, isResponse: (value: unknown) => value is T, incompatible = unsupported): Promise<T> {
   let response: unknown;
   try {
     response = await invoke("github_accounts", args);
@@ -26,11 +33,11 @@ async function requestAccounts<T>(args: Record<string, unknown>, isResponse: (va
     const message = errMessage(failure);
     if (/^unknown command:\s*(?:review|accounts)\b/i.test(message) ||
         message.startsWith("unavailable: The selected Keryx CLI did not return a valid Review response.")) {
-      throw new Error(unsupported);
+      throw new Error(incompatible);
     }
     throw failure;
   }
-  if (!isResponse(response)) throw new Error(unsupported);
+  if (!isResponse(response)) throw new Error(incompatible);
   return response;
 }
 
@@ -49,6 +56,18 @@ function isProjectAccount(value: unknown): value is ProjectGitHubAccount {
 export function listGitHubAccounts(): Promise<AccountList> {
   pendingList ??= requestAccounts({ action: "list" }, isAccountList).finally(() => { pendingList = undefined; });
   return pendingList;
+}
+
+export function listSshGitHubAccounts(identity: string, boundLogin: string | null): Promise<AccountList> {
+  return requestAccounts({ action: "list", cwd: identity, boundLogin }, isAccountList, "Update Keryx on the SSH host to use GitHub accounts.");
+}
+
+export function sshGitHubLogin(binding: ProjectGitHubAccount | null, list: AccountList | null): string | undefined {
+  if (!binding || !list) return undefined;
+  const selected = list.accounts.find(account => binding.configured
+    ? account.login.toLowerCase() === binding.login?.toLowerCase()
+    : account.active);
+  return selected?.state === "error" || selected?.state === "timeout" ? undefined : selected?.login;
 }
 
 export function getProjectGitHubAccount(cwd: string): Promise<ProjectGitHubAccount> {

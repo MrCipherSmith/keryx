@@ -7,11 +7,11 @@ import { IssueOriginDetail, type IssueOriginRequest } from "./IssueOriginDetail"
 import { IssuesBoard } from "./IssuesBoard";
 import type { WorkAction } from "./IssueWork";
 
-export function IssuesView({cwd, preferred, onWork, onViewerChange, onSettings, origin, onCloseOrigin, sessions}: {
+export function IssuesView({cwd, preferred, projectLogin, onWork, onViewerChange, onSettings, origin, onCloseOrigin, sessions}: {
   origin?: IssueOriginRequest | null; onCloseOrigin?: () => void;
   /** The project's sessions, for the issue work row's session slot. */
   sessions?: readonly SessionInfo[];
-  cwd: string; preferred?: string; onSettings: () => void;
+  cwd: string; preferred?: string; projectLogin?: string; onSettings: () => void;
   onViewerChange: (login?: string) => void;
   onWork: (login: string, action: WorkAction, issue: IssueRef, flowDir?: string, origin?: IssueOriginRequest) => Promise<void>;
 }) {
@@ -19,8 +19,10 @@ export function IssuesView({cwd, preferred, onWork, onViewerChange, onSettings, 
   const [chosen, choose] = useState("");
   const [attempt, refresh] = useState(0);
   const [error, setError] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [accountsLoaded, setLoaded] = useState(false);
+  const usesProjectAccount = projectLogin !== undefined;
   useEffect(() => {
+    if (usesProjectAccount) return;
     let alive = true;
     setLoaded(false);
     setError("");
@@ -30,18 +32,20 @@ export function IssuesView({cwd, preferred, onWork, onViewerChange, onSettings, 
       if (alive) { setAccounts([]); setError(errMessage(reason)); }
     }).finally(() => { if (alive) setLoaded(true); });
     return () => {alive = false;};
-  }, [attempt, preferred]);
-  const login = accounts.find(a => a.login === chosen)?.login
+  }, [attempt, preferred, usesProjectAccount]);
+  const login = projectLogin ?? accounts.find(a => a.login === chosen)?.login
     ?? accounts.find(a => a.login === preferred)?.login ?? accounts.find(a => a.active)?.login ?? accounts[0]?.login;
+  const loaded = usesProjectAccount || accountsLoaded;
   const invalidateWork = useCallback(() => onViewerChange(login), [login, onViewerChange]);
   useLayoutEffect(() => {
+    if (usesProjectAccount) return;
     onViewerChange(loaded ? login : "");
     return () => onViewerChange();
-  }, [cwd, login, loaded, onViewerChange]);
+  }, [cwd, login, loaded, onViewerChange, usesProjectAccount]);
   return <div className="issues-view">
-    {loaded && login && <><label className="issues-account">GitHub account <select value={login} onChange={event => choose(event.target.value)}>
+    {loaded && login && <>{!usesProjectAccount && <label className="issues-account">GitHub account <select value={login} onChange={event => choose(event.target.value)}>
       {accounts.map(account => <option key={account.login}>{account.login}</option>)}
-    </select></label>
+    </select></label>}
       {origin && onCloseOrigin
         ? <IssueOriginDetail key={JSON.stringify([cwd,login,origin])} cwd={cwd} login={login} origin={origin} close={onCloseOrigin} onAccessDenied={invalidateWork}
             onWork={(action, issue, source) => onWork(login, action, issue, undefined, source)} />

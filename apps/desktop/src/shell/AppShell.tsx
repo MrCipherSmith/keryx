@@ -279,7 +279,7 @@ function TitleBar(p: ShellProps) {
         </button>
         {menu ? <Menu anchor={btn.current} items={items} onClose={() => setMenu(false)} label="Project" width={320} /> : null}
         <div className="titlebar-title" data-tauri-drag-region>{title}</div>
-        {p.view === "session" && p.titleLinks}
+        {p.titleLinks}
         {p.view === "session" && <div className="titlebar-session-controls" ref={slotRef("sessionControls")} />}
       </div>
       <div className="titlebar-right" data-tauri-drag-region>
