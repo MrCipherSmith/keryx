@@ -138,6 +138,7 @@ pub fn run() {
             bridge::version_check,
             bridge::window_open_project,
             bridge::window_initial_cwd,
+            folder_picker::list_local_folders,
             folder_picker::pick_folder,
             projects::project_register,
             projects::project_activity,

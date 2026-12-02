@@ -3,7 +3,7 @@ import { Dialog } from "../components/ui";
 import { basename } from "../lib/format";
 import { pickFolder } from "../platform/commands";
 import { absolutePath, projectConfigs, projectTarget, rememberProject } from "../shell/projectConfig";
-import { SshFolderBrowser, useSshFolders } from "../shell/SshFolderBrowser";
+import { FolderBrowser, useSshFolders } from "../shell/FolderBrowser";
 
 interface ProjectLocation {
   host?: string;
@@ -29,7 +29,7 @@ function FolderChoice({ host, cwd, choice, finish }: {
       onClick={() => listing && !browser.browsing() && finish(listing.path)}>Choose folder</button>
   </>}>
     <p className="field-label">SSH · {host}</p>
-    <SshFolderBrowser browser={browser} host={host} />
+    <FolderBrowser browser={browser} host={host} />
     {browseError && !listing && <button className="btn" onClick={() => void browse(cwd)}>Retry connection</button>}
   </Dialog>;
 }
