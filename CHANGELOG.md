@@ -5,6 +5,16 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.66] - 2026-12-03
+
+**Keryx Desktop 0.2.30** bundles Keryx CLI 0.4.66. This release contains Desktop fixes.
+
+### Fixed
+
+- SSH projects use one GitHub account selected in Project Settings across Issues, Pull requests, and Reviews. Each tab shows the effective account and its SSH host. If the selected account becomes unavailable, all three tabs prompt for recovery in Project Settings. (#1371)
+- Issue and pull request actions keep their linked work in view. Opening an Issue from a session preserves the originating session, Flow actions return to the corresponding board, and an active review links to its session. (#1370)
+- The welcome screen groups recent projects in one collapsible list and lets you remove entries or clear the list. The composer centers the Send and Stop icons, and its footer shows the Desktop and active CLI versions. These changes first shipped in Desktop 0.2.29. (#1369)
+
 ## [0.4.65] - 2026-12-02
 
 **Keryx Desktop 0.2.28** bundles Keryx 0.4.65.
