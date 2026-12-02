@@ -2,13 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
-import { listSshFolders } from "../platform/commands";
+import { listSshFolders, type FolderListing } from "../platform/commands";
 import { absolutePath } from "./projectConfig";
 
-type Listing = Awaited<ReturnType<typeof listSshFolders>>;
+type ListFolders = (path?: string) => Promise<FolderListing>;
 
-export function useSshFolders(host: string, listFolders = listSshFolders) {
-  const [listing, setListing] = useState<Listing | null>(null);
+export function useFolderListing(listFolders: ListFolders | null) {
+  const [listing, setListing] = useState<FolderListing | null>(null);
   const [address, setAddress] = useState("");
   const [loading, setLoading] = useState(false);
   const [browseError, setBrowseError] = useState<{ message: string; path?: string } | null>(null);
@@ -23,13 +23,13 @@ export function useSshFolders(host: string, listFolders = listSshFolders) {
   }
 
   const browse = useCallback(async (next?: string) => {
-    if (!host || (inFlight.current && inFlight.current.path === next)) return;
+    if (!listFolders || (inFlight.current && inFlight.current.path === next)) return;
     const request = { path: next };
     inFlight.current = request;
     setLoading(true);
     setBrowseError(null);
     try {
-      const result = await listFolders(host, next);
+      const result = await listFolders(next);
       if (inFlight.current !== request) return;
       setListing(result);
       setAddress(result.path);
@@ -41,26 +41,32 @@ export function useSshFolders(host: string, listFolders = listSshFolders) {
         setLoading(false);
       }
     }
-  }, [host, listFolders]);
+  }, [listFolders]);
   return { listing, address, setAddress, loading, browseError, setBrowseError, resetBrowse, browse, browsing: () => inFlight.current !== null };
 }
 
-export function SshFolderBrowser({ browser, busy = false, host }: { browser: ReturnType<typeof useSshFolders>; busy?: boolean; host: string }) {
+export function useSshFolders(host: string, listFolders = listSshFolders) {
+  const list = useCallback((path?: string) => listFolders(host, path), [host, listFolders]);
+  return useFolderListing(host ? list : null);
+}
+
+export function FolderBrowser({ browser, busy = false, host }: { browser: ReturnType<typeof useFolderListing>; busy?: boolean; host?: string }) {
   const { listing, address, setAddress, loading, browseError, setBrowseError, browse } = browser;
+  const remote = host !== undefined;
   const location = useRef<HTMLInputElement>(null);
   const addressHint = useId();
   const validAddress = absolutePath(address);
   const invalidAddress = address !== "" && !validAddress;
-  useEffect(() => { if (listing) location.current?.focus(); }, [listing]);
+  useEffect(() => { if (listing || (!remote && browseError)) location.current?.focus(); }, [listing, remote, browseError]);
   return <>
-    {(listing || browseError || address) && <section className="ssh-folder-browser" aria-label="Remote project folder">
+    {(!remote || listing || browseError || address) && <section className="ssh-folder-browser" aria-label={remote ? "Remote project folder" : "Local folder browser"}>
       <div className="ssh-folder-controls">
-        <label>Remote folder<input ref={location} className="mono" disabled={busy} value={address} spellCheck={false} onChange={e => setAddress(e.target.value)}
+        <label>{remote ? "Remote folder" : "Local folder"}<input ref={location} className="mono" disabled={busy} value={address} spellCheck={false} onChange={e => setAddress(e.target.value)}
           aria-invalid={invalidAddress || undefined} aria-describedby={invalidAddress ? addressHint : undefined}
           onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (validAddress) void browse(address); } }} /></label>
         <button type="button" className="btn" disabled={busy || loading || !validAddress || address === listing?.path} onClick={() => void browse(address)}>Go</button>
       </div>
-      {invalidAddress && <small id={addressHint} className="field-hint">Enter an absolute remote folder path.</small>}
+      {invalidAddress && <small id={addressHint} className="field-hint">{remote ? "Enter an absolute remote folder path." : "Enter an absolute folder path."}</small>}
       {listing && <div className="ssh-folder-entries" aria-label={`Folders in ${listing.path}`} role="group">
         {listing.parent !== null && <button type="button" className="ssh-folder-entry" disabled={busy} onClick={() => void browse(listing.parent!)}>
           <Icon name="chevronUp" /> Parent folder
@@ -74,10 +80,10 @@ export function SshFolderBrowser({ browser, busy = false, host }: { browser: Ret
         {!listing.folders.length && <p className="ssh-folder-empty">No subfolders.</p>}
       </div>}
     </section>}
-    {loading && <p className="ssh-folder-status" role="status"><Spinner /> {listing ? "Loading folders…" : `Connecting to ${host}…`}</p>}
+    {loading && <p className="ssh-folder-status" role="status"><Spinner /> {listing || !remote ? "Loading folders…" : `Connecting to ${host}…`}</p>}
     {browseError && <div className="inline-banner tone-warn" role="alert"><span>{browseError.message}</span>
-      {listing && <><button type="button" className="btn btn-sm" disabled={busy} onClick={() => void browse(browseError.path)}>Retry folder</button>
-        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => { setBrowseError(null); setAddress(listing.path); }}>Stay here</button></>}
+      {(listing || !remote) && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void browse(browseError.path)}>Retry folder</button>}
+      {listing && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => { setBrowseError(null); setAddress(listing.path); }}>Stay here</button>}
     </div>}
   </>;
 }

@@ -127,8 +127,9 @@ button { font: inherit; }
 .rail-dot-busy { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .rail-dot-action { background: var(--warn); }
 .app-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-surface); position: relative; }
+/* The split panel can narrow the project column even in a wide window. Keep every view within reach. */
 .project-views {
-  display: flex; flex: none; align-items: stretch; gap: var(--sp-1); padding: 0 var(--sp-3);
+  display: flex; flex: none; flex-wrap: wrap; align-items: stretch; gap: 0 var(--sp-1); padding: 0 var(--sp-3);
   overflow-x: auto; border-bottom: 1px solid var(--border);
 }
 .project-views button {

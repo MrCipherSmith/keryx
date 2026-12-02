@@ -39,10 +39,13 @@ export interface VersionCheck {
 
 export const acpStart = (cwd: string, noProfile: boolean, preferBundled = false, sshHost?: string) =>
   invoke<StartInfo>("acp_start", { cwd, noProfile, preferBundled, ...(sshHost === undefined ? {} : { sshHost }) });
-export interface SshFolders { path: string; parent: string | null; folders: string[] }
+export interface FolderListing { path: string; parent: string | null; folders: string[] }
+export type SshFolders = FolderListing;
 export async function listSshFolders(host: string, path?: string): Promise<SshFolders> {
   return invoke<SshFolders>("ssh_list_folders", { host, ...(path === undefined ? {} : { path }) });
 }
+export const listLocalFolders = (path?: string) =>
+  invoke<FolderListing>("list_local_folders", path === undefined ? {} : { path });
 export const acpStop = () => invoke<void>("acp_stop");
 export const settingsGet = () => invoke<Settings>("settings_get");
 export const settingsSet = (settings: Settings) => invoke<Settings>("settings_set", { settings });

@@ -170,6 +170,7 @@ input, select, textarea { font: inherit; color: var(--fg); }
   background: var(--bg-surface); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); outline: none;
   animation: pop-in var(--dur) var(--ease-out);
 }
+.telegram-session-overlay, .telegram-session-overlay .dialog { animation: none; }
 .dialog-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-2); }
 .dialog-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; }
 .dialog-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--r-lg); background: var(--accent-soft); color: var(--accent-text); }

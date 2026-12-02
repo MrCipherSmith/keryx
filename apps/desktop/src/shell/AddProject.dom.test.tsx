@@ -159,6 +159,54 @@ test("local project and reference folder selections survive a visit to SSH setti
   expect(opened).toEqual([{ name: "project", path: "/project", references: ["/docs"] }]);
 });
 
+test("the local folder browser can confirm a temporary project and a reference with the system picker unavailable", async () => {
+  const browseRequests: Array<string | undefined> = [];
+  const opened = await renderDialog({
+    chooseFolder: async () => { throw new Error("System chooser unavailable"); },
+    listLocalFolders: async path => {
+      browseRequests.push(path);
+      return path ? directory(path, "/private/tmp") : home;
+    },
+  });
+  await click("Choose project folder…");
+  expect(input("Local folder").value).toBe(home.path);
+  await write("Local folder", "/private/tmp/Project QA");
+  expect(button("Choose Folder").disabled).toBe(true);
+  await click("Go");
+  await click("Choose Folder");
+  expect(input("Project folder").value).toBe("/private/tmp/Project QA");
+  expect(document.activeElement === input("Project folder")).toBe(true);
+  await click("Add reference folder");
+  await click("docs");
+  await click("Choose Folder");
+  await click("Open Project");
+  expect(browseRequests).toEqual([undefined, "/private/tmp/Project QA", undefined, "/home/dev/docs"]);
+  expect(opened).toEqual([{ name: "Project QA", path: "/private/tmp/Project QA", references: ["/home/dev/docs"] }]);
+});
+
+test("the local folder browser can cancel and discard a failed browse without changing the project path", async () => {
+  const opened = await renderDialog({
+    listLocalFolders: async path => {
+      if (path === "/private/denied") throw new Error("Permission denied");
+      return path ? directory(path) : home;
+    },
+  });
+  await write("Project folder", "/project");
+  await click("Choose project folder…");
+  await write("Local folder", "/private/denied");
+  await click("Go");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Permission denied");
+  expect(button("Choose Folder").disabled).toBe(true);
+  await act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  expect(document.activeElement === input("Project folder")).toBe(true);
+  expect(input("Project folder").value).toBe("/project");
+  await click("Choose project folder…");
+  expect(input("Local folder").value).toBe("/project");
+  await click("Choose Folder");
+  await click("Open Project");
+  expect(opened).toEqual([{ name: "project", path: "/project", references: [] }]);
+});
+
 test("an absolute local path opens a project after the native picker is cancelled", async () => {
   let completePick: (path: string | null) => void = () => {};
   let pickerMessage: string | undefined;

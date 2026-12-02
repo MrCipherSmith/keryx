@@ -1,4 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { Dialog } from "../components/ui";
 import { openExternal } from "../platform/commands";
 import type { TelegramAttachment } from "./telegramSession";
@@ -26,7 +27,16 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const name = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const state = attachment?.state;
+  useEffect(() => {
+    const button = closeButton.current;
+    if (!button) return;
+    // Attach and detach replace or disable focused controls. When the browser
+    // returns focus to the page, move it to the stable action in this dialog.
+    const { activeElement, body } = button.ownerDocument;
+    if (activeElement === body || !activeElement?.isConnected) button.focus();
+  }, [state, busy]);
   const run = async (operation: "status" | "attach" | "detach", topicName?: string) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -46,8 +56,8 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
     void run("attach", name.current?.value.trim());
   };
 
-  return <Dialog title="Telegram session" icon="telegram" onClose={onClose}
-    footer={<button className="btn" onClick={onClose}>Close</button>}>
+  return createPortal(<Dialog title="Telegram session" icon="telegram" overlayClassName="telegram-session-overlay" onClose={onClose}
+    footer={<button ref={closeButton} className="btn" onClick={onClose}>Close</button>}>
     {!supported ? <>
       <p>This version of Keryx does not support sharing Desktop sessions. In the terminal, use <code>/channels</code> to connect the bot and <code>/remote-control</code> to share a shell session.</p>
       <button className="btn" onClick={onSettings}>Open Integrations</button>
@@ -68,5 +78,5 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
       </form>
     </>}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
-  </Dialog>;
+  </Dialog>, document.body);
 }

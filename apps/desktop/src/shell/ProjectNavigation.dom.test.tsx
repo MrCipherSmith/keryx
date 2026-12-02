@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
@@ -105,6 +106,12 @@ test("AC6 project tabs read Sessions, Flows, Reviews, Pull requests, Issues, Met
   expect(reviews.textContent).toBe("Reviews, Review waiting on you");
   expect(reviews.title).toBe(`Reviews (${MOD}3) · Review waiting on you`);
   expect(host.querySelectorAll(".review-tab-dot")).toHaveLength(1);
+});
+
+test("the project navigation can wrap to keep all six destinations in the visible pane", () => {
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  const rule = css.match(/^\.project-views\s*\{([^}]*)\}/m)?.[1];
+  expect(rule).toMatch(/(?:^|;)\s*flex-wrap:\s*wrap\s*;/);
 });
 
 test("App preserves tab state and starts a background review from the originating session; AC16 a PR without Flow and review opens one bound session whose /review run shows on the card", () => {
