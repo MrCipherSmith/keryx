@@ -143,6 +143,7 @@ test("the chip row never overflows: chips shrink and truncate, the hint drops fi
   expect(rule(".chip-model")).toMatch(/min-width:\s*0/);
   expect(rule(".send-btn")).toContain("margin-left: auto");
   expect(rule(".send-btn")).toContain("flex: none");
+  expect(rule(".send-btn")).toMatch(/padding:\s*0/);
   expect(css).toMatch(/@container composer \(max-width: \d+px\) \{ \.composer-hint \{ display: none; \} \}/);
   // the shared .truncate class gives the ellipsis
   const comp = ((await import("../styles/components.css", { with: { type: "text" } })) as unknown as { default: string }).default;

@@ -6,6 +6,7 @@ export interface ProjectConfig {
 }
 
 const KEY = "keryx.desktop.projectConfigs";
+const HIDDEN_RECENTS_KEY = "keryx.desktop.hiddenRecentProjects";
 export const absolutePath = (path: unknown): path is string => typeof path === "string" && path.startsWith("/") && !/\p{Cc}/u.test(path);
 
 export function validProject(value: unknown): value is ProjectConfig {
@@ -28,4 +29,39 @@ export function projectConfigs(): ProjectConfig[] {
 
 export function rememberProject(project: ProjectConfig) {
   localStorage.setItem(KEY, JSON.stringify([project, ...projectConfigs().filter(other => other.path !== project.path || other.host !== project.host)]));
+}
+
+// The welcome history blends saved configurations and the host's old path-only history.
+// Dismissing an entry preserves the configuration (including remote references) for reuse.
+export function hiddenRecentProjects(): Set<string> {
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem(HIDDEN_RECENTS_KEY) ?? "[]");
+    return new Set(Array.isArray(items) ? items.filter((item): item is string => typeof item === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function hideRecentProjects(targets: readonly string[]): Set<string> {
+  const hidden = hiddenRecentProjects();
+  for (const target of targets) hidden.add(target);
+  localStorage.setItem(HIDDEN_RECENTS_KEY, JSON.stringify([...hidden]));
+  return hidden;
+}
+
+export function showRecentProject(target: string): void {
+  try {
+    const hidden = hiddenRecentProjects();
+    if (hidden.delete(target)) localStorage.setItem(HIDDEN_RECENTS_KEY, JSON.stringify([...hidden]));
+  } catch {
+    /* Opening a project can still succeed without writable history preferences. */
+  }
+}
+
+export function watchHiddenRecentProjects(update: (hidden: Set<string>) => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === HIDDEN_RECENTS_KEY || event.key === null) update(hiddenRecentProjects());
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
 }
