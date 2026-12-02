@@ -24,7 +24,7 @@ import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { findCommand } from "../acp/commands";
-import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+import { commitChatAttachments, desktopVersion, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -499,7 +499,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onCompact={() => void run("/compact")}
             onDetails={() => setPrefs({ sidePanel: "info" })}
           />
-          <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} version={state.agentVersion} cwd={cwd} busy={state.busy} />
+          <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} cliVersion={state.agentVersion} cwd={cwd} busy={state.busy} />
         </div>
       </section>
       {ask ? (
@@ -578,10 +578,19 @@ function pairText(p: { inputTokens: number; outputTokens: number }): string {
   return `${formatTokens(p.inputTokens)} in · ${formatTokens(p.outputTokens)} out`;
 }
 
-function UsageFooter({ usage, version, cwd, busy, githubAccount, onAccountClick }: {
-  usage: Usage | null; version: string | null; cwd: string; busy: boolean;
+function UsageFooter({ usage, cliVersion, cwd, busy, githubAccount, onAccountClick }: {
+  usage: Usage | null; cliVersion: string | null; cwd: string; busy: boolean;
   githubAccount?: ProjectGitHubAccount; onAccountClick?: () => void;
 }) {
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    void desktopVersion().then(version => {
+      if (current) setAppVersion(version);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, []);
+  const versions = [appVersion && `Desktop ${appVersion}`, cliVersion && `CLI ${cliVersion}`].filter(Boolean).join(" · ");
   const ctx = usage && usage.size > 0 ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : null;
   const turnTitle = usage?.turn ? `This turn: ${pairText(usage.turn)}` : undefined;
   return (
@@ -602,8 +611,7 @@ function UsageFooter({ usage, version, cwd, busy, githubAccount, onAccountClick 
       ) : null}
       <GitStatus cwd={cwd} busy={busy} />
       {githubAccount && <ProjectGitHubAccountButton account={githubAccount} onOpen={onAccountClick} />}
-      <span className="grow" />
-      {version ? <span>keryx {version}</span> : null}
+      {versions && <span className="usage-versions">{versions}</span>}
     </div>
   );
 }

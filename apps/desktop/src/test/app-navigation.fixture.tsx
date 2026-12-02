@@ -75,6 +75,7 @@ mockWindows("project-navigation");
 mockIPC(async (cmd, args) => {
   switch (cmd) {
     case "window_initial_cwd": return cwd;
+    case "plugin:app|version": return "4.3.2";
     case "settings_get": return { recentProjects: [] };
     case "projects_state": return [];
     // The native close dialog's Cancel keeps the same frontend and ACP connection.
@@ -315,6 +316,8 @@ try {
   }
   const composer = host.querySelector<HTMLTextAreaElement>("textarea");
   assert.ok(composer && !composer.disabled, "ACP session composer is ready");
+  await waitFor("separate Desktop and CLI versions in the session footer", () =>
+    host.querySelector(".usage-footer")?.textContent?.includes("Desktop 4.3.2 · CLI 1.0.0") === true);
   assert.ok(host.textContent?.includes("Choose a GitHub account"));
   await React.act(() => namedButton("Manage GitHub accounts").click());
   assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Integrations");

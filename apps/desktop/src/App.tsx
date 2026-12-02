@@ -19,7 +19,7 @@ import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { SettingsView } from "./shell/SettingsView";
 import { Welcome } from "./shell/Welcome";
 import { AddProject } from "./shell/AddProject";
-import { projectConfigs, projectTarget, rememberProject, type ProjectConfig } from "./shell/projectConfig";
+import { projectConfigs, projectTarget, rememberProject, showRecentProject, type ProjectConfig } from "./shell/projectConfig";
 import { UpdateBanner } from "./shell/UpdateBanner";
 import { ReviewBoard, type ReviewTabIndicator } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
@@ -97,6 +97,7 @@ export function App() {
   }, [cwd, welcomeSettings]);
 
   useEffect(() => {
+    if (cwd) showRecentProject(cwd);
     if (cwd && !cwd.startsWith("ssh:")) void settingsAddRecent(cwd).catch(() => {});
     if (cwd === null) void projectRegister(null).catch(() => {});
     if (!isTauri() && cwd !== undefined) {
@@ -108,6 +109,7 @@ export function App() {
   const openLocal = async (folder: string) => {
     if (isTauri()) await projectSwitch(folder);
     else setCwd(folder);
+    showRecentProject(folder);
   };
   const openConfigured = async (project: ProjectConfig) => {
     rememberProject(project);
@@ -337,7 +339,8 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       if (p === identity) return;
       void projectSwitch(p)
         .then((done) => {
-          if (!done) onOpenProject(p);
+          if (done) showRecentProject(p);
+          else onOpenProject(p);
         })
         .catch((e: unknown) => s.notify("error", `Could not open ${basename(p)}: ${e instanceof Error ? e.message : String(e)}`));
     },

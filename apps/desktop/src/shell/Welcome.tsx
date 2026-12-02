@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "../components/BrandMark";
 import { hostKind, settingsGet, type Settings } from "../platform/commands";
-import { basename } from "../lib/format";
+import { basename, errMessage } from "../lib/format";
 import { MOD } from "../lib/prefs";
 import { Icon } from "../components/Icon";
 import { Kbd } from "../components/ui";
 
-import type { ProjectConfig } from "./projectConfig";
+import { hiddenRecentProjects, hideRecentProjects, projectTarget, watchHiddenRecentProjects, type ProjectConfig } from "./projectConfig";
+
+const PREVIEW_COUNT = 5;
+const COLLAPSED_KEY = "keryx.desktop.recentProjectsCollapsed";
 
 export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigured, modalOpen }: {
   onOpen: (cwd: string) => Promise<void>; onSettings: () => void; onAddProject: () => void;
@@ -15,6 +18,15 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigu
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [host, setHost] = useState<string>("");
+  const [hidden, setHidden] = useState(hiddenRecentProjects);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(COLLAPSED_KEY) === "true"; } catch { return false; }
+  });
+  const [showAll, setShowAll] = useState(false);
+  const disclosure = useRef<HTMLButtonElement>(null);
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
+
+  useEffect(() => watchHiddenRecentProjects(setHidden), []);
 
   useEffect(() => {
     void settingsGet()
@@ -43,7 +55,29 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigu
     return () => window.removeEventListener("keydown", onKey);
   }, [modalOpen, onAddProject]);
 
-  const recents = (settings?.recentProjects ?? []).filter(path => !saved.some(project => !project.host && project.path === path));
+  const projects = new Map<string, ProjectConfig | undefined>(saved.map(project => [projectTarget(project), project]));
+  for (const path of settings?.recentProjects ?? []) {
+    if (!projects.has(path)) projects.set(path, undefined);
+  }
+  const recents = [...projects].filter(([key]) => !hidden.has(key));
+  const shown = showAll ? recents : recents.slice(0, PREVIEW_COUNT);
+  const olderCount = recents.length - PREVIEW_COUNT;
+
+  function toggleRecents() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try { localStorage.setItem(COLLAPSED_KEY, String(next)); } catch { /* retain the current view state */ }
+  }
+
+  function removeRecents(targets: string[], nextFocus = disclosure.current) {
+    try {
+      setHidden(hideRecentProjects(targets));
+      setError(null);
+      nextFocus?.focus();
+    } catch (cause) {
+      setError(`Could not update recent projects. ${errMessage(cause)}`);
+    }
+  }
 
   return (
     <div className="welcome">
@@ -69,30 +103,60 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigu
         </button>
 
         <section className="recents" aria-labelledby="recents-h">
-          <h2 id="recents-h">Recent projects</h2>
-          {error ? <p className="recents-empty">{error}</p> : null}
-          {settings && recents.length === 0 && saved.length === 0 ? <p className="recents-empty">Projects you open appear here.</p> : null}
-          {saved.length > 0 && <ul>{saved.map(project => {
-            const target = project.host ? `${project.host}:${project.path}` : project.path;
-            return <li key={target}><button className="recent" onClick={() => void open(() => onOpenConfigured(project))} title={target}>
-              <Icon name={project.host ? "terminal" : "folder"} size={15} /><span className="recent-name">{project.name}</span>
-              <span className="recent-path truncate">{target}</span><Icon name="chevronRight" size={14} className="recent-chev" />
-            </button></li>;
-          })}</ul>}
-          {recents.length > 0 ? (
-            <ul>
-              {recents.map((p) => (
-                <li key={p}>
-                  <button className="recent" onClick={() => void open(() => onOpen(p))} title={p}>
-                    <Icon name="folder" size={15} />
-                    <span className="recent-name">{basename(p)}</span>
-                    <span className="recent-path truncate">{p}</span>
-                    <Icon name="chevronRight" size={14} className="recent-chev" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <div className="recents-head">
+            <h2 id="recents-h">
+              <button type="button" ref={disclosure} className="recents-toggle" aria-expanded={!collapsed}
+                aria-controls="recent-projects" onClick={toggleRecents}>
+                <Icon name={collapsed ? "chevronRight" : "chevronDown"} size={14} /> Recent projects
+              </button>
+            </h2>
+            {!collapsed && settings && recents.length > 0 && (
+              <button type="button" className="btn btn-ghost btn-sm"
+                onClick={() => removeRecents(recents.map(([key]) => key))}>Clear list</button>
+            )}
+          </div>
+          {error && <p className="recents-empty" role="alert">{error}</p>}
+          <div id="recent-projects" hidden={collapsed}>
+            {shown.length > 0 ? <>
+              <ul role="list">
+                {shown.map(([key, project], index) => {
+                  const target = project?.host ? `${project.host}:${project.path}` : key;
+                  const next = shown[index + 1]?.[0] ?? shown[index - 1]?.[0];
+                  return <li key={key}>
+                    <button type="button" className="recent"
+                      onClick={() => void open(() => project ? onOpenConfigured(project) : onOpen(key))} title={target}>
+                      <Icon name={project?.host ? "terminal" : "folder"} size={15} />
+                      <span className="recent-info">
+                        <span className="recent-label">
+                          <span className="recent-name">{project?.name ?? basename(key)}</span>
+                          {project?.host && <span className="recent-ssh">SSH</span>}
+                        </span>
+                        <span className="recent-path">{target}</span>
+                      </span>
+                    </button>
+                    <button type="button" className="icon-btn recent-remove"
+                      ref={button => {
+                        if (button) removeButtons.current.set(key, button);
+                        else removeButtons.current.delete(key);
+                      }}
+                      aria-label={`Remove ${target} from recent projects`}
+                      title="Remove from recent projects" onClick={() => {
+                        const nextButton = next ? removeButtons.current.get(next) : null;
+                        removeRecents([key], nextButton ?? disclosure.current);
+                      }}>
+                      <Icon name="x" size={14} />
+                    </button>
+                  </li>;
+                })}
+              </ul>
+              {olderCount > 0 && (
+                <button type="button" className="btn btn-ghost btn-sm recents-more"
+                  onClick={() => setShowAll(value => !value)}>
+                  {showAll ? "Show less" : `Show ${olderCount} more`}
+                </button>
+              )}
+            </> : settings && <p className="recents-empty">Projects you open appear here.</p>}
+          </div>
         </section>
 
         <footer className="welcome-foot">
