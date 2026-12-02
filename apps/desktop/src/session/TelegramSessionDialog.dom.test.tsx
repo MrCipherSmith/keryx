@@ -31,7 +31,7 @@ afterAll(async () => {
 const shared: TelegramAttachment = { state: "active", topicUrl: "https://t.me/fixture/1" };
 
 function button(label: string): HTMLButtonElement {
-  const result = [...host.querySelectorAll("button")].find(element => element.textContent === label);
+  const result = [...document.querySelectorAll("button")].find(element => element.textContent === label);
   if (!result) throw new Error(`Missing button ${label}`);
   return result;
 }
@@ -58,10 +58,17 @@ async function open(initial: TelegramAttachment, operations: string[]) {
   return trigger;
 }
 
+test("the modal overlay is mounted outside the session pane", async () => {
+  await open(shared, []);
+  const layer = document.querySelector('[role="dialog"]')?.parentElement;
+  expect(layer?.parentElement === document.body).toBe(true);
+  expect(layer?.classList.contains("telegram-session-overlay")).toBe(true);
+});
+
 test("sharing keeps keyboard focus inside the dialog when the topic form disappears", async () => {
   const operations: string[] = [];
   const trigger = await open({ state: "detached" }, operations);
-  const input = host.querySelector("input")!;
+  const input = document.querySelector("input")!;
   expect(document.activeElement).toBe(input);
 
   await act(async () => {
@@ -69,19 +76,19 @@ test("sharing keeps keyboard focus inside the dialog when the topic form disappe
   });
 
   expect(operations).toEqual(["attach"]);
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("This session is shared in Telegram.");
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("This session is shared in Telegram.");
   expect(document.activeElement === button("Close")).toBe(true);
   await act(() => {
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
-  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
 
   await act(() => trigger.click());
-  expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("This session is shared in Telegram.");
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("This session is shared in Telegram.");
   await act(() => button("Close").click());
-  expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
   expect(operations).toEqual(["attach"]);
 });
 
@@ -94,10 +101,10 @@ test("detaching keeps focus when the Detach button gives way to the topic form",
   await act(async () => detach.click());
 
   expect(operations).toEqual(["detach"]);
-  expect(host.querySelector("form")?.contains(button("Share in Telegram"))).toBe(true);
+  expect(document.querySelector("form")?.contains(button("Share in Telegram"))).toBe(true);
   expect(document.activeElement === button("Close")).toBe(true);
   await act(() => button("Close").click());
-  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
   expect(operations).toEqual(["detach"]);
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { Dialog } from "../components/ui";
 import { openExternal } from "../platform/commands";
 import type { TelegramAttachment } from "./telegramSession";
@@ -55,7 +56,7 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
     void run("attach", name.current?.value.trim());
   };
 
-  return <Dialog title="Telegram session" icon="telegram" onClose={onClose}
+  return createPortal(<Dialog title="Telegram session" icon="telegram" overlayClassName="telegram-session-overlay" onClose={onClose}
     footer={<button ref={closeButton} className="btn" onClick={onClose}>Close</button>}>
     {!supported ? <>
       <p>This version of Keryx does not support sharing Desktop sessions. In the terminal, use <code>/channels</code> to connect the bot and <code>/remote-control</code> to share a shell session.</p>
@@ -77,5 +78,5 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
       </form>
     </>}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
-  </Dialog>;
+  </Dialog>, document.body);
 }
