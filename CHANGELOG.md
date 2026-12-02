@@ -5,6 +5,29 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.65] - 2026-12-02
+
+**Keryx Desktop 0.2.28** bundles Keryx 0.4.65.
+
+### Added
+
+- Desktop opens SSH projects from a remote folder chooser. Remote and local projects share the same workspace views, with an SSH badge on remote projects. (#1313, #1351)
+- Review watcher supports a user systemd timer on Linux. Desktop shows the watcher host, backend, interval, and latest poll. (#1363)
+
+### Fixed
+
+- Agent shells use the GitHub account selected for the project. Desktop keeps Issue, Flow, PR, and session actions in the originating checkout, even when multiple checkouts match. (#1347, #1361, #1363)
+- Reviews and Pull requests offer actions for the current review state. Resume retains the original round, range, and deadline. The review preview distinguishes the Desktop round from the package round. (#1348, #1360, #1362, #1365)
+- A saved single-reviewer verdict ends the turn. Desktop clarifies review coverage, history, and budget controls and reports when an interrupted review's selected model is unavailable. (#1352, #1364, #1365)
+- Desktop dismisses stale permission prompts on local or SSH ACP exit, including when a remote child still holds the SSH channel. Issue preparation can resume from its saved session. (#1362, #1367)
+- Desktop preserves drafts, queue edits, and handoff targets. Files and Changes refresh after an agent modifies the worktree, and browser tabs keep their matching page and visible address bar when switching projects. (#1350, #1354, #1363, #1364, #1365)
+- Providers report timeouts and offer Retry. Custom provider forms validate names and URLs. Telegram setup explains how to recover when the local service is incompatible. (#1349, #1367)
+- Desktop restores session and review search and filters, makes closed Issues discoverable, and distinguishes completion checks from PR merge state. Session close actions explain their effect, and windows identify the project, view, and SSH host. (#1349, #1358, #1364, #1365)
+- Desktop accepts absolute project paths, improves inspector and Flow board actions, and reports clipboard failures. (#1350, #1360)
+- Desktop adds a built-in chooser for local project and reference folders and keeps the system picker available. Workspace tabs wrap when a side panel narrows the window, and the Telegram session dialog retains keyboard focus when its attachment changes.
+- OpenAI Responses tools preserve omitted optional arguments. (#1357)
+- Linux review auto-fix works with Git 2.43. Standalone CLI and desktop bundles ship the graph and reviewer schema assets needed to initialize, update, and plan a review. (#1367)
+
 ## [0.4.64] - 2026-11-30
 
 **Keryx Desktop 0.2.27** bundles Keryx 0.4.64.
