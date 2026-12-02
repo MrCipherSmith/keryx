@@ -10,9 +10,13 @@ import type { useFlows } from "./useFlows";
 
 type Flows = ReturnType<typeof useFlows>;
 
+export interface FlowFilters { query: string; owner: string }
+
 interface Props {
   cwd: string;
   initialOpenDir?: string | null;
+  filters: FlowFilters;
+  onFiltersChange: (filters: FlowFilters) => void;
   onOpenIssue?: (dir: string) => void;
   flows: Flows;
   /** Sessions already linked to a flow package, newest first. */
@@ -26,11 +30,10 @@ const LANE_CAP = 30;
 const DONE_CAP = 20;
 const LIST_CAP = 150;
 
-export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession }: Props) {
+export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChange, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession }: Props) {
   const toast = useToast();
   const [creating, setCreating] = useState(false);
-  const [query, setQuery] = useState("");
-  const [owner, setOwner] = useState<string>("");
+  const { query, owner } = filters;
   const [view, setView] = useState<"board" | "list">(() => {
     try {
       return localStorage.getItem("keryx.flows.view") === "list" ? "list" : "board";
@@ -105,17 +108,17 @@ export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, lin
             placeholder="Search by title or #id"
             aria-label="Search flows"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => onFiltersChange({ ...filters, query: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === "Escape" && query) {
                 e.stopPropagation();
-                setQuery("");
+                onFiltersChange({ ...filters, query: "" });
               }
             }}
           />
           <Kbd>⌘F</Kbd>
         </div>
-        <select className="select-compact" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Owner">
+        <select className="select-compact" value={owner} onChange={(e) => onFiltersChange({ ...filters, owner: e.target.value })} aria-label="Owner">
           <option value="">All owners</option>
           {owners.map((o) => (
             <option key={o} value={o}>
@@ -172,10 +175,7 @@ export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, lin
         <EmptyState icon="search" title="No flows match">
           <button
             className="btn"
-            onClick={() => {
-              setQuery("");
-              setOwner("");
-            }}
+            onClick={() => onFiltersChange({ query: "", owner: "" })}
           >
             Clear filters
           </button>
@@ -198,8 +198,7 @@ export function FlowsBoard({ cwd, initialOpenDir = null, flows, onOpenIssue, lin
               const result = await flowsCreate(cwd, title.trim());
               if (!result.ok) throw new Error(result.stderr.trim() || result.stdout.trim() || "The command failed.");
               setCreating(false);
-              setQuery("");
-              setOwner("");
+              onFiltersChange({ query: "", owner: "" });
               await flows.refresh();
             } catch (e) {
               toast({ level: "error", title: "Could not create flow", body: errMessage(e) });

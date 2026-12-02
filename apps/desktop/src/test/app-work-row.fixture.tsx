@@ -180,6 +180,19 @@ try {
   assert.equal(issueSlot(5), "Session", "The session bound to issue #5 is counted on its card");
   assert.equal(issueSlot(6), "Open in session");
 
+  await go("Flows");
+  const flowSearch = () => host.querySelector<HTMLInputElement>('input[aria-label="Search flows"]')!;
+  const setFlowSearch = (value: string) => React.act(async () => {
+    const input = flowSearch();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await setFlowSearch("#500");
+  await go("Sessions");
+  await go("Flows");
+  assert.equal(flowSearch().value, "#500", "Switching views preserves the workspace's Flow search");
+  await setFlowSearch("");
+
   // AC9: Create Flow on a PR with a bound session opens that session with the flow prompt, not sent.
   await go("Pull requests");
   await waitFor("the PR board shows #12", () => slot(12, "flow") !== undefined);

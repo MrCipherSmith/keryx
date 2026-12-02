@@ -564,7 +564,6 @@ test("Pull requests explains the saved result and opens its exact originating se
     baseSha: pr.baseSha, headSha: pr.headSha, reviewed: { baseSha: pr.baseSha, headSha: pr.headSha }, verdict: "approve",
     publication: "pending", coverage: "partial", findings, decision: null, flowId: null, tokens: 100, awaitingAnswer: false,
     archived: false, createdAt: pr.updatedAt, finishedAt: pr.updatedAt, sessionId: "origin" };
-  const reviewed: ReviewCard = { ...pr, localReview: { active: false, ready: true, runState: "completed", sessionId: "origin", runId: attempt.id } };
   const result: ReviewsSnapshot = { ...snapshot([]), reviews: [{
     id: "review-101", number: 101, card: pr, state: "ready", freshness: { kind: "current" }, onHeadMove: "ask", closedAt: null,
     rounds: [{ number: 1, baseSha: pr.baseSha, headSha: pr.headSha, previousRunId: null, attempts: [attempt] }], latestRound: 1,
@@ -572,15 +571,22 @@ test("Pull requests explains the saved result and opens its exact originating se
     sessionId: "origin", runId: attempt.id,
   }] };
   const opened: string[] = [];
-  const props = { onOpenReviewSession: async (id: string) => { opened.push(id); } };
-  const show = (list: ReviewsSnapshot) => render(async () => snapshot([reviewed]), undefined, undefined, undefined, undefined,
+  const reviewLocations: number[] = [];
+  const props = { onOpenReviewSession: async (id: string) => { opened.push(id); },
+    onOpenInReviews: ({ number }: { number: number }) => { reviewLocations.push(number); } };
+  const show = (list: ReviewsSnapshot, card = pr) => render(async () => snapshot([card]), undefined, undefined, undefined, undefined,
     async () => ({ version: 1, runs: [] }), undefined, undefined, { ...props, reviewList: list });
   await show({ ...result, viewer: "other-account" });
   expect(document.querySelector('[aria-label="Local review for #101"]')).toBeNull();
+  expect(button("Run review for #101").disabled).toBe(false);
+  await show(result, { ...pr, headSha: "new-head" });
+  expect(button("Run review for #101").disabled).toBe(false);
   await show(result);
   const reviewHint = document.querySelector('[aria-label="Local review for #101"]')!;
   expect(reviewHint.textContent).toContain("Session · Approve");
   expect(reviewHint.textContent).toContain("some review scope remains unchecked");
+  await click(button("Review · publication pending for #101"));
+  expect(reviewLocations).toEqual([101]);
   await click(button("Open originating session"));
   await click(document.querySelector<HTMLButtonElement>("button.review-card")!);
   const details = [...document.querySelectorAll("summary")].find(item => item.textContent === "Local review · Round 1")!;

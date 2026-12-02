@@ -45,20 +45,18 @@ export function useIssueWork(host: Host, request = requestIssues) {
     const sourceFlow = origin && "flowDir" in origin ? origin.flowDir : undefined;
     const selectedFlow = intent.flowDir ?? sourceFlow;
     const pinned = selected || origin !== undefined;
-    const params = {ref: intent.ref, flowDir: selectedFlow, ...(pinned ? {selectedCwd:cwd} : {})};
+    const params = {ref: intent.ref, flowDir: selectedFlow, selectedCwd: cwd};
     const workspace = await request<IssueWorkspace>(cwd, intent.login, "workspace", params);
     if (signal.aborted) return;
     const projects = workspace.projects.map(p => p.cwd);
-    if (!pinned && projects.length !== 1) {
-      setChoice({ signal, intent, projects });
+    const needsCheckout = workspace.problem?.code === "project_required" || workspace.problem?.code === "project_ambiguous";
+    // Prefer the checkout the user is already in. The backend verifies the match and account.
+    if (!pinned && (needsCheckout || (!workspace.checkout && !projects.includes(cwd) && !workspace.problem))) {
+      if (projects.length === 1 && projects[0] !== cwd) await transfer(projects[0]!, intent);
+      else setChoice({ signal, intent, projects });
       return;
     }
-    const target = pinned ? cwd : projects[0]!;
-    if (target !== cwd) {
-      await transfer(target, intent);
-      return;
-    }
-    if (pinned && workspace.problem && ["project_required", "project_ambiguous", "account_mismatch"].includes(workspace.problem.code)) throw new Error(workspace.problem.message);
+    if (workspace.problem && (needsCheckout || workspace.problem.code === "account_mismatch")) throw new Error(workspace.problem.message);
     const checkout = workspace.checkout?.cwd ?? cwd;
     const originSession = origin && "sessionId" in origin ? origin.sessionId : undefined;
     if (originSession && (workspace.session?.sessionId !== originSession || workspace.session.project.cwd !== checkout))
@@ -89,7 +87,7 @@ export function useIssueWork(host: Host, request = requestIssues) {
       return;
     }
     if (intent.action === "prepare-flow" && !canPrepare) throw new Error(sshHost ? `Update Keryx on ${sshHost} to prepare issue Flows.` : "This session provider cannot prepare issue Flows. Select the bundled Keryx CLI in Settings.");
-    const result = await request<IssueWorkspace>(cwd, intent.login, intent.action, {...params, flowDir, selectedCwd:cwd});
+    const result = await request<IssueWorkspace>(cwd, intent.login, intent.action, {...params, flowDir});
     if (signal.aborted) return;
     const inspecting = intent.action === "open-session" && result.session && result.problem && ["resume_required", "launch_outcome_unknown"].includes(result.problem.code);
     if (result.problem && !inspecting) throw new Error(result.problem.message);
