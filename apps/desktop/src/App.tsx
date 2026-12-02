@@ -40,7 +40,7 @@ import { modelChoices, providerOf } from "./session/Composer";
 import type { IssueOriginRequest } from "./issues/IssueOriginDetail";
 import { IssuesView } from "./issues/IssuesView";
 import { useIssueWork } from "./issues/IssueWork";
-import { FlowsBoard } from "./flows/FlowsBoard";
+import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
 import type { LinkedSession } from "./flows/FlowDetail";
 import { boundSessions, sessionFlags, type SessionSubject } from "./acp/types";
 import { flowPrompt, prFlows, prSubject, reviewLaunchTarget, sendReviewTurn, subjectOpener, withPendingSubjects, type PrFlowOffer, type ReviewTurnTarget, type SubjectSessionTarget } from "./review/prWork";
@@ -283,6 +283,7 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
   const [issueOrigin, setIssueOrigin] = useState<IssueOriginRequest | null>(null);
   const openIssueOrigin = (origin: IssueOriginRequest) => { setIssueOrigin(origin); setView("issues"); };
   const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
+  const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
   const [enrich, setEnrich] = useState(false);
   const runProject = useProjectRunner(cwd, host && s.keryxPath ? "keryx" : s.keryxPath);
@@ -886,7 +887,9 @@ function ProjectWindow({ identity, cwd, config, onAddProject, onOpenProject, onC
       </div>
       {workView === "flows" ? (
         <div className="view" hidden={view !== "flows"}>
-          <FlowsBoard onOpenIssue={dir => openIssueOrigin({flowDir:dir})} initialOpenDir={linkedFlow} cwd={cwd} flows={flows} linkedSessions={linkedSessions} onOpenSession={(card) => void openSessionWith(card.prUrl ?? `.metaproject/flows/${card.dir}`, card)} onWorkOn={(c, target) => void workOn(c, target)} />
+          <FlowsBoard onOpenIssue={dir => openIssueOrigin({flowDir:dir})} initialOpenDir={linkedFlow} cwd={cwd} flows={flows}
+            filters={flowFilters} onFiltersChange={setFlowFilters} linkedSessions={linkedSessions}
+            onOpenSession={(card) => void openSessionWith(card.prUrl ?? `.metaproject/flows/${card.dir}`, card)} onWorkOn={(c, target) => void workOn(c, target)} />
         </div>
       ) : null}
       {issueWork.chooser}

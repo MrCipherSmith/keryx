@@ -35,7 +35,9 @@ mockIPC((command, args) => {
 }, { shouldMockEvents: true });
 
 function ProjectFlows() {
-  return <FlowsBoard cwd={cwd} flows={useFlows(cwd)} linkedSessions={() => []} onWorkOn={() => {}} onOpenSession={() => {}} />;
+  const [filters, setFilters] = React.useState({ query: "", owner: "" });
+  return <FlowsBoard cwd={cwd} flows={useFlows(cwd)} filters={filters} onFiltersChange={setFilters}
+    linkedSessions={() => []} onWorkOn={() => {}} onOpenSession={() => {}} />;
 }
 const host = document.createElement("div");
 document.body.append(host);

@@ -334,6 +334,43 @@ test("AC3 switching viewer while opening a private issue invalidates the workspa
   expect(opened).toEqual([]);
 });
 
+test("an Issues board action opens work in its matching checkout even with another checkout available", async () => {
+  const { useIssueWork } = await import("./IssueWork");
+  const cwd = "/checkout";
+  const project = { cwd };
+  const projects = [{cwd: "/other/checkout"}, project];
+  const flow = { flowDir: "525-measure-cpu", cwd, status: "ready" };
+  const session = { sessionId: "existing-issue-session", project };
+  const opened: string[] = [];
+  let matchesCheckout = true;
+  const request: typeof requestIssues = async <T,>(_cwd: string, _login: string, action: IssuesAction, args: object) => {
+    expect(_cwd).toBe(cwd);
+    expect(args).toMatchObject({ selectedCwd: cwd });
+    if (!matchesCheckout) return { viewer, projects: [{cwd: "/other/checkout"}, {cwd: "/third/checkout"}], flows: [],
+      problem: { code: "project_ambiguous", message: "Choose a matching checkout." } } as T;
+    return { viewer, projects, flows: [flow], session, ...(action === "workspace" ? { launch: { flow } } : {}) } as T;
+  };
+  function Work() {
+    const work = useIssueWork({
+      cwd, ready: false, canPrepare: true, notifyError: () => {},
+      showSession: async id => { opened.push(id); }, showFlow: dir => { opened.push(dir); },
+    }, request);
+    return createElement("div", null, work.chooser,
+      createElement("button", { onClick: () => void work.run({ action: "open-session", login: viewer.login, ref: issue.ref }) }, "Open session"),
+      createElement("button", { onClick: () => void work.run({ action: "open-flow", login: viewer.login, ref: issue.ref }) }, "Open Flow"));
+  }
+  await act(async () => { root.render(createElement(Work)); });
+  await click(button("Open session"));
+  await click(button("Open Flow"));
+  expect(opened).toEqual([session.sessionId, flow.flowDir]);
+  expect(host.textContent).not.toContain("Choose the issue checkout");
+  matchesCheckout = false;
+  await click(button("Open session"));
+  expect(host.textContent).toContain("Choose the issue checkout");
+  expect(button("/other/checkout").disabled).toBe(false);
+  expect(opened).toHaveLength(2);
+});
+
 test("AC4 discussion pages retain chronological order through an overlapping page and a retry", async () => {
   const cursors: (string | null)[] = [];
   const comment = (id: number, body = "Comment " + id) => ({

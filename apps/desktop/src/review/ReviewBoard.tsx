@@ -24,7 +24,7 @@ import { ReviewFilters, filterSummary } from "./ReviewFilters";
 import { ReviewResults } from "./ReviewResults";
 import type { ReviewLaunchModel } from "./ReviewLaunchDialog";
 import type { PrWork } from "./PrWorkRow";
-import { badgeWithSessionActivity, prReviewAction, prSubject, prWorkIndex, sessionBadge, type PrFlowOffer } from "./prWork";
+import { badgeWithSessionActivity, prReviewAction, prSubject, prWorkIndex, reviewSlotState, sessionBadge, type PrFlowOffer } from "./prWork";
 import type { SessionMark } from "../session/reducer";
 import type { SessionInfo } from "../acp/types";
 import { readReviewFilters, readReviewGrouping, reviewFilterKey, saveReviewFilters, saveReviewGrouping } from "./reviewFilterStorage";
@@ -120,6 +120,18 @@ const holdsAllOpen = (state: string, period?: number) => !period && (state === "
 const DEFAULT_SCOPE = `${stateQuery(EMPTY_FILTERS.state)}/`;
 const NO_SESSIONS: readonly SessionInfo[] = [];
 const NO_OFFERS: readonly PrFlowOffer[] = [];
+
+/** An older CLI can return the saved attempt through Reviews without projecting its status on the PR card. */
+function withSavedReviewBadge(card: ReviewCard, attempt: ReviewAttemptSummary | undefined): ReviewCard {
+  if (reviewSlotState(card.localReview) || !attempt?.reviewed || attempt.archived || !sameRange(card, attempt.reviewed) ||
+      (attempt.state !== "completed" && attempt.state !== "partial" && attempt.state !== "budget")) return card;
+  return { ...card, localReview: { active: false, ready: true, runState: attempt.state, runId: attempt.id,
+    ...(attempt.sessionId && { sessionId: attempt.sessionId }),
+    ...(attempt.source !== "existing" && { source: attempt.source }),
+    ...(attempt.publication === "pending" && { publicationPending: true }),
+    ...(attempt.publication === "published" && { published: {} }),
+  } };
+}
 
 export function ReviewBoard(props: Props) {
   return <ProjectBoard key={JSON.stringify([props.cwd, props.expectedViewer?.toLowerCase()])} {...props} />;
@@ -451,12 +463,26 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
   const [receiptVersion, setReceiptVersion] = useState(0);
   const viewer = snapshot?.viewer;
   const repositoryId = snapshot?.repositoryId;
+  const savedForCard = useMemo(() => {
+    const results = new Map<number, { attempt: ReviewAttemptSummary; revision: ReviewCard }>();
+    if (reviewList && reviewList.repositoryId === repositoryId && reviewList.viewer.toLowerCase() === viewer?.toLowerCase()) {
+      for (const review of reviewList.reviews) {
+        const attempt = savedReviewAttempt(review);
+        if (attempt && review.card && !review.archived) results.set(review.number, { attempt, revision: review.card });
+      }
+    }
+    return (item: ReviewCard) => {
+      const saved = results.get(item.number);
+      return saved && sameRange(item, saved.revision) ? saved.attempt : undefined;
+    };
+  }, [reviewList, repositoryId, viewer]);
+  const cardsWithReviews = useMemo(() => snapshot?.cards.map(card => withSavedReviewBadge(card, savedForCard(card))) ?? [], [snapshot, savedForCard]);
   useEffect(() => {
     if (viewer && repositoryId) return subscribeReviewReads(viewer, repositoryId, undefined, () => setReceiptVersion(n => n + 1));
   }, [viewer, repositoryId]);
   const visible = useMemo(() => {
     if (!snapshot) return [];
-    return filterReviews(snapshot.cards, filters, q, snapshot.viewer).map(card => {
+    return filterReviews(cardsWithReviews, filters, q, snapshot.viewer).map(card => {
       const origin = card.localReview?.sessionId;
       const localReview = badgeWithSessionActivity(card.localReview, origin ? sessionMarks?.[origin] : undefined);
       if (localReview !== card.localReview) card = { ...card, localReview };
@@ -464,7 +490,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
       const ids = unreadIds(snapshot, card);
       return ids.length === card.addressedReplyIds.length ? card : { ...card, addressedReplyIds: ids };
     });
-  }, [snapshot, filters, q, receiptVersion, sessionMarks]);
+  }, [snapshot, cardsWithReviews, filters, q, receiptVersion, sessionMarks]);
   // Receipts and discussion notes change after the load that seeded the carried set, so the shown snapshot is judged here.
   const attentionPrs = useMemo(() => {
     const next = new Set(carriedAttention);
@@ -483,7 +509,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     if (snapshot && !stale && (attentionPrs.size !== carriedAttention.size || [...attentionPrs].some(n => !carriedAttention.has(n)))) setCarriedAttention(attentionPrs);
   }, [snapshot, stale, attentionPrs, carriedAttention]);
   const active = filterSummary(filters);
-  const card = selected === null ? null : snapshot?.cards.find((c) => c.number === selected.number);
+  const card = selected === null ? null : cardsWithReviews.find((c) => c.number === selected.number);
   const error = read.scope === scope ? read.error : "";
   const loading = read.scope !== scope || read.loading;
   const warningKey = snapshot?.warnings.length
@@ -610,19 +636,6 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     const bySession = new Map(flowOffers.map(offer => [offer.sessionId, offer]));
     return (bound: readonly SessionInfo[]) => bound.map(session => bySession.get(session.sessionId)).find(offer => offer !== undefined);
   }, [flowOffers]);
-  const savedForCard = useMemo(() => {
-    const results = new Map<number, { attempt: ReviewAttemptSummary; revision: ReviewCard }>();
-    if (reviewList && reviewList.repositoryId === boardRepositoryId && reviewList.viewer.toLowerCase() === boardViewer?.toLowerCase()) {
-      for (const review of reviewList.reviews) {
-        const attempt = savedReviewAttempt(review);
-        if (attempt && review.card && !review.archived) results.set(review.number, { attempt, revision: review.card });
-      }
-    }
-    return (item: ReviewCard) => {
-      const saved = results.get(item.number);
-      return saved && sameRange(item, saved.revision) ? saved.attempt : undefined;
-    };
-  }, [reviewList, boardRepositoryId, boardViewer]);
   const work = useMemo<PrWork>(() => ({ repo: workRepo, ...(repositoryId && { repositoryId }), index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession,
     flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard }),
     [workRepo, repositoryId, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession, flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard]);
