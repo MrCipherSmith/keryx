@@ -140,7 +140,9 @@ pub fn run_status(keryx: &Path, dir: &Path, env: &HashMap<String, String>) -> Op
 
 #[tauri::command]
 pub async fn app_update_check(app: AppHandle) -> Result<Option<UpdateCheck>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    #[cfg(target_os = "macos")]
+    let menu_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let Some(dir) = running_install_dir() else { return Ok(None) };
         let env = app.state::<AppState>().environment().clone();
         let keryx = locate_keryx(&app, &env)?;
@@ -148,13 +150,20 @@ pub async fn app_update_check(app: AppHandle) -> Result<Option<UpdateCheck>, Str
         Ok(run_status(&keryx, &dir, &env).map(|s| decide(&current, &s)))
     })
     .await
-    .map_err(|e| format!("update check failed: {e}"))?
+    .map_err(|e| format!("update check failed: {e}"))?;
+    #[cfg(target_os = "macos")]
+    crate::session_menu::set_update_available(&menu_app, matches!(&result, Ok(Some(check)) if check.available));
+    result
 }
 
 #[tauri::command]
 pub async fn app_update_run(app: AppHandle) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // The banner and the status menu can both request the same relaunch.
+    static UPDATING: AtomicBool = AtomicBool::new(false);
+    if UPDATING.swap(true, Ordering::AcqRel) { return Ok(()); }
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    let launched = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let dir = running_install_dir().ok_or("This app does not run from a Keryx.app bundle; nothing to update.")?;
         let env = handle.state::<AppState>().environment().clone();
         let keryx = locate_keryx(&handle, &env)?;
@@ -179,7 +188,12 @@ pub async fn app_update_run(app: AppHandle) -> Result<(), String> {
         Ok(())
     })
     .await
-    .map_err(|e| format!("update failed: {e}"))??;
+    .map_err(|e| format!("update failed: {e}"))
+    .and_then(|result| result);
+    if let Err(error) = launched {
+        UPDATING.store(false, Ordering::Release);
+        return Err(error);
+    }
     app.exit(0);
     Ok(())
 }

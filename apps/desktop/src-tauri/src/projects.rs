@@ -793,6 +793,22 @@ pub fn on_close_requested(app: &AppHandle, window: &Window, api: &CloseRequestAp
 
 /// A menu Quit applies to the workspace in every window. No work can stay in a process that exits.
 pub fn request_quit(app: &AppHandle) {
+    request_exit_action(app, ExitAction::Quit);
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn request_update(app: &AppHandle) {
+    request_exit_action(app, ExitAction::Update);
+}
+
+#[derive(Clone, Copy)]
+enum ExitAction {
+    Quit,
+    #[cfg(target_os = "macos")]
+    Update,
+}
+
+fn request_exit_action(app: &AppHandle, action: ExitAction) {
     let state = app.state::<ProjectWindows>();
     if state.quitting.swap(true, Ordering::SeqCst) {
         return;
@@ -801,15 +817,24 @@ pub fn request_quit(app: &AppHandle) {
     let window = app.windows().into_values().find(|window| window.is_focused().unwrap_or(false));
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let answer = choose_close(app.clone(), window, "Quit Keryx?".into(), work, QUIT_APP, false).await;
-        if matches!(answer.as_ref(), Ok(MessageDialogResult::Custom(action)) if action == QUIT_APP) {
-            app.exit(0);
-        } else {
-            if let Err(error) = answer {
-                app.dialog().message(error).title("Could not quit Keryx").show(|_| {});
-            }
-            app.state::<ProjectWindows>().quitting.store(false, Ordering::SeqCst);
+        let (title, label) = match action {
+            ExitAction::Quit => ("Quit Keryx?", QUIT_APP),
+            #[cfg(target_os = "macos")]
+            ExitAction::Update => ("Update and relaunch Keryx?", "Update and relaunch"),
+        };
+        let result = match choose_close(app.clone(), window, title.into(), work, label, false).await {
+            Ok(MessageDialogResult::Custom(chosen)) if chosen == label => match action {
+                ExitAction::Quit => { app.exit(0); return; }
+                #[cfg(target_os = "macos")]
+                ExitAction::Update => crate::appupdate::app_update_run(app.clone()).await,
+            },
+            Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            app.dialog().message(error).title(label).show(|_| {});
         }
+        app.state::<ProjectWindows>().quitting.store(false, Ordering::SeqCst);
     });
 }
 

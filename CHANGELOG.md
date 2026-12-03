@@ -5,6 +5,16 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.68] - 2026-12-04
+
+**Keryx Desktop 0.2.32** bundles Keryx CLI 0.4.68.
+
+### Added
+
+- The macOS menu bar shows active sessions, outstanding questions and approvals. Select a session to open it, quit Desktop from the menu, or update and relaunch when a newer Desktop release is available.
+- Desktop Info shows session attention, agent settings, connection and Git details, and Desktop and CLI versions. The shell CLI now reports the effective reasoning effort to Desktop when a session opens and when you change it with `/reasoning`.
+- Desktop can unlock a passphrase-protected SSH key while adding a remote project.
+
 ## [0.4.67] - 2026-12-03
 
 **Keryx Desktop 0.2.31** bundles Keryx CLI 0.4.67.
