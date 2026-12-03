@@ -754,6 +754,31 @@ button { font: inherit; }
   .settings-panel { padding: var(--sp-4); }
 }
 
+.projects-settings-heading {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3);
+}
+.projects-settings-heading + .settings-group, .projects-settings-heading + p,
+.projects-settings-heading ~ .settings-group { margin-top: var(--sp-5); }
+.projects-settings-heading ~ .settings-group > h3 {
+  font-size: var(--fs-sm); color: var(--fg-muted); font-weight: 650;
+}
+.projects-settings-list {
+  display: grid; list-style: none; padding: 0; margin: 0;
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+}
+.projects-settings-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+}
+.projects-settings-row + .projects-settings-row { border-top: 1px solid var(--border); }
+.projects-settings-identity { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+.projects-settings-name, .projects-settings-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+}
+.projects-settings-name .icon, .projects-settings-status { color: var(--fg-muted); }
+.projects-settings-status { font-size: var(--fs-xs); }
+.projects-settings-row > [role="alert"], .projects-settings-row > [role="status"] { flex-basis: 100%; }
+
 /* ---------------- narrow windows ---------------- */
 @media (max-width: 999px) {
   .suggestions { grid-template-columns: 1fr; }

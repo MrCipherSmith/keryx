@@ -5,6 +5,18 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.67] - 2026-12-03
+
+**Keryx Desktop 0.2.31** bundles Keryx CLI 0.4.67.
+
+### Added
+
+- Manage local and SSH projects in Settings → Projects or from the title-bar project menu. Open, configure, rename, and remove saved projects. Removing a project preserves its folder and saved sessions.
+
+### Fixed
+
+- SSH projects can browse Issues and Pull requests using a GitHub account on the computer running Desktop. Select an account in Project Settings even when repository discovery fails. SSH aliases are resolved on the server, and a repository can be entered manually.
+
 ## [0.4.66] - 2026-12-03
 
 **Keryx Desktop 0.2.30** bundles Keryx CLI 0.4.66. This release contains Desktop fixes.

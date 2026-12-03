@@ -504,13 +504,13 @@ async fn choose_close(app: AppHandle, window: Option<Window>, title: String, wor
     }).await.map_err(|error| error.to_string())
 }
 
-async fn confirm_project_close(app: AppHandle, target: String, owner: Window, prompt_parent: Window, scope: CloseScope, work: Option<ExitWork>) -> Result<(), String> {
+async fn confirm_project_close(app: AppHandle, target: String, owner: Window, prompt_parent: Window, scope: CloseScope, work: Option<ExitWork>, removing: bool) -> Result<bool, String> {
     let state = app.state::<ProjectWindows>();
     let (summary, title) = {
         let mut inner = state.inner.lock().unwrap();
         let entry = inner.by_label.get_mut(&target).ok_or("This project is already closed.")?;
         if entry.closing {
-            return Ok(());
+            return Ok(false);
         }
         if let Some(work) = work {
             entry.work = work;
@@ -518,21 +518,22 @@ async fn confirm_project_close(app: AppHandle, target: String, owner: Window, pr
         entry.closing = true;
         let project = entry.cwd.as_deref().and_then(|cwd| cwd.rsplit(['/', '\\']).find(|part| !part.is_empty()));
         let title = match project {
+            Some(project) if removing => format!("Remove project {project}?"),
             Some(project) => format!("Close project {project}?"),
             None => "Close this window?".into(),
         };
         (entry.work, title)
     };
-    let answer = choose_close(app.clone(), Some(prompt_parent), title, summary, CLOSE_PROJECT, scope != CloseScope::Background).await;
+    let answer = choose_close(app.clone(), Some(prompt_parent), title, summary, CLOSE_PROJECT, !removing && scope != CloseScope::Background).await;
     let result = match answer {
         Ok(MessageDialogResult::Custom(action)) if action == CLOSE_PROJECT || action == KEEP_BACKGROUND => {
             let keep = action == KEEP_BACKGROUND;
             let app = app.clone();
             let target = target.clone();
             tauri::async_runtime::spawn_blocking(move || finish_project_close(&app, &target, &owner, scope, keep))
-                .await.map_err(|error| error.to_string()).and_then(|result| result)
+                .await.map_err(|error| error.to_string()).and_then(|result| result).map(|_| !keep)
         }
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(false),
         Err(error) => Err(error),
     };
     if let Some(entry) = state.inner.lock().unwrap().by_label.get_mut(&target) {
@@ -585,7 +586,7 @@ pub fn on_close_requested(app: &AppHandle, window: &Window, api: &CloseRequestAp
     let app = app.clone();
     let window = window.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = confirm_project_close(app.clone(), closing, window.clone(), window.clone(), CloseScope::Window, None).await {
+        if let Err(error) = confirm_project_close(app.clone(), closing, window.clone(), window.clone(), CloseScope::Window, None, false).await {
             app.dialog().message(error).title("Could not close the project").parent(&window).show(|_| {});
         }
     });
@@ -669,14 +670,41 @@ pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, Proje
 #[tauri::command]
 pub async fn project_request_close(app: AppHandle, webview: Webview, work: ExitWork) -> Result<(), String> {
     let window = webview.window();
-    confirm_project_close(app, webview.label().into(), window.clone(), window, CloseScope::Project, Some(work)).await
+    confirm_project_close(app, webview.label().into(), window.clone(), window, CloseScope::Project, Some(work), false).await.map(|_| ())
 }
 
 #[tauri::command]
 pub async fn project_request_background_close(app: AppHandle, webview: Webview, cwd: String) -> Result<(), String> {
     let target = app.state::<ProjectWindows>().inner.lock().unwrap().background_view(&cwd)?;
     let owner = app.get_webview(&target).ok_or("This project is already closed.")?.window();
-    confirm_project_close(app, target, owner, webview.window(), CloseScope::Background, None).await
+    confirm_project_close(app, target, owner, webview.window(), CloseScope::Background, None, false).await.map(|_| ())
+}
+
+/// Stop the registered view before forgetting its catalog entry. The folder and any
+/// saved sessions remain on disk. Refuse ambiguous multi-window removals.
+#[tauri::command]
+pub async fn project_remove(app: AppHandle, webview: Webview, cwd: String) -> Result<bool, String> {
+    let active = {
+        let state = app.state::<ProjectWindows>();
+        let inner = state.inner.lock().unwrap();
+        let mut views = inner.by_label.iter().filter(|(_, entry)| entry.cwd.as_deref() == Some(&cwd));
+        let active = views.next().map(|(label, _)| {
+            let scope = if inner.is_front(label) { CloseScope::Project } else { CloseScope::Background };
+            (label.clone(), scope)
+        });
+        if views.next().is_some() {
+            return Err("This project is open in more than one window. Close the other copies, then try again.".into());
+        }
+        active
+    };
+    if let Some((target, scope)) = active {
+        let owner = app.get_webview(&target).ok_or("The project closed. Try removal again.")?.window();
+        if !confirm_project_close(app.clone(), target, owner, webview.window(), scope, None, true).await? {
+            return Ok(false);
+        }
+    }
+    crate::settings::change_project_catalog(app, cwd, true).await?;
+    Ok(true)
 }
 
 /// The window title this view wants; applied while it is in front, and again whenever it comes back.

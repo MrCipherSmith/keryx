@@ -3,15 +3,18 @@ import type { IssueRef } from "../../../../src/integrations/issues-contract";
 import type { SessionInfo } from "../acp/types";
 import { errMessage } from "../lib/format";
 import { listGitHubAccounts, type GitHubAccount } from "../platform/githubAccounts";
+import type { requestIssues } from "../platform/issues";
 import { IssueOriginDetail, type IssueOriginRequest } from "./IssueOriginDetail";
 import { IssuesBoard } from "./IssuesBoard";
 import type { WorkAction } from "./IssueWork";
 
-export function IssuesView({cwd, preferred, projectLogin, onWork, onViewerChange, onSettings, origin, onCloseOrigin, sessions}: {
+export function IssuesView({cwd, preferred, projectLogin, onWork, onViewerChange, onSettings, origin, onCloseOrigin, sessions, request, readOnly}: {
   origin?: IssueOriginRequest | null; onCloseOrigin?: () => void;
   /** The project's sessions, for the issue work row's session slot. */
   sessions?: readonly SessionInfo[];
   cwd: string; preferred?: string; projectLogin?: string; onSettings: () => void;
+  request?: typeof requestIssues | undefined;
+  readOnly?: boolean;
   onViewerChange: (login?: string) => void;
   onWork: (login: string, action: WorkAction, issue: IssueRef, flowDir?: string, origin?: IssueOriginRequest) => Promise<void>;
 }) {
@@ -47,9 +50,9 @@ export function IssuesView({cwd, preferred, projectLogin, onWork, onViewerChange
       {accounts.map(account => <option key={account.login}>{account.login}</option>)}
     </select></label>}
       {origin && onCloseOrigin
-        ? <IssueOriginDetail key={JSON.stringify([cwd,login,origin])} cwd={cwd} login={login} origin={origin} close={onCloseOrigin} onAccessDenied={invalidateWork}
+        ? <IssueOriginDetail key={JSON.stringify([cwd,login,origin])} cwd={cwd} login={login} origin={origin} close={onCloseOrigin} onAccessDenied={invalidateWork} request={request}
             onWork={(action, issue, source) => onWork(login, action, issue, undefined, source)} />
-        : <IssuesBoard key={JSON.stringify([cwd,login])} cwd={cwd} login={login} onSettings={onSettings} onAccessDenied={invalidateWork} {...(sessions ? {sessions} : {})}
+        : <IssuesBoard key={JSON.stringify([cwd,login])} cwd={cwd} login={login} onSettings={onSettings} onAccessDenied={invalidateWork} request={request} readOnly={readOnly} {...(sessions ? {sessions} : {})}
         onWork={(action, issue, flowDir) => onWork(login, action, issue, flowDir)} />}</>}
     {!loaded && <p role="status">Loading GitHub accounts…</p>}
     {loaded && !login && <div role="status"><p>{error || "Connect a GitHub account to view issues."}</p>

@@ -22,6 +22,7 @@ let stops = 0;
 let disconnects = 0;
 const recent: unknown[] = [];
 const registered: unknown[] = [];
+const removedProjects: string[] = [];
 let initialize: { fs?: { readTextFile: boolean }; _meta?: { keryx?: Record<string, unknown> } } | undefined;
 let session: { cwd?: string; mcpServers?: unknown[] } | undefined;
 const reads: string[] = [];
@@ -29,6 +30,7 @@ const boardReads: string[] = [];
 const githubReads: { surface: string; login: string }[] = [];
 let binding = "remote-reader";
 let accountAvailable = true;
+let discoverable = false;
 const linked: string[] = [];
 mockWindows("ssh-workspace");
 mockIPC(async (cmd, args) => {
@@ -39,12 +41,16 @@ mockIPC(async (cmd, args) => {
     case "acp_stop": stops++; return;
     case "project_switch": target = (args as { cwd: string }).cwd; return;
     case "project_register": registered.push((args as { cwd: string }).cwd); return;
+    case "ssh_github_repositories": {
+      assert.equal((args as {cwd: string}).cwd, projectTarget(ssh));
+      return discoverable ? ["remote/project"] : [];
+    }
     case "flows_list":
       assert.equal((args as {cwd: string}).cwd, ssh.path);
       return [{ id: "245", dir: "245-remote", idValid: true, title: "SSH workspace flow", status: "ready" }];
     case "github_accounts": {
       const request = args as { action: string; cwd?: string; login?: string; boundLogin?: string };
-      if (!request.cwd && request.action === "list") return { accounts: [{ login: "mac-user", active: true }] };
+      if (!request.cwd && request.action === "list") return { accounts: [{ login: "mac-user", active: true }, { login: "mac-second", active: false }] };
       assert.equal(request.cwd, projectTarget(ssh));
       if (request.action === "bind") {
         assert.equal(request.login, "remote-second");
@@ -57,22 +63,25 @@ mockIPC(async (cmd, args) => {
           ...(accountAvailable ? [{ login: "remote-second", active: false, state: "success" }] : []),
         ] };
       }
-      return { configured: true, eligible: true, login: binding };
+      return { configured: true, eligible: discoverable, login: binding };
     }
     case "issues_request": {
-      const request = args as { cwd: string; login: string };
+      const request = args as { cwd: string; login: string; localGithub?: { repository: string; login: string } };
       assert.equal(request.cwd, ssh.path);
+      if (request.login.startsWith("mac-")) assert.deepEqual(request.localGithub, { repository: "remote/project", login: request.login });
       githubReads.push({ surface: "issues", login: request.login });
       return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, items: [], nextCursor: null, incomplete: false };
     }
     case "review_board": {
       assert.equal((args as {cwd: string}).cwd, ssh.path);
-      const reviews = (args as {reviewsOnly?: boolean}).reviewsOnly;
+      const {reviewsOnly: reviews, localGithub} = args as {reviewsOnly?: boolean; localGithub?: { repository: string; login: string }};
       const surface = reviews ? "reviews" : "pull requests";
       boardReads.push(surface);
-      githubReads.push({ surface, login: binding });
+      if (localGithub) assert.equal(localGithub.repository, "remote/project");
+      const login = localGithub?.login ?? binding;
+      githubReads.push({ surface, login });
       return { version: 1, repo: "remote/project", repositories: ["remote/project"], repositoryId: "remote-id",
-        viewer: binding, fetchedAt: "2026-11-28T00:00:00Z", warnings: [], reviews: [], cards: [], truncated: false };
+        viewer: login, fetchedAt: "2026-11-28T00:00:00Z", warnings: [], reviews: [], cards: [], truncated: false };
     }
     case "ssh_list_folders": {
       const {host, path} = args as {host: string; path: string};
@@ -88,7 +97,11 @@ mockIPC(async (cmd, args) => {
       }
       return {projects: [], warnings: []};
     }
-    case "settings_get": return { recentProjects: [] };
+    case "settings_get": return { recentProjects: [], removedProjects };
+    case "project_remove":
+      removedProjects.push((args as { cwd: string }).cwd);
+      await emit("projects://catalog", { recentProjects: [], removedProjects: [...removedProjects] });
+      return true;
     case "settings_add_recent": recent.push(args); return;
     case "version_check": return { ok: true };
     case "acp_start": starts.push(args); return { keryxPath: "ssh", canFallBack: false };
@@ -166,7 +179,7 @@ try {
   assert.ok(host.querySelector(".code-run"), "A user can run the code block in the remote terminal");
   assert.deepEqual(reads, []);
   assert.deepEqual(recent, []);
-  const remoteButton = host.querySelector('nav.rail [aria-label="project, SSH to qa-host"]');
+  const remoteButton = host.querySelector('nav.rail [aria-label="Remote workspace, SSH to qa-host"]');
   const localButton = host.querySelector('nav.rail [aria-label="project, working"]');
   assert.ok(remoteButton?.querySelector(".rail-ssh-badge"));
   assert.ok(localButton);
@@ -178,11 +191,37 @@ try {
   await React.act(() => views[2]!.click());
   assert.ok(boardReads.includes("reviews"), "The Reviews tab reads the SSH checkout");
   await React.act(() => views[3]!.click());
-  assert.ok(boardReads.includes("pull requests"), "Pull requests reads the same checkout");
+  assert.match(host.querySelector('.project-content .view:not([hidden])')?.textContent ?? "", /Choose a GitHub repository/);
+  await clickNamed("GitHub · @mac-user on this computer");
+  const localPicker = [...host.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')]
+    .find(select => select.parentElement?.textContent?.startsWith("GitHub account on this computer"));
+  assert.ok(localPicker, "Local accounts can be selected even when the remote CLI considers the checkout ineligible");
+  const repository = host.querySelector<HTMLInputElement>('[role="dialog"] input');
+  assert.ok(repository);
+  await React.act(async () => {
+    localPicker.value = "mac-second";
+    localPicker.dispatchEvent(new Event("change", { bubbles: true }));
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(repository, "https://github.com/remote/project.git");
+    repository.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await clickNamed("Save GitHub connection", '[role="dialog"] button');
+  await clickNamed("Close", '[role="dialog"] button');
+  assert.ok(githubReads.some(read => read.surface === "pull requests" && read.login === "mac-second"));
   await React.act(() => views[4]!.click());
+  assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "mac-second"));
+  await clickNamed("GitHub · @mac-second on this computer");
+  const location = host.querySelector<HTMLSelectElement>('[role="dialog"] select');
+  assert.ok(location);
+  await React.act(async () => { location.value = "remote"; location.dispatchEvent(new Event("change", { bubbles: true })); });
+  await clickNamed("Save GitHub connection", '[role="dialog"] button');
+  await clickNamed("Close", '[role="dialog"] button');
+  discoverable = true;
+  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
   assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "remote-reader"));
   await clickNamed("GitHub · @remote-reader on qa-host");
-  const pick = host.querySelector<HTMLSelectElement>('[role="dialog"] select');
+  const pick = [...host.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')]
+    .find(select => select.parentElement?.textContent?.startsWith("GitHub account on qa-host"));
   assert.ok(pick);
   assert.equal(pick.value, "remote-reader");
   assert.deepEqual([...pick.options].map(option => option.value), ["", "remote-reader", "remote-second"]);
@@ -213,6 +252,26 @@ try {
   await clickNamed("Choose folder");
   assert.deepEqual(linked, ["/srv"], "Linked checkouts are picked on the same SSH host");
   await clickNamed("Close", '[role="dialog"] button');
+  await click(".project-switcher");
+  await clickNamed("Manage Projects", '[role="menuitem"]');
+  assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Projects");
+  assert.match(host.querySelector('[aria-label="Local projects"]')?.textContent ?? "", /Saved|In background/);
+  assert.match(host.querySelector('[aria-label="SSH projects"]')?.textContent ?? "", /Remote workspaceOpen/);
+  await click('[aria-label="SSH projects"] [aria-label="Rename"]');
+  const rename = host.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+  assert.ok(rename);
+  const input = rename.querySelector("input")!;
+  await React.act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed SSH");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await React.act(() => rename.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  assert.equal(host.querySelector(".project-switcher .truncate")?.textContent, "Renamed SSH");
+  assert.ok(host.querySelector('nav.rail [aria-label="Renamed SSH, SSH to qa-host"] .rail-ssh-badge'));
+  await click('[aria-label="Local projects"] [aria-label="Remove from Keryx"]');
+  await clickNamed("Cancel", '[role="dialog"] button');
+  assert.deepEqual(removedProjects, []);
+  await click('button[aria-label="Close Settings"]');
   const originalStops = stops;
   await click('nav.rail [aria-label="Add a project"]');
   const cancelAdd = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel");
@@ -240,6 +299,15 @@ try {
   await React.act(() => root.render(null));
   await renderApp();
   assert.ok(host.querySelector(".welcome-open"), "Without an open local project, Disconnect returns to Welcome.");
+  assert.ok(host.querySelector('.recent[title="qa-host:/srv/project"]'));
+  await clickNamed("Settings");
+  await clickNamed("Projects", '[role="tab"]');
+  await click('[aria-label="SSH projects"] [aria-label="Remove from Keryx"]');
+  await clickNamed("Remove from Keryx", '[role="dialog"] button');
+  assert.deepEqual(removedProjects, [projectTarget(ssh)]);
+  assert.equal(host.querySelector('[aria-label="SSH projects"]'), null);
+  await click('button[aria-label="Close Settings"]');
+  assert.equal(host.querySelector('.recent[title="qa-host:/srv/project"]'), null);
 } finally {
   await React.act(() => root.unmount());
   clearMocks();

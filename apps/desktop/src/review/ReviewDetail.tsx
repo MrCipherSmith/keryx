@@ -28,6 +28,7 @@ import "./ReviewDetail.css";
 export type { ReviewIntent } from "./ReviewWorkspace";
 
 interface Props {
+  viewOnly?: boolean | undefined;
   reviewIntent?: ReviewIntent | undefined;
   cwd: string;
   repo: string;
@@ -128,7 +129,7 @@ export function ReviewDetail(props: Props) {
   return <ReviewDetailSheet key={JSON.stringify([props.cwd, props.repo, props.repositoryId, props.viewer, props.card.number])} {...props} />;
 }
 
-function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
+function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, width = 560, onResize, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -170,7 +171,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
   const subject = useMemo(() => ({ repo, repositoryId, viewer, number: card.number }), [repo, repositoryId, viewer, card.number]);
   const rulesTarget = useMemo(() => ({ repo, repositoryId, viewer }), [repo, repositoryId, viewer]);
   // Read once (and followed while a run is active) to choose between launching and opening the Review.
-  const local = useReviewRuns(cwd, subject, card.baseSha, card.headSha, false, runCommand, onRunSnapshot, onAccessLost);
+  const local = useReviewRuns(cwd, subject, card.baseSha, card.headSha, false, runCommand, onRunSnapshot, onAccessLost, !viewOnly);
   function refreshDetails() {
     setRefresh(n => n + 1);
     void local.request({ kind: "status" });
@@ -246,11 +247,11 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
       </div>
       <h2 className="sheet-title">{card.title}</h2>
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
-        {hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</button>
+        {!viewOnly && (hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</button>
           : card.state === "open" && <button className="btn btn-sm btn-primary" onClick={() => start(false)}
             disabled={local.working || !local.loaded || action.open || launchBlocked || !!revisionChanged}>
             {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
-          </button>}
+          </button>)}
         <div className="review-action-row">
           <button className="btn review-icon-action" type="button" disabled={busy} aria-label="Refresh details"
             title="Refresh details" onClick={refreshDetails}><Icon name="refresh" /></button>
@@ -282,7 +283,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, width = 560,
     <div className="tabs" role="group" aria-label="Pull request details">
       <button className="tab" aria-pressed={tab === "discussion"} onClick={() => setTab("discussion")}>Discussion</button>
       <button className="tab" aria-pressed={tab === "checks"} onClick={() => setTab("checks")}>Checks</button>
-      <button className="tab" aria-pressed={tab === "automation"} onClick={() => setTab("automation")}>Automation</button>
+      {!viewOnly && <button className="tab" aria-pressed={tab === "automation"} onClick={() => setTab("automation")}>Automation</button>}
     </div>
     <div className="sheet-body review-detail-body" onClick={tab === "checks" || tab === "discussion" ? followLink : undefined}
       onAuxClick={tab === "checks" || tab === "discussion" ? followLink : undefined} aria-busy={busy}>

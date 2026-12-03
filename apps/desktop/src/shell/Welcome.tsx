@@ -11,9 +11,9 @@ import { hiddenRecentProjects, hideRecentProjects, projectTarget, watchHiddenRec
 const PREVIEW_COUNT = 5;
 const COLLAPSED_KEY = "keryx.desktop.recentProjectsCollapsed";
 
-export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigured, modalOpen }: {
+export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [], onOpenConfigured, modalOpen }: {
   onOpen: (cwd: string) => Promise<void>; onSettings: () => void; onAddProject: () => void;
-  saved: ProjectConfig[]; onOpenConfigured: (project: ProjectConfig) => Promise<void>; modalOpen: boolean;
+  saved: ProjectConfig[]; removed?: string[]; onOpenConfigured: (project: ProjectConfig) => Promise<void>; modalOpen: boolean;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +59,7 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, onOpenConfigu
   for (const path of settings?.recentProjects ?? []) {
     if (!projects.has(path)) projects.set(path, undefined);
   }
-  const recents = [...projects].filter(([key]) => !hidden.has(key));
+  const recents = [...projects].filter(([key]) => !hidden.has(key) && !removed.includes(key));
   const shown = showAll ? recents : recents.slice(0, PREVIEW_COUNT);
   const olderCount = recents.length - PREVIEW_COUNT;
 

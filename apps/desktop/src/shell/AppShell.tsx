@@ -57,6 +57,8 @@ interface ShellProps {
   view: View;
   onView: (v: View) => void;
   onProjectSettings?: () => void;
+  onManageProjects?: () => void;
+  projectNames?: ReadonlyMap<string, string>;
   title: ReactNode;
   /** Links shown beside the session title (its Subject and Flow). */
   titleLinks?: ReactNode;
@@ -247,6 +249,7 @@ function TitleBar(p: ShellProps) {
   const items: MenuItem[] = [
     { kind: "header", id: "h-current", label: <span className="truncate" title={location}>{location}</span> },
     ...(p.onProjectSettings ? [{ id: "project-settings", label: "Project Settings", icon: "settings" as const, onSelect: p.onProjectSettings }] : []),
+    ...(p.onManageProjects ? [{ id: "manage-projects", label: "Manage Projects", icon: "folder" as const, onSelect: p.onManageProjects }] : []),
     { id: "open", label: "Add Project…", icon: "folderOpen", hint: `${MOD}O`, onSelect: onOpenFolder },
     { id: "newwin", label: "Open this folder in a new window", icon: "external", onSelect: () => onNewWindow(identity) },
     ...(others.length
@@ -254,7 +257,7 @@ function TitleBar(p: ShellProps) {
       : []),
     ...others.map<MenuItem>((r) => ({
       id: `r-${r}`,
-      label: basename(r),
+      label: p.projectNames?.get(r) ?? basename(r),
       description: <span className="truncate">{r}</span>,
       icon: "folder",
       onSelect: () => onSwitchProject(r),
@@ -274,7 +277,7 @@ function TitleBar(p: ShellProps) {
           title={location}
         >
           <Icon name="folder" size={14} />
-          <span className="truncate">{basename(cwd)}</span>
+          <span className="truncate">{p.projectNames?.get(identity) ?? basename(cwd)}</span>
           <Icon name="chevronDown" size={12} />
         </button>
         {menu ? <Menu anchor={btn.current} items={items} onClose={() => setMenu(false)} label="Project" width={320} /> : null}
@@ -312,6 +315,7 @@ const ACTIVITY_LABEL: Record<ProjectActivity, string> = {
 /** One project on the rail: its initials, a status dot, the full path on hover. */
 function ProjectButton({
   path,
+  configuredName,
   current,
   active,
   activity,
@@ -320,6 +324,7 @@ function ProjectButton({
   onMenu,
 }: {
   path: string;
+  configuredName?: string;
   current: boolean;
   active: boolean;
   activity: ProjectActivity;
@@ -329,7 +334,7 @@ function ProjectButton({
   onMenu: (anchor: HTMLElement) => void;
 }) {
   const remote = /^ssh:([^:]+):(\/.*)$/u.exec(path);
-  const name = remote ? (basename(remote[2]!) || remote[1]!) : basename(path);
+  const name = configuredName ?? (remote ? (basename(remote[2]!) || remote[1]!) : basename(path));
   const label = remote ? `${name}, SSH to ${remote[1]}` : name;
   const state = ACTIVITY_LABEL[activity];
   const where = current ? " (open)" : running ? " (running in the background)" : "";
@@ -354,7 +359,7 @@ function ProjectButton({
   );
 }
 
-type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject">
+type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject" | "projectNames">
   & Partial<Pick<ShellProps, "view" | "onView">>;
 
 export function ProjectRail(p: RailProps) {
@@ -377,6 +382,7 @@ export function ProjectRail(p: RailProps) {
           <div role="listitem" key={path}>
             <ProjectButton
               path={path}
+              configuredName={p.projectNames?.get(path)}
               current={path === cwd}
               active={path === cwd && view !== "settings"}
               activity={path === cwd ? activity : (live.find((l) => l.cwd === path)?.activity ?? "idle")}

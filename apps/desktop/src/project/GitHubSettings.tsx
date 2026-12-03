@@ -3,7 +3,7 @@ import { Icon } from "../components/Icon";
 import { Dialog, EmptyState, Spinner } from "../components/ui";
 import { errMessage } from "../lib/format";
 import { invoke } from "../platform/backend";
-import { bindProjectGitHubAccount, listGitHubAccounts, type GitHubAccount, type ProjectGitHubAccount, type SshGitHubAccounts } from "../platform/githubAccounts";
+import { bindProjectGitHubAccount, browseGitHubLogin, listGitHubAccounts, normalizeGitHubRepository, type GitHubAccount, type ProjectGitHubAccount, type SshGitHubAccounts, type SshGitHubPreference } from "../platform/githubAccounts";
 import { LinkedProjectsSettings } from "./LinkedProjects";
 
 export function ProjectGitHubAccountButton({ account, host, onOpen }: { account: Pick<ProjectGitHubAccount, "login" | "configured">; host?: string; onOpen?: () => void }) {
@@ -28,6 +28,85 @@ export function SshGitHubUnavailable({ ssh, account, onSettings }: {
   </>}>
     {ssh.error || (account?.login ? `Reconnect @${account.login} or choose another saved account.` : undefined)}
   </EmptyState>;
+}
+
+export interface SshGitHubBrowsing {
+  accounts: GitHubAccount[] | null;
+  accountError: string;
+  repositories: string[] | null;
+  repositoryError: string;
+  preference: SshGitHubPreference;
+  reload: () => void;
+  save: (choice: SshGitHubPreference) => void;
+  onLocalIntegrations: () => void;
+}
+
+export function SshGitHubBrowsingUnavailable({ browsing, onSettings }: { browsing: SshGitHubBrowsing; onSettings: () => void }) {
+  const { accounts, accountError, repositories, repositoryError, preference } = browsing;
+  if ((!accounts && !accountError) || (!preference.repository && !repositories && !repositoryError)) {
+    return <div className="loading-row" role="status"><Spinner /> Checking GitHub connection…</div>;
+  }
+  const repositoryMissing = !preference.repository && !repositories?.length;
+  return <EmptyState title={repositoryMissing ? "Choose a GitHub repository" : "Choose a GitHub account on this computer"} icon="user"
+    actions={<button className="btn" onClick={onSettings}>Project Settings</button>}>
+    {repositoryMissing ? repositoryError || "Enter a GitHub repository URL in Project Settings." : accountError}
+  </EmptyState>;
+}
+
+function SshGitHubBrowsingSettings({ host, browsing }: { host: string; browsing: SshGitHubBrowsing }) {
+  const { accounts, repositories, accountError, repositoryError, preference, save, reload, onLocalIntegrations } = browsing;
+  const [source, setSource] = useState(preference.source);
+  const [login, setLogin] = useState(preference.login ?? "");
+  const [repository, setRepository] = useState(preference.repository ?? "");
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const detected = repositories?.[0];
+  const automaticLogin = browseGitHubLogin(accounts);
+  const listed = accounts?.some(account => account.login === login);
+  return <section aria-label="Issues and pull requests GitHub connection">
+    <h3>Issues and pull requests</h3>
+    <label className="field">
+      <span className="field-label">Read GitHub from</span>
+      <select value={source} onChange={event => { setSource(event.target.value === "remote" ? "remote" : "local"); setSaved(false); }}>
+        <option value="local">This computer</option>
+        <option value="remote">SSH host · {host}</option>
+      </select>
+    </label>
+    {source === "local" && <>
+      <label className="field">
+        <span className="field-label">GitHub account on this computer</span>
+        <select value={login} onChange={event => { setLogin(event.target.value); setSaved(false); }}>
+          <option value="">{automaticLogin ? `Use active account · @${automaticLogin}` : "Use active account"}</option>
+          {login && !listed && <option value={login} disabled>@{login} — unavailable</option>}
+          {accounts?.map(account => <option key={account.login} value={account.login} disabled={account.state === "error" || account.state === "timeout"}>@{account.login}</option>)}
+        </select>
+      </label>
+      <label className="field">
+        <span className="field-label">GitHub repository</span>
+        <input value={repository} placeholder={detected ?? "https://github.com/owner/repository"}
+          onChange={event => { setRepository(event.target.value); setError(""); setSaved(false); }} />
+      </label>
+      <p className="settings-row-help">{detected ? `Detected on ${host}: ${detected}. Leave blank to use it.`
+        : repositoryError || (repositories ? "Enter the repository URL to link it manually." : `Looking for the repository on ${host}…`)}</p>
+      {accountError && <p className="field-error" role="alert">{accountError}</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="settings-actions">
+        <button className="btn btn-ghost" onClick={onLocalIntegrations}>Manage accounts on this computer</button>
+        <button className="btn btn-ghost" onClick={reload}>Refresh connection</button>
+      </div>
+    </>}
+    <div className="settings-actions">
+      <button className="btn" onClick={() => {
+        const override = repository.trim() ? normalizeGitHubRepository(repository) : undefined;
+        if (source === "local" && repository.trim() && !override) { setError("Enter a GitHub.com repository URL or owner/repository."); return; }
+        try {
+          save({ source, ...(login && { login }), ...(override && { repository: override }) });
+          setSaved(true);
+        } catch (failure) { setError(errMessage(failure)); }
+      }}>Save GitHub connection</button>
+      {saved && <span role="status">Saved</span>}
+    </div>
+  </section>;
 }
 
 function useGitHubAccounts(ssh?: SshGitHubAccounts) {
@@ -126,6 +205,7 @@ interface ProjectSettingsProps {
   cwd: string;
   account: ProjectGitHubAccount | null;
   ssh?: SshGitHubAccounts;
+  browsing?: SshGitHubBrowsing;
   effectiveLogin?: string;
   accountError: string;
   onRetryAccount: () => void;
@@ -135,7 +215,7 @@ interface ProjectSettingsProps {
   onIntegrations: () => void;
 }
 
-export function ProjectGitHubSettings({ cwd, account, ssh, effectiveLogin, accountError, onRetryAccount, onboarding, onSaved, onClose, onIntegrations }: ProjectSettingsProps) {
+export function ProjectGitHubSettings({ cwd, account, ssh, browsing, effectiveLogin, accountError, onRetryAccount, onboarding, onSaved, onClose, onIntegrations }: ProjectSettingsProps) {
   const { accounts, error, reload, loading } = useGitHubAccounts(ssh);
   const [selection, setSelection] = useState<string | null>(null);
   const selectedLogin = selection ?? effectiveLogin ?? account?.login ?? "";
@@ -177,6 +257,8 @@ export function ProjectGitHubSettings({ cwd, account, ssh, effectiveLogin, accou
         </>
       }
     >
+      {ssh && browsing && !onboarding && <SshGitHubBrowsingSettings host={ssh.host} browsing={browsing} />}
+      {ssh && !onboarding && <h3>GitHub on {ssh.host}</h3>}
       {canSelect ? (
         <>
           <label className="field">
@@ -189,7 +271,7 @@ export function ProjectGitHubSettings({ cwd, account, ssh, effectiveLogin, accou
               </option>)}
             </select>
           </label>
-          <p className="settings-row-help">{ssh ? "Issues, Pull requests and Reviews use this account across the project’s worktrees."
+          <p className="settings-row-help">{ssh ? "Reviews and the PR watcher use this account on the SSH host."
             : "Review and the PR watcher use this account across the project’s worktrees."}</p>
           {ssh?.list?.limited && <p className="settings-row-help">Update gh on {ssh.host} to see all saved accounts.</p>}
           {loading ? <div className="loading-row"><Spinner /> Loading accounts…</div> : null}
@@ -206,7 +288,7 @@ export function ProjectGitHubSettings({ cwd, account, ssh, effectiveLogin, accou
         </>
       ) : account === null ? (
         <div className="loading-row"><Spinner /> Loading project settings…</div>
-      ) : <p className="settings-row-help">This project has no GitHub.com remote.</p>}
+      ) : <p className="settings-row-help">{ssh ? `Keryx on ${ssh.host} could not identify a GitHub repository for server-side actions.` : "This project has no GitHub.com remote."}</p>}
       {onboarding ? null : <LinkedProjectsSettings cwd={cwd} />}
     </Dialog>
   );

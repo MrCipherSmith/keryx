@@ -27,8 +27,16 @@ export function projectConfigs(): ProjectConfig[] {
   catch { return []; }
 }
 
+export function watchProjectConfigs(update: () => void): () => void {
+  const onStorage = (event: StorageEvent) => { if (event.key === KEY || event.key === null) update(); };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(KEY, update);
+  return () => { window.removeEventListener("storage", onStorage); window.removeEventListener(KEY, update); };
+}
+
 export function rememberProject(project: ProjectConfig) {
   localStorage.setItem(KEY, JSON.stringify([project, ...projectConfigs().filter(other => other.path !== project.path || other.host !== project.host)]));
+  window.dispatchEvent(new Event(KEY));
 }
 
 // The welcome history blends saved configurations and the host's old path-only history.

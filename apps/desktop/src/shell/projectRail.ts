@@ -9,7 +9,7 @@ import type { SessionMark } from "../session/reducer";
 const KEY = "keryx.railProjects.v1";
 export const RAIL_MAX = 12;
 
-function readStored(): string[] | null {
+export function savedRailProjects(): string[] | null {
   try {
     const raw = localStorage.getItem(KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -32,7 +32,7 @@ function write(list: readonly string[]): void {
  * after that, a project opened for the first time is added at the end. At most RAIL_MAX are kept;
  * the oldest ones that are not current fall off.
  */
-export function railProjects(current: string, recents: readonly string[], stored: string[] | null = readStored()): string[] {
+export function railProjects(current: string, recents: readonly string[], stored: string[] | null = savedRailProjects()): string[] {
   let list = stored ?? recents.slice(0, RAIL_MAX - 1).slice().reverse().filter((p) => p !== current);
   if (!list.includes(current)) list = [...list, current];
   while (list.length > RAIL_MAX) {
@@ -50,7 +50,7 @@ export function syncRailProjects(current: string, recents: readonly string[]): s
 }
 
 export function removeRailProject(project: string): string[] {
-  const list = (readStored() ?? []).filter((p) => p !== project);
+  const list = (savedRailProjects() ?? []).filter((p) => p !== project);
   write(list);
   return list;
 }

@@ -14,7 +14,8 @@ import { isAccessError, repositoryUnavailable, useIssueCollection } from "./useI
 import "./IssuesBoard.css";
 
 interface Props extends WorkProps {
-  cwd: string; login: string; onAccessDenied?: () => void; onSettings: () => void; request?: typeof requestIssues;
+  cwd: string; login: string; onAccessDenied?: () => void; onSettings: () => void; request?: typeof requestIssues | undefined;
+  readOnly?: boolean | undefined;
   /** The project's sessions; the work row counts those bound to an issue through their `subject`. */
   sessions?: readonly SessionInfo[];
 }
@@ -135,7 +136,7 @@ interface CollectionProps extends Props {
   fallback?: (() => void) | undefined;
 }
 
-function Collection({ cwd, login, source, target, prefsKey, sourceControls, clear, remember, viewer, onWork, request = requestIssues,
+function Collection({ cwd, login, source, target, prefsKey, sourceControls, clear, remember, viewer, onWork, readOnly, request = requestIssues,
   sessions = NO_SESSIONS, fallback }: CollectionProps) {
   const [prefs, setPrefs] = useState(() => readPreferences(prefsKey));
   const { filters, list } = prefs;
@@ -214,7 +215,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
   };
   const project = snapshot?.project;
   async function move(row: Row, destination: string | null) {
-    if (!snapshot || !project?.canWrite || !project.fieldId || !row.itemId || activeMove.current || destination === row.optionId) return;
+    if (readOnly || !snapshot || !project?.canWrite || !project.fieldId || !row.itemId || activeMove.current || destination === row.optionId) return;
     activeMove.current = true; setMoving(row.itemId); setNotice("");
     try {
       const result = await request<{ viewer: IssueViewer; itemId: string; optionId: string | null; outcome: string }>(cwd, login, "move", {
@@ -249,7 +250,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
         {issue.work?.canResumePreparation && <button className="btn btn-sm"
           aria-label={"Resume preparation for " + issueName(issue)} title="Resume preparation" disabled={pending}
           onClick={() => void act("prepare-flow", issue.ref)}><Icon name="play" size={13} />Resume preparation</button>}
-        {project && <StatusMenu row={row} project={project} pending={moving !== null} onMove={value => void move(row, value)} />}
+        {project && <StatusMenu row={row} project={project} pending={readOnly || moving !== null} onMove={value => void move(row, value)} />}
       </div>}
     </>;
   }
@@ -287,7 +288,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
       </div>)}
       {notice && <p className="issues-notice" role="status">{notice}</p>}
       {busy && <p className="issues-notice" role="status">Loading issues…</p>}
-      {project && (!project.canWrite || !project.fieldId) && <p className="issues-notice">{project.fieldId ? "Read-only access to this Project." : "Project Status field unavailable."}</p>}
+      {project && (readOnly || !project.canWrite || !project.fieldId) && <p className="issues-notice">{project.fieldId ? "Read-only access to this Project." : "Project Status field unavailable."}</p>}
       {snapshot?.incomplete && <p className="issues-notice" role="status">GitHub returned partial results.</p>}
       {!!snapshot && rows.length === 0 && <p className="issues-notice">{snapshot.nextCursor ? "No matching issues on the loaded pages." : "No matching issues."}</p>}
       {snapshot && (list || (project && !project.fieldId) ? <div className="flow-list-wrap"><table className="flow-list issue-table"><thead><tr>
@@ -304,7 +305,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
           onDrop={e => { e.preventDefault(); const row = dragItem.current; dragItem.current = null; if (row) void move(row, group.id === "unassigned" ? null : group.id); }}>
           <header className="lane-head"><h2>{group.label}</h2><span className="lane-count">{cards.length}</span></header>
           <div className="lane-body">{cards.map(r => <article key={issueKey(r.issue.ref)} className="flow-card"
-            draggable={!!project?.canWrite && !!project.fieldId && !moving} onDragStart={e => {
+            draggable={!readOnly && !!project?.canWrite && !!project.fieldId && !moving} onDragStart={e => {
               dragItem.current = r; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", r.itemId ?? "");
             }} onDragEnd={() => { dragItem.current = null; }}>
             <button className="flow-card-main" onClick={e => show(r, e.currentTarget)}>

@@ -7,6 +7,7 @@ import type { ReviewDetailSnapshot } from "../../../../src/review/board-detail-t
 import type { ReviewsSnapshot } from "../../../../src/review/review-entity";
 
 import { ReviewReadLane } from "./reviewReadLane";
+import type { LocalGitHubRead } from "./githubAccounts";
 
 const repositories = new ReviewReadLane<string[]>();
 const boards = new ReviewReadLane<ReviewBoardSnapshot>();
@@ -90,13 +91,13 @@ function verifyProjectViewer(viewer: string, expectedViewer?: string): void {
   }
 }
 
-export function fetchReviewBoard(cwd: string, state: ReviewBoardState, repo?: string, signal?: AbortSignal, expectedViewer?: string, updatedSince?: string): Promise<ReviewBoardSnapshot> {
+export function fetchReviewBoard(cwd: string, state: ReviewBoardState, repo?: string, signal?: AbortSignal, expectedViewer?: string, updatedSince?: string, localGitHub?: LocalGitHubRead): Promise<ReviewBoardSnapshot> {
   return collectBoardPages(async (cursor, canonicalRepo) => {
-    const page = await boards.read(JSON.stringify([cwd, expectedViewer, state, canonicalRepo, cursor, updatedSince]),
-      () => invoke("review_board", { cwd, prState: state, repo: canonicalRepo, paged: true, cursor, updatedSince }));
+    const page = await boards.read(JSON.stringify([cwd, expectedViewer, state, canonicalRepo, cursor, updatedSince, localGitHub]),
+      () => invoke("review_board", { cwd, prState: state, repo: canonicalRepo, paged: true, cursor, updatedSince, ...(localGitHub && { localGithub: localGitHub }) }));
     if (page?.viewer) verifyProjectViewer(page.viewer, expectedViewer);
     return page;
-  }, repo, signal);
+  }, localGitHub?.repository ?? repo, signal);
 }
 
 export async function fetchReviewBadges(cwd: string, key: Omit<DeskRunKey, "number">, cards: BadgeCard[]): Promise<BadgeSnapshot> {
@@ -122,9 +123,9 @@ export async function fetchReviews(cwd: string, repo?: string, expectedViewer?: 
   return result;
 }
 
-export async function fetchReviewDetail(cwd: string, repo: string, number: number, expectedViewer?: string): Promise<ReviewDetailSnapshot> {
-  const result = await details.read(JSON.stringify([cwd, expectedViewer, repo, number]),
-    () => invoke("review_board", { cwd, repo, number }));
+export async function fetchReviewDetail(cwd: string, repo: string, number: number, expectedViewer?: string, localGitHub?: LocalGitHubRead): Promise<ReviewDetailSnapshot> {
+  const result = await details.read(JSON.stringify([cwd, expectedViewer, repo, number, localGitHub]),
+    () => invoke("review_board", { cwd, repo, number, ...(localGitHub && { localGithub: localGitHub }) }));
   assertProtocol(result);
   verifyProjectViewer(result.viewer, expectedViewer);
   return result;

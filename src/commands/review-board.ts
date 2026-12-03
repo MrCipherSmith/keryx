@@ -11,7 +11,8 @@ import { parseArgs } from "node:util";
 import { attachAddressedReplies } from "../review/board-addressed-replies";
 import { listActiveReviewCards, listReviewCards } from "../review/board";
 import { readReviewBoardDetail } from "../review/board-detail";
-import { boardGh, boardGraphql, projectGithubConnection, reviewRepositories, selectRepository, writeBoundJson as writeJson, writeBoundJsonText as writeSerialized } from "../review/board-github";
+import { boardGh, boardGraphql, desktopGithubRepository, projectGithubConnection, reviewRepositories, selectRepository, writeBoundJson as writeJson, writeBoundJsonText as writeSerialized } from "../review/board-github";
+import { namedGithubEnvironment } from "../review/github-cli";
 
 export const BOARD_USAGE = "keryx review board --json [--repo owner/name] [--state open|closed|merged|all | --number N] [--updated-since ISO_TIMESTAMP]\n  keryx review board --json --repositories\n  keryx review board --json --state STATE --page [--cards-only] [--cursor CURSOR] [--repo owner/name]\n  keryx review board --json --repo owner/name --badge-revisions N:BASE:HEAD[,...] --repository-id ID --viewer LOGIN";
 
@@ -28,11 +29,14 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: {
     "cards-only": { type: "boolean" }, page: { type: "boolean" }, cursor: { type: "string" }, "badge-revisions": {type: "string"}, viewer: {type: "string"}, "repository-id": {type: "string"},
     json: { type: "boolean" }, repositories: { type: "boolean" }, repo: { type: "string" }, number: { type: "string" }, state: { type: "string" },
-    "updated-since": { type: "string" },
+    "updated-since": { type: "string" }, "desktop-login": { type: "string" },
   } });
   const state = values.state ?? "open";
   if (!values.json || (state !== "open" && state !== "closed" && state !== "merged" && state !== "all")) throw new Error(BOARD_USAGE);
   const revisions = values["badge-revisions"];
+  const desktopLogin = values["desktop-login"];
+  const desktopRepo = desktopLogin !== undefined ? desktopGithubRepository(values.repo ?? "") : undefined;
+  if (desktopRepo && (values.repositories || revisions !== undefined)) throw new Error(BOARD_USAGE);
   const since = values["updated-since"];
   const updatedSince = since === undefined ? undefined : Date.parse(since);
   if (since !== undefined && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(since) || !Number.isFinite(updatedSince) ||
@@ -62,13 +66,14 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
   if (values.number !== undefined && (values.state !== undefined || !/^[1-9]\d*$/.test(values.number) || !Number.isSafeInteger(Number(values.number)))) {
     throw new Error(BOARD_USAGE);
   }
-  const repositories = await reviewRepositories(cwd);
+  const repositories = desktopRepo ? [desktopRepo] : await reviewRepositories(cwd);
   const repo = selectRepository(repositories, values.repo);
-  const auth = await projectGithubConnection(cwd);
+  const auth = desktopLogin === undefined ? await projectGithubConnection(cwd)
+    : { login: desktopLogin, env: await namedGithubEnvironment(cwd, desktopLogin, process.env) };
   const query = <T>(text: string, params: Record<string, string | number>) => boardGraphql<T>(cwd, text, params, auth);
   if (values.number !== undefined) {
     const result = await readReviewBoardDetail(repo, Number(values.number), cwd, query);
-    result.projectContext = await readLinkedFlows(cwd, repo, result.number);
+    if (!desktopRepo) result.projectContext = await readLinkedFlows(cwd, repo, result.number);
     await writeJson(result, auth);
     return;
   }
@@ -83,31 +88,33 @@ export async function runReviewBoard(args: string[], cwd = process.cwd()): Promi
       size = Math.ceil(size / 2);
       continue;
     }
-    const records = await sessionReviewRecords(cwd, repo, result.repositoryId, result.viewer, result.warnings);
-    const sessionRuns = sessionBadgeRuns(records, id => interruptedReviewSession(cwd, id, result.warnings));
-    attachDeskRunBadges(result, sessionRuns);
-    if (!page?.cursor && !continuation.part) {
-      try {
-        const present = new Set(result.cards.map(card => card.number));
-        const active = new Set(readLocalActiveReviewNumbers(result));
-        for (const [number, attempts] of sessionRuns) {
-          if (attempts.some(a => a.state === "running" && !a.interrupted)) active.add(number);
+    if (!desktopRepo) {
+      const records = await sessionReviewRecords(cwd, repo, result.repositoryId, result.viewer, result.warnings);
+      const sessionRuns = sessionBadgeRuns(records, id => interruptedReviewSession(cwd, id, result.warnings));
+      attachDeskRunBadges(result, sessionRuns);
+      if (!page?.cursor && !continuation.part) {
+        try {
+          const present = new Set(result.cards.map(card => card.number));
+          const active = new Set(readLocalActiveReviewNumbers(result));
+          for (const [number, attempts] of sessionRuns) {
+            if (attempts.some(a => a.state === "running" && !a.interrupted)) active.add(number);
+          }
+          const outstanding = [...active].filter(number => !present.has(number));
+          if (outstanding.length) {
+            const cards = await listActiveReviewCards(result, outstanding, query);
+            const active = attachDeskRunBadges({ ...result, cards }, sessionRuns).cards.filter(card => card.localReview?.active);
+            if (active.length) result.activeReviewCards = active;
+          }
+        } catch (error) {
+          if (error instanceof Error && /^(access|configuration):/.test(error.message)) throw error;
+          result.warnings.push("Some active Keryx reviews could not be loaded. Refresh to retry.");
         }
-        const outstanding = [...active].filter(number => !present.has(number));
-        if (outstanding.length) {
-          const cards = await listActiveReviewCards(result, outstanding, query);
-          const active = attachDeskRunBadges({ ...result, cards }, sessionRuns).cards.filter(card => card.localReview?.active);
-          if (active.length) result.activeReviewCards = active;
-        }
-      } catch (error) {
-        if (error instanceof Error && /^(access|configuration):/.test(error.message)) throw error;
-        result.warnings.push("Some active Keryx reviews could not be loaded. Refresh to retry.");
       }
+      // Check the notification feed once per refresh, including unread candidates beyond page one.
+      if (!values["cards-only"] && !page?.cursor && !continuation.part && (state === "open" || state === "all"))
+        await attachAddressedReplies(result, async (endpoint, timeoutMs) =>
+          JSON.parse(await boardGh(cwd, ["api", "--hostname", "github.com", endpoint], auth, timeoutMs)), !!result.nextCursor);
     }
-    // Check the notification feed once per refresh, including unread candidates beyond page one.
-    if (!values["cards-only"] && !page?.cursor && !continuation.part && (state === "open" || state === "all"))
-      await attachAddressedReplies(result, async (endpoint, timeoutMs) =>
-        JSON.parse(await boardGh(cwd, ["api", "--hostname", "github.com", endpoint], auth, timeoutMs)), !!result.nextCursor);
     const json = JSON.stringify(result);
     if (!continuation.part && (!page || Buffer.byteLength(json) <= 30 * 1024 * 1024)) {
       await writeSerialized(json, auth);

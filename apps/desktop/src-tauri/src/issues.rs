@@ -1,5 +1,5 @@
 //! Issues runs a fixed CLI verb in the project registered to the calling webview.
-use crate::{projects::ProjectWindows, review::invoke_review, ssh_workspace::RemoteProject};
+use crate::{projects::ProjectWindows, review::{invoke_local_github, invoke_review, LocalGithubRead}, ssh_workspace::RemoteProject};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Webview};
 
@@ -21,8 +21,18 @@ fn issue_args(action: &str, login: &str, request: &Value) -> Result<(Vec<String>
 }
 
 #[tauri::command]
-pub async fn issues_request(app: AppHandle, view: Webview, cwd: String, login: String, action: String, request: Value) -> Result<Value, String> {
-    let (argv, read) = issue_args(&action, &login, &request)?;
+pub async fn issues_request(app: AppHandle, view: Webview, cwd: String, login: String, action: String, request: Value, local_github: Option<LocalGithubRead>) -> Result<Value, String> {
+    let (mut argv, read) = issue_args(&action, &login, &request)?;
+    if let Some(local) = local_github {
+        let remote = RemoteProject::for_view(&app, &view)?.ok_or("Open an SSH project to read GitHub locally.")?;
+        remote.require_cwd(&cwd)?;
+        local.validate()?;
+        if local.login != login || !matches!(action.as_str(), "viewer" | "list" | "detail" | "comments" | "project") {
+            return Err("configuration: Invalid local GitHub Issues read.".into());
+        }
+        argv.extend(["--desktop-repository".into(), local.repository]);
+        return invoke_local_github(app, argv, true).await;
+    }
     invoke_review(app, view, cwd, argv, read).await
 }
 

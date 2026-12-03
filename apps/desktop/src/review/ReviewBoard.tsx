@@ -37,6 +37,7 @@ import { displayReason } from "../../../../src/integrations/issues-contract";
 export type ReviewTabIndicator = "attention" | "watching" | null;
 
 interface Props {
+  viewOnly?: boolean;
   cwd: string;
   expectedViewer?: string;
   active?: boolean;
@@ -142,7 +143,7 @@ function ProjectBoard(props: Props) {
   return <RepositoryBoard key={JSON.stringify([props.cwd, repo])} {...props} repo={repo} selectRepo={setRepo} />;
 }
 
-function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, expectedViewer, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onWatcherPoll, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, watcherCommand, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, load = fetchReviewBoard, listRepositories = fetchReviewRepositories, repo, selectRepo }: Props & {
+function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange, cwd, expectedViewer, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onWatcherPoll, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, watcherCommand, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, load = fetchReviewBoard, listRepositories = fetchReviewRepositories, repo, selectRepo }: Props & {
   repo?: string;
   selectRepo: (repo?: string) => void;
 }) {
@@ -518,8 +519,8 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
   const watcherRepo = snapshot?.repo;
   const watcherRepoId = snapshot?.repositoryId;
   const watcherViewer = snapshot?.viewer;
-  const watcherTarget = useMemo(() => watcherRepo && watcherRepoId && watcherViewer
-    ? { repo: watcherRepo, repositoryId: watcherRepoId, viewer: watcherViewer } : null, [watcherRepo, watcherRepoId, watcherViewer]);
+  const watcherTarget = useMemo(() => !viewOnly && watcherRepo && watcherRepoId && watcherViewer
+    ? { repo: watcherRepo, repositoryId: watcherRepoId, viewer: watcherViewer } : null, [viewOnly, watcherRepo, watcherRepoId, watcherViewer]);
   useEffect(() => {
     if (!tabActive || !watcherTarget) {
       setSubscriptionNumber(null);
@@ -636,9 +637,9 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     const bySession = new Map(flowOffers.map(offer => [offer.sessionId, offer]));
     return (bound: readonly SessionInfo[]) => bound.map(session => bySession.get(session.sessionId)).find(offer => offer !== undefined);
   }, [flowOffers]);
-  const work = useMemo<PrWork>(() => ({ repo: workRepo, ...(repositoryId && { repositoryId }), index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession,
+  const work = useMemo<PrWork>(() => ({ repo: workRepo, ...(repositoryId && { repositoryId }), viewOnly, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession,
     flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard }),
-    [workRepo, repositoryId, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession, flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard]);
+    [workRepo, repositoryId, viewOnly, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession, flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard]);
   const subscribe = useCallback((item: ReviewCard) => setSubscriptionNumber(item.number), []);
   const openPanelSession = (item: ReviewCard) => onOpenSubjectSession
     && (() => onOpenSubjectSession(item, "latest", prSubject(item, workRepo, repositoryId)));
@@ -663,7 +664,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
         <Icon name="checklist" size={14} /> <span className="toolbar-label">Filters</span>{active.length > 0 && <span className="filter-count">({active.length})</span>}
       </button>
       <div className="grow" />
-      <ReviewWatcher key={JSON.stringify(watcherTarget)} cwd={cwd} target={watcherTarget} command={watcherCommand} active={tabActive} onPollCompleted={watcherPolled} onWatchingChange={setWatchingTarget} onAccessLost={accessLost} />
+      {!viewOnly && <ReviewWatcher key={JSON.stringify(watcherTarget)} cwd={cwd} target={watcherTarget} command={watcherCommand} active={tabActive} onPollCompleted={watcherPolled} onWatchingChange={setWatchingTarget} onAccessLost={accessLost} />}
       <div className="segmented" role="group" aria-label="Review view">
         {(["board", "list"] as const).map((mode) => <button key={mode} aria-pressed={view === mode}
           aria-label={mode === "board" ? "Board" : "List"} title={mode === "board" ? "Board" : "List"}
@@ -745,7 +746,7 @@ function RepositoryBoard({ active: tabActive = true, onIndicatorChange, cwd, exp
     {tabActive && filtering && <ReviewFilters cards={snapshot?.cards ?? []} filters={filters} onClose={() => setFiltering(false)}
       onApply={(next) => { applyFilters(next); setFiltering(false); setSelected(null); }} />}
     {tabActive && card && snapshot && <ReviewDetail key={JSON.stringify([snapshot.repositoryId, snapshot.viewer, card.number])}
-      cwd={cwd} repo={snapshot.repo} repositoryId={snapshot.repositoryId} viewer={snapshot.viewer} card={card} reviewIntent={selected?.reviewIntent}
+      cwd={cwd} repo={snapshot.repo} repositoryId={snapshot.repositoryId} viewer={snapshot.viewer} card={card} reviewIntent={selected?.reviewIntent} viewOnly={viewOnly}
       onCancelBoardLaunch={() => { restoreReviewFocus.current = true; setSelected(null); }}
       width={detailWidth} onResize={setDetailWidth}
       reviewModels={reviewModels} onOpenSession={openPanelSession(card)}

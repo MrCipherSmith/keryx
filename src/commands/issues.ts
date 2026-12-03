@@ -1,5 +1,6 @@
 import { readIssueOrigin } from "../session/issues/issue-origin";
 import { parseArgs } from "node:util";
+import { desktopGithubRepository } from "../review/board-github";
 import {
   connectIssueAccount,
   issueComments,
@@ -32,7 +33,7 @@ export async function issuesCommand(args: string[], cwd = process.cwd(), connect
   }
   const { values } = parseArgs({
     args: flags,
-    options: { login: { type: "string" }, request: { type: "string" }, json: { type: "boolean" } },
+    options: { login: { type: "string" }, request: { type: "string" }, json: { type: "boolean" }, "desktop-repository": { type: "string" } },
   });
   if (!values.login || !values.request || !values.json || values.request.length > 64000) throw new Error(usage);
   let request: Record<string, unknown>;
@@ -42,6 +43,8 @@ export async function issuesCommand(args: string[], cwd = process.cwd(), connect
     throw new Error(usage);
   }
   if (!request || Array.isArray(request) || typeof request !== "object") throw new Error(usage);
+  const repository = values["desktop-repository"] === undefined ? undefined : desktopGithubRepository(values["desktop-repository"]);
+  if (repository && !["viewer", "list", "detail", "comments", "project"].includes(action)) throw new Error(usage);
   const account = await connect(cwd, values.login);
   let result;
   switch (action) {
@@ -53,14 +56,14 @@ export async function issuesCommand(args: string[], cwd = process.cwd(), connect
       if (result.issue) await attachStages(cwd, account.viewer, [result.issue]);
       break;
     case "list": {
-      const page = await listIssuePage(account, request as unknown as ListIssueRequest, cwd);
-      await attachStages(cwd, page.viewer, page.items);
+      const page = await listIssuePage(account, request as unknown as ListIssueRequest, cwd, repository);
+      if (!repository) await attachStages(cwd, page.viewer, page.items);
       result = page;
       break;
     }
     case "project": {
       const page = await readIssueProject(account, request as ProjectRequest);
-      await attachStages(
+      if (!repository) await attachStages(
         cwd,
         page.viewer,
         page.items.map((item) => item.issue),

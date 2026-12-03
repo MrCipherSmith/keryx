@@ -13,6 +13,7 @@ export interface Settings {
   keryxSource: KeryxSource;
   customPath: string | null;
   recentProjects: string[];
+  removedProjects?: string[];
   browserEngine?: BrowserEngineSetting;
 }
 
@@ -49,6 +50,7 @@ export const listLocalFolders = (path?: string) =>
 export const acpStop = () => invoke<void>("acp_stop");
 export const settingsGet = () => invoke<Settings>("settings_get");
 export const settingsSet = (settings: Settings) => invoke<Settings>("settings_set", { settings });
+export const settingsRestoreProject = (project: string) => invoke<Settings>("settings_restore_project", { project });
 export const settingsAddRecent = (project: string) => invoke<Settings>("settings_add_recent", { project });
 export interface TelegramServeStatus {
   state: "not_configured" | "needs_setup" | "stopped" | "starting" | "stopping" | "running" | "blocked" | "failed";

@@ -151,6 +151,7 @@ pub async fn review_board(
     badge_target: Option<BadgeTarget>,
     reviews_only: Option<bool>,
     include_closed: Option<bool>,
+    local_github: Option<LocalGithubRead>,
 ) -> Result<Value, String> {
     let reviews_only = reviews_only.unwrap_or(false);
     let mut args = board_read_args(pr_state.as_deref(), repo.as_deref(), number, repositories_only.unwrap_or(false), paged.unwrap_or(false), cursor.as_deref(), badge_target, reviews_only, include_closed.unwrap_or(false))?;
@@ -160,7 +161,61 @@ pub async fn review_board(
         }
         args.push(format!("--updated-since={value}"));
     }
+    if let Some(local) = local_github {
+        let remote = RemoteProject::for_view(&app, &view)?.ok_or("Open an SSH project to read GitHub locally.")?;
+        remote.require_cwd(&cwd)?;
+        local.validate()?;
+        if reviews_only || repositories_only.unwrap_or(false) || !repo.as_deref().is_some_and(|repo| repo.eq_ignore_ascii_case(&local.repository))
+            || (pr_state.is_none() && number.is_none()) {
+            return Err("configuration: Invalid local GitHub pull request read.".into());
+        }
+        args.extend(["--desktop-login".into(), local.login]);
+        return invoke_local_github(app, args, true).await;
+    }
     invoke_review(app, view, cwd, args, true).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalGithubRead {
+    pub login: String,
+    pub repository: String,
+}
+
+impl LocalGithubRead {
+    pub fn validate(&self) -> Result<(), String> {
+        let valid = self.repository.len() <= 256 && self.repository.split_once('/').is_some_and(|(owner, repo)| {
+            !owner.is_empty() && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && repo.bytes().any(|b| b != b'.')
+                && repo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        });
+        if !valid { return Err("configuration: Enter a valid GitHub.com repository.".into()); }
+        github_accounts_args("bind", Some(&self.login), false)?;
+        Ok(())
+    }
+}
+
+pub(crate) async fn invoke_local_github(app: AppHandle, args: Vec<String>, read_only: bool) -> Result<Value, String> {
+    let context = app.clone();
+    invoke_review_at_with(app, read_only, move || {
+        context.path().home_dir().map_err(|_| "configuration: Could not locate the home directory.".into())
+    }, move |mut cmd| {
+        cmd.args(args).env("KERYX_DESKTOP_GITHUB_READ", "1");
+        run_reader(cmd)
+    }).await
+}
+
+#[tauri::command]
+pub async fn ssh_github_repositories(app: AppHandle, view: Webview, cwd: String) -> Result<Vec<String>, String> {
+    let remote = RemoteProject::for_view(&app, &view)?.ok_or("Open an SSH project to find its GitHub repository.")?;
+    remote.require_cwd(&cwd)?;
+    let permit = ReadPermit::acquire(&READERS)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        let output = remote.run("python3", &["-I".into(), "-c".into(),
+            include_str!("ssh_workspace/github_repositories.py").into()], Duration::from_secs(30))?;
+        serde_json::from_str(&output).map_err(|_| "Could not read the project's GitHub repositories.".into())
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn review_project(registered: Option<&str>, requested: &str) -> Result<PathBuf, String> {
@@ -832,6 +887,40 @@ pub async fn review_watcher(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_github_scope_only_accepts_a_login_and_canonical_repository() {
+        let target = |repo: &str| super::LocalGithubRead { login: "account-name".into(), repository: repo.into() };
+        assert!(target("org/repo.name").validate().is_ok());
+        for repo in ["org/..", "org/", "org/repo.git/other", "https://github.com/org/repo", "org/repo?foo=1"] {
+            assert!(target(repo).validate().is_err(), "{repo}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_github_discovery_resolves_only_github_fetch_remotes() {
+        let script = format!("{}\n{}", include_str!("ssh_workspace/github_repositories.py"), r#"
+calls = []
+def resolve(host):
+    calls.append(host)
+    return {'github-work': 'github.com', 'lab': 'git.example.com'}[host]
+actual = repositories('''upstream https://github.com/Example/Other.git (fetch)
+mirror ssh://git@ssh.github.com:443/example/repo.git (fetch)
+origin git@github-work:example/repo.git (fetch)
+ignored git@lab:example/unsafe.git (fetch)
+push https://github.com/example/PushOnly.git (push)
+httpAlias https://github-work/example/Untrusted.git (fetch)
+''', resolve)
+assert actual == ['example/repo', 'Example/Other'], actual
+assert calls == ['github-work', 'lab'], calls
+"#);
+        // Execute the functions as a fixture, without invoking discovery in this checkout.
+        let result = std::process::Command::new("python3").args([
+            "-I", "-c", "import sys; exec(sys.argv[1], {'__name__': 'fixture'})", &script,
+        ]).output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+
     #[test]
     fn older_remote_gh_only_offers_a_verified_saved_login() {
         let read = |fallback: &str| super::account_list_from(&[], None, |program, args| match program {

@@ -50,3 +50,5 @@ export const requestProjectClose = (work: ProjectExitWork): Promise<void> => inv
 
 /** Close a single background view without switching away from this window. */
 export const requestBackgroundProjectClose = (cwd: string): Promise<void> => invoke<void>("project_request_background_close", { cwd });
+
+export const removeRegisteredProject = (cwd: string): Promise<boolean> => invoke<boolean>("project_remove", { cwd });
