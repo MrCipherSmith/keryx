@@ -349,3 +349,22 @@ describe("7 — a late model list reaches sessions left on the launch-only one",
     expect(configUpdatesFor(h, opened.sessionId)).toHaveLength(0);
   });
 });
+
+test("model metadata reports the bound effort and publishes a session's explicit override", async () => {
+  const h = harness({ ...LAUNCH, provider: textProvider("test-model"), turnSettings: { reasoningEffort: "medium" } });
+  try {
+    const first = await open(h, h.projectDir);
+    const request = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
+    const second = await h.waitFor(frame => frame.id === request);
+    expect(second.result?.["configOptions"]).toContainEqual(expect.objectContaining({
+      id: "model", _meta: { keryx: { reasoningEffort: "medium" } },
+    }));
+    expect((await prompt(h, first.sessionId, "/reasoning high")).text).toContain("Reasoning effort: high");
+    expect(configUpdatesFor(h, first.sessionId).at(-1)).toContainEqual(expect.objectContaining({
+      id: "model", _meta: { keryx: { reasoningEffort: "high" } },
+    }));
+    expect(configUpdatesFor(h, String(second.result?.["sessionId"]))).toEqual([]);
+  } finally {
+    await h.end();
+  }
+});

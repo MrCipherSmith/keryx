@@ -89,7 +89,7 @@ export function activeProjectSessions(marks: Readonly<Record<string, SessionMark
   const active: ActiveProjectSession[] = [];
   for (const [id, mark] of Object.entries(marks)) {
     if (!mark.held) continue;
-    const status = mark.waiting ? "waiting" : mark.busy ? "working" : mark.running > 0 ? "background" : null;
+    const status = mark.waiting ? mark.waitingFor ?? "waiting" : mark.busy ? "working" : mark.running > 0 ? "background" : null;
     if (status) active.push({ id, title: sessionListTitle(byId.get(id), mark), status });
   }
   return active;

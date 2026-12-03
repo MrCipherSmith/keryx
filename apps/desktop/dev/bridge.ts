@@ -831,7 +831,7 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       }
       for (const line of r.stdout.toString().split("\n")) {
         if (line.startsWith("# branch.head ")) info.branch = line.slice(14) === "(detached)" ? null : line.slice(14);
-        else if (line.startsWith("# branch.oid ")) info.commit = line.slice(13) === "(initial)" ? null : line.slice(13, 22);
+        else if (line.startsWith("# branch.oid ")) info.commit = line.slice(13) === "(initial)" ? null : line.slice(13);
         else if (line.startsWith("# branch.upstream ")) info.upstream = line.slice(18);
         else if (line.startsWith("# branch.ab ")) {
           const [a, b] = line.slice(12).split(" ");

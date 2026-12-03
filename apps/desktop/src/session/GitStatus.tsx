@@ -74,7 +74,7 @@ export function ChangedFilesButton({ count }: { count: number }) {
 /** Branch, worktree, PR link, CI dot and review marks, in the composer footer. Renders nothing outside git. */
 export const GitStatus = memo(function GitStatus({ cwd, busy }: { cwd: string; busy: boolean }) {
   const { git, pr } = useGitStatus(cwd, busy);
-  const name = git?.branch ?? git?.commit;
+  const name = git?.branch ?? git?.commit?.slice(0, 9);
   if (!git || !name) return null;
   const ci = pr ? ciTitle(pr) : null;
   return (

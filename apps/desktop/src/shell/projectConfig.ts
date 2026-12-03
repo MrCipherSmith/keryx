@@ -18,7 +18,7 @@ export function validProject(value: unknown): value is ProjectConfig {
 }
 
 /** Native project views use this identity without treating the remote path as a local directory. */
-export function projectTarget(project: ProjectConfig): string {
+export function projectTarget(project: Pick<ProjectConfig, "path" | "host">): string {
   return project.host === undefined ? project.path : `ssh:${project.host}:${project.path}`;
 }
 

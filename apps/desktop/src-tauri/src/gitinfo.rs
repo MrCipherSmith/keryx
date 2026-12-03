@@ -20,7 +20,7 @@ const OUTPUT_CAP: usize = 1024 * 1024;
 pub struct GitInfo {
     /// `None` on a detached HEAD.
     pub branch: Option<String>,
-    /// Short commit id on a detached HEAD.
+    /// Complete HEAD object id, absent before the first commit.
     pub commit: Option<String>,
     pub upstream: Option<String>,
     pub ahead: u32,
@@ -51,7 +51,7 @@ pub fn parse_status(text: &str) -> GitInfo {
             info.branch = (rest != "(detached)").then(|| rest.to_string());
         } else if let Some(rest) = line.strip_prefix("# branch.oid ") {
             if rest != "(initial)" {
-                info.commit = Some(rest.chars().take(9).collect());
+                info.commit = Some(rest.to_owned());
             }
         } else if let Some(rest) = line.strip_prefix("# branch.upstream ") {
             info.upstream = Some(rest.to_string());
@@ -424,12 +424,12 @@ mod tests {
 
     #[test]
     fn branch_upstream_counts_and_changes() {
-        let text = "# branch.oid 0123456789abcdef\n# branch.head feat/x\n# branch.upstream origin/feat/x\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b src/a.ts\n? new.txt\n";
+        let text = "# branch.oid 0123456789abcdef0123456789abcdef01234567\n# branch.head feat/x\n# branch.upstream origin/feat/x\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b src/a.ts\n? new.txt\n";
         assert_eq!(
             parse_status(text),
             GitInfo {
                 branch: Some("feat/x".into()),
-                commit: Some("012345678".into()),
+                commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
                 upstream: Some("origin/feat/x".into()),
                 ahead: 2,
                 behind: 1,
@@ -443,7 +443,7 @@ mod tests {
     fn detached_head_and_a_new_repository() {
         let detached = parse_status("# branch.oid abcdef0123\n# branch.head (detached)\n");
         assert_eq!(detached.branch, None);
-        assert_eq!(detached.commit.as_deref(), Some("abcdef012"));
+        assert_eq!(detached.commit.as_deref(), Some("abcdef0123"));
         let fresh = parse_status("# branch.oid (initial)\n# branch.head main\n");
         assert_eq!((fresh.branch.as_deref(), fresh.commit), (Some("main"), None));
     }

@@ -17,7 +17,11 @@ describe("DialogQueue", () => {
     expect(q.forSession("b").permissions).toHaveLength(1);
     expect(q.forSession("b").asks).toHaveLength(1);
     expect(q.forSession(null).permissions).toHaveLength(0);
-    expect([...q.waiting()].sort()).toEqual(["a", "b"]);
+    expect([...q.waiting()]).toEqual([["a", "permission"], ["b", "questionAndPermission"]]);
+    q.answerPermission(q.forSession("b").permissions[0]!, { outcome: "cancelled" });
+    expect(q.waiting().get("b")).toBe("question");
+    q.answerAsk(q.forSession("b").asks[0]!, { outcome: "cancelled" });
+    expect(q.waiting().has("b")).toBe(false);
   });
 
   test("a turn that ends drops its session's dialogs as cancelled, and only those", async () => {
@@ -32,7 +36,7 @@ describe("DialogQueue", () => {
     expect(await lateAsk).toEqual({ outcome: "cancelled" });
     await tick();
     expect(otherDone).toBeFalse();
-    expect([...q.waiting()]).toEqual(["b"]);
+    expect([...q.waiting()]).toEqual([["b", "permission"]]);
   });
 
   test("an answer settles the request once; a later drop does not answer it again", async () => {

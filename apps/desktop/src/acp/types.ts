@@ -147,6 +147,7 @@ export interface ConfigOption {
   type: "select" | string;
   currentValue: string;
   options: Array<ConfigSelectOption | ConfigSelectGroup>;
+  _meta?: { keryx?: { reasoningEffort?: string } };
 }
 
 /** How the person organised a stored session (`_keryx/session_flags`); ISO times, absent when unset. */

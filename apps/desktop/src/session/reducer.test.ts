@@ -60,12 +60,12 @@ test("tracks a Telegram turn off-screen, ignores a mismatched finish, and clears
     routed("s2", event("started", 7)), routed("s2", chunk("From Telegram", "user_message_chunk")),
     routed("s2", event("finished", 6)),
   ] });
-  expect(sessionMarks(start, new Set()).s2?.busy).toBe(true);
+  expect(sessionMarks(start, new Map()).s2?.busy).toBe(true);
   expect(shownView(start).busy).toBe(false);
   expect(textOf(start.convs.s2)).toBe("From Telegram");
   const end = run(start, { t: "updates", updates: [routed("s2", event("finished", 7))] });
-  expect(sessionMarks(end, new Set()).s2?.busy).toBe(false);
-  expect(sessionMarks(run(start, { t: "connectionReset" }), new Set()).s2?.busy).toBe(false);
+  expect(sessionMarks(end, new Map()).s2?.busy).toBe(false);
+  expect(sessionMarks(run(start, { t: "connectionReset" }), new Map()).s2?.busy).toBe(false);
 });
 
 test("requires the same session and a Telegram topic URL, and ignores stale status after a notification", () => {
@@ -354,9 +354,9 @@ describe("window: switching", () => {
 describe("window: sidebar marks", () => {
   test("busy, waiting and released are marked per session", () => {
     const s = run(twoHeld, { t: "busy", sessionId: "s2", busy: true }, { t: "released", sessionId: "s1" });
-    const marks = sessionMarks(s, new Set(["s2"]));
+    const marks = sessionMarks(s, new Map([["s2", "question"]]));
     expect(marks.s1).toEqual({ busy: false, waiting: false, held: false, lostReason: "idle-cap", title: null, running: 0, subagents: [] });
-    expect(marks.s2).toEqual({ busy: true, waiting: true, held: true, lostReason: null, title: null, running: 0, subagents: [] });
+    expect(marks.s2).toEqual({ busy: true, waiting: true, waitingFor: "question", held: true, lostReason: null, title: null, running: 0, subagents: [] });
   });
 });
 
@@ -449,8 +449,8 @@ describe("replay: delegate notes kept in the history (spec 3.9.5a)", () => {
     expect(agents).toHaveLength(1);
     expect(agents[0]).toMatchObject({ id: "ext:1", status: "done", detail: "from history", runtime: "external", agentId: "claude-cli" });
     expect(agents[0]!.entries).toEqual([{ kind: "result", text: "| a |\n|---|\n| 1 |" }]);
-    expect(sessionMarks(s, new Set()).s3?.subagents).toHaveLength(1);
-    expect(sessionMarks(s, new Set()).s3?.running).toBe(0);
+    expect(sessionMarks(s, new Map()).s3?.subagents).toHaveLength(1);
+    expect(sessionMarks(s, new Map()).s3?.running).toBe(0);
   });
 
   test("a live (not replayed) chunk with the meta changes nothing", () => {

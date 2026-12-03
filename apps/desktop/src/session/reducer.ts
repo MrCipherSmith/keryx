@@ -1,3 +1,4 @@
+import type { WaitingFor } from "./dialogQueue";
 import type {
   AvailableCommand,
   CommandView,
@@ -1048,6 +1049,7 @@ export interface SessionMark {
   busy: boolean;
   /** A permission or ask_user dialog waits for the user. */
   waiting: boolean;
+  waitingFor?: WaitingFor;
   held: boolean;
   lostReason: LostReason | null;
   title: string | null;
@@ -1082,6 +1084,7 @@ export interface SessionState {
   configOptions: ConfigOption[];
   plan: PlanEntry[];
   planUpdatedAt: number | null;
+  parentTurn: number;
   turnStartedAt: number | null;
   usage: Usage | null;
   title: string | null;
@@ -1126,6 +1129,7 @@ export function shownView(w: WindowState): SessionState {
     configOptions: c?.configOptions ?? NO_CONFIG,
     plan: c?.plan ?? NO_PLAN,
     planUpdatedAt: c?.planUpdatedAt ?? null,
+    parentTurn: c?.parentTurn ?? 0,
     turnStartedAt: c?.turnStartedAt ?? null,
     usage: c?.usage ?? null,
     title: c?.title ?? null,
@@ -1144,8 +1148,14 @@ export function activityCount(c: Pick<ConvState, "subagents" | "tasks">): number
 }
 
 /** Marks for every session the window has, for the sidebar. */
-export function sessionMarks(w: WindowState, waiting: ReadonlySet<string>): Record<string, SessionMark> {
+export function sessionMarks(w: WindowState, waiting: ReadonlyMap<string, WaitingFor>): Record<string, SessionMark> {
   const out: Record<string, SessionMark> = {};
-  for (const [sid, c] of Object.entries(w.convs)) out[sid] = { busy: c.busy || !!c.telegramTurn, waiting: waiting.has(sid), held: c.held, lostReason: c.lostReason, title: c.title, running: activityCount(c), subagents: c.held ? c.subagents : NO_SUBAGENTS };
+  for (const [sid, c] of Object.entries(w.convs)) {
+    const waitingFor = waiting.get(sid);
+    out[sid] = {
+      busy: c.busy || !!c.telegramTurn, waiting: !!waitingFor, waitingFor, held: c.held,
+      lostReason: c.lostReason, title: c.title, running: activityCount(c), subagents: c.held ? c.subagents : NO_SUBAGENTS,
+    };
+  }
   return out;
 }

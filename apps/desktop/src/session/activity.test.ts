@@ -90,8 +90,8 @@ describe("subagents and tasks in the window reducer", () => {
     const tasks = toTasks({ tasks: [{ jobId: "t1", command: "a", status: "running", startedAt: "2026-11-17T10:00:00Z" }, { jobId: "t2", command: "b", status: "completed", startedAt: "2026-11-17T10:00:00Z" }] });
     const s = run(two, ev("s2", upsert("a")), ev("s2", upsert("b", { status: "done" })), { t: "tasks", sessionId: "s2", tasks });
     expect(activityCount(s.convs.s2!)).toBe(2);
-    expect(sessionMarks(s, new Set()).s2!.running).toBe(2);
-    expect(sessionMarks(s, new Set()).s1!.running).toBe(0);
+    expect(sessionMarks(s, new Map()).s2!.running).toBe(2);
+    expect(sessionMarks(s, new Map()).s1!.running).toBe(0);
   });
 });
 
@@ -136,9 +136,9 @@ test("the session's running badge counts only running runs, not idle ones; a del
   let win: WindowState = reducer({ ...initialState, phase: "ready" }, { t: "created", sessionId: "s1", show: true });
   const up = (id: string, status: string): Action => ({ t: "subagent", sessionId: "s1", event: { kind: "upsert", id, label: id, status, runtime: "external" } });
   win = reducer(reducer(reducer(win, up("a", "running")), up("b", "idle")), up("c", "running"));
-  expect(sessionMarks(win, new Set())["s1"]!.running).toBe(2);
+  expect(sessionMarks(win, new Map())["s1"]!.running).toBe(2);
   win = reducer(win, up("c", "idle"));
-  expect(sessionMarks(win, new Set())["s1"]!.running).toBe(1);
+  expect(sessionMarks(win, new Map())["s1"]!.running).toBe(1);
   win = reducer(win, { t: "delegateResult", sessionId: "s1", runId: "a", agentId: "claude-cli", turn: 1, text: "hi" });
   expect(win.convs.s1!.items.at(-1)).toMatchObject({ kind: "delegate", runId: "a", agentId: "claude-cli", turn: 1, text: "hi" });
 });

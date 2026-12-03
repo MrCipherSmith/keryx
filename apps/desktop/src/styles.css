@@ -202,12 +202,12 @@ button { font: inherit; }
 .titlebar-toggle.is-on { color: var(--accent-text); background: var(--bg-selected); }
 .info-panel { display: flex; flex-direction: column; width: 280px; min-height: 0; background: var(--bg-canvas); border-left: 1px solid var(--border); }
 .info-body { overflow-y: auto; padding: 0 var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-3); align-content: start; }
-.info-section { display: grid; gap: 6px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
+.info-section { display: grid; min-width: 0; gap: 6px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
 .info-section:last-child { border-bottom: 0; }
 .info-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-md); color: var(--fg); }
 .info-line > .icon { flex: none; color: var(--fg-subtle); }
 .info-row { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-md); min-width: 0; }
-.info-key { flex: none; width: 74px; color: var(--fg-muted); }
+.info-key { flex: none; width: clamp(74px, 34%, 144px); color: var(--fg-muted); }
 .info-val { flex: 1; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .info-val.mono { font-family: var(--mono); font-size: var(--fs-sm); }
 .info-row .info-copy, .info-line .info-copy { flex: none; width: 20px; height: 20px; align-self: center; }
@@ -530,7 +530,6 @@ button { font: inherit; }
 .slash-desc { flex: 1; color: var(--fg-muted); }
 .slash-hint { font-size: var(--fs-xs); color: var(--fg-subtle); flex: none; }
 .usage-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-3); min-height: 24px; padding: 4px 4px 0; font-size: var(--fs-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
-.usage-versions { margin-inline-start: auto; white-space: nowrap; }
 .usage-ctx { display: inline-flex; align-items: center; gap: 6px; }
 .git-status { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .usage-footer .project-github-account {

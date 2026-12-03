@@ -164,8 +164,8 @@ pub struct ProjectState {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum SessionStatus { Waiting, Working, Background }
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SessionStatus { QuestionAndPermission, Question, Permission, Waiting, Working, Background }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct ActiveSession {
