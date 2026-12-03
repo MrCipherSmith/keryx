@@ -14,6 +14,7 @@ interface Host {
   cwd: string;
   ready: boolean;
   canPrepare: boolean;
+  blocked?: string | undefined;
   showSession: (id: string, turn?: {launchId: string; text: string}, pendingQuestions?: boolean, signal?: AbortSignal) => Promise<void>;
   showFlow: (dir: string) => void;
   notifyError: (error: string) => void;
@@ -40,7 +41,8 @@ export function useIssueWork(host: Host, request = requestIssues) {
   const run = useCallback(async (intent: Intent, selected = false) => {
     const {login, controller: {signal}} = scope.current;
     if (signal.aborted || (login !== undefined && login !== intent.login)) return;
-    const {cwd, showSession, showFlow, canPrepare} = current.current;
+    const {cwd, showSession, showFlow, canPrepare, blocked} = current.current;
+    if (blocked) throw new Error(blocked);
     const origin = intent.origin;
     const sourceFlow = origin && "flowDir" in origin ? origin.flowDir : undefined;
     const selectedFlow = intent.flowDir ?? sourceFlow;

@@ -31,9 +31,9 @@ export function reportProjectActivity(activity: ProjectActivity, work: ProjectEx
 }
 
 /** Switch this window to `cwd`, keeping the current project running in the background. False when the host cannot (browser dev mode). */
-export async function projectSwitch(cwd: string): Promise<boolean> {
+export async function projectSwitch(cwd: string, openSettings?: boolean): Promise<boolean> {
   if (!isTauri()) return false;
-  await invoke<void>("project_switch", { cwd });
+  await invoke<void>("project_switch", { cwd, ...(openSettings ? { openSettings } : {}) });
   return true;
 }
 
@@ -50,3 +50,16 @@ export const requestProjectClose = (work: ProjectExitWork): Promise<void> => inv
 
 /** Close a single background view without switching away from this window. */
 export const requestBackgroundProjectClose = (cwd: string): Promise<void> => invoke<void>("project_request_background_close", { cwd });
+
+export const removeRegisteredProject = (cwd: string): Promise<boolean> => invoke<boolean>("project_remove", { cwd });
+
+
+export function watchNativeProjectSettings(open: () => void): () => void {
+  let active = true;
+  const take = async () => {
+    if (active && await invoke<boolean>("project_take_settings") && active) open();
+  };
+  const listenForRequest = listen("projects://open-settings", () => void take().catch(() => {}));
+  void listenForRequest.then(take).catch(() => {});
+  return () => { active = false; void listenForRequest.then(off => off()).catch(() => {}); };
+}

@@ -12,6 +12,7 @@ import type { ReviewAttemptSummary } from "../../../../src/review/review-entity"
 /** What the work row needs from the board: the repository, the indexed Flows and sessions, and where its links go. */
 export interface PrWork {
   repo: string;
+  viewOnly?: boolean | undefined;
   repositoryId?: string;
   savedForCard?: ((card: ReviewCard) => ReviewAttemptSummary | undefined) | undefined;
   onOpenReviewSession?: ((id: string) => Promise<void>) | undefined;
@@ -40,13 +41,13 @@ export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: Pr
   // A review waiting on the viewer (an answer, a publication decision) gets the warn tone; the text says which.
   // Open PRs only, as `needsViewerAttention` counts them for the tab indicator.
   const waitsOnViewer = card.state === "open" && !!(card.localReview?.awaitingAnswer || card.localReview?.publicationPending || action === "resume");
-  const canReview = !!state || card.state === "open";
+  const canReview = !work.viewOnly && (!!state || card.state === "open");
   const reviewText = action === "resume" ? "Resume review" : state ? `Review · ${state}` : "Run review";
   const progress = reviewProgressText(card.localReview);
   // An outdated review names the round it follows (decision d): pressing the slot starts a new review round.
   const outdatedRound = card.localReview?.outdated?.round;
   const outdatedTitle = `${outdatedRound ? `Round ${outdatedRound} · ` : ""}${reviewNote(card) ?? reviewText} — New review round`;
-  const reviewTitle = [state === "outdated" ? outdatedTitle : canReview ? reviewText : "Only an open pull request can be reviewed", progress]
+  const reviewTitle = [work.viewOnly ? "Use the SSH host connection to run reviews." : state === "outdated" ? outdatedTitle : canReview ? reviewText : "Only an open pull request can be reviewed", progress]
     .filter(Boolean).join(" — ");
   const flowText = flow ? `Flow #${flow.id} · ${flowStage(flow)}` : "Create Flow";
   const sessionText = sessions.length > 1 ? `${sessions.length} sessions` : sessions.length ? "Session" : "Open in session";

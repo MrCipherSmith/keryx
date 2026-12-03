@@ -28,6 +28,7 @@ function Segmented<T extends string>({ value, options, onChange, label }: { valu
 
 const SETTINGS_TABS = [
   { id: "appearance", label: "Appearance", icon: "sun" },
+  { id: "projects", label: "Projects", icon: "folder" },
   { id: "sessions", label: "Sessions", icon: "chat" },
   { id: "integrations", label: "Integrations", icon: "globe" },
   { id: "desktop", label: "Desktop", icon: "settings" },
@@ -69,6 +70,7 @@ interface SettingsViewProps {
   onBack?: () => void;
   agentVersion?: string | null;
   integrations?: ReactNode;
+  projects?: ReactNode;
   telegramIntegration?: ReactNode;
   initialTab?: SettingsTab;
 }
@@ -81,11 +83,12 @@ function directionalIndex(key: string, index: number, length: number): number {
   return -1;
 }
 
-export function SettingsView({ onBack, agentVersion, integrations, telegramIntegration, initialTab = "appearance" }: SettingsViewProps) {
+export function SettingsView({ onBack, agentVersion, integrations, projects, telegramIntegration, initialTab = "appearance" }: SettingsViewProps) {
   const prefs = usePrefs();
   const appearance = useAppearanceMode(prefs.theme);
   const palette = appearance === "light" ? prefs.lightPalette : prefs.darkPalette;
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  useEffect(() => setTab(initialTab), [initialTab]);
   const id = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
@@ -383,6 +386,10 @@ export function SettingsView({ onBack, agentVersion, integrations, telegramInteg
                 />
               </div>
             </section>
+          </div>
+
+          <div {...panel("projects")}>
+            {tab === "projects" ? projects : null}
           </div>
 
           <div {...panel("integrations")}>

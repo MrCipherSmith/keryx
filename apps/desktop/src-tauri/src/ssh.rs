@@ -148,6 +148,17 @@ impl Drop for ListingSlot {
 #[tauri::command]
 pub async fn ssh_list_folders(app: tauri::AppHandle, host: String, path: Option<String>) -> Result<SshFolders, String> {
     let args = folder_args(&host, path.as_deref())?;
+    parse_listing(&run_folder_request(app, args).await?)
+}
+
+#[tauri::command]
+pub async fn ssh_check_folder(app: tauri::AppHandle, host: String, path: String) -> Result<(), String> {
+    validate_path(&path)?;
+    let args = command_args(&host, format!("exec /bin/sh -c {} keryx-check {}", shell_word("cd \"$1\""), shell_word(&path)))?;
+    run_folder_request(app, args).await.map(|_| ())
+}
+
+async fn run_folder_request(app: tauri::AppHandle, args: Vec<String>) -> Result<String, String> {
     if !slots::try_take(&LISTINGS, 4) { return Err("Too many SSH folder requests. Try again shortly.".into()); }
     let slot = ListingSlot;
     tauri::async_runtime::spawn_blocking(move || {
@@ -160,14 +171,14 @@ pub async fn ssh_list_folders(app: tauri::AppHandle, host: String, path: Option<
         cmd.args(args).env_clear().envs(env);
         let output = child::run_bounded(cmd, Duration::from_secs(20), MAX_LIST_BYTES + 1)
             .map_err(|err| match err {
-                child::RunError::Timeout => "SSH timed out while listing folders.".to_owned(),
+                child::RunError::Timeout => "SSH timed out while reaching the remote folder.".to_owned(),
                 child::RunError::Spawn(e) | child::RunError::Wait(e) => format!("Could not run OpenSSH: {e}"),
             })?;
         if !output.status.success() {
             let detail: String = output.stderr.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(1200).collect();
-            return Err(if detail.is_empty() { "SSH could not list the remote folder.".into() } else { detail });
+            return Err(if detail.is_empty() { "SSH could not open the remote folder.".into() } else { detail });
         }
-        parse_listing(&output.stdout)
+        Ok(output.stdout)
     }).await.map_err(|e| e.to_string())?
 }
 

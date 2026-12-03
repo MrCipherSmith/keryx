@@ -14,6 +14,14 @@ const projectNotConnected = "access: Choose a GitHub account in Project Settings
 export const OVERFLOW_PARENTS = 4;
 
 const exec = promisify(execFile);
+
+export function desktopGithubRepository(repo: string): string {
+  if (process.env.KERYX_DESKTOP_GITHUB_READ !== "1" || repo.length > 256 ||
+      !/^[a-z0-9-]+\/[\w.-]+$/i.test(repo) || /^\.+$/.test(repo.split("/")[1]!)) {
+    throw new Error("configuration: Invalid Desktop GitHub repository.");
+  }
+  return repo;
+}
 /** Extract only owner/name. Remotes may include credentials; never return or log their full URL. */
 function githubRemote(raw: string): string | undefined {
   const scp = /^git@github\.com:(.+)$/i.exec(raw);

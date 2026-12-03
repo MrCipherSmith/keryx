@@ -2,14 +2,13 @@
 // recentProjects, so icons do not jump around on every switch). Per-viewer, in localStorage.
 
 import { useCallback, useEffect, useState } from "react";
-import { settingsGet } from "../platform/commands";
 import { onProjectsState, projectsState, reportProjectActivity, type LiveProject, type ProjectExitWork } from "../platform/projects";
 import type { SessionMark } from "../session/reducer";
 
 const KEY = "keryx.railProjects.v1";
 export const RAIL_MAX = 12;
 
-function readStored(): string[] | null {
+export function savedRailProjects(): string[] | null {
   try {
     const raw = localStorage.getItem(KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -32,8 +31,9 @@ function write(list: readonly string[]): void {
  * after that, a project opened for the first time is added at the end. At most RAIL_MAX are kept;
  * the oldest ones that are not current fall off.
  */
-export function railProjects(current: string, recents: readonly string[], stored: string[] | null = readStored()): string[] {
-  let list = stored ?? recents.slice(0, RAIL_MAX - 1).slice().reverse().filter((p) => p !== current);
+export function railProjects(current: string, recents: readonly string[], stored: string[] | null = savedRailProjects(), removed: readonly string[] = []): string[] {
+  let list = stored?.filter(p => !removed.includes(p))
+    ?? recents.filter(p => p !== current && !removed.includes(p)).slice(0, RAIL_MAX - 1).reverse();
   if (!list.includes(current)) list = [...list, current];
   while (list.length > RAIL_MAX) {
     const drop = list.findIndex((p) => p !== current);
@@ -43,14 +43,14 @@ export function railProjects(current: string, recents: readonly string[], stored
 }
 
 /** railProjects, saved. */
-export function syncRailProjects(current: string, recents: readonly string[]): string[] {
-  const list = railProjects(current, recents);
+export function syncRailProjects(current: string, recents: readonly string[], removed?: readonly string[]): string[] {
+  const list = railProjects(current, recents, savedRailProjects(), removed);
   write(list);
   return list;
 }
 
 export function removeRailProject(project: string): string[] {
-  const list = (readStored() ?? []).filter((p) => p !== project);
+  const list = (savedRailProjects() ?? []).filter((p) => p !== project);
   write(list);
   return list;
 }
@@ -84,17 +84,11 @@ export function projectActivity(marks: Readonly<Record<string, SessionMark>>): P
 }
 
 /** A project view's rail follows the shared saved order and activity of all native views. */
-export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork) {
-  const [recents, setRecents] = useState<string[]>([]);
-  const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, []));
+export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork, recents: readonly string[], removed?: readonly string[]) {
+  const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, recents, savedRailProjects(), removed));
   useEffect(() => {
-    void settingsGet()
-      .then((st) => {
-        setRecents(st.recentProjects);
-        setProjects(syncRailProjects(cwd, st.recentProjects));
-      })
-      .catch(() => setProjects(syncRailProjects(cwd, [])));
-  }, [cwd]);
+    if (removed) setProjects(syncRailProjects(cwd, recents, removed));
+  }, [cwd, recents, removed]);
   const removeProject = useCallback((p: string) => setProjects(removeRailProject(p)), []);
 
   /** Every project running in a window of this app (this one and those in the background). */
@@ -109,7 +103,7 @@ export function useProjectRail(cwd: string, activity: ProjectActivity, work: Pro
       if (!alive) return;
       setLive(list);
       // Another window may have put a project on the rail.
-      setProjects(syncRailProjects(cwd, []));
+      if (removed) setProjects(railProjects(cwd, [], savedRailProjects(), removed));
     };
     void projectsState().then(take).catch(() => {});
     void onProjectsState(take).then((u) => (alive ? (off = u) : u()));
@@ -117,7 +111,7 @@ export function useProjectRail(cwd: string, activity: ProjectActivity, work: Pro
       alive = false;
       off?.();
     };
-  }, [cwd]);
+  }, [cwd, removed]);
 
-  return { recents, projects, live, removeProject };
+  return { projects, live, removeProject };
 }

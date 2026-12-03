@@ -21,7 +21,7 @@ export type RunRequestOutcome = "done" | "skipped" | "failed";
 
 export function useReviewRuns(
   cwd: string, key: DeskRunKey, baseSha: string, headSha: string, visible: boolean,
-  invoke: typeof reviewRun, onSnapshot?: RunObserver, onAccessLost?: (reason: string) => void,
+  invoke: typeof reviewRun, onSnapshot?: RunObserver, onAccessLost?: (reason: string) => void, enabled = true,
 ) {
   const [snapshot, setSnapshot] = useState<DeskRunSnapshot | null>(null);
   const [readError, setReadError] = useState("");
@@ -34,6 +34,7 @@ export function useReviewRuns(
   type PollAction = Exclude<Parameters<typeof reviewRun>[2], { kind: "continue" | "decide" | "readiness" }>;
   const pending = useRef<PollAction["kind"] | null>(null);
   const request = useCallback(async function request(action: PollAction, automatic = false): Promise<RunRequestOutcome> {
+    if (!enabled) return "skipped";
     // A mutation can overtake a status read. A stale read must never roll it back.
     if (pending.current && (action.kind === "status" || pending.current !== "status")) return "skipped";
     const activityId = followedId();
@@ -83,7 +84,7 @@ export function useReviewRuns(
         if (selected && (action.kind !== "status" || selected !== action.activityId)) void request({ kind: "status" });
       }
     }
-  }, [cwd, key, baseSha, headSha, invoke, onSnapshot, onAccessLost, followedId]);
+  }, [cwd, key, baseSha, headSha, invoke, onSnapshot, onAccessLost, followedId, enabled]);
 
   useEffect(() => {
     setActionError(null);

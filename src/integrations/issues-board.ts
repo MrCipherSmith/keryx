@@ -201,9 +201,10 @@ export async function listIssuePage(
   { viewer, api }: IssueAccount,
   request: ListIssueRequest,
   cwd?: string,
+  explicitRepository?: string,
 ): Promise<IssuePage<IssueSummary>> {
   validateListRequest(request);
-  const repository = request.source === "repository" ? await projectRepository(cwd) : null;
+  const repository = request.source === "repository" ? explicitRepository ?? await projectRepository(cwd) : null;
   if (repository && request.number !== undefined) {
     const [owner, repo] = repository.split("/");
     const { repository: result } = await api.graphql<{

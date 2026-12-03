@@ -16,6 +16,44 @@ export interface ProjectGitHubAccount {
 }
 
 export type AccountList = { accounts: GitHubAccount[]; limited?: boolean };
+export interface LocalGitHubRead { login: string; repository: string }
+export interface SshGitHubPreference { source: "local" | "remote"; login?: string; repository?: string }
+
+export function normalizeGitHubRepository(input: string): string | undefined {
+  const name = input.trim().replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "").replace(/\.git$/i, "");
+  return name.length <= 256 && /^[a-z\d-]+\/[\w.-]+$/i.test(name) && !/^\.+$/.test(name.split("/")[1]!) ? name : undefined;
+}
+
+const sshPreferenceKey = (identity: string) => `keryx.desktop.sshGitHub.${identity}`;
+
+export function readSshGitHubPreference(identity: string): SshGitHubPreference {
+  try {
+    const value = JSON.parse(localStorage.getItem(sshPreferenceKey(identity)) ?? "null");
+    if (value && (value.source === "local" || value.source === "remote")) return {
+      source: value.source,
+      ...(typeof value.login === "string" && /^[a-z\d][a-z\d_-]{0,99}$/i.test(value.login) && { login: value.login }),
+      ...(typeof value.repository === "string" && normalizeGitHubRepository(value.repository) && { repository: value.repository }),
+    };
+  } catch { /* Use defaults when storage is unavailable. */ }
+  return { source: "local" };
+}
+
+export function saveSshGitHubPreference(identity: string, value: SshGitHubPreference): void {
+  localStorage.setItem(sshPreferenceKey(identity), JSON.stringify(value));
+}
+
+export function browseGitHubLogin(accounts: GitHubAccount[] | null, preferred?: string): string | undefined {
+  const chosen = accounts?.find(account => preferred ? account.login.toLowerCase() === preferred.toLowerCase() : account.active);
+  return chosen?.state === "error" || chosen?.state === "timeout" ? undefined : chosen?.login;
+}
+
+export async function discoverSshGitHubRepositories(cwd: string): Promise<string[]> {
+  const result = await invoke<string[]>("ssh_github_repositories", { cwd });
+  if (!Array.isArray(result) || result.some(name => typeof name !== "string" || !normalizeGitHubRepository(name))) {
+    throw new Error("Could not read the project's GitHub repositories.");
+  }
+  return result;
+}
 export interface SshGitHubAccounts {
   host: string;
   identity: string;

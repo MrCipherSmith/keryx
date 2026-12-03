@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const MAX_RECENT: usize = 10;
 
@@ -19,6 +19,7 @@ pub struct Settings {
     pub keryx_source: KeryxSource,
     pub custom_path: Option<String>,
     pub recent_projects: Vec<String>,
+    pub removed_projects: Vec<String>,
     /// The browser panel's engine (`auto`: Chromium when a Chrome is installed).
     pub browser_engine: crate::chromium::engine::EngineSetting,
     /// Absent (0) in files written before D-15.
@@ -66,6 +67,9 @@ impl Settings {
 
     /// Move `project` to the front of the recents, deduplicated and capped.
     pub fn add_recent(&mut self, project: &str) {
+        if self.removed_projects.iter().any(|p| p == project) {
+            return;
+        }
         self.recent_projects.retain(|p| p != project);
         self.recent_projects.insert(0, project.to_string());
         self.recent_projects.truncate(MAX_RECENT);
@@ -102,7 +106,7 @@ fn set_settings(path: &Path, next: Settings) -> std::io::Result<Settings> {
             .map_err(|reason| std::io::Error::new(std::io::ErrorKind::InvalidInput, reason))?;
     }
     update(path, move |s| {
-        *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), settings_version: SETTINGS_VERSION, ..next }
+        *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), removed_projects: std::mem::take(&mut s.removed_projects), settings_version: SETTINGS_VERSION, ..next }
     })
 }
 
@@ -128,8 +132,33 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> Result<Settings
 
 #[tauri::command]
 pub async fn settings_add_recent(app: AppHandle, project: String) -> Result<Settings, String> {
-    settings_io(app, move |app| update(&settings_path(app)?, |s| s.add_recent(&project)).map_err(|e| e.to_string()))
-        .await
+    settings_io(app, move |app| {
+        let stored = update(&settings_path(app)?, |s| s.add_recent(&project)).map_err(|e| e.to_string())?;
+        let _ = app.emit("projects://catalog", ());
+        Ok(stored)
+    }).await
+}
+
+/// Catalog membership is independent of the project folder and its session data.
+pub async fn change_project_catalog(app: AppHandle, project: String, removed: bool) -> Result<Settings, String> {
+    settings_io(app, move |app| {
+        let stored = update(&settings_path(app)?, |settings| {
+            settings.removed_projects.retain(|p| p != &project);
+            if removed {
+                settings.recent_projects.retain(|p| p != &project);
+                settings.removed_projects.push(project);
+            } else if !project.starts_with("ssh:") {
+                settings.add_recent(&project);
+            }
+        }).map_err(|e| e.to_string())?;
+        let _ = app.emit("projects://catalog", ());
+        Ok(stored)
+    }).await
+}
+
+#[tauri::command]
+pub async fn settings_restore_project(app: AppHandle, project: String) -> Result<Settings, String> {
+    change_project_catalog(app, project, false).await
 }
 
 #[cfg(test)]
@@ -155,6 +184,7 @@ mod tests {
             keryx_source: KeryxSource::Custom,
             custom_path: Some("/x/keryx".into()),
             recent_projects: vec!["/p".into()],
+            removed_projects: vec!["/removed".into()],
             browser_engine: crate::chromium::engine::EngineSetting::Webkit,
             settings_version: SETTINGS_VERSION,
         };
@@ -245,13 +275,18 @@ mod tests {
     }
 
     #[test]
-    fn set_keeps_the_recents_on_disk() {
+    fn set_keeps_the_catalog_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        update(&path, |s| s.add_recent("/a")).unwrap();
+        update(&path, |s| {
+            s.removed_projects.push("/removed".into());
+            s.add_recent("/a");
+            s.add_recent("/removed");
+        }).unwrap();
         let stale = Settings { keryx_source: KeryxSource::Path, recent_projects: vec!["/stale".into()], ..Settings::default() };
         let saved = set_settings(&path, stale).unwrap();
         assert_eq!(saved.keryx_source, KeryxSource::Path);
         assert_eq!(saved.recent_projects, ["/a"]);
+        assert_eq!(saved.removed_projects, ["/removed"]);
     }
 }
