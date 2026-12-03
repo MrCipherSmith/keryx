@@ -226,7 +226,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     });
   }, []);
 
-  useEffect(() => subscribeSessionReview((project, key, snapshot) => {
+  useEffect(() => viewOnly ? undefined : subscribeSessionReview((project, key, snapshot) => {
     if (project !== cwd) return;
     if (snapshot.review) {
       updateRunSummary(key, snapshot.review, snapshot);
@@ -234,7 +234,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     }
     const started = snapshot.runs.find(run => run.id === snapshot.startedRunId);
     if (started) updateRunSummary(key, started, snapshot);
-  }), [cwd, updateRunSummary]);
+  }), [cwd, updateRunSummary, viewOnly]);
 
   const noteDiscussion = useCallback((detail: ReviewDetailSnapshot) => {
     const ids = new Set<string>();
@@ -415,7 +415,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
   }, [tabActive, snapshot, reviewList, read.loading, scope, refresh]);
 
   useEffect(() => {
-    if (!tabActive || !snapshot || selected !== null) return;
+    if (viewOnly || !tabActive || !snapshot || selected !== null) return;
     const { repo, repositoryId, viewer } = snapshot;
     const active = snapshot.cards.filter(c => c.localReview?.active || c.localReview?.runState === "interrupted");
     if (!active.length) return;
@@ -451,7 +451,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     }
     let timer = window.setTimeout(poll, 6000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [accessLost, cwd, loadBadges, runCommand, selected, snapshot, tabActive]);
+  }, [accessLost, cwd, loadBadges, runCommand, selected, snapshot, tabActive, viewOnly]);
   const needRepositories = read.scope === scope && !!read.error && !snapshot;
   useEffect(() => {
     if (!needRepositories) return;

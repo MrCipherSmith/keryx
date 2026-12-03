@@ -23,13 +23,13 @@ function devRemoved(): string[] {
 }
 
 export function useProjectCatalog() {
-  const [catalog, setCatalog] = useState<{ recent: string[]; removed: string[] }>({ recent: [], removed: [] });
+  const [catalog, setCatalog] = useState<{ recent: string[]; removed: string[]; ready: boolean }>({ recent: [], removed: [], ready: false });
   useEffect(() => {
     let alive = true;
     let received = false;
     let stop: (() => void) | undefined;
     const update = (settings: Settings) => {
-      if (alive) setCatalog({ recent: settings.recentProjects, removed: isTauri() ? settings.removedProjects ?? [] : devRemoved() });
+      if (alive) setCatalog({ recent: settings.recentProjects, ready: true, removed: isTauri() ? settings.removedProjects ?? [] : devRemoved() });
     };
     void (async () => {
       if (isTauri()) {
@@ -39,7 +39,7 @@ export function useProjectCatalog() {
       }
       const settings = await settingsGet();
       if (!received) update(settings);
-    })().catch(() => {});
+    })().catch(() => { if (alive) setCatalog(state => ({ ...state, ready: true })); });
     const refreshDev = () => setCatalog(state => ({ ...state, removed: devRemoved() }));
     window.addEventListener(REMOVED, refreshDev);
     return () => {
@@ -67,7 +67,7 @@ function updateDevRemoved(removed: string[]) {
   window.dispatchEvent(new Event(REMOVED));
 }
 
-/** Address settings navigation to a specific project view, including one opening asynchronously. */
+/** Browser development mode has one view, so it can consume a local intent on mount. */
 export function prepareProjectSettings(target: string) {
   const key = INTENT_PREFIX + target;
   const expires = String(Date.now() + 60_000);

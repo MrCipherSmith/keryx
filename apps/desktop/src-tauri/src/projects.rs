@@ -13,13 +13,13 @@
 
 use crate::{bridge, browser, flows, panel_mcp, panels, pty};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
-use tauri::{AppHandle, CloseRequestApi, Emitter, Manager, PhysicalPosition, Rect, State, Webview, WebviewUrl, Window};
+use tauri::{AppHandle, CloseRequestApi, Emitter, EventTarget, Manager, PhysicalPosition, Rect, State, Webview, WebviewUrl, Window};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 /// Background project views kept beyond this are closed, oldest idle first. A project with a
@@ -43,6 +43,7 @@ struct Entry {
     activity: String,
     work: ExitWork,
     closing: bool,
+    open_settings: bool,
     /// Order in which views were last brought to the front (higher is more recent).
     shown: u64,
     /// The host window's title while this view is in front.
@@ -56,6 +57,7 @@ struct Inner {
     /// Host window label → the project view it shows. Every other view of that window is hidden.
     front: HashMap<String, String>,
     seq: u64,
+    removing: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -64,6 +66,17 @@ pub struct ProjectWindows {
     next_window: AtomicU64,
     next_view: AtomicU64,
     quitting: AtomicBool,
+}
+
+struct CatalogRemoval<'a> {
+    inner: &'a Mutex<Inner>,
+    cwd: &'a str,
+}
+
+impl Drop for CatalogRemoval<'_> {
+    fn drop(&mut self) {
+        self.inner.lock().unwrap().removing.remove(self.cwd);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -143,7 +156,7 @@ impl Inner {
         self.by_label.insert(
             label.to_string(),
             Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(),
-                closing: false, shown: 0, title: DEFAULT_TITLE.into() },
+                closing: false, open_settings: false, shown: 0, title: DEFAULT_TITLE.into() },
         );
     }
 
@@ -338,7 +351,11 @@ pub fn add_view(app: &AppHandle, window: &Window, cwd: Option<String>) -> Result
     let n = state.next_view.fetch_add(1, Ordering::SeqCst) + 1;
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let label = format!("project-{n}");
+    let mut inner = state.inner.lock().unwrap();
     if let Some(cwd) = cwd.as_deref() {
+        if inner.removing.contains(cwd) {
+            return Err("This project is being removed. Try opening it again when removal finishes.".into());
+        }
         // Remote views carry a target identity only. They have no local panel or terminal root.
         if !cwd.starts_with("ssh:") {
             let root = panels::project_dir(cwd)?;
@@ -347,7 +364,8 @@ pub fn add_view(app: &AppHandle, window: &Window, cwd: Option<String>) -> Result
         app.state::<bridge::AppState>().set_pending_cwd(&label, cwd.to_owned());
     }
     // The project commands can arrive before add_child returns or React registers activity.
-    state.inner.lock().unwrap().add(&label, window.label(), cwd);
+    inner.add(&label, window.label(), cwd);
+    drop(inner);
     let builder = navigation_guarded(app, &label).auto_resize();
     match window.add_child(builder, PhysicalPosition::new(0, 0), size) {
         Ok(view) => Ok(view),
@@ -684,9 +702,10 @@ pub async fn project_request_background_close(app: AppHandle, webview: Webview, 
 /// saved sessions remain on disk. Refuse ambiguous multi-window removals.
 #[tauri::command]
 pub async fn project_remove(app: AppHandle, webview: Webview, cwd: String) -> Result<bool, String> {
+    let state = app.state::<ProjectWindows>();
     let active = {
-        let state = app.state::<ProjectWindows>();
-        let inner = state.inner.lock().unwrap();
+        let mut inner = state.inner.lock().unwrap();
+        if inner.removing.contains(&cwd) { return Ok(false); }
         let mut views = inner.by_label.iter().filter(|(_, entry)| entry.cwd.as_deref() == Some(&cwd));
         let active = views.next().map(|(label, _)| {
             let scope = if inner.is_front(label) { CloseScope::Project } else { CloseScope::Background };
@@ -695,15 +714,17 @@ pub async fn project_remove(app: AppHandle, webview: Webview, cwd: String) -> Re
         if views.next().is_some() {
             return Err("This project is open in more than one window. Close the other copies, then try again.".into());
         }
+        inner.removing.insert(cwd.clone());
         active
     };
+    let _removal = CatalogRemoval { inner: &state.inner, cwd: &cwd };
     if let Some((target, scope)) = active {
         let owner = app.get_webview(&target).ok_or("The project closed. Try removal again.")?.window();
         if !confirm_project_close(app.clone(), target, owner, webview.window(), scope, None, true).await? {
             return Ok(false);
         }
     }
-    crate::settings::change_project_catalog(app, cwd, true).await?;
+    crate::settings::change_project_catalog(app.clone(), cwd.clone(), true).await?;
     Ok(true)
 }
 
@@ -733,7 +754,7 @@ pub fn projects_state(state: State<'_, ProjectWindows>) -> Vec<ProjectState> {
 pub async fn project_return_local(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>) -> Result<(), String> {
     let previous = state.inner.lock().unwrap().last_local(webview.window().label());
     if let Some(cwd) = previous {
-        project_switch(app, webview, state, cwd).await?;
+        project_switch(app, webview, state, cwd, None).await?;
     }
     Ok(())
 }
@@ -741,10 +762,11 @@ pub async fn project_return_local(app: AppHandle, webview: Webview, state: State
 /// Show project `cwd` in this view's window in its place: the view already running it, or a new
 /// one. A project in front of another window is brought forward there instead.
 #[tauri::command]
-pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: String) -> Result<(), String> {
+pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: String, open_settings: Option<bool>) -> Result<(), String> {
     let window = webview.window();
     let existing = {
         let inner = state.inner.lock().unwrap();
+        if inner.removing.contains(&cwd) { return Err("This project is being removed. Try again shortly.".into()); }
         inner
             .label_of(&cwd, webview.label())
             .and_then(|l| inner.by_label.get(&l).map(|e| (l.clone(), inner.is_front(&l), e.window.clone())))
@@ -759,6 +781,7 @@ pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, P
             }
             let _ = view.set_focus();
             state.inner.lock().unwrap().touch(view.label());
+            if open_settings == Some(true) { request_settings(&app, view.label()); }
             return Ok(());
         }
         Some((view, false, win)) if win == window.label() => view,
@@ -767,12 +790,30 @@ pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, P
             move_view(&app, &view, &window)?;
             view
         }
-        None => add_view(&app, &window, Some(cwd))?,
+        None => add_view(&app, &window, Some(cwd.clone()))?,
     };
     bring_to_front(&app, &window, &target)?;
     close_over_cap(&app, &state);
     state.broadcast(&app);
+    if open_settings == Some(true) { request_settings(&app, target.label()); }
+    if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
+        crate::settings::change_project_catalog(app.clone(), cwd, false).await?;
+    }
     Ok(())
+}
+
+fn request_settings(app: &AppHandle, label: &str) {
+    let state = app.state::<ProjectWindows>();
+    if let Some(entry) = state.inner.lock().unwrap().by_label.get_mut(label) {
+        entry.open_settings = true;
+    }
+    let _ = app.emit_to(EventTarget::webview(label), "projects://open-settings", ());
+}
+
+#[tauri::command]
+pub fn project_take_settings(webview: Webview, state: State<'_, ProjectWindows>) -> bool {
+    state.inner.lock().unwrap().by_label.get_mut(webview.label())
+        .is_some_and(|entry| std::mem::take(&mut entry.open_settings))
 }
 
 #[cfg(test)]
@@ -791,6 +832,7 @@ mod tests {
                     activity: (*activity).into(),
                     work: ExitWork::default(),
                     closing: false,
+                    open_settings: false,
                     shown: *shown,
                     title: DEFAULT_TITLE.into(),
                 },

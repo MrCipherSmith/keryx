@@ -18,7 +18,7 @@ import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/A
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
-import { restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
+import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
 import { AddProject } from "./shell/AddProject";
 import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
@@ -39,7 +39,7 @@ import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
-import type { IssueOriginRequest } from "./issues/IssueOriginDetail";
+import { IssueOriginDetail, type IssueOriginRequest } from "./issues/IssueOriginDetail";
 import { IssuesView } from "./issues/IssuesView";
 import { useIssueWork } from "./issues/IssueWork";
 import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
@@ -72,7 +72,7 @@ import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders } from "./acp/providers";
-import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose } from "./platform/projects";
+import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeProjectSettings } from "./platform/projects";
 import { projectActivity, useProjectRail } from "./shell/projectRail";
 
 const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
@@ -113,9 +113,12 @@ export function App() {
     }
   }, [cwd]);
 
-  const openLocal = async (folder: string) => {
-    if (isTauri()) await projectSwitch(folder);
-    else setCwd(folder || null);
+  const openLocal = async (folder: string, configure?: boolean) => {
+    if (isTauri()) await projectSwitch(folder, configure);
+    else {
+      if (configure) prepareProjectSettings(folder);
+      setCwd(folder || null);
+    }
     if (folder) showRecentProject(folder);
   };
   const openConfigured = async (project: ProjectConfig) => {
@@ -138,7 +141,7 @@ export function App() {
         // Keyed by folder so switching folders gets a fresh keryx process.
         <ProjectLocationProvider key={cwd} cwd={config?.path ?? cwd} host={config?.host} identity={cwd}>
           <DesktopImagePreviews.Provider value={!config?.host}>
-            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.removed} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
+            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
           </DesktopImagePreviews.Provider>
         </ProjectLocationProvider>
       ) : welcomeSettings ? (
@@ -247,7 +250,7 @@ type Status = { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string;
 
 function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, projectsSettings, onAddProject, onOpenProject, onCloseProject }: {
   identity: string; cwd: string; config?: ProjectConfig; onAddProject: () => void; onOpenProject: (cwd: string) => void; onCloseProject: () => void;
-  removedProjects: string[]; projectNames: ReadonlyMap<string, string>;
+  removedProjects?: string[]; projectNames: ReadonlyMap<string, string>;
   projectsSettings: (props: { current: string; onCurrentSettings: () => void }) => ReactNode;
 }) {
   const projectName = config?.name ?? basename(cwd);
@@ -415,8 +418,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
   const queuedMessages = s.queuedMessages;
   const exitWork = useMemo(() => ({ activeTurns, backgroundTasks, waitingSessions, queuedMessages, drafts: hasDrafts ? 1 : 0 }),
     [activeTurns, backgroundTasks, waitingSessions, queuedMessages, hasDrafts]);
-  const { recents: railRecents, projects, live, removeProject } = useProjectRail(identity, activity, exitWork);
-  const recents = useMemo(() => railRecents.filter(project => !removedProjects.includes(project)), [railRecents, removedProjects]);
+  const { recents: railRecents, projects, live, removeProject } = useProjectRail(identity, activity, exitWork, removedProjects);
+  const recents = useMemo(() => railRecents.filter(project => !removedProjects?.includes(project)), [railRecents, removedProjects]);
 
   /** Switch to another project; the one we leave keeps running in its own (hidden) window. */
   const switchProject = useCallback(
@@ -717,9 +720,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
   const reviewAccount = useRef({ viewer: reviewViewer, disconnected: reviewDisconnected });
   reviewAccount.current = { viewer: reviewViewer, disconnected: reviewDisconnected };
 
+  const hostIssueOrigin = localBrowsing ? issueOrigin : null;
+  const issueViewer = hostIssueOrigin ? reviewViewer : boardViewer;
   const issueWork = useIssueWork({
-    cwd, ready: state.phase === "ready" && (!sshGitHub || (localBrowsing ? !!localGitHub : !!(sshGitHub.list || sshGitHub.error))), canPrepare: s.canPrepareIssue,
-    blocked: localBrowsing && (!githubAccount?.eligible || reviewViewer?.toLowerCase() !== desktopLogin?.toLowerCase())
+    cwd, ready: state.phase === "ready" && (!sshGitHub || (localBrowsing && !hostIssueOrigin ? !!localGitHub : !!(sshGitHub.list || sshGitHub.error))), canPrepare: s.canPrepareIssue,
+    blocked: localBrowsing && !hostIssueOrigin && (!githubAccount?.eligible || reviewViewer?.toLowerCase() !== desktopLogin?.toLowerCase())
       ? "Use the SSH host connection in Project Settings to work on this issue in the remote checkout." : undefined,
     showSession: async (id, turn, pendingQuestions, signal) => {
       await s.openIssueSession(id, turn, pendingQuestions, signal);
@@ -729,8 +734,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
     notifyError: message => s.notify("error", message),
   });
   useLayoutEffect(() => {
-    if (host) issueWork.setViewer(boardViewer ?? "");
-  }, [host, boardViewer, localGitHub, issueWork.setViewer]);
+    if (host) issueWork.setViewer(issueViewer ?? "");
+  }, [host, issueViewer, localGitHub, hostIssueOrigin, issueWork.setViewer]);
 
   const currentNotice = (localBrowsing ? !!localGitHub : !reviewDisconnected) && reviewNotice?.binding === boardViewer ? reviewNotice : undefined;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
@@ -938,20 +943,16 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
   const browseBlocked = localBrowsing && browsing ? (!localGitHub && <SshGitHubBrowsingUnavailable browsing={browsing} onSettings={openProjectSettings} />) : sshGitHubBlocked;
   const issueRequest = useCallback<typeof requestIssues>(async (cwd, login, action, input) => {
     if (!localGitHub) return requestIssues(cwd, login, action, input);
-    if (action === "origin") {
-      if (reviewViewer?.toLowerCase() !== login.toLowerCase()) throw new Error("Choose the matching account on the SSH host in Project Settings to open the linked issue.");
-      return requestIssues(cwd, login, action, input);
-    }
     return requestIssues(cwd, login, action, input, localGitHub);
-  }, [localGitHub, reviewViewer]);
+  }, [localGitHub]);
   const loadLocalBoard = useCallback<typeof fetchReviewBoard>((cwd, state, repo, signal, viewer, period) =>
     fetchReviewBoard(cwd, state, repo, signal, viewer, period, localGitHub), [localGitHub]);
   const loadLocalDetail = useCallback<typeof fetchReviewDetail>((cwd, repo, number, viewer) =>
     fetchReviewDetail(cwd, repo, number, viewer, localGitHub), [localGitHub]);
-  useEffect(() => watchProjectSettings(identity, openProjectSettings), [identity, openProjectSettings]);
+  useEffect(() => isTauri() ? watchNativeProjectSettings(openProjectSettings) : watchProjectSettings(identity, openProjectSettings), [identity, openProjectSettings]);
   const localBoardRepositories = useCallback(async () => localGitHub ? [localGitHub.repository] : [], [localGitHub]);
   const showSshGitHub = host && (view === "issues" || view === "review" || view === "reviews");
-  const browserAccount = localBrowsing && (view === "issues" || view === "review");
+  const browserAccount = localBrowsing && (view === "review" || (view === "issues" && !hostIssueOrigin));
 
   return (
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
@@ -985,7 +986,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
       flowsActive={flowsActive}
       reviewIndicator={currentNotice?.indicator}
       reviewsIndicator={reviewsIndicator}
-      projects={projects.filter(project => !removedProjects.includes(project))}
+      projects={projects.filter(project => !removedProjects?.includes(project))}
       activity={activity}
       live={live}
       onRemoveProject={removeProject}
@@ -1013,7 +1014,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
       ) : null}
       {issueWork.chooser}
       {workView === "issues" && <div className="view" hidden={view !== "issues"}>
-        {browseBlocked || <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd}
+        {hostIssueOrigin ? <div className="issues-view">
+          {reviewViewer ? <IssueOriginDetail key={JSON.stringify([reviewViewer, hostIssueOrigin])}
+            cwd={cwd} login={reviewViewer} origin={hostIssueOrigin} close={() => setIssueOrigin(null)}
+            onWork={(action, ref, origin) => issueWork.run({login: reviewViewer, action, ref, origin})} />
+            : <>{sshGitHubBlocked}<button className="btn" onClick={() => setIssueOrigin(null)}>Back to Issues</button></>}
+        </div> : browseBlocked || <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd}
           preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
           request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
           sessions={state.sessions}

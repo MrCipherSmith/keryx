@@ -197,7 +197,7 @@ impl LocalGithubRead {
 
 pub(crate) async fn invoke_local_github(app: AppHandle, args: Vec<String>, read_only: bool) -> Result<Value, String> {
     let context = app.clone();
-    invoke_review_at_with(app, read_only, move || {
+    invoke_review_at_with(app, read_only, true, move || {
         context.path().home_dir().map_err(|_| "configuration: Could not locate the home directory.".into())
     }, move |mut cmd| {
         cmd.args(args).env("KERYX_DESKTOP_GITHUB_READ", "1");
@@ -265,7 +265,7 @@ async fn invoke_review_at(
     app: AppHandle, args: Vec<String>, read_only: bool,
     root: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
 ) -> Result<Value, String> {
-    invoke_review_at_with(app, read_only, root, move |mut cmd| {
+    invoke_review_at_with(app, read_only, false, root, move |mut cmd| {
         let desktop_action = desktop_review_action(&args);
         cmd.args(args);
         if desktop_action {
@@ -276,7 +276,7 @@ async fn invoke_review_at(
 }
 
 async fn invoke_review_at_with(
-    app: AppHandle, read_only: bool,
+    app: AppHandle, read_only: bool, bundled_protocol: bool,
     root: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
     run: impl FnOnce(Command) -> Result<Value, String> + Send + 'static,
 ) -> Result<Value, String> {
@@ -289,14 +289,19 @@ async fn invoke_review_at_with(
         let prefs = settings::load_settings(&app);
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         // In Automatic mode the app and its bundled reader share the same wire format.
-        let reader = locator::locate_for_app(
+        let configured_reader = || locator::locate_for_app(
             prefs.keryx_source,
             prefs.custom_path.as_deref(),
             exe.parent(),
             env.get("PATH").map(OsStr::new),
             true,
-        )?;
-        let mut cmd = Command::new(reader.path);
+        ).map(|reader| reader.path);
+        let reader = if bundled_protocol {
+            locator::bundled(exe.parent()).map_or_else(configured_reader, Ok)?
+        } else {
+            configured_reader()?
+        };
+        let mut cmd = Command::new(reader);
         cmd.current_dir(root).env_clear().envs(env);
         run(cmd)
     })
@@ -790,7 +795,7 @@ pub async fn review_publish(
             serde_json::from_str(&raw).map_err(|_| "unavailable: Invalid remote Review publication response.".into())
         }).await.map_err(|e| e.to_string())?;
     }
-    invoke_review_at_with(app, read_only, move || review_project(registered.as_deref(), &cwd), move |mut cmd| {
+    invoke_review_at_with(app, read_only, false, move || review_project(registered.as_deref(), &cwd), move |mut cmd| {
         let request_file = publication_request_file(&request)?;
         cmd.args(args).arg("--request-file").arg(request_file.path());
         if submit { run_approved_publication(cmd) } else { run_reader(cmd) }

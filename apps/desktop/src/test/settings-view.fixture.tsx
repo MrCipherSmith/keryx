@@ -73,9 +73,11 @@ try {
   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
     await openSettings();
     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),
-      ["Appearance", "Sessions", "Integrations", "Desktop"]);
+      ["Appearance", "Projects", "Sessions", "Integrations", "Desktop"]);
     await key(tab("Appearance"), "ArrowDown");
-    assert.equal(tab("Sessions").getAttribute("aria-selected"), "true");
+    assert.equal(tab("Projects").getAttribute("aria-selected"), "true");
+    assert.equal(document.activeElement, tab("Projects"));
+    await key(tab("Projects"), "ArrowDown");
     assert.equal(document.activeElement, tab("Sessions"));
     await act(() => tab("Desktop").click());
     const custom = Array.from(activePanel().querySelectorAll<HTMLLabelElement>("label"))

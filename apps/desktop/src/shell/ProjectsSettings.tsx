@@ -3,9 +3,9 @@ import { Icon } from "../components/Icon";
 import { Dialog } from "../components/ui";
 import { errMessage } from "../lib/format";
 import { isTauri } from "../platform/backend";
-import { listLocalFolders, listSshFolders } from "../platform/commands";
+import { checkSshFolder } from "../platform/commands";
 import { onProjectsState, projectsState, type LiveProject } from "../platform/projects";
-import { prepareProjectSettings, projectFromTarget, removeProjectRegistration } from "./projectCatalog";
+import { projectFromTarget, removeProjectRegistration } from "./projectCatalog";
 import { projectTarget, rememberProject, validProject, type ProjectConfig } from "./projectConfig";
 import { savedRailProjects } from "./projectRail";
 
@@ -15,7 +15,7 @@ interface Props {
   recent: string[];
   removed: string[];
   onAdd: () => void;
-  onOpen: (target: string) => Promise<void>;
+  onOpen: (target: string, configure?: boolean) => Promise<void>;
   onCurrentSettings?: () => void;
 }
 
@@ -62,17 +62,10 @@ export function ProjectsSettings({ current, saved, recent, removed, onAdd, onOpe
       return;
     }
     void run(target, async () => {
-      if (!live.some(entry => entry.cwd === target) && isTauri()) {
-        if (project.host) await listSshFolders(project.host, project.path);
-        else await listLocalFolders(project.path);
+      if (project.host && !live.some(entry => entry.cwd === target)) {
+        await checkSshFolder(project.host, project.path);
       }
-      const discard = configure ? prepareProjectSettings(target) : undefined;
-      try {
-        await onOpen(target);
-      } catch (cause) {
-        discard?.();
-        throw cause;
-      }
+      await onOpen(target, configure);
     });
   };
 

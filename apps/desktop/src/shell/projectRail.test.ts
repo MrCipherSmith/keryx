@@ -14,6 +14,11 @@ describe("railProjects", () => {
     expect(railProjects("/b", ["/b", "/a"], ["/a", "/b"])).toEqual(["/a", "/b"]);
     expect(railProjects("/new", ["/new", "/a"], ["/a", "/b"])).toEqual(["/a", "/b", "/new"]);
   });
+  test("prunes removed registrations before deciding whether the rail is full", () => {
+    const stored = Array.from({ length: RAIL_MAX }, (_, i) => `/p${i}`);
+    const removed = stored.at(-1)!;
+    expect(railProjects("/new", [], stored, [removed])).toEqual([...stored.slice(0, -1), "/new"]);
+  });
   test("keeps at most RAIL_MAX, never dropping the current project", () => {
     const stored = Array.from({ length: RAIL_MAX }, (_, i) => `/p${i}`);
     const list = railProjects("/new", [], stored);

@@ -82,7 +82,7 @@ pub async fn issues_transfer(app: AppHandle, view: Webview, target: String, inte
         }
         map.insert(target.clone(), intent);
     }
-    if let Err(error) = crate::projects::project_switch(app.clone(), view, projects, target.clone()).await {
+    if let Err(error) = crate::projects::project_switch(app.clone(), view, projects, target.clone(), None).await {
         if let Ok(mut map) = app.state::<IssueTransfers>().0.lock() { map.remove(&target); }
         return Err(error);
     }

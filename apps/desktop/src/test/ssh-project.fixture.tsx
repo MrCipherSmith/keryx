@@ -47,7 +47,7 @@ mockIPC(async (cmd, args) => {
     }
     case "flows_list":
       assert.equal((args as {cwd: string}).cwd, ssh.path);
-      return [{ id: "245", dir: "245-remote", idValid: true, title: "SSH workspace flow", status: "ready" }];
+      return [{ id: "245", dir: "245-remote", idValid: true, title: "SSH workspace flow", status: "ready", hasIssue: true }];
     case "github_accounts": {
       const request = args as { action: string; cwd?: string; login?: string; boundLogin?: string };
       if (!request.cwd && request.action === "list") return { accounts: [{ login: "mac-user", active: true }, { login: "mac-second", active: false }] };
@@ -66,8 +66,14 @@ mockIPC(async (cmd, args) => {
       return { configured: true, eligible: discoverable, login: binding };
     }
     case "issues_request": {
-      const request = args as { cwd: string; login: string; localGithub?: { repository: string; login: string } };
+      const request = args as { cwd: string; login: string; action: string; localGithub?: { repository: string; login: string } };
       assert.equal(request.cwd, ssh.path);
+      if (request.action === "origin") {
+        assert.equal(request.login, "remote-reader");
+        assert.equal(request.localGithub, undefined);
+        githubReads.push({ surface: "issue origin", login: request.login });
+        return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, issue: null };
+      }
       if (request.login.startsWith("mac-")) assert.deepEqual(request.localGithub, { repository: "remote/project", login: request.login });
       githubReads.push({ surface: "issues", login: request.login });
       return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, items: [], nextCursor: null, incomplete: false };
@@ -210,6 +216,11 @@ try {
   assert.ok(githubReads.some(read => read.surface === "pull requests" && read.login === "mac-second"));
   await React.act(() => views[4]!.click());
   assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "mac-second"));
+  await React.act(() => views[1]!.click());
+  await click('.flow-card-main[title="SSH workspace flow"]');
+  await clickNamed("Open source issue");
+  assert.ok(githubReads.some(read => read.surface === "issue origin" && read.login === "remote-reader"));
+  await clickNamed("Back to Issues");
   await clickNamed("GitHub · @mac-second on this computer");
   const location = host.querySelector<HTMLSelectElement>('[role="dialog"] select');
   assert.ok(location);
