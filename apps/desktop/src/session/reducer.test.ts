@@ -105,7 +105,8 @@ describe("conversation: batched updates", () => {
       { update: u({ sessionUpdate: "current_mode_update", currentModeId: "ask" }), at: 3 },
       { update: u({ sessionUpdate: "session_info_update" }), at: 4 },
       { update: u({ sessionUpdate: "session_info_update", title: "T" }), at: 5 },
-      { update: u({ sessionUpdate: "something_new" }), at: 6 },
+      { update: u({ sessionUpdate: "session_info_update", title: {} }), at: 6 },
+      { update: u({ sessionUpdate: "something_new" }), at: 7 },
     ];
     expect(applyUpdates(withModes, noop)).toBe(withModes);
   });

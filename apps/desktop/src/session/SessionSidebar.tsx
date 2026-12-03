@@ -12,7 +12,7 @@ import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from
 import { lostText, type SessionMark } from "./reducer";
 
 const NO_KIDS: readonly Subagent[] = [];
-import { countViews, depthOf, groupSessions, type SidebarView } from "./sessionGroups";
+import { countViews, depthOf, groupSessions, sessionListTitle, type SidebarView } from "./sessionGroups";
 
 interface Props {
   sessions: SessionInfo[];
@@ -86,9 +86,6 @@ function markTitle(mark: SessionMark | undefined, fallback: string): string {
     return `${lostText(mark.lostReason)}; opening it loads it again`;
   return fallback;
 }
-
-const titleOf = (s: SessionInfo, mark: SessionMark | undefined): string =>
-  (mark?.title ?? s.title)?.trim() || "Untitled session";
 
 export const SessionSidebar = memo(function SessionSidebar({
   sessions,
@@ -176,7 +173,7 @@ export const SessionSidebar = memo(function SessionSidebar({
     const archived = flags.archivedAt !== undefined;
     const pinned = flags.pinnedAt !== undefined;
     const busy = marks[s.sessionId]?.busy === true;
-    const archiveItem = openArchiveItem(s.sessionId, titleOf(s, marks[s.sessionId]));
+    const archiveItem = openArchiveItem(s.sessionId, sessionListTitle(s, marks[s.sessionId]));
     if (!canOrganize) return [archiveItem];
     return [
       archiveItem,
@@ -343,7 +340,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                         >
                           {depth > 0 ? <span className="session-item-fork" aria-label="child of the session above" title="Started from the session above">↳</span> : null}
                           <span className="session-item-title truncate">
-                            {titleOf(s, mark)}
+                            {sessionListTitle(s, mark)}
                           </span>
                           <Mark
                             mark={mark}
@@ -358,7 +355,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                             className="session-agents"
                             aria-expanded={open}
                             aria-controls={`subagents-${s.sessionId}`}
-                            aria-label={`${open ? "Hide" : "Show"} ${kids.length} subagent${kids.length === 1 ? "" : "s"} of ${titleOf(s, mark)}`}
+                            aria-label={`${open ? "Hide" : "Show"} ${kids.length} subagent${kids.length === 1 ? "" : "s"} of ${sessionListTitle(s, mark)}`}
                             title={`${open ? "Hide" : "Show"} subagents`}
                             onClick={() => toggleSubagents(s.sessionId, open)}
                           >
@@ -366,14 +363,14 @@ export const SessionSidebar = memo(function SessionSidebar({
                             {kids.length} {kids.length === 1 ? "agent" : "agents"}
                           </button>
                         ) : null}
-                        {moreButton(s.sessionId, titleOf(s, mark))}
+                        {moreButton(s.sessionId, sessionListTitle(s, mark))}
                       </div>
                       {kids.length > 0 && open ? (
                         <ul
                           className="session-children"
                           id={`subagents-${s.sessionId}`}
                           role="group"
-                          aria-label={`Subagents of ${titleOf(s, mark)}`}
+                          aria-label={`Subagents of ${sessionListTitle(s, mark)}`}
                         >
                           {kids.map((a) => (
                             <li key={a.id}>
@@ -461,7 +458,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           }
         >
           <p>
-            “{titleOf(confirm, marks[confirm.sessionId])}” leaves keryx and goes
+            “{sessionListTitle(confirm, marks[confirm.sessionId])}” leaves keryx and goes
             to the system Trash. You can restore it from there until the Trash
             is emptied.
           </p>

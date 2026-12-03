@@ -2,7 +2,9 @@
 // recentProjects, so icons do not jump around on every switch). Per-viewer, in localStorage.
 
 import { useCallback, useEffect, useState } from "react";
-import { onProjectsState, projectsState, reportProjectActivity, type LiveProject, type ProjectExitWork } from "../platform/projects";
+import { onProjectsState, projectsState, reportProjectWork, reportProjectSessions, type ActiveProjectSession, type LiveProject, type ProjectExitWork } from "../platform/projects";
+import type { SessionInfo } from "../acp/types";
+import { sessionListTitle } from "../session/sessionGroups";
 import type { SessionMark } from "../session/reducer";
 
 const KEY = "keryx.railProjects.v1";
@@ -83,8 +85,18 @@ export function projectActivity(marks: Readonly<Record<string, SessionMark>>): P
   return "idle";
 }
 
+export function activeProjectSessions(marks: Readonly<Record<string, SessionMark>>, byId: ReadonlyMap<string, SessionInfo>): ActiveProjectSession[] {
+  const active: ActiveProjectSession[] = [];
+  for (const [id, mark] of Object.entries(marks)) {
+    if (!mark.held) continue;
+    const status = mark.waiting ? "waiting" : mark.busy ? "working" : mark.running > 0 ? "background" : null;
+    if (status) active.push({ id, title: sessionListTitle(byId.get(id), mark), status });
+  }
+  return active;
+}
+
 /** A project view's rail follows the shared saved order and activity of all native views. */
-export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork, recents: readonly string[], removed?: readonly string[]) {
+export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork, sessions: ActiveProjectSession[], recents: readonly string[], removed?: readonly string[]) {
   const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, recents, savedRailProjects(), removed));
   useEffect(() => {
     if (removed) setProjects(syncRailProjects(cwd, recents, removed));
@@ -94,8 +106,11 @@ export function useProjectRail(cwd: string, activity: ProjectActivity, work: Pro
   /** Every project running in a window of this app (this one and those in the background). */
   const [live, setLive] = useState<LiveProject[]>([]);
   useEffect(() => {
-    void reportProjectActivity(activity, work).catch(() => {});
-  }, [activity, work]);
+    void reportProjectWork(cwd, activity, work).catch(() => {});
+  }, [cwd, activity, work]);
+  useEffect(() => {
+    void reportProjectSessions(cwd, sessions).catch(() => {});
+  }, [cwd, sessions]);
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;

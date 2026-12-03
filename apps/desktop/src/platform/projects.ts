@@ -4,6 +4,7 @@
 // calls do nothing and switching reloads the page instead.
 
 import { invoke, isTauri, listen, type Unlisten } from "./backend";
+import { ProjectActivityDelivery } from "./projectActivityDelivery";
 import type { ProjectActivity } from "../shell/projectRail";
 
 export interface LiveProject {
@@ -21,13 +22,29 @@ export interface ProjectExitWork {
   drafts: number;
 }
 
-/** Tell the other windows which project this window shows (null: none, e.g. the welcome screen). */
-export function projectRegister(cwd: string | null): Promise<void> {
-  return isTauri() ? invoke<void>("project_register", { cwd }) : Promise.resolve();
+export interface ActiveProjectSession {
+  id: string;
+  title: string;
+  status: "waiting" | "working" | "background";
 }
 
-export function reportProjectActivity(activity: ProjectActivity, work: ProjectExitWork): Promise<void> {
-  return isTauri() ? invoke<void>("project_activity", { activity, work }) : Promise.resolve();
+const delivery = new ProjectActivityDelivery(invoke);
+
+export const projectRegister = (cwd: string | null): Promise<void> =>
+  isTauri() ? delivery.register(cwd) : Promise.resolve();
+export const reportProjectWork = (cwd: string, activity: ProjectActivity, work: ProjectExitWork): Promise<void> =>
+  isTauri() ? delivery.work(cwd, activity, work) : Promise.resolve();
+export const reportProjectSessions = (cwd: string, sessions: ActiveProjectSession[]): Promise<void> =>
+  isTauri() ? delivery.sessions(cwd, sessions) : Promise.resolve();
+
+/** Native menu clicks go only to the webview that owns the session. */
+export function watchNativeOpenSession(open: (sessionId: string) => void): () => void {
+  if (!isTauri()) return () => {};
+  let active = true;
+  const off = listen<string>("projects://open-session", id => {
+    if (active && typeof id === "string" && id.length > 0) open(id);
+  }).catch(() => () => {});
+  return () => { active = false; void off.then(unlisten => unlisten()).catch(() => {}); };
 }
 
 /** Switch this window to `cwd`, keeping the current project running in the background. False when the host cannot (browser dev mode). */
