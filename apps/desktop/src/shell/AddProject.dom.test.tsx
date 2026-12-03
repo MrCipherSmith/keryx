@@ -259,3 +259,40 @@ test("can open a known absolute folder when the remote home cannot be listed", a
   await click("Open Project");
   expect(opened[0]?.path).toBe("/project");
 });
+
+test("an SSH key can be unlocked after cancellation or a wrong phrase, then the folder opens", async () => {
+  let unlocked = false;
+  const failures = ["SSH key unlock cancelled.", "Check the passphrase and try again."];
+  const opened = await renderDialog({
+    listFolders: async () => {
+      if (!unlocked) throw new Error("Permission denied (publickey,password).");
+      return home;
+    },
+    unlockKey: async host => {
+      expect(host).toBe("devbox");
+      const failure = failures.shift();
+      if (failure) throw new Error(failure);
+      unlocked = true;
+    },
+  });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  for (const message of [...failures]) {
+    await click("Unlock SSH key…");
+    expect(document.body.textContent).toContain(message);
+    expect(button("Open Project").disabled).toBe(true);
+  }
+  await click("Unlock SSH key…");
+  expect(input("Remote folder").value).toBe(home.path);
+  await click("Open Project");
+  expect(opened).toEqual([{ host: "devbox", path: home.path, name: "dev", references: [] }]);
+});
+
+test("unrelated connection failures do not offer key unlock", async () => {
+  await renderDialog({ listFolders: async () => { throw new Error("Host key verification failed."); } });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  expect(document.body.textContent).not.toContain("Unlock SSH key");
+});

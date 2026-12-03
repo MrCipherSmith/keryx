@@ -27,11 +27,15 @@ pub(crate) fn shell_word(value: &str) -> String {
 }
 
 pub(crate) fn command_args(alias: &str, command: String) -> Result<Vec<String>, String> {
+    command_args_with_auth(alias, command, &["BatchMode=yes"])
+}
+
+fn command_args_with_auth(alias: &str, command: String, auth: &[&str]) -> Result<Vec<String>, String> {
     validate_alias(alias)?;
     let mut args = vec!["-T".into()];
-    for option in ["BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no",
+    for option in auth.iter().copied().chain(["StrictHostKeyChecking=yes", "ForwardAgent=no",
         "ForwardX11=no", "ClearAllForwardings=yes", "ControlPath=none", "PermitLocalCommand=no",
-        "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=3"]
+        "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=3"])
     {
         args.extend(["-o".into(), option.into()]);
     }
@@ -181,6 +185,10 @@ async fn run_folder_request(app: tauri::AppHandle, args: Vec<String>) -> Result<
         Ok(output.stdout)
     }).await.map_err(|e| e.to_string())?
 }
+
+#[cfg(target_os = "macos")]
+#[path = "ssh_unlock.rs"]
+pub(crate) mod unlock;
 
 #[cfg(test)]
 #[path = "ssh_tests.rs"]

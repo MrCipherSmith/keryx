@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
 import { isTauri } from "../platform/backend";
-import { listLocalFolders as loadLocalFolders, listSshFolders, pickFolder } from "../platform/commands";
+import { listLocalFolders as loadLocalFolders, listSshFolders, pickFolder, unlockSshKey } from "../platform/commands";
 import { absolutePath, validProject, type ProjectConfig } from "./projectConfig";
 import { FolderBrowser, useFolderListing, useSshFolders } from "./FolderBrowser";
 import "./AddProject.css";
@@ -40,10 +40,10 @@ function LocalFolderPicker({ title, start, listFolders, chooseFolder, onDone }: 
   </Dialog>;
 }
 
-export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFolders, chooseFolder = pickFolder,
+export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFolders, unlockKey = unlockSshKey, chooseFolder = pickFolder,
   listLocalFolders = isTauri() ? loadLocalFolders : undefined }: {
   onClose: () => void; onOpen: (project: ProjectConfig) => Promise<void>; allowSsh: boolean;
-  listFolders?: typeof listSshFolders; chooseFolder?: typeof pickFolder; listLocalFolders?: typeof loadLocalFolders;
+  listFolders?: typeof listSshFolders; unlockKey?: typeof unlockSshKey; chooseFolder?: typeof pickFolder; listLocalFolders?: typeof loadLocalFolders;
 }) {
   const [ssh, setSsh] = useState(false);
   const [name, setName] = useState("");
@@ -108,6 +108,17 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
     }
   }
 
+  async function unlock() {
+    if (busy || loading) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await unlockKey(alias);
+      await browse(browseError?.path);
+    } catch (cause) { setError(errMessage(cause)); }
+    finally { setBusy(false); }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready || browser.browsing() || opening.current) return;
@@ -135,13 +146,20 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
         <label>SSH host alias<input disabled={busy} value={host} aria-invalid={Boolean(alias && !canConnect)}
           aria-describedby={alias && !canConnect ? "ssh-alias-error" : undefined} placeholder="devbox" spellCheck={false} autoCapitalize="none"
           onChange={e => { setHost(e.target.value); setRemoteRefs([]); setReference(""); resetBrowse(); }}
-          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void browse(); } }} /></label>
-        {!listing && <button type="button" className="btn" disabled={busy || loading || !canConnect} onClick={() => void browse()}>
+          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setError(null); void browse(); } }} /></label>
+        {!listing && <button type="button" className="btn" disabled={busy || loading || !canConnect} onClick={() => { setError(null); void browse(); }}>
           {loading ? "Connecting…" : browseError ? "Retry connection" : "Connect"}
         </button>}
       </div>
       {alias && !canConnect && <small id="ssh-alias-error" className="field-hint">Enter a host name or an alias from your SSH config.</small>}
       <FolderBrowser browser={browser} busy={busy} host={alias} />
+      {browseError && /Permission denied \([^)]*\bpublickey\b[^)]*\)/.test(browseError.message) &&
+        <div>
+          <small className="field-hint">An unlocked key is available to your local SSH agent for up to one hour.</small>
+          <button type="button" className="btn" disabled={busy || loading} onClick={() => void unlock()}>
+            {working ? "Unlocking SSH key…" : "Unlock SSH key…"}
+          </button>
+        </div>}
     </> : <>
       <div className="ssh-folder-controls">
         <label>Project folder<input ref={localPathInput} value={localPath} disabled={busy} placeholder="/path/to/project"

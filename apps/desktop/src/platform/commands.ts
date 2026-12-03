@@ -45,6 +45,7 @@ export type SshFolders = FolderListing;
 export async function listSshFolders(host: string, path?: string): Promise<SshFolders> {
   return invoke<SshFolders>("ssh_list_folders", { host, ...(path === undefined ? {} : { path }) });
 }
+export const unlockSshKey = (host: string) => invoke<void>("ssh_unlock_key", { host });
 export const checkSshFolder = (host: string, path: string) => invoke<void>("ssh_check_folder", { host, path });
 export const listLocalFolders = (path?: string) =>
   invoke<FolderListing>("list_local_folders", path === undefined ? {} : { path });

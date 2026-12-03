@@ -130,6 +130,8 @@ pub fn run() {
             telegram_serve::telegram_serve_restart,
             ssh::ssh_list_folders,
             ssh::ssh_check_folder,
+            #[cfg(target_os = "macos")]
+            ssh::unlock::ssh_unlock_key,
             bridge::acp_start,
             bridge::acp_send,
             bridge::acp_stop,
