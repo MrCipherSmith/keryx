@@ -2,7 +2,6 @@
 // recentProjects, so icons do not jump around on every switch). Per-viewer, in localStorage.
 
 import { useCallback, useEffect, useState } from "react";
-import { settingsGet } from "../platform/commands";
 import { onProjectsState, projectsState, reportProjectActivity, type LiveProject, type ProjectExitWork } from "../platform/projects";
 import type { SessionMark } from "../session/reducer";
 
@@ -85,14 +84,8 @@ export function projectActivity(marks: Readonly<Record<string, SessionMark>>): P
 }
 
 /** A project view's rail follows the shared saved order and activity of all native views. */
-export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork, removed?: readonly string[]) {
-  const [recents, setRecents] = useState<string[]>([]);
-  const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, []));
-  useEffect(() => {
-    void settingsGet()
-      .then(st => setRecents(st.recentProjects))
-      .catch(() => {});
-  }, [cwd]);
+export function useProjectRail(cwd: string, activity: ProjectActivity, work: ProjectExitWork, recents: readonly string[], removed?: readonly string[]) {
+  const [projects, setProjects] = useState<string[]>(() => railProjects(cwd, recents, savedRailProjects(), removed));
   useEffect(() => {
     if (removed) setProjects(syncRailProjects(cwd, recents, removed));
   }, [cwd, recents, removed]);
@@ -120,5 +113,5 @@ export function useProjectRail(cwd: string, activity: ProjectActivity, work: Pro
     };
   }, [cwd, removed]);
 
-  return { recents, projects, live, removeProject };
+  return { projects, live, removeProject };
 }

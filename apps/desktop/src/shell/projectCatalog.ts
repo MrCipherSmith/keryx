@@ -26,19 +26,26 @@ export function useProjectCatalog() {
   const [catalog, setCatalog] = useState<{ recent: string[]; removed: string[]; ready: boolean }>({ recent: [], removed: [], ready: false });
   useEffect(() => {
     let alive = true;
-    let received = false;
+    let request = 0;
     let stop: (() => void) | undefined;
-    const update = (settings: Settings) => {
-      if (alive) setCatalog({ recent: settings.recentProjects, ready: true, removed: isTauri() ? settings.removedProjects ?? [] : devRemoved() });
+    const refresh = async () => {
+      const latest = ++request;
+      try {
+        const settings: Settings = await settingsGet();
+        if (alive && latest === request) {
+          setCatalog({ recent: settings.recentProjects, ready: true, removed: isTauri() ? settings.removedProjects ?? [] : devRemoved() });
+        }
+      } catch {
+        if (alive && latest === request) setCatalog(state => ({ ...state, ready: true }));
+      }
     };
     void (async () => {
       if (isTauri()) {
-        const off = await listen<Settings>("projects://catalog", settings => { received = true; update(settings); }, "app");
+        const off = await listen("projects://catalog", () => void refresh(), "app");
         if (alive) stop = off;
         else off();
       }
-      const settings = await settingsGet();
-      if (!received) update(settings);
+      await refresh();
     })().catch(() => { if (alive) setCatalog(state => ({ ...state, ready: true })); });
     const refreshDev = () => setCatalog(state => ({ ...state, removed: devRemoved() }));
     window.addEventListener(REMOVED, refreshDev);

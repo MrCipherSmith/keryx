@@ -132,8 +132,11 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> Result<Settings
 
 #[tauri::command]
 pub async fn settings_add_recent(app: AppHandle, project: String) -> Result<Settings, String> {
-    settings_io(app, move |app| update(&settings_path(app)?, |s| s.add_recent(&project)).map_err(|e| e.to_string()))
-        .await
+    settings_io(app, move |app| {
+        let stored = update(&settings_path(app)?, |s| s.add_recent(&project)).map_err(|e| e.to_string())?;
+        let _ = app.emit("projects://catalog", ());
+        Ok(stored)
+    }).await
 }
 
 /// Catalog membership is independent of the project folder and its session data.
@@ -148,7 +151,7 @@ pub async fn change_project_catalog(app: AppHandle, project: String, removed: bo
                 settings.add_recent(&project);
             }
         }).map_err(|e| e.to_string())?;
-        let _ = app.emit("projects://catalog", &stored);
+        let _ = app.emit("projects://catalog", ());
         Ok(stored)
     }).await
 }

@@ -141,7 +141,7 @@ export function App() {
         // Keyed by folder so switching folders gets a fresh keryx process.
         <ProjectLocationProvider key={cwd} cwd={config?.path ?? cwd} host={config?.host} identity={cwd}>
           <DesktopImagePreviews.Provider value={!config?.host}>
-            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
+            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} recentProjects={catalog.recent} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
           </DesktopImagePreviews.Provider>
         </ProjectLocationProvider>
       ) : welcomeSettings ? (
@@ -248,9 +248,9 @@ function useNarrow(px: number): boolean {
 
 type Status = { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
 
-function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, projectsSettings, onAddProject, onOpenProject, onCloseProject }: {
+function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects, projectNames, projectsSettings, onAddProject, onOpenProject, onCloseProject }: {
   identity: string; cwd: string; config?: ProjectConfig; onAddProject: () => void; onOpenProject: (cwd: string) => void; onCloseProject: () => void;
-  removedProjects?: string[]; projectNames: ReadonlyMap<string, string>;
+  removedProjects?: string[]; recentProjects: string[]; projectNames: ReadonlyMap<string, string>;
   projectsSettings: (props: { current: string; onCurrentSettings: () => void }) => ReactNode;
 }) {
   const projectName = config?.name ?? basename(cwd);
@@ -418,8 +418,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, projectNames, p
   const queuedMessages = s.queuedMessages;
   const exitWork = useMemo(() => ({ activeTurns, backgroundTasks, waitingSessions, queuedMessages, drafts: hasDrafts ? 1 : 0 }),
     [activeTurns, backgroundTasks, waitingSessions, queuedMessages, hasDrafts]);
-  const { recents: railRecents, projects, live, removeProject } = useProjectRail(identity, activity, exitWork, removedProjects);
-  const recents = useMemo(() => railRecents.filter(project => !removedProjects?.includes(project)), [railRecents, removedProjects]);
+  const { projects, live, removeProject } = useProjectRail(identity, activity, exitWork, recentProjects, removedProjects);
+  const recents = useMemo(() => recentProjects.filter(project => !removedProjects?.includes(project)), [recentProjects, removedProjects]);
 
   /** Switch to another project; the one we leave keeps running in its own (hidden) window. */
   const switchProject = useCallback(

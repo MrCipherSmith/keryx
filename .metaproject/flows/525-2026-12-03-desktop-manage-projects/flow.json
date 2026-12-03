@@ -11,7 +11,7 @@
   "title": "Manage local and SSH projects in Keryx Desktop",
   "status": "in-progress",
   "createdAt": "2026-12-03T08:21:00.274Z",
-  "updatedAt": "2026-12-03T08:32:20.832Z",
+  "updatedAt": "2026-12-03T08:41:44.215Z",
   "source": {
     "type": "description",
     "ref": null
@@ -67,7 +67,7 @@
       "title": "Add/adjust tests and make them pass",
       "kind": "test",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -75,14 +75,16 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "Desktop build and full suites, native unit tests, project catalog and linked Issue regressions passed"
     },
     {
       "id": "T4",
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -90,7 +92,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "Draft PR #1373; private logic and product review addressed; no review published"
     }
   ],
   "history": [
@@ -116,6 +120,16 @@
       "at": "2026-12-03T08:32:20.832Z",
       "event": "task-done",
       "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-03T08:40:20.850Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-03T08:41:44.215Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
