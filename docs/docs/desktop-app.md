@@ -24,7 +24,9 @@ when the last request of that kind is answered, declined or cancelled.
 
 Sessions waiting for your input appear first, grouped by what they need, followed by working sessions
 and sessions with background tasks. Choose a session to open it in its project
-window. When the list is empty, the icon stays available without a count.
+window. While Desktop is running, **Quit Keryx** is available even with no active
+sessions. Quitting removes the icon. When the release check finds a newer
+Desktop version, **Update and Relaunch Keryx** appears in the same menu.
 
 ## Use Desktop from Telegram
 

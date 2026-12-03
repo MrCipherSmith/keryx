@@ -236,6 +236,8 @@ pub fn run() {
             projects::request_quit(handle);
         }
         RunEvent::Exit => {
+            #[cfg(target_os = "macos")]
+            handle.remove_tray_by_id(session_menu::TRAY_ID);
             handle.state::<std::sync::Arc<telegram_serve::TelegramServe>>().shutdown();
             handle.state::<pty::PtyManager>().close_all();
             chromium::engine::close_all(handle);

@@ -8,13 +8,16 @@ use tauri::{
     AppHandle, Manager,
 };
 
-const TRAY_ID: &str = "keryx-sessions";
+pub(super) const TRAY_ID: &str = "keryx-sessions";
 const SESSION_ITEM_PREFIX: &str = "keryx-session:";
+
+const UPDATE_ITEM: &str = "update-keryx-desktop";
 
 #[derive(Default)]
 struct MenuState {
     scheduled: AtomicBool,
-    rendered: Mutex<Vec<MenuSession>>,
+    update_available: AtomicBool,
+    rendered: Mutex<(Vec<MenuSession>, bool)>,
 }
 
 fn status_label(status: SessionStatus) -> &'static str {
@@ -41,6 +44,7 @@ fn label_part(text: &str, limit: usize, fallback: &str) -> String {
 #[derive(Debug, PartialEq, Eq)]
 enum Row {
     Label(&'static str),
+    Action { id: &'static str, title: &'static str },
     Separator,
     Session { id: String, title: String },
 }
@@ -111,8 +115,7 @@ fn session_row_titles(group: &[MenuSession]) -> Vec<String> {
     labels
 }
 
-fn rows(sessions: &[MenuSession]) -> Vec<Row> {
-    if sessions.is_empty() { return vec![Row::Label("No active sessions")]; }
+fn rows(sessions: &[MenuSession], update_available: bool) -> Vec<Row> {
     let mut rows = Vec::new();
     for group in sessions.chunk_by(|a, b| a.status == b.status) {
         if !rows.is_empty() { rows.push(Row::Separator); }
@@ -122,6 +125,12 @@ fn rows(sessions: &[MenuSession]) -> Vec<Row> {
             rows.push(Row::Session { id, title });
         }
     }
+    if sessions.is_empty() { rows.push(Row::Label("No active sessions")); }
+    rows.push(Row::Separator);
+    if update_available {
+        rows.push(Row::Action { id: UPDATE_ITEM, title: "Update and Relaunch Keryx" });
+    }
+    rows.push(Row::Action { id: crate::QUIT_MENU_ITEM, title: "Quit Keryx" });
     rows
 }
 
@@ -131,10 +140,11 @@ fn selected_session(menu_id: &str) -> Option<(&str, &str)> {
     Some((view, id))
 }
 
-fn build_menu(app: &AppHandle, sessions: &[MenuSession]) -> tauri::Result<Menu<tauri::Wry>> {
+fn build_menu(app: &AppHandle, sessions: &[MenuSession], update_available: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
-    for row in rows(sessions) {
+    for row in rows(sessions, update_available) {
         match row {
+            Row::Action { id, title } => menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)?,
             Row::Label(label) => menu.append(&MenuItem::new(app, label, false, None::<&str>)?)?,
             Row::Separator => menu.append(&PredefinedMenuItem::separator(app)?)?,
             Row::Session { id, title } => menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)?,
@@ -172,8 +182,14 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .icon_as_template(true)
         .title(badge)
         .tooltip(tooltip)
-        .menu(&build_menu(app, &[])?)
+        .menu(&build_menu(app, &[], false)?)
         .on_menu_event(|app, event| {
+            if event.id().as_ref() == UPDATE_ITEM {
+                if app.state::<MenuState>().update_available.load(Ordering::Acquire) {
+                    projects::request_update(app);
+                }
+                return;
+            }
             if let Some((view, session)) = selected_session(event.id().as_ref()) {
                 if let Err(error) = projects::open_menu_session(app, view, session) {
                     eprintln!("Could not open the selected Keryx session: {error}");
@@ -188,6 +204,14 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+pub(crate) fn set_update_available(app: &AppHandle, available: bool) {
+    if let Some(state) = app.try_state::<MenuState>() {
+        if state.update_available.swap(available, Ordering::AcqRel) != available {
+            refresh(app);
+        }
+    }
+}
+
 pub(crate) fn refresh(app: &AppHandle) {
     let Some(state) = app.try_state::<MenuState>() else { return };
     if state.scheduled.swap(true, Ordering::AcqRel) { return; }
@@ -197,15 +221,19 @@ pub(crate) fn refresh(app: &AppHandle) {
         // Clear before reading: an update arriving during the rebuild schedules another pass.
         state.scheduled.store(false, Ordering::Release);
         let sessions = projects::menu_sessions(&handle);
-        if *state.rendered.lock().unwrap() == sessions { return; }
+        let available = state.update_available.load(Ordering::Acquire);
+        {
+            let rendered = state.rendered.lock().unwrap();
+            if rendered.0 == sessions && rendered.1 == available { return; }
+        }
         let Some(tray) = handle.tray_by_id(TRAY_ID) else { return };
         let (badge, tooltip) = indicator(&sessions);
-        let result = build_menu(&handle, &sessions)
+        let result = build_menu(&handle, &sessions, available)
             .and_then(|menu| tray.set_menu(Some(menu)))
             .and_then(|_| tray.set_title(Some(badge)))
             .and_then(|_| tray.set_tooltip(Some(tooltip)));
         match result {
-            Ok(()) => *state.rendered.lock().unwrap() = sessions,
+            Ok(()) => *state.rendered.lock().unwrap() = (sessions, available),
             Err(error) => eprintln!("Could not update the Keryx session menu: {error}"),
         }
     }) {
@@ -260,13 +288,17 @@ mod tests {
         ] {
             assert_eq!(indicator(&sessions(&states)).0, expected);
         }
-        assert_eq!(rows(&sessions(&[Question]))[0], Row::Label("Questions to answer"));
-        assert_eq!(rows(&sessions(&[Permission]))[0], Row::Label("Approval needed"));
+        assert_eq!(rows(&sessions(&[Question]), false)[0], Row::Label("Questions to answer"));
+        assert_eq!(rows(&sessions(&[Permission]), false)[0], Row::Label("Approval needed"));
     }
 
     #[test]
     fn idle_keeps_an_explicit_empty_menu_and_no_number() {
-        assert_eq!(rows(&[]), [Row::Label("No active sessions")]);
+        let idle = Row::Label("No active sessions");
+        let quit = || Row::Action { id: crate::QUIT_MENU_ITEM, title: "Quit Keryx" };
+        assert_eq!(rows(&[], false), [idle, Row::Separator, quit()]);
+        let update = Row::Action { id: UPDATE_ITEM, title: "Update and Relaunch Keryx" };
+        assert_eq!(rows(&[], true), [Row::Label("No active sessions"), Row::Separator, update, quit()]);
         assert_eq!(indicator(&[]), (String::new(), "Keryx · No active sessions".into()));
     }
 
@@ -277,8 +309,8 @@ mod tests {
             session(Waiting, "project-1"), session(Working, "project-2"), session(Background, "project-3"),
         ];
         assert_eq!(indicator(&sessions), ("3".into(), "Keryx · 3 active sessions · 1 waiting for input".into()));
-        let rows = rows(&sessions);
-        assert_eq!(rows.len(), 8);
+        let rows = rows(&sessions, false);
+        assert_eq!(rows.len(), 10);
         assert_eq!(rows[0], Row::Label("Waiting for input"));
         assert_eq!(rows[2], Row::Separator);
         assert_eq!(rows[3], Row::Label("Working"));
