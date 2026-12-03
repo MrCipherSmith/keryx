@@ -5,8 +5,9 @@
 //! actions, `git rev-parse`). Errors are neutral; callers word them for their
 //! own context.
 
+use std::collections::VecDeque;
 use std::io::Read;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -31,23 +32,36 @@ pub enum RunError {
     Timeout,
 }
 
+enum Capture { Prefix, Tail }
+
 /// Drain `r` on a helper thread, keeping at most `cap` bytes. Reads past the
 /// cap so the child never blocks on a full pipe.
-pub fn read_capped(mut r: impl Read + Send + 'static, cap: usize) -> mpsc::Receiver<String> {
+pub fn read_capped(r: impl Read + Send + 'static, cap: usize) -> mpsc::Receiver<String> {
+    read_with_capture(r, cap, Capture::Prefix)
+}
+
+fn read_with_capture(mut r: impl Read + Send + 'static, cap: usize, capture: Capture) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut kept = Vec::new();
+        let mut kept = VecDeque::new();
         let mut buf = [0u8; 8192];
         loop {
             match r.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let room = cap.saturating_sub(kept.len());
-                    kept.extend_from_slice(&buf[..n.min(room)]);
+                    match capture {
+                        Capture::Prefix => kept.extend(&buf[..n.min(cap - kept.len())]),
+                        Capture::Tail => {
+                            let chunk = &buf[n.saturating_sub(cap)..n];
+                            let overflow = (kept.len() + chunk.len()).saturating_sub(cap);
+                            kept.drain(..overflow);
+                            kept.extend(chunk);
+                        }
+                    }
                 }
             }
         }
-        let _ = tx.send(String::from_utf8_lossy(&kept).into_owned());
+        let _ = tx.send(String::from_utf8_lossy(kept.make_contiguous()).into_owned());
     });
     rx
 }
@@ -58,7 +72,30 @@ pub fn run_bounded(cmd: Command, timeout: Duration, cap: usize) -> Result<Output
     run_bounded_with_stdin(cmd, Stdio::null(), timeout, cap)
 }
 
-pub fn run_bounded_with_stdin(mut cmd: Command, stdin: Stdio, timeout: Duration, cap: usize) -> Result<Output, RunError> {
+pub fn run_bounded_with_stdin(cmd: Command, stdin: Stdio, timeout: Duration, cap: usize) -> Result<Output, RunError> {
+    run_with_capture(cmd, stdin, timeout, cap, Capture::Prefix, Child::kill)
+}
+
+/// Keep the final SSH diagnostic even when a login banner exceeds the capture limit.
+pub fn run_bounded_with_stderr_tail(cmd: Command, timeout: Duration, cap: usize) -> Result<Output, RunError> {
+    run_with_capture(cmd, Stdio::null(), timeout, cap, Capture::Tail, Child::kill)
+}
+
+/// OpenSSH can still be waiting on a separate askpass shell and native dialog
+/// when the request expires. Give this invocation its own group to stop them together.
+#[cfg(target_os = "macos")]
+pub fn run_bounded_group(mut cmd: Command, timeout: Duration, cap: usize) -> Result<Output, RunError> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+    run_with_capture(cmd, Stdio::null(), timeout, cap, Capture::Prefix, |child| {
+        // The unreaped child is the process-group leader, so its PID cannot be reused yet.
+        if unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) } == 0 { Ok(()) }
+        else { child.kill() }
+    })
+}
+
+fn run_with_capture(mut cmd: Command, stdin: Stdio, timeout: Duration, cap: usize,
+    stderr_capture: Capture, kill: impl FnOnce(&mut Child) -> std::io::Result<()>) -> Result<Output, RunError> {
     let mut child = cmd
         .stdin(stdin)
         .stdout(Stdio::piped())
@@ -66,14 +103,14 @@ pub fn run_bounded_with_stdin(mut cmd: Command, stdin: Stdio, timeout: Duration,
         .spawn()
         .map_err(RunError::Spawn)?;
     let out = read_capped(child.stdout.take().expect("stdout piped"), cap);
-    let err = read_capped(child.stderr.take().expect("stderr piped"), cap);
+    let err = read_with_capture(child.stderr.take().expect("stderr piped"), cap, stderr_capture);
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             other => {
-                let _ = child.kill();
+                let _ = kill(&mut child);
                 let _ = child.wait();
                 return Err(match other {
                     Err(e) => RunError::Wait(e),

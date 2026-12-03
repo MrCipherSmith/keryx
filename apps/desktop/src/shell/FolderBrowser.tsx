@@ -2,16 +2,17 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
-import { listSshFolders, type FolderListing } from "../platform/commands";
+import { isSshFolderError, listSshFolders, type FolderListing } from "../platform/commands";
 import { absolutePath } from "./projectConfig";
 
+type BrowseError = { message: string; path?: string; publicKeyDenied?: boolean };
 type ListFolders = (path?: string) => Promise<FolderListing>;
 
 export function useFolderListing(listFolders: ListFolders | null) {
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [address, setAddress] = useState("");
   const [loading, setLoading] = useState(false);
-  const [browseError, setBrowseError] = useState<{ message: string; path?: string } | null>(null);
+  const [browseError, setBrowseError] = useState<BrowseError | null>(null);
   const inFlight = useRef<{ path?: string } | null>(null);
   useEffect(() => () => { inFlight.current = null; }, []);
   function resetBrowse() {
@@ -34,7 +35,12 @@ export function useFolderListing(listFolders: ListFolders | null) {
       setListing(result);
       setAddress(result.path);
     } catch (cause) {
-      if (inFlight.current === request) setBrowseError({ message: errMessage(cause), path: next });
+      if (inFlight.current !== request) return;
+      const error: BrowseError = isSshFolderError(cause)
+        ? { message: cause.message, path: next, publicKeyDenied: cause.code === "publicKeyDenied" }
+        : { message: errMessage(cause), path: next };
+      setBrowseError(error);
+      return error;
     } finally {
       if (inFlight.current === request) {
         inFlight.current = null;

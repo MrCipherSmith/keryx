@@ -42,6 +42,14 @@ export const acpStart = (cwd: string, noProfile: boolean, preferBundled = false,
   invoke<StartInfo>("acp_start", { cwd, noProfile, preferBundled, ...(sshHost === undefined ? {} : { sshHost }) });
 export interface FolderListing { path: string; parent: string | null; folders: string[] }
 export type SshFolders = FolderListing;
+interface SshFolderError { code: "publicKeyDenied" | "other"; message: string }
+
+export function isSshFolderError(value: unknown): value is SshFolderError {
+  return typeof value === "object" && value !== null && "code" in value &&
+    (value.code === "publicKeyDenied" || value.code === "other") &&
+    "message" in value && typeof value.message === "string";
+}
+
 export async function listSshFolders(host: string, path?: string): Promise<SshFolders> {
   return invoke<SshFolders>("ssh_list_folders", { host, ...(path === undefined ? {} : { path }) });
 }

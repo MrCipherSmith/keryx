@@ -109,14 +109,19 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
   }
 
   async function unlock() {
-    if (busy || loading) return;
+    if (busy || loading || !browseError?.publicKeyDenied) return;
     setBusy(true);
-    setError(null);
     try {
       await unlockKey(alias);
-      await browse(browseError?.path);
-    } catch (cause) { setError(errMessage(cause)); }
-    finally { setBusy(false); }
+      const failure = await browse(browseError.path);
+      if (failure?.publicKeyDenied) {
+        browser.setBrowseError(current => current === failure ? {
+          ...failure, message: "SSH accepted the key but could not reuse it. Check the SSH agent for this host, then retry.",
+        } : current);
+      }
+    } catch (cause) {
+      browser.setBrowseError(current => current === browseError ? { ...browseError, message: errMessage(cause) } : current);
+    } finally { setBusy(false); }
   }
 
   async function submit(event: FormEvent) {
@@ -153,9 +158,9 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
       </div>
       {alias && !canConnect && <small id="ssh-alias-error" className="field-hint">Enter a host name or an alias from your SSH config.</small>}
       <FolderBrowser browser={browser} busy={busy} host={alias} />
-      {browseError && /Permission denied \([^)]*\bpublickey\b[^)]*\)/.test(browseError.message) &&
+      {browseError?.publicKeyDenied &&
         <div>
-          <small className="field-hint">An unlocked key is available to your local SSH agent for up to one hour.</small>
+          <small className="field-hint">Your SSH agent can keep the key unlocked for up to one hour.</small>
           <button type="button" className="btn" disabled={busy || loading} onClick={() => void unlock()}>
             {working ? "Unlocking SSH key…" : "Unlock SSH key…"}
           </button>

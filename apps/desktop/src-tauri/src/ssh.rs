@@ -149,38 +149,68 @@ impl Drop for ListingSlot {
     fn drop(&mut self) { LISTINGS.fetch_sub(1, Ordering::AcqRel); }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SshFolderErrorCode { PublicKeyDenied, Other }
+
+#[derive(Debug, Serialize)]
+pub struct SshFolderError {
+    code: SshFolderErrorCode,
+    message: String,
+}
+
+impl From<String> for SshFolderError {
+    fn from(message: String) -> Self {
+        Self { code: SshFolderErrorCode::Other, message }
+    }
+}
+
+fn folder_command_error(exit: Option<i32>, stderr: &str) -> SshFolderError {
+    let diagnostic = stderr.trim_end().lines().last().unwrap_or_default();
+    let denied_methods = diagnostic.rsplit_once(": Permission denied (")
+        .and_then(|(_, methods)| methods.strip_suffix(")."));
+    if exit == Some(255) && denied_methods.is_some_and(|methods| methods.split(',').any(|m| m == "publickey")) {
+        return SshFolderError {
+            code: SshFolderErrorCode::PublicKeyDenied,
+            message: "SSH public-key authentication was denied.".into(),
+        };
+    }
+
+    let detail: String = stderr.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(1200).collect();
+    if detail.is_empty() { "SSH could not open the remote folder.".to_owned().into() } else { detail.into() }
+}
+
 #[tauri::command]
-pub async fn ssh_list_folders(app: tauri::AppHandle, host: String, path: Option<String>) -> Result<SshFolders, String> {
+pub async fn ssh_list_folders(app: tauri::AppHandle, host: String, path: Option<String>) -> Result<SshFolders, SshFolderError> {
     let args = folder_args(&host, path.as_deref())?;
-    parse_listing(&run_folder_request(app, args).await?)
+    parse_listing(&run_folder_request(app, args).await?).map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn ssh_check_folder(app: tauri::AppHandle, host: String, path: String) -> Result<(), String> {
     validate_path(&path)?;
     let args = command_args(&host, format!("exec /bin/sh -c {} keryx-check {}", shell_word("cd \"$1\""), shell_word(&path)))?;
-    run_folder_request(app, args).await.map(|_| ())
+    run_folder_request(app, args).await.map(|_| ()).map_err(|err| err.message)
 }
 
-async fn run_folder_request(app: tauri::AppHandle, args: Vec<String>) -> Result<String, String> {
-    if !slots::try_take(&LISTINGS, 4) { return Err("Too many SSH folder requests. Try again shortly.".into()); }
+async fn run_folder_request(app: tauri::AppHandle, args: Vec<String>) -> Result<String, SshFolderError> {
+    if !slots::try_take(&LISTINGS, 4) { return Err("Too many SSH folder requests. Try again shortly.".to_owned().into()); }
     let slot = ListingSlot;
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
         let state = app.state::<AppState>();
         let env = state.environment();
         let ssh = locator::which("ssh", env.get("PATH").map(std::ffi::OsStr::new))
-            .ok_or("OpenSSH (ssh) was not found on the desktop PATH.")?;
+            .ok_or_else(|| "OpenSSH (ssh) was not found on the desktop PATH.".to_owned())?;
         let mut cmd = Command::new(ssh);
         cmd.args(args).env_clear().envs(env);
-        let output = child::run_bounded(cmd, Duration::from_secs(20), MAX_LIST_BYTES + 1)
+        let output = child::run_bounded_with_stderr_tail(cmd, Duration::from_secs(20), MAX_LIST_BYTES + 1)
             .map_err(|err| match err {
                 child::RunError::Timeout => "SSH timed out while reaching the remote folder.".to_owned(),
                 child::RunError::Spawn(e) | child::RunError::Wait(e) => format!("Could not run OpenSSH: {e}"),
             })?;
         if !output.status.success() {
-            let detail: String = output.stderr.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(1200).collect();
-            return Err(if detail.is_empty() { "SSH could not open the remote folder.".into() } else { detail });
+            return Err(folder_command_error(output.status.code(), &output.stderr));
         }
         Ok(output.stdout)
     }).await.map_err(|e| e.to_string())?
