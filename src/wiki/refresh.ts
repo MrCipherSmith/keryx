@@ -179,6 +179,8 @@ export interface RefreshInput {
   cwd: string;
   /** Wiki-relative page path; omit to refresh every page carrying a block. */
   page?: string | undefined;
+  /** Restrict processing to these Wiki-relative page keys. */
+  onlyPages?: ReadonlySet<string> | undefined;
   /** Overwrite a hand-edited block. */
   force?: boolean | undefined;
   dryRun?: boolean | undefined;
@@ -220,7 +222,8 @@ export async function refreshPages(input: RefreshInput): Promise<RefreshResult> 
   }
 
   const pages = (await collectPages(cwd)).filter(
-    (page) => input.page === undefined || page.relativePath === input.page,
+    (page) => (input.page === undefined || page.relativePath === input.page) &&
+      (input.onlyPages === undefined || input.onlyPages.has(page.relativePath)),
   );
 
   const result: RefreshResult = {

@@ -128,10 +128,7 @@ export function createMemoryService(): MemoryService {
             // generatedAt remains a user-facing result field; the persisted
             // catalog itself is source-fingerprint based and reproducible.
             catalogVersion: 1,
-            sourceFingerprint: createHash("sha256").update(JSON.stringify(entries.map((e) => ({
-              path: e.relativePath,
-              content: [e.title, e.type, e.status, e.confidence, e.summary, e.details, e.tags, e.scopes, e.validFrom, e.validTo].join("\u0000"),
-            })))).digest("hex"),
+            sourceFingerprint: memoryCatalogFingerprint(entries),
             entryCount: entries.length,
             entries: entries.map((e) => ({
               path: e.relativePath,
@@ -465,6 +462,19 @@ async function semanticRerank(
     // result (AC-C4). The seam already emitted a warn-once on the failing gate.
     return lexical;
   }
+}
+
+function memoryCatalogFingerprint(entries: readonly MemoryEntry[]): string {
+  return createHash("sha256").update(JSON.stringify(entries.map((e) => ({
+    path: e.relativePath,
+    content: [e.title, e.type, e.status, e.confidence, e.summary, e.details, e.tags, e.scopes, e.validFrom, e.validTo].join("\u0000"),
+  })))).digest("hex");
+}
+
+export async function checkMemoryCatalogFingerprint(cwd: string, fingerprint: string): Promise<"current" | "stale" | "unknown"> {
+  const scan = await collectEntriesStrict(memoryRoot(cwd));
+  if (scan.status !== "complete") return "unknown";
+  return memoryCatalogFingerprint(scan.entries) === fingerprint ? "current" : "stale";
 }
 
 function slugify(value: string): string {

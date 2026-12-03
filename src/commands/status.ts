@@ -29,6 +29,20 @@ export async function statusCommand(args: string[] = []): Promise<void> {
   // is how a shell came to be handed index tools in a project this report itself called
   // "incomplete": the report read the manifest, the roster only checked the directory.
   const cwd = process.cwd();
+  if (args.includes("--metadata")) {
+    const unexpected = args.find((arg) => arg !== "--metadata" && arg !== "--json");
+    if (unexpected !== undefined || !args.includes("--json")) {
+      console.error(`Usage: keryx status --metadata --json${unexpected === undefined ? "" : ` (unexpected argument: ${unexpected})`}`);
+      process.exitCode = 1;
+      return;
+    }
+    const { readProjectMetadata } = await import("./project-metadata");
+    const report = await readProjectMetadata(cwd);
+    console.log(JSON.stringify(report));
+    // This is a transport for a snapshot, not a gate over project findings.
+    return;
+  }
+
   const state = readMetaprojectState(cwd);
 
   if (state.state === "absent") {
@@ -65,6 +79,7 @@ function printHelp(): void {
 
 Usage:
   keryx status
+  keryx status --metadata --json  Inspect graph and Wiki metadata without writes.
 
 Reports the workspace root and one enabled/disabled line per module. Use
 \`keryx modules\` to toggle a module, and \`keryx init\` to create the workspace.

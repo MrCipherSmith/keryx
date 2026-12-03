@@ -7,7 +7,9 @@ import {
   wikiValidate,
 } from "../wiki/service";
 import { wikiAsk } from "../wiki/ask";
-import { renderMarkdown, runFreshness } from "../wiki/freshness/run";
+import { readFile as readReportFile } from "node:fs/promises";
+import path from "node:path";
+import { freshnessDir, renderMarkdown, runFreshness } from "../wiki/freshness/run";
 import { migrateMarkers, refreshPages, verifyPages } from "../wiki/refresh";
 import { openWikiWriteContext, printWikiUndoHint, type WikiWriteContext } from "../wiki/service";
 import { resolveGitHead } from "../sync/provenance";
@@ -996,6 +998,7 @@ Usage:
                                   # touching the queue. The read-only way to ask the same
                                   # question is the wiki_freshness agent op, which reads the
                                   # last report and writes nothing.
+  keryx wiki freshness --last [--json]  # read the saved report without changing the queue
   keryx wiki refresh [--page <p>] [--force] [--dry-run] [--json]
                                   # regenerate managed ## Reference blocks (WRITES pages).
                                   # --dry-run reports what would change and writes nothing.
@@ -1062,6 +1065,21 @@ Page types:
 async function runFreshnessCommand(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const since = optionValue(args, "--since");
+  if (args.includes("--last")) {
+    if (args.some((arg) => arg !== "--last" && arg !== "--json")) {
+      console.error("Usage: keryx wiki freshness --last [--json]");
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const file = args.includes("--json") ? "latest.json" : "latest.md";
+      process.stdout.write(await readReportFile(path.join(freshnessDir(cwd), file), "utf8"));
+    } catch {
+      console.error("Could not read the last Wiki freshness report.");
+      process.exitCode = 2;
+    }
+    return;
+  }
   const report = await runFreshness({ cwd, ...(since ? { since } : {}) });
 
   if (args.includes("--json")) {

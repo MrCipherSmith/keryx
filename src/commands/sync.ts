@@ -12,6 +12,10 @@ import { runInteractiveUnderMaintenanceLock } from "../lib/maintenance-lock";
 // its provenance. This is what the post-merge / post-checkout hooks call so a
 // `git pull`/`fetch`/branch-switch keeps graph+wiki+memory in step.
 
+type LayerResult = "built" | "updated" | "advanced" | "skipped" | "baseline-not-recorded" | "blocked" | "unknown";
+export const SYNC_RESULT_MARKER = "KERYX_SYNC_RESULT ";
+type SyncResults = Partial<Record<SyncedModule, LayerResult>>;
+
 export async function syncCommand(args: string[]): Promise<void> {
   if (args[0] === "--help" || args[0] === "-h") {
     printHelp();
@@ -31,6 +35,17 @@ export async function syncCommand(args: string[]): Promise<void> {
     }
     return;
   }
+  if (args.includes("--plan-json")) {
+    if (args.length !== 1) {
+      console.error("Usage: keryx sync --plan-json (cannot be combined with other arguments)");
+      process.exitCode = 1;
+      return;
+    }
+    const plan = await buildSyncPreview(process.cwd());
+    console.log(JSON.stringify(plan));
+    if (plan.status !== "planned") process.exitCode = 2;
+    return;
+  }
   const cwd = process.cwd();
   const apply = args.includes("--apply");
   if (apply) {
@@ -39,13 +54,43 @@ export async function syncCommand(args: string[]): Promise<void> {
     // `rebuild` takes. Re-entrant: `applyModule` calls `gdgraph build`
     // in-process, and a triggered `reconcile` already holds the lock when it
     // calls this; both run straight through. A plain report takes no lock.
-    await runInteractiveUnderMaintenanceLock(cwd, "sync --apply", () => runSync(cwd, args, apply));
+    const layers: SyncResults | undefined = args.includes("--desktop-result") ? {} : undefined;
+    try {
+      await runInteractiveUnderMaintenanceLock(cwd, "sync --apply", () => runSync(cwd, args, apply, layers));
+    } finally {
+      if (layers) console.log(`${SYNC_RESULT_MARKER}${JSON.stringify({ schemaVersion: 1, layers })}`);
+    }
     return;
   }
   await runSync(cwd, args, apply);
 }
 
-async function runSync(cwd: string, args: string[], apply: boolean): Promise<void> {
+async function readSyncInputs(cwd: string, module: SyncedModule) {
+  const provenance = await readProvenance(cwd, module);
+  return { provenance, diff: provenance ? await diffSince(cwd, provenance.commit) : null };
+}
+
+async function describeSyncLayer(cwd: string, module: SyncedModule, head: string) {
+  const { provenance, diff } = await readSyncInputs(cwd, module);
+  if (!provenance) return { module, action: "build", reason: "no-baseline" } as const;
+  if (!diff) return { module, action: "build", reason: "baseline-uncomparable", baseline: provenance.commit } as const;
+  const code = codeOnly(diff);
+  const counts = { added: code.added.length, modified: code.modified.length, deleted: code.deleted.length };
+  if (totalChanges(code) > 0) return { module, action: "update", reason: "source-changed", counts } as const;
+  if (provenance.commit !== head) return { module, action: "advance", reason: "head-moved-without-source-change" } as const;
+  return { module, action: "skip", reason: "already-current" } as const;
+}
+
+async function buildSyncPreview(cwd: string) {
+  const head = await gitHead(cwd);
+  if (!head) return { schemaVersion: 1, status: "unavailable", reason: "Git HEAD could not be resolved." } as const;
+  const layers = await Promise.all(SYNCED_MODULES.map((module) => describeSyncLayer(cwd, module, head.commit)));
+  return {
+    schemaVersion: 1, status: "planned", head: head.commit, layers,
+    limitations: ["Does not run deletion reconciliation or verify the Wiki source gate after a graph rebuild."],
+  } as const;
+}
+async function runSync(cwd: string, args: string[], apply: boolean, results?: SyncResults): Promise<void> {
   const at = new Date().toISOString();
 
   console.log("# keryx sync");
@@ -79,13 +124,16 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
   const wiki = apply ? await import("../wiki/service") : undefined;
   const wikiHistory = wiki ? await wiki.openWikiWriteContext(cwd, "sync --apply") : undefined;
   for (const module of SYNCED_MODULES) {
-    const provenance = await readProvenance(cwd, module);
+    const record = (result: LayerResult) => { if (results) results[module] = result; };
+    record("unknown");
+    const { provenance, diff } = await readSyncInputs(cwd, module);
     console.log(`## ${module}`);
 
     if (!provenance) {
       anyStale = true;
       if (apply) {
         const outcome = await applyModule(cwd, module, null, at, wikiHistory);
+        record(outcome.recorded ? "built" : "baseline-not-recorded");
         graphRebuilt ||= module === "gdgraph";
         printApplyOutcome(outcome, "  → built + provenance recorded (baseline)", "  → built; provenance NOT recorded (baseline)");
       } else {
@@ -94,8 +142,6 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
       console.log("");
       continue;
     }
-
-    const diff = await diffSince(cwd, provenance.commit);
 
     // `diffSince` returns null when git CANNOT ANSWER — most often because the
     // recorded commit no longer exists, which is the ordinary outcome of
@@ -112,6 +158,7 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
       anyStale = true;
       if (apply) {
         const outcome = await applyModule(cwd, module, null, at, wikiHistory);
+        record(outcome.recorded ? "built" : "baseline-not-recorded");
         graphRebuilt ||= module === "gdgraph";
         printApplyOutcome(
           outcome,
@@ -200,6 +247,7 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
         if (module === "gdwiki") {
           const gate = await resolveWikiSourceGate(cwd, HEAD_NOT_REQUESTED);
           if (gate.status !== "fresh") {
+            record("blocked");
             printApplyOutcome(
               { recorded: false, gate },
               "", // unreachable: outcome.recorded is always false here
@@ -210,6 +258,7 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
           }
         }
         await recordProvenance(cwd, module, at);
+        record("advanced");
         console.log(
           `  up to date (built at ${provenance.commit.slice(0, 8)}); no code changed — provenance advanced to ${head.commit.slice(0, 8)}`,
         );
@@ -218,6 +267,7 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
           `  up to date (built at ${provenance.commit.slice(0, 8)}); HEAD moved to ${head.commit.slice(0, 8)} with no code changes — run \`keryx sync --apply\` to advance provenance`,
         );
       } else {
+        record("skipped");
         console.log(`  up to date (built at ${provenance.commit.slice(0, 8)})`);
       }
       console.log("");
@@ -242,6 +292,7 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
           console.log(`  ! stale page — module removed but page is human-owned, delete manually if intended: ${page}`);
         }
       }
+      record(outcome.recorded ? "updated" : "baseline-not-recorded");
     } else {
       console.log("  → run `keryx sync --apply` to update");
     }
@@ -592,7 +643,8 @@ function printHelp(): void {
 
 Usage:
   keryx sync              # report what changed (added/changed/deleted) since each artifact was built
-  keryx sync --apply      # update the artifacts incrementally + advance provenance
+  keryx sync --plan-json  # read-only preview of candidate graph/Wiki/memory actions, without deletion reconciliation
+  keryx sync --apply [--desktop-result]  # update artifacts; optionally emit a final Desktop result
   keryx sync install-hooks    # run sync on git pull (post-merge) + branch switch (post-checkout)
   keryx sync uninstall-hooks
 

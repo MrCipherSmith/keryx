@@ -8,7 +8,7 @@ import { onPtyExit, ptyList, ptyOpenRun } from "../platform/panels";
 import { showTerminalTab } from "../panels/panelBus";
 import { commandLine } from "./projectCommands";
 
-type ExitCallback = (code: number | null) => void;
+type ExitCallback = (code: number | null, tabId: number) => void;
 export type RunProjectCommand = (args: readonly string[], title: string, onExit?: ExitCallback) => Promise<boolean>;
 
 export function useProjectRunner(cwd: string, keryxPath: string | null): RunProjectCommand {
@@ -21,7 +21,7 @@ export function useProjectRunner(cwd: string, keryxPath: string | null): RunProj
     tabs.current.delete(id);
     if (code === 0) toast({ level: "ok", title: `${task.title} finished` });
     else toast({ level: "error", title: `${task.title} failed`, body: code === null ? "Ended by a signal." : `Exit code ${code}. The terminal tab has its output.` });
-    task.onExit?.(code);
+    task.onExit?.(code, id);
   }, [toast]);
   useEffect(() => {
     if (!isTauri()) return;
