@@ -10,19 +10,27 @@ interface Props {
   onShowSubagent: (id: string) => void;
 }
 
+function repeated(values: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) duplicates.add(value);
+    seen.add(value);
+  }
+  return duplicates;
+}
+
 export function SessionAttention({ state, permissions, asks, onShowSubagent }: Props) {
   const panelId = useId();
   const failed = useMemo(() => state.subagents.filter(agent =>
     agent.status === "failed" && (state.replayedTurnMembers?.get(agent.id) ?? (agent.turn === state.parentTurn))),
     [state.subagents, state.parentTurn, state.replayedTurnMembers]);
-  const duplicateLabels = useMemo(() => {
-    const seen = new Set<string>();
-    const duplicates = new Set<string>();
-    for (const agent of failed) {
-      if (seen.has(agent.label)) duplicates.add(agent.label);
-      seen.add(agent.label);
-    }
-    return duplicates;
+  const failureLabels = useMemo(() => {
+    const roles = repeated(failed.map(agent => agent.label));
+    const labels = failed.map(agent => roles.has(agent.label)
+      ? `${agent.label} failed · ${agent.task?.trim() || agent.id}` : `${agent.label} failed`);
+    const ambiguous = repeated(labels);
+    return labels.map((label, i) => ambiguous.has(label) ? `${label} · ${failed[i]!.id}` : label);
   }, [failed]);
   const queued = state.queue.length;
   const empty = !permissions.length && !asks.length && !queued && !failed.length;
@@ -48,7 +56,7 @@ export function SessionAttention({ state, permissions, asks, onShowSubagent }: P
           aria-labelledby={`${panelId}-label-${index}`} aria-describedby={`${panelId}-reason-${index}`}>
           <Icon name="alert" size={14} />
           <span className="activity-main">
-            <span id={`${panelId}-label-${index}`} className="activity-label">{agent.label} failed{duplicateLabels.has(agent.label) && ` · ${agent.task?.trim() || agent.id}`}</span>
+            <span id={`${panelId}-label-${index}`} className="activity-label">{failureLabels[index]}</span>
             <span id={`${panelId}-reason-${index}`} className="activity-detail truncate" title={agent.detail}>{agent.detail || "No failure reason reported"}</span>
           </span>
           <Icon name="chevronRight" size={14} />

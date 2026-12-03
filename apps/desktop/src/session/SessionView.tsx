@@ -544,7 +544,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         : null}
       {prefs.sidePanel === "changes" && changesSlot ? createPortal(
         <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
-      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel git={checkout.git} state={state} permissions={s.permissions} asks={s.asks} onShowSubagent={showSubagent} cwd={cwd} projectName={projectName} host={host} />, infoSlot) : null}
+      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel git={checkout.git} gitRefreshing={checkout.refreshing} state={state} permissions={s.permissions} asks={s.asks} onShowSubagent={showSubagent} cwd={cwd} projectName={projectName} host={host} />, infoSlot) : null}
     </div>
   );
 });

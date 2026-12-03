@@ -13,6 +13,7 @@ import { contextFill } from "./ContextMeter";
 
 interface Props {
   git: GitInfo | null | undefined;
+  gitRefreshing?: boolean;
   state: SessionState;
   cwd: string;
   projectName: string;
@@ -40,21 +41,21 @@ function Pair({ label, pair, title }: { label: string; pair: TokenPair | null; t
 }
 
 /** Puts the whole `value` on the clipboard (not the shortened text a row may show) and says so in a toast. */
-function CopyButton({ value, what }: { value: string; what: string }) {
+function CopyButton({ value, what, disabledReason }: { value: string; what: string; disabledReason?: string }) {
   const toast = useToast();
   const copy = async () => {
     if (await copyText(value)) toast({ level: "ok", title: `Copied ${what}`, body: value });
     else toast({ level: "error", title: `Could not copy the ${what}`, detail: value });
   };
   return (
-    <button type="button" className="icon-btn info-copy" onClick={() => void copy()} aria-label={`Copy ${what}`} title={`Copy ${what}`}>
+    <button type="button" className="icon-btn info-copy" disabled={!!disabledReason} onClick={() => void copy()} aria-label={`Copy ${what}`} title={disabledReason ?? `Copy ${what}`}>
       <Icon name="copy" size={12} />
     </button>
   );
 }
 
 /** What one session runs in and has used so far: project, branch, model, context and tokens. */
-export const SessionInfoPanel = memo(function SessionInfoPanel({ git, state, permissions, asks, onShowSubagent, cwd, projectName, host }: Props) {
+export const SessionInfoPanel = memo(function SessionInfoPanel({ git, gitRefreshing, state, permissions, asks, onShowSubagent, cwd, projectName, host }: Props) {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -125,7 +126,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({ git, state, per
                 <div className="info-row">
                   <span className="info-key">Commit</span>
                   <span className="info-val mono" title={git.commit}>{git.commit.slice(0, 9)}</span>
-                  <CopyButton value={git.commit} what="commit SHA" />
+                  <CopyButton value={git.commit} what="commit SHA" disabledReason={gitRefreshing ? "Reading the current Git commit…" : undefined} />
                 </div>
               ) : null}
               <div className="info-line">

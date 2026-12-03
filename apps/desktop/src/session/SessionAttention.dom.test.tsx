@@ -84,3 +84,19 @@ test("rewinding keeps archived children inspectable without presenting the disca
   await React.act(() => root.render(<SessionAttention state={shownView(window)} permissions={[]} asks={[]} onShowSubagent={() => {}} />));
   expect(host.textContent).toContain("Nothing needs attention");
 });
+
+test("repeated failures of the same task expose their distinct IDs in the button names", async () => {
+  const selected: string[] = [];
+  const subagents = [
+    { ...agent("attempt-1", 3), task: "Check release" },
+    { ...agent("attempt-2", 3), task: "Check release" },
+    { ...agent("attempt-3", 3), task: "Review docs" },
+  ];
+  await React.act(() => root.render(<SessionAttention state={{ ...state, subagents }} permissions={[]} asks={[]}
+    onShowSubagent={id => selected.push(id)} />));
+  const buttons = [...host.querySelectorAll("button")];
+  const names = buttons.map(button => document.getElementById(button.getAttribute("aria-labelledby")!)?.textContent);
+  expect(names).toEqual(["Reviewer failed · Check release · attempt-1", "Reviewer failed · Check release · attempt-2", "Reviewer failed · Review docs"]);
+  for (const button of buttons) await React.act(() => button.click());
+  expect(selected).toEqual(["attempt-1", "attempt-2", "attempt-3"]);
+});

@@ -37,7 +37,7 @@ function Fixture({ host, busy, sessionId, visible }: { host?: string; busy: bool
   const checkout = useCheckoutStatus(projectTarget({ path: cwd, host }), cwd, visible);
   return <ToastProvider>
     <GitStatus {...checkout} />
-    <SessionInfoPanel git={checkout.git} permissions={[]} asks={[]} onShowSubagent={() => {}} state={state} cwd={cwd} host={host} projectName="Checkout" />
+    <SessionInfoPanel git={checkout.git} gitRefreshing={checkout.refreshing} permissions={[]} asks={[]} onShowSubagent={() => {}} state={state} cwd={cwd} host={host} projectName="Checkout" />
   </ToastProvider>;
 }
 async function show(host: string | undefined, busy = true, sessionId = "sid", visible = true) {
@@ -63,13 +63,17 @@ try {
   await show("second");
   assert.equal(reads[2]?.target, "ssh:second:/work/checkout");
   assert.doesNotMatch(environment().textContent!, /parser-wt/);
-  await answer(0, { ...git, worktree: "stale-local" });
-  assert.doesNotMatch(environment().textContent!, /stale-local/);
-  await answer(2, { ...git, branch: null, upstream: null, worktree: null, changed: 1 });
+  const remoteHead = "c".repeat(40);
+  await answer(2, { ...git, commit: remoteHead, branch: null, upstream: null, worktree: null, changed: 1 });
   assert.match(environment().textContent!, /detached/i);
   assert.match(environment().textContent!, /1 changed file/);
   assert.doesNotMatch(environment().textContent!, /origin\/fix\/parser/);
-  assert.equal(element.querySelector(".git-name")?.textContent, full.slice(0, 9));
+  await answer(0, { ...git, commit: "d".repeat(40), worktree: "stale-local" });
+  assert.equal(element.querySelector(".git-name")?.textContent, remoteHead.slice(0, 9), "the late local scan must keep the SSH HEAD visible");
+  const remoteCopy = environment().querySelector<HTMLButtonElement>('button[aria-label="Copy commit SHA"]')!;
+  assert.ok(remoteCopy);
+  await React.act(async () => remoteCopy.click());
+  assert.equal(copied, remoteHead, "Info must still copy the complete SHA of the current SSH checkout");
   await show("second", false);
   await show("second", true, "another");
   await show("second", false, "another");
@@ -78,6 +82,11 @@ try {
   assert.equal(reads.length, 3);
   await React.act(async () => { notifyWorktreeChanged(cwd); });
   assert.equal(reads.length, 4, "a turn finishing in any session refreshes this checkout");
+  assert.equal(remoteCopy.disabled, true, "a worktree change immediately disables copying the previous HEAD");
+  assert.equal(element.querySelector(".git-name")?.textContent, remoteHead.slice(0, 9));
+  copied = "";
+  await React.act(async () => remoteCopy.click());
+  assert.equal(copied, "", "the previous commit cannot reach the clipboard while the new read is pending");
   await React.act(async () => { notifyWorktreeChanged(cwd); window.dispatchEvent(new Event("focus")); });
   await show("second", false, "another", false);
   await show("second", false, "another", true);
@@ -89,12 +98,14 @@ try {
   await answer(4, { ...git, branch: null, commit: newHead });
   assert.equal(element.querySelector(".git-name")?.textContent, newHead.slice(0, 9));
   const updated = environment().querySelector<HTMLButtonElement>('button[aria-label="Copy commit SHA"]')!;
+  assert.equal(updated.disabled, false);
   await React.act(async () => updated.click());
   assert.equal(copied, newHead, "a background commit updates Info and footer together");
-  await React.act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+  assert.equal(updated.disabled, true, "returning to the window waits for a fresh HEAD before copying");
   await answer(5, { ...git, commit: "a".repeat(39) + "!" });
   assert.equal(environment().querySelector('button[aria-label="Copy commit SHA"]'), null, "malformed data cannot reach the clipboard");
-  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+  await React.act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
   await answer(6, null);
   assert.match(environment().textContent!, /Not a git checkout/);
   assert.equal(environment().querySelector('button[aria-label="Copy commit SHA"]'), null);
