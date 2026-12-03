@@ -73,14 +73,37 @@ pub struct ProjectWindows {
     on_sessions_changed: Option<fn(&AppHandle)>,
 }
 
-struct CatalogRemoval<'a> {
-    inner: &'a Mutex<Inner>,
-    cwd: &'a str,
+enum PendingClose<'a> {
+    View(&'a str),
+    CatalogRemoval(&'a str),
 }
 
-impl Drop for CatalogRemoval<'_> {
+/// A close dialog or catalog removal can be cancelled while awaiting its result.
+struct CloseGuard<'a, F: Fn()> {
+    inner: &'a Mutex<Inner>,
+    pending: PendingClose<'a>,
+    changed: F,
+}
+
+impl<'a, F: Fn()> CloseGuard<'a, F> {
+    fn after_marking(inner: &'a Mutex<Inner>, pending: PendingClose<'a>, changed: F) -> Self {
+        changed();
+        Self { inner, pending, changed }
+    }
+}
+
+impl<F: Fn()> Drop for CloseGuard<'_, F> {
     fn drop(&mut self) {
-        self.inner.lock().unwrap().removing.remove(self.cwd);
+        {
+            let mut inner = self.inner.lock().unwrap();
+            match self.pending {
+                PendingClose::View(label) => {
+                    if let Some(entry) = inner.by_label.get_mut(label) { entry.closing = false; }
+                }
+                PendingClose::CatalogRemoval(cwd) => { inner.removing.remove(cwd); }
+            }
+        }
+        (self.changed)();
     }
 }
 
@@ -366,9 +389,14 @@ impl Inner {
     }
 
     #[cfg(target_os = "macos")]
+    fn selectable_project<'a>(&self, entry: &'a Entry) -> Option<&'a str> {
+        entry.cwd.as_deref().filter(|cwd| !entry.closing && !self.removing.contains(*cwd))
+    }
+
+    #[cfg(target_os = "macos")]
     fn has_menu_session(&self, view_label: &str, session_id: &str) -> bool {
         self.by_label.get(view_label).is_some_and(|entry| {
-            !entry.closing && entry.cwd.as_ref().is_some_and(|cwd| !self.removing.contains(cwd))
+            self.selectable_project(entry).is_some()
                 && entry.sessions.iter().any(|session| session.id == session_id)
         })
     }
@@ -377,9 +405,9 @@ impl Inner {
     fn menu_sessions(&self) -> Vec<MenuSession> {
         let mut rows = Vec::new();
         for (view_label, entry) in &self.by_label {
-            let Some(cwd) = &entry.cwd else { continue };
+            let Some(cwd) = self.selectable_project(entry) else { continue };
             rows.extend(entry.sessions.iter().map(|s| MenuSession {
-                view_label: view_label.clone(), project: cwd.clone(), id: s.id.clone(),
+                view_label: view_label.clone(), project: cwd.to_owned(), id: s.id.clone(),
                 title: s.title.clone(), status: s.status,
             }));
         }
@@ -698,8 +726,9 @@ async fn confirm_project_close(app: AppHandle, target: String, owner: Window, pr
         };
         (entry.work, title)
     };
+    let _closing = CloseGuard::after_marking(&state.inner, PendingClose::View(&target), || state.sessions_changed(&app));
     let answer = choose_close(app.clone(), Some(prompt_parent), title, summary, CLOSE_PROJECT, !removing && scope != CloseScope::Background).await;
-    let result = match answer {
+    match answer {
         Ok(MessageDialogResult::Custom(action)) if action == CLOSE_PROJECT || action == KEEP_BACKGROUND => {
             let keep = action == KEEP_BACKGROUND;
             let app = app.clone();
@@ -709,11 +738,7 @@ async fn confirm_project_close(app: AppHandle, target: String, owner: Window, pr
         }
         Ok(_) => Ok(false),
         Err(error) => Err(error),
-    };
-    if let Some(entry) = state.inner.lock().unwrap().by_label.get_mut(&target) {
-        entry.closing = false;
     }
-    result
 }
 
 fn finish_project_close(app: &AppHandle, target: &str, window: &Window, scope: CloseScope, keep: bool) -> Result<(), String> {
@@ -887,7 +912,7 @@ pub async fn project_remove(app: AppHandle, webview: Webview, cwd: String) -> Re
         inner.removing.insert(cwd.clone());
         active
     };
-    let _removal = CatalogRemoval { inner: &state.inner, cwd: &cwd };
+    let _removal = CloseGuard::after_marking(&state.inner, PendingClose::CatalogRemoval(&cwd), || state.sessions_changed(&app));
     if let Some((target, scope)) = active {
         let owner = app.get_webview(&target).ok_or("The project closed. Try removal again.")?.window();
         if !confirm_project_close(app.clone(), target, owner, webview.window(), scope, None, true).await? {
@@ -1248,16 +1273,38 @@ mod tests {
         assert_eq!((&*rows[1].project, &*rows[1].view_label), ("/work/client", "local"));
         assert!(state.has_menu_session("remote", "same-id"));
         assert!(!state.has_menu_session("remote", "finished"));
-        state.by_label.get_mut("remote").unwrap().closing = true;
-        assert!(!state.has_menu_session("remote", "same-id"));
-        state.by_label.get_mut("remote").unwrap().closing = false;
-        state.removing.insert("ssh:dev:/srv/client".into());
-        assert!(!state.has_menu_session("remote", "same-id"));
-        assert!(state.has_menu_session("local", "same-id"));
         state.by_label.get_mut("remote").unwrap().sessions.clear();
         assert_eq!(state.menu_sessions(), rows[1..]);
         state.remove_window("main");
         assert!(state.menu_sessions().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closing_and_removing_refresh_the_menu_until_both_are_cancelled() {
+        let mut registry = inner(&[("view", "main", "/p", "action", 1)], &[("main", "view")]);
+        registry.by_label.get_mut("view").unwrap().sessions.push(ActiveSession {
+            id: "s".into(), title: "Build".into(), status: SessionStatus::Waiting,
+        });
+        let registry = Mutex::new(registry);
+        let visible = std::cell::RefCell::new(Vec::new());
+        let refresh = || {
+            let inner = registry.try_lock().expect("the menu must be able to read the registry");
+            let listed = !inner.menu_sessions().is_empty();
+            assert_eq!(listed, inner.has_menu_session("view", "s"));
+            visible.borrow_mut().push(listed);
+        };
+
+        registry.lock().unwrap().by_label.get_mut("view").unwrap().closing = true;
+        let close = CloseGuard::after_marking(&registry, PendingClose::View("view"), refresh);
+        drop(close);
+        registry.lock().unwrap().removing.insert("/p".into());
+        let removal = CloseGuard::after_marking(&registry, PendingClose::CatalogRemoval("/p"), refresh);
+        registry.lock().unwrap().by_label.get_mut("view").unwrap().closing = true;
+        let close = CloseGuard::after_marking(&registry, PendingClose::View("view"), refresh);
+        drop(close);
+        drop(removal);
+        assert_eq!(visible.into_inner(), [false, true, false, false, false, true]);
     }
 
     #[test]
