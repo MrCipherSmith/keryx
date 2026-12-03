@@ -645,7 +645,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const showHeldSession = useCallback((sessionId: string) => {
     const { reg, client, usable } = live.current;
     if (!client || !usable || !reg.held.has(sessionId)) return false;
-    if (reg.shown !== sessionId) {
+    if (reg.shown === sessionId) {
+      // Reselecting the visible session supersedes any older session/load or session/new.
+      reg.nextIntent();
+    } else {
       client.notify(SESSION_SHOWN, { sessionId });
       showLocal(sessionId);
     }

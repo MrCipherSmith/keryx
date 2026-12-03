@@ -27,6 +27,7 @@ let newSessions = 0;
 let knownSession = false;
 const activityReports: { sessions: { id: string; title: string; status: string }[] }[] = [];
 let turnGate: Promise<void> | undefined;
+let loadGate: Promise<void> | undefined;
 const saved = { sessionId: "saved", cwd, title: "Release notes", updatedAt: new Date().toISOString() };
 const planning = { ...saved, sessionId: "planning", title: "Planning", updatedAt: "2024-01-01" };
 const malformed = { ...planning, sessionId: "bad-title", title: {} };
@@ -56,6 +57,7 @@ mockIPC(async (cmd, args) => {
         result = { sessions: knownSession ? [saved, planning, malformed] : [] };
       } else if (method === "session/load") {
         loads.push(params.sessionId);
+        await loadGate;
         if (sessionInOtherWindow) {
           await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id,
             error: { code: -32603, message: "Session held elsewhere", data: { reason: "session-leased" } } }));
@@ -119,6 +121,14 @@ try {
   turnGate = new Promise(resolve => { finishTurn = resolve; });
   await send("Inspect changes");
   assert.deepEqual(activityReports.at(-1)?.sessions, [{ id: saved.sessionId, title: saved.title, status: "working" }]);
+  let finishLoad!: () => void;
+  loadGate = new Promise(resolve => { finishLoad = resolve; });
+  await click("Planning", ".session-item");
+  assert.equal(loads.at(-1), planning.sessionId, "the earlier switch is waiting for its ACP reply");
+  await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
+  await React.act(async () => { finishLoad(); });
+  loadGate = undefined;
+  assert.equal(titles.at(-1), "Release notes — project", "a late load cannot replace the reselected session");
   await click("Planning", ".session-item");
   await until("Planning — project");
   await send("Draft the plan");
