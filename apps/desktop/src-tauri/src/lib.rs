@@ -25,6 +25,12 @@ pub mod settings;
 pub mod telegram_serve;
 pub mod telegram_channel;
 pub mod shellenv;
+#[cfg(target_os = "macos")]
+mod session_menu;
+#[cfg(not(target_os = "macos"))]
+mod session_menu {
+    pub(crate) fn refresh(_: &tauri::AppHandle) {}
+}
 mod slots;
 mod ssh;
 mod ssh_workspace;
@@ -87,6 +93,8 @@ pub fn run() {
             )?;
             menu.append(&panels)?;
             app.set_menu(menu)?;
+            #[cfg(target_os = "macos")]
+            session_menu::setup(handle)?;
 
             // Capture the login-shell environment in the background so the
             // first project window does not wait for it.

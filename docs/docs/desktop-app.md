@@ -13,6 +13,14 @@ background tasks; anything it does not draw yet still works in `keryx shell`.
 The design and its acceptance criteria are in
 `docs/requirements/keryx-desktop-client/`.
 
+## Find an active session
+
+Click the Keryx icon in the macOS menu bar to see active sessions across open
+local and SSH projects. The number beside the icon counts active sessions.
+Sessions waiting for your input appear first, followed by working sessions
+and sessions with background tasks. Choose a session to open it in its project
+window. When the list is empty, the icon stays available without a count.
+
 ## Use Desktop from Telegram
 
 In the Desktop Telegram preview, **Settings → Integrations → Telegram** starts

@@ -72,8 +72,8 @@ import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders } from "./acp/providers";
-import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeProjectSettings } from "./platform/projects";
-import { projectActivity, useProjectRail } from "./shell/projectRail";
+import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeProjectSettings } from "./platform/projects";
+import { activeProjectSessions, projectActivity, useProjectRail } from "./shell/projectRail";
 
 const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
 
@@ -412,13 +412,14 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [refreshGitHubAccount]);
 
   const activity = useMemo(() => projectActivity(s.marks), [s.marks]);
+  const menuSessions = useMemo(() => activeProjectSessions(s.marks, state.sessions), [s.marks, state.sessions]);
   const activeTurns = Object.values(s.marks).filter(mark => mark.busy).length;
   const backgroundTasks = Object.values(s.marks).reduce((total, mark) => total + mark.running, 0);
   const waitingSessions = Object.values(s.marks).filter(mark => mark.waiting).length;
   const queuedMessages = s.queuedMessages;
   const exitWork = useMemo(() => ({ activeTurns, backgroundTasks, waitingSessions, queuedMessages, drafts: hasDrafts ? 1 : 0 }),
     [activeTurns, backgroundTasks, waitingSessions, queuedMessages, hasDrafts]);
-  const { projects, live, removeProject } = useProjectRail(identity, activity, exitWork, recentProjects, removedProjects);
+  const { projects, live, removeProject } = useProjectRail(identity, activity, exitWork, menuSessions, recentProjects, removedProjects);
   const recents = useMemo(() => recentProjects.filter(project => !removedProjects?.includes(project)), [recentProjects, removedProjects]);
 
   /** Switch to another project; the one we leave keeps running in its own (hidden) window. */
@@ -531,6 +532,17 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   // Read at call time, so the board's callbacks below keep their identity and its work rows can stay memoised.
   const acp = useRef(s);
   acp.current = s;
+
+  const openListedSession = useCallback((sessionId: string) => {
+    setLinkedFlow(null);
+    setIssueOrigin(null);
+    setView("session");
+    requestAnimationFrame(() => composer.current?.focus());
+    void acp.current.loadSession(sessionId);
+  }, []);
+  useEffect(() => watchNativeOpenSession(id => {
+    if (acp.current.marks[id]?.held) openListedSession(id);
+  }), [openListedSession]);
   const flowCards = useRef(flows.cards);
   flowCards.current = flows.cards;
   /** One open per PR at a time: a second press while `session/new` is in flight gets the same open. */
@@ -688,10 +700,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         group: "Open session",
         label: ses.title?.trim() || "Untitled session",
         icon: "history",
-        run: () => {
-          go("session");
-          void s.loadSession(ses.sessionId);
-        },
+        run: () => openListedSession(ses.sessionId),
       });
     }
     for (const c of PROJECT_COMMANDS) {
@@ -709,7 +718,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       { id: "t-dark", group: "Appearance", label: "Theme: Dark", icon: "moon", run: () => setPrefs({ theme: "dark" }) },
     );
     return items;
-  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject]);
+  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession]);
 
   const topPermission = s.permissions[0];
   const topAsk = s.asks[0];

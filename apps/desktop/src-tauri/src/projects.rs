@@ -42,6 +42,7 @@ struct Entry {
     /// "idle" | "busy" | "action", as the view reports it.
     activity: String,
     work: ExitWork,
+    sessions: Vec<ActiveSession>,
     closing: bool,
     open_settings: bool,
     /// Order in which views were last brought to the front (higher is more recent).
@@ -135,6 +136,27 @@ pub struct ProjectState {
     pub visible: bool,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SessionStatus { Waiting, Working, Background }
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct ActiveSession {
+    id: String,
+    title: String,
+    status: SessionStatus,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MenuSession {
+    pub view_label: String,
+    pub project: String,
+    pub id: String,
+    pub title: String,
+    pub status: SessionStatus,
+}
+
 fn normalize_activity(a: &str) -> &'static str {
     match a {
         "busy" => "busy",
@@ -155,7 +177,7 @@ impl Inner {
     fn add(&mut self, label: &str, window: &str, cwd: Option<String>) {
         self.by_label.insert(
             label.to_string(),
-            Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(),
+            Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(), sessions: Vec::new(),
                 closing: false, open_settings: false, shown: 0, title: DEFAULT_TITLE.into() },
         );
     }
@@ -296,6 +318,48 @@ impl Inner {
         out.sort_by(|a, b| a.cwd.cmp(&b.cwd));
         out
     }
+
+    #[cfg(target_os = "macos")]
+    fn menu_sessions(&self) -> Vec<MenuSession> {
+        let mut rows = Vec::new();
+        for (view_label, entry) in &self.by_label {
+            let Some(cwd) = entry.cwd.as_deref() else { continue };
+            if entry.sessions.is_empty() { continue }
+            let remote = crate::ssh_workspace::split_target(cwd).ok().flatten();
+            let path = remote.map_or(cwd, |(_, path)| path);
+            let folder = std::path::Path::new(path).file_name().and_then(|part| part.to_str()).unwrap_or(path);
+            let project = remote.map_or_else(|| folder.to_owned(), |(host, _)| format!("{folder} ({host})"));
+            rows.extend(entry.sessions.iter().map(|s| MenuSession {
+                view_label: view_label.clone(), project: project.clone(), id: s.id.clone(),
+                title: s.title.clone(), status: s.status,
+            }));
+        }
+        rows.sort_by(|a, b| (a.status, &a.project, &a.title, &a.view_label, &a.id)
+            .cmp(&(b.status, &b.project, &b.title, &b.view_label, &b.id)));
+        rows
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn menu_sessions(app: &AppHandle) -> Vec<MenuSession> {
+    app.state::<ProjectWindows>().inner.lock().unwrap().menu_sessions()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn open_menu_session(app: &AppHandle, view_label: &str, session_id: &str) -> Result<(), String> {
+    let state = app.state::<ProjectWindows>();
+    let active = state.inner.lock().unwrap().by_label.get(view_label)
+        .is_some_and(|entry| entry.sessions.iter().any(|s| s.id == session_id));
+    if !active { return Ok(()) }
+    let Some(view) = app.get_webview(view_label) else { return Ok(()) };
+    let window = view.window();
+    window.unminimize().map_err(|e| e.to_string())?;
+    window.show().map_err(|e| e.to_string())?;
+    bring_to_front(app, &window, &view)?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    app.emit_to(EventTarget::webview(view_label), "projects://open-session", session_id).map_err(|e| e.to_string())?;
+    state.broadcast(app);
+    Ok(())
 }
 
 impl ProjectWindows {
@@ -310,6 +374,8 @@ impl ProjectWindows {
 
     pub fn broadcast(&self, app: &AppHandle) {
         let _ = app.emit(STATE_EVENT, self.snapshot());
+        #[cfg(target_os = "macos")]
+        crate::session_menu::refresh(app);
     }
 
     /// Whether `label` is the view its window shows.
@@ -655,6 +721,7 @@ pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, Proje
         let cwd = cwd.filter(|c| !c.is_empty());
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
         let opened = cwd.is_some();
+        if e.cwd != cwd { e.sessions.clear(); }
         e.cwd = cwd;
         e.activity = "idle".into();
         if !opened {
@@ -669,20 +736,27 @@ pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, Proje
 
 /// What this view's project is doing: "idle", "busy" or "action" (a dialog waits for an answer).
 #[tauri::command]
-pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, activity: String, work: Option<ExitWork>) {
-    {
+pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, activity: String, work: Option<ExitWork>, sessions: Option<Vec<ActiveSession>>) {
+    let activity_changed = {
         let mut inner = state.inner.lock().unwrap();
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
         if let Some(work) = work {
             e.work = work;
         }
         let next = normalize_activity(&activity);
-        if e.activity == next {
-            return;
-        }
+        let changed = e.activity != next;
+        let sessions = sessions.unwrap_or_default();
+        if !changed && e.sessions == sessions { return; }
+        e.sessions = sessions;
         e.activity = next.to_string();
+        changed
+    };
+    if activity_changed {
+        state.broadcast(&app);
+    } else {
+        #[cfg(target_os = "macos")]
+        crate::session_menu::refresh(&app);
     }
-    state.broadcast(&app);
 }
 
 #[tauri::command]
@@ -831,6 +905,7 @@ mod tests {
                     cwd: (!cwd.is_empty()).then(|| (*cwd).to_string()),
                     activity: (*activity).into(),
                     work: ExitWork::default(),
+                    sessions: Vec::new(),
                     closing: false,
                     open_settings: false,
                     shown: *shown,
@@ -989,6 +1064,26 @@ mod tests {
         assert_eq!(i.by_label["a"].window, "w2");
         assert_eq!(i.set_front("a").as_deref(), Some("c"));
         assert_eq!(i.front_of("w1").as_deref(), Some("b"), "the old window keeps its own front");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn menu_sessions_include_hidden_projects_and_drop_finished_or_closed_sessions() {
+        let mut state = inner(&[
+            ("local", "main", "/work/client", "busy", 1),
+            ("remote", "main", "ssh:dev:/srv/client", "action", 2),
+        ], &[("main", "local")]);
+        let session = |status| ActiveSession { id: "same-id".into(), title: "Build".into(), status };
+        state.by_label.get_mut("local").unwrap().sessions.push(session(SessionStatus::Background));
+        state.by_label.get_mut("remote").unwrap().sessions.push(session(SessionStatus::Waiting));
+        let rows = state.menu_sessions();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((&*rows[0].project, &*rows[0].view_label, rows[0].status), ("client (dev)", "remote", SessionStatus::Waiting));
+        assert_eq!((&*rows[1].project, &*rows[1].view_label), ("client", "local"));
+        state.by_label.get_mut("remote").unwrap().sessions.clear();
+        assert_eq!(state.menu_sessions(), rows[1..]);
+        state.remove_window("main");
+        assert!(state.menu_sessions().is_empty());
     }
 
     #[test]

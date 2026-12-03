@@ -21,13 +21,54 @@ export interface ProjectExitWork {
   drafts: number;
 }
 
-/** Tell the other windows which project this window shows (null: none, e.g. the welcome screen). */
-export function projectRegister(cwd: string | null): Promise<void> {
-  return isTauri() ? invoke<void>("project_register", { cwd }) : Promise.resolve();
+export interface ActiveProjectSession {
+  id: string;
+  title: string;
+  status: "waiting" | "working" | "background";
 }
 
-export function reportProjectActivity(activity: ProjectActivity, work: ProjectExitWork): Promise<void> {
-  return isTauri() ? invoke<void>("project_activity", { activity, work }) : Promise.resolve();
+// Each webview owns a project. Keep registration and activity updates in order across project
+// switches, and discard superseded updates that have not reached the native host yet.
+let delivery = Promise.resolve();
+let latestActivity: { fingerprint: string } | null = null;
+
+function inOrder(send: () => Promise<void>): Promise<void> {
+  const request = delivery.then(send);
+  delivery = request.catch(() => {});
+  return request;
+}
+
+/** Tell the other windows which project this window shows (null: none, e.g. the welcome screen). */
+export function projectRegister(cwd: string | null): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  latestActivity = null;
+  return inOrder(() => invoke<void>("project_register", { cwd }));
+}
+
+export function reportProjectActivity(activity: ProjectActivity, work: ProjectExitWork, sessions: ActiveProjectSession[]): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  const payload = { activity, work, sessions };
+  const fingerprint = JSON.stringify(payload);
+  if (latestActivity?.fingerprint === fingerprint) return delivery;
+  const update = latestActivity = { fingerprint };
+  return inOrder(async () => {
+    if (latestActivity !== update) return;
+    try { await invoke<void>("project_activity", payload); }
+    catch (error) {
+      if (latestActivity === update) latestActivity = null;
+      throw error;
+    }
+  });
+}
+
+/** Native menu clicks go only to the webview that owns the session. */
+export function watchNativeOpenSession(open: (sessionId: string) => void): () => void {
+  if (!isTauri()) return () => {};
+  let active = true;
+  const off = listen<string>("projects://open-session", id => {
+    if (active && typeof id === "string" && id.length > 0) open(id);
+  }).catch(() => () => {});
+  return () => { active = false; void off.then(unlisten => unlisten()).catch(() => {}); };
 }
 
 /** Switch this window to `cwd`, keeping the current project running in the background. False when the host cannot (browser dev mode). */

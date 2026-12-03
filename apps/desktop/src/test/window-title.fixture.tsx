@@ -25,11 +25,18 @@ const requested: string[] = [];
 const loads: string[] = [];
 let newSessions = 0;
 let knownSession = false;
+const activityReports: { sessions: { id: string; title: string; status: string }[] }[] = [];
+let activityGate: Promise<void> | undefined;
+let turnGate: Promise<void> | undefined;
 const saved = { sessionId: "saved", cwd, title: "Release notes", updatedAt: new Date().toISOString() };
 mockWindows("window-title");
 mockIPC(async (cmd, args) => {
   switch (cmd) {
     case "window_initial_cwd": return target;
+    case "project_activity":
+      activityReports.push(args as (typeof activityReports)[number]);
+      await activityGate;
+      return;
     case "project_title": titles.push((args as { title: string }).title); return;
     case "window_open_project": requested.push((args as { cwd: string }).cwd); return;
     case "projects_state": return [];
@@ -54,6 +61,9 @@ mockIPC(async (cmd, args) => {
             error: { code: -32603, message: "Session held elsewhere", data: { reason: "session-leased" } } }));
           return;
         }
+      } else if (method === "session/prompt") {
+        await turnGate;
+        result = { stopReason: "end_turn" };
       } else if (method === "session/new") {
         result = { sessionId: `new-${++newSessions}` };
       }
@@ -91,15 +101,65 @@ async function until(title: string) {
 }
 
 try {
+  // Simulate a slow native update. Only the final snapshot queued behind it should cross IPC.
+  const { reportProjectActivity } = await import("../platform/projects");
+  const work = { activeTurns: 1, backgroundTasks: 0, waitingSessions: 0, queuedMessages: 0, drafts: 0 };
+  let releaseActivity!: () => void;
+  activityGate = new Promise(resolve => { releaseActivity = resolve; });
+  const first = reportProjectActivity("busy", work, [{ id: "s", title: "First", status: "working" }]);
+  const activityDeadline = Date.now() + 1500;
+  while (!activityReports.length && Date.now() < activityDeadline) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.equal(activityReports.length, 1, "the first report reached the native host");
+  const intermediate = reportProjectActivity("busy", work, [{ id: "s", title: "Intermediate", status: "working" }]);
+  const finish = { ...work, activeTurns: 0 };
+  const last = reportProjectActivity("idle", finish, []);
+  const duplicate = reportProjectActivity("idle", { ...finish }, []);
+  assert.equal(activityReports.length, 1);
+  releaseActivity();
+  await Promise.all([first, intermediate, last, duplicate]);
+  assert.deepEqual(activityReports.map(report => report.sessions), [[{ id: "s", title: "First", status: "working" }], []]);
+  activityGate = undefined;
+
   await render(null);
   await until("Choose a project — Keryx");
 
   knownSession = true;
   await render(cwd);
   await until("Release notes — project");
+  let finishTurn!: () => void;
+  turnGate = new Promise(resolve => { finishTurn = resolve; });
+  const composer = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await React.act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, "Inspect changes");
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("button.send-btn");
+  assert.deepEqual(activityReports.at(-1)?.sessions, [{ id: saved.sessionId, title: saved.title, status: "working" }]);
+  await React.act(async () => {
+    await emit("acp://message", JSON.stringify({
+      jsonrpc: "2.0", id: "menu-permission", method: "session/request_permission",
+      params: {
+        sessionId: saved.sessionId,
+        toolCall: { toolCallId: "menu-tool", title: "Inspect changes", kind: "read" },
+        options: [{ optionId: "reject_once", name: "Reject", kind: "reject_once" }],
+      },
+    }));
+  });
+  assert.deepEqual(activityReports.at(-1)?.sessions, [{ id: saved.sessionId, title: saved.title, status: "waiting" }]);
+  const reject = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent?.includes("Reject"));
+  assert.ok(reject, "the pending permission can be answered");
+  await React.act(async () => reject.click());
+  await React.act(async () => { finishTurn(); });
+  assert.deepEqual(activityReports.at(-1)?.sessions, []);
   await click("Flows", ".project-views button");
   await until("Flows — project");
   await React.act(async () => window.dispatchEvent(new Event("focus")));
+  await until("Flows — project");
+  await React.act(async () => { await emit("projects://open-session", "unknown-session"); });
+  await until("Flows — project");
+  await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
+  await until("Release notes — project");
+  await click("Flows", ".project-views button");
   await until("Flows — project");
   await click("Settings", "nav.rail button");
   await until("Settings — project");

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionMark } from "../session/reducer";
-import { projectActivity, projectHue, projectInitials, railProjects, RAIL_MAX } from "./projectRail";
+import { activeProjectSessions, projectActivity, projectHue, projectInitials, railProjects, RAIL_MAX } from "./projectRail";
 
 function mark(p: Partial<SessionMark>): SessionMark {
   return { busy: false, waiting: false, held: true, lostReason: null, title: null, running: 0, subagents: [], ...p };
@@ -49,5 +49,27 @@ describe("projectActivity", () => {
     expect(projectActivity({ a: mark({ running: 2 }) })).toBe("busy");
     expect(projectActivity({ a: mark({}) })).toBe("idle");
     expect(projectActivity({})).toBe("idle");
+  });
+});
+
+describe("activeProjectSessions", () => {
+  test("lists only held sessions with current activity and uses the sidebar's titles", () => {
+    const sessions = [
+      { sessionId: "wait", cwd: "/work", title: "Stored title" },
+      { sessionId: "turn", cwd: "/work", title: " Stored working title " },
+      { sessionId: "idle", cwd: "/work", title: "Previous turn" },
+    ];
+    expect(activeProjectSessions({
+      wait: mark({ waiting: true, busy: true, running: 2, title: " Live title " }),
+      turn: mark({ busy: true, running: 1 }),
+      task: mark({ running: 1 }),
+      idle: mark({}),
+      stale: mark({ held: false, running: 2 }),
+    }, sessions)).toEqual([
+      { id: "wait", title: "Live title", status: "waiting" },
+      { id: "turn", title: "Stored working title", status: "working" },
+      { id: "task", title: "Untitled session", status: "background" },
+    ]);
+    expect(activeProjectSessions({ wait: mark({}), turn: mark({}) }, sessions)).toEqual([]);
   });
 });
