@@ -125,6 +125,32 @@ fn locate_keryx(app: &AppHandle, env: &HashMap<String, String>) -> Result<PathBu
     .map(|l| l.path)
 }
 
+#[tauri::command]
+pub async fn project_metadata(app: AppHandle, view: tauri::Webview, cwd: String, sync_preview: Option<bool>) -> Result<serde_json::Value, String> {
+    let preview = sync_preview.unwrap_or(false);
+    if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(&app, &view)? {
+        remote.require_cwd(&cwd)?;
+        if preview { return Err("Use the terminal preview for an SSH workspace.".into()); }
+        return tauri::async_runtime::spawn_blocking(move || {
+            let args = ["status", "--metadata", "--json"].map(String::from);
+            let stdout = remote.run("keryx", &args, Duration::from_secs(15))?;
+            if stdout.len() > STATUS_CAP { return Err("The remote metadata status exceeds the size limit.".into()); }
+            serde_json::from_str(&stdout).map_err(|_| "The SSH host's Keryx CLI does not support this metadata check.".into())
+        }).await.map_err(|e| format!("SSH metadata check task failed: {e}"))?;
+    }
+    let root = app.state::<crate::panels::PanelRoots>().require_project(view.label(), &cwd)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let env = app.state::<AppState>().environment().clone();
+        let mut cmd = Command::new(locate_keryx(&app, &env)?);
+        let args: &[&str] = if preview { &["sync", "--plan-json"] } else { &["status", "--metadata", "--json"] };
+        cmd.args(args).current_dir(root).env_clear().envs(env);
+        let out = child::run_bounded(cmd, Duration::from_secs(8), STATUS_CAP)
+            .map_err(|e| format!("Metadata check failed: {e:?}"))?;
+        if !(out.status.success() || (preview && out.status.code() == Some(2))) { return Err(format!("Metadata check exited with {}.", out.status)); }
+        serde_json::from_str(&out.stdout).map_err(|_| "The selected Keryx CLI does not support this metadata check.".into())
+    }).await.map_err(|e| format!("Metadata check task failed: {e}"))?
+}
+
 fn running_install_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|exe| install_dir(&exe))
 }

@@ -36,6 +36,9 @@ export interface WikiFreshnessMetric {
   pagesUndecidable?: number;
   /** Pages the report says need attention above advisory strength. */
   actionable?: number;
+  /** Actionable pages whose generated references are stale. */
+  references?: number;
+  referencePaths?: readonly string[];
   /**
    * fresh / (total - undecidable), 0..1.
    *
@@ -93,9 +96,9 @@ export async function readWikiFreshnessMetric(
   const report = parsed as {
     generatedAt?: unknown;
     totals?: { pagesTotal?: unknown; pagesFresh?: unknown; pagesUndecidable?: unknown };
-    pages?: Array<{ confidence?: unknown }>;
-  };
-  const totals = report.totals ?? {};
+    pages?: Array<{ confidence?: unknown; category?: unknown; path?: unknown } | null>;
+  } | null;
+  const totals = report?.totals ?? {};
   const pagesTotal = numberOr(totals.pagesTotal);
   const pagesFresh = numberOr(totals.pagesFresh);
 
@@ -107,14 +110,17 @@ export async function readWikiFreshnessMetric(
   }
 
   const pagesUndecidable = numberOr(totals.pagesUndecidable) ?? 0;
-  const actionable = Array.isArray(report.pages)
-    ? report.pages.filter((page) => page.confidence !== "fyi").length
-    : 0;
+  const findings = Array.isArray(report?.pages)
+    ? report.pages.filter((page) => page !== null && typeof page === "object" && page.confidence !== "fyi")
+    : [];
+  const actionable = findings.length;
+  const references = findings.filter((page) => page?.category === "stale-reference" &&
+    (page.confidence === "review-suggested" || page.confidence === "must-refresh"));
 
   const scorable = pagesTotal - pagesUndecidable;
   const ratio = scorable > 0 ? pagesFresh / scorable : undefined;
 
-  const generatedAt = typeof report.generatedAt === "string" ? report.generatedAt : undefined;
+  const generatedAt = typeof report?.generatedAt === "string" ? report.generatedAt : undefined;
   const ageDays = await reportAgeDays(file, generatedAt, now);
 
   const base: WikiFreshnessMetric = {
@@ -123,6 +129,8 @@ export async function readWikiFreshnessMetric(
     pagesFresh,
     pagesUndecidable,
     actionable,
+    references: references.length,
+    referencePaths: references.flatMap((page) => typeof page?.path === "string" ? [page.path] : []),
     ...(ratio === undefined ? {} : { ratio }),
     ...(generatedAt ? { reportGeneratedAt: generatedAt } : {}),
     ...(ageDays === null ? {} : { reportAgeDays: ageDays }),

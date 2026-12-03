@@ -4,15 +4,29 @@
 /** One menu entry: the keryx arguments it runs (the program itself is the app's keryx). */
 export interface ProjectCommand {
   id: string;
-  group: "Project" | "Wiki";
+  group: "Project" | "Graph" | "Wiki" | "Quality" | "Knowledge" | "Automation";
   label: string;
   description: string;
   args: readonly string[];
+  quick?: boolean;
 }
 
 export const PROJECT_COMMANDS: readonly ProjectCommand[] = [
   { id: "init", group: "Project", label: "Init", description: "Set up Keryx in this project", args: ["init"] },
   { id: "update", group: "Project", label: "Update", description: "Refresh the managed Keryx files", args: ["update"] },
+  { id: "graph-build", group: "Graph", label: "Rebuild code graph", description: "Index this checkout", args: ["gdgraph", "build"] },
+  { id: "sync-preview", group: "Project", label: "Preview metadata sync", description: "Inspect graph, Wiki and memory drift without applying changes", args: ["sync"], quick: true },
+  { id: "doctor", group: "Project", label: "Project diagnostics", description: "Check CLI, integrations and metadata", args: ["doctor"] },
+  { id: "modules", group: "Project", label: "Project modules", description: "See which modules are enabled", args: ["modules", "status"] },
+  { id: "health-run", group: "Quality", label: "Run Code Health", description: "Run configured quality checks", args: ["health", "run"], quick: true },
+  { id: "test-analyze", group: "Quality", label: "Update test context", description: "Detect the test stack without running tests", args: ["test", "analyze"] },
+  { id: "memory-index", group: "Knowledge", label: "Reindex project memory", description: "Update the memory index", args: ["memory", "index"], quick: true },
+  { id: "skills-status", group: "Knowledge", label: "Skills status", description: "Inspect project skills", args: ["skills", "status"] },
+  { id: "security-policy", group: "Quality", label: "Validate security policy", description: "Check security configuration", args: ["security", "policy", "validate"] },
+  { id: "flow-list", group: "Automation", label: "List flows", description: "Show managed work", args: ["flow", "list"] },
+  { id: "schedule-list", group: "Automation", label: "List schedules", description: "Show scheduled tasks", args: ["schedule", "list"] },
+  { id: "cli-help", group: "Project", label: "All CLI commands", description: "Open the complete task-based help in a terminal", args: ["help"] },
+  { id: "wiki-report", group: "Wiki", label: "Read last Wiki report", description: "Review pages without recalculating", args: ["wiki", "freshness", "--last"] },
   { id: "wiki-status", group: "Wiki", label: "Wiki status", description: "Pages, drafts and what needs work", args: ["wiki", "status"] },
   { id: "wiki-collect", group: "Wiki", label: "Wiki collect", description: "Draft pages from graph, health and test data", args: ["wiki", "collect"] },
   { id: "wiki-index", group: "Wiki", label: "Wiki index", description: "Rebuild the wiki index", args: ["wiki", "index"] },

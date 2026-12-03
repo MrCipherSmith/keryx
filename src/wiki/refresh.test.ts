@@ -220,6 +220,20 @@ describe("refreshPages", () => {
     expect(await readFile(pagePath, "utf8")).toBe(afterFirst);
   });
 
+  test("Run can compare saved Reference findings without rewriting pages or history", async () => {
+    const { cwd, pagePath } = await project();
+    const input = { cwd, head: { kind: "resolved" as const, commit: SHA }, checkStaleness: FRESH };
+    await migrateMarkers(cwd);
+    const onlyPages = new Set(["components/src-mod.md", "components/missing.md"]);
+    expect((await refreshPages({ ...input, onlyPages, dryRun: true })).unchanged).toBe(0);
+    await refreshPages(input);
+    const bytes = await readFile(pagePath, "utf8");
+    const history = await readPageHistory(cwd, "components/src-mod.md");
+    expect((await refreshPages({ ...input, onlyPages, dryRun: true })).pages).toEqual([{ path: "components/src-mod.md", action: "unchanged" }]);
+    expect(await readFile(pagePath, "utf8")).toBe(bytes);
+    expect(await readPageHistory(cwd, "components/src-mod.md")).toEqual(history);
+  });
+
   test("AC3: a hand-edited block is refused, and --force overwrites it", async () => {
     const { cwd, pagePath } = await project();
     await migrateMarkers(cwd);

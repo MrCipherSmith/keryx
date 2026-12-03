@@ -74,6 +74,11 @@ button { font: inherit; }
   display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px 0 8px;
   font-size: var(--fs-sm); color: var(--fg-muted); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); cursor: default;
 }
+.project-run-badge {
+  display: inline-grid; place-items: center; min-inline-size: 1.25rem; block-size: 1.25rem;
+  padding-inline: 0.25rem; border-radius: 999px; border: 1px solid var(--accent-text);
+  color: var(--accent-text); font-size: 0.75rem; font-weight: 700;
+}
 .palette-btn:hover { color: var(--fg); border-color: var(--border-strong); }
 @media (max-width: 920px) {
   .titlebar { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) max-content; }

@@ -211,6 +211,7 @@ pub fn run() {
             panel_mcp::panel_mcp_entry,
             appupdate::app_update_check,
             appupdate::app_update_run,
+            appupdate::project_metadata,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Keryx app");

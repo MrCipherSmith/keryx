@@ -62,6 +62,7 @@ import { ProjectLocationProvider } from "./project/ProjectLocation";
 import { showTerminalTab } from "./panels/panelBus";
 import { ptyOpenRun } from "./platform/panels";
 import { ProjectMenu } from "./project/ProjectMenu";
+import { useProjectMetadata } from "./project/useProjectMetadata";
 import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubBrowsingUnavailable, SshGitHubUnavailable, type SshGitHubBrowsing } from "./project/GitHubSettings";
 import { TelegramServeSettings } from "./project/TelegramServeSettings";
 import { TelegramBotSettings } from "./project/TelegramBotSettings";
@@ -317,6 +318,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [palette, setPalette] = useState<string | null>(null);
   const [enrich, setEnrich] = useState(false);
   const runProject = useProjectRunner(cwd, host && s.keryxPath ? "keryx" : s.keryxPath);
+  const metadata = useProjectMetadata(cwd, Boolean(s.keryxPath));
   const rebuildGraph = useCallback(() => new Promise<boolean>(resolve => {
     void runProject(["gdgraph", "build"], "Build Metaproject graph", code => resolve(code === 0))
       .then(started => { if (!started) resolve(false); });
@@ -695,7 +697,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       });
     }
     for (const c of PROJECT_COMMANDS) {
-      items.push({ id: `k-${c.id}`, group: "Run", label: `keryx ${c.args.join(" ")}`, detail: c.description, icon: "play", run: () => void runProject(c.args, `keryx ${c.args.join(" ")}`) });
+      items.push({ id: `k-${c.id}`, group: `Run · ${c.group}`, label: `keryx ${c.args.join(" ")}`, detail: c.description, icon: "play", run: () => void runProject(c.args, `keryx ${c.args.join(" ")}`, metadata.refresh) });
     }
     items.push({ id: "k-wiki-enrich", group: "Run", label: "keryx wiki enrich…", detail: "Fill draft pages with a model: one job or waves", icon: "wand", run: () => setEnrich(true) });
     items.push({ id: "p-open", group: "Projects", label: "Add Project…", icon: "folderOpen", hint: `${MOD}O`, run: () => void openFolder() });
@@ -709,7 +711,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       { id: "t-dark", group: "Appearance", label: "Theme: Dark", icon: "moon", run: () => setPrefs({ theme: "dark" }) },
     );
     return items;
-  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject]);
+  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, metadata.refresh]);
 
   const topPermission = s.permissions[0];
   const topAsk = s.asks[0];
@@ -996,7 +998,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       onNewWindow={(p) => void windowOpenProject(p)}
       onCloseProject={() => !isTauri() && (activity !== "idle" || queuedMessages > 0 || composer.current?.hasDrafts()) ? setConfirmClose(true) : void closeProject()}
       onPalette={() => setPalette("")}
-      actions={<ProjectMenu run={runProject} onEnrich={() => setEnrich(true)} />}
+      actions={<ProjectMenu key={identity} run={runProject} onEnrich={() => setEnrich(true)} metadata={metadata.result}
+        recheck={metadata.refresh} onBrowse={() => setPalette("keryx")} syncPreviewCwd={!host && isTauri() ? cwd : undefined} />}
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
