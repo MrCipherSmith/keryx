@@ -543,7 +543,7 @@ pub fn version_check(found: String) -> VersionCheck {
 /// Open a project in a new host window (one keryx process per project view).
 #[tauri::command]
 pub async fn window_open_project(app: AppHandle, cwd: String) -> Result<(), String> {
-    projects::open_in_new_window(&app, cwd)
+    projects::open_in_new_window(app, cwd).await
 }
 
 /// The folder a freshly created project view should open (taken once).

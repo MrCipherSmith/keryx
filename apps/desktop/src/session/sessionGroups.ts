@@ -6,7 +6,9 @@ import { sessionFlags, type SessionInfo } from "../acp/types";
 import type { SessionMark } from "./reducer";
 
 export function sessionListTitle(session: SessionInfo | undefined, mark: SessionMark | undefined): string {
-  return (mark?.title ?? session?.title)?.trim() || "Untitled session";
+  const live = typeof mark?.title === "string" ? mark.title.trim() : "";
+  const stored = typeof session?.title === "string" ? session.title.trim() : "";
+  return live || stored || "Untitled session";
 }
 
 export type SidebarView = "active" | "archived";

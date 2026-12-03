@@ -42,6 +42,9 @@ struct Entry {
     /// "idle" | "busy" | "action", as the view reports it.
     activity: String,
     work: ExitWork,
+    registration: Option<String>,
+    work_revision: u64,
+    menu_revision: u64,
     sessions: Vec<ActiveSession>,
     closing: bool,
     open_settings: bool,
@@ -67,6 +70,7 @@ pub struct ProjectWindows {
     next_window: AtomicU64,
     next_view: AtomicU64,
     quitting: AtomicBool,
+    on_sessions_changed: Option<fn(&AppHandle)>,
 }
 
 struct CatalogRemoval<'a> {
@@ -151,6 +155,7 @@ pub struct ActiveSession {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MenuSession {
     pub view_label: String,
+    /// Full native project identity, including the host for SSH projects.
     pub project: String,
     pub id: String,
     pub title: String,
@@ -173,11 +178,44 @@ fn rank(a: &str) -> u8 {
     }
 }
 
+impl Entry {
+    fn register(&mut self, cwd: Option<String>, registration: Option<String>) {
+        if self.cwd != cwd || cwd.is_none() {
+            self.sessions.clear();
+            self.activity = "idle".into();
+            self.work = ExitWork::default();
+        }
+        self.cwd = cwd;
+        self.registration = registration;
+        self.work_revision = 0;
+        self.menu_revision = 0;
+    }
+
+    fn update_work(&mut self, registration: &str, revision: u64, activity: &str, work: ExitWork) -> bool {
+        if self.registration.as_deref() != Some(registration) || revision <= self.work_revision { return false; }
+        self.work_revision = revision;
+        self.work = work;
+        let next = normalize_activity(activity);
+        if self.activity == next { return false; }
+        self.activity = next.to_owned();
+        true
+    }
+
+    fn update_sessions(&mut self, registration: &str, revision: u64, sessions: Vec<ActiveSession>) -> bool {
+        if self.registration.as_deref() != Some(registration) || revision <= self.menu_revision { return false; }
+        self.menu_revision = revision;
+        if self.sessions == sessions { return false; }
+        self.sessions = sessions;
+        true
+    }
+}
+
 impl Inner {
     fn add(&mut self, label: &str, window: &str, cwd: Option<String>) {
         self.by_label.insert(
             label.to_string(),
             Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(), sessions: Vec::new(),
+                registration: None, work_revision: 0, menu_revision: 0,
                 closing: false, open_settings: false, shown: 0, title: DEFAULT_TITLE.into() },
         );
     }
@@ -233,6 +271,14 @@ impl Inner {
             .collect();
         idle.sort_by_key(|(_, shown)| *shown);
         idle.into_iter().take(hidden.len() - max).map(|(l, _)| l.clone()).collect()
+    }
+
+    /// Remove all eviction candidates while the registry still describes the snapshot we checked.
+    /// Resource teardown follows after the caller releases the registry lock.
+    fn take_over_cap(&mut self, max: usize) -> Vec<String> {
+        let labels = self.over_cap(&self.hidden(), max);
+        for label in &labels { self.remove(label); }
+        labels
     }
 
     /// The most recently shown hidden view of `window`, to take the place of `closing`.
@@ -320,17 +366,20 @@ impl Inner {
     }
 
     #[cfg(target_os = "macos")]
+    fn has_menu_session(&self, view_label: &str, session_id: &str) -> bool {
+        self.by_label.get(view_label).is_some_and(|entry| {
+            !entry.closing && entry.cwd.as_ref().is_some_and(|cwd| !self.removing.contains(cwd))
+                && entry.sessions.iter().any(|session| session.id == session_id)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
     fn menu_sessions(&self) -> Vec<MenuSession> {
         let mut rows = Vec::new();
         for (view_label, entry) in &self.by_label {
-            let Some(cwd) = entry.cwd.as_deref() else { continue };
-            if entry.sessions.is_empty() { continue }
-            let remote = crate::ssh_workspace::split_target(cwd).ok().flatten();
-            let path = remote.map_or(cwd, |(_, path)| path);
-            let folder = std::path::Path::new(path).file_name().and_then(|part| part.to_str()).unwrap_or(path);
-            let project = remote.map_or_else(|| folder.to_owned(), |(host, _)| format!("{folder} ({host})"));
+            let Some(cwd) = &entry.cwd else { continue };
             rows.extend(entry.sessions.iter().map(|s| MenuSession {
-                view_label: view_label.clone(), project: project.clone(), id: s.id.clone(),
+                view_label: view_label.clone(), project: cwd.clone(), id: s.id.clone(),
                 title: s.title.clone(), status: s.status,
             }));
         }
@@ -348,17 +397,16 @@ pub(crate) fn menu_sessions(app: &AppHandle) -> Vec<MenuSession> {
 #[cfg(target_os = "macos")]
 pub(crate) fn open_menu_session(app: &AppHandle, view_label: &str, session_id: &str) -> Result<(), String> {
     let state = app.state::<ProjectWindows>();
-    let active = state.inner.lock().unwrap().by_label.get(view_label)
-        .is_some_and(|entry| entry.sessions.iter().any(|s| s.id == session_id));
-    if !active { return Ok(()) }
+    // Tauri delivers native menu events on the AppKit event loop, alongside project_transition.
+    debug_assert!(objc2::MainThreadMarker::new().is_some());
+    if !state.inner.lock().unwrap().has_menu_session(view_label, session_id) { return Ok(()) }
     let Some(view) = app.get_webview(view_label) else { return Ok(()) };
     let window = view.window();
     window.unminimize().map_err(|e| e.to_string())?;
     window.show().map_err(|e| e.to_string())?;
-    bring_to_front(app, &window, &view)?;
+    activate_project(app, &window, &view)?;
     window.set_focus().map_err(|e| e.to_string())?;
     app.emit_to(EventTarget::webview(view_label), "projects://open-session", session_id).map_err(|e| e.to_string())?;
-    state.broadcast(app);
     Ok(())
 }
 
@@ -372,10 +420,18 @@ impl ProjectWindows {
         self.inner.lock().unwrap().snapshot()
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_session_observer(observer: fn(&AppHandle)) -> Self {
+        Self { on_sessions_changed: Some(observer), ..Self::default() }
+    }
+
+    fn sessions_changed(&self, app: &AppHandle) {
+        if let Some(observer) = self.on_sessions_changed { observer(app); }
+    }
+
     pub fn broadcast(&self, app: &AppHandle) {
         let _ = app.emit(STATE_EVENT, self.snapshot());
-        #[cfg(target_os = "macos")]
-        crate::session_menu::refresh(app);
+        self.sessions_changed(app);
     }
 
     /// Whether `label` is the view its window shows.
@@ -390,6 +446,25 @@ impl ProjectWindows {
 }
 
 // ---- host windows and project views ----
+
+/// Schedule the entire native transition so another activation or close cannot run between
+/// showing its target, updating the front registry and hiding the previous view.
+async fn project_transition<T: Send + 'static>(
+    app: AppHandle,
+    change: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (reply, mut result) = tauri::async_runtime::channel(1);
+        let handle = app.clone();
+        app.run_on_main_thread(move || { let _ = reply.try_send(change(&handle)); })
+            .map_err(|error| error.to_string())?;
+        result.recv().await.ok_or("The project window event loop stopped.")?
+    }
+    // In particular WebView2 requires child creation off the Windows UI thread.
+    #[cfg(not(target_os = "macos"))]
+    tauri::async_runtime::spawn_blocking(move || change(&app)).await.map_err(|error| error.to_string())?
+}
 
 /// The host window settings declared for `main` in tauri.conf.json, relabelled.
 fn host_config(app: &AppHandle, label: &str) -> Result<WindowConfig, String> {
@@ -412,7 +487,7 @@ fn build_host_window(app: &AppHandle, label: &str) -> Result<Window, String> {
 
 /// Add a project view for `cwd` (`None`: the welcome screen) to `window`, filling it and following
 /// its size. It is registered, not yet in front: see `bring_to_front`.
-pub fn add_view(app: &AppHandle, window: &Window, cwd: Option<String>) -> Result<Webview, String> {
+fn add_view(app: &AppHandle, window: &Window, cwd: Option<String>) -> Result<Webview, String> {
     let state = app.state::<ProjectWindows>();
     let n = state.next_view.fetch_add(1, Ordering::SeqCst) + 1;
     let size = window.inner_size().map_err(|e| e.to_string())?;
@@ -456,7 +531,11 @@ pub fn create_main_window(app: &AppHandle) -> Result<(), String> {
 }
 
 /// A new host window showing `cwd`.
-pub fn open_in_new_window(app: &AppHandle, cwd: String) -> Result<(), String> {
+pub async fn open_in_new_window(app: AppHandle, cwd: String) -> Result<(), String> {
+    project_transition(app, move |app| create_project_window(app, cwd)).await
+}
+
+fn create_project_window(app: &AppHandle, cwd: String) -> Result<(), String> {
     let n = app.state::<ProjectWindows>().next_window.fetch_add(1, Ordering::SeqCst) + 1;
     let window = build_host_window(app, &format!("window-{n}"))?;
     let view = match add_view(app, &window, Some(cwd)) {
@@ -508,6 +587,15 @@ fn bring_to_front(app: &AppHandle, window: &Window, target: &Webview) -> Result<
     Ok(())
 }
 
+/// Rail and menu selections follow the same eviction and state notification rules.
+fn activate_project(app: &AppHandle, window: &Window, target: &Webview) -> Result<(), String> {
+    bring_to_front(app, window, target)?;
+    let state = app.state::<ProjectWindows>();
+    close_over_cap(app, &state);
+    state.broadcast(app);
+    Ok(())
+}
+
 /// Move hidden view `view` (and its browser tabs) into `window`, filling it.
 fn move_view(app: &AppHandle, view: &Webview, window: &Window) -> Result<(), String> {
     view.reparent(window).map_err(|e| e.to_string())?;
@@ -540,7 +628,12 @@ fn release(app: &AppHandle, label: &str, close_tabs: bool) {
 
 /// Close one project view and stop its keryx; its window stays.
 fn close_view(app: &AppHandle, label: &str) {
-    app.state::<ProjectWindows>().inner.lock().unwrap().remove(label);
+    if app.state::<ProjectWindows>().inner.lock().unwrap().remove(label).is_some() {
+        release_and_close_view(app, label);
+    }
+}
+
+fn release_and_close_view(app: &AppHandle, label: &str) {
     release(app, label, true);
     if let Some(view) = app.get_webview(label) {
         let _ = view.close();
@@ -548,12 +641,9 @@ fn close_view(app: &AppHandle, label: &str) {
 }
 
 fn close_over_cap(app: &AppHandle, state: &ProjectWindows) {
-    let doomed = {
-        let inner = state.inner.lock().unwrap();
-        inner.over_cap(&inner.hidden(), MAX_BACKGROUND)
-    };
+    let doomed = state.inner.lock().unwrap().take_over_cap(MAX_BACKGROUND);
     for label in doomed {
-        close_view(app, &label);
+        release_and_close_view(app, &label);
     }
 }
 
@@ -614,8 +704,8 @@ async fn confirm_project_close(app: AppHandle, target: String, owner: Window, pr
             let keep = action == KEEP_BACKGROUND;
             let app = app.clone();
             let target = target.clone();
-            tauri::async_runtime::spawn_blocking(move || finish_project_close(&app, &target, &owner, scope, keep))
-                .await.map_err(|error| error.to_string()).and_then(|result| result).map(|_| !keep)
+            project_transition(app, move |app| finish_project_close(app, &target, &owner, scope, keep))
+                .await.map(|_| !keep)
         }
         Ok(_) => Ok(false),
         Err(error) => Err(error),
@@ -715,18 +805,13 @@ pub fn on_window_destroyed(app: &AppHandle, window: &str) {
 
 /// The project this view shows (`None` once it shows none, e.g. back on the welcome screen).
 #[tauri::command]
-pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: Option<String>) {
+pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: Option<String>, registration: Option<String>) {
     {
         let mut inner = state.inner.lock().unwrap();
         let cwd = cwd.filter(|c| !c.is_empty());
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
         let opened = cwd.is_some();
-        if e.cwd != cwd { e.sessions.clear(); }
-        e.cwd = cwd;
-        e.activity = "idle".into();
-        if !opened {
-            e.work = ExitWork::default();
-        }
+        e.register(cwd, registration);
         if opened {
             inner.touch(webview.label());
         }
@@ -734,29 +819,40 @@ pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, Proje
     state.broadcast(&app);
 }
 
-/// What this view's project is doing: "idle", "busy" or "action" (a dialog waits for an answer).
+/// Changes that affect quit, close, or eviction bypass the session menu's delivery queue.
 #[tauri::command]
-pub fn project_activity(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, activity: String, work: Option<ExitWork>, sessions: Option<Vec<ActiveSession>>) {
+pub fn project_exit_work(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>,
+    registration: String, revision: u64, activity: String, work: ExitWork) {
+    let changed = state.inner.lock().unwrap().by_label.get_mut(webview.label())
+        .is_some_and(|e| e.update_work(&registration, revision, &activity, work));
+    if changed { state.broadcast(&app); }
+}
+
+#[tauri::command]
+pub fn project_activity(app: AppHandle, webview: Webview, activity: Option<String>,
+    work: Option<ExitWork>, sessions: Option<Vec<ActiveSession>>, registration: Option<String>, revision: Option<u64>) {
+    let state = app.state::<ProjectWindows>();
     let activity_changed = {
         let mut inner = state.inner.lock().unwrap();
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
-        if let Some(work) = work {
-            e.work = work;
-        }
-        let next = normalize_activity(&activity);
-        let changed = e.activity != next;
         let sessions = sessions.unwrap_or_default();
-        if !changed && e.sessions == sessions { return; }
-        e.sessions = sessions;
-        e.activity = next.to_string();
-        changed
+        if let (Some(registration), Some(revision)) = (&registration, revision) {
+            if !e.update_sessions(registration, revision, sessions) { return; }
+            false
+        } else {
+            // Older webviews report rail activity and exit work together.
+            if e.registration.is_some() || registration.is_some() { return; }
+            let Some(activity) = activity else { return };
+            if let Some(work) = work { e.work = work; }
+            let next = normalize_activity(&activity);
+            let changed = e.activity != next;
+            if !changed && e.sessions == sessions { return; }
+            e.activity = next.to_owned();
+            e.sessions = sessions;
+            changed
+        }
     };
-    if activity_changed {
-        state.broadcast(&app);
-    } else {
-        #[cfg(target_os = "macos")]
-        crate::session_menu::refresh(&app);
-    }
+    if activity_changed { state.broadcast(&app); } else { state.sessions_changed(&app); }
 }
 
 #[tauri::command]
@@ -825,24 +921,44 @@ pub fn projects_state(state: State<'_, ProjectWindows>) -> Vec<ProjectState> {
 
 /// A disconnect returns to a live local project. Without one, the caller displays Welcome.
 #[tauri::command]
-pub async fn project_return_local(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>) -> Result<(), String> {
-    let previous = state.inner.lock().unwrap().last_local(webview.window().label());
-    if let Some(cwd) = previous {
-        project_switch(app, webview, state, cwd, None).await?;
-    }
-    Ok(())
+pub async fn project_return_local(app: AppHandle, webview: Webview) -> Result<(), String> {
+    switch_project(app, webview, None, false).await
 }
 
 /// Show project `cwd` in this view's window in its place: the view already running it, or a new
 /// one. A project in front of another window is brought forward there instead.
 #[tauri::command]
-pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: String, open_settings: Option<bool>) -> Result<(), String> {
+pub async fn project_switch(app: AppHandle, webview: Webview, cwd: String, open_settings: Option<bool>) -> Result<(), String> {
+    switch_project(app, webview, Some(cwd), open_settings.unwrap_or(false)).await
+}
+
+async fn switch_project(app: AppHandle, webview: Webview, cwd: Option<String>, open_settings: bool) -> Result<(), String> {
+    let switched = project_transition(app.clone(), move |app| {
+        let target = cwd.or_else(|| {
+            let window = webview.window();
+            app.state::<ProjectWindows>().inner.lock().unwrap().last_local(window.label())
+        });
+        let Some(target) = target else { return Ok(None) };
+        let changed = switch_project_view(app, &webview, &target, open_settings)?;
+        Ok(changed.then_some(target))
+    }).await?;
+    if let Some(cwd) = switched {
+        if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
+            crate::settings::change_project_catalog(app, cwd, false).await?;
+        }
+    }
+    Ok(())
+}
+
+fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_settings: bool) -> Result<bool, String> {
+    let state = app.state::<ProjectWindows>();
     let window = webview.window();
     let existing = {
         let inner = state.inner.lock().unwrap();
-        if inner.removing.contains(&cwd) { return Err("This project is being removed. Try again shortly.".into()); }
+        if !inner.by_label.contains_key(webview.label()) { return Err("This project is already closed.".into()); }
+        if inner.removing.contains(cwd) { return Err("This project is being removed. Try again shortly.".into()); }
         inner
-            .label_of(&cwd, webview.label())
+            .label_of(cwd, webview.label())
             .and_then(|l| inner.by_label.get(&l).map(|e| (l.clone(), inner.is_front(&l), e.window.clone())))
     };
     let existing = existing.and_then(|(l, front, win)| app.get_webview(&l).map(|v| (v, front, win)));
@@ -855,25 +971,20 @@ pub async fn project_switch(app: AppHandle, webview: Webview, state: State<'_, P
             }
             let _ = view.set_focus();
             state.inner.lock().unwrap().touch(view.label());
-            if open_settings == Some(true) { request_settings(&app, view.label()); }
-            return Ok(());
+            if open_settings { request_settings(app, view.label()); }
+            return Ok(false);
         }
         Some((view, false, win)) if win == window.label() => view,
         // In the background of another window: it moves here.
         Some((view, false, _)) => {
-            move_view(&app, &view, &window)?;
+            move_view(app, &view, &window)?;
             view
         }
-        None => add_view(&app, &window, Some(cwd.clone()))?,
+        None => add_view(app, &window, Some(cwd.to_owned()))?,
     };
-    bring_to_front(&app, &window, &target)?;
-    close_over_cap(&app, &state);
-    state.broadcast(&app);
-    if open_settings == Some(true) { request_settings(&app, target.label()); }
-    if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
-        crate::settings::change_project_catalog(app.clone(), cwd, false).await?;
-    }
-    Ok(())
+    activate_project(app, &window, &target)?;
+    if open_settings { request_settings(app, target.label()); }
+    Ok(true)
 }
 
 fn request_settings(app: &AppHandle, label: &str) {
@@ -905,6 +1016,7 @@ mod tests {
                     cwd: (!cwd.is_empty()).then(|| (*cwd).to_string()),
                     activity: (*activity).into(),
                     work: ExitWork::default(),
+                    registration: None, work_revision: 0, menu_revision: 0,
                     sessions: Vec::new(),
                     closing: false,
                     open_settings: false,
@@ -922,6 +1034,45 @@ mod tests {
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn stale_work_and_menu_reports_cannot_erase_work_or_allow_eviction() {
+        let mut i = inner(&[("view", "win", "/p", "idle", 1)], &[]);
+        let entry = i.by_label.get_mut("view").unwrap();
+        entry.register(Some("/p".into()), Some("current".into()));
+        let work = ExitWork { drafts: 1, ..Default::default() };
+        // Rail activity remains idle while a draft starts protecting this view.
+        assert!(!entry.update_work("current", 2, "idle", work));
+        assert!(!entry.update_work("current", 1, "idle", ExitWork::default()));
+        let rows = vec![ActiveSession { id: "s".into(), title: "Latest".into(), status: SessionStatus::Working }];
+        assert!(entry.update_sessions("current", 2, rows.clone()));
+        assert!(!entry.update_sessions("current", 1, Vec::new()));
+        assert_eq!(entry.sessions, rows);
+        assert_eq!(entry.work, work);
+        assert!(i.take_over_cap(0).is_empty());
+    }
+
+    #[test]
+    fn registration_fences_late_reports_even_when_reopening_the_same_project() {
+        let mut i = inner(&[("view", "win", "/p", "idle", 1)], &[]);
+        let entry = i.by_label.get_mut("view").unwrap();
+        entry.register(Some("/p".into()), Some("first".into()));
+        let work = ExitWork { active_turns: 1, ..Default::default() };
+        assert!(entry.update_work("first", 7, "busy", work));
+        entry.register(Some("/p".into()), Some("reopened".into()));
+        assert_eq!(entry.work, work);
+        assert!(!entry.update_work("first", 9, "idle", ExitWork::default()));
+        assert_eq!(entry.work, work);
+        assert!(entry.update_work("reopened", 1, "idle", ExitWork::default()));
+        let row = ActiveSession { id: "s".into(), title: "Previous".into(), status: SessionStatus::Waiting };
+        assert!(entry.update_sessions("reopened", 1, vec![row.clone()]));
+        entry.register(Some("/replacement".into()), Some("new".into()));
+        assert!(entry.sessions.is_empty());
+        assert!(!entry.update_sessions("reopened", 2, vec![row]));
+        assert!(!entry.update_work("reopened", 2, "busy", work));
+        assert!(entry.work.is_empty());
+        assert!(entry.sessions.is_empty());
     }
 
     #[test]
@@ -1024,6 +1175,21 @@ mod tests {
     }
 
     #[test]
+    fn activating_a_busy_background_project_reclaims_only_idle_overflow() {
+        let mut i = inner(&[
+            ("front", "main", "/front", "busy", 5),
+            ("selected", "main", "/selected", "action", 3),
+            ("finished", "main", "/finished", "idle", 2),
+            ("working", "main", "/working", "busy", 1),
+        ], &[("main", "front")]);
+        i.set_front("selected");
+        assert_eq!(i.take_over_cap(2), strings(&["finished"]));
+        assert_eq!(i.hidden(), strings(&["front", "working"]));
+        assert!(i.is_front("selected"));
+        assert!(i.take_over_cap(2).is_empty());
+    }
+
+    #[test]
     fn the_successor_is_the_most_recent_hidden_view_of_the_same_window() {
         let i = inner(
             &[("a", "w1", "/a", "busy", 1), ("b", "w1", "/b", "idle", 3), ("c", "w1", "/c", "idle", 9), ("d", "w2", "/d", "idle", 10), ("e", "w2", "/e", "idle", 11)],
@@ -1078,8 +1244,16 @@ mod tests {
         state.by_label.get_mut("remote").unwrap().sessions.push(session(SessionStatus::Waiting));
         let rows = state.menu_sessions();
         assert_eq!(rows.len(), 2);
-        assert_eq!((&*rows[0].project, &*rows[0].view_label, rows[0].status), ("client (dev)", "remote", SessionStatus::Waiting));
-        assert_eq!((&*rows[1].project, &*rows[1].view_label), ("client", "local"));
+        assert_eq!((&*rows[0].project, &*rows[0].view_label, rows[0].status), ("ssh:dev:/srv/client", "remote", SessionStatus::Waiting));
+        assert_eq!((&*rows[1].project, &*rows[1].view_label), ("/work/client", "local"));
+        assert!(state.has_menu_session("remote", "same-id"));
+        assert!(!state.has_menu_session("remote", "finished"));
+        state.by_label.get_mut("remote").unwrap().closing = true;
+        assert!(!state.has_menu_session("remote", "same-id"));
+        state.by_label.get_mut("remote").unwrap().closing = false;
+        state.removing.insert("ssh:dev:/srv/client".into());
+        assert!(!state.has_menu_session("remote", "same-id"));
+        assert!(state.has_menu_session("local", "same-id"));
         state.by_label.get_mut("remote").unwrap().sessions.clear();
         assert_eq!(state.menu_sessions(), rows[1..]);
         state.remove_window("main");

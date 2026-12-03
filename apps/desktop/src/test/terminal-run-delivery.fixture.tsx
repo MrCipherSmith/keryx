@@ -609,6 +609,7 @@ async function reviewHold(): Promise<void> {
   switches = modeSets.length;
   await startReview();
   await waitFor(() => modeSets.length === switches + 1 && session.state.held, "the review's mode switch, after the load rendered");
+  await React.act(async () => { assert.equal(session.showHeldSession("s1"), true); });
   await settle();
   none();
   assert.equal(card("echo r")?.state, "waiting");

@@ -594,8 +594,8 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       d.configOptions = (u as { configOptions?: ConfigOption[] }).configOptions ?? [];
       return true;
     case "session_info_update": {
-      const t = (u as { title?: string | null }).title;
-      if (t === undefined || t === d.title) return false;
+      const t = u.title;
+      if ((t !== null && typeof t !== "string") || t === d.title) return false;
       d.title = t;
       return true;
     }

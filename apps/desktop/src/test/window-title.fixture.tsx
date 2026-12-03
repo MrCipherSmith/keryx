@@ -26,16 +26,16 @@ const loads: string[] = [];
 let newSessions = 0;
 let knownSession = false;
 const activityReports: { sessions: { id: string; title: string; status: string }[] }[] = [];
-let activityGate: Promise<void> | undefined;
 let turnGate: Promise<void> | undefined;
 const saved = { sessionId: "saved", cwd, title: "Release notes", updatedAt: new Date().toISOString() };
+const planning = { ...saved, sessionId: "planning", title: "Planning", updatedAt: "2024-01-01" };
+const malformed = { ...planning, sessionId: "bad-title", title: {} };
 mockWindows("window-title");
 mockIPC(async (cmd, args) => {
   switch (cmd) {
     case "window_initial_cwd": return target;
     case "project_activity":
       activityReports.push(args as (typeof activityReports)[number]);
-      await activityGate;
       return;
     case "project_title": titles.push((args as { title: string }).title); return;
     case "window_open_project": requested.push((args as { cwd: string }).cwd); return;
@@ -53,7 +53,7 @@ mockIPC(async (cmd, args) => {
         result = { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true } } };
       } else if (method === "session/list") {
         await startGate;
-        result = { sessions: knownSession ? [saved] : [] };
+        result = { sessions: knownSession ? [saved, planning, malformed] : [] };
       } else if (method === "session/load") {
         loads.push(params.sessionId);
         if (sessionInOtherWindow) {
@@ -62,8 +62,8 @@ mockIPC(async (cmd, args) => {
           return;
         }
       } else if (method === "session/prompt") {
-        await turnGate;
-        result = { stopReason: "end_turn" };
+        void turnGate?.then(() => emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })));
+        return;
       } else if (method === "session/new") {
         result = { sessionId: `new-${++newSessions}` };
       }
@@ -92,6 +92,14 @@ async function press(selector: string) {
   assert.ok(button, selector);
   await React.act(async () => button.click());
 }
+async function send(message: string) {
+  const composer = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await React.act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, message);
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("button.send-btn");
+}
 async function until(title: string) {
   const end = Date.now() + 1500;
   while (titles.at(-1) !== title && Date.now() < end) {
@@ -101,25 +109,6 @@ async function until(title: string) {
 }
 
 try {
-  // Simulate a slow native update. Only the final snapshot queued behind it should cross IPC.
-  const { reportProjectActivity } = await import("../platform/projects");
-  const work = { activeTurns: 1, backgroundTasks: 0, waitingSessions: 0, queuedMessages: 0, drafts: 0 };
-  let releaseActivity!: () => void;
-  activityGate = new Promise(resolve => { releaseActivity = resolve; });
-  const first = reportProjectActivity("busy", work, [{ id: "s", title: "First", status: "working" }]);
-  const activityDeadline = Date.now() + 1500;
-  while (!activityReports.length && Date.now() < activityDeadline) await new Promise(resolve => setTimeout(resolve, 1));
-  assert.equal(activityReports.length, 1, "the first report reached the native host");
-  const intermediate = reportProjectActivity("busy", work, [{ id: "s", title: "Intermediate", status: "working" }]);
-  const finish = { ...work, activeTurns: 0 };
-  const last = reportProjectActivity("idle", finish, []);
-  const duplicate = reportProjectActivity("idle", { ...finish }, []);
-  assert.equal(activityReports.length, 1);
-  releaseActivity();
-  await Promise.all([first, intermediate, last, duplicate]);
-  assert.deepEqual(activityReports.map(report => report.sessions), [[{ id: "s", title: "First", status: "working" }], []]);
-  activityGate = undefined;
-
   await render(null);
   await until("Choose a project — Keryx");
 
@@ -128,13 +117,18 @@ try {
   await until("Release notes — project");
   let finishTurn!: () => void;
   turnGate = new Promise(resolve => { finishTurn = resolve; });
-  const composer = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await React.act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, "Inspect changes");
-    composer.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await press("button.send-btn");
+  await send("Inspect changes");
   assert.deepEqual(activityReports.at(-1)?.sessions, [{ id: saved.sessionId, title: saved.title, status: "working" }]);
+  await click("Planning", ".session-item");
+  await until("Planning — project");
+  await send("Draft the plan");
+  await React.act(() => setPrefs({ sessionSidebar: false }));
+  await React.act(async () => {
+    await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+      sessionId: saved.sessionId, update: { sessionUpdate: "session_info_update", title: 17 },
+    } }));
+    await new Promise(requestAnimationFrame);
+  });
   await React.act(async () => {
     await emit("acp://message", JSON.stringify({
       jsonrpc: "2.0", id: "menu-permission", method: "session/request_permission",
@@ -145,12 +139,10 @@ try {
       },
     }));
   });
-  assert.deepEqual(activityReports.at(-1)?.sessions, [{ id: saved.sessionId, title: saved.title, status: "waiting" }]);
-  const reject = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent?.includes("Reject"));
-  assert.ok(reject, "the pending permission can be answered");
-  await React.act(async () => reject.click());
-  await React.act(async () => { finishTurn(); });
-  assert.deepEqual(activityReports.at(-1)?.sessions, []);
+  assert.deepEqual(activityReports.at(-1)?.sessions, [
+    { id: saved.sessionId, title: saved.title, status: "waiting" },
+    { id: planning.sessionId, title: planning.title, status: "working" },
+  ]);
   await click("Flows", ".project-views button");
   await until("Flows — project");
   await React.act(async () => window.dispatchEvent(new Event("focus")));
@@ -159,6 +151,25 @@ try {
   await until("Flows — project");
   await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
   await until("Release notes — project");
+  const approval = document.querySelector('[role="dialog"]');
+  assert.ok(approval);
+  assert.ok(approval.contains(document.activeElement), "selecting another waiting session focuses its approval");
+  await React.act(async () => {
+    await emit("projects://open-session", saved.sessionId);
+    await new Promise(requestAnimationFrame);
+  });
+  assert.ok(approval.contains(document.activeElement), "selecting the shown waiting session keeps its approval focused");
+  await React.act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  assert.ok(!approval.isConnected);
+  assert.deepEqual(activityReports.at(-1)?.sessions, [
+    { id: saved.sessionId, title: saved.title, status: "working" },
+    { id: planning.sessionId, title: planning.title, status: "working" },
+  ], "Escape dismisses the approval and both turns keep running");
+  await React.act(async () => { finishTurn(); });
+  assert.deepEqual(activityReports.at(-1)?.sessions, []);
+  await React.act(() => setPrefs({ sessionSidebar: true }));
   await click("Flows", ".project-views button");
   await until("Flows — project");
   await click("Settings", "nav.rail button");
@@ -178,7 +189,7 @@ try {
   await click("Release notes", ".session-item");
   assert.match(host.querySelector('[role="dialog"]')?.textContent ?? "", /Release notes.+Switch to the window that holds it/);
   await until("New session — project");
-  assert.deepEqual(loads, ["saved", "saved", "saved"]);
+  assert.deepEqual(loads, ["saved", "planning", "saved", "saved"]);
   assert.equal(newSessions, 1);
 
   sessionInOtherWindow = false;

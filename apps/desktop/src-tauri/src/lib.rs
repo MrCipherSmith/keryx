@@ -48,6 +48,10 @@ const QUIT_MENU_ITEM: &str = "quit-keryx";
 pub fn run() {
     // An import interrupted by a crash leaves a private copy of Chrome's cookie database behind.
     chromium::cookies::remove_stale_copies();
+    #[cfg(target_os = "macos")]
+    let project_windows = projects::ProjectWindows::with_session_observer(session_menu::refresh);
+    #[cfg(not(target_os = "macos"))]
+    let project_windows = projects::ProjectWindows::default();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -62,7 +66,7 @@ pub fn run() {
         .manage(chromium::engine::Engines::default())
         .manage(chromium::consent::Consents::default())
         .manage(panel_mcp::PanelMcp::default())
-        .manage(projects::ProjectWindows::default())
+        .manage(project_windows)
         .setup(|app| {
             // The main window is declared in tauri.conf.json with `create: false`
             // and built here as a bare host window with one project view (the
@@ -154,6 +158,7 @@ pub fn run() {
             folder_picker::pick_folder,
             projects::project_register,
             projects::project_activity,
+            projects::project_exit_work,
             projects::project_switch,
             projects::project_return_local,
             projects::project_title,

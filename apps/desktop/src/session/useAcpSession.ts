@@ -315,7 +315,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           "session/list",
           cursor ? { cwd, cursor } : { cwd },
         );
-        all.push(...(r.sessions ?? []));
+        for (const session of r.sessions ?? []) {
+          all.push(session.title == null || typeof session.title === "string" ? session : { ...session, title: null });
+        }
         cursor = r.nextCursor;
         if (!cursor) break;
       }
@@ -634,6 +636,22 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     [arbitrate],
   );
 
+  const showLocal = useCallback((sessionId: string) => {
+    live.current.reg.showLocal(sessionId);
+    dispatch({ t: "show", sessionId });
+  }, [dispatch]);
+
+  /** Native menu rows describe held sessions. A stale row cannot load history or release a reserved turn. */
+  const showHeldSession = useCallback((sessionId: string) => {
+    const { reg, client, usable } = live.current;
+    if (!client || !usable || !reg.held.has(sessionId)) return false;
+    if (reg.shown !== sessionId) {
+      client.notify(SESSION_SHOWN, { sessionId });
+      showLocal(sessionId);
+    }
+    return true;
+  }, [showLocal]);
+
   /**
    * session/load of a session the window does not hold. Its replay lands off screen; the session is
    * shown on success unless the user has switched elsewhere since. A failure changes nothing on screen.
@@ -657,8 +675,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       else releaseHold(sessionId);
       const plan = l.reg.planSwitch(sessionId);
       if (plan === "show") {
-        l.reg.showLocal(sessionId);
-        dispatch({ t: "show", sessionId });
+        showLocal(sessionId);
         return true;
       }
       if (plan === "pending") {
@@ -698,7 +715,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         return false;
       }
     },
-    [cwd, identity, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold],
+    [cwd, identity, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold, showLocal],
   );
 
   /** session/new. The new session is added and shown unless the user switched elsewhere meanwhile; a failure changes nothing on screen. */
@@ -1440,6 +1457,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     cancel,
     newSession,
     loadSession,
+    showHeldSession,
     ensureReviewConnection,
     releaseHold,
     reopen,

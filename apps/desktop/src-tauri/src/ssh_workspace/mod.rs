@@ -80,7 +80,7 @@ impl RemoteProject {
     }
 }
 
-pub(crate) fn split_target(identity: &str) -> Result<Option<(&str, &str)>, String> {
+fn split_target(identity: &str) -> Result<Option<(&str, &str)>, String> {
     let Some(target) = identity.strip_prefix("ssh:") else { return Ok(None) };
     let (host, path) = target.split_once(':').ok_or("Invalid SSH project identity.")?;
     ssh::validate_alias(host)?;

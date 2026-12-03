@@ -2,7 +2,7 @@
 // recentProjects, so icons do not jump around on every switch). Per-viewer, in localStorage.
 
 import { useCallback, useEffect, useState } from "react";
-import { onProjectsState, projectsState, reportProjectActivity, type ActiveProjectSession, type LiveProject, type ProjectExitWork } from "../platform/projects";
+import { onProjectsState, projectsState, reportProjectWork, reportProjectSessions, type ActiveProjectSession, type LiveProject, type ProjectExitWork } from "../platform/projects";
 import type { SessionInfo } from "../acp/types";
 import { sessionListTitle } from "../session/sessionGroups";
 import type { SessionMark } from "../session/reducer";
@@ -85,8 +85,7 @@ export function projectActivity(marks: Readonly<Record<string, SessionMark>>): P
   return "idle";
 }
 
-export function activeProjectSessions(marks: Readonly<Record<string, SessionMark>>, sessions: readonly SessionInfo[]): ActiveProjectSession[] {
-  const byId = new Map(sessions.map(session => [session.sessionId, session]));
+export function activeProjectSessions(marks: Readonly<Record<string, SessionMark>>, byId: ReadonlyMap<string, SessionInfo>): ActiveProjectSession[] {
   const active: ActiveProjectSession[] = [];
   for (const [id, mark] of Object.entries(marks)) {
     if (!mark.held) continue;
@@ -107,8 +106,11 @@ export function useProjectRail(cwd: string, activity: ProjectActivity, work: Pro
   /** Every project running in a window of this app (this one and those in the background). */
   const [live, setLive] = useState<LiveProject[]>([]);
   useEffect(() => {
-    void reportProjectActivity(activity, work, sessions).catch(() => {});
-  }, [activity, work, sessions, cwd]);
+    void reportProjectWork(cwd, activity, work).catch(() => {});
+  }, [cwd, activity, work]);
+  useEffect(() => {
+    void reportProjectSessions(cwd, sessions).catch(() => {});
+  }, [cwd, sessions]);
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;

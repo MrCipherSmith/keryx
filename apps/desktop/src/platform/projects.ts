@@ -4,6 +4,7 @@
 // calls do nothing and switching reloads the page instead.
 
 import { invoke, isTauri, listen, type Unlisten } from "./backend";
+import { ProjectActivityDelivery } from "./projectActivityDelivery";
 import type { ProjectActivity } from "../shell/projectRail";
 
 export interface LiveProject {
@@ -27,39 +28,14 @@ export interface ActiveProjectSession {
   status: "waiting" | "working" | "background";
 }
 
-// Each webview owns a project. Keep registration and activity updates in order across project
-// switches, and discard superseded updates that have not reached the native host yet.
-let delivery = Promise.resolve();
-let latestActivity: { fingerprint: string } | null = null;
+const delivery = new ProjectActivityDelivery(invoke);
 
-function inOrder(send: () => Promise<void>): Promise<void> {
-  const request = delivery.then(send);
-  delivery = request.catch(() => {});
-  return request;
-}
-
-/** Tell the other windows which project this window shows (null: none, e.g. the welcome screen). */
-export function projectRegister(cwd: string | null): Promise<void> {
-  if (!isTauri()) return Promise.resolve();
-  latestActivity = null;
-  return inOrder(() => invoke<void>("project_register", { cwd }));
-}
-
-export function reportProjectActivity(activity: ProjectActivity, work: ProjectExitWork, sessions: ActiveProjectSession[]): Promise<void> {
-  if (!isTauri()) return Promise.resolve();
-  const payload = { activity, work, sessions };
-  const fingerprint = JSON.stringify(payload);
-  if (latestActivity?.fingerprint === fingerprint) return delivery;
-  const update = latestActivity = { fingerprint };
-  return inOrder(async () => {
-    if (latestActivity !== update) return;
-    try { await invoke<void>("project_activity", payload); }
-    catch (error) {
-      if (latestActivity === update) latestActivity = null;
-      throw error;
-    }
-  });
-}
+export const projectRegister = (cwd: string | null): Promise<void> =>
+  isTauri() ? delivery.register(cwd) : Promise.resolve();
+export const reportProjectWork = (cwd: string, activity: ProjectActivity, work: ProjectExitWork): Promise<void> =>
+  isTauri() ? delivery.work(cwd, activity, work) : Promise.resolve();
+export const reportProjectSessions = (cwd: string, sessions: ActiveProjectSession[]): Promise<void> =>
+  isTauri() ? delivery.sessions(cwd, sessions) : Promise.resolve();
 
 /** Native menu clicks go only to the webview that owns the session. */
 export function watchNativeOpenSession(open: (sessionId: string) => void): () => void {

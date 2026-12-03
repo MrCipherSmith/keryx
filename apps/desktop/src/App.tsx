@@ -412,7 +412,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [refreshGitHubAccount]);
 
   const activity = useMemo(() => projectActivity(s.marks), [s.marks]);
-  const menuSessions = useMemo(() => activeProjectSessions(s.marks, state.sessions), [s.marks, state.sessions]);
+  const menuIndex = useMemo(() => isTauri() ? new Map(state.sessions.map(session => [session.sessionId, session])) : null, [state.sessions]);
+  const menuSessions = useMemo(() => menuIndex ? activeProjectSessions(s.marks, menuIndex) : [], [s.marks, menuIndex]);
   const activeTurns = Object.values(s.marks).filter(mark => mark.busy).length;
   const backgroundTasks = Object.values(s.marks).reduce((total, mark) => total + mark.running, 0);
   const waitingSessions = Object.values(s.marks).filter(mark => mark.waiting).length;
@@ -533,16 +534,21 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const acp = useRef(s);
   acp.current = s;
 
-  const openListedSession = useCallback((sessionId: string) => {
+  const revealSession = useCallback(() => {
     setLinkedFlow(null);
     setIssueOrigin(null);
     setView("session");
-    requestAnimationFrame(() => composer.current?.focus());
-    void acp.current.loadSession(sessionId);
+    requestAnimationFrame(() => {
+      if (!overlayOpen()) composer.current?.focus();
+    });
   }, []);
+  const openListedSession = useCallback((sessionId: string) => {
+    revealSession();
+    void acp.current.loadSession(sessionId);
+  }, [revealSession]);
   useEffect(() => watchNativeOpenSession(id => {
-    if (acp.current.marks[id]?.held) openListedSession(id);
-  }), [openListedSession]);
+    if (acp.current.showHeldSession(id)) revealSession();
+  }), [revealSession]);
   const flowCards = useRef(flows.cards);
   flowCards.current = flows.cards;
   /** One open per PR at a time: a second press while `session/new` is in flight gets the same open. */

@@ -54,11 +54,11 @@ describe("projectActivity", () => {
 
 describe("activeProjectSessions", () => {
   test("lists only held sessions with current activity and uses the sidebar's titles", () => {
-    const sessions = [
+    const sessions = new Map([
       { sessionId: "wait", cwd: "/work", title: "Stored title" },
       { sessionId: "turn", cwd: "/work", title: " Stored working title " },
       { sessionId: "idle", cwd: "/work", title: "Previous turn" },
-    ];
+    ].map(session => [session.sessionId, session]));
     expect(activeProjectSessions({
       wait: mark({ waiting: true, busy: true, running: 2, title: " Live title " }),
       turn: mark({ busy: true, running: 1 }),
