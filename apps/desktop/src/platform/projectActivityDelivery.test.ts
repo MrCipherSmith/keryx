@@ -120,6 +120,26 @@ test("propagates failures and resends an identical snapshot on a subsequent call
   await Promise.all([retryWork, retryMenu]);
 });
 
+test("re-registering the same project replays its latest reports after failed delivery", async () => {
+  const { delivery, take, register } = transport();
+  const oldToken = await register("/a");
+  const failedWork = delivery.work("/a", "busy", drafting).catch(error => error);
+  const failedMenu = delivery.sessions("/a", rows("keep")).catch(error => error);
+  const offline = new Error("offline");
+  (await take("project_exit_work")).reply.reject(offline);
+  (await take("project_activity")).reply.reject(offline);
+  expect(await Promise.all([failedWork, failedMenu])).toEqual([offline, offline]);
+
+  const registration = await register("/a");
+  expect(registration).not.toBe(oldToken);
+  const work = await take("project_exit_work");
+  const menu = await take("project_activity");
+  expect(work.payload).toEqual({ registration, revision: 1, activity: "busy", work: drafting });
+  expect(menu.payload).toEqual({ registration, revision: 1, sessions: rows("keep") });
+  work.reply.resolve();
+  menu.reply.resolve();
+});
+
 test("restores latest reports after an explicit retry of a failed registration", async () => {
   const { delivery, calls, take, register } = transport();
   const failedRegistration = delivery.register("/a").catch(error => error);

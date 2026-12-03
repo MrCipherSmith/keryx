@@ -16,12 +16,16 @@ interface Report {
 }
 
 class Reports {
-  current?: Report;
+  private current?: Report;
+  latest?: Payload;
   private revision = 0;
   private ready = false;
   private sending = false;
 
-  constructor(private readonly send: (payload: Payload, revision: number) => Promise<void>, private readonly oneAtATime: boolean) {}
+  constructor(
+    private readonly send: (payload: Payload, revision: number) => Promise<void>,
+    private readonly oneAtATime: boolean,
+  ) {}
 
   put(payload: Payload): Promise<void> {
     const key = JSON.stringify(payload);
@@ -30,6 +34,7 @@ class Reports {
     let resolve!: () => void;
     let reject!: (reason: unknown) => void;
     const done = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
+    this.latest = payload;
     this.current = { key, payload, done, resolve, reject, sent: false };
     this.flush();
     return done;
@@ -37,12 +42,14 @@ class Reports {
 
   enable() { this.ready = true; this.flush(); }
 
-  stop(error?: unknown) {
+  stop() {
     this.ready = false;
-    if (this.current && !this.current.sent) {
-      if (error === undefined) this.current.resolve();
-      else this.current.reject(error);
-    }
+    if (this.current && !this.current.sent) this.current.resolve();
+  }
+
+  registrationFailed(error: unknown) {
+    this.ready = false;
+    if (this.current && !this.current.sent) this.current.reject(error);
   }
 
   private flush() {
@@ -73,12 +80,17 @@ export class ProjectActivityDelivery {
     const channel = (command: string, oneAtATime: boolean) => new Reports(
       (payload, revision) => this.send(command, { ...payload, registration, revision }), oneAtATime,
     );
-    const view = this.view = { cwd, work: channel("project_exit_work", false), menu: channel("project_activity", true), failed: false };
+    const view = this.view = {
+      cwd,
+      work: channel("project_exit_work", false),
+      menu: channel("project_activity", true),
+      failed: false,
+    };
     // On retry the effects may still have the same inputs. Replay their last
     // snapshot for this identity after registration succeeds.
     if (old?.cwd === cwd) {
-      if (old.work.current) void view.work.put(old.work.current.payload).catch(() => {});
-      if (old.menu.current) void view.menu.put(old.menu.current.payload).catch(() => {});
+      if (old.work.latest) void view.work.put(old.work.latest).catch(() => {});
+      if (old.menu.latest) void view.menu.put(old.menu.latest).catch(() => {});
     }
     const result = this.registrations.then(() => this.send("project_register", { cwd, registration })).then(() => {
       if (this.view === view) { view.work.enable(); view.menu.enable(); }
@@ -86,8 +98,8 @@ export class ProjectActivityDelivery {
       if (this.view === view) {
         this.view.failed = true;
         this.view.error = error;
-        view.work.stop(error);
-        view.menu.stop(error);
+        view.work.registrationFailed(error);
+        view.menu.registrationFailed(error);
       }
       throw error;
     });
@@ -99,7 +111,7 @@ export class ProjectActivityDelivery {
     if (this.view?.cwd !== cwd) return Promise.resolve();
     const view = this.view;
     const done = view.work.put({ activity, work });
-    if (view.failed) view.work.stop(view.error);
+    if (view.failed) view.work.registrationFailed(view.error);
     return done;
   }
 
@@ -107,7 +119,7 @@ export class ProjectActivityDelivery {
     if (this.view?.cwd !== cwd) return Promise.resolve();
     const view = this.view;
     const done = view.menu.put({ sessions });
-    if (view.failed) view.menu.stop(view.error);
+    if (view.failed) view.menu.registrationFailed(view.error);
     return done;
   }
 }
