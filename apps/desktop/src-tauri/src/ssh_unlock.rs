@@ -210,9 +210,12 @@ mod tests {
     }
 
     fn built_resources() -> &'static Path {
-        // Cargo writes OUT_DIR at <profile>/build/<crate-hash>/out. tauri-build
-        // copies the configured resources to <profile> for tauri dev.
-        Path::new(env!("OUT_DIR")).ancestors().nth(3).unwrap()
+        // tauri-build copies resources next to the build directory. Cargo
+        // versions differ in how deeply they nest OUT_DIR inside it.
+        Path::new(env!("OUT_DIR")).ancestors()
+            .find(|path| path.file_name() == Some(std::ffi::OsStr::new("build")))
+            .and_then(Path::parent)
+            .expect("Cargo build directory containing OUT_DIR")
     }
 
     #[test]
