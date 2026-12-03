@@ -50,7 +50,7 @@ pub fn parse_status(text: &str) -> GitInfo {
         if let Some(rest) = line.strip_prefix("# branch.head ") {
             info.branch = (rest != "(detached)").then(|| rest.to_string());
         } else if let Some(rest) = line.strip_prefix("# branch.oid ") {
-            if rest != "(initial)" {
+            if matches!(rest.len(), 40 | 64) && rest.bytes().all(|b| b.is_ascii_hexdigit()) {
                 info.commit = Some(rest.to_owned());
             }
         } else if let Some(rest) = line.strip_prefix("# branch.upstream ") {
@@ -99,6 +99,7 @@ fn read(dir: &Path, path_env: Option<&str>) -> Option<GitInfo> {
 /// The git state of `cwd`, or `null` outside a repository (or when git is slow or missing).
 #[tauri::command]
 pub async fn git_info(state: State<'_, AppState>, roots: State<'_, PanelRoots>, view: Webview, cwd: String) -> Result<Option<GitInfo>, String> {
+    let _slot = LookupSlot::take(&STATUS_LOOKUPS).ok_or("busy: too many git status reads")?;
     if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(view.app_handle(), &view)? {
         return remote.panel(&cwd, "git_info", serde_json::json!({})).await;
     }
@@ -133,15 +134,16 @@ pub(crate) fn github_repository_from_origin(origin: &str) -> Option<String> {
 }
 
 const MAX_REPOSITORY_LOOKUPS: usize = 4;
+static STATUS_LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static REPOSITORY_LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Holds one of the few repository-lookup slots; the slot is returned on drop.
-struct LookupSlot;
+struct LookupSlot(&'static std::sync::atomic::AtomicUsize);
 
 impl LookupSlot {
-    fn take() -> Option<Self> {
-        if crate::slots::try_take(&REPOSITORY_LOOKUPS, MAX_REPOSITORY_LOOKUPS) {
-            Some(Self)
+    fn take(counter: &'static std::sync::atomic::AtomicUsize) -> Option<Self> {
+        if crate::slots::try_take(counter, MAX_REPOSITORY_LOOKUPS) {
+            Some(Self(counter))
         } else {
             None
         }
@@ -150,7 +152,7 @@ impl LookupSlot {
 
 impl Drop for LookupSlot {
     fn drop(&mut self) {
-        REPOSITORY_LOOKUPS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
@@ -162,7 +164,7 @@ pub async fn git_repository(state: State<'_, AppState>, roots: State<'_, PanelRo
     let root = roots.require_project(view.label(), &cwd)?;
     let path = state.environment().get("PATH").cloned();
     // Saturated: answer "unknown" rather than queue more Git children.
-    let Some(slot) = LookupSlot::take() else { return Err("busy: too many repository lookups; try again".into()) };
+    let Some(slot) = LookupSlot::take(&REPOSITORY_LOOKUPS) else { return Err("busy: too many repository lookups; try again".into()) };
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
         let mut cmd = Command::new("git");
@@ -441,9 +443,12 @@ mod tests {
 
     #[test]
     fn detached_head_and_a_new_repository() {
-        let detached = parse_status("# branch.oid abcdef0123\n# branch.head (detached)\n");
+        let detached = parse_status("# branch.oid abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\n# branch.head (detached)\n");
         assert_eq!(detached.branch, None);
-        assert_eq!(detached.commit.as_deref(), Some("abcdef0123"));
+        assert_eq!(detached.commit.as_deref(), Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"));
+        for invalid in ["012345678", "0123456789abcdef0123456789abcdef0123456g", "(initial)"] {
+            assert_eq!(parse_status(&format!("# branch.oid {invalid}\n")).commit, None);
+        }
         let fresh = parse_status("# branch.oid (initial)\n# branch.head main\n");
         assert_eq!((fresh.branch.as_deref(), fresh.commit), (Some("main"), None));
     }

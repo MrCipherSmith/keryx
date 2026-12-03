@@ -28,9 +28,20 @@ const cwd = "/work/checkout";
 const full = "0123456789abcdef".repeat(4);
 const git: GitInfo = { branch: "fix/parser", commit: full, worktree: "parser-wt", upstream: "origin/fix/parser", ahead: 2, behind: 1, changed: 0 };
 const environment = () => element.querySelector('[aria-label="Environment"]')!;
-async function show(host: string | undefined, busy = true) {
-  const state = { ...shownView(initialState), sessionId: "sid", busy };
-  await React.act(async () => root.render(<ToastProvider><SessionInfoPanel permissions={[]} asks={[]} onShowSubagent={() => {}} state={state} cwd={cwd} host={host} projectName="Checkout" /></ToastProvider>));
+const { useCheckoutStatus } = await import("../session/useCheckoutStatus");
+const { GitStatus } = await import("../session/GitStatus");
+const { projectTarget } = await import("../shell/projectConfig");
+const { notifyWorktreeChanged } = await import("../panels/useWorktreeRefresh");
+function Fixture({ host, busy, sessionId, visible }: { host?: string; busy: boolean; sessionId: string; visible: boolean }) {
+  const state = { ...shownView(initialState), busy, sessionId };
+  const checkout = useCheckoutStatus(projectTarget({ path: cwd, host }), cwd, visible);
+  return <ToastProvider>
+    <GitStatus {...checkout} />
+    <SessionInfoPanel git={checkout.git} permissions={[]} asks={[]} onShowSubagent={() => {}} state={state} cwd={cwd} host={host} projectName="Checkout" />
+  </ToastProvider>;
+}
+async function show(host: string | undefined, busy = true, sessionId = "sid", visible = true) {
+  await React.act(async () => root.render(<Fixture host={host} busy={busy} sessionId={sessionId} visible={visible} />));
 }
 async function answer(n: number, data: GitInfo | null) {
   await React.act(async () => { reads[n]!.resolve(data); });
@@ -58,8 +69,33 @@ try {
   assert.match(environment().textContent!, /detached/i);
   assert.match(environment().textContent!, /1 changed file/);
   assert.doesNotMatch(environment().textContent!, /origin\/fix\/parser/);
+  assert.equal(element.querySelector(".git-name")?.textContent, full.slice(0, 9));
   await show("second", false);
-  await answer(3, null);
+  await show("second", true, "another");
+  await show("second", false, "another");
+  assert.equal(reads.length, 3, "switching sessions or busy edges do not start Git scans");
+  await React.act(async () => { notifyWorktreeChanged("/other"); });
+  assert.equal(reads.length, 3);
+  await React.act(async () => { notifyWorktreeChanged(cwd); });
+  assert.equal(reads.length, 4, "a turn finishing in any session refreshes this checkout");
+  await React.act(async () => { notifyWorktreeChanged(cwd); window.dispatchEvent(new Event("focus")); });
+  await show("second", false, "another", false);
+  await show("second", false, "another", true);
+  assert.equal(reads.length, 4, "a burst of signals and reappearance do not overlap a scan");
+  const newHead = "a".repeat(40);
+  await answer(3, { ...git, commit: "b".repeat(40), branch: "obsolete-scan" });
+  assert.equal(reads.length, 5, "a newer worktree update gets exactly one trailing scan");
+  assert.doesNotMatch(environment().textContent!, /obsolete-scan/);
+  await answer(4, { ...git, branch: null, commit: newHead });
+  assert.equal(element.querySelector(".git-name")?.textContent, newHead.slice(0, 9));
+  const updated = environment().querySelector<HTMLButtonElement>('button[aria-label="Copy commit SHA"]')!;
+  await React.act(async () => updated.click());
+  assert.equal(copied, newHead, "a background commit updates Info and footer together");
+  await React.act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await answer(5, { ...git, commit: "a".repeat(39) + "!" });
+  assert.equal(environment().querySelector('button[aria-label="Copy commit SHA"]'), null, "malformed data cannot reach the clipboard");
+  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+  await answer(6, null);
   assert.match(environment().textContent!, /Not a git checkout/);
   assert.equal(environment().querySelector('button[aria-label="Copy commit SHA"]'), null);
 } finally {

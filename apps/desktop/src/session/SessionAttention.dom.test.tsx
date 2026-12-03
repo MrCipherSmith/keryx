@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
-import { initialState, newConv, shownView } from "./reducer";
+import { initialState, newConv, reducer, shownView } from "./reducer";
 import type { Subagent } from "./activity";
 
 let React: typeof import("react");
@@ -46,6 +46,8 @@ test("shows pending requests, queued messages and links each current failure to 
   expect(host.textContent).toContain("Provider timed out");
   const links = [...host.querySelectorAll("button")];
   expect(links.length).toBe(2);
+  expect(links.map(button => document.getElementById(button.getAttribute("aria-labelledby")!)?.textContent))
+    .toEqual(["Reviewer failed · first", "Reviewer failed · second"]);
   for (const button of links) await React.act(() => button.click());
   expect(selected).toEqual(["first", "second"]);
 });
@@ -56,4 +58,29 @@ test("an old failure does not need attention in a new turn with no subagents", a
   />));
   expect(host.textContent).toContain("Nothing needs attention");
   expect(host.querySelector("button")).toBeNull();
+});
+
+test("rewinding keeps archived children inspectable without presenting the discarded failure as current", async () => {
+  const sessionId = "current";
+  const old = { ...newConv(sessionId, { replaying: false }), parentTurn: 2, subagents: [agent("obsolete", 2)] };
+  let window = reducer({ ...initialState, shownId: sessionId, convs: { [sessionId]: old } }, { t: "loadStart", sessionId });
+  window = reducer(window, { t: "updates", updates: [
+    { sessionId, at: 1, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Original turn" } } },
+    { sessionId, at: 2, update: { sessionUpdate: "tool_call", toolCallId: "call", title: "spawn_subagent", status: "in_progress" } },
+    { sessionId, at: 3, update: { sessionUpdate: "tool_call_update", toolCallId: "call", status: "failed",
+      rawOutput: "status: timeout\nsubagent retained (sub:1) stopped" } },
+  ] });
+  window = reducer(window, { t: "loadDone", sessionId, show: true });
+  const replay = shownView(window);
+  expect(replay.subagents.map(a => a.id)).toContain("obsolete");
+  const opened: string[] = [];
+  await React.act(() => root.render(<SessionAttention state={replay} permissions={[]} asks={[]} onShowSubagent={id => opened.push(id)} />));
+  const failures = host.querySelectorAll("button");
+  expect(failures.length).toBe(1);
+  await React.act(() => failures[0]!.click());
+  expect(opened).toEqual(["sub:1"]);
+
+  window = reducer(window, { t: "userSent", sessionId, text: "Next turn" });
+  await React.act(() => root.render(<SessionAttention state={shownView(window)} permissions={[]} asks={[]} onShowSubagent={() => {}} />));
+  expect(host.textContent).toContain("Nothing needs attention");
 });

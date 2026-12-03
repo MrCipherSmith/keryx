@@ -1,59 +1,10 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo } from "react";
 import { Icon } from "../components/Icon";
 import { setPrefs } from "../lib/prefs";
-import { gitInfo, openPullRequest, prInfo, type GitInfo, type PrInfo } from "../platform/commands";
-import { CHANGES_REQUESTED_TITLE, ciTitle, prTitle, samePr, threadsTitle } from "./gitPrText";
+import { openPullRequest } from "../platform/commands";
+import { CHANGES_REQUESTED_TITLE, ciTitle, prTitle, threadsTitle } from "./gitPrText";
 
-const POLL_MS = 60_000;
-
-/**
- * The project's branch and its open PR, read on mount, when a turn ends and every minute while
- * the window is visible. Both reads fail quietly: no git or no PR just means nothing to show.
- */
-function useGitStatus(cwd: string, busy: boolean): { git: GitInfo | null; pr: PrInfo | null } {
-  const [git, setGit] = useState<GitInfo | null>(null);
-  const [pr, setPr] = useState<PrInfo | null>(null);
-  const seq = useRef(0);
-
-  useEffect(() => {
-    // A turn's end is when the branch and the PR's checks are most likely to have changed.
-    if (busy) return;
-    let live = true;
-    const refresh = async () => {
-      const mine = ++seq.current;
-      const g = await gitInfo(cwd).catch(() => null);
-      if (!live || mine !== seq.current) return;
-      setGit((old) => (JSON.stringify(old) === JSON.stringify(g) ? old : g));
-      const p = g?.branch ? await prInfo(cwd).catch(() => null) : null;
-      if (!live || mine !== seq.current) return;
-      setPr((old) => (samePr(old, p) ? old : p));
-    };
-    void refresh();
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const start = () => {
-      if (timer === null) timer = setInterval(() => void refresh(), POLL_MS);
-    };
-    const stop = () => {
-      if (timer !== null) clearInterval(timer);
-      timer = null;
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void refresh();
-        start();
-      } else stop();
-    };
-    if (document.visibilityState === "visible") start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      live = false;
-      stop();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [cwd, busy]);
-
-  return { git, pr };
-}
+import type { CheckoutStatus } from "./useCheckoutStatus";
 
 /** The changed-files counter: opens the side panel on the Changes tab. */
 export function ChangedFilesButton({ count }: { count: number }) {
@@ -72,8 +23,7 @@ export function ChangedFilesButton({ count }: { count: number }) {
 }
 
 /** Branch, worktree, PR link, CI dot and review marks, in the composer footer. Renders nothing outside git. */
-export const GitStatus = memo(function GitStatus({ cwd, busy }: { cwd: string; busy: boolean }) {
-  const { git, pr } = useGitStatus(cwd, busy);
+export const GitStatus = memo(function GitStatus({ git, pr }: CheckoutStatus) {
   const name = git?.branch ?? git?.commit?.slice(0, 9);
   if (!git || !name) return null;
   const ci = pr ? ciTitle(pr) : null;

@@ -350,20 +350,18 @@ describe("7 — a late model list reaches sessions left on the launch-only one",
   });
 });
 
-test("model metadata reports the bound effort and publishes a session's explicit override", async () => {
+test("the default editor profile keeps its model contract when reasoning changes", async () => {
   const h = harness({ ...LAUNCH, provider: textProvider("test-model"), turnSettings: { reasoningEffort: "medium" } });
   try {
-    const first = await open(h, h.projectDir);
-    const request = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
-    const second = await h.waitFor(frame => frame.id === request);
-    expect(second.result?.["configOptions"]).toContainEqual(expect.objectContaining({
-      id: "model", _meta: { keryx: { reasoningEffort: "medium" } },
-    }));
-    expect((await prompt(h, first.sessionId, "/reasoning high")).text).toContain("Reasoning effort: high");
-    expect(configUpdatesFor(h, first.sessionId).at(-1)).toContainEqual(expect.objectContaining({
-      id: "model", _meta: { keryx: { reasoningEffort: "high" } },
-    }));
-    expect(configUpdatesFor(h, String(second.result?.["sessionId"]))).toEqual([]);
+    const { sessionId } = await open(h, h.projectDir);
+    const opened = h.frames.find(frame => frame.result?.["sessionId"] === sessionId);
+    expect(opened?.result?.["configOptions"]).toEqual([{
+      id: "model", type: "select", category: "model", currentValue: "test/test-model", name: "Model",
+      description: expect.any(String), options: [{ value: "test/test-model", name: "test-model", description: "test" }],
+    }]);
+    expect((await prompt(h, sessionId, "/reasoning high")).text).toContain("Reasoning effort: high");
+    expect(configUpdatesFor(h, sessionId)).toEqual([]);
+    expect(h.frames.some(frame => frame.params?.update?.sessionUpdate === "session_info_update")).toBe(false);
   } finally {
     await h.end();
   }

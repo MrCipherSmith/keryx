@@ -188,7 +188,15 @@ test("a failure in Info opens the matching subagent detail in Activity", async (
   const attention = document.querySelector('.side-panel [aria-label="Attention"]')!;
   expect(attention.textContent).toContain("Provider timed out");
   expect(attention.textContent).not.toContain("Earlier failure");
-  await click(attention.querySelector('button[aria-label="Open failed subagent reviewer in Activity"]')!);
+  const row = attention.querySelector<HTMLButtonElement>("button")!;
+  expect(document.getElementById(row.getAttribute("aria-labelledby")!)?.textContent).toBe("reviewer failed");
+  expect(document.getElementById(row.getAttribute("aria-describedby")!)?.textContent).toBe("Provider timed out");
+  expect(row.tabIndex).toBe(0);
+  row.focus();
+  expect(document.activeElement).toBe(row);
+  // Native buttons send a click with detail 0 on keyboard activation.
+  await act(() => row.click());
+  expect(document.activeElement?.textContent?.trim()).toBe("All subagents");
   expect(tabBtn("Activity").getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector('.side-panel [data-subagent-detail="a2"]')?.textContent).toContain("Review the release checklist");
 });

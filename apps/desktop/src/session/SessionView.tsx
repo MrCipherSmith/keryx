@@ -14,6 +14,7 @@ import { runningSubagents } from "./activity";
 import { isRunning } from "../acp/providers";
 import { setActivityRunning, useSlot } from "../panels/sideSlots";
 import { clearPicks, onPicksChange, pickLabel, picksBlock, picksOf, removePick } from "../panels/elementPicks";
+import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
 import { GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
@@ -92,6 +93,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const openActivity = useCallback(() => setPrefs({ sidePanel: "activity" }), []);
   const activitySlot = useSlot("activity");
   const infoSlot = useSlot("info");
+  const checkout = useCheckoutStatus(identity || cwd, cwd, visible || (sidePanelVisible && prefs.sidePanel === "info"));
   const changesSlot = useSlot("changes");
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
@@ -499,7 +501,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onCompact={() => void run("/compact")}
             onDetails={() => setPrefs({ sidePanel: "info" })}
           />
-          <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} cwd={cwd} busy={state.busy} />
+          <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} checkout={checkout} />
         </div>
       </section>
       {ask ? (
@@ -542,7 +544,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         : null}
       {prefs.sidePanel === "changes" && changesSlot ? createPortal(
         <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
-      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel state={state} permissions={s.permissions} asks={s.asks} onShowSubagent={showSubagent} cwd={cwd} projectName={projectName} host={host} />, infoSlot) : null}
+      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel git={checkout.git} state={state} permissions={s.permissions} asks={s.asks} onShowSubagent={showSubagent} cwd={cwd} projectName={projectName} host={host} />, infoSlot) : null}
     </div>
   );
 });
@@ -578,8 +580,8 @@ function pairText(p: { inputTokens: number; outputTokens: number }): string {
   return `${formatTokens(p.inputTokens)} in · ${formatTokens(p.outputTokens)} out`;
 }
 
-function UsageFooter({ usage, cwd, busy, githubAccount, onAccountClick }: {
-  usage: Usage | null; cwd: string; busy: boolean;
+function UsageFooter({ usage, checkout, githubAccount, onAccountClick }: {
+  usage: Usage | null; checkout: CheckoutStatus;
   githubAccount?: ProjectGitHubAccount; onAccountClick?: () => void;
 }) {
   const ctx = usage && usage.size > 0 ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : null;
@@ -600,7 +602,7 @@ function UsageFooter({ usage, cwd, busy, githubAccount, onAccountClick }: {
           {usage.cost.amount.toFixed(4)} {usage.cost.currency}
         </span>
       ) : null}
-      <GitStatus cwd={cwd} busy={busy} />
+      <GitStatus {...checkout} />
       {githubAccount && <ProjectGitHubAccountButton account={githubAccount} onOpen={onAccountClick} />}
     </div>
   );

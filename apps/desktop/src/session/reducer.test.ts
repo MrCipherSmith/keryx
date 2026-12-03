@@ -458,3 +458,19 @@ describe("replay: delegate notes kept in the history (spec 3.9.5a)", () => {
     expect(s).toBe(conv);
   });
 });
+
+test("a live reasoning update preserves the model picker and other sessions", () => {
+  const model = { id: "model", name: "Model", type: "select", currentValue: "test/m",
+    options: [{ value: "test/m", name: "M" }, { value: "test/n", name: "N" }], _meta: { keryx: { reasoningEffort: "low" } } };
+  const before = run(twoHeld,
+    { t: "config", sessionId: "s1", configOptions: [model] }, { t: "config", sessionId: "s2", configOptions: [model] });
+  const after = run(before, { t: "updates", updates: [routed("s2", u({
+    sessionUpdate: "session_info_update", title: "Another session", _meta: { keryx: { reasoningEffort: "high" } },
+  }))] });
+  expect(after.convs.s1).toBe(before.convs.s1);
+  expect(after.convs.s2?.title).toBe("Another session");
+  const changed = after.convs.s2?.configOptions[0];
+  expect(changed?._meta?.keryx?.reasoningEffort).toBe("high");
+  expect(changed?.options).toBe(model.options);
+  expect(changed?.currentValue).toBe(model.currentValue);
+});

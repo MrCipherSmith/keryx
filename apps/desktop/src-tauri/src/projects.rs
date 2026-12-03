@@ -1061,6 +1061,26 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn project_activity_decodes_combined_input_and_updates_the_menu_when_one_request_clears() {
+        let mut state = inner(&[("view", "win", "/p", "busy", 1)], &[]);
+        state.by_label.get_mut("view").unwrap().register(Some("/p".into()), Some("current".into()));
+        for (revision, wire, expected) in [
+            (1, "questionAndPermission", SessionStatus::QuestionAndPermission),
+            (2, "question", SessionStatus::Question),
+            (3, "working", SessionStatus::Working),
+        ] {
+            let sessions = serde_json::from_value(serde_json::json!([
+                { "id": "one", "title": "Build", "status": wire }
+            ])).unwrap();
+            assert!(state.by_label.get_mut("view").unwrap().update_sessions("current", revision, sessions));
+            let rows = state.menu_sessions();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].status, expected);
+        }
+    }
+
     #[test]
     fn stale_work_and_menu_reports_cannot_erase_work_or_allow_eviction() {
         let mut i = inner(&[("view", "win", "/p", "idle", 1)], &[]);

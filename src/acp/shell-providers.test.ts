@@ -16,7 +16,7 @@ import { loadShellConfig } from "../lib/shell-config";
 import { acpModelChoice, type AcpModelChoice } from "./models";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
 import { ACP_CLIENT_METHODS } from "./protocol";
-import { shellHarness, type ShellHarness } from "./shell-profile.test-helpers";
+import { shellHarness, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
 import type { Frame } from "./server-harness.test-helpers";
 
 const KEY = "sk-secret-KEY-0123456789-abcdef";
@@ -467,4 +467,61 @@ test("a request before initialize is refused", async () => {
   open.push(h);
   const reply = await call(h, M.providersList, {});
   expect(reply.error?.code).toBe(-32600);
+});
+
+test("reasoning updates only its session while provider discovery is pending, superseded, or unavailable", async () => {
+  const initial = [acpModelChoice("test", "test-model"), acpModelChoice("test", "first")];
+  const fresh = [acpModelChoice("test", "test-model"), acpModelChoice("test", "latest")];
+  let releaseOld!: (choices: AcpModelChoice[]) => void;
+  const old = new Promise<AcpModelChoice[]>(resolve => { releaseOld = resolve; });
+  let listings = 0;
+  const h = await start({
+    models: {
+      choices: async () => {
+        switch (++listings) {
+          case 1: return initial;
+          case 2: return old;
+          case 3: return fresh;
+          default: throw new Error("Catalog offline");
+        }
+      },
+      bind: async () => "No binding needed",
+    },
+    turnSettings: { reasoningEffort: "medium" },
+  }, { fetch: modelsFetch(liveModels("glm-x")) });
+  const first = await h.newSession();
+  const second = await h.newSession();
+  expect(first.result["configOptions"]).toContainEqual(expect.objectContaining({
+    id: "model", _meta: { keryx: { reasoningEffort: "medium" } },
+  }));
+  const connect = () => call(h, M.providersConnect, { providerId: "zai", method: "api-key", apiKey: KEY });
+  try {
+    expect((await connect()).result).toMatchObject({ ok: true });
+    expect(listings).toBe(2);
+    const update = { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: "high" } } };
+    const changed = await call(h, M.command, { sessionId: first.sessionId, name: "reasoning", args: "high" });
+    expect(changed.result?.["text"]).toContain("Reasoning effort: high");
+    expect(h.frames.filter(frame => updateOf(frame)._meta?.keryx?.["reasoningEffort"]).map(frame => frame.params))
+      .toEqual([{ sessionId: first.sessionId, update }]);
+    expect(configUpdates(h)).toEqual([]);
+
+    await call(h, M.providersDisconnect, { providerId: "zai" });
+    await h.waitFor(() => configUpdates(h).length === 2);
+    for (const frame of configUpdates(h)) {
+      expect(modelValues(frame)).toEqual(fresh.map(choice => choice.value));
+      const effort = frame.params?.sessionId === second.sessionId ? "medium" : "high";
+      expect(frame.params?.update).toMatchObject({ configOptions: [{ _meta: { keryx: { reasoningEffort: effort } } }] });
+    }
+    releaseOld(initial);
+    expect((await connect()).result).toMatchObject({ ok: true });
+    expect(listings).toBe(4);
+    const prompt = h.prompt(second.sessionId, "/reasoning low");
+    expect((await h.waitFor(frame => frame.id === prompt)).result?.["stopReason"]).toBe("end_turn");
+    expect(listings).toBe(4);
+    expect(configUpdates(h)).toHaveLength(2);
+    expect(h.frames.some(frame => frame.params?.sessionId === second.sessionId &&
+      updateOf(frame)._meta?.keryx?.["reasoningEffort"] === "low")).toBe(true);
+  } finally {
+    releaseOld(initial);
+  }
 });

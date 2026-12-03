@@ -13,6 +13,7 @@
 // flows://changed. One WebSocket connection is one "window" with its own
 // keryx process. Development only: it listens on loopback and is never bundled.
 
+import { readGitInfo } from "./gitInfo";
 import { reviewBoardArgs } from "./reviewBoard";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { rmSync } from "node:fs";
@@ -818,29 +819,8 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     }
     case "git_repository":
       return gitRepository(await projectCwd(ws.data, cwd));
-    case "git_info": {
-      // Same parse as src-tauri/src/gitinfo.rs, for the browser dev mode.
-      const r = Bun.spawnSync(["git", "status", "--porcelain=v2", "--branch"], { cwd: await projectCwd(ws.data, cwd), env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
-      if (r.exitCode !== 0) return null;
-      const info = { branch: null as string | null, commit: null as string | null, upstream: null as string | null, ahead: 0, behind: 0, changed: 0, worktree: null as string | null };
-      // A linked worktree has its own git dir under the common one: name it after its folder.
-      const dirs = Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"], { cwd: await projectCwd(ws.data, cwd) });
-      if (dirs.exitCode === 0) {
-        const [gitDir, commonDir, top] = dirs.stdout.toString().trim().split("\n");
-        if (gitDir && commonDir && top && gitDir !== commonDir) info.worktree = top.split("/").pop() ?? null;
-      }
-      for (const line of r.stdout.toString().split("\n")) {
-        if (line.startsWith("# branch.head ")) info.branch = line.slice(14) === "(detached)" ? null : line.slice(14);
-        else if (line.startsWith("# branch.oid ")) info.commit = line.slice(13) === "(initial)" ? null : line.slice(13);
-        else if (line.startsWith("# branch.upstream ")) info.upstream = line.slice(18);
-        else if (line.startsWith("# branch.ab ")) {
-          const [a, b] = line.slice(12).split(" ");
-          info.ahead = Number(a?.slice(1)) || 0;
-          info.behind = Number(b?.slice(1)) || 0;
-        } else if (line && !line.startsWith("#")) info.changed += 1;
-      }
-      return info;
-    }
+    case "git_info":
+      return readGitInfo(await projectCwd(ws.data, cwd));
     case "pr_info": {
       // Same summary as src-tauri/src/pullrequest.rs, for the browser dev mode.
       return prInfo(await projectCwd(ws.data, cwd));

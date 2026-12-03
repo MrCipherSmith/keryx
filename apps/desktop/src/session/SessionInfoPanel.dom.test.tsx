@@ -48,7 +48,7 @@ const MODEL = {
 async function mount(sessionId: string | null = ID, sshHost?: string, usage?: import("./reducer").Usage) {
   const state = { ...reducer.shownView(reducer.initialState), sessionId, held: true, configOptions: [MODEL], usage: usage ?? null } as unknown as import("./reducer").SessionState;
   await act(async () =>
-    root.render(React.createElement(ToastProvider, null, React.createElement(SessionInfoPanel, { state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/Users/me/work/app", projectName: "app", host: sshHost }))),
+    root.render(React.createElement(ToastProvider, null, React.createElement(SessionInfoPanel, { git: null, state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/Users/me/work/app", projectName: "app", host: sshHost }))),
   );
 }
 const btn = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -120,7 +120,7 @@ test("Agent follows the shown session's model, effort and permission mode, inclu
   const render = async (configOptions: import("../acp/types").ConfigOption[], modes: import("../acp/types").SessionModeState | null) => {
     const state = { ...reducer.shownView(reducer.initialState), sessionId: ID, configOptions, modes };
     await act(async () => root.render(React.createElement(ToastProvider, null,
-      React.createElement(SessionInfoPanel, { state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/work/app", projectName: "app" }))));
+      React.createElement(SessionInfoPanel, { git: null, state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/work/app", projectName: "app" }))));
     return Object.fromEntries([...host.querySelectorAll('[aria-label="Agent"] .info-row')].map(row => [
       row.querySelector(".info-key")?.textContent, row.querySelector(".info-val")?.textContent,
     ]));

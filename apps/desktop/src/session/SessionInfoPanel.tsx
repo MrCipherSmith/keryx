@@ -1,8 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { ConfigOption } from "../acp/types";
 import { absoluteTime, copyText, formatTokens, relativeTime } from "../lib/format";
-import { desktopVersion, gitInfo, type GitInfo } from "../platform/commands";
-import { projectTarget } from "../shell/projectConfig";
+import { desktopVersion, type GitInfo } from "../platform/commands";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import type { SessionState, TokenPair } from "./reducer";
@@ -13,6 +12,7 @@ import type { PendingAsk, PendingPermission } from "./dialogQueue";
 import { contextFill } from "./ContextMeter";
 
 interface Props {
+  git: GitInfo | null | undefined;
   state: SessionState;
   cwd: string;
   projectName: string;
@@ -53,28 +53,14 @@ function CopyButton({ value, what }: { value: string; what: string }) {
   );
 }
 
-/** Read on mount, when the session changes, and when a turn starts or ends. */
-function useGit(target: string, sessionId: string | null, busy: boolean): GitInfo | null | undefined {
-  const [result, setResult] = useState<{ target: string; git: GitInfo | null }>();
-  useEffect(() => {
-    let live = true;
-    void gitInfo(target).catch(() => null).then(git => {
-      if (live) setResult({ target, git });
-    });
-    return () => { live = false; };
-  }, [target, sessionId, busy]);
-  return result?.target === target ? result.git : undefined;
-}
-
 /** What one session runs in and has used so far: project, branch, model, context and tokens. */
-export const SessionInfoPanel = memo(function SessionInfoPanel({ state, permissions, asks, onShowSubagent, cwd, projectName, host }: Props) {
+export const SessionInfoPanel = memo(function SessionInfoPanel({ git, state, permissions, asks, onShowSubagent, cwd, projectName, host }: Props) {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void desktopVersion().then(version => { if (live) setAppVersion(version); }).catch(() => {});
     return () => { live = false; };
   }, []);
-  const git = useGit(projectTarget({ path: cwd, host }), state.sessionId, state.busy);
   const usage = state.usage;
   const fill = contextFill(usage);
   const ctx = fill ? fill.pct : null;

@@ -17,7 +17,12 @@ The design and its acceptance criteria are in
 
 Click the Keryx icon in the macOS menu bar to see active sessions across open
 local and SSH projects. The number beside the icon counts active sessions.
-Sessions waiting for your input appear first, followed by working sessions
+A `?` means a session has a question for you. An `!` means a session needs
+permission to continue. For example, `2?!` means two active sessions with
+both kinds of input pending, possibly in the same session. Each symbol clears
+when the last request of that kind is answered, declined or cancelled.
+
+Sessions waiting for your input appear first, grouped by what they need, followed by working sessions
 and sessions with background tasks. Choose a session to open it in its project
 window. When the list is empty, the icon stays available without a count.
 
