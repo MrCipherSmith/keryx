@@ -19,6 +19,9 @@ struct MenuState {
 
 fn status_label(status: SessionStatus) -> &'static str {
     match status {
+        SessionStatus::QuestionAndPermission => "Questions and approvals",
+        SessionStatus::Question => "Questions to answer",
+        SessionStatus::Permission => "Approval needed",
         SessionStatus::Waiting => "Waiting for input",
         SessionStatus::Working => "Working",
         SessionStatus::Background => "Background",
@@ -145,9 +148,21 @@ fn indicator(sessions: &[MenuSession]) -> (String, String) {
     if count == 0 { return (String::new(), "Keryx · No active sessions".into()); }
     let noun = if count == 1 { "session" } else { "sessions" };
     let mut tooltip = format!("Keryx · {count} active {noun}");
+    let questions = sessions.iter().filter(|s| matches!(s.status, SessionStatus::Question | SessionStatus::QuestionAndPermission)).count();
+    let approvals = sessions.iter().filter(|s| matches!(s.status, SessionStatus::Permission | SessionStatus::QuestionAndPermission)).count();
+    // The count is always the total number of active sessions. Symbols describe pending input.
+    let mut badge = count.to_string();
+    if questions > 0 {
+        badge.push('?');
+        tooltip.push_str(&format!(" · {questions} with questions"));
+    }
+    if approvals > 0 {
+        badge.push('!');
+        tooltip.push_str(&format!(" · {approvals} awaiting approval"));
+    }
     let waiting = sessions.iter().filter(|s| s.status == SessionStatus::Waiting).count();
     if waiting > 0 { tooltip.push_str(&format!(" · {waiting} waiting for input")); }
-    (count.to_string(), tooltip)
+    (badge, tooltip)
 }
 
 pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -230,6 +245,23 @@ mod tests {
     fn long_remote_folder_keeps_the_ssh_host_visible() {
         let project = "ssh:build-box:/projects/a-folder-name-longer-than-the-available-width";
         assert!(project_label(project, None).ends_with("… (build-box)"));
+    }
+
+    #[test]
+    fn visible_badge_tracks_unanswered_questions_and_pending_permissions() {
+        use SessionStatus::*;
+        let sessions = |states: &[SessionStatus]| states.iter().map(|&s| session(s, "view")).collect::<Vec<_>>();
+        for (states, expected) in [
+            (vec![Working], "1"),
+            (vec![Question, Background], "2?"),
+            (vec![Permission], "1!"),
+            (vec![QuestionAndPermission], "1?!"),
+            (vec![Question, Permission], "2?!"),
+        ] {
+            assert_eq!(indicator(&sessions(&states)).0, expected);
+        }
+        assert_eq!(rows(&sessions(&[Question]))[0], Row::Label("Questions to answer"));
+        assert_eq!(rows(&sessions(&[Permission]))[0], Row::Label("Approval needed"));
     }
 
     #[test]

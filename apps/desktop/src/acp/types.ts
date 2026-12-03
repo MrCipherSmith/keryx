@@ -147,6 +147,11 @@ export interface ConfigOption {
   type: "select" | string;
   currentValue: string;
   options: Array<ConfigSelectOption | ConfigSelectGroup>;
+  _meta?: { keryx?: { reasoningEffort?: string } };
+}
+
+export function modelOption(options: ConfigOption[]): ConfigOption | undefined {
+  return options.find((o) => o.id === "model") ?? options.find((o) => o.category === "model");
 }
 
 /** How the person organised a stored session (`_keryx/session_flags`); ISO times, absent when unset. */
@@ -235,9 +240,16 @@ export type SessionUpdate =
   | { sessionUpdate: "available_commands_update"; availableCommands: AvailableCommand[] }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
   | { sessionUpdate: "config_option_update"; configOptions: ConfigOption[] }
-  | { sessionUpdate: "session_info_update"; title?: string | null; updatedAt?: string | null }
+  | { sessionUpdate: "session_info_update"; title?: string | null; updatedAt?: string | null; _meta?: ConfigOption["_meta"] }
   | { sessionUpdate: "usage_update"; used: number; size: number; cost?: { amount: number; currency: string } | null }
   | { sessionUpdate: string; [k: string]: unknown };
+
+/** Shell agents may include this session's effective effort in an ACP metadata-only update. */
+export function sessionInfoEffort(update: SessionUpdate): string | undefined {
+  if (update.sessionUpdate !== "session_info_update") return undefined;
+  const effort = (update._meta as ConfigOption["_meta"])?.keryx?.reasoningEffort;
+  return typeof effort === "string" && effort ? effort : undefined;
+}
 
 export interface PermissionOption {
   optionId: string;

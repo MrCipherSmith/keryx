@@ -44,7 +44,7 @@ describe("projectInitials", () => {
 
 describe("projectActivity", () => {
   test("a waiting dialog wins over a running turn; nothing live is idle", () => {
-    expect(projectActivity({ a: mark({ busy: true }), b: mark({ waiting: true }) })).toBe("action");
+    expect(projectActivity({ a: mark({ busy: true }), b: mark({ waiting: true, waitingFor: "question" }) })).toBe("action");
     expect(projectActivity({ a: mark({ busy: true }) })).toBe("busy");
     expect(projectActivity({ a: mark({ running: 2 }) })).toBe("busy");
     expect(projectActivity({ a: mark({}) })).toBe("idle");
@@ -60,13 +60,13 @@ describe("activeProjectSessions", () => {
       { sessionId: "idle", cwd: "/work", title: "Previous turn" },
     ].map(session => [session.sessionId, session]));
     expect(activeProjectSessions({
-      wait: mark({ waiting: true, busy: true, running: 2, title: " Live title " }),
+      wait: mark({ waiting: true, waitingFor: "question", busy: true, running: 2, title: " Live title " }),
       turn: mark({ busy: true, running: 1 }),
       task: mark({ running: 1 }),
       idle: mark({}),
       stale: mark({ held: false, running: 2 }),
     }, sessions)).toEqual([
-      { id: "wait", title: "Live title", status: "waiting" },
+      { id: "wait", title: "Live title", status: "question" },
       { id: "turn", title: "Stored working title", status: "working" },
       { id: "task", title: "Untitled session", status: "background" },
     ]);

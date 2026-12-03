@@ -1,5 +1,5 @@
 import { ExternalBadge } from "./ExternalBadge";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TASKS_KILL, TASKS_OUTPUT, isRunning, supportsTasks, type TaskInfo, type TaskOutputResult } from "../acp/providers";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -113,10 +113,16 @@ function StatusDot({ status }: { status: string }) {
 
 function SubagentsTab({ subagents, selected, onSelect }: { subagents: readonly Subagent[]; selected: string | null; onSelect: (id: string | null) => void }) {
   const current = selected ? subagents.find((s) => s.id === selected) : undefined;
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Opening details removes the originating row (including one in Info). Leave the
+    // keyboard at the destination unless another control already owns focus.
+    if (back.current && document.activeElement === document.body) back.current.focus();
+  }, [current?.id]);
   if (current) {
     return (
       <>
-        <button className="btn btn-sm btn-ghost providers-back" onClick={() => onSelect(null)}>
+        <button ref={back} className="btn btn-sm btn-ghost providers-back" onClick={() => onSelect(null)}>
           <Icon name="chevronRight" size={12} className="flip" /> All subagents
         </button>
         <SubagentDetail agent={current} />

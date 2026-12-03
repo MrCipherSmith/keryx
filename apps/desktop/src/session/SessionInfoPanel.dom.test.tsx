@@ -45,10 +45,10 @@ const MODEL = {
   options: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
 };
 
-async function mount(sessionId: string | null = ID) {
-  const state = { ...reducer.shownView(reducer.initialState), sessionId, held: true, configOptions: [MODEL] } as unknown as import("./reducer").SessionState;
-  await act(() =>
-    root.render(React.createElement(ToastProvider, null, React.createElement(SessionInfoPanel, { state, cwd: "/Users/me/work/app", projectName: "app" }))),
+async function mount(sessionId: string | null = ID, sshHost?: string, usage?: import("./reducer").Usage) {
+  const state = { ...reducer.shownView(reducer.initialState), sessionId, held: true, configOptions: [MODEL], usage: usage ?? null } as unknown as import("./reducer").SessionState;
+  await act(async () =>
+    root.render(React.createElement(ToastProvider, null, React.createElement(SessionInfoPanel, { git: null, state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/Users/me/work/app", projectName: "app", host: sshHost }))),
   );
 }
 const btn = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -84,6 +84,12 @@ test("a failed copy says so in an error toast", async () => {
   expect(document.querySelector(".toast-error")!.textContent).toContain("Could not copy the session id");
 });
 
+test("Info identifies the SSH host and shows the last call against its context limit", async () => {
+  await mount(ID, "geekom", { used: 80, size: 200, call: null, turn: null, session: null });
+  expect(host.querySelector('[aria-label="Runtime"]')?.textContent).toContain("SSH · geekom");
+  expect(host.querySelector('[aria-label="Context"] .info-val')?.textContent).toBe("80 / 200 tokens · 40%");
+});
+
 test("with no session there is no Id row and no session id copy button", async () => {
   await mount(null);
   expect(btn("Copy session id")).toBeNull();
@@ -93,4 +99,39 @@ test("info values are on the selectable allowlist", async () => {
   const css = ((await import("../styles.css", { with: { type: "text" } })) as unknown as { default: string }).default;
   const allow = css.slice(css.indexOf("/* Content people read or copy stays selectable. */"), css.indexOf("user-select: text"));
   expect(allow).toContain(".info-val");
+});
+
+test("Info reads the current checkout while busy and copies the complete commit id", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  execFileSync(process.execPath, [fileURLToPath(new URL("../test/session-info-git.fixture.tsx", import.meta.url))], { timeout: 8000 });
+});
+
+test("Agent follows the shown session's model, effort and permission mode, including older ACP metadata", async () => {
+  const model = {
+    ...MODEL, id: "engine", currentValue: "openrouter/vendor/model",
+    options: [{ group: "models", name: "Available models", options: [{ value: "openrouter/vendor/model", name: "Vendor model" }] }],
+    _meta: { keryx: { reasoningEffort: "high" } },
+  };
+  const effort = { id: "thinking", type: "select", category: "thought_level", name: "Thinking", currentValue: "low",
+    options: [{ value: "low", name: "Light" }] };
+  const permission = { id: "access", type: "select", category: "mode", name: "Permissions", currentValue: "ask",
+    options: [{ value: "ask", name: "Ask first" }] };
+  const render = async (configOptions: import("../acp/types").ConfigOption[], modes: import("../acp/types").SessionModeState | null) => {
+    const state = { ...reducer.shownView(reducer.initialState), sessionId: ID, configOptions, modes };
+    await act(async () => root.render(React.createElement(ToastProvider, null,
+      React.createElement(SessionInfoPanel, { git: null, state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/work/app", projectName: "app" }))));
+    return Object.fromEntries([...host.querySelectorAll('[aria-label="Agent"] .info-row')].map(row => [
+      row.querySelector(".info-key")?.textContent, row.querySelector(".info-val")?.textContent,
+    ]));
+  };
+  expect(await render([model, effort, permission], null)).toMatchObject({
+    Provider: "openrouter", Model: "Vendor model", "Reasoning effort": "Light", "Permission mode": "Ask first",
+  });
+  expect(await render([model], { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto approve" }] })).toMatchObject({
+    "Reasoning effort": "high", "Permission mode": "Auto approve",
+  });
+  expect(await render([MODEL], null)).toMatchObject({
+    Provider: "—", Model: "Opus 5.5", "Reasoning effort": "—", "Permission mode": "—",
+  });
 });

@@ -1,3 +1,4 @@
+import type { WaitingFor } from "../session/dialogQueue";
 // Projects kept live in the background (src-tauri/src/projects.rs). Each project runs in its own
 // view inside a host window; switching hides the view you leave (its keryx keeps running) and shows
 // the target's view in the same window. Browser dev mode has one page and no windows: there these
@@ -25,7 +26,7 @@ export interface ProjectExitWork {
 export interface ActiveProjectSession {
   id: string;
   title: string;
-  status: "waiting" | "working" | "background";
+  status: WaitingFor | "waiting" | "working" | "background";
 }
 
 const delivery = new ProjectActivityDelivery(invoke);

@@ -316,8 +316,15 @@ try {
   }
   const composer = host.querySelector<HTMLTextAreaElement>("textarea");
   assert.ok(composer && !composer.disabled, "ACP session composer is ready");
-  await waitFor("separate Desktop and CLI versions in the session footer", () =>
-    host.querySelector(".usage-footer")?.textContent?.includes("Desktop 4.3.2 · CLI 1.0.0") === true);
+  const { getPrefs, setPrefs } = await import("../lib/prefs");
+  const previousPanel = getPrefs().sidePanel;
+  await React.act(() => setPrefs({ sidePanel: "info" }));
+  const runtime = () => host.querySelector('section[aria-label="Runtime"]');
+  await waitFor("the Info panel shows the app and connected CLI versions", () =>
+    runtime()?.textContent?.includes("Keryx Desktop4.3.2Keryx CLI1.0.0") === true);
+  assert.ok(runtime()?.textContent?.includes("ConnectionLocal"));
+  assert.doesNotMatch(host.querySelector(".usage-footer")!.textContent!, /Desktop|CLI/);
+  await React.act(() => setPrefs({ sidePanel: previousPanel }));
   assert.ok(host.textContent?.includes("Choose a GitHub account"));
   await React.act(() => namedButton("Manage GitHub accounts").click());
   assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Integrations");

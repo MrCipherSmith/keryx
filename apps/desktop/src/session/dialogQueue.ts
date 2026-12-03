@@ -15,6 +15,8 @@ export interface PendingAsk {
   resolve: (r: AskUserResult) => void;
 }
 
+export type WaitingFor = "question" | "permission" | "questionAndPermission";
+
 type Entry = ({ kind: "permission" } & PendingPermission) | ({ kind: "ask" } & PendingAsk);
 
 const CANCELLED_PERMISSION: PermissionOutcome = { outcome: "cancelled" };
@@ -53,8 +55,14 @@ export class DialogQueue {
   }
 
   /** Sessions with at least one dialog waiting for the user. */
-  waiting(): Set<string> {
-    return new Set(this.entries.map((e) => e.sessionId));
+  waiting(): Map<string, WaitingFor> {
+    const reasons = new Map<string, WaitingFor>();
+    for (const entry of this.entries) {
+      const reason = entry.kind === "ask" ? "question" : "permission";
+      const previous = reasons.get(entry.sessionId);
+      reasons.set(entry.sessionId, previous && previous !== reason ? "questionAndPermission" : reason);
+    }
+    return reasons;
   }
 
   answerPermission(p: PendingPermission, outcome: PermissionOutcome): void {

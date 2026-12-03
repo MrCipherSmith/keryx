@@ -1,3 +1,5 @@
+import { modelOption, sessionInfoEffort } from "../acp/types";
+import type { WaitingFor } from "./dialogQueue";
 import type {
   AvailableCommand,
   CommandView,
@@ -240,6 +242,10 @@ export interface ConvState {
   interrupted?: boolean;
   /** Number of operator prompts observed in this parent. */
   parentTurn: number;
+  /** After a rewind the archive keeps its own turn numbering. Membership of pre-existing
+   * children in the replayed last turn is known from the transcript. New live children still
+   * use parentTurn, and the override expires on the next parent prompt. */
+  replayedTurn?: { archiveTurn: number; members: ReadonlyMap<string, boolean> };
   /** Children of the parent, including previous turns. */
   subagents: readonly Subagent[];
   /** Background tasks, as last listed by keryx. */
@@ -594,9 +600,15 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       d.configOptions = (u as { configOptions?: ConfigOption[] }).configOptions ?? [];
       return true;
     case "session_info_update": {
-      const t = u.title;
-      if ((t !== null && typeof t !== "string") || t === d.title) return false;
-      d.title = t;
+      const title = u.title;
+      const titleChanged = (typeof title === "string" || title === null) && title !== d.title;
+      if (titleChanged) d.title = title;
+      const effort = sessionInfoEffort(u);
+      if (!effort) return titleChanged;
+      const model = modelOption(d.configOptions);
+      if (!model || model._meta?.keryx?.reasoningEffort === effort) return titleChanged;
+      const updated = { ...model, _meta: { ...model._meta, keryx: { ...model._meta?.keryx, reasoningEffort: effort } } };
+      d.configOptions = d.configOptions.map(option => option === model ? updated : option);
       return true;
     }
     case "usage_update": {
@@ -963,6 +975,13 @@ export function reducer(state: WindowState, a: Action): WindowState {
       if (!replayed) return state;
       const held = state.convs[a.sessionId];
       const loaded = keepLiveRuns(replayed, held?.items ?? []);
+      const subagents = mergeArchivedSubagents(loaded.subagents, held?.subagents ?? a.archive ?? []);
+      const parentTurn = Math.max(loaded.parentTurn, held?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0));
+      let replayedTurn: ConvState["replayedTurn"];
+      if (parentTurn > loaded.parentTurn) {
+        const current = new Set(loaded.subagents.filter(agent => agent.turn === loaded.parentTurn).map(agent => agent.id));
+        replayedTurn = { archiveTurn: parentTurn, members: new Map(subagents.map(agent => [agent.id, current.has(agent.id)])) };
+      }
       const conv: ConvState = {
         ...loaded,
         replaying: false,
@@ -974,8 +993,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
         queue: held?.queue ?? [],
         queuePaused: held?.queuePaused,
         nextId: Math.max(loaded.nextId, held?.nextId ?? 0),
-        subagents: mergeArchivedSubagents(loaded.subagents, held?.subagents ?? a.archive ?? []),
-        parentTurn: Math.max(loaded.parentTurn, held?.parentTurn ?? 0, ...(a.archive ?? []).map(row => row.turn ?? 0)),
+        subagents, parentTurn, replayedTurn,
         tasks: held?.tasks ?? [],
         modes: a.modes ?? loaded.modes,
         configOptions: a.configOptions ?? loaded.configOptions,
@@ -1048,6 +1066,7 @@ export interface SessionMark {
   busy: boolean;
   /** A permission or ask_user dialog waits for the user. */
   waiting: boolean;
+  waitingFor?: WaitingFor;
   held: boolean;
   lostReason: LostReason | null;
   title: string | null;
@@ -1082,6 +1101,8 @@ export interface SessionState {
   configOptions: ConfigOption[];
   plan: PlanEntry[];
   planUpdatedAt: number | null;
+  parentTurn: number;
+  replayedTurnMembers?: ReadonlyMap<string, boolean>;
   turnStartedAt: number | null;
   usage: Usage | null;
   title: string | null;
@@ -1126,6 +1147,8 @@ export function shownView(w: WindowState): SessionState {
     configOptions: c?.configOptions ?? NO_CONFIG,
     plan: c?.plan ?? NO_PLAN,
     planUpdatedAt: c?.planUpdatedAt ?? null,
+    parentTurn: c?.parentTurn ?? 0,
+    replayedTurnMembers: c && c.replayedTurn?.archiveTurn === c.parentTurn ? c.replayedTurn.members : undefined,
     turnStartedAt: c?.turnStartedAt ?? null,
     usage: c?.usage ?? null,
     title: c?.title ?? null,
@@ -1144,8 +1167,14 @@ export function activityCount(c: Pick<ConvState, "subagents" | "tasks">): number
 }
 
 /** Marks for every session the window has, for the sidebar. */
-export function sessionMarks(w: WindowState, waiting: ReadonlySet<string>): Record<string, SessionMark> {
+export function sessionMarks(w: WindowState, waiting: ReadonlyMap<string, WaitingFor>): Record<string, SessionMark> {
   const out: Record<string, SessionMark> = {};
-  for (const [sid, c] of Object.entries(w.convs)) out[sid] = { busy: c.busy || !!c.telegramTurn, waiting: waiting.has(sid), held: c.held, lostReason: c.lostReason, title: c.title, running: activityCount(c), subagents: c.held ? c.subagents : NO_SUBAGENTS };
+  for (const [sid, c] of Object.entries(w.convs)) {
+    const waitingFor = waiting.get(sid);
+    out[sid] = {
+      busy: c.busy || !!c.telegramTurn, waiting: !!waitingFor, waitingFor, held: c.held,
+      lostReason: c.lostReason, title: c.title, running: activityCount(c), subagents: c.held ? c.subagents : NO_SUBAGENTS,
+    };
+  }
   return out;
 }

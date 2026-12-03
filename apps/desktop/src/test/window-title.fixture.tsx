@@ -150,7 +150,7 @@ try {
     }));
   });
   assert.deepEqual(activityReports.at(-1)?.sessions, [
-    { id: saved.sessionId, title: saved.title, status: "waiting" },
+    { id: saved.sessionId, title: saved.title, status: "permission" },
     { id: planning.sessionId, title: planning.title, status: "working" },
   ]);
   await click("Flows", ".project-views button");
@@ -177,6 +177,16 @@ try {
     { id: saved.sessionId, title: saved.title, status: "working" },
     { id: planning.sessionId, title: planning.title, status: "working" },
   ], "Escape dismisses the approval and both turns keep running");
+  await React.act(async () => {
+    await emit("acp://message", JSON.stringify({
+      jsonrpc: "2.0", id: "menu-question", method: "_keryx/ask_user",
+      params: { sessionId: saved.sessionId, question: "Which branch?" },
+    }));
+  });
+  const statusOfSaved = () => activityReports.at(-1)?.sessions.find(s => s.id === saved.sessionId)?.status;
+  assert.equal(statusOfSaved(), "question");
+  await click("Decline", '[role="dialog"] button');
+  assert.equal(statusOfSaved(), "working", "settling the question clears the menu marker during the same turn");
   await React.act(async () => { finishTurn(); });
   assert.deepEqual(activityReports.at(-1)?.sessions, []);
   await React.act(() => setPrefs({ sessionSidebar: true }));

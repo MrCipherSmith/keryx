@@ -34,6 +34,7 @@ import {
   SESSION_FLAGS,
   SESSION_RELEASED,
   SESSION_SHOWN,
+  sessionInfoEffort,
   SESSION_TRASH,
   type CommandEffect,
   type AskUserResult,
@@ -79,9 +80,7 @@ function isLeaseError(e: unknown): boolean {
   return /(^|[^\w-])session-leased([^\w-]|$)/.test(errMessage(e));
 }
 
-export function modelOption(options: ConfigOption[]): ConfigOption | undefined {
-  return options.find((o) => o.id === "model") ?? options.find((o) => o.category === "model");
-}
+export { modelOption } from "../acp/types";
 
 function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -404,7 +403,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         dispatch({ t: "notice", sessionId: u.sessionId, level: "warn", text: "Telegram reply delivery could not be confirmed. The reply is available in Desktop." });
       }
       enqueueUpdate(u);
-      if (u.update.sessionUpdate === "session_info_update") void refreshSessions();
+      if (u.update.sessionUpdate === "session_info_update" &&
+        (u.update.title !== undefined || u.update.updatedAt !== undefined || !sessionInfoEffort(u.update))) void refreshSessions();
     },
     [cwd, dialogs, dispatch, enqueueUpdate, refreshSessions],
   );

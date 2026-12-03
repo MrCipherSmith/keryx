@@ -297,6 +297,7 @@ export const onFlowsChanged = (handler: (p: { cwd: string }) => void) =>
 /** The project's git checkout as the session panel shows it (`git status --porcelain=v2 --branch`). */
 export interface GitInfo {
   branch: string | null;
+  /** Complete HEAD object id when the checkout has a commit. */
   commit: string | null;
   upstream: string | null;
   ahead: number;

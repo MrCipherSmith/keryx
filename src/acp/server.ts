@@ -1613,7 +1613,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   async function configOptionsFor(sessionId: string, method: string): Promise<AcpSessionConfigOption[]> {
     const choices = await modelChoices(sessionId, method);
-    return [acpModelConfigOption(choices, sessionModel(sessionId, method).choice)];
+    const model = sessionModel(sessionId, method);
+    const option = acpModelConfigOption(choices, model.choice);
+    return shellProfile
+      ? [{ ...option, _meta: { keryx: { reasoningEffort: reasoningFor(sessionId, model) ?? "off" } } }]
+      : [option];
   }
 
   /** Build the binding for `choice`, or the reason it cannot run. */
@@ -2279,6 +2283,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           return `Unknown reasoning effort "${args}"; choose one of: ${REASONING_EFFORT_LEVELS.join(", ")}.`;
         }
         reasoningOverrides.set(sessionId, args);
+        if (shellProfile) sendUpdate(sessionId, { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: args } } });
         return `Reasoning effort: ${args}, from the next turn (this session only).`;
       }
       case "status": {

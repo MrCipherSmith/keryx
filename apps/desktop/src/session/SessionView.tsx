@@ -14,6 +14,7 @@ import { runningSubagents } from "./activity";
 import { isRunning } from "../acp/providers";
 import { setActivityRunning, useSlot } from "../panels/sideSlots";
 import { clearPicks, onPicksChange, pickLabel, picksBlock, picksOf, removePick } from "../panels/elementPicks";
+import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
 import { GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
@@ -24,7 +25,7 @@ import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { findCommand } from "../acp/commands";
-import { commitChatAttachments, desktopVersion, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -92,6 +93,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const openActivity = useCallback(() => setPrefs({ sidePanel: "activity" }), []);
   const activitySlot = useSlot("activity");
   const infoSlot = useSlot("info");
+  const checkout = useCheckoutStatus(identity || cwd, cwd, visible || (sidePanelVisible && prefs.sidePanel === "info"));
   const changesSlot = useSlot("changes");
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
@@ -499,7 +501,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onCompact={() => void run("/compact")}
             onDetails={() => setPrefs({ sidePanel: "info" })}
           />
-          <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} cliVersion={state.agentVersion} cwd={cwd} busy={state.busy} />
+          <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} checkout={checkout} />
         </div>
       </section>
       {ask ? (
@@ -542,7 +544,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         : null}
       {prefs.sidePanel === "changes" && changesSlot ? createPortal(
         <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
-      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel state={state} cwd={cwd} projectName={projectName} />, infoSlot) : null}
+      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel git={checkout.git} gitRefreshing={checkout.refreshing} state={state} permissions={s.permissions} asks={s.asks} onShowSubagent={showSubagent} cwd={cwd} projectName={projectName} host={host} />, infoSlot) : null}
     </div>
   );
 });
@@ -578,19 +580,10 @@ function pairText(p: { inputTokens: number; outputTokens: number }): string {
   return `${formatTokens(p.inputTokens)} in · ${formatTokens(p.outputTokens)} out`;
 }
 
-function UsageFooter({ usage, cliVersion, cwd, busy, githubAccount, onAccountClick }: {
-  usage: Usage | null; cliVersion: string | null; cwd: string; busy: boolean;
+function UsageFooter({ usage, checkout, githubAccount, onAccountClick }: {
+  usage: Usage | null; checkout: CheckoutStatus;
   githubAccount?: ProjectGitHubAccount; onAccountClick?: () => void;
 }) {
-  const [appVersion, setAppVersion] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    void desktopVersion().then(version => {
-      if (current) setAppVersion(version);
-    }).catch(() => {});
-    return () => { current = false; };
-  }, []);
-  const versions = [appVersion && `Desktop ${appVersion}`, cliVersion && `CLI ${cliVersion}`].filter(Boolean).join(" · ");
   const ctx = usage && usage.size > 0 ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : null;
   const turnTitle = usage?.turn ? `This turn: ${pairText(usage.turn)}` : undefined;
   return (
@@ -609,9 +602,8 @@ function UsageFooter({ usage, cliVersion, cwd, busy, githubAccount, onAccountCli
           {usage.cost.amount.toFixed(4)} {usage.cost.currency}
         </span>
       ) : null}
-      <GitStatus cwd={cwd} busy={busy} />
+      <GitStatus {...checkout} />
       {githubAccount && <ProjectGitHubAccountButton account={githubAccount} onOpen={onAccountClick} />}
-      {versions && <span className="usage-versions">{versions}</span>}
     </div>
   );
 }

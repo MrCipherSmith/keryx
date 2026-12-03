@@ -349,3 +349,20 @@ describe("7 — a late model list reaches sessions left on the launch-only one",
     expect(configUpdatesFor(h, opened.sessionId)).toHaveLength(0);
   });
 });
+
+test("the default editor profile keeps its model contract when reasoning changes", async () => {
+  const h = harness({ ...LAUNCH, provider: textProvider("test-model"), turnSettings: { reasoningEffort: "medium" } });
+  try {
+    const { sessionId } = await open(h, h.projectDir);
+    const opened = h.frames.find(frame => frame.result?.["sessionId"] === sessionId);
+    expect(opened?.result?.["configOptions"]).toEqual([{
+      id: "model", type: "select", category: "model", currentValue: "test/test-model", name: "Model",
+      description: expect.any(String), options: [{ value: "test/test-model", name: "test-model", description: "test" }],
+    }]);
+    expect((await prompt(h, sessionId, "/reasoning high")).text).toContain("Reasoning effort: high");
+    expect(configUpdatesFor(h, sessionId)).toEqual([]);
+    expect(h.frames.some(frame => frame.params?.update?.sessionUpdate === "session_info_update")).toBe(false);
+  } finally {
+    await h.end();
+  }
+});
