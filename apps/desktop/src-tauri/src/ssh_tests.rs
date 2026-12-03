@@ -149,3 +149,33 @@ exec /bin/sh -c "$2"
     assert!(missing.stdout.is_empty());
     assert_eq!(String::from_utf8(missing.stderr).unwrap(), "Keryx CLI was not found on the remote SSH or login shell PATH.\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn folder_authentication_failure_survives_a_banner_larger_than_the_capture_limit() {
+    use std::{process::Command, time::Duration};
+    use super::{folder_command_error, SshFolderErrorCode, MAX_LIST_BYTES};
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "head -c 600000 /dev/zero | tr '\\000' B >&2; printf '\\nme@fixture: Permission denied (publickey,password).\\n' >&2; exit 255"]);
+    let out = crate::child::run_bounded_with_stderr_tail(cmd, Duration::from_secs(10), MAX_LIST_BYTES + 1).unwrap();
+    assert_eq!(out.stderr.len(), MAX_LIST_BYTES + 1);
+    let error = folder_command_error(out.status.code(), &out.stderr);
+    assert!(matches!(error.code, SshFolderErrorCode::PublicKeyDenied));
+    assert!(error.message.len() <= 1200);
+    assert_eq!(serde_json::to_value(error).unwrap()["code"], "publicKeyDenied");
+}
+
+#[test]
+fn folder_errors_require_an_ssh_exit_and_a_final_publickey_denial() {
+    use super::{folder_command_error, SshFolderErrorCode};
+    let denied = "fixture: Permission denied (publickey).";
+    for (status, stderr) in [
+        (Some(1), denied),
+        (Some(255), "fixture: Permission denied (password,keyboard-interactive)."),
+        (Some(255), "fixture: Permission denied (publickey).\nHost key verification failed."),
+    ] {
+        let error = folder_command_error(status, stderr);
+        assert!(matches!(error.code, SshFolderErrorCode::Other));
+        assert_eq!(error.message, stderr);
+    }
+}

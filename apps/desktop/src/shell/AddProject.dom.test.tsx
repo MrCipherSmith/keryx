@@ -49,6 +49,7 @@ function button(label: string): HTMLButtonElement {
 const click = (label: string) => act(async () => button(label).click());
 const toggle = () => act(async () => input("Connect via SSH").click());
 const home: SshFolders = { path: "/home/dev", parent: "/home", folders: ["work", "docs"] };
+const publicKeyDenied = { code: "publicKeyDenied", message: "SSH public-key authentication was denied." };
 const directory = (path: string, parent: string | null = home.path): SshFolders => ({ path, parent, folders: [] });
 
 test("a relative remote folder explains why it cannot be opened and clears the error for an absolute path", async () => {
@@ -258,4 +259,86 @@ test("can open a known absolute folder when the remote home cannot be listed", a
   await click("Go");
   await click("Open Project");
   expect(opened[0]?.path).toBe("/project");
+});
+
+test("an SSH key can be unlocked after cancellation or a wrong phrase, then the folder opens", async () => {
+  let unlocked = false;
+  const failures = ["SSH key unlock cancelled.", "Check the passphrase and try again."];
+  const opened = await renderDialog({
+    listFolders: async () => {
+      if (!unlocked) throw publicKeyDenied;
+      return home;
+    },
+    unlockKey: async host => {
+      expect(host).toBe("devbox");
+      const failure = failures.shift();
+      if (failure) throw new Error(failure);
+      unlocked = true;
+    },
+  });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  for (const message of [...failures]) {
+    await click("Unlock SSH key…");
+    expect(document.body.textContent).toContain(message);
+    expect(button("Open Project").disabled).toBe(true);
+  }
+  await click("Unlock SSH key…");
+  expect(input("Remote folder").value).toBe(home.path);
+  await click("Open Project");
+  expect(opened).toEqual([{ host: "devbox", path: home.path, name: "dev", references: [] }]);
+});
+
+test("unrelated connection failures do not offer key unlock", async () => {
+  await renderDialog({ listFolders: async () => { throw { code: "other", message: "Banner: Permission denied (publickey,password). Host key verification failed." }; } });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  expect(document.body.textContent).not.toContain("Unlock SSH key");
+});
+
+test("cancelled unlock errors disappear when the failed folder is dismissed or retried", async () => {
+  let denied = true;
+  await renderDialog({
+    listFolders: async (_host, path) => {
+      if (!path) return home;
+      if (denied) throw publicKeyDenied;
+      return directory(path);
+    },
+    unlockKey: async () => { throw new Error("SSH key unlock cancelled."); },
+  });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  await click("work");
+  await click("Unlock SSH key…");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("SSH key unlock cancelled.");
+  await click("Stay here");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(button("Open Project").disabled).toBe(false);
+  await click("work");
+  await click("Unlock SSH key…");
+  denied = false;
+  await click("Retry folder");
+  expect(input("Remote folder").value).toBe("/home/dev/work");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("only a repeat public-key denial after unlock points to the host's SSH agent", async () => {
+  let failure = publicKeyDenied;
+  await renderDialog({
+    listFolders: async () => { throw failure; },
+    unlockKey: async () => {},
+  });
+  await toggle();
+  await write("SSH host alias", "devbox");
+  await click("Connect");
+  await click("Unlock SSH key…");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Check the SSH agent for this host");
+  failure = { code: "other", message: "Cannot read this remote folder." };
+  await click("Unlock SSH key…");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure.message);
+  expect(document.body.textContent).not.toContain("Check the SSH agent for this host");
+  expect(document.body.textContent).not.toContain("Unlock SSH key…");
 });
