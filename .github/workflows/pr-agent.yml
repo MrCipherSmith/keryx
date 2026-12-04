@@ -1,0 +1,51 @@
+name: PR-Agent review (pilot)
+
+# Pilot: an independent LLM review comment on same-repo pull requests, for
+# comparison with keryx's own review. Review only: no /describe (it rewrites the
+# PR description) and no /improve. Does nothing until the ANTHROPIC_KEY
+# repository secret exists, so merging this file cannot turn a check red.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  pr_agent:
+    name: PR-Agent review
+    if: >-
+      github.event.sender.type != 'Bot' && (
+        (github.event_name == 'pull_request'
+          && !github.event.pull_request.draft
+          && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'issue_comment'
+          && github.event.issue.pull_request
+          && github.event.comment.author_association == 'OWNER')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_KEY }}
+    steps:
+      - name: PR-Agent
+        if: env.ANTHROPIC_KEY != ''
+        # Pinned to the v0.50.0 commit: this step runs with a model key and a write token.
+        uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC.KEY: ${{ secrets.ANTHROPIC_KEY }}
+          config.model: "anthropic/claude-sonnet-5"
+          config.fallback_models: '["anthropic/claude-haiku-4-5-20251001"]'
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "false"
+          github_action_config.auto_improve: "false"
