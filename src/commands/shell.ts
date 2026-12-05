@@ -30,6 +30,8 @@ import { describeAutomaticReviewMode } from "./automatic-review";
 import { randomUUID } from "node:crypto";
 import { join as joinPath } from "node:path";
 import * as readline from "node:readline";
+import { menuDecisionHost, menuToolInput } from "../lib/menu-decisions";
+import { readMenuApproval } from "./readline-menu-approval";
 import { createRewindReadlineCommand } from "../rewind/readline-command";
 import { createRewindRecorder, rewindDisabledByEnv } from "../rewind/recorder";
 import { buildBusTools } from "../bus/agent-tools";
@@ -1755,6 +1757,8 @@ export async function runAgentRepl(
   lines: AsyncIterable<string>,
   rich: {
     printPrompt: () => void;
+    /** The real interactive macOS terminal for one-call approval prompts. */
+    decisionTerminal?: readline.Interface;
     safeBoundary: (() => void) | undefined;
     /**
      * Where this REPL's rendered output goes. Omitted in production, which is
@@ -2044,6 +2048,26 @@ export async function runAgentRepl(
     },
     requestApproval: async (tool, input, meta) => {
       stopSpinner();
+      const toolApprovalLine = (): Promise<string | undefined> => {
+        const session = live;
+        if (!rich.decisionTerminal || !session || !leaseWatch.canPersist()) return readLine();
+        const action = menuToolInput(input);
+        const detail = [
+          `Approve ${tool}?`, approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch),
+          ...(meta?.card ?? []), ...(meta?.foreignRoot ? [`Linked project: ${meta.foreignRoot}`] : []),
+          ...(meta?.destructive ? ["Destructive action"] : []),
+          ...(meta?.credentials ? ["Touches Keryx permissions or credentials"] : []),
+          action,
+        ].filter(Boolean).join("\n");
+        return readMenuApproval(rich.decisionTerminal, {
+          source: "shell", sessionId: session.summary.id, title: session.summary.title, project: sessionCwd,
+          kind: "permission", detail, host: menuDecisionHost(),
+          options: [{ id: "allow", label: "Allow once" }, { id: "deny", label: "Deny" }],
+        }, {
+          privateDetails: action === undefined, current: () => live?.summary.id === session.summary.id && leaseWatch.canPersist(),
+          ...(configDir ? { dir: configDir } : {}), ...(rich.signal ? { signal: rich.signal } : {}),
+        });
+      };
       // `agent.ts`'s untrusted-content gate asks the human instead of refusing
       // the call outright, and this line is what makes that prompt answerable:
       // without it the operator is asked about a command the model chose right
@@ -2059,7 +2083,7 @@ export async function runAgentRepl(
         out(`${indentBlock(meta.card.join("\n"), GUTTER)}\n`);
         out(`${GUTTER}${style.dim(approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch))}\n`);
         out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green("confirmed\n") : style.red("declined — nothing changed\n"));
         if (!approved) {
@@ -2084,7 +2108,7 @@ export async function runAgentRepl(
           out(`${GUTTER}${style.yellow("touches the agent's own permission/credential files")}\n`);
         }
         out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
         if (!approved) {
@@ -2112,7 +2136,7 @@ export async function runAgentRepl(
           out(`${GUTTER}${style.yellow("touches the agent's own permission/credential files")}\n`);
         }
         out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
         if (!approved) {
@@ -2134,7 +2158,7 @@ export async function runAgentRepl(
         // enough, because the part that decides whether a third party
         // acts was the part still out of reach.
         return await promptUseToolApproval(
-          { out, readLine: async () => await readLine() },
+          { out, readLine: async () => await toolApprovalLine() },
           input,
           meta,
           catalogResolver(deps.mcpRuntime?.()?.catalog()),
@@ -2147,7 +2171,7 @@ export async function runAgentRepl(
         const preview = input.length > 120 ? `${input.slice(0, 117)}…` : input;
         out(`\n${GUTTER}${style.yellow(`Approve ${tool}?`)} ${style.dim(preview)}\n`);
         out(`${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
         if (!approved) {
@@ -2206,7 +2230,7 @@ export async function runAgentRepl(
         evaled.foreignRoot === undefined;
       const prompt = rememberable ? "[y/N/A=always] " : "[y/N] ";
       out(`\n${GUTTER}${style.yellow(`Run: ${evaled.command}`)} ${style.dim(prompt)}`);
-      const answer = ((await readLine()) ?? "").trim();
+      const answer = ((await toolApprovalLine()) ?? "").trim();
       const always = rememberable && /^a(lways)?$/i.test(answer);
       const approved = always || /^y(es)?$/i.test(answer);
       if (always && approved) {
@@ -5050,6 +5074,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       // `shellHooks` (e.g. `KERYX_HOOKS=off`) both are no-ops, byte-identical
       // to before this task.
       const runRepl = async (session: ShellSessionOpts, readlineInitialPrompt: string | undefined): Promise<void> => {
+        const decisionTerminal = process.platform === "darwin" && process.stdin.isTTY && process.stdout.isTTY && oneShotPrompt === undefined ? rl : undefined;
         const replLines: AsyncIterable<string> =
           oneShotPrompt === undefined ? withInitialLine(readlineInitialPrompt, lineIterator) : sharedLines;
         if (shellHooks !== undefined) {
@@ -5068,7 +5093,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         }
         let endReason = "normal";
         try {
-          await runAgentRepl(replLines, { printPrompt, safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
+          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
         } catch (cause) {
           endReason = "error";
           throw cause;

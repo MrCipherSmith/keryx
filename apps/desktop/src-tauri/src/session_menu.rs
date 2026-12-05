@@ -1,5 +1,8 @@
 //! macOS status item. Build its menu from the live project views on the AppKit thread.
-use crate::projects::{self, MenuSession, SessionStatus};
+pub(crate) mod decisions;
+mod host;
+
+use crate::projects::{self, MenuSession, MenuTarget, SessionStatus};
 use std::{collections::{HashMap, HashSet}, path::Path};
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
 use tauri::{
@@ -16,6 +19,8 @@ const UPDATE_ITEM: &str = "update-keryx-desktop";
 #[derive(Default)]
 struct MenuState {
     scheduled: AtomicBool,
+    stopped: AtomicBool,
+    external: Mutex<Vec<MenuSession>>,
     update_available: AtomicBool,
     rendered: Mutex<(Vec<MenuSession>, bool)>,
 }
@@ -121,7 +126,10 @@ fn rows(sessions: &[MenuSession], update_available: bool) -> Vec<Row> {
         if !rows.is_empty() { rows.push(Row::Separator); }
         rows.push(Row::Label(status_label(group[0].status)));
         for (session, title) in group.iter().zip(session_row_titles(group)) {
-            let id = format!("{SESSION_ITEM_PREFIX}{}/{}", session.view_label, session.id);
+            let id = match &session.target {
+                MenuTarget::Desktop(view) => format!("{SESSION_ITEM_PREFIX}{view}/{}", session.id),
+                MenuTarget::LocalDecision(id) => format!("keryx-decision:{id}"),
+            };
             rows.push(Row::Session { id, title });
         }
     }
@@ -190,6 +198,10 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
                 }
                 return;
             }
+            if let Some(id) = event.id().as_ref().strip_prefix("keryx-decision:") {
+                decisions::open(app, id);
+                return;
+            }
             if let Some((view, session)) = selected_session(event.id().as_ref()) {
                 if let Err(error) = projects::open_menu_session(app, view, session) {
                     eprintln!("Could not open the selected Keryx session: {error}");
@@ -199,9 +211,30 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     app.manage(MenuState::default());
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<MenuState>();
+        let dir = decisions::directory(&handle);
+        while !state.stopped.load(Ordering::Acquire) {
+            let next = decisions::sessions(&dir);
+            let changed = {
+                let mut current = state.external.lock().unwrap();
+                if *current == next { false } else { *current = next; true }
+            };
+            if changed { refresh(&handle); }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
     // Reconcile after both tray and state exist, including updates during startup.
     refresh(app);
     Ok(())
+}
+
+pub(crate) fn shutdown(app: &AppHandle) {
+    if let Some(state) = app.try_state::<MenuState>() {
+        state.stopped.store(true, Ordering::Release);
+    }
+    app.remove_tray_by_id(TRAY_ID);
 }
 
 pub(crate) fn set_update_available(app: &AppHandle, available: bool) {
@@ -220,7 +253,10 @@ pub(crate) fn refresh(app: &AppHandle) {
         let state = handle.state::<MenuState>();
         // Clear before reading: an update arriving during the rebuild schedules another pass.
         state.scheduled.store(false, Ordering::Release);
-        let sessions = projects::menu_sessions(&handle);
+        let mut sessions = projects::menu_sessions(&handle);
+        sessions.extend(state.external.lock().unwrap().iter().cloned());
+        // Desktop rows are already sorted within each group.
+        sessions.sort_by_key(|s| s.status);
         let available = state.update_available.load(Ordering::Acquire);
         {
             let rendered = state.rendered.lock().unwrap();
@@ -248,7 +284,7 @@ mod tests {
 
     fn session(status: SessionStatus, view: &str) -> MenuSession {
         MenuSession {
-            view_label: view.into(), project: "R&D".into(), id: "shared/id".into(),
+            target: MenuTarget::Desktop(view.into()), project: "R&D".into(), id: "shared/id".into(),
             title: "Plan\nnext steps".into(), status,
         }
     }
@@ -262,7 +298,7 @@ mod tests {
         let mut third = second.clone();
         third.id = "second-session".into();
         let mut fourth = third.clone();
-        fourth.view_label = "project-4".into();
+        fourth.target = MenuTarget::Desktop("project-4".into());
         let labels = session_row_titles(&[first, second, third, fourth]);
         assert!(labels[0].starts_with("one/client"));
         assert!(labels[1].starts_with("two/client") && labels[1].contains("shared/id"));

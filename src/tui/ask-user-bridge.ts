@@ -5,25 +5,26 @@
 
 import { randomUUID } from "node:crypto";
 import { ASK_USER_NO_HOST, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
-import { CANCEL_ANSWER, journalAsk, resolveFlowContext, type JournalAskDeps } from "../decisions/service";
+import { CANCEL_ANSWER, journalAsk, resolveFlowContext, type DecisionDialog, type JournalAskHost, type JournalAskDeps } from "../decisions/service";
 import { reviewAutoActive, reviewAutoMayAnswer } from "../review/review-system";
 import { askFloor } from "../review/arbiter-floor";
 import { ENV_AUTONOMOUS_ANSWERS_FILE, answerAutonomously, desktopQuestionRun } from "../review/autonomous-answers";
 import { consultArbiter, installQuestionArbiter } from "../commands/review-arbiter-install";
 
-let host: AskUserFn | undefined;
+let host: JournalAskHost | undefined;
 
-export function setAskUserHost(fn: AskUserFn | undefined): void {
+export function setAskUserHost(fn: JournalAskHost | undefined): void {
   host = fn;
 }
 
 export async function invokeAskUserHost(
   request: Parameters<AskUserFn>[0],
+  dialog?: DecisionDialog,
 ): ReturnType<AskUserFn> {
   if (host === undefined) {
     return ASK_USER_NO_HOST;
   }
-  return host(request);
+  return host(request, dialog);
 }
 
 // Flow 392: where the blind-mode reveal is shown. The TUI registers the

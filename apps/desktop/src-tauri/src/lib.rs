@@ -134,6 +134,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            session_menu::decisions::menu_decision_read,
+            #[cfg(target_os = "macos")]
+            session_menu::decisions::menu_decision_answer,
+            #[cfg(target_os = "macos")]
+            session_menu::decisions::menu_decision_close,
             telegram_channel::telegram_channel_status,
             telegram_channel::telegram_channel_action,
             telegram_serve::telegram_serve_status,
@@ -237,7 +243,7 @@ pub fn run() {
         }
         RunEvent::Exit => {
             #[cfg(target_os = "macos")]
-            handle.remove_tray_by_id(session_menu::TRAY_ID);
+            session_menu::shutdown(handle);
             handle.state::<std::sync::Arc<telegram_serve::TelegramServe>>().shutdown();
             handle.state::<pty::PtyManager>().close_all();
             chromium::engine::close_all(handle);

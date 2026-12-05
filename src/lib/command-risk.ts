@@ -608,6 +608,9 @@ export function isDestructiveCommand(command: string): boolean {
  */
 const CREDENTIAL_MARKERS: readonly string[] = [
   "permissions.json",
+  "menu-decisions",
+  ".answer.json",
+  ".ack.json",
   "auth.json",
   ".local/share/keryx",
   ".config/keryx",

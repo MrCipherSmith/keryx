@@ -1806,3 +1806,23 @@ otuiTest("held text is not delivered after the sink was removed at shutdown", as
   expect(got).toEqual([]);
   h.destroy();
 });
+
+otuiTest("a Desktop response settles only its mounted question and can supply its own answer", async () => {
+  const otui = requireOtui();
+  const h = await mountChrome(otui);
+  let answer!: (value: import("../lib/menu-decisions").MenuDecisionAnswer) => boolean;
+  let closes = 0;
+  try {
+    const question = showComposerChoiceDetailed(otui.core, h.renderer, h.chrome.dock, {
+      title: "Pick a target", body: "Where should the tests run?", cancelId: "cancel",
+      options: [{ id: "local", label: "Local", description: "This machine" }], ownAnswer: {},
+      registerMenuDecision: (_request, select) => { answer = select; return () => { closes++; }; },
+    });
+    await h.flush();
+    expect(answer({ kind: "option", choice: "missing" })).toBe(false);
+    expect(answer({ kind: "own", text: " CI " })).toBe(true);
+    expect(await question).toEqual({ kind: "own", text: "CI" });
+    expect(closes).toBe(1);
+    expect(answer({ kind: "option", choice: "local" })).toBe(false);
+  } finally { h.destroy(); }
+});

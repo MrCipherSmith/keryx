@@ -6,6 +6,8 @@
 // marked in the label; whether it is also pre-selected is a separate flag
 // (`preselected`), which the decision journal's arms vary.
 
+import type { MenuDecisionAnswer } from "../lib/menu-decisions";
+
 /** One selectable answer. */
 export interface ChoiceOption {
   id: string;
@@ -73,6 +75,8 @@ export interface ComposerChoiceRequest {
   signal?: AbortSignal;
   /** Called once the menu is mounted, before it takes keyboard focus. */
   onOpen?: () => void;
+  /** Register only while this specific decision owns the dock. */
+  registerMenuDecision?: (request: ComposerChoiceRequest, answer: (value: MenuDecisionAnswer) => boolean, focus: () => void) => () => void;
   /** A second surface can select a displayed option while this exact dock is open. */
   onSelectReady?: (select: (id: string) => boolean) => void;
   /**
@@ -707,6 +711,7 @@ function presentComposerChoice(
       }
     };
 
+    let unregisterMenuDecision: (() => void) | undefined;
     let settled = false;
     const onAbort = (): void => {
       finish(request.cancelId, "abort");
@@ -864,6 +869,8 @@ function presentComposerChoice(
 
     function cleanup(): void {
       closed = true;
+      unregisterMenuDecision?.();
+      unregisterMenuDecision = undefined;
       choiceOrigin.delete(dock);
       unsub();
       unsubPaste();
@@ -917,7 +924,16 @@ function presentComposerChoice(
       }, 0);
     }
 
+    const focusDecision = (): void => {
+      if (!settled && !modalHides(r, dock)) (ownInput ?? optionsScroll).focus();
+    };
     const onKey = (key: KeypressEvent): void => {
+      if (request.registerMenuDecision && key.name === "f6" && !modalHides(r, dock)) {
+        focusDecision();
+        key.preventDefault();
+        key.stopPropagation();
+        return;
+      }
       if (!key.ctrl && typeof key.sequence === "string" && key.sequence.length === 1 && key.sequence >= " ") {
         lastTypedAt = Date.now();
       }
@@ -1090,6 +1106,17 @@ function presentComposerChoice(
       scrollableSubtitle: hasScrollableSubtitle,
       acceptDelayMs,
     });
+    unregisterMenuDecision = request.registerMenuDecision?.(request, (answer) => {
+      if (settled || request.signal?.aborted) return false;
+      if (answer.kind === "own") {
+        if (!ownEnabled || !answer.text.trim()) return false;
+        settle({ kind: "own", text: answer.text.trim() }, "desktop");
+      } else {
+        if (!request.options.some(option => option.id === answer.choice)) return false;
+        finish(answer.choice, "desktop");
+      }
+      return true;
+    }, focusDecision);
     request.onSelectReady?.((id) => {
       if (settled || request.signal?.aborted || !request.options.some((option) => option.id === id)) return false;
       finish(id, "remote");
