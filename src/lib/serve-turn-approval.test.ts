@@ -4,7 +4,10 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { resolveLocalProfile } from "../harness/policy/profiles";
+import { writeOwnerOnlyFileAtomic } from "./config-dir";
 import { createApprovalBroker, type ApprovalBroker } from "./serve-approvals-broker";
 import { answerApproval, listApprovals, readApproval } from "./serve-approvals-store";
 import { CountingExecutor, makeDirs, registryOf, ScriptedProvider, tool, waitFor, type Dirs } from "./serve-approvals.test-helpers";
@@ -79,6 +82,33 @@ describe("an ask creates a pending record, waits, and continues on an answer", (
 
     answerApproval(id, "deny", "test", dirs.configDir);
     await running;
+  });
+
+  test.skipIf(process.platform !== "darwin")("the menu can answer one delivered serve approval and closes when its waiter resolves", async () => {
+    const sessionId = randomUUID();
+    const running = turn(broker(), { sessionId });
+    const approvalId = await firstPending();
+    try {
+      const directory = join(dirs.configDir, "menu-decisions");
+      const files = readdirSync(directory).filter(name => name.endsWith(".json"));
+      expect(files).toHaveLength(1);
+      const entry = JSON.parse(readFileSync(join(directory, files[0]!), "utf8"));
+      expect(entry).toMatchObject({
+        source: "serve", sessionId, project: dirs.project, kind: "permission", approvalId,
+      });
+      expect(entry.detail).toContain("write_note");
+      expect(entry.allowFreeform).toBe(false);
+      expect(entry.options.map((option: { id: string }) => option.id)).toEqual(["allow", "deny"]);
+      writeOwnerOnlyFileAtomic(join(directory, `${entry.id}.answer.json`), JSON.stringify({ kind: "option", choice: "allow" }));
+      await waitFor(() => executor.invocations.length === 1);
+      const resolved = readApproval(approvalId, dirs.configDir);
+      expect(resolved.ok && resolved.value.answeredBy).toBe("local-desktop");
+    } finally {
+      answerApproval(approvalId, "deny", "test", dirs.configDir);
+      await running;
+    }
+    expect(readdirSync(join(dirs.configDir, "menu-decisions")).filter(name => /^[0-9a-f-]{36}\.json$/.test(name))).toEqual([]);
+    expect(executor.invocations).toEqual([{ tool: "write_note", input: { body: "x" } }]);
   });
 
   test("an allow lets the call run exactly once and the turn completes with the resolution recorded", async () => {

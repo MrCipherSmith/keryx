@@ -463,6 +463,72 @@ otuiTest("Work diagnostics record completed rows without their text", async () =
   });
 });
 
+otuiTest("Work focuses the current session decision without answering it, through queue changes and abort", async () => {
+  const otui = requireOtui();
+  const { showComposerChoiceDetailed } = await import("./composer-choice");
+  const { mountSidebarCards } = await import("./sidebar-cards");
+  const { createSidebarGeometry } = await import("./sidebar-geometry");
+  await withTmpDir(async (configDir) => {
+    const geo = createSidebarGeometry({ columns: 140, configDir, mode: "default" });
+    const h = await mountChrome(otui, geo);
+    const opened: string[] = [];
+    const host = mountSidebarCards(otui.core, h.renderer, h.chrome.sidebarTop, {
+      geometry: geo, snapshot: () => ({ approvalsPending: 2 }), onOpenCard: id => opened.push(id),
+    });
+    const signal = new AbortController();
+    const choose = (title: string, question = false) => showComposerChoiceDetailed(otui.core, h.renderer, h.chrome.dock, {
+      title, cancelId: "cancel", options: [{ id: "yes", label: "Yes", description: "" }],
+      registerMenuDecision: (request, _answer, focus) => host.showDecision(request.title, focus), signal: signal.signal, ...(question ? { ownAnswer: {} } : {}),
+    });
+    const sidebar = () => sidebarRows(h).join("\n");
+    try {
+      await h.flush();
+      expect(sidebar()).not.toContain("Нужно ваше решение");
+      const question = choose("Which checkout?", true);
+      const approval = choose("Approve the patch?");
+      await h.flush();
+      expect(sidebar()).toContain("Нужно ваше решение");
+      expect(sidebar()).toContain("Which checkout?");
+      expect(sidebar()).not.toContain("Approve the patch?");
+      const row = byId(h, "sb-work-decision");
+      h.chrome.input.focus();
+      await h.mockMouse.click(row.x, row.y);
+      await h.flush();
+      expect(h.renderer.currentFocusedRenderable?.id).toStartWith("ch-opts-scroll-");
+      h.mockInput.pressTab();
+      await h.flush();
+      h.chrome.input.focus();
+      h.mockInput.pressKey("\x1b[17~"); // F6
+      await h.flush();
+      expect(h.renderer.currentFocusedRenderable?.id).toStartWith("ch-own-input-");
+      await h.mockInput.typeText("current");
+      h.mockInput.pressEnter();
+      await h.flush();
+      expect(await question).toEqual({ kind: "reason", id: "yes", reason: "current" });
+      await h.flush();
+      expect(sidebar()).toContain("Approve the patch?");
+      geo.setMode("rail");
+      await h.flush();
+      expect(sidebar()).toContain("T!");
+      const work = byId(h, "sb-card-work");
+      h.chrome.input.focus();
+      await h.mockMouse.click(work.x, work.y);
+      await h.flush();
+      expect(opened).toEqual([]);
+      expect(h.renderer.currentFocusedRenderable?.id).toStartWith("ch-opts-scroll-");
+      signal.abort();
+      expect(await approval).toEqual({ kind: "id", id: "cancel" });
+      geo.setMode("default");
+      await h.flush();
+      expect(sidebar()).not.toContain("Нужно ваше решение");
+    } finally {
+      signal.abort();
+      host.destroy();
+      h.destroy();
+    }
+  });
+});
+
 otuiTest("Work item click opens a temporary tab and cleans up on return", async () => {
   const otui = requireOtui();
   const g = await loadGeometry();

@@ -5,6 +5,21 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.69] - 2026-12-05
+
+**Keryx Desktop 0.2.33** bundles Keryx CLI 0.4.69.
+
+### Added
+
+- Activity shows questions and command approvals waiting in the current session.
+- The macOS menu bar lists pending questions and approvals from standalone Keryx sessions. Select a request to open its terminal session or answer it in Desktop.
+- Optional explanations can be answered or skipped in the same place as the question.
+
+### Fixed
+
+- iTerm2 focus is retried once after a timeout before Desktop opens the request.
+- Resolving a question or approval removes only its own entry, including when several sessions share a project.
+
 ## [0.4.68] - 2026-12-04
 
 **Keryx Desktop 0.2.32** bundles Keryx CLI 0.4.68.

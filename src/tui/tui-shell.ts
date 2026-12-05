@@ -97,6 +97,7 @@ import { approvalCauseLine, causeOfMeta, type ApprovalCause } from "../commands/
 import { describeApprovalForTopic, mirrorUndeliveredNote, operatorCardTooLongForTopic, RemoteBridge, type RemoteStatus, TG_SOURCE } from "../remote/shell-bridge";
 import type { LiveShellShare } from "../lib/hub-machine/live-shell-share";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellUsage } from "../remote-control/live-shell";
+import { menuDecisionHost, menuToolInput, publishMenuDecision } from "../lib/menu-decisions";
 import { looksLikeSecret, redactSensitiveText } from "../security/service";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { exportCallerSession } from "../lib/caller-session";
@@ -449,6 +450,7 @@ import {
 } from "./tui-session-lease";
 import { DECISION_SOURCES } from "../decisions/service";
 import { raceAskUser } from "./ask-user-race";
+import type { DecisionDialog, JournalAskHost } from "../decisions/service";
 import { askUserSessionId, journaledPick, lastAskUserDecisionId, setAskUserHost, setAskUserNotice } from "./ask-user-bridge";
 import { createHerdrReporter, herdrStateFor } from "./herdr-report";
 import { createAgentHostStatus } from "./agent-host-status";
@@ -1784,6 +1786,7 @@ export async function pickShellApproval(
   credentials = false,
   ui: {
     onOpen?: () => void;
+    registerMenuDecision?: NonNullable<ComposerChoiceRequest["registerMenuDecision"]>;
     onSelectReady?: NonNullable<ComposerChoiceRequest["onSelectReady"]>;
     signal?: AbortSignal;
   } = {},
@@ -1877,6 +1880,7 @@ export async function pickShellApproval(
     ...(context !== undefined ? { context } : {}),
     cancelId: "deny",
     options,
+    ...(ui.registerMenuDecision ? { registerMenuDecision: ui.registerMenuDecision } : {}),
     ...(ui.onOpen !== undefined ? { onOpen: ui.onOpen } : {}),
     ...(ui.onSelectReady !== undefined ? { onSelectReady: ui.onSelectReady } : {}),
     ...(ui.signal !== undefined ? { signal: ui.signal } : {}),
@@ -4551,6 +4555,7 @@ export async function launchTuiAgentShell(opts: {
     resolveDone = resolve;
   });
   let uid = 0;
+  let closeMenuDecision: (() => void) | undefined;
   // Surfaces this pane's lifecycle to a herdr workspace (working/idle/blocked).
   // No-op unless the shell was launched inside a herdr pane.
   const herdr = createHerdrReporter();
@@ -4765,6 +4770,7 @@ export async function launchTuiAgentShell(opts: {
         stopProjectContextFeed?.();
         liveOps?.dispose();
         destroyed = true; // review r1 F6: the in-flight join (if any) must leave(), not paint
+        closeMenuDecision?.();
         void closeHubShare();
         foregroundOperation.cancel("renderer destroyed");
         foregroundOperation.dispose();
@@ -5652,6 +5658,7 @@ export async function launchTuiAgentShell(opts: {
           const preview = request.task.length > 80 ? `${request.task.slice(0, 77)}…` : request.task;
           const id = await chrome.withOverlay(() =>
             showComposerChoice(otui, r, chrome.dock, {
+              registerMenuDecision: menuDecision("permission", `${request.agentId} (sandbox: ${request.sandbox ?? "read-only"})\n${request.task}`),
               title: `Run the external agent ${request.agentId}?`,
               subtitle: preview,
               cancelId: "deny",
@@ -5728,6 +5735,31 @@ export async function launchTuiAgentShell(opts: {
         }
       });
     };
+
+    const showActivityDecision: NonNullable<ComposerChoiceRequest["registerMenuDecision"]> = (request, _answer, focus) =>
+      sidebarCards.showDecision(request.body ?? [request.title, request.subtitle].filter(Boolean).join(" · "), focus);
+
+    // A queued ask or approval gets a unique menu item when it actually owns the dock.
+    function menuDecision(kind: "question" | "permission", context?: string, privateDetails = false, dialog?: DecisionDialog): NonNullable<ComposerChoiceRequest["registerMenuDecision"]> {
+      return (request, answer, focus) => {
+        const closeActivity = showActivityDecision(request, answer, focus);
+        const session = liveSession;
+        if (destroyed || !session || !sessionLease.canPersist()) return closeActivity;
+        const options = request.options.filter(option => kind === "question" ||
+          !["always-exact", "always-prefix", "trust-mcp"].includes(option.id));
+        const detail = [...new Set([request.title, request.body, request.subtitle, context].filter(Boolean))].join("\n");
+        const closeMenu = publishMenuDecision({
+          source: "shell", sessionId: session.summary.id, project: sessionCwd, title: session.summary.title,
+          kind, detail, host: menuDecisionHost(), options, allowFreeform: kind === "question" && !!request.ownAnswer,
+        }, { privateDetails, ...(dialog && { dialog }), onAnswer: value => !destroyed && liveSession.summary.id === session.summary.id && sessionLease.canPersist() && answer(value) });
+        const close = (): void => { closeActivity(); closeMenu(); };
+        closeMenuDecision = close;
+        return () => {
+          if (closeMenuDecision === close) closeMenuDecision = undefined;
+          close();
+        };
+      };
+    }
 
     // Flow 273 (specification §5.1): the bus join's `status()` callback reads
     // these on every heartbeat/poll rather than re-deriving them — the SAME
@@ -6336,6 +6368,7 @@ export async function launchTuiAgentShell(opts: {
       });
       const id = await chrome.withOverlay(() =>
         showComposerChoice(otui, r, chrome.dock, {
+          registerMenuDecision: menuDecision("permission", card.join("\n")),
           title: dialog.title,
           subtitle: cardTitle === undefined ? card[0] ?? "" : card[card.length - 1] ?? "",
           cancelId: dialog.no.id,
@@ -6377,6 +6410,7 @@ export async function launchTuiAgentShell(opts: {
       setMainAgent("blocked", "approval", { kind: "permission", text: card[0] ?? "Send this message to the model?" });
       const id = await chrome.withOverlay(() =>
         showComposerChoice(otui, r, chrome.dock, {
+          registerMenuDecision: menuDecision("permission", card.join("\n")),
           title: "Send this message to the model?",
           subtitle: card[0] ?? "",
           cancelId: "cancel",
@@ -6460,6 +6494,14 @@ export async function launchTuiAgentShell(opts: {
     const requestApprovalLocally: LocalApproval = async (tool, inputJson, meta, race) => {
       closeHistory();
       const dockSignal = race?.signal ?? foregroundOperation.signal;
+      const inputDetail = menuToolInput(inputJson);
+      const approvalDetail = [
+        approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch),
+        ...(meta?.foreignRoot ? [`Linked project: ${meta.foreignRoot}`] : []),
+        ...(meta?.destructive ? ["Destructive action"] : []),
+        ...(meta?.credentials ? ["Touches Keryx permissions or credentials"] : []),
+        tool, inputDetail,
+      ].join("\n");
       const hubControls = (summary: string, allowOption: string, eligible: boolean) => {
         const turnId = currentHubTurn();
         let presented: typeof hubApprovalDock;
@@ -6564,6 +6606,7 @@ export async function launchTuiAgentShell(opts: {
         addCauseLine(tool, meta);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title:
               mode === "read_only"
                 ? meta?.hookAsk === true ? "Spawn read-only subagent? (policy hook asked)"
@@ -6643,6 +6686,7 @@ export async function launchTuiAgentShell(opts: {
         const hub = hubControls(patch, "allow", meta !== undefined && !meta.destructive && !meta.credentials && !meta.publishLease);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title: "Approve apply_patch?",
             subtitle: "Diff shown above · Esc denies",
             cancelId: "deny",
@@ -6728,6 +6772,7 @@ export async function launchTuiAgentShell(opts: {
         addCauseLine(tool, meta);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title: described.title,
             // Names the tool and the server and NOTHING the model supplied,
             // so no payload prefix can occupy the line read first.
@@ -6811,6 +6856,7 @@ export async function launchTuiAgentShell(opts: {
         addCauseLine(tool, meta);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title: "Approve codex elicitation?",
             subtitle: elicitationSubtitle,
             cancelId: "deny",
@@ -6919,6 +6965,7 @@ export async function launchTuiAgentShell(opts: {
           destructive,
           meta?.credentials === true,
           {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             onOpen: () => {
               chrome.blurComposer();
               race?.opened();
@@ -7106,10 +7153,7 @@ export async function launchTuiAgentShell(opts: {
     io.requestApproval = trackApproval(mirrorApprovalToTopic(requestApprovalLocally));
 
     /** Host for ask_user — Claude-style options docked above the composer. */
-    const askUserInteractive = async (req: {
-      question: string;
-      options: Array<{ id: string; label: string; description: string; recommended?: boolean; preselected?: boolean }>;
-    }): Promise<AskUserAnswer> => {
+    const askUserInteractive: JournalAskHost = async (req, dialog): Promise<AskUserAnswer> => {
       closeHistory();
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
       setMainAgent("blocked", "ask", { kind: "question", text: req.question });
@@ -7130,6 +7174,7 @@ export async function launchTuiAgentShell(opts: {
         dock: (dockSignal) =>
           chrome.withOverlay(() =>
             showComposerChoiceDetailed(otui, r, chrome.dock, {
+              registerMenuDecision: menuDecision("question", undefined, false, dialog),
               title: "Question",
               body: req.question,
               subtitle: "Pick an option, or type your own answer · Esc cancels",
@@ -8902,6 +8947,7 @@ export async function launchTuiAgentShell(opts: {
           let blockedByOpenDialog = false;
           const confirmId = await chrome.withOverlay(() =>
             showComposerChoice(otui, r, chrome.dock, {
+              registerMenuDecision: showActivityDecision,
               title: "Switch to auto mode?",
               subtitle:
                 "Skips confirmation for EVERY action, including destructive commands. " +
@@ -12087,6 +12133,7 @@ export async function launchTuiAgentShell(opts: {
     // herdr-core: remove the status first (sync, never throws, no-op outside a herdr-core pane), so a
     // slow or failing teardown await below cannot leave a stale `working`/`blocked` in the core.
     hostStatus.exit();
+    closeMenuDecision?.();
     const preservation = await finalizeShell?.();
     // Flow 376: closing the shell deregisters from serve, which archives the topic (flow 419).
     // Idempotent: the destroy hook above usually started it already.

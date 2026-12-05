@@ -39,6 +39,8 @@ import type { SecurityService } from "../security/types";
 import { createLearningObservationSink } from "../learning/service";
 import { createShellImpactEvidenceProvider } from "./impact-evidence-hook-adapter";
 import type { ApprovalBroker } from "./serve-approvals-broker";
+import { answerApproval } from "./serve-approvals-store";
+import { publishMenuDecision } from "./menu-decisions";
 import { listProjects } from "./project-registry";
 import {
   appendTurnEvent,
@@ -791,6 +793,7 @@ export async function runRemoteTurn(input: RunTurnInput): Promise<RunTurnOutput>
     ...(broker !== undefined
       ? {
           approver: async (request) => {
+            let dismissMenuDecision: (() => void) | undefined;
             const outcome = await broker.request({
               turnId,
               sessionId,
@@ -798,9 +801,29 @@ export async function runRemoteTurn(input: RunTurnInput): Promise<RunTurnOutput>
               risk: request.risk,
               callFingerprint: request.actionFingerprint,
               floors: request.floors,
-              deliver: (view) => emitForced("approval.pending", { approvalId: view.approvalId }),
+              deliver: (view) => {
+                emitForced("approval.pending", { approvalId: view.approvalId });
+                dismissMenuDecision = publishMenuDecision({
+                  source: "serve",
+                  sessionId,
+                  project: input.project,
+                  title: sessionId,
+                  kind: "permission",
+                  detail: [view.summary, view.scope, view.consequence].join("\n"),
+                  approvalId: view.approvalId,
+                  options: [{ id: "allow", label: "Allow once" }, { id: "deny", label: "Deny" }],
+                  allowFreeform: false,
+                }, {
+                  ...(input.dir === undefined ? {} : { dir: input.dir }),
+                  onAnswer(answer) {
+                    if (answer.kind !== "option" || (answer.choice !== "allow" && answer.choice !== "deny")) return false;
+                    // The same atomic, expiry-checked one-call answer as the local approvals CLI.
+                    return answerApproval(view.approvalId, answer.choice, "local-desktop", input.dir).kind === "applied";
+                  },
+                });
+              },
               resolved: (approvalId, resolution) => emitForced("approval.resolved", { approvalId, resolution }),
-            });
+            }).finally(() => dismissMenuDecision?.());
             resolvedApprovals.push({ approvalId: outcome.approvalId, resolution: outcome.resolution });
             if (!outcome.approved) {
               approvalDenial.first ??= outcome;

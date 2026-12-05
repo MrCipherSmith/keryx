@@ -24,7 +24,20 @@ when the last request of that kind is answered, declined or cancelled.
 
 Sessions waiting for your input appear first, grouped by what they need, followed by working sessions
 and sessions with background tasks. Choose a session to open it in its project
-window. While Desktop is running, **Quit Keryx** is available even with no active
+window.
+
+Standalone `keryx shell` sessions and local `keryx serve` turns also appear
+when they need a decision. Run the updated CLI and Desktop under the same
+macOS account. Choose a **Shell** row to go to its terminal pane when the host
+supports it (Herdr, iTerm2 or Orca). For other hosts and **Serve** rows,
+Desktop opens the pending request in its own window. Select an answer and
+press **Send answer**. When the shell asks for an optional reason, the same
+window shows a text field. Choose **Send reason** to record your explanation
+or **Skip** to finish without one. If you close the window while the reason is
+pending, selecting the session in the macOS menu reopens the reason in Desktop.
+Requests whose full details can only be reviewed in the shell direct you there.
+
+While Desktop is running, **Quit Keryx** is available even with no active
 sessions. Quitting removes the icon. When the release check finds a newer
 Desktop version, **Update and Relaunch Keryx** appears in the same menu.
 

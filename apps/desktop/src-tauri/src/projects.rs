@@ -175,9 +175,16 @@ pub struct ActiveSession {
 }
 
 #[cfg(target_os = "macos")]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum MenuTarget {
+    Desktop(String),
+    LocalDecision(String),
+}
+
+#[cfg(target_os = "macos")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MenuSession {
-    pub view_label: String,
+    pub target: MenuTarget,
     /// Full native project identity, including the host for SSH projects.
     pub project: String,
     pub id: String,
@@ -407,12 +414,12 @@ impl Inner {
         for (view_label, entry) in &self.by_label {
             let Some(cwd) = self.selectable_project(entry) else { continue };
             rows.extend(entry.sessions.iter().map(|s| MenuSession {
-                view_label: view_label.clone(), project: cwd.to_owned(), id: s.id.clone(),
+                target: MenuTarget::Desktop(view_label.clone()), project: cwd.to_owned(), id: s.id.clone(),
                 title: s.title.clone(), status: s.status,
             }));
         }
-        rows.sort_by(|a, b| (a.status, &a.project, &a.title, &a.view_label, &a.id)
-            .cmp(&(b.status, &b.project, &b.title, &b.view_label, &b.id)));
+        rows.sort_by(|a, b| (a.status, &a.project, &a.title, &a.target, &a.id)
+            .cmp(&(b.status, &b.project, &b.title, &b.target, &b.id)));
         rows
     }
 }
@@ -1314,8 +1321,8 @@ mod tests {
         state.by_label.get_mut("remote").unwrap().sessions.push(session(SessionStatus::Waiting));
         let rows = state.menu_sessions();
         assert_eq!(rows.len(), 2);
-        assert_eq!((&*rows[0].project, &*rows[0].view_label, rows[0].status), ("ssh:dev:/srv/client", "remote", SessionStatus::Waiting));
-        assert_eq!((&*rows[1].project, &*rows[1].view_label), ("/work/client", "local"));
+        assert_eq!((&*rows[0].project, &rows[0].target, rows[0].status), ("ssh:dev:/srv/client", &MenuTarget::Desktop("remote".into()), SessionStatus::Waiting));
+        assert_eq!((&*rows[1].project, &rows[1].target), ("/work/client", &MenuTarget::Desktop("local".into())));
         assert!(state.has_menu_session("remote", "same-id"));
         assert!(!state.has_menu_session("remote", "finished"));
         state.by_label.get_mut("remote").unwrap().sessions.clear();

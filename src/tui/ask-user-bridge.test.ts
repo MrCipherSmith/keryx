@@ -169,10 +169,19 @@ test("F-005: with the subsample switch unset, a followed recommendation in the s
   await withSubsampleOn(async () => {
     await pinSalt(true);
     const questions: string[] = [];
-    setAskUserHost(async (request) => (questions.push(request.question), questions.length === 1 ? "a" : "least risk"));
+    const dialogs: Array<{ id: string; step: string } | undefined> = [];
+    setAskUserHost(async (request, dialog) => {
+      dialogs.push(dialog);
+      questions.push(request.question);
+      return questions.length === 1 ? "a" : "least risk";
+    });
     expect(await journaledAskUser(root)({ question: "Pick", options: OPTIONS })).toBe("a");
     expect(questions).toHaveLength(2);
     expect(questions[1]).toContain("Why this choice?");
+    const questionDialog = dialogs[0];
+    if (!questionDialog) throw new Error("Missing question dialog");
+    expect(questionDialog.step).toBe("question");
+    expect(dialogs[1]).toEqual({ id: questionDialog.id, step: "reason" });
     const lines = (await readFile(path.join(root, ".metaproject", "data", "decisions", "journal.jsonl"), "utf8")).trim().split("\n");
     expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({ kind: "open", reasonRequested: true, reasonPrompt: true });
     expect(JSON.parse(lines[lines.length - 1] ?? "{}")).toMatchObject({ kind: "reason", reason: "least risk" });

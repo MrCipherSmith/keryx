@@ -1,3 +1,6 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { MenuDecision } from "./session/MenuDecision";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ToastProvider } from "./components/Toasts";
@@ -17,6 +20,6 @@ import "./styles/panels.css";
 // No StrictMode: its dev-only double mount would start and stop keryx twice.
 createRoot(document.getElementById("root")!).render(
   <ToastProvider>
-    <App />
+    {isTauri() && getCurrentWebview().label.startsWith("decision-") ? <MenuDecision /> : <App />}
   </ToastProvider>,
 );

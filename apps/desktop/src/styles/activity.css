@@ -122,3 +122,19 @@
 .run-section { display: grid; gap: 4px; min-width: 0; }
 .run-section-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
 .run-text { margin: 0; padding: var(--sp-2); max-height: 320px; overflow: auto; background: var(--bg-sunken); border-radius: var(--r-md); font: var(--fs-sm) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.menu-decision-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.menu-decision-options {
+  display: grid;
+  gap: var(--sp-3);
+  border: 0;
+  padding: 0;
+}
+.menu-decision-options legend { margin-bottom: var(--sp-2); }
+.menu-decision-options label { display: flex; align-items: baseline; gap: var(--sp-2); }
+.menu-decision-options small { display: block; white-space: pre-wrap; }
+.menu-decision-options textarea { width: 100%; min-height: 72px; }
