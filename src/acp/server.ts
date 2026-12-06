@@ -46,6 +46,7 @@ import {
   type TrashOptions,
 } from "../session/organize";
 import { sessionDir } from "../session/paths";
+import { emitSessionSyncSignal } from "../session/sync/signal";
 
 /** Titles a session carries before anything has named it. */
 const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Untitled", ""]);
@@ -1067,8 +1068,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * LOGIC-W7-R3-001).
    */
   function teardownSession(sessionId: string, endReason: string): Promise<void> {
-    const lease = registry.get(sessionId)?.lease;
+    const held = registry.get(sessionId);
+    const lease = held?.lease;
     const telegramRelease = lease === undefined ? undefined : telegramBindings.release(sessionId, lease);
+    // Session sync: read before the release forgets the session. A session on its way to the trash is not announced,
+    // nor is one whose open failed: the client was never told it is open.
+    if (shellProfile && held !== undefined && endReason !== TRASHED_END_REASON && endReason !== OPEN_FAILED_END_REASON && registry.canPersist(sessionId)) {
+      emitSessionSyncSignal({ type: "session-finalized", handle: held.handle, surface: "desktop", interactive: true });
+    }
     registry.release(sessionId);
     lastUsed.delete(sessionId);
     for (const [dir, owner] of planDirSessions) {
@@ -2980,6 +2987,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         archive: archive.messages,
       });
       registry.updateHandle(sessionId, updatedHandle);
+      if (shellProfile) emitSessionSyncSignal({ type: "turn-completed", handle: updatedHandle, surface: "desktop", interactive: true });
       if (!turn.cancelled && finalText.trim()) mirror(finalText, true);
       if (bound?.launch.flow) settleIssueTurn(state.handle.dir);
       const pendingIssuePreparation = bound && (launchId !== undefined || resumePreparation)
