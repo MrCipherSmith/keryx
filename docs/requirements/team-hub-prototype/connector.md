@@ -6,12 +6,12 @@ Run the new source checkout/release CLI with Bun. An older installed `keryx` doe
 bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts --help
 ```
 
-The examples below use `keryx hub`; substitute the standalone invocation above, without the `hub` word. Always run from the checkout you intend to bind/change.
+The examples below use `keryx hub`; substitute the standalone invocation above, without the `hub` word. The exception is `import`: it needs the secret scan of the full Keryx installation, so the standalone client refuses it and does not list it in its help. Always run from the checkout you intend to bind/change.
 
 ```bash
 export KERYX_HUB_TOKEN='<human or agent bootstrap token>'
 keryx hub connect --url http://127.0.0.1:7331 --project '<project ID>'
-keryx hub import
+keryx hub import            # full Keryx installation only
 keryx hub sync
 keryx hub submit --message 'Implement selected specification'
 keryx hub pull
@@ -21,9 +21,22 @@ keryx hub fetch --delivery '<published delivery ID>'
 
 `--token-env NAME` overrides the credential environment variable on each client command. Tokens stay in the environment; they are never saved in the checkout. The authoritative explicit binding is permission 0600 under `$XDG_CONFIG_HOME/keryx/hub/bindings/` (default `~/.config`), keyed by absolute checkout path. `.metaproject/hub.json` is a credential-free checkout hint. A cloned/copied hint does not authorize sending a credential to its URL: each checkout must explicitly connect. Existing bindings cannot silently change project/URL. Separate worktrees and clones receive distinct checkout IDs. Git common-directory is recorded only as a hint; it never auto-binds a clone. Remote Hub URLs require HTTPS; HTTP is allowed for loopback and SSH-tunnel use. Redirects are refused.
 
-`import` reads Markdown only below `openspec/specs`, `openspec/changes`, and `.metaproject/wiki`, without invoking/installing OpenSpec. Symlinks, paths escaping the checkout, documents over 1 MiB and more than 10,000 documents fail visibly. Requests batch at most 500 documents and approximately 8 MiB of encoded JSON. A later batch can fail after earlier ones succeeded; rerun imports reconcile stable paths and do not invent approvals. Existing canonical content changes become proposals.
+`import` reads Markdown only, below fixed checkout roots, without invoking/installing OpenSpec. The root decides the document kind; where roots nest, the longest matching root wins:
 
-`sync` refreshes the shared `$XDG_CACHE_HOME/keryx/hub/<server-project-hash>/context.json` cache (default `~/.cache`). All explicitly connected clones/worktrees for that server/project share it. It preserves existing `.metaproject/index.md` content and adds/replaces only the `keryx:hub` block; first insertion makes an adjacent timestamped backup. It does not rewrite the local wiki tree. Treat the cache as canonical context, not an approval inferred from imported Markdown. Inspect/commit intended tracked index changes before code pull.
+| Root | Kind | File types |
+|---|---|---|
+| `openspec/specs`, `openspec/changes` | `spec` | `.md` |
+| `.metaproject/wiki/decisions` | `decision` | `.md` |
+| rest of `.metaproject/wiki` | `wiki` | `.md` |
+| `.metaproject/memory` | `memory` | `.md` |
+| `.metaproject/rules`, `.metaproject/skills/project-rules` | `rule` | `.md`, `.mdc` |
+| rest of `.metaproject/skills`, `.metaproject/project-skills` | `skill` | `.md` |
+
+Nothing else under `.metaproject` is read: not `data`, `runtime`, `core`, `flows`, `reviews`, `jobs`, `context-operations`, `health`, `hooks`, the configuration JSON files or `hub.json`. Non-Markdown files inside the roots (skill scripts, schemas) are skipped, so a skill arrives as its Markdown instructions only. Symlinks, paths escaping the checkout, documents over 1 MiB and more than 10,000 documents fail visibly. Requests batch at most 500 documents and approximately 8 MiB of encoded JSON. A later batch can fail after earlier ones succeeded; rerun imports reconcile stable paths and do not invent approvals. Existing canonical content changes become proposals. A document's kind is fixed at its first import: a later import under another kind is refused, except that a decision page the Hub already stores as `wiki` stays `wiki`.
+
+Every document is scanned for secrets on the client before anything is uploaded. A document with a secret finding, or one whose scan fails, is not uploaded. The JSON result lists it under `withheld` with its path, kind, reason (`secret-finding` or `scan-failed`) and matched policy ids, never the matched value, and one line per withheld document goes to standard error. The other documents are imported and the exit code stays 0. The secrets policy and the rule detectors are on for this scan even if the project's security configuration turns them off; the entropy detector follows the project's configuration. The scan lives in the full Keryx installation; the standalone client package does not contain it, which is why `import` is refused there.
+
+`sync` refreshes the shared `$XDG_CACHE_HOME/keryx/hub/<server-project-hash>/context.json` cache (default `~/.cache`) with documents of every kind. Synced rules and skills stay in that cache: nothing installs them into a checkout's `.metaproject`. All explicitly connected clones/worktrees for that server/project share it. It preserves existing `.metaproject/index.md` content and adds/replaces only the `keryx:hub` block, which names the document kinds the cache holds; first insertion makes an adjacent timestamped backup. It does not rewrite the local wiki tree. Treat the cache as canonical context, not an approval inferred from imported Markdown. Inspect/commit intended tracked index changes before code pull.
 
 `submit` reads all tracked regular files from the working tree, including binary data/executable mode, and sends a full initial snapshot followed by changed/deleted entries. It rejects unresolved index entries, symlinks, submodules, unsafe paths and snapshots exceeding 5,000 files/20 MiB. Stage new paths with Git before submitting; untracked/ignored files are not source files. Missing tracked files represent deletion. Credentials and the checkout binding should stay untracked. API writes carry idempotency keys and use the server's exact revision responses; a network failure requires checking Hub history before repeating a submit because client-side pending operation recovery is not implemented.
 
