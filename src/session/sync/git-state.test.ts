@@ -1,0 +1,172 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, test } from "bun:test";
+import { collectCheckoutGitState, normalizeGitRemote } from "./git-state";
+
+const run = promisify(execFile);
+
+// Assembled at run time: no literal in this file has the shape of a credential.
+const PASSWORD = ["fixture", "pass", "9".repeat(6)].join("-");
+const TOKEN = `gh${"p_"}${"Zq4".repeat(12)}`;
+
+describe("normalizeGitRemote", () => {
+  const table: ReadonlyArray<readonly [string, string | undefined]> = [
+    ["https://git.example.test/org/repo.git", "git.example.test/org/repo"],
+    ["https://git.example.test/org/repo", "git.example.test/org/repo"],
+    ["https://git.example.test/org/repo/", "git.example.test/org/repo"],
+    ["https://git.example.test/org/repo.git/", "git.example.test/org/repo"],
+    ["HTTPS://Git.Example.TEST/Org/Repo.git", "git.example.test/Org/Repo"],
+    [`https://fixture-user:${PASSWORD}@git.example.test/org/repo.git`, "git.example.test/org/repo"],
+    [`https://${TOKEN}@git.example.test/org/repo.git`, "git.example.test/org/repo"],
+    [`https://git.example.test/org/repo.git?token=${TOKEN}#frag`, "git.example.test/org/repo"],
+    ["ssh://git@git.example.test:2222/org/repo.git", "git.example.test:2222/org/repo"],
+    ["ssh://git@git.example.test:22/org/repo.git", "git.example.test/org/repo"],
+    ["ssh://git@git.example.test/org/repo.git", "git.example.test/org/repo"],
+    ["https://git.example.test:443/org/repo.git", "git.example.test/org/repo"],
+    ["https://git.example.test:8443/org/repo.git", "git.example.test:8443/org/repo"],
+    ["git@git.example.test:org/repo.git", "git.example.test/org/repo"],
+    ["git@Git.Example.Test:org/sub/repo", "git.example.test/org/sub/repo"],
+    ["git.example.test:org/repo.git", "git.example.test/org/repo"],
+    [`fixture-user:${PASSWORD}@git.example.test:org/repo.git`, "git.example.test/org/repo"],
+    ["git://git.example.test/org/repo", "git.example.test/org/repo"],
+    ["git+ssh://git@git.example.test/org/repo.git", "git.example.test/org/repo"],
+    ["ssh://git@[2001:db8::1]:2222/org/repo.git", "[2001:db8::1]:2222/org/repo"],
+    ["  https://git.example.test/org/repo.git\n", "git.example.test/org/repo"],
+    // Local, file and unparseable remotes carry no shareable identity.
+    ["/srv/git/repo.git", undefined],
+    ["./repo", undefined],
+    ["../repo.git", undefined],
+    ["~/repo", undefined],
+    ["file:///srv/git/repo.git", undefined],
+    ["C:\\git\\repo", undefined],
+    ["C:/git/repo", undefined],
+    ["c:repo", undefined],
+    ["ftp://git.example.test/org/repo.git", undefined],
+    ["https://git.example.test", undefined],
+    ["https://git.example.test/", undefined],
+    ["https:///org/repo", undefined],
+    [`fixture-user:${PASSWORD}@git.example.test`, undefined],
+    ["repo", undefined],
+    ["", undefined],
+    ["   ", undefined],
+    ["https://git.example.test/org/re po", undefined],
+  ];
+
+  for (const [input, expected] of table) {
+    test(`${JSON.stringify(input.replace(PASSWORD, "<password>").replace(TOKEN, "<token>"))} -> ${String(expected)}`, () => {
+      expect(normalizeGitRemote(input)).toBe(expected);
+    });
+  }
+
+  test("no normalized remote carries a credential, a scheme or user info", () => {
+    for (const [input] of table) {
+      const normalized = normalizeGitRemote(input);
+      if (normalized === undefined) continue;
+      expect(normalized).not.toContain(PASSWORD);
+      expect(normalized).not.toContain(TOKEN);
+      expect(normalized).not.toContain("fixture-user");
+      expect(normalized).not.toContain("@");
+      expect(normalized).not.toContain("://");
+      expect(normalized.endsWith(".git")).toBe(false);
+      expect(normalized.endsWith("/")).toBe(false);
+    }
+  });
+
+  test("an input that does not parse is never echoed back", () => {
+    const odd = `weird-scheme://fixture-user:${PASSWORD}@git.example.test/org/repo`;
+
+    expect(normalizeGitRemote(odd)).toBeUndefined();
+  });
+});
+
+describe("collectCheckoutGitState", () => {
+  const roots: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  async function tempDir(): Promise<string> {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "keryx-sync-git-")));
+    roots.push(root);
+    return root;
+  }
+
+  // Hooks and signing are switched off per command: a machine-wide git template may install a
+  // hook that refuses fixture identities, and nothing here depends on one.
+  const git = (cwd: string, ...args: string[]): Promise<{ stdout: string }> =>
+    run(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Sync Fixture", "-c", "user.email=sync-fixture@example.test", ...args],
+      { cwd },
+    );
+
+  test("a directory outside any work tree has no git state", async () => {
+    expect(await collectCheckoutGitState(await tempDir())).toBeUndefined();
+  });
+
+  test("a directory that does not exist has no git state and does not throw", async () => {
+    expect(await collectCheckoutGitState(path.join(await tempDir(), "missing"))).toBeUndefined();
+  });
+
+  test("a repository with no commit reports its branch and no head", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+
+    expect(await collectCheckoutGitState(repo)).toEqual({ branch: "trunk", dirty: false });
+  });
+
+  test("remote, branch, head and the uncommitted-changes flag of a committed checkout", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, "a.txt"), "one\n");
+    await git(repo, "add", "a.txt");
+    await git(repo, "commit", "-q", "--no-verify", "-m", "first");
+    await git(repo, "remote", "add", "origin", `https://fixture-user:${PASSWORD}@Git.Example.Test/Org/Repo.git`);
+    const head = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
+
+    const clean = await collectCheckoutGitState(repo);
+
+    expect(clean).toEqual({ remote: "git.example.test/Org/Repo", branch: "trunk", head, dirty: false });
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
+    expect(JSON.stringify(clean)).not.toContain(PASSWORD);
+
+    await writeFile(path.join(repo, "a.txt"), "two\n");
+    expect((await collectCheckoutGitState(repo))?.dirty).toBe(true);
+  });
+
+  test("an untracked file counts as an uncommitted change", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, "new.txt"), "x\n");
+
+    expect((await collectCheckoutGitState(repo))?.dirty).toBe(true);
+  });
+
+  test("a detached head has no branch; without origin the first remote is used", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, "a.txt"), "one\n");
+    await git(repo, "add", "a.txt");
+    await git(repo, "commit", "-q", "--no-verify", "-m", "first");
+    await git(repo, "remote", "add", "upstream", "git@git.example.test:org/upstream.git");
+    await git(repo, "checkout", "-q", "--detach");
+    const head = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
+
+    expect(await collectCheckoutGitState(repo)).toEqual({ remote: "git.example.test/org/upstream", head, dirty: false });
+  });
+
+  test("a subdirectory of the checkout reports the checkout's state", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, "a.txt"), "one\n");
+    await git(repo, "add", "a.txt");
+    await git(repo, "commit", "-q", "--no-verify", "-m", "first");
+    await mkdir(path.join(repo, "nested", "deeper"), { recursive: true });
+
+    expect(await collectCheckoutGitState(path.join(repo, "nested", "deeper"))).toMatchObject({ branch: "trunk", dirty: false });
+  });
+});
