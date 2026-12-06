@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { authorizeAgentRequest } from "../agent-credentials";
 import type { Principal } from "../contracts";
-import { fail } from "../domain";
+import { HubFailure, fail } from "../domain";
 import {
   EMPTY_ARCHIVE_DIGEST,
   SESSION_LIST_DEFAULT_LIMIT,
@@ -66,6 +66,8 @@ type Dependencies = {
   limits: SessionSyncLimits;
   /** Sessions one retention sweep turn tombstones; the default is `RETENTION_SWEEP_BATCH`. */
   sweepBatchSize?: number;
+  /** True once the Hub is closing: a sweep then starts no further batch and touches no storage. */
+  stopped?: () => boolean;
 };
 
 /** A refusal with the structured error body of plan.md section 6. */
@@ -121,7 +123,7 @@ function classify(path: string[]): Route | undefined {
  */
 export function createSessionSyncHttp(dependencies: Dependencies) {
   const { store, authenticate, checkOrigin, serialized, now, respond, limits } = dependencies;
-  const sweepBatchSize = dependencies.sweepBatchSize ?? RETENTION_SWEEP_BATCH;
+  const sweepBatchSize = Math.max(1, Math.trunc(dependencies.sweepBatchSize ?? RETENTION_SWEEP_BATCH));
   const repository = store.sessionSync;
   const stamp = (): string => new Date(now()).toISOString();
 
@@ -253,6 +255,24 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     return { lines, contextLines, requestDigest: sha256(canonicalJson({ route: kind, body: folded })) };
   }
 
+  /**
+   * The refusals that need no line, decided before the per-line pass so that a caller who may not write the
+   * session, or who sends too many lines, costs the Hub no more than reading the body. A read outside the
+   * queue: the same checks run again, authoritatively, inside it. Sync being disabled is refused here only
+   * when no receipt exists, because a retried operation still gets its receipt back.
+   */
+  function precheck(actor: Principal, projectId: string, sessionId: string, kind: Upload["kind"], parsed: { installationId: string; operationId: string; lines?: readonly unknown[]; context?: { lines: readonly unknown[] } }): void {
+    const session = authorizeSession(actor, projectId, sessionId, kind, parsed.installationId);
+    if (!repository.receipts.get(sessionId, parsed.operationId)) requireSyncEnabled(projectId);
+    const sent = parsed.lines?.length ?? 0;
+    if (sent > limits.maxArchiveLines) {
+      const actual = (kind === "append" ? session.nextSeq : 0) + sent;
+      refuse(413, "sync-limit-exceeded", "The archive would exceed the session sync line limit", { limit: { kind: "archive-lines", max: limits.maxArchiveLines, actual } });
+    }
+    const contextSent = parsed.context?.lines.length ?? 0;
+    if (contextSent > limits.maxArchiveLines) refuse(413, "sync-limit-exceeded", "The context window exceeds the session sync line limit", { limit: { kind: "archive-lines", max: limits.maxArchiveLines, actual: contextSent } });
+  }
+
   /** Steps 1 to 11 of plan.md section 6, inside the caller's transaction. */
   function applyUpload(actor: Principal, projectId: string, sessionId: string, upload: Upload): Response {
     const action: SessionAction = upload.kind;
@@ -295,6 +315,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     let prepared: Upload;
     if (kind === "append") {
       const parsed = parseAppend(body);
+      precheck(identity.actor, projectId, sessionId, kind, parsed);
       prepared = {
         kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration,
         expectedNextSeq: parsed.expectedNextSeq, expectedPrefixDigest: parsed.expectedPrefixDigest, rawLines: parsed.lines,
@@ -310,6 +331,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       };
     } else if (kind === "replace") {
       const parsed = parseReplace(body);
+      precheck(identity.actor, projectId, sessionId, kind, parsed);
       prepared = {
         kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, rawLines: parsed.lines, context: parsed.context,
         ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
@@ -318,6 +340,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       };
     } else {
       const parsed = parseContextRequest(body);
+      precheck(identity.actor, projectId, sessionId, kind, parsed);
       prepared = {
         kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, rawLines: [], context: parsed.context,
         run: (checked, operation, at) => repository.putContext(sessionId, { context: checked.context!, operation, now: at }),
@@ -524,14 +547,26 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       }
     },
 
-    /** Tombstones the sessions past the Hub retention in batches, each in its own turn of the mutation queue so requests run between them. Returns the sessions tombstoned. */
+    /**
+     * Tombstones the sessions past the Hub retention in batches: one turn of the mutation queue per batch, and
+     * a turn of the event loop between two batches, so that requests are read and answered while a backlog is
+     * worked off. It stops, with what it has done, when the Hub is stopping. Returns the sessions tombstoned.
+     */
     async sweepRetention(at: Date = new Date(now())): Promise<number> {
       let total = 0;
-      while (true) {
-        const swept = await serialized(async () => sweepBatch(at));
+      while (!dependencies.stopped?.()) {
+        let swept: number;
+        try {
+          swept = await serialized(async () => (dependencies.stopped?.() ? 0 : sweepBatch(at)));
+        } catch (error) {
+          if (error instanceof HubFailure && error.code === "hub-stopping") return total;
+          throw error;
+        }
         total += swept;
         if (swept < sweepBatchSize) return total;
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
+      return total;
     },
   };
 }

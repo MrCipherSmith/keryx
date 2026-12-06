@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
-  DEFAULT_MAX_OWNER_BYTES, EMPTY_ARCHIVE_DIGEST, EMPTY_CONTEXT_DIGEST, contextDigest, extendPrefixDigest, hubSessionSyncSettingsPath, projectSessionSyncSettingsPath, syncedSessionAppendPath, syncedSessionArchivePath,
+  DEFAULT_MAX_OWNER_BYTES, EMPTY_ARCHIVE_DIGEST, EMPTY_CONTEXT_DIGEST, LINE_MAX_DEPTH, SESSION_LIST_DEFAULT_LIMIT, SESSION_LIST_MAX_LIMIT, contextDigest, extendPrefixDigest, hubSessionSyncSettingsPath, projectSessionSyncSettingsPath, syncedSessionAppendPath, syncedSessionArchivePath,
   syncedSessionContextPath, syncedSessionPath, syncedSessionReplacePath, syncedSessionsListPath, syncedSessionsPath, syncedSessionVisibilityPath,
   type AppendRequest, type ArchiveResponse, type ContextRequest, type ContextResponse, type CreateSyncedSessionRequest, type HubSessionSyncSettings, type ProjectSessionSyncSettings,
   type ReplaceRequest, type SessionLine, type SessionTombstone, type SyncCounters, type SyncedSession, type SyncedSessionMeta, type SyncLimitDetail, type SyncReceipt,
@@ -135,6 +135,27 @@ function client(ctx: Context, headers: Record<string, string> = ctx.owner, insta
     remove() { return call(syncedSessionPath(projectId, state.id), "DELETE").then(parse); },
   };
   return api;
+}
+
+/** A line the Hub's per-line pass can be told apart by: it carries `probe: true`. */
+const probe = (count: number): SessionLine[] => Array.from({ length: count }, (_, n) => ({ type: "message", content: `probe ${n}`, probe: true }));
+
+/**
+ * Runs `action` and counts the probe lines the Hub serialised meanwhile: the
+ * per-line pass calls `JSON.stringify` on each line. Build request bodies
+ * before calling it, because a client digest also serialises its lines.
+ */
+async function probed<T>(action: () => Promise<T>): Promise<{ result: T; seen: number }> {
+  const original = JSON.stringify as (...args: unknown[]) => string;
+  let seen = 0;
+  const spy = spyOn(JSON, "stringify").mockImplementation(((value: unknown, ...rest: unknown[]) => {
+    if (value !== null && typeof value === "object" && (value as { probe?: unknown }).probe === true) seen += 1;
+    return original(value, ...rest);
+  }) as typeof JSON.stringify);
+  try {
+    const result = await action();
+    return { result, seen };
+  } finally { spy.mockRestore(); }
 }
 
 type Rows = { entries: number; contexts: number; receipts: number; record: Record<string, unknown> };
@@ -519,6 +540,70 @@ describe("limits", () => {
     const hub = (await (await owner.call(hubSessionSyncSettingsPath(), "GET")).json()) as HubSessionSyncSettings;
     expect(hub.limits).toEqual({ maxRequestBytes: 1500, maxLineBytes: 600, maxArchiveLines: 5, maxOwnerBytes: DEFAULT_MAX_OWNER_BYTES });
   });
+
+  describe("work before authorization", () => {
+    const send = async (owner: ReturnType<typeof client>, path: string, body: unknown) => parse(await owner.call(path, "POST", body));
+
+    test("a caller who cannot write the session is refused before any of its lines is processed", async () => {
+      const owner = client(ctx);
+      await owner.create();
+      const accepted = owner.appendBody(probe(2));
+      const control = await probed(() => send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), accepted));
+      expect(control.result.status).toBe(200);
+      expect(control.seen).toBeGreaterThan(0);
+
+      const intruder = client(ctx, ctx.member);
+      intruder.state.id = owner.state.id;
+      intruder.state.counters = { ...owner.state.counters };
+      const hidden = await probed(() => send(intruder, syncedSessionAppendPath(ctx.projectId, owner.state.id), { ...intruder.appendBody([], { resultPrefixDigest: undefined as unknown as string }), lines: probe(3) }));
+      expect(hidden.result.status).toBe(404);
+      expect(hidden.seen).toBe(0);
+
+      const ghost = client(ctx);
+      const missing = await probed(() => send(ghost, syncedSessionAppendPath(ctx.projectId, randomUUID()), { ...ghost.appendBody([], { resultPrefixDigest: undefined as unknown as string }), lines: probe(3) }));
+      expect(missing.result.status).toBe(404);
+      expect(missing.seen).toBe(0);
+
+      const elsewhere = client(ctx, ctx.owner, "installation-two");
+      elsewhere.state.id = owner.state.id;
+      elsewhere.state.counters = { ...owner.state.counters };
+      const otherInstallation = await probed(() => send(elsewhere, syncedSessionAppendPath(ctx.projectId, owner.state.id), { ...elsewhere.appendBody([], { resultPrefixDigest: undefined as unknown as string }), lines: probe(3) }));
+      expect(otherInstallation.result.body.error?.code).toBe("not-origin-installation");
+      expect(otherInstallation.seen).toBe(0);
+    });
+
+    test("an upload of more lines than the archive allows is refused before any line is processed", async () => {
+      const owner = client(ctx);
+      await owner.create();
+      const noDigest = { resultPrefixDigest: undefined as unknown as string };
+      const bodies: [string, unknown][] = [
+        [syncedSessionAppendPath(ctx.projectId, owner.state.id), { ...owner.appendBody([], noDigest), lines: probe(6) }],
+        [syncedSessionReplacePath(ctx.projectId, owner.state.id), { ...owner.replaceBody([], noDigest), lines: probe(6) }],
+        [syncedSessionContextPath(ctx.projectId, owner.state.id), { ...owner.contextBody([]), context: { contextVersion: 1, lines: probe(6) } }],
+      ];
+      for (const [path, body] of bodies) {
+        const refused = await probed(() => send(owner, path, body));
+        expect([path, refused.result.status, refused.result.body.error?.limit]).toEqual([path, 413, { kind: "archive-lines", max: 5, actual: 6 }]);
+        expect([path, refused.seen]).toEqual([path, 0]);
+      }
+    });
+
+    test("an upload to a project with sync disabled is refused before any line is processed, unless its receipt exists", async () => {
+      const owner = client(ctx);
+      await owner.create();
+      const first = owner.appendBody(probe(1));
+      expect((await send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), first)).status).toBe(200);
+      const next = { ...owner.appendBody([], { resultPrefixDigest: undefined as unknown as string }), expectedNextSeq: 1, lines: probe(2) };
+      expect((await ctx.h.call(hubSessionSyncSettingsPath(), "POST", ctx.operator, { enabled: false })).status).toBe(200);
+      try {
+        const refused = await probed(() => send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), next));
+        expect(refused.result.body.error?.code).toBe("session-sync-disabled");
+        expect(refused.seen).toBe(0);
+        const retried = await send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), first);
+        expect(retried.status).toBe(200);
+      } finally { await ctx.h.call(hubSessionSyncSettingsPath(), "POST", ctx.operator, { enabled: true }); }
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -829,6 +914,64 @@ describe("list pages", () => {
     const answered = await listOf(ctx.owner, { limit: 100_000 });
     expect(answered.status).toBe(200);
   });
+
+  test("a cursor that decodes but is over the length bound, an empty cursor and a repeated cursor are 400 invalid-request", async () => {
+    const long = Buffer.from(JSON.stringify(["2026-12-01T10:00:00.000Z", "x".repeat(400)])).toString("base64url");
+    expect(long.length).toBeGreaterThan(400);
+    for (const query of [`cursor=${long}`, "cursor=", "cursor=abc&cursor=def"]) {
+      const answered = await ctx.h.call(`${syncedSessionsPath(ctx.projectId)}?${query}`, "GET", ctx.owner);
+      expect([query, answered.status, ((await answered.json()) as Body).error?.code]).toEqual([query, 400, "invalid-request"]);
+    }
+    const repeated = await ctx.h.call(`${syncedSessionsPath(ctx.projectId)}?limit=1&limit=2`, "GET", ctx.owner);
+    expect(((await repeated.json()) as Body).error?.code).toBe("invalid-request");
+  });
+});
+
+describe("list page sizes and visibility", () => {
+  let ctx: Context;
+  beforeAll(async () => { ctx = await setup("hub-session-list-size-"); });
+  afterAll(() => ctx?.h.close());
+
+  const listOf = async (headers: Record<string, string>, query: { limit?: number } = {}) => {
+    const response = await ctx.h.call(syncedSessionsListPath(ctx.projectId, query), "GET", headers);
+    return { status: response.status, body: (await response.json()) as Body & { nextCursor?: string } };
+  };
+
+  /** Rows written straight into the table: the repository has no bulk create and a few hundred HTTP creates would only slow the test. */
+  function seed(count: number, visibility: "project" | "private", ownerId: string, from = 0): void {
+    const db = new Database(join(ctx.h.directory, "data", "hub.sqlite"));
+    try {
+      const insert = db.query("INSERT INTO synced_session(id, projectId, sessionId, body) VALUES (?, ?, ?, ?)");
+      db.transaction(() => {
+        for (let n = from; n < from + count; n += 1) {
+          const id = `seed-${visibility}-${String(n).padStart(4, "0")}`;
+          const syncedAt = new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString();
+          insert.run(id, ctx.projectId, id, JSON.stringify({ id, projectId: ctx.projectId, ownerId, visibility, syncedAt, originKey: id }));
+        }
+      })();
+    } finally { db.close(); }
+  }
+
+  test("the default page holds the default size and a limit above the maximum holds the maximum, each with a cursor", async () => {
+    seed(SESSION_LIST_MAX_LIMIT + 1, "project", ctx.ownerPerson.principalId);
+    const byDefault = await listOf(ctx.owner);
+    expect(byDefault.body.sessions).toHaveLength(SESSION_LIST_DEFAULT_LIMIT);
+    expect(byDefault.body.nextCursor).toBeDefined();
+    const capped = await listOf(ctx.owner, { limit: 100_000 });
+    expect(capped.body.sessions).toHaveLength(SESSION_LIST_MAX_LIMIT);
+    expect(capped.body.nextCursor).toBeDefined();
+  });
+
+  test("private sessions in front of an older shared one never shorten the viewer's page", async () => {
+    // Newest first: three private sessions of the owner sit ahead of everything seeded above.
+    seed(3, "private", ctx.ownerPerson.principalId, 10_000);
+    const member = await listOf(ctx.member, { limit: 1 });
+    expect(member.body.sessions).toHaveLength(1);
+    expect(member.body.sessions![0]!.visibility).toBe("project");
+    expect(member.body.nextCursor).toBeDefined();
+    const owner = await listOf(ctx.owner, { limit: 3 });
+    expect(owner.body.sessions!.map((session) => session.visibility)).toEqual(["private", "private", "private"]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -882,6 +1025,20 @@ describe("owner storage budget", () => {
     expect(tooBigReplace.status).toBe(413);
   });
 
+  test("a person over a lowered budget may still shrink or keep their total but not grow it", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    expect((await owner.append([fat("a"), fat("b"), fat("c")])).status).toBe(200);
+    ctx.h.reopen({ ...ctx.h.config, sessionSync: { maxOwnerBytes: 500 } });
+    const shrunk = await owner.replace([fat("r"), fat("s")], { context: { contextVersion: 1, lines: [] } });
+    expect(shrunk.status).toBe(200);
+    const kept = await owner.putContext(owner.contextBody([]));
+    expect(kept.status).toBe(200);
+    const grown = await owner.append([fat("g")]);
+    expect(grown.status).toBe(413);
+    expect(grown.body.error!.limit).toMatchObject({ kind: "owner-bytes", max: 500 });
+  });
+
   test("deleting a session frees its bytes", async () => {
     const owner = client(ctx);
     await owner.create();
@@ -917,13 +1074,17 @@ describe("line nesting", () => {
   test("a line nested too deeply is 400 invalid-request and stores nothing", async () => {
     const owner = client(ctx);
     await owner.create();
-    const accepted = await owner.append([nested(40)]);
+    // `nested(n)` has n + 1 levels with the line itself as level 1: 64 levels are accepted, 65 are not, whatever the constant says.
+    expect(LINE_MAX_DEPTH).toBe(64);
+    const accepted = await owner.append([nested(63)]);
     expect(accepted.status).toBe(200);
-    const refused = await owner.append([nested(70)], { resultPrefixDigest: undefined as unknown as string });
+    const refused = await owner.append([nested(64)], { resultPrefixDigest: undefined as unknown as string });
     expect(refused.status).toBe(400);
     expect(refused.body.error!.code).toBe("invalid-request");
-    const context = await owner.putContext(owner.contextBody([nested(70)]));
+    const context = await owner.putContext(owner.contextBody([nested(64)]));
     expect(context.status).toBe(400);
+    expect(context.body.error!.code).toBe("invalid-request");
+    expect((await owner.putContext(owner.contextBody([nested(63)]))).status).toBe(200);
     expect(rows(ctx, owner.state.id).entries).toBe(1);
   });
 

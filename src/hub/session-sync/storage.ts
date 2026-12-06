@@ -50,15 +50,26 @@ const ROW_SHAPE = "id TEXT PRIMARY KEY, projectId TEXT, sessionId TEXT, generati
 export function migrateSessionSync(db: Database): void {
   db.exec(
     `CREATE TABLE IF NOT EXISTS ${SESSION_TABLE} (${ROW_SHAPE});` +
-      `CREATE TABLE IF NOT EXISTS ${ENTRY_TABLE} (${ROW_SHAPE});` +
+      `CREATE TABLE IF NOT EXISTS ${ENTRY_TABLE} (${ROW_SHAPE}, bytes INTEGER);` +
       `CREATE TABLE IF NOT EXISTS ${CONTEXT_TABLE} (${ROW_SHAPE});` +
       `CREATE TABLE IF NOT EXISTS ${OPERATION_TABLE} (${ROW_SHAPE});` +
-      `CREATE TABLE IF NOT EXISTS ${SETTING_TABLE} (id TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(json_valid(body)));` +
-      `CREATE INDEX IF NOT EXISTS synced_session_project ON ${SESSION_TABLE}(projectId, id);` +
+      `CREATE TABLE IF NOT EXISTS ${SETTING_TABLE} (id TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(json_valid(body)))`,
+  );
+  // An entry table created before line sizes were stored has no `bytes` column: add it and fill it once.
+  if (!db.query<{ name: string }, []>(`PRAGMA table_info(${ENTRY_TABLE})`).all().some((column) => column.name === "bytes")) {
+    db.transaction(() => {
+      db.exec(`ALTER TABLE ${ENTRY_TABLE} ADD COLUMN bytes INTEGER`);
+      db.exec(`UPDATE ${ENTRY_TABLE} SET bytes=length(CAST(body AS BLOB))`);
+    })();
+  }
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS synced_session_project ON ${SESSION_TABLE}(projectId, id);` +
       `CREATE INDEX IF NOT EXISTS synced_session_project_recent ON ${SESSION_TABLE}(projectId, json_extract(body,'$.syncedAt') DESC, id);` +
       `CREATE INDEX IF NOT EXISTS synced_session_owner ON ${SESSION_TABLE}(json_extract(body,'$.ownerId'));` +
       `CREATE UNIQUE INDEX IF NOT EXISTS synced_session_origin ON ${SESSION_TABLE}(json_extract(body,'$.originKey'));` +
       `CREATE UNIQUE INDEX IF NOT EXISTS synced_session_entry_position ON ${ENTRY_TABLE}(sessionId, generation, seq);` +
+      // Covers the size pass of an archive read, which must not read a line body to measure it.
+      `CREATE INDEX IF NOT EXISTS synced_session_entry_size ON ${ENTRY_TABLE}(sessionId, generation, seq, bytes);` +
       `CREATE INDEX IF NOT EXISTS synced_session_context_session ON ${CONTEXT_TABLE}(sessionId);` +
       `CREATE INDEX IF NOT EXISTS synced_session_operation_order ON ${OPERATION_TABLE}(sessionId, seq)`,
   );
@@ -261,18 +272,20 @@ export function sessionSyncRepository(db: Database) {
   const selectOwnerBytes = db.query<{ bytes: number }, [string]>(
     `SELECT coalesce(sum(coalesce(json_extract(body,'$.entryBytes'),0) + coalesce(json_extract(body,'$.contextBytes'),0)),0) AS bytes FROM ${SESSION_TABLE} WHERE json_extract(body,'$.ownerId')=?`,
   );
+  const selectProjectSessionIds = db.query<{ id: string }, [string]>(`SELECT id FROM ${SESSION_TABLE} WHERE projectId=?`);
+  const deleteProjectSessions = db.query<unknown, [string]>(`DELETE FROM ${SESSION_TABLE} WHERE projectId=?`);
   const anyLive = db.query<unknown, [string]>(`SELECT 1 FROM ${SESSION_TABLE} WHERE projectId=? AND json_extract(body,'$.deleted') IS NULL LIMIT 1`);
   const selectExpired = db.query<{ id: string }, [string, number]>(
     `SELECT id FROM ${SESSION_TABLE} WHERE json_extract(body,'$.deleted') IS NULL AND json_extract(body,'$.syncedAt') < ? ORDER BY id LIMIT ?`,
   );
 
-  const insertEntry = db.query<unknown, [string, string, string, number, number, string]>(
-    `INSERT INTO ${ENTRY_TABLE}(id, projectId, sessionId, generation, seq, body) VALUES (?, ?, ?, ?, ?, ?)`,
+  const insertEntry = db.query<unknown, [string, string, string, number, number, string, number]>(
+    `INSERT INTO ${ENTRY_TABLE}(id, projectId, sessionId, generation, seq, body, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  // Sizes first, bodies only for the lines a page will carry: memory follows the byte budget, not the row count.
-  const selectEntrySizes = db.query<{ seq: number; size: number }, [string, number, number, number]>(
-    `SELECT seq, length(CAST(body AS BLOB)) AS size FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=? AND seq>=? ORDER BY seq LIMIT ?`,
-  );
+  // Sizes first, bodies only for the lines a page will carry: neither memory nor reads follow the row count.
+  // The size is the stored `bytes`, answered from `synced_session_entry_size` without touching a line body.
+  // Not a cached statement: it is iterated and left early, and a cached statement left early keeps its cursor.
+  const ENTRY_SIZES_SQL = `SELECT seq, bytes AS size FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=? AND seq>=? ORDER BY seq LIMIT ?`;
   const selectEntryRange = db.query<{ seq: number; body: string }, [string, number, number, number]>(
     `SELECT seq, body FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=? AND seq>=? AND seq<=? ORDER BY seq`,
   );
@@ -297,9 +310,19 @@ export function sessionSyncRepository(db: Database) {
   const deleteSetting = db.query<unknown, [string]>(`DELETE FROM ${SETTING_TABLE} WHERE id=?`);
   const upsertSetting = db.query<unknown, [string, string]>(`INSERT INTO ${SETTING_TABLE}(id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`);
 
+  /** A session written before the byte counters existed has none; it is counted from zero. */
+  const parseRecord = (body: string): StoredRecord => {
+    const record = JSON.parse(body) as StoredRecord;
+    if (!isTombstone(record)) {
+      record.entryBytes ??= 0;
+      record.contextBytes ??= 0;
+    }
+    return record;
+  };
+
   const readRecord = (id: string): StoredRecord | undefined => {
     const row = selectRecord.get(id);
-    return row ? (JSON.parse(row.body) as StoredRecord) : undefined;
+    return row ? parseRecord(row.body) : undefined;
   };
 
   /** The live session, or a typed failure for a missing or tombstoned one. */
@@ -352,7 +375,7 @@ export function sessionSyncRepository(db: Database) {
     let bytes = 0;
     for (const input of lines) {
       const line = prepared(input);
-      insertEntry.run(`${session.id}:${session.generation}:${seq}`, session.projectId, session.id, session.generation, seq, line.text);
+      insertEntry.run(`${session.id}:${session.generation}:${seq}`, session.projectId, session.id, session.generation, seq, line.text, line.bytes);
       digest = extendPrefixDigestWith(digest, line.digest);
       bytes += line.bytes;
       seq += 1;
@@ -560,13 +583,17 @@ export function sessionSyncRepository(db: Database) {
       // Framing of the response with no lines, counting the largest `nextSeq` and `hasMore` it can carry.
       let bytes = Buffer.byteLength(JSON.stringify({ generation: record.generation, fromSeq, lines: [], nextSeq: Number.MAX_SAFE_INTEGER, hasMore: false }), "utf8");
       let lastSeq = -1;
-      for (const row of selectEntrySizes.all(sessionId, record.generation, fromSeq, limit)) {
-        // One array element `{"seq":n,"line":<text>}` plus the comma that separates it.
-        const size = row.size + String(row.seq).length + 17;
-        if (lastSeq >= 0 && options.maxResponseBytes !== undefined && bytes + size > options.maxResponseBytes) break;
-        bytes += size;
-        lastSeq = row.seq;
-      }
+      // Iterated, not collected: leaving the loop at the byte budget leaves the rows after it unread.
+      const sizes = db.prepare<{ seq: number; size: number }, [string, number, number, number]>(ENTRY_SIZES_SQL);
+      try {
+        for (const row of sizes.iterate(sessionId, record.generation, fromSeq, limit)) {
+          // One array element `{"seq":n,"line":<text>}` plus the comma that separates it.
+          const size = row.size + String(row.seq).length + 17;
+          if (lastSeq >= 0 && options.maxResponseBytes !== undefined && bytes + size > options.maxResponseBytes) break;
+          bytes += size;
+          lastSeq = row.seq;
+        }
+      } finally { sizes.finalize(); }
       const lines: { seq: number; line: SessionLine }[] =
         lastSeq < 0 ? [] : selectEntryRange.all(sessionId, record.generation, fromSeq, lastSeq).map((row) => ({ seq: row.seq, line: JSON.parse(row.body) as SessionLine }));
       const nextSeq = lines.length > 0 ? lines[lines.length - 1]!.seq + 1 : Math.min(fromSeq, record.nextSeq);
@@ -618,10 +645,20 @@ export function sessionSyncRepository(db: Database) {
       })();
     },
 
-    /** Removes what a deleted project leaves behind: tombstones, any other row of its sessions, and its settings row. */
+    /**
+     * Removes what a deleted project leaves behind: tombstones, any other row of its sessions, and its settings row.
+     * Every statement is index-backed: the sessions come from the project index and their rows are deleted by
+     * session id, so a project that never held a session touches none of the line, context or receipt tables.
+     */
     purgeProject(projectId: string): void {
       db.transaction(() => {
-        for (const table of [ENTRY_TABLE, CONTEXT_TABLE, OPERATION_TABLE, SESSION_TABLE]) db.query(`DELETE FROM ${table} WHERE projectId=?`).run(projectId);
+        const sessions = selectProjectSessionIds.all(projectId);
+        for (const { id } of sessions) {
+          deleteEntries.run(id);
+          deleteContext.run(id);
+          deleteOperations.run(id);
+        }
+        if (sessions.length > 0) deleteProjectSessions.run(projectId);
         deleteSetting.run(`project:${projectId}`);
       })();
     },

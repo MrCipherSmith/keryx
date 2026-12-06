@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,11 +57,77 @@ const created = (overrides: Partial<CreateSessionInput> = {}) => {
 };
 const entryCount = (sessionId: string) => db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM synced_session_entry WHERE sessionId=?").get(sessionId)!.n;
 
+type Executed = { sql: string; args: SQLQueryBindings[] };
+
+/**
+ * A second repository over the same database whose statements are observed:
+ * every execution is recorded, and every row that carries a `size` is counted
+ * with the statement that produced it, whether it came from `all` or `iterate`.
+ */
+function spiedRepository() {
+  const executed: Executed[] = [];
+  const sizeStatements: Executed[] = [];
+  const sizeRows: unknown[] = [];
+  const note = (row: unknown, entry: Executed): void => {
+    if (row !== null && typeof row === "object" && typeof (row as { size?: unknown }).size === "number") {
+      sizeRows.push(row);
+      if (!sizeStatements.some((known) => known.sql === entry.sql)) sizeStatements.push(entry);
+    }
+  };
+  const wrap = <T extends object>(statement: T, sql: string): T => new Proxy(statement, {
+    get(target, property) {
+      const value = Reflect.get(target, property) as unknown;
+      if (typeof value !== "function") return value;
+      if (property === "all" || property === "get" || property === "run" || property === "iterate") {
+        return (...args: unknown[]) => {
+          const entry: Executed = { sql, args: args as SQLQueryBindings[] };
+          executed.push(entry);
+          const result = (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (property === "iterate") return (function* () { for (const row of result as Iterable<unknown>) { note(row, entry); yield row; } })();
+          for (const row of Array.isArray(result) ? result : [result]) note(row, entry);
+          return result;
+        };
+      }
+      return value.bind(target);
+    },
+  });
+  const repository = sessionSyncRepository({ query: (sql: string) => wrap(db.query(sql), sql), prepare: (sql: string) => wrap(db.prepare(sql), sql), exec: db.exec.bind(db), transaction: db.transaction.bind(db) } as unknown as Database);
+  return { repository, executed, sizeStatements, sizeRows };
+}
+
 describe("migration", () => {
   test("creates the five tables and is repeatable", () => {
     migrateSessionSync(db); migrateSessionSync(db);
     const names = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((row) => row.name);
     expect(names).toEqual([...SESSION_SYNC_TABLES].sort());
+  });
+
+  test("an entry table written before line sizes were stored gets the column and its sizes once, keeping every row", () => {
+    const legacy = new Database(":memory:");
+    try {
+      legacy.exec("CREATE TABLE synced_session_entry (id TEXT PRIMARY KEY, projectId TEXT, sessionId TEXT, generation INTEGER, seq INTEGER CHECK(seq IS NULL OR seq>=0), body TEXT NOT NULL CHECK(json_valid(body)))");
+      const text = JSON.stringify({ type: "message", text: "héllo ✓" });
+      legacy.query("INSERT INTO synced_session_entry(id, projectId, sessionId, generation, seq, body) VALUES ('s:0:0', 'p', 's', 0, 0, ?)").run(text);
+      sessionSyncRepository(legacy);
+      sessionSyncRepository(legacy);
+      expect(legacy.query("SELECT id, seq, body, bytes FROM synced_session_entry").all()).toEqual([{ id: "s:0:0", seq: 0, body: text, bytes: Buffer.byteLength(text, "utf8") }]);
+    } finally { legacy.close(); }
+  });
+});
+
+describe("a session stored before the byte counters existed", () => {
+  test("is counted from zero and keeps finite counters when it is written to", () => {
+    const s = created();
+    const stored = JSON.parse(db.query<{ body: string }, [string]>("SELECT body FROM synced_session WHERE id=?").get(s.id)!.body) as Record<string, unknown>;
+    delete stored.entryBytes;
+    delete stored.contextBytes;
+    db.query("UPDATE synced_session SET body=? WHERE id=?").run(JSON.stringify(stored), s.id);
+    const usage = repo.ownerBytes(s.id, { kind: "append", lineBytes: 10 })!;
+    expect(usage).toEqual({ current: 0, projected: 10 });
+    repo.append(s.id, { lines: lines(2), operation: op(1), now: T1 });
+    const after = JSON.parse(db.query<{ body: string }, [string]>("SELECT body FROM synced_session WHERE id=?").get(s.id)!.body) as { entryBytes: number; contextBytes: number };
+    expect(after.entryBytes).toBe(lines(2).reduce((sum, line) => sum + Buffer.byteLength(JSON.stringify(line), "utf8"), 0));
+    expect(after.contextBytes).toBe(0);
   });
 });
 
@@ -221,7 +287,7 @@ describe("archive pages", () => {
         return value.bind(target);
       },
     });
-    const spied = sessionSyncRepository({ query: (sql: string) => wrap(db.query(sql)), exec: db.exec.bind(db), transaction: db.transaction.bind(db) } as unknown as Database);
+    const spied = sessionSyncRepository({ query: (sql: string) => wrap(db.query(sql)), prepare: (sql: string) => wrap(db.prepare(sql)), exec: db.exec.bind(db), transaction: db.transaction.bind(db) } as unknown as Database);
     const outcome = spied.createOrGet(create({ origin: { installationId: "install-9", localSessionId: "local-9", machineLabel: "laptop", projectPath: "/work/example" } }));
     if (outcome.kind !== "created") throw new Error("expected created");
     const big = Array.from({ length: 40 }, (_, i) => ({ type: "message", index: i, text: "x".repeat(10_000) }));
@@ -232,6 +298,31 @@ describe("archive pages", () => {
     expect(page.lines.length).toBeLessThan(5);
     expect(page.hasMore).toBe(true);
     expect(bodies.filter((body) => body.includes("x".repeat(1000)))).toHaveLength(page.lines.length);
+  });
+
+  test("the size pass steps no row past the byte budget and is answered from an index alone", () => {
+    const { repository, sizeStatements, sizeRows } = spiedRepository();
+    const outcome = repository.createOrGet(create({ origin: { installationId: "install-9", localSessionId: "local-9", machineLabel: "laptop", projectPath: "/work/example" } }));
+    if (outcome.kind !== "created") throw new Error("expected created");
+    const big = Array.from({ length: 40 }, (_, i) => ({ type: "message", index: i, text: "x".repeat(10_000) }));
+    repository.append(outcome.session.id, { lines: big, operation: op(1), now: T1 });
+    sizeRows.length = 0;
+    const page = repository.readArchive(outcome.session.id, { limit: 2000, maxResponseBytes: 35_000 })!;
+    expect(page.lines.length).toBeGreaterThan(1);
+    expect(page.hasMore).toBe(true);
+    // The lines that fit, plus the one that did not.
+    expect(sizeRows.length).toBeLessThanOrEqual(page.lines.length + 1);
+    const [statement] = sizeStatements;
+    const plan = db.query<{ detail: string }, SQLQueryBindings[]>(`EXPLAIN QUERY PLAN ${statement!.sql}`).all(...statement!.args).map((row) => row.detail).join("\n");
+    expect(plan).toContain("COVERING INDEX");
+  });
+
+  test("a size is stored with every line, as the UTF-8 length of its stored text", () => {
+    const s = created();
+    repo.append(s.id, { lines: [{ type: "message", text: "héllo wörld ✓" }, ...lines(2)], operation: op(1), now: T1 });
+    const stored = db.query<{ body: string; bytes: number }, [string]>("SELECT body, bytes FROM synced_session_entry WHERE sessionId=? ORDER BY seq").all(s.id);
+    expect(stored.map((row) => row.bytes)).toEqual(stored.map((row) => Buffer.byteLength(row.body, "utf8")));
+    expect(stored[0]!.bytes).toBeGreaterThan(stored[0]!.body.length);
   });
 
   test("clamps the limit", () => {
@@ -463,6 +554,34 @@ describe("project purge", () => {
     expect(repo.settings.project("project-2")).toEqual({ enabled: false });
     expect(repo.get(kept.id)).toMatchObject({ kind: "session" });
     expect(db.query("SELECT count(*) AS n FROM synced_session WHERE projectId='project-1'").get()).toEqual({ n: 0 });
+  });
+
+  const scans = (statement: Executed): string[] =>
+    db.query<{ detail: string }, SQLQueryBindings[]>(`EXPLAIN QUERY PLAN ${statement.sql}`).all(...statement.args).map((row) => row.detail).filter((detail) => /^SCAN \S+$/.test(detail));
+
+  test("every statement of a purge is answered from an index, whatever else the Hub stores", () => {
+    const gone = created();
+    repo.append(gone.id, { lines: lines(3), context: { contextVersion: 1, lines: lines(1) }, operation: op(1), now: T1 });
+    const kept = created({ projectId: "project-2", origin: { installationId: "install-1", localSessionId: "local-2", machineLabel: "laptop", projectPath: "/work/example" } });
+    repo.append(kept.id, { lines: lines(2), operation: op(2), now: T1 });
+    const { repository, executed } = spiedRepository();
+    executed.length = 0;
+    repository.purgeProject("project-1");
+    expect(executed.length).toBeGreaterThan(0);
+    for (const statement of executed) expect([statement.sql, scans(statement)]).toEqual([statement.sql, []]);
+    expect(entryCount(gone.id)).toBe(0);
+    expect(entryCount(kept.id)).toBe(2);
+    expect(db.query("SELECT count(*) AS n FROM synced_session_operation WHERE sessionId=?").get(gone.id)).toEqual({ n: 0 });
+  });
+
+  test("a project that never held a session costs no work on the line, context or receipt tables", () => {
+    created({ projectId: "project-2" });
+    const { repository, executed } = spiedRepository();
+    executed.length = 0;
+    repository.settings.setProject("project-1", false);
+    repository.purgeProject("project-1");
+    expect(executed.filter((statement) => /synced_session_(entry|context|operation)/.test(statement.sql))).toEqual([]);
+    expect(repository.settings.project("project-1")).toEqual({ enabled: true });
   });
 });
 

@@ -157,7 +157,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   const work = createWorkHttp({ store, enabled: workEnabled, repositories: workRepositories,
     ...(config.workManagement?.observerFetch ? {observerFetch:config.workManagement.observerFetch} : {}),
     protectedValues, authenticate, checkOrigin, serialized, now });
-  const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config) });
+  const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config), stopped: () => closed });
   syncedSessions.sweepRetentionAtStart();
   const retentionTimer = setInterval(() => {
     if (!closed) void syncedSessions.sweepRetention().catch((error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"));
