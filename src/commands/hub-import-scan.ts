@@ -1,7 +1,5 @@
 import type { HubDocumentScanner } from "../hub/connector";
-import { loadSecurityConfig } from "../security/config";
-import { scanContent } from "../security/service";
-import type { SecurityConfig } from "../security/types";
+import { loadSecurityConfig, scanContent } from "../security/service";
 
 /**
  * Secret scan `keryx hub import` runs on every document before upload. It lives outside `src/hub` because the Team Hub
@@ -12,7 +10,7 @@ export async function createHubImportScanner(cwd: string): Promise<HubDocumentSc
   // The secrets policy is forced on for this copy, so a project that switched it off still cannot upload unscanned.
   // `backends.entropy` stays as the project configured it: a project may have turned the entropy detector off because of
   // false positives, and that choice is respected.
-  const config: SecurityConfig = { ...loaded, policies: { ...loaded.policies, secrets: { ...loaded.policies.secrets, enabled: true } } };
+  const config = { ...loaded, policies: { ...loaded.policies, secrets: { ...loaded.policies.secrets, enabled: true } } };
   return async ({ path, content }) => {
     const { decision } = await scanContent(cwd, { content, source: "trusted-project", target: "external", path }, { config });
     // Decided on the finding's category, whatever action the policy resolved to: neither the trust source nor a policy
