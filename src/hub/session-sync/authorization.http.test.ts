@@ -47,7 +47,6 @@ const STATES: readonly StateName[] = ["private", "project", "tombstone of privat
 const MUTATING: ReadonlySet<RouteName> = new Set<RouteName>(["append", "replace", "contextUpload", "visibility", "delete"]);
 /** Actors that are neither the owner nor blocked by project scope: they may or may not see a session. */
 const VIEWERS: readonly ActorName[] = ["member", "operator-token", "reviewer-token", "bootstrap-agent", "scoped-agent"];
-const BLOCKED: readonly ActorName[] = ["non-member", "outside-agent"];
 
 const FIRST_INSTALLATION = "installation-one";
 const SECOND_INSTALLATION = "installation-two";
