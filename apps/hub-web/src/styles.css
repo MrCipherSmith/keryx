@@ -690,9 +690,33 @@
     box-shadow: 0 8px 24px #0002;
     white-space: nowrap;
   }
+  .data-access { position: relative; flex: none; }
+  .data-access-panel {
+    position: absolute;
+    z-index: 20;
+    inset-block-start: calc(100% + 8px);
+    inset-inline-end: 0;
+    width: min(26rem, calc(100vw - 24px));
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+    padding: 12px 14px;
+    border: 1px solid var(--hub-border);
+    border-radius: 8px;
+    background: var(--hub-surface);
+    box-shadow: 0 8px 24px #0002;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .data-access-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .data-access-panel h2 { font-size: 14px; font-weight: 650; outline: none; }
+  .data-access-panel p { margin-block: 6px; color: var(--hub-muted); }
+  .data-access-panel ul { display: grid; gap: 8px; padding-inline-start: 18px; list-style: disc; }
+  .data-access-panel li { overflow-wrap: anywhere; }
   .workspace-tools :is(.hub-button, .hub-input) { min-height: 40px; }
   .workspace-tools .hub-button { min-width: 40px; justify-content: center; }
   @media (max-width: 767px) {
+    .data-access { position: static; }
+    .data-access-panel { position: fixed; inset-block-start: 64px; inset-inline: 12px; width: auto; }
     .workspace-header .mobile-menu { min-width: 44px; min-height: 44px; justify-content: center; }
   }
 }

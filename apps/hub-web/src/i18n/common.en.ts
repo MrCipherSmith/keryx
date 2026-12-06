@@ -1,5 +1,17 @@
 export default {
  interfaceSettings: "Interface settings",
+ dataAccess: {
+  open: "Who can read session data",
+  title: "Who can read session data",
+  lead: "This describes the live remote sessions held by this Hub.",
+  close: "Close",
+  statements: {
+   stored: "For each live remote session the Hub stores session records, message history, run events and approvals in its own database.",
+   readers: "Anyone signed in to this Hub as a person, with the operator or reviewer role, can read the sessions of the projects they can open.",
+   shared: "A shared access token is one identity for everyone who holds it: the Hub cannot tell those people apart, and each of them can read what any signed-in person can read.",
+   operator: "Whoever operates the Hub server, the person or organisation that runs it and can reach its database and backups, can read everything it stores, with or without a Hub account.",
+  },
+ },
  draftPreserved:'Saved the submitted version. Your newer draft has been kept.',appName:'Team Hub',tagline:'Shared context. Human decisions.',projects:'Projects',project:'Project',selectProject:'Select a project',loading:'Loading…',retry:'Retry',refresh:'Refresh',save:'Save',cancel:'Cancel',error:'Error',empty:'Nothing here yet',required:'Complete all required fields.',close:'Close',search:'Search',unknown:'Unknown',signOut:'Sign out',language:'Interface language',tokenIdentity:'Token access · shared principal',verifiedIdentity:'Verified identity',reviewOnly:'Review only',human:'Human',agent:'Agent',operator:'Operator',reviewer:'Reviewer',back:'Back',details:'Details',version:'Version',source:'Source',statusLabel:'Status',createdAt:'Created',noProject:'Choose a project to open its shared workspace.',
  nav:{overview:'Overview',flows:'Flows',documents:'Documents',proposals:'Proposals',code:'Code',delivery:'Delivery',history:'History'},
  auth:{title:'Sign in to Keryx Hub',subtitle:'Secure access to shared project knowledge and decisions.',checking:'Checking your sign-in…',access:'Continue with Cloudflare',denied:'Sign-in could not be completed.',token:'Human access token',tokenHelp:'Use an operator or reviewer token. Agents connect through the API.',signIn:'Sign in',recovery:'For recovery, use the local or SSH-tunneled Bearer API. Public sign-in is protected by Cloudflare Access.',reload:'Open the sign-in page',expired:'Your session ended. Sign in again to continue.',safeLogout:'The server returned an unsafe logout destination.'},

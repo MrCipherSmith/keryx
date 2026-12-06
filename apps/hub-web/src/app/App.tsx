@@ -43,6 +43,7 @@ import {
 import { useRemoteEvents } from "../api/remote-hooks";
 import { useDraftStore } from "../state/drafts";
 import { HubContext } from "./hub-context";
+import { DataAccessStatement } from "./data-access";
 import {
   navigate,
   resetNavigation,
@@ -556,6 +557,7 @@ function Shell({
                   </option>
                 ))}
               </Select>
+              <DataAccessStatement />
               <InterfacePreferences><PersonalSettings key={principal.id} principal={principal} /></InterfacePreferences>
               <Button
                 variant="secondary"
