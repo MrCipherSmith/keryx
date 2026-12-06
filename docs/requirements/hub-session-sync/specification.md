@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.3.0
+Version: 0.3.1
 
 Status: spec ready; implementation started 2026-12-07. Every surface below is
 planned until the phase that delivers it is merged. Statements about
@@ -284,7 +284,11 @@ needs its scripts or schemas to work is not usable from the Hub copy alone.
 
 ### 8.3 Guarantees kept from the starting state
 
-No symlinks, no path escaping the checkout, at most 1 MiB per document and
+A symlink is never followed. A symlink whose path no kind would import (for
+example a non-Markdown helper inside a skill folder) is skipped without an
+error. A symlink at a path that would be imported, and any symlinked
+directory, stops the import with an error naming the path. No path may escape
+the checkout. Also kept: at most 1 MiB per document and
 10,000 documents per import, batches of at most 500 documents and about 8 MiB
 of encoded JSON, and a changed existing document becomes a proposal rather
 than an overwrite (`src/hub/connector.ts` `importDocuments`).
@@ -294,16 +298,22 @@ than an overwrite (`src/hub/connector.ts` `importDocuments`).
 - A document's kind is fixed at its first import. A later import of the same
   path under another kind is refused with `kind-conflict`
   (`src/hub/domain.ts`).
-- One exception: a page under `.metaproject/wiki/decisions` that a Hub already
-  stores as `wiki` keeps the kind `wiki` when it is re-imported as `decision`.
-  It is not reclassified. Only decision pages first imported after this change
-  are stored as `decision`.
+- One exception: a `decision` import for a document the Hub stores as `wiki`
+  is accepted, leaving the stored document, kind and version unchanged, only
+  for paths under `.metaproject/wiki/decisions/`. It is not reclassified. Every
+  other kind change is `kind-conflict`. Only decision pages first imported
+  after this change are stored as `decision`.
 - A Hub that holds only `wiki` and `spec` documents needs no migration and
   behaves as before.
+- Update order: the Hub first, then the clients. A client that sends the new
+  kinds to a Hub on the previous build is refused with `invalid-kind`; nothing
+  from that request is stored, and the client reports that the Hub must be
+  updated first. There is no fallback to `wiki` and `spec` only.
 - A client older than this change accepts only `wiki` and `spec` in the
-  context it downloads and treats a context that holds any other kind as
-  invalid. Update every client of a project before importing the new kinds
-  into it.
+  context it downloads and rejects a context that holds any other kind as
+  `invalid-context`. Such a client re-importing a page already stored as
+  `decision` gets `kind-conflict`. Import the new kinds into a project only
+  after every client that syncs it is updated.
 
 ### 8.5 Secret scan
 
@@ -319,12 +329,14 @@ than an overwrite (`src/hub/connector.ts` `importDocuments`).
   withheld document is also listed on standard error.
 - The rest of the import proceeds and the exit code stays 0. A script that
   must stop on a withheld document has to read `withheld`.
-- The secrets policy and the rule detectors (`backends.rules`) are forced on
-  for this scan even when the project's security configuration disables them,
-  and a finding of category secret withholds the document whatever action the
-  policy is set to. The entropy detector follows the project's configuration
-  (`backends.entropy`): a project that turned it off keeps it off
-  (`src/commands/hub-import-scan.ts`).
+- The secrets policy is forced on for this scan whatever the project's
+  security configuration says, and a finding of category secret withholds the
+  document whatever action the policy is set to. The entropy detector follows
+  the project's configuration (`backends.entropy`): a project that turned it
+  off keeps it off (`src/commands/hub-import-scan.ts`).
+- The scan covers `keryx hub import`. Documents sent through the Hub web
+  import form or directly to the Hub API are not scanned, because the scan
+  runs on the client.
 - The scan uses the detectors of the security module. Example credentials in
   a rule or a wiki page can be flagged; such a document is withheld until the
   text is changed. A secret in a form no detector recognises is not caught.
@@ -344,6 +356,16 @@ than an overwrite (`src/hub/connector.ts` `importDocuments`).
   `.metaproject/index.md` names the kinds the cache holds
   (`src/hub/connector.ts`). A block written before this change is replaced in
   place on the next sync.
+- A hosted session's context read returns the full manifest while it fits the
+  32 KiB reply limit. Above it the entries are returned compact (id, path,
+  kind, version). If they still do not fit, the reply carries the entries that
+  fit plus `manifestTruncated: true` and `manifestTotal`. A filter or paging
+  parameter on that read is not part of this phase.
+- The Hub web Documents view filters by kind with an "All" button plus one
+  button per kind present among the loaded documents, in the fixed order spec,
+  wiki, memory, rule, skill, decision. Each document shows its kind's label, in
+  English and Russian. The web import form still offers `spec` and `wiki`
+  only; the other kinds arrive through `keryx hub import`.
 
 ### 8.7 Limitation: synced rules and skills are not installed
 
@@ -352,6 +374,11 @@ checkout's `.metaproject`. A rule or skill received from the Hub is readable
 from the cache and through the Hub MCP tools; it does not become an active
 rule or an installed skill in the receiving checkout. Installing them is not
 part of this package.
+
+Decision: an imported `rule` or `skill` document at a new path is stored as
+`unreviewed` and served in context like any other imported page. Nothing
+installs or executes a cached rule or skill. Any future step that installs
+them from the cache must require `approval` to be `accepted`.
 
 ## 9. Phone client
 
