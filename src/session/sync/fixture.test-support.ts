@@ -15,7 +15,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { NormalizedMessage } from "../../harness/provider/types";
 import { renderSpillPreview, writeToolOutputFile } from "../../harness/tool/output-spill";
-import { redactSensitiveText } from "../../security/redact";
+import { redactSensitiveText } from "../../security/service";
 import { openLeasedSession, releaseSessionLease } from "../lease";
 import { commitHistoryCheckpoint, readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";

@@ -50,7 +50,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
-import { redactSensitiveText } from "../../security/redact";
+import { redactSensitiveText } from "../../security/service";
 import { readPendingHistory } from "../preservation";
 import { canonicalLine, prefixDigest } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
