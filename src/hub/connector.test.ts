@@ -3,6 +3,55 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubConnector, snapshotTrackedFiles } from "./connector";
+import type { HubDocumentScanner } from "./connector";
+import type { HubDocument, HubDocumentKind } from "./contracts";
+
+const cleanScanner: HubDocumentScanner = async () => ({ policies: [] });
+const HUMAN = "human-token-at-least-32-characters-long";
+/** A real in-process Hub with one project and a bound checkout; `requests` counts every HTTP request the Hub received. */
+async function importFixture(scanDocument?: HubDocumentScanner) {
+    const { createHubApplication } = await import("./server");
+    const root = await mkdtemp(join(tmpdir(), "hub-import-"));
+    const app = createHubApplication({ dataDir: join(root, "db"), operatorToken: HUMAN, agentToken: "agent-token-at-least-32-characters-long" });
+    const state = { requests: 0 };
+    const server = Bun.serve({ port: 0, fetch(request) { state.requests++; return app.fetch(request); } });
+    const headers = { Authorization: `Bearer ${HUMAN}`, "Content-Type": "application/json" };
+    const created = await fetch(`${server.url}hub/v1/projects`, { method: "POST", headers: { ...headers, "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ name: "import kinds" }) });
+    const project = await created.json() as { id: string };
+    const cwd = join(root, "checkout");
+    await mkdir(cwd);
+    const options = { cwd, token: HUMAN, cacheRoot: join(root, "cache") };
+    await new HubConnector(options).connect(server.url.toString(), project.id);
+    const connector = new HubConnector({ ...options, ...(scanDocument ? { scanDocument } : {}) });
+    return {
+        root, cwd, connector, state,
+        async write(path: string, content: string) {
+            await mkdir(join(cwd, path, ".."), { recursive: true });
+            await writeFile(join(cwd, path), content);
+        },
+        async documents() {
+            const response = await fetch(`${server.url}hub/v1/projects/${project.id}/documents`, { headers });
+            return (await response.json() as { documents: HubDocument[] }).documents;
+        },
+        async close() {
+            server.stop(true);
+            app.close();
+            await rm(root, { recursive: true, force: true });
+        }
+    };
+}
+const KIND_BY_PATH: Record<string, HubDocumentKind> = {
+    "openspec/specs/feature/spec.md": "spec",
+    "openspec/changes/add-x/proposal.md": "spec",
+    ".metaproject/wiki/architecture/overview.md": "wiki",
+    ".metaproject/wiki/decisions/d.md": "decision",
+    ".metaproject/memory/lessons/l.md": "memory",
+    ".metaproject/rules/x.mdc": "rule",
+    ".metaproject/rules/core/style.md": "rule",
+    ".metaproject/skills/project-rules/README.md": "rule",
+    ".metaproject/skills/gdskills/review/SKILL.md": "skill",
+    ".metaproject/project-skills/m/s/SKILL.md": "skill"
+};
 
 test("review bundles cannot be pulled or fetched as a delivery receipt", async () => {
     const root = await mkdtemp(join(tmpdir(), "hub-review-only-"));
@@ -160,7 +209,7 @@ test("live HTTP import/sync, incremental submit/delete and successive guarded pu
         await mkdir(join(one, "openspec", "specs"), { recursive: true });
         await writeFile(join(one, "openspec", "specs", "feature.md"), "# Imported spec\n");
         const a = new HubConnector({
-            cwd: one, token: human, cacheRoot: join(root, "cache")
+            cwd: one, token: human, cacheRoot: join(root, "cache"), scanDocument: cleanScanner
         }), b = new HubConnector({
             cwd: two, token: human, cacheRoot: join(root, "cache")
         });
@@ -259,7 +308,7 @@ test("import batches over 500 bounded documents with sequential expected version
         await mkdir(join(root, "openspec", "specs"), { recursive: true });
         await Promise.all(Array.from({ length: 501 }, (_, i) => writeFile(join(root, "openspec", "specs", `${i}.md`), "# Spec")));
         const connector = new HubConnector({
-            cwd: root, token: "t", cacheRoot: join(root, "cache")
+            cwd: root, token: "t", cacheRoot: join(root, "cache"), scanDocument: cleanScanner
         });
         await connector.connect(server.url.toString(), "p");
         expect((await connector.importDocuments()).imported).toBe(501);
@@ -312,4 +361,145 @@ test('connect refuses raw Hub URL whitespace and controls before reading checkou
         for(const url of [' https://hub.test','https://hub.test ','https://hu\nb.test','http://local\thost']) await expect(connector.connect(url,'p')).rejects.toThrow('Invalid Hub URL');
         expect(await Bun.file(join(root,'.metaproject','hub.json')).exists()).toBe(false);
     } finally { await rm(root,{recursive:true,force:true}); }
+});
+test("import uploads one document under every root with the kind of its longest root", async () => {
+    const hub = await importFixture(cleanScanner);
+    try {
+        for (const path of Object.keys(KIND_BY_PATH)) await hub.write(path, `# ${path}\n`);
+        const result = await hub.connector.importDocuments();
+        expect(result).toEqual({ imported: Object.keys(KIND_BY_PATH).length, proposals: 0, withheld: [] });
+        expect(Object.fromEntries((await hub.documents()).map(document => [document.path, document.kind]))).toEqual(KIND_BY_PATH);
+    } finally { await hub.close(); }
+});
+test("import reads nothing outside the roots and takes .mdc only as a rule", async () => {
+    const scanned: string[] = [];
+    const hub = await importFixture(async document => { scanned.push(document.path); return { policies: [] }; });
+    try {
+        const outside = [
+            ".metaproject/data/cache/page.md", ".metaproject/flows/1/plan.md", ".metaproject/reviews/r1/report.md", ".metaproject/core/index.md",
+            ".metaproject/runtime/state.md", ".metaproject/index.md", "README.md", "docs/guide.md",
+            ".metaproject/skills/catalog.json", ".metaproject/memory/lessons/l.mdc", ".metaproject/wiki/page.MD"
+        ];
+        for (const path of outside) await hub.write(path, "# not a Hub document\n");
+        await hub.write(".metaproject/memory/lessons/l.md", "# kept\n");
+        const result = await hub.connector.importDocuments();
+        expect(result.imported).toBe(1);
+        expect(scanned).toEqual([".metaproject/memory/lessons/l.md"]);
+        expect((await hub.documents()).map(document => document.path)).toEqual([".metaproject/memory/lessons/l.md"]);
+    } finally { await hub.close(); }
+});
+test("a changed memory document becomes a proposal and the stored document keeps content and version", async () => {
+    const hub = await importFixture(cleanScanner);
+    try {
+        const path = ".metaproject/memory/lessons/l.md";
+        await hub.write(path, "# original lesson\n");
+        expect(await hub.connector.importDocuments()).toEqual({ imported: 1, proposals: 0, withheld: [] });
+        await hub.write(path, "# changed lesson\n");
+        expect(await hub.connector.importDocuments()).toEqual({ imported: 1, proposals: 1, withheld: [] });
+        const stored = await hub.documents();
+        expect(stored.map(({ path, kind, content, version }) => ({ path, kind, content, version }))).toEqual([{ path, kind: "memory", content: "# original lesson\n", version: 1 }]);
+    } finally { await hub.close(); }
+});
+test("import refuses a symlink, an escaping root and an oversized document under a new root before any upload", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const hub = await importFixture(cleanScanner);
+    try {
+        const outside = join(hub.root, "outside");
+        await mkdir(outside);
+        await writeFile(join(outside, "private.md"), "# private\n");
+        await hub.write(".metaproject/wiki/page.md", "# fine\n");
+        await hub.write(".metaproject/memory/lessons/l.md", "# fine\n");
+        const link = join(hub.cwd, ".metaproject", "memory", "lessons", "link.md");
+        await symlink(join(outside, "private.md"), link);
+        const before = hub.state.requests;
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported");
+        await rm(link);
+        await symlink(outside, join(hub.cwd, ".metaproject", "rules"));
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported");
+        await rm(join(hub.cwd, ".metaproject", "rules"));
+        await hub.write(".metaproject/rules/big.mdc", "x".repeat(1024 * 1024 + 1));
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Document exceeds 1 MiB");
+        expect(hub.state.requests).toBe(before);
+        expect(await hub.documents()).toEqual([]);
+    } finally { await hub.close(); }
+});
+test("import refuses a root that resolves outside the checkout", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const hub = await importFixture(cleanScanner);
+    try {
+        // The checkout itself is reached through a symlinked parent, and `.metaproject/memory` is a real directory whose
+        // canonical path lies elsewhere: only the containment check can refuse it.
+        const outside = join(hub.root, "outside-meta");
+        await mkdir(join(outside, "memory"), { recursive: true });
+        await writeFile(join(outside, "memory", "private.md"), "# private\n");
+        await rm(join(hub.cwd, ".metaproject"), { recursive: true });
+        await symlink(outside, join(hub.cwd, ".metaproject"));
+        const before = hub.state.requests;
+        await expect(new HubConnector({ cwd: hub.cwd, token: HUMAN, cacheRoot: join(hub.root, "cache"), scanDocument: cleanScanner }).importDocuments()).rejects.toThrow("Import root escapes checkout");
+        expect(hub.state.requests).toBe(before);
+    } finally { await hub.close(); }
+});
+test("documents with a secret finding are withheld by path and the rest of the import is uploaded", async () => {
+    const marker = ["with", "held", "content"].join("-");
+    const flagged = [".metaproject/wiki/architecture/overview.md", "openspec/specs/feature/spec.md", ".metaproject/memory/lessons/l.md"];
+    const seen: string[] = [];
+    const hub = await importFixture(async document => {
+        seen.push(document.path);
+        return { policies: document.content.includes(marker) ? ["secrets.stub-policy"] : [] };
+    });
+    try {
+        for (const path of Object.keys(KIND_BY_PATH)) await hub.write(path, flagged.includes(path) ? `# ${marker}\n` : `# ${path}\n`);
+        const result = await hub.connector.importDocuments();
+        const uploaded = Object.keys(KIND_BY_PATH).filter(path => !flagged.includes(path));
+        expect(result.imported).toBe(uploaded.length);
+        expect(result.proposals).toBe(0);
+        expect([...result.withheld].sort((a, b) => a.path.localeCompare(b.path))).toEqual([...flagged].sort((a, b) => a.localeCompare(b)).map(path => ({ path, kind: KIND_BY_PATH[path]!, reason: "secret-finding", policies: ["secrets.stub-policy"] })));
+        expect(JSON.stringify(result)).not.toContain(marker);
+        const stored = await hub.documents();
+        expect(stored.map(document => document.path).sort()).toEqual([...uploaded].sort());
+        expect(JSON.stringify(stored)).not.toContain(marker);
+        expect([...seen].sort()).toEqual(Object.keys(KIND_BY_PATH).sort());
+    } finally { await hub.close(); }
+});
+test("import without a secret scanner refuses before any network request", async () => {
+    const hub = await importFixture();
+    try {
+        await hub.write(".metaproject/wiki/page.md", "# page\n");
+        const before = hub.state.requests;
+        await expect(hub.connector.importDocuments()).rejects.toThrow("secret scan of the full Keryx installation");
+        expect(hub.state.requests).toBe(before);
+        expect(await hub.documents()).toEqual([]);
+    } finally { await hub.close(); }
+});
+test("every document is scanned before the first upload request", async () => {
+    let scans = 0, requestsAtLastScan = -1, requestsAtFirstScan = -1;
+    const state: { requests: () => number } = { requests: () => 0 };
+    const hub = await importFixture(async () => {
+        if (!scans++) requestsAtFirstScan = state.requests();
+        requestsAtLastScan = state.requests();
+        return { policies: [] };
+    });
+    state.requests = () => hub.state.requests;
+    try {
+        for (const path of Object.keys(KIND_BY_PATH)) await hub.write(path, "# page\n");
+        await hub.connector.importDocuments();
+        expect(scans).toBe(Object.keys(KIND_BY_PATH).length);
+        expect(requestsAtLastScan).toBe(requestsAtFirstScan);
+        expect(hub.state.requests).toBeGreaterThan(requestsAtLastScan);
+    } finally { await hub.close(); }
+});
+test("a scanner that throws withholds that document as scan-failed and the rest upload", async () => {
+    const hub = await importFixture(async document => {
+        if (document.path.endsWith("broken.md")) throw Error("scanner crashed on scan-failure-detail");
+        return { policies: [] };
+    });
+    try {
+        await hub.write(".metaproject/wiki/broken.md", "# broken\n");
+        await hub.write(".metaproject/wiki/fine.md", "# fine\n");
+        await hub.write(".metaproject/rules/x.mdc", "# rule\n");
+        const result = await hub.connector.importDocuments();
+        expect(result).toEqual({ imported: 2, proposals: 0, withheld: [{ path: ".metaproject/wiki/broken.md", kind: "wiki", reason: "scan-failed", policies: [] }] });
+        expect(JSON.stringify(result)).not.toContain("scan-failure-detail");
+        expect((await hub.documents()).map(document => document.path).sort()).toEqual([".metaproject/rules/x.mdc", ".metaproject/wiki/fine.md"]);
+    } finally { await hub.close(); }
 });
