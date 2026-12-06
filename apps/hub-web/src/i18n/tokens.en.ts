@@ -41,4 +41,7 @@ export default {
   individualRequired:
     "Personal tokens need a per-person sign-in.",
   createFailed: "The token could not be created.",
+  createUncertain:
+    "The Hub did not confirm the request, so a token may have been created. Check the list below and revoke it if it appears and you did not receive its value.",
+  revokedNotice: "The token “{{name}}” was revoked.",
 } as const;

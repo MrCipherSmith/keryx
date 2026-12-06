@@ -43,7 +43,7 @@ import {
 } from "../api/client";
 import { useRemoteEvents } from "../api/remote-hooks";
 import { useDraftStore } from "../state/drafts";
-import { HubContext } from "./hub-context";
+import { HubContext, isPerPersonSignIn } from "./hub-context";
 import {
   navigate,
   resetNavigation,
@@ -190,10 +190,10 @@ const icons: Record<Tab, typeof LayoutDashboard> = {
   runs: Play,
   tokens: KeyRound,
 };
-function PersonalSettings({ principal }: { principal: Principal }) {
+function PersonalSettings({ principal, closeMenu }: { principal: Principal; closeMenu: () => void }) {
   const { i18n, t } = useTranslation();
   const client = useQueryClient();
-  const personal = principal.kind === "human" && !!principal.issuer && !!principal.subject;
+  const personal = isPerPersonSignIn(principal);
   const key = ["personal-settings", principal.id];
   const preferences = useQuery({
     queryKey: key,
@@ -217,10 +217,10 @@ function PersonalSettings({ principal }: { principal: Principal }) {
       {save.error ? <span role="alert">{errorMessage(save.error)}</span> : null}
       <Button
         variant="secondary"
-        onClick={(event) => {
+        onClick={() => {
           navigate({ tab: "tokens" });
-          const disclosure = event.currentTarget.closest("details");
-          if (disclosure) disclosure.open = false;
+          closeMenu();
+          document.getElementById("main-content")?.focus();
         }}
       >
         <KeyRound size={14} aria-hidden="true" />
@@ -257,9 +257,12 @@ function Locale({ onSelect, disabled }: { onSelect?: (language: "ru" | "en") => 
     </div>
   );
 }
-function InterfacePreferences({ children }: { children: React.ReactNode }) {
+function InterfacePreferences({ children }: { children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
   const { t } = useTranslation("common");
   const disclosure = useRef<HTMLDetailsElement>(null);
+  const close = () => {
+    if (disclosure.current) disclosure.current.open = false;
+  };
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       const element = disclosure.current;
@@ -282,7 +285,7 @@ function InterfacePreferences({ children }: { children: React.ReactNode }) {
     <summary className="hub-button hub-button-secondary" aria-label={t("interfaceSettings")}>
       <Settings2 size={16} aria-hidden="true" />
     </summary>
-    <div className="workspace-preferences-panel">{children}</div>
+    <div className="workspace-preferences-panel">{typeof children === "function" ? children(close) : children}</div>
   </details>;
 }
 function Brand() {
@@ -575,7 +578,7 @@ function Shell({
                   </option>
                 ))}
               </Select>
-              <InterfacePreferences><PersonalSettings key={principal.id} principal={principal} /></InterfacePreferences>
+              <InterfacePreferences>{close => <PersonalSettings key={principal.id} principal={principal} closeMenu={close} />}</InterfacePreferences>
               <Button
                 variant="secondary"
                 aria-label={t("refresh")}
@@ -620,7 +623,10 @@ function Shell({
               ) : (
                 <div
                   key={
-                    scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab
+                    // Personal tokens are not project-scoped: a project switch must keep the page (and a value shown once).
+                    location.tab === "tokens"
+                      ? scopeKey + ":tokens"
+                      : scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab
                   }
                 >
                   <RemoteUpdates
