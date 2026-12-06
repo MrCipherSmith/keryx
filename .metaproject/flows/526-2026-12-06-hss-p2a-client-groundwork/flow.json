@@ -9,9 +9,9 @@
   "id": "526",
   "slug": "hss-p2a-client-groundwork",
   "title": "Hub session sync P2a: client groundwork (turn signal, upload serializer, prefix digest, sync state)",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-06T22:01:30.077Z",
-  "updatedAt": "2026-12-06T22:53:56.802Z",
+  "updatedAt": "2026-12-06T23:00:31.675Z",
   "source": {
     "type": "description",
     "ref": null
@@ -19,7 +19,7 @@
   "acChecksum": "sha256:8c52d3bd3e5624d8a0324235aea457267604f90d2210ec01ce92905d85eaaf1a",
   "acConfirmed": {},
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1383"
   },
   "baseBranch": "docs/hub-session-sync",
   "outcomeAuthor": "agent",
@@ -84,7 +84,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -92,7 +92,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
@@ -261,6 +262,16 @@
       "at": "2026-12-06T22:53:56.802Z",
       "event": "task-done",
       "detail": "T8: Review round 1 fixes: serializer path scrub, slate frames, emit ordering"
+    },
+    {
+      "at": "2026-12-06T23:00:31.345Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1383 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-06T23:00:31.675Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
