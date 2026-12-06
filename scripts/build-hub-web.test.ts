@@ -18,6 +18,7 @@ function fixture(root:string){
  const app=join(root,'apps/hub-web');writeFileSync(join(app,'src/main.ts'),"import { isOwnedControlCommand } from '../../../src/remote-control/owned-controls'; console.log(isOwnedControlCommand('tasks.kill'));\n");
  writeFileSync(join(app,'package.json'),JSON.stringify({name:'frontend-input-fixture',scripts:{build:'bun build-fixture.ts'}}));
  writeFileSync(join(app,'build-fixture.ts'),"import { mkdirSync,writeFileSync } from 'node:fs';mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html','<!doctype html><title>Freshness fixture</title>');\n");
+ writeFileSync(join(app,'public/sw.js'),'const CACHE_NAME = "__CACHE_NAME__";\nconst SHELL = "__SHELL_PATHS__";\n');
  for(const name of ['bun.lock','tsconfig.json','vite.config.ts'])writeFileSync(join(app,name),'{}\n');writeFileSync(join(app,'index.html'),'<!doctype html><title>Fixture source</title>\n');
  const run=(...args:string[])=>Bun.spawnSync([process.execPath,join(root,'scripts/build-hub-web.ts'),...args],{cwd:root,stdout:'pipe',stderr:'pipe',timeout:10000});
  return{shared,reviewShared,app,run};
@@ -35,6 +36,20 @@ test('embedded frontend freshness rejects changes to its shared owned-controls r
   writeFileSync(shared,readFileSync(shared,'utf8')+'\n// Changed shared browser runtime input.\n');
   const changed=tree(root);
   const stale=run('--check');expect(stale.exitCode).not.toBe(0);expect(stale.stderr.toString()).toContain('Frontend assets are stale');expect(tree(root)).toEqual(changed);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+// A changed shell must change the worker script and its cache name, and the template is never embedded as is.
+test('the embedded worker is generated from the template with the shell of the build, and a different shell yields a different script',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-worker-'));
+ try{
+  const{app,run}=fixture(root);const generated=join(root,'src/hub/web-assets.generated.ts');
+  const worker=async()=>(await import(generated+'?'+Math.random()) as {webAssets:Record<string,{body:string}>}).webAssets['/sw.js']?.body??'';
+  expect(run().exitCode).toBe(0);const first=await worker();
+  expect(first).not.toContain('__CACHE_NAME__');expect(first).not.toContain('__SHELL_PATHS__');expect(first).toMatch(/keryx-hub-shell-[0-9a-f]{16}/);expect(first).toContain('["/"]');
+  writeFileSync(join(app,'build-fixture.ts'),"import { mkdirSync,writeFileSync } from 'node:fs';mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html','<!doctype html><title>Other shell</title>');writeFileSync('dist/extra.css','body{}');\n");
+  expect(run().exitCode).toBe(0);const second=await worker();
+  expect(second).not.toBe(first);expect(second).toContain('"/extra.css"');expect(/keryx-hub-shell-[0-9a-f]{16}/.exec(second)?.[0]).not.toBe(/keryx-hub-shell-[0-9a-f]{16}/.exec(first)?.[0]);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 

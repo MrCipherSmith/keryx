@@ -172,7 +172,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     if (!url.pathname.startsWith("/hub/v1/")) {
       if (request.method !== "GET") fail(404, "not-found", "Route not found");
       const asset = webAssets[url.pathname]; if (!asset) fail(404, "not-found", "Route not found");
-      return new Response(asset.body, { headers: { "Content-Type": asset.contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'", "Referrer-Policy": "no-referrer" } });
+      return new Response(asset.encoding === "base64" ? Buffer.from(asset.body, "base64") : asset.body, { headers: { "Content-Type": asset.contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'", "Referrer-Policy": "no-referrer" } });
     }
     let path: string[];
     try { path = url.pathname.slice("/hub/v1/".length).split("/").map(decodeURIComponent); } catch { fail(400, "invalid-path", "Malformed URL path"); }
