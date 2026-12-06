@@ -4,18 +4,40 @@
 // Reads a session directory and returns its history and summary in upload
 // form. No network, no git process (the git state is passed in), no writes.
 //
-// Three rules shape the output:
+// Four rules shape the output:
 //
 // - ALLOWLIST. An uploaded line is built from the known transcript fields, one
 //   by one. A field a later version adds to the transcript stays on the
 //   machine until it is added here on purpose. `reasoning` (visible text and
 //   provider replay data) and `spillPath` are never copied.
+// - NO WORKING-MEMORY FRAMES. A line marked `slateFrame` is a harness-built
+//   message made from the slate: its anchors, the model's notes, a digest of
+//   the trail, and the session's control nonce around them. The slate is never
+//   carried, a restored session has no slate to frame, and the nonce is a
+//   control value, so such a line is not uploaded at all. It is counted in
+//   `withheldLines`, apart from the lines that could not be read.
 // - PATHS BEFORE REDACTION. Tool-result text names the spill file, a collapsed
-//   record names tool-output files, and every such path contains the session
-//   directory, which contains the project key. Those path tokens are replaced
-//   first; the redaction pass runs on what is left. The other order would let
-//   the scrubber read a file name made of a timestamp and a hash as a card
-//   number and leave half a path behind.
+//   record names tool-output files, a forked session carries its source's
+//   lines, and every such path runs through the sessions tree, where the
+//   directory under `sessions/` is a project key: an encoded absolute path.
+//   Any path token that points into a sessions tree is replaced, whichever
+//   session or project it names; the redaction pass runs on what is left. The
+//   other order would let the scrubber read a file name made of a timestamp
+//   and a hash as a card number and leave half a path behind.
+//
+//   A token is found in two ways. By where it starts: a spelling of this
+//   session's directory or of the sessions root above it (as given, resolved
+//   through links, home-relative, inside JSON text, and each of those as the
+//   redaction pass rewrites it, because the store redacts a line before
+//   writing it and a key that holds a digit run is stored with a mask in it).
+//   And by its shape, for a root spelled any other way (a `file:` link, another
+//   data directory, a relative path): `sessions/<one segment>/<session id>`,
+//   with either kind of slash, escaped or not, and with masks allowed in both
+//   segments. Either way the whole token goes, from the whitespace, quote or
+//   opening bracket before it to the one after it.
+//
+//   Known limit: a token ends at whitespace, so of a file name that holds a
+//   space only the part before the space is withheld.
 // - REDACTED TO A FIXED POINT. The store redacts before it writes, but a file
 //   written by an older version or edited by hand may not be. The redaction
 //   pass is not idempotent on every input (a mask can expose a word boundary
@@ -25,6 +47,7 @@
 // The digests are computed over this uploaded form (see `canonical.ts`).
 
 import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
 import { redactSensitiveText } from "../../security/redact";
@@ -34,7 +57,7 @@ import type { CheckoutGitState } from "./git-state";
 
 export const SESSION_UPLOAD_SCHEMA_VERSION = 1 as const;
 
-/** Replaces a path inside the session directory. */
+/** Replaces a path into a sessions tree: this session's directory, another session's, or the tree itself. */
 export const SESSION_FILE_WITHHELD_MARKER = "[session file withheld]";
 /** Replaces a literal project key left in text after the paths are gone. */
 export const PROJECT_KEY_WITHHELD_MARKER = "[project key withheld]";
@@ -73,7 +96,6 @@ export type UploadLine = {
   collapsed?: true;
   trailStep?: number;
   packed?: true;
-  slateFrame?: true;
   terminalContinuation?: true;
   /** The line had a spilled-output file; the file and its path stay on the machine. */
   outputWithheld?: true;
@@ -101,6 +123,7 @@ export interface SessionUpload {
   summary: UploadSummary;
   /** Exactly what the caller passed; its `remote` is already normalized. */
   git?: CheckoutGitState;
+  /** The archive; the context's lines when the session has no archive of its own, as the store reads it. */
   archive: {
     lines: UploadLine[];
     /** `canonicalLine` of each uploaded line, in order. */
@@ -114,6 +137,8 @@ export interface SessionUpload {
   };
   /** Lines of either file the store's loader would also skip: not JSON, or without a known role and text. */
   skippedLines: number;
+  /** Working-memory frame lines of either file, left on the machine on purpose. */
+  withheldLines: number;
 }
 
 /**
@@ -242,45 +267,171 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** The spellings of the session directory that text may hold: as given, resolved through links, and inside JSON text. */
-function sessionDirSpellings(sessionDir: string): string[] {
+// The pieces of the path matchers. Each repeated group alternates between a
+// mask, which starts with `[`, and a character class without `[`, and the
+// classes of adjacent pieces do not overlap, so no input makes them backtrack
+// more than once over the same text.
+
+/** A redaction mask. Inside a path it is part of the path: the store masks digit runs in keys and file names. */
+const MASK = String.raw`\[REDACTED:[a-z-]+\]`;
+/** A path separator: either slash, single or escaped (`\/` and `\\` inside JSON text). */
+const SEPARATOR = String.raw`[\\/]+`;
+/**
+ * A project key: what `encodeURIComponent` leaves of an absolute path, or the slug form of a long
+ * one, possibly encoded again, possibly masked. The quote and the round brackets are in it
+ * because the encoding keeps them.
+ */
+const KEY_SEGMENT = `(?:${MASK}|[A-Za-z0-9._~!*'()%-])+`;
+const HEX = "[0-9a-fA-F]";
+/** A session identifier: a UUID, or what is left of one after a mask replaced a digit run in it. */
+const SESSION_ID_SEGMENT = `(?:${HEX}{8}-${HEX}{4}-${HEX}{4}-${HEX}{4}-${HEX}{12}|(?=[0-9a-fA-F-]*\\[REDACTED:)(?:${MASK}|[0-9a-fA-F-])+)`;
+/**
+ * The rest of a path token: up to the next whitespace, quote, backtick or closing bracket. A
+ * backslash ends it only before a quote, so a Windows path is taken whole while the `\"` that
+ * closes a string inside JSON text is left in place.
+ */
+const TOKEN_TAIL = `(?:${MASK}|\\\\(?!["'\`])|[^\\s"'\`\\])}>\\\\])*`;
+/** Where a path token starts, read backwards: whitespace, a quote, a backtick or an opening bracket. */
+const TOKEN_START_BOUNDARY = /[\s"'`([{<]/;
+const MASK_AT_END = new RegExp(`${MASK}$`);
+const MASK_ANYWHERE = new RegExp(MASK, "g");
+/** Longer than any mask; how far back a `]` is looked at to see whether it closes one. */
+const MASK_LOOKBEHIND = 40;
+/** Fewest characters besides masks a rewritten spelling must keep to be used as a literal to look for. */
+const MIN_REDACTED_SPELLING_LENGTH = 4;
+
+/**
+ * `text` as the redaction pass rewrites it, or `undefined` when the pass leaves it alone or
+ * leaves little more than masks: a literal that is only a mask would match every such mask.
+ */
+function redactedSpelling(text: string): string | undefined {
+  const redacted = redactToFixedPoint(text);
+  if (redacted === text || redacted.replace(MASK_ANYWHERE, "").length < MIN_REDACTED_SPELLING_LENGTH) {
+    return undefined;
+  }
+  return redacted;
+}
+
+/** Adds to `spellings` the forms text may hold each of them in: inside JSON text, and as the redaction pass rewrites it. */
+function withDerivedSpellings(spellings: Iterable<string>): string[] {
+  const all = new Set<string>(spellings);
+  for (const spelling of [...all]) {
+    // Tool-call arguments are JSON text: a backslash in a path is doubled there.
+    all.add(JSON.stringify(spelling).slice(1, -1));
+  }
+  for (const spelling of [...all]) {
+    const redacted = redactedSpelling(spelling);
+    if (redacted !== undefined) {
+      all.add(redacted);
+    }
+  }
+  return [...all];
+}
+
+/**
+ * The literal starts of a path into this session's tree: the session directory and, when the
+ * directory sits where the store puts it (`<data>/sessions/<key>/<id>`), the sessions root, so
+ * that a path into any other session or project under the same root starts with one of them.
+ * Longest first, so the session directory wins over the root it begins with.
+ */
+function sessionTreeSpellings(sessionDir: string): string[] {
   const resolved = path.resolve(sessionDir);
-  const spellings = new Set<string>([resolved]);
+  const directories = new Set<string>([resolved]);
   try {
-    spellings.add(realpathSync(resolved));
+    directories.add(realpathSync(resolved));
   } catch {
     // The directory was readable a moment ago; without a real path the given spelling is the one to scrub.
   }
+  const home = homedir();
+  for (const directory of [...directories]) {
+    const root = path.dirname(path.dirname(directory));
+    if (path.basename(root) !== "sessions") {
+      continue; // not the store's layout: the directory two levels up is not a sessions root
+    }
+    directories.add(root);
+    if (home.length > 1 && root.startsWith(`${home}${path.sep}`)) {
+      directories.add(`~${root.slice(home.length)}`);
+    }
+  }
+  return withDerivedSpellings(directories).sort((a, b) => b.length - a.length);
+}
+
+/** The project key as text may hold it: as it is, encoded again (inside a `file:` link), and each as the redaction pass rewrites it. */
+function projectKeySpellings(projectKey: string): string[] {
+  if (projectKey.length < MIN_PROJECT_KEY_LENGTH) {
+    return [];
+  }
+  const spellings = new Set<string>([projectKey, encodeURIComponent(projectKey)]);
   for (const spelling of [...spellings]) {
-    // Tool-call arguments are JSON text: a backslash in a path is doubled there.
-    spellings.add(JSON.stringify(spelling).slice(1, -1));
+    const redacted = redactedSpelling(spelling);
+    if (redacted !== undefined) {
+      spellings.add(redacted);
+    }
   }
   return [...spellings].sort((a, b) => b.length - a.length);
 }
 
 /**
- * Builds the text scrubber for one session: session-directory paths, then the
- * literal project key, then redaction to a fixed point.
+ * The index a path token holding `index` starts at, not before `floor`. Walks back to the
+ * nearest boundary; a mask is stepped over whole, so its opening bracket does not end the walk.
+ */
+function tokenStart(text: string, index: number, floor: number): number {
+  let at = index;
+  while (at > floor) {
+    const previous = text[at - 1] ?? "";
+    if (previous === "]") {
+      const mask = MASK_AT_END.exec(text.slice(Math.max(floor, at - MASK_LOOKBEHIND), at));
+      at -= mask === null ? 1 : mask[0].length;
+      continue;
+    }
+    if (TOKEN_START_BOUNDARY.test(previous)) {
+      break;
+    }
+    at -= 1;
+  }
+  return at;
+}
+
+/**
+ * Builds the replacer of path tokens that point into a sessions tree (see the module comment).
  *
- * A path token starts at a spelling of the session directory and runs to the
- * next whitespace, quote, backtick or closing bracket. A backslash ends it
- * only before a quote, so a Windows path is taken whole while the `\"` that
- * closes a string inside JSON text is left in place.
- *
- * A redaction mask inside the token is part of it. The store redacts a line
- * before writing it, and that pass reads the timestamp and hash of a spill
- * file name as a number to mask, so a stored path looks like
- * `<sessionDir>/tool-output/[REDACTED:phone]0a1b2c3d-call.txt`. Ending the
- * token at the mask's bracket would leave the rest of the file name behind.
+ * One pass over the text: a match is found by its literal start or by its shape, then widened to
+ * the whole token. The widening never goes back past the end of the previous replacement, so the
+ * work stays proportional to the length of the text.
+ */
+function createSessionPathWithholder(sessionDir: string): (text: string) => string {
+  const literalStart = sessionTreeSpellings(sessionDir).map(escapeRegExp).join("|");
+  // After a literal start the next segment may be a key; taking it here keeps a quote inside a key from ending the token.
+  const anchor = new RegExp(`(?:${literalStart})(?:${SEPARATOR}${KEY_SEGMENT}${SEPARATOR})?|sessions${SEPARATOR}${KEY_SEGMENT}${SEPARATOR}${SESSION_ID_SEGMENT}`, "g");
+  const tail = new RegExp(TOKEN_TAIL, "y");
+  return (text) => {
+    let result = "";
+    let consumed = 0;
+    anchor.lastIndex = 0;
+    for (let match = anchor.exec(text); match !== null; match = anchor.exec(text)) {
+      const start = tokenStart(text, match.index, consumed);
+      tail.lastIndex = match.index + match[0].length;
+      const rest = tail.exec(text);
+      const end = match.index + match[0].length + (rest?.[0].length ?? 0);
+      result += text.slice(consumed, start) + SESSION_FILE_WITHHELD_MARKER;
+      consumed = end;
+      anchor.lastIndex = end;
+    }
+    return consumed === 0 ? text : result + text.slice(consumed);
+  };
+}
+
+/**
+ * Builds the text scrubber for one session: paths into a sessions tree, then
+ * the project key in each of its spellings, then redaction to a fixed point.
  */
 function createUploadTextScrubber(sessionDir: string, projectKey: string): (text: string) => string {
-  const prefix = sessionDirSpellings(sessionDir).map(escapeRegExp).join("|");
-  const pathToken = new RegExp(`(?:${prefix})(?:\\[REDACTED:[a-z-]+\\]|\\\\(?!["'\`])|[^\\s"'\`\\])}>\\\\])*`, "g");
-  const scrubKey = projectKey.length >= MIN_PROJECT_KEY_LENGTH;
+  const withholdSessionPaths = createSessionPathWithholder(sessionDir);
+  const keys = projectKeySpellings(projectKey);
   return (text) => {
-    let scrubbed = text.replace(pathToken, SESSION_FILE_WITHHELD_MARKER);
-    if (scrubKey) {
-      scrubbed = scrubbed.split(projectKey).join(PROJECT_KEY_WITHHELD_MARKER);
+    let scrubbed = withholdSessionPaths(text);
+    for (const key of keys) {
+      scrubbed = scrubbed.split(key).join(PROJECT_KEY_WITHHELD_MARKER);
     }
     return redactToFixedPoint(scrubbed);
   };
@@ -345,15 +496,15 @@ function toUploadLine(stored: Record<string, unknown>, scrub: (text: string) => 
     ...(stored.collapsed === true ? { collapsed: true as const } : {}),
     ...(typeof trailStep === "number" && Number.isInteger(trailStep) && trailStep > 0 ? { trailStep } : {}),
     ...(stored.packed === true ? { packed: true as const } : {}),
-    ...(stored.slateFrame === true ? { slateFrame: true as const } : {}),
     ...(stored.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
     ...(typeof stored.spillPath === "string" && stored.spillPath.length > 0 ? { outputWithheld: true as const } : {}),
   };
 }
 
-function toUploadLines(text: string, scrub: (text: string) => string): { lines: UploadLine[]; skipped: number } {
+function toUploadLines(text: string, scrub: (text: string) => string): { lines: UploadLine[]; skipped: number; withheld: number } {
   const lines: UploadLine[] = [];
   let skipped = 0;
+  let withheld = 0;
   for (const raw of text.split("\n")) {
     if (raw.trim().length === 0) {
       continue;
@@ -365,17 +516,19 @@ function toUploadLines(text: string, scrub: (text: string) => string): { lines: 
       skipped += 1; // a corrupt line: skipped as the store's loader skips it, and counted so the caller can say so
       continue;
     }
-    const line =
-      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-        ? toUploadLine(parsed as Record<string, unknown>, scrub)
-        : undefined;
+    const stored = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+    if (stored?.slateFrame === true) {
+      withheld += 1; // a working-memory frame: built from the slate, which is never carried
+      continue;
+    }
+    const line = stored === undefined ? undefined : toUploadLine(stored, scrub);
     if (line === undefined) {
       skipped += 1;
       continue;
     }
     lines.push(line);
   }
-  return { lines, skipped };
+  return { lines, skipped, withheld };
 }
 
 /**
@@ -393,8 +546,12 @@ export function serializeSessionForUpload(sessionDir: string, options?: { git?: 
   const texts = readSessionFileTexts(sessionDir);
   const summary = parseSummary(texts.summary, texts.summaryFile);
   const scrub = createUploadTextScrubber(sessionDir, summary.projectKey);
-  const archive = toUploadLines(texts.archive, scrub);
+  const ownArchive = toUploadLines(texts.archive, scrub);
   const context = toUploadLines(texts.context, scrub);
+  // The store's `loadArchive` reads the context as the archive when the archive file is absent or
+  // yields no line (a session that was never compacted, or one from before the split). Uploading
+  // an empty archive for such a session would state a history the store does not see.
+  const archive = { lines: ownArchive.lines.length > 0 ? ownArchive.lines : context.lines };
   const canonical = archive.lines.map(canonicalLine);
   return {
     schemaVersion: SESSION_UPLOAD_SCHEMA_VERSION,
@@ -404,6 +561,7 @@ export function serializeSessionForUpload(sessionDir: string, options?: { git?: 
     ...(options?.git !== undefined ? { git: options.git } : {}),
     archive: { lines: archive.lines, canonical, prefixDigest: prefixDigest(canonical) },
     context: { lines: context.lines, digest: prefixDigest(context.lines.map(canonicalLine)) },
-    skippedLines: archive.skipped + context.skipped,
+    skippedLines: ownArchive.skipped + context.skipped,
+    withheldLines: ownArchive.withheld + context.withheld,
   };
 }

@@ -6,6 +6,7 @@ import type { NormalizedMessage } from "../../harness/provider/types";
 import { createSession, persistHistory, type SessionHandle } from "../store";
 import {
   emitSessionSyncSignal,
+  isInteractiveReplRun,
   resolveSessionRunKind,
   subscribeSessionSync,
   type SessionSyncSignal,
@@ -260,5 +261,19 @@ describe("resolveSessionRunKind (AC3)", () => {
     emitSessionSyncSignal({ type: "turn-completed", handle: handle({ runMode: "unattended" }), surface: "shell-readline", interactive: true, now });
     emitSessionSyncSignal({ type: "turn-completed", handle: handle({ provider: "acp:some-agent" }), surface: "shell-readline", interactive: true, now });
     expect(kinds).toEqual(["interactive", "unattended", "unattended", "external-agent"]);
+  });
+});
+
+describe("isInteractiveReplRun", () => {
+  test("only a terminal with no one-shot prompt is a person at the keyboard", () => {
+    expect(isInteractiveReplRun({ stdinIsTty: true, oneShotPrompt: undefined })).toBe(true);
+    expect(isInteractiveReplRun({ stdinIsTty: true, oneShotPrompt: "summarize the diff" })).toBe(false);
+    expect(isInteractiveReplRun({ stdinIsTty: false, oneShotPrompt: undefined })).toBe(false);
+    expect(isInteractiveReplRun({ stdinIsTty: false, oneShotPrompt: "summarize the diff" })).toBe(false);
+  });
+
+  test("a stream that does not say it is a terminal is not one, and an empty one-shot prompt is still a one-shot run", () => {
+    expect(isInteractiveReplRun({ stdinIsTty: undefined, oneShotPrompt: undefined })).toBe(false);
+    expect(isInteractiveReplRun({ stdinIsTty: true, oneShotPrompt: "" })).toBe(false);
   });
 });

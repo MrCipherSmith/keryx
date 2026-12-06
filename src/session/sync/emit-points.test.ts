@@ -9,11 +9,12 @@
 // source-text audit, which `src/shell-source-audits.test.ts` admits only with a
 // row in the audit inventory.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { ACP_AGENT_METHODS } from "../../acp/protocol";
 import { shellHarness, driveTurn, textRound } from "../../acp/shell-profile.test-helpers";
 import type { AgentDeps } from "../../commands/agent";
 import { runAgentRepl } from "../../commands/shell";
@@ -120,14 +121,19 @@ describe("readline shell (runAgentRepl)", () => {
   function run(
     lines: AsyncIterable<string>,
     agentDeps: AgentDeps,
-    opts: { interactive?: boolean; leaseBox?: { current: SessionLeaseHandle | undefined }; enabled?: boolean } = {},
+    opts: { interactive?: boolean; leaseBox?: { current: SessionLeaseHandle | undefined }; enabled?: boolean; closeSlateForSwitch?: () => Promise<void> } = {},
   ): Promise<void> {
     return runAgentRepl(
       lines,
       { printPrompt: () => {}, safeBoundary: undefined, write: () => {}, ...(opts.interactive === undefined ? {} : { interactive: opts.interactive }) },
       agentDeps,
       port(),
-      { cwd, enabled: opts.enabled ?? true, ...(opts.leaseBox === undefined ? {} : { leaseBox: opts.leaseBox }) },
+      {
+        cwd,
+        enabled: opts.enabled ?? true,
+        ...(opts.leaseBox === undefined ? {} : { leaseBox: opts.leaseBox }),
+        ...(opts.closeSlateForSwitch === undefined ? {} : { closeSlateForSwitch: opts.closeSlateForSwitch }),
+      },
       undefined,
       undefined,
       undefined,
@@ -240,6 +246,29 @@ describe("readline shell (runAgentRepl)", () => {
     expect(existsSync(secondTurn?.sessionDir ?? "")).toBe(true);
   });
 
+  test("a /new that is refused while the outgoing session closes does not finalize the session it keeps", async () => {
+    const seen = record();
+    const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
+    const atSwitch: { signals: number; dir: string }[] = [];
+    let closes = 0;
+
+    await run(linesFrom("before the switch", "/new", "after the refused switch", "/exit"), deps(textProvider().provider), {
+      interactive: true,
+      leaseBox,
+      closeSlateForSwitch: async () => {
+        closes += 1;
+        atSwitch.push({ signals: seen.length, dir: sessionDirOf(leaseBox.current) });
+        throw new Error("the slate could not be closed");
+      },
+    });
+
+    expect(closes).toBe(1);
+    // The session stayed: both turns and the one finalizer name it, and nothing finalized it at the refused switch.
+    expect(seen.map((signal) => signal.type)).toEqual(["turn-completed", "turn-completed", "session-finalized"]);
+    expect(atSwitch).toEqual([{ signals: 1, dir: seen[0]?.sessionDir ?? "missing" }]);
+    expect(new Set(seen.map((signal) => signal.sessionId)).size).toBe(1);
+  });
+
   test("a slash command is not a turn: only the finalizer signals", async () => {
     const seen = record();
     await run(linesFrom("/help", "/exit"), deps(textProvider().provider), { interactive: true });
@@ -349,6 +378,39 @@ describe("agent server", () => {
       expect(reply.result?.["stopReason"]).toBe("end_turn");
       await h.end();
       expect(seen.map((signal) => signal.type)).toEqual(["turn-completed", "session-finalized"]);
+    } finally {
+      await h.end();
+      rmSync(h.projectDir, { recursive: true, force: true });
+    }
+  });
+
+  test("shell profile: a session whose open failed is given back without session-finalized", async () => {
+    const seen = record();
+    // The open fails once the session exists: the first identifier asked for after its directory was made.
+    let sessionsRoot = "";
+    let failed = false;
+    const idSeq = (): string => {
+      if (!failed && sessionsRoot.length > 0 && existsSync(sessionsRoot)) {
+        failed = true;
+        throw new Error("fixture: the open fails here");
+      }
+      return randomUUID();
+    };
+    const h = shellHarness({ serverOptions: { idSeq } });
+    sessionsRoot = path.join(h.projectDir, "data", "sessions");
+    try {
+      await h.initialize();
+      const id = h.request(ACP_AGENT_METHODS.sessionNew, { cwd: h.projectDir, mcpServers: [] });
+      const reply = await h.waitFor((f) => f.id === id);
+
+      // The open was refused after the session had been created and leased.
+      expect(failed).toBe(true);
+      expect(reply.result).toBeUndefined();
+      expect(reply.error).toBeDefined();
+      const created = readdirSync(sessionsRoot).flatMap((key) => readdirSync(path.join(sessionsRoot, key)));
+      expect(created.filter((name) => /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(name))).toHaveLength(1);
+      await h.end();
+      expect(seen).toEqual([]);
     } finally {
       await h.end();
       rmSync(h.projectDir, { recursive: true, force: true });

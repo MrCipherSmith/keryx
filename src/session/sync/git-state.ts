@@ -31,6 +31,10 @@ const URL_REMOTE = /^([a-z][a-z0-9+.-]*):\/\/(?:[^/]*@)?(\[[0-9a-f:.]+\]|[^/:@]+
 // with path `b@c`, and it may as well be a password.
 const SCP_REMOTE = /^(?:[^/]*@)?(\[[0-9a-f:.]+\]|[^@/:]{2,}):(?!\/\/)([^@]+)$/i;
 const HOST_NAME = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)$/;
+// What the path of a well-formed URL remote never holds. A URL written wrongly parses with part
+// of its user info as the path (`https://user:123/secret@host/repo` reads as host `user`, port
+// 123), and `;` starts path parameters, which a server may read a credential from.
+const URL_PATH_REFUSED = /[@\\;:]/;
 
 /** Path of a remote without query, fragment, surrounding slashes or the `.git` suffix; `undefined` when nothing is left. */
 function normalizeRemotePath(raw: string): string | undefined {
@@ -66,7 +70,8 @@ function joinHostAndPath(host: string, port: string | undefined, rawPath: string
  * no port syntax.
  *
  * `undefined` for a local path, a `file:` remote, a scheme git does not use
- * for network remotes, an scp-like remote whose path holds an `@` or whose
+ * for network remotes, a URL whose path holds an `@`, a backslash, a `;` or a
+ * `:`, an scp-like remote whose path holds an `@` or whose
  * host is a single letter (a drive), and anything that does not parse. The raw input is
  * never returned: an unrecognized string may be the one carrying a credential.
  */
@@ -82,6 +87,10 @@ export function normalizeGitRemote(url: string): string | undefined {
     const defaultPort = DEFAULT_PORTS[scheme];
     if (defaultPort === undefined) {
       return undefined; // `file:` and every scheme that is not a network git remote
+    }
+    // Checked on the path as written: the query and fragment are dropped later, and what stands before them is not.
+    if (URL_PATH_REFUSED.test(rawPath)) {
+      return undefined;
     }
     return joinHostAndPath(host, port === undefined || port === defaultPort ? undefined : port, rawPath);
   }
@@ -119,10 +128,16 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return { ...rest, GIT_OPTIONAL_LOCKS: "0" };
 }
 
+/**
+ * Options before every query: the checkout's own configuration may name a file-system monitor
+ * or a hooks directory, and either is a command git would run. A query only reads.
+ */
+const GIT_QUERY_OPTIONS: readonly string[] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
 /** Standard output of one git query in `cwd`, or `undefined` when git failed, timed out or is not installed. */
 async function gitQuery(cwd: string, args: readonly string[]): Promise<string | undefined> {
   try {
-    const { stdout } = await execFileAsync("git", [...args], {
+    const { stdout } = await execFileAsync("git", [...GIT_QUERY_OPTIONS, ...args], {
       cwd,
       env: gitEnvironment(),
       timeout: GIT_QUERY_TIMEOUT_MS,
@@ -144,7 +159,8 @@ async function readRemote(cwd: string): Promise<string | undefined> {
   if (name === undefined) {
     return undefined;
   }
-  const url = await gitQuery(cwd, ["remote", "get-url", name]);
+  // `--`: a remote's name comes from the checkout's configuration and may start with a dash.
+  const url = await gitQuery(cwd, ["remote", "get-url", "--", name]);
   return url === undefined ? undefined : normalizeGitRemote(url);
 }
 

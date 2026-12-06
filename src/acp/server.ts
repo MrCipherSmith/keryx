@@ -1071,8 +1071,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const held = registry.get(sessionId);
     const lease = held?.lease;
     const telegramRelease = lease === undefined ? undefined : telegramBindings.release(sessionId, lease);
-    // Session sync: read before the release forgets the session. A session on its way to the trash is not announced.
-    if (shellProfile && held !== undefined && endReason !== TRASHED_END_REASON && registry.canPersist(sessionId)) {
+    // Session sync: read before the release forgets the session. A session on its way to the trash is not announced,
+    // nor is one whose open failed: the client was never told it is open.
+    if (shellProfile && held !== undefined && endReason !== TRASHED_END_REASON && endReason !== OPEN_FAILED_END_REASON && registry.canPersist(sessionId)) {
       emitSessionSyncSignal({ type: "session-finalized", handle: held.handle, surface: "desktop", interactive: true });
     }
     registry.release(sessionId);

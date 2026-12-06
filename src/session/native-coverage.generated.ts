@@ -6,7 +6,7 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
   "registryDigest": "c271009e132fff00cb20740d960263fa90b42319989924be53932afb06158dbb",
   "contractDigest": "958028e49191223adf99d5511dbd2295e999146bd8e0e9e8e1abd5e9f8f22dc3",
   "subjectCatalogueDigest": "a5fdb3fe8e83ed0b5a3945f204a09462d70777e8f579ff660c1e8c2fcf6d08b5",
-  "inventoryDigest": "c9b833fdecf6d29c2afa0c88fef4aaefc6a96b5db318e63e0850a76cd83d758d",
+  "inventoryDigest": "2d6055b63777cdcda9fcfa096fef101cb66709aae965835f7a5fc369651aa294",
   "releaseReady": true,
   "counts": {
     "registeredCommands": 80,
@@ -292,5 +292,5 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
     "workspace.navigate"
   ],
   "otherBlockers": [],
-  "descriptorDigest": "3eae11c7bef62a19f18b0c5edce0c43a58b6cc3b19a39212119f08e0390d7336"
+  "descriptorDigest": "19a6bbcb8a0aa4535403542555b85a2c77735798c2c8e8f019c40d10f75cf3c8"
 };

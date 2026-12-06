@@ -222,14 +222,26 @@ describe("installation identifier", () => {
       `import { ensureInstallationId } from ${JSON.stringify(path.join(import.meta.dir, "state.ts"))};\n` +
         `console.log(ensureInstallationId(${JSON.stringify(dataDir)}));\n`,
     );
-    const procs = Array.from({ length: 6 }, () => Bun.spawn(["bun", script], { stdout: "pipe", stderr: "pipe" }));
-    const outputs = await Promise.all(
-      procs.map(async (proc) => {
-        const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-        expect({ exit: await proc.exited, err }).toEqual({ exit: 0, err: "" });
-        return out.trim();
-      }),
-    );
+    // The runtime running this test, not whichever `bun` is first on PATH.
+    const procs = Array.from({ length: 6 }, () => Bun.spawn([process.execPath, script], { stdout: "pipe", stderr: "pipe" }));
+    // A child that outlives its budget is killed: its streams then end, the test fails on its
+    // exit status, and no process is left behind when the test itself times out.
+    const killStragglers = setTimeout(() => {
+      for (const proc of procs) proc.kill();
+    }, 20_000);
+    let outputs: string[];
+    try {
+      outputs = await Promise.all(
+        procs.map(async (proc) => {
+          const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+          expect({ exit: await proc.exited, err }).toEqual({ exit: 0, err: "" });
+          return out.trim();
+        }),
+      );
+    } finally {
+      clearTimeout(killStragglers);
+      for (const proc of procs) proc.kill();
+    }
     expect(new Set(outputs).size).toBe(1);
     expect(readInstallationId(dataDir)).toBe(outputs[0]!);
     expect(readdirSync(path.join(dataDir, "sync"))).toEqual(["installation.json"]);

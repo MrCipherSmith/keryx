@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
 import { redactSensitiveText } from "../../security/redact";
+import { readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";
 import { persistHistory } from "../store";
 import { EMPTY_PREFIX_DIGEST, canonicalLine, decideArchiveUpload, prefixDigest } from "./canonical";
@@ -19,8 +20,19 @@ import {
 
 const LINE_KEYS = new Set([
   "role", "content", "ts", "kind", "source", "provenance", "injected", "toolCalls", "toolCallId", "isError",
-  "collapsed", "trailStep", "packed", "slateFrame", "terminalContinuation", "outputWithheld",
+  "collapsed", "trailStep", "packed", "terminalContinuation", "outputWithheld",
 ]);
+const UPLOAD_KEYS = ["archive", "context", "localSessionId", "projectPath", "schemaVersion", "skippedLines", "summary", "withheldLines"];
+
+const HUNTER = "hunter2".repeat(2);
+const OPAQUE = ["K9dQnR2zVbT8", "pXeYfWmC1oLa", "HsJtUvBgNq3r", "DcZk0AI"].join("");
+/** Inputs on which one redaction pass is not the last word: a second pass changes its output. */
+const NON_IDEMPOTENT_INPUTS: ReadonlyArray<readonly [string, string]> = [
+  ["a secret glued to a masked number is only seen once the number is a mask", `078-05-1120client_secret: ${HUNTER}`],
+  ["a name glued to a masked number is only seen once the number is a mask", "078-05-1120customer: Jane Smithson"],
+  ["a sensitive path segment swallows the bracket after a masked link", "/token/![x](https://evil.example.test/p.png)"],
+  ["an opaque token glued to a credential URL is only masked on the second pass", `Bearer ${OPAQUE}=https://user:${HUNTER}@host.example.test/path`],
+];
 const SUMMARY_KEYS = ["archiveMessageCount", "compactCount", "createdAt", "messageCount", "model", "parentSessionId", "provider", "title", "updatedAt"];
 
 /** Every file path and file body under `root`, as one searchable text. */
@@ -66,8 +78,28 @@ describe("serializeSessionForUpload on the fixture session", () => {
       }
       expect(onDisk).toContain(forbidden);
     }
-    expect(fixture.forbidden.length).toBeGreaterThanOrEqual(19);
+    expect(fixture.forbidden.length).toBeGreaterThanOrEqual(27);
     expect(fixture.forbidden.every((value) => value.length >= 8)).toBe(true);
+  });
+
+  test("the fixture's stored spill path has a masked project key, and its context holds working-memory frames", () => {
+    const stored = readPendingHistory(fixture.sessionDir)?.files ?? {};
+    const archive = stored["archive.jsonl"] ?? "";
+    const context = stored["context.jsonl"] ?? "";
+    const { projectKey, otherProjectKey, slateFrame, slateFrameNonce } = fixture.markers;
+
+    // The store's own redaction read the digit run in the checkout's name as a phone number, so
+    // the path it stored names neither the session directory nor the project key literally.
+    expect(projectKey).toMatch(/acme-\d{3}-\d{3}-\d{4}$/);
+    expect(archive.includes(`full output saved to ${fixture.sessionDir}`)).toBe(false);
+    const maskedPrefix = new RegExp(`full output saved to [^\\s"]*/sessions/[^/\\s"]*acme-\\[REDACTED:[a-z]+\\]/${fixture.sessionId}/tool-output/`);
+    expect(maskedPrefix.test(archive)).toBe(true);
+    // The other project's key reaches the stored text as it is.
+    expect(archive.includes(`/sessions/${otherProjectKey}/`)).toBe(true);
+
+    const frames = context.split("\n").filter((raw) => raw.includes('"slateFrame":true'));
+    expect(frames).toHaveLength(2);
+    expect(frames.some((raw) => raw.includes(slateFrame) && raw.includes(`<<<MEMORY-DATA ${slateFrameNonce}>>>`))).toBe(true);
   });
 
   test("AC5: the serialized output contains nothing the fixture forbids", async () => {
@@ -80,6 +112,34 @@ describe("serializeSessionForUpload on the fixture session", () => {
     expect(serialized).not.toContain(fixture.sessionDir);
     expect(serialized).not.toContain(path.join(fixture.dataDir, "sessions"));
     expect(serialized).not.toContain("tool-output");
+    // No project key in any spelling: every key is an encoded absolute path.
+    expect(serialized).not.toContain("%2F");
+    expect(serialized).not.toContain("%252F");
+    expect(/sessions[\\/]+[^\s"\\/]+[\\/]+[0-9a-f]{8}-/.test(serialized)).toBe(false);
+  });
+
+  test("working-memory frame lines are not uploaded, and are counted apart from skipped lines", () => {
+    const upload = serializeSessionForUpload(fixture.sessionDir);
+    const texts = [...upload.archive.lines, ...upload.context.lines].map((line) => line.content);
+
+    expect(upload.withheldLines).toBe(2);
+    expect(upload.skippedLines).toBe(0);
+    expect(texts.some((text) => text.includes("MEMORY-DATA") || text.includes("Working memory") || text.startsWith("Anchors:"))).toBe(false);
+    expect(upload.context.lines.map((line) => line.role)).toEqual(["user", "assistant", "assistant", "assistant"]);
+  });
+
+  test("a path into another session, and the spill directory in other spellings, are withheld as whole tokens", () => {
+    const { lines } = serializeSessionForUpload(fixture.sessionDir).archive;
+    const m = SESSION_FILE_WITHHELD_MARKER;
+
+    expect(lines[5]?.content).toBe(
+      [
+        `The earlier run kept its output in ${m} and this one beside it.`,
+        `Home-relative: ${m}`,
+        `As a link: ${m}`,
+        `In JSON text: ${m}`,
+      ].join("\n"),
+    );
   });
 
   test("no line carries reasoning, a spill path or a field outside the allowlist", () => {
@@ -135,13 +195,14 @@ describe("serializeSessionForUpload on the fixture session", () => {
       updatedAt: onDisk.updatedAt,
       provider: "fixture-provider",
       model: "fixture-model",
-      messageCount: 3,
-      archiveMessageCount: 6,
+      // The store's count of the context, the two working-memory frames included.
+      messageCount: 5,
+      archiveMessageCount: 7,
       compactCount: 1,
       parentSessionId: "00000000-0000-4000-8000-00000000f1f1",
     });
     expect(onDisk.remote?.name).toBe(fixture.markers.remoteTopic);
-    expect(Object.keys(upload).sort()).toEqual(["archive", "context", "localSessionId", "projectPath", "schemaVersion", "skippedLines", "summary"]);
+    expect(Object.keys(upload).sort()).toEqual(UPLOAD_KEYS);
     expect(upload.schemaVersion).toBe(1);
     expect(upload.localSessionId).toBe(fixture.sessionId);
     expect(upload.projectPath).toBe(fixture.cwd);
@@ -162,7 +223,7 @@ describe("serializeSessionForUpload on the fixture session", () => {
   test("tool calls and tool results are uploaded in full, redacted", () => {
     const { lines } = serializeSessionForUpload(fixture.sessionDir).archive;
 
-    expect(lines.map((line) => line.role)).toEqual(["user", "assistant", "tool", "assistant", "tool", "assistant", "assistant"]);
+    expect(lines.map((line) => line.role)).toEqual(["user", "assistant", "tool", "assistant", "tool", "assistant", "assistant", "assistant"]);
     expect(lines.every((line) => typeof line.ts === "string" && line.kind === "message")).toBe(true);
 
     const [, firstCall, firstResult, secondCall] = lines;
@@ -262,7 +323,7 @@ describe("serializeSessionForUpload across store rewrites", () => {
 
     const longer = [...fixture.archive, { role: "user" as const, content: "And the staging key?" }];
     persistHistory(fixture.handle, fixture.context, { archive: longer });
-    expect(decideArchiveUpload(serializeSessionForUpload(fixture.sessionDir).archive.canonical, acknowledged)).toEqual({ mode: "append", fromSeq: 6 });
+    expect(decideArchiveUpload(serializeSessionForUpload(fixture.sessionDir).archive.canonical, acknowledged)).toEqual({ mode: "append", fromSeq: 7 });
 
     persistHistory(fixture.handle, fixture.context, { archive: fixture.archive.slice(0, 4) });
     expect(decideArchiveUpload(serializeSessionForUpload(fixture.sessionDir).archive.canonical, acknowledged)).toEqual({ mode: "replace" });
@@ -300,6 +361,8 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     expect(upload.context).toEqual({ lines: [], digest: EMPTY_PREFIX_DIGEST });
     expect(upload.summary).toEqual({ title: "Untitled", messageCount: 0, archiveMessageCount: 0, compactCount: 0 });
     expect(upload.skippedLines).toBe(0);
+    expect(upload.withheldLines).toBe(0);
+    expect(Object.keys(upload).sort()).toEqual(UPLOAD_KEYS);
   });
 
   test("without a checkpoint the files beside the summary are what is read", () => {
@@ -317,7 +380,45 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     const upload = serializeSessionForUpload(dir);
 
     expect(upload.context.lines.map((entry) => entry.content)).toEqual(["legacy"]);
-    expect(upload.archive.lines).toEqual([]);
+    // With no archive file the store reads the context as the archive; so does the upload.
+    expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["legacy"]);
+  });
+
+  test("an archive that is absent or yields no line is the context, as it is for the store", () => {
+    const context = `${line({ role: "user", content: "one" })}\n${line({ role: "assistant", content: "two" })}\n`;
+    const variants: ReadonlyArray<readonly [string, string | null, number]> = [
+      ["absent", null, 0],
+      ["empty", "", 0],
+      ["blank lines only", "\n  \n", 0],
+      ["corrupt lines only", "{not json\n[1]\n", 2],
+    ];
+
+    for (const [name, archive, skipped] of variants) {
+      const upload = serializeSessionForUpload(plainSession({ context, archive }));
+
+      expect({ name, archive: upload.archive.lines }).toEqual({ name, archive: upload.context.lines });
+      expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["one", "two"]);
+      expect(upload.archive.canonical).toEqual(upload.context.lines.map(canonicalLine));
+      expect(upload.archive.prefixDigest).toBe(upload.context.digest);
+      // The context's lines are read once: nothing of it is counted twice.
+      expect({ name, skipped: upload.skippedLines }).toEqual({ name, skipped });
+    }
+  });
+
+  test("a working-memory frame line is withheld from either file, whatever else it carries", () => {
+    const frame = line({ role: "user", content: "Anchors:\n  root: /work/project", provenance: "project", injected: true, slateFrame: true });
+    const kept = line({ role: "user", content: "kept" });
+    const notAFrame = line({ role: "assistant", content: "not a frame", slateFrame: "true" });
+    const upload = serializeSessionForUpload(
+      plainSession({ archive: `${frame}\n${kept}\n${notAFrame}\n`, context: `${frame}\n${JSON.stringify({ slateFrame: true })}\n${kept}\n` }),
+    );
+
+    expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["kept", "not a frame"]);
+    expect(upload.context.lines.map((entry) => entry.content)).toEqual(["kept"]);
+    expect(upload.withheldLines).toBe(3);
+    expect(upload.skippedLines).toBe(0);
+    expect(JSON.stringify(upload)).not.toContain("Anchors");
+    expect(JSON.stringify(upload)).not.toContain("slateFrame");
   });
 
   test("a corrupt line is skipped and counted, in either file", () => {
@@ -337,7 +438,7 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
   test("every allowlisted field is carried, and malformed values of them are not", () => {
     const full = {
       role: "user", content: "hi", source: "telegram", provenance: "harness", injected: true, toolCallId: "c9", isError: true,
-      collapsed: true, trailStep: 4, packed: true, slateFrame: true, terminalContinuation: true,
+      collapsed: true, trailStep: 4, packed: true, terminalContinuation: true,
       toolCalls: [{ id: "c1", name: "read_file", arguments: '{"path":"a.ts"}' }, { id: "", name: "x", arguments: "{}" }, { id: "c2", name: "list_dir", arguments: 5 }, "junk"],
     };
     const odd = {
@@ -350,7 +451,7 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
       {
         role: "user", content: "hi", ts: "2026-01-01T00:00:00.000Z", kind: "message", source: "telegram", provenance: "harness", injected: true,
         toolCalls: [{ id: "c1", name: "read_file", arguments: '{"path":"a.ts"}' }, { id: "c2", name: "list_dir", arguments: "" }],
-        toolCallId: "c9", isError: true, collapsed: true, trailStep: 4, packed: true, slateFrame: true, terminalContinuation: true,
+        toolCallId: "c9", isError: true, collapsed: true, trailStep: 4, packed: true, terminalContinuation: true,
       },
       { role: "assistant", content: "odd" },
     ]);
@@ -393,6 +494,91 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     expect(JSON.stringify(upload)).not.toContain(dir);
     expect(JSON.stringify(upload)).not.toContain("0a1b2c3d");
     expect(JSON.stringify(upload)).not.toContain(".txt");
+  });
+
+  test("a path into the sessions tree is withheld whatever session or project it names and however its key is spelled", () => {
+    const dir = plainSession({ archive: null });
+    const sessions = path.dirname(path.dirname(dir));
+    const id = path.basename(dir);
+    const otherId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const m = SESSION_FILE_WITHHELD_MARKER;
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ["this session's key masked by the store", `saved to ${sessions}/%2Fwork%2Facme-[REDACTED:phone]/${id}/tool-output/[REDACTED:phone]a1b2-call.txt — read it`, `saved to ${m} — read it`],
+      ["another session of another project in this data directory", `forked from ${sessions}/%2Fwork%2Fother/${otherId}/tool-output/out-1.txt.`, `forked from ${m}`],
+      ["a key holding a quote and brackets", `see '${sessions}/%2Fwork%2Fit's%20(old)/${otherId}/tool-output/out-2.txt'`, `see '${m}'`],
+      ["another project's directory alone", `ls ${sessions}/%2Fwork%2Fother`, `ls ${m}`],
+      ["the sessions root alone", `under (${sessions})`, `under (${m})`],
+      ["a home-relative spelling", `cat ~/.local/share/keryx/sessions/%2Fwork%2Fother/${otherId}/tool-output/out-3.txt now`, `cat ${m} now`],
+      ["a relative spelling in brackets", `[data/sessions/%2Fwork%2Fother/${otherId}/context.jsonl]`, `[${m}]`],
+      ["a file link with the key encoded again", `open file:///elsewhere/keryx/sessions/%252Fwork%252Fother/${otherId}/tool-output/out-4.txt`, `open ${m}`],
+      ["slashes escaped as in JSON text", `at ~\\/data\\/sessions\\/%2Fwork%2Fother\\/${otherId}\\/tool-output\\/out-5.txt.`, `at ${m}`],
+      ["a Windows spelling", `at C:\\data\\sessions\\C%3A%5Cwork\\${otherId}\\tool-output\\out-6.txt`, `at ${m}`],
+      ["a masked session identifier", `at /elsewhere/sessions/%2Fwork%2Fother/aaaaaaaa-[REDACTED:phone]-eeeeeeeeeeee/tool-output/out-7.txt`, `at ${m}`],
+      ["a masked directory above the sessions tree", `at /home/[REDACTED:name]/data/sessions/%2Fwork%2Fother/${otherId}/out-8.txt`, `at ${m}`],
+      ["a session directory with nothing after it", `in "/elsewhere/sessions/%2Fwork%2Fother/${otherId}"`, `in "${m}"`],
+      // The documented limit: a file name with a space is withheld up to the space.
+      ["a file name with a space", `at /elsewhere/sessions/%2Fwork%2Fother/${otherId}/tool-output/my notes`, `at ${m} notes`],
+      ["a source path that only looks alike", "edit src/sessions/store/add/index.ts and docs/sessions/overview/notes.md", "edit src/sessions/store/add/index.ts and docs/sessions/overview/notes.md"],
+    ];
+    const args = JSON.stringify({ path: `/elsewhere/sessions/%2Fwork%2Fother/${otherId}/tool-output/out-9.txt`, note: JSON.stringify({ inner: `~/sessions/k/${otherId}/out-10.txt` }) });
+    writeFileSync(
+      path.join(dir, "archive.jsonl"),
+      `${cases.map(([, content]) => line({ role: "assistant", content })).join("\n")}\n${line({ role: "assistant", content: "", toolCalls: [{ id: "c1", name: "read_file", arguments: args }] })}\n`,
+    );
+
+    const upload = serializeSessionForUpload(dir);
+
+    cases.forEach(([name, , expected], index) => {
+      expect({ name, content: upload.archive.lines[index]?.content }).toEqual({ name, content: expected });
+    });
+    expect(JSON.parse(upload.archive.lines.at(-1)?.toolCalls?.[0]?.arguments ?? "null")).toEqual({ path: m, note: JSON.stringify({ inner: m }) });
+    const serialized = JSON.stringify(upload);
+    for (const absent of ["%2F", "%252F", "%5C", otherId, "tool-output", "out-"]) {
+      expect({ absent, leaked: serialized.includes(absent) }).toEqual({ absent, leaked: false });
+    }
+  });
+
+  test("the project key is withheld in its masked and its re-encoded spelling too", () => {
+    const digits = ["415", "555", "0132"].join("-");
+    const key = `%2Fwork%2Facme-${digits}`;
+    const content = [`listing: ${key}`, "stored: %2Fwork%2Facme-[REDACTED:phone]", `link: ${encodeURIComponent(key)}`].join("\n");
+    const dir = plainSession({ summary: { id: "sid", projectPath: `/work/acme-${digits}`, projectKey: key }, archive: `${line({ role: "tool", content })}\n` });
+
+    const k = PROJECT_KEY_WITHHELD_MARKER;
+    expect(redactSensitiveText(key)).toBe("%2Fwork%2Facme-[REDACTED:phone]");
+    expect(serializeSessionForUpload(dir).archive.lines[0]?.content).toBe(`listing: ${k}\nstored: ${k}\nlink: ${k}`);
+  });
+
+  test("a 200 KB line built to make the path matchers backtrack is scrubbed in well under a second", () => {
+    const size = 200 * 1024;
+    const fill = (unit: string): string => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const dir = plainSession({ archive: null });
+    const sessions = path.dirname(path.dirname(dir));
+    const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const adversarial = [
+      `sessions/${fill("a")}`,
+      fill("sessions/"),
+      fill(`sessions/k/${id}/)`),
+      fill(`sessions/k/${id.slice(0, 30)}/`),
+      fill("sessions/[REDACTED:phone]"),
+      fill("]"),
+      `${fill("[REDACTED:phone]")}/sessions/k/${id}/f`,
+      fill("\\/"),
+      `${sessions}/${fill("'")}`,
+      fill(`${sessions}/k'`),
+      `sessions/k/${fill("a-")}`,
+    ];
+    for (const content of adversarial) {
+      writeFileSync(path.join(dir, "archive.jsonl"), `${line({ role: "tool", content })}\n`);
+
+      const started = performance.now();
+      const upload = serializeSessionForUpload(dir);
+      const elapsed = performance.now() - started;
+
+      expect(upload.archive.lines).toHaveLength(1);
+      // The whole serialization of the line, its redaction passes included.
+      expect({ line: content.slice(0, 40), withinBudget: elapsed < 500 }).toEqual({ line: content.slice(0, 40), withinBudget: true });
+    }
   });
 
   test("a path spelled through the real directory is withheld when the session directory was given through a link", () => {
@@ -445,6 +631,20 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     expect(entry?.content).not.toContain(value);
     expect(redactSensitiveText(entry?.content ?? "")).toBe(entry?.content ?? "");
   });
+
+  for (const [name, text] of NON_IDEMPOTENT_INPUTS) {
+    test(`uploaded text is a fixed point of redaction although one pass is not: ${name}`, () => {
+      const dir = plainSession({ archive: `${line({ role: "tool", content: text, toolCalls: [{ id: "c1", name: "shell_exec", arguments: JSON.stringify({ command: text }) }] })}\n` });
+
+      const [entry] = serializeSessionForUpload(dir).archive.lines;
+      const uploaded = [entry?.content ?? "", entry?.toolCalls?.[0]?.arguments ?? ""];
+
+      expect(uploaded.every((value) => value.length > 0)).toBe(true);
+      for (const value of uploaded) {
+        expect(redactSensitiveText(value)).toBe(value);
+      }
+    });
+  }
 
   test("a missing summary throws the typed error and names the file", () => {
     const dir = plainSession({ summary: null, archive: `${line({ role: "user", content: "x" })}\n` });
@@ -510,11 +710,11 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
 describe("redactSensitiveText run twice", () => {
   afterEach(() => resetEntropyGateForTests());
 
-  const opaque = ["K9dQnR2zVbT8", "pXeYfWmC1oLa", "HsJtUvBgNq3r", "DcZk0AI"].join("");
+  const opaque = OPAQUE;
   const pem = `-----BEGIN ${"PRIVATE"} KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEF".repeat(3)}\n-----END ${"PRIVATE"} KEY-----`;
   const assigned = ["Kq3nZ8vTt1cLpR7y", "Wx0bA5dGf2HjMn6Q", "sUv9Ye4Z"].join("");
   const hexKey = ["7ab31d0c62f94e8a", "b5c1739de28f406b"].join("");
-  const password = "hunter2".repeat(2);
+  const password = HUNTER;
 
   /** One text per detector rule; together their redactions produce every mask type. */
   const sensitive: readonly string[] = [
@@ -597,14 +797,7 @@ describe("redactSensitiveText run twice", () => {
     });
   }
 
-  const counterexamples: ReadonlyArray<readonly [string, string]> = [
-    ["a secret glued to a masked number is only seen once the number is a mask", `078-05-1120client_secret: ${password}`],
-    ["a name glued to a masked number is only seen once the number is a mask", "078-05-1120customer: Jane Smithson"],
-    ["a sensitive path segment swallows the bracket after a masked link", "/token/![x](https://evil.example.test/p.png)"],
-    ["an opaque token glued to a credential URL is only masked on the second pass", `Bearer ${opaque}=https://user:${password}@host.example.test/path`],
-  ];
-
-  for (const [name, text] of counterexamples) {
+  for (const [name, text] of NON_IDEMPOTENT_INPUTS) {
     test.todo(`counterexample: ${name}`, () => {
       setEntropyBackendEnabledForTests(true);
       const once = redactSensitiveText(text);

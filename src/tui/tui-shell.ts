@@ -8174,10 +8174,10 @@ export async function launchTuiAgentShell(opts: {
         cwd: sessionCwd, ...target, provider: currentSel.provider, model: currentSel.model,
       }), async () => {
         flushSessionCheckpoint();
-        // The outgoing session gets no later turn (`/new`, `/clear`, resume).
-        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
         await closeSlateSession(slateSession, mintTimestampAttemptId);
         assertCanSwitch();
+        // Last: nothing above can refuse the switch any more, and the outgoing session gets no later turn (`/new`, `/clear`, resume).
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
       });
       sessionLease.hold(opened.lease);
       return opened;

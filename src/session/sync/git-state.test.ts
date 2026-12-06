@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, test } from "bun:test";
+import { ISOLATED_GIT_OPTIONS, isolatedGitEnvironment } from "./fixture.test-support";
 import { collectCheckoutGitState, normalizeGitRemote } from "./git-state";
 
 const run = promisify(execFile);
@@ -53,6 +55,11 @@ describe("normalizeGitRemote", () => {
     ["", undefined],
     ["   ", undefined],
     ["https://git.example.test/org/re po", undefined],
+    // A URL that does not parse as it was meant: what looks like the path may hold the credential.
+    [`https://fixture-user:123/${PASSWORD}@git.example.test/org/repo.git`, undefined],
+    [`https://git.example.test/org\\${PASSWORD}/repo.git`, undefined],
+    [`https://git.example.test/org/repo.git;password=${PASSWORD}`, undefined],
+    [`https://git.example.test/org:${PASSWORD}/repo.git`, undefined],
   ];
 
   for (const [input, expected] of table) {
@@ -95,14 +102,11 @@ describe("collectCheckoutGitState", () => {
     return root;
   }
 
-  // Hooks and signing are switched off per command: a machine-wide git template may install a
+  // Hooks, the file-system monitor and signing are switched off per command, and neither the
+  // machine's nor the user's configuration is read: a machine-wide git template may install a
   // hook that refuses fixture identities, and nothing here depends on one.
   const git = (cwd: string, ...args: string[]): Promise<{ stdout: string }> =>
-    run(
-      "git",
-      ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Sync Fixture", "-c", "user.email=sync-fixture@example.test", ...args],
-      { cwd },
-    );
+    run("git", [...ISOLATED_GIT_OPTIONS, ...args], { cwd, env: isolatedGitEnvironment() });
 
   test("a directory outside any work tree has no git state", async () => {
     expect(await collectCheckoutGitState(await tempDir())).toBeUndefined();
@@ -157,6 +161,36 @@ describe("collectCheckoutGitState", () => {
     const head = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
 
     expect(await collectCheckoutGitState(repo)).toEqual({ remote: "git.example.test/org/upstream", head, dirty: false });
+  });
+
+  test("a file-system monitor command planted in the repository's configuration is not run", async () => {
+    if (process.platform === "win32") return;
+    const repo = await tempDir();
+    const outside = await tempDir();
+    const ranMarker = path.join(outside, "monitor-ran");
+    const monitor = path.join(outside, "monitor.sh");
+    await writeFile(monitor, `#!/bin/sh\ntouch ${JSON.stringify(ranMarker)}\n`, { mode: 0o755 });
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, "a.txt"), "one\n");
+    await git(repo, "add", "a.txt");
+    await git(repo, "commit", "-q", "--no-verify", "-m", "first");
+    await git(repo, "config", "core.fsmonitor", monitor);
+
+    const state = await collectCheckoutGitState(repo);
+
+    expect(state).toMatchObject({ branch: "trunk", dirty: false });
+    expect(existsSync(ranMarker)).toBe(false);
+    // The planted command is one git would run: a status without the override runs it.
+    await run("git", ["status", "--porcelain"], { cwd: repo, env: isolatedGitEnvironment() });
+    expect(existsSync(ranMarker)).toBe(true);
+  });
+
+  test("a remote whose name starts with a dash is read as a name, not as an option", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, ".git", "config"), '[remote "--all"]\n\turl = https://git.example.test/org/dashed.git\n', { flag: "a" });
+
+    expect(await collectCheckoutGitState(repo)).toMatchObject({ remote: "git.example.test/org/dashed" });
   });
 
   test("a subdirectory of the checkout reports the checkout's state", async () => {

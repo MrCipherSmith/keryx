@@ -20,6 +20,7 @@ import { openLeasedSession, releaseSessionLease } from "../lease";
 import { commitHistoryCheckpoint, readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";
 import { archiveSlate, writeSlate } from "../slate";
+import { buildSlateFrame } from "../slate-frame";
 import { createSession, persistCompacted, persistHistory, recordRemoteOn, type SessionHandle } from "../store";
 
 const execFileAsync = promisify(execFile);
@@ -43,6 +44,9 @@ export interface SyncFixtureMarkers {
   unknownField: string;
   slate: string;
   slateArchive: string;
+  /** Note text inside a working-memory frame line of the context, and the control nonce that delimits it. */
+  slateFrame: string;
+  slateFrameNonce: string;
   spillPath: string;
   spillFileName: string;
   /**
@@ -56,6 +60,14 @@ export interface SyncFixtureMarkers {
   leaseToken: string;
   leaseInstanceId: string;
   projectKey: string;
+  /** Key of a second project in the same data directory, and a file in one of its sessions that a line names. */
+  otherProjectKey: string;
+  otherSessionFile: string;
+  otherSessionFileName: string;
+  /** File names of the same spill directory spelled home-relative, as a `file:` link, and with JSON-escaped slashes. */
+  tildeFileName: string;
+  fileUrlFileName: string;
+  escapedSlashFileName: string;
   remoteTopic: string;
   rewind: string;
 }
@@ -79,13 +91,24 @@ export interface SyncFixtureSession {
   cleanup(): Promise<void>;
 }
 
-/** Git with hooks and signing off: a machine-wide template hook must not decide whether a fixture commit lands. */
+/**
+ * Environment for fixture git commands: no variable that points git at another repository, and
+ * neither the machine's nor the user's configuration.
+ */
+export function isolatedGitEnvironment(): NodeJS.ProcessEnv {
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...rest } = process.env;
+  return { ...rest, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+}
+
+/** Options every fixture git command starts with: no hooks, no file-system monitor, no signing, a fixture identity. */
+export const ISOLATED_GIT_OPTIONS: readonly string[] = [
+  "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+  "-c", "user.name=Sync Fixture", "-c", "user.email=sync-fixture@example.test",
+];
+
+/** Git that honours no ambient or machine-wide configuration: a template hook must not decide whether a fixture commit lands. */
 async function fixtureGit(cwd: string, args: readonly string[]): Promise<void> {
-  await execFileAsync(
-    "git",
-    ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Sync Fixture", "-c", "user.email=sync-fixture@example.test", ...args],
-    { cwd },
-  );
+  await execFileAsync("git", [...ISOLATED_GIT_OPTIONS, ...args], { cwd, env: isolatedGitEnvironment() });
 }
 
 /** Throws unless the project's redaction removes `credential` from `text`. */
@@ -102,7 +125,12 @@ function requireDetected(text: string, credential: string, label: string): void 
  * - an assistant message whose `reasoning` has visible text and provider replay data;
  * - a tool result with a `spillPath` to a real file under `<sessionDir>/tool-output/`, whose
  *   text names that path exactly as the harness's spill preview does, and a collapsed record
- *   naming the same file;
+ *   naming the same file. The checkout's directory name holds a phone-like digit run, so the
+ *   store's own redaction masks the project key inside every such stored path;
+ * - a line naming a file of another session, under another project's key in the same data
+ *   directory, and the spill directory spelled home-relative, as a `file:` link with the key
+ *   encoded again, and with JSON-escaped slashes;
+ * - two working-memory frame lines at the front of the context, built by the real frame builder;
  * - a compaction (`compactCount` 1) with a context shorter than the archive;
  * - a remote-control record, a live and an archived slate, a held lease, a `rewind/` directory;
  * - one line that never went through the store's redaction, carrying two more credentials, a
@@ -117,9 +145,12 @@ export async function buildSyncFixtureSession(options?: { root?: string; withGit
   const ownsRoot = options?.root === undefined;
   const root = await realpath(options?.root ?? (await mkdtemp(path.join(tmpdir(), "keryx-sync-fixture-"))));
   const dataDir = path.join(root, "data");
-  const cwd = path.join(root, "checkout");
+  // Assembled at run time, like the credentials: a digit run the redaction pass reads as a phone number.
+  const cwd = path.join(root, `acme-${["415", "555", "0132"].join("-")}`);
+  const otherCwd = path.join(root, "other-project");
   await mkdir(dataDir, { recursive: true });
   await mkdir(cwd, { recursive: true });
+  await mkdir(otherCwd, { recursive: true });
 
   const toolResultCredential = `gh${"p_"}${"Rk7".repeat(12)}`;
   const toolCallCredential = `AK${"IA"}${"T4".repeat(8)}`;
@@ -152,6 +183,22 @@ export async function buildSyncFixtureSession(options?: { root?: string; withGit
     throw new Error(`sync fixture: could not write a tool-output file under ${dir}`);
   }
 
+  const other = createSession({ cwd: otherCwd, dataDir, provider: "fixture-provider", model: "fixture-model" });
+  const otherSessionFileName = "SYNC-FIXTURE-OTHER-SESSION-MARKER.txt";
+  const otherSessionFile = path.join(other.dir, "tool-output", otherSessionFileName);
+  await mkdir(path.dirname(otherSessionFile), { recursive: true });
+  await writeFile(otherSessionFile, "output of another session\n");
+  const tildeFileName = "SYNC-FIXTURE-TILDE-FILE-MARKER.txt";
+  const fileUrlFileName = "SYNC-FIXTURE-FILE-URL-MARKER.txt";
+  const escapedSlashFileName = "SYNC-FIXTURE-ESCAPED-SLASH-MARKER.txt";
+  const ownKey = created.summary.projectKey;
+  const otherSpellings = [
+    `The earlier run kept its output in ${otherSessionFile} and this one beside it.`,
+    `Home-relative: ~/.local/share/keryx/sessions/${ownKey}/${created.summary.id}/tool-output/${tildeFileName}`,
+    `As a link: file://${dataDir}/sessions/${encodeURIComponent(ownKey)}/${created.summary.id}/tool-output/${fileUrlFileName}`,
+    `In JSON text: ${path.join(dir, "tool-output", escapedSlashFileName).replaceAll("/", "\\/")}`,
+  ].join("\n");
+
   const reasoningText = "SYNC-FIXTURE-REASONING-TEXT-MARKER";
   const replayData = "SYNC-FIXTURE-REPLAY-DATA-MARKER";
   const toolCallArguments = JSON.stringify({ command: `curl -H "X-Api-Key: ${toolCallCredential}" https://deploy.example.test/status` });
@@ -177,9 +224,21 @@ export async function buildSyncFixtureSession(options?: { root?: string; withGit
       toolCalls: [{ id: "call_logs", name: "shell_exec", arguments: JSON.stringify({ command: "cat deploy.log" }) }],
     },
     { role: "tool", content: renderSpillPreview(spilledOutput, spillPath), toolCallId: "call_logs", spillPath },
+    { role: "assistant", content: otherSpellings },
     { role: "assistant", content: "The key is rotated and the deploy log shows no errors." },
   ];
+  const slateFrame = "SYNC-FIXTURE-SLATE-FRAME-MARKER";
+  const slateFrameNonce = "sync-fixture-frame-nonce";
+  const frameAt = "2026-01-02T03:04:04.000Z";
+  const frames = buildSlateFrame(
+    { anchors: { root: cwd, touched: ["deploy.log"] }, course: {}, seeds: [], notes: { plan: { text: `${slateFrame} note`, ts: frameAt } } },
+    { nonce: slateFrameNonce, scrub: (text) => text },
+  );
+  if (frames.length !== 2 || !frames.every((frame) => frame.slateFrame === true)) {
+    throw new Error("sync fixture: the frame builder did not return an anchors frame and a memory frame");
+  }
   const context: NormalizedMessage[] = [
+    ...frames,
     { role: "user", content: "[Compacted] The operator asked to rotate the deploy key and read the deploy log.", provenance: "harness", injected: true },
     {
       role: "assistant",
@@ -252,6 +311,8 @@ export async function buildSyncFixtureSession(options?: { root?: string; withGit
     unknownField,
     slate,
     slateArchive,
+    slateFrame,
+    slateFrameNonce,
     spillPath,
     spillFileName,
     spillFileNameAfterTimestamp: spillFileName.split("-").slice(1).join("-"),
@@ -260,6 +321,12 @@ export async function buildSyncFixtureSession(options?: { root?: string; withGit
     leaseToken: lease.owner.token,
     leaseInstanceId: lease.owner.instanceId,
     projectKey: handle.summary.projectKey,
+    otherProjectKey: other.summary.projectKey,
+    otherSessionFile,
+    otherSessionFileName,
+    tildeFileName,
+    fileUrlFileName,
+    escapedSlashFileName,
     remoteTopic,
     rewind,
   };
@@ -281,7 +348,7 @@ export async function buildSyncFixtureSession(options?: { root?: string; withGit
         await rm(root, { recursive: true, force: true });
         return;
       }
-      await Promise.all([dataDir, cwd].map((builtDir) => rm(builtDir, { recursive: true, force: true })));
+      await Promise.all([dataDir, cwd, otherCwd].map((builtDir) => rm(builtDir, { recursive: true, force: true })));
     },
   };
 }

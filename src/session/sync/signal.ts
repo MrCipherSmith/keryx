@@ -61,6 +61,15 @@ export function resolveSessionRunKind(
   return "interactive";
 }
 
+/**
+ * Whether the readline shell is driven by a person: its input is a terminal
+ * and the run was not given a one-shot prompt. A `--print` run and piped
+ * input are not a person at the keyboard.
+ */
+export function isInteractiveReplRun(run: { stdinIsTty: boolean | undefined; oneShotPrompt: string | undefined }): boolean {
+  return run.stdinIsTty === true && run.oneShotPrompt === undefined;
+}
+
 /** Register a listener; the returned function removes it. */
 export function subscribeSessionSync(listener: SessionSyncListener): () => void {
   listeners.push(listener);
