@@ -1,5 +1,5 @@
 # Requirements Roadmap
-Version: 0.29.38
+Version: 0.29.39
 
 ## Status
 
@@ -13,6 +13,7 @@ carrying the measurement that found it and the reason it was not done then.
 <!-- retired-spellings-ok: section — a dated record of what each release stated at the time; renaming commands inside it would make the record claim a spelling that did not exist on that date -->
 > **Changelog**
 >
+> - **0.29.39** — [Hub session sync, shared metaproject and phone client](hub-session-sync/README.md). **Draft requirements; nothing implemented, no Flow, no frozen criteria.** The Hub becomes a store for restorable session history — one-way upload from the local session store at turn boundaries, restore on any client as a new local session, private to the author by default — without executing agents. Adds more metaproject document kinds to Hub import and context sync, and a phone client as the installable Hub web application with Web Push plus links from Telegram. Seven open decisions remain for the owner freeze. Decided so far: personal tokens identify a person from the command line, synced sessions upload tool calls and results but no reasoning, and restore simplifies tool history for providers that need replay data.
 > - **0.29.38** — [Keryx Desktop Review v2](keryx-desktop-review-v2/README.md). Draft requirements; stage 0 (board fixes without a model change) is implemented in Flow 516, stages 1-4 are not. Splits the Pull requests board into a GitHub-only view of pull requests and issues and a separate Reviews entity (one review per pull request and reviewer, with rounds), defines what a review does when the pull request head moves, adds "Open in session" binding for pull requests and issues, and plans one review registry for Desktop and agent sessions.
 >
 > - [Desktop Review v1 implementation](keryx-desktop-review/live-acceptance.md) — the project board, manual review, local watcher and automatic rules are implemented. The acceptance record identifies the live macOS and GitHub scenarios, controlled events and remaining field checks.

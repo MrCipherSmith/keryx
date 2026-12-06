@@ -1,0 +1,85 @@
+# Hub session sync, shared metaproject and phone client — implementation plan
+Version: 0.1.2
+
+Status: draft. No phase has started. Each phase is its own Flow and is
+initialized when it starts, not in advance.
+
+## Order and dependencies
+
+| Phase | Delivers | Depends on | Acceptance criteria |
+|---|---|---|---|
+| P0 | Owner freeze of this package and of the remaining open decisions in [brainstorm.md](brainstorm.md) | — | — |
+| P1 | Personal tokens; Hub storage, routes, ownership and visibility checks, limits, retention, delete | P0 | AC-6, AC-13, AC-33 |
+| P2 | Client upload: turn-completed signal, outbox, sender, redaction on upload, `sessions sync`, client reaction to limits and deletion | P1 | AC-1 – AC-5, AC-7, AC-14, AC-15, AC-27 – AC-29 |
+| P3 | Restore: `sessions list --hub`, `sessions pull`, sharing commands, origin note, git comparison, picker group in shell and desktop | P2 | AC-8 – AC-12, AC-30 |
+| P4 | Hub web session library and mobile layouts; manifest, service worker | P2 | AC-19, AC-20, AC-26, AC-31, AC-32 |
+| P5 | Web Push: keys, subscriptions, triggers, presence suppression | P4 | AC-21 – AC-23 |
+| P6 | Desktop live share to the Hub; Telegram links | P4 | AC-24, AC-25 |
+| P7 | Shared metaproject kinds and import secret scan | P0 decision D-8 | AC-16 – AC-18 |
+
+P1–P3 are the session-sync core and should ship together as the first usable
+result. P4–P6 are the phone client. P7 is independent and gated on its own
+owner decision.
+
+## Phase notes
+
+**P1.** Personal tokens are built first; nothing else in the visibility model
+can be tested without them. Then start from failing
+tests for the authorization matrix: owner, other
+project member, non-member, shared token, agent principal, second
+installation. The per-user identity requirement is the first thing to prove,
+because the rest of the visibility model rests on it. Migration must be
+additive and leave existing Hub data untouched; prove it against a copy of real
+data before any deployment.
+
+**P2.** The shell checkpoints on every history change, including streamed text,
+so the upload trigger is a new turn-completed signal, not the checkpoint. The
+signal observes; it does not change what the store writes. Prove with a test that a failing or hanging sender cannot delay a turn.
+Build the fixture session for AC-7 here: a credential in a tool result and in
+tool-call arguments, reasoning with replay data, a spilled output, a slate.
+
+**P3.** Restore goes through the session store's normal write path so that a
+restored session is indistinguishable from a native one to the rest of the
+product. AC-9 is run per native provider adapter and records which case of
+specification section 5.5 applies; a provider that rejects a tool-bearing
+history without replay data gets the plain-text conversion.
+
+**P4.** Reuse the existing session, transcript and live-shell views. New work
+is the library list, visibility control, mobile layouts and the two static
+assets. The service worker is limited to the application shell so that private
+history is never cached on a device.
+
+**P5.** Implement the push protocol with the runtime's own cryptography; add a
+dependency only if that proves impractical, and record why. Test against a
+local push endpoint; a real device is an owner trial.
+
+**P6.** The desktop share reuses the terminal's share protocol from the
+shell-profile agent server; the desktop UI gets only the switch and the state.
+
+**P7.** Fix the checkout roots per kind from the module manifests first, then
+extend import and context sync. Does not start until the owner confirms D-8.
+
+## Verification tasks
+
+- V1 authorization matrix for every synced-session route.
+- V2 two installations, two data directories, different checkout paths, one
+  real Hub process: sync, restore, further turn.
+- V3 failure matrix for upload: Hub down, slow, rejecting, restarted between
+  request and receipt; no duplicate lines, no blocked turn.
+- V4 rewind and compaction between uploads; generation and context version
+  behave as specified.
+- V5 fixture session: nothing forbidden reaches Hub storage.
+- V6 restore per native provider adapter under a deterministic provider.
+- V7 retention and delete, including a client that is offline at deletion time.
+- V8 migration on a copy of an existing Hub database; rollback instructions.
+- V9 browser: installability, 375 px flows, service worker cache contents.
+- V10 push: subscription lifecycle, each trigger, suppression, payload content.
+- V11 regressions: existing Hub remote sessions, live shell share, context
+  watch, Telegram transport, desktop session load.
+- V12 owner trial on two physical machines and one phone; recorded as executed
+  or pending.
+
+## Release boundary
+
+Nothing in this plan authorizes a deployment, a change to the running Hub, a
+merge or a release. Each needs its own request from the owner.

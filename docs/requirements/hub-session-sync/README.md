@@ -1,0 +1,58 @@
+# Hub session sync, shared metaproject and phone client
+Version: 0.1.2
+
+Status: draft — requirements written, nothing implemented; no Flow, no frozen criteria.
+
+## Purpose
+
+Make an always-on Team Hub the place where Keryx clients keep a restorable copy
+of their sessions and of the project's shared metaproject knowledge, and give
+the operator a simple phone client for sessions that run in `keryx shell` and
+the desktop app.
+
+The Hub stores and shares. It does not execute agents, and it does not become
+the owner of a running session: the local session store stays the only writer.
+A session copied to the Hub can be opened on any other client as a new local
+session that carries the conversation context.
+
+## Documents
+
+- [Product requirements](prd.md)
+- [Specification and acceptance criteria](specification.md)
+- [Implementation plan](implementation-plan.md)
+- [Decisions and evidence](brainstorm.md)
+
+## Scope
+
+- Session sync: a client uploads the history of an interactive session to the
+  Hub when a turn completes; another client downloads it and continues in a new local session.
+- Ownership and visibility of synced sessions: private to the author by
+  default, shared with the project by an explicit action.
+- Shared metaproject: more `.metaproject` document kinds travel through the
+  existing Hub import and context sync.
+- Phone client: the Hub web application installable as a PWA with Web Push,
+  and links from the existing Telegram messages into it.
+
+## Non-goals
+
+- Running agents on the Hub, or a Hub-side queue of work for an offline machine.
+- Two machines writing to one session, live co-editing, or merge of histories.
+- Transfer of uncommitted workspace changes, rewind snapshots, slate, or any
+  reasoning — neither its visible text nor the provider's opaque replay data.
+- A native or store-distributed mobile application, or a terminal emulator on
+  the phone.
+- End-to-end encryption of synced sessions. The Hub operator can read stored
+  history; the package states this instead of hiding it.
+
+## Related modules
+
+- [Full headless remote sessions](../hub-remote-sessions/README.md) — the
+  machine channel, live shell sharing and the Hub web session views this
+  package builds on.
+- [Hub context watch](../hub-context-watch/README.md) — incremental context
+  sync reused for the new document kinds.
+- [Keryx Remote Entry](../keryx-remote-entry/prd.md) — `keryx serve` and the
+  Telegram transport.
+- [Slate](../slate/README.md) — the rule that a fork never carries slate.
+- [Keryx Desktop App](../keryx-desktop-app/README.md) and
+  [Desktop Client](../keryx-desktop-client/README.md).
