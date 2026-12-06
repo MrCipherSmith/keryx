@@ -594,7 +594,24 @@ function Shell({
               {error != null && (
                 <Notice tone="error">{errorMessage(error, t)}</Notice>
               )}
-              {projects.isPending ? (
+              {location.tab === "tokens" ? (
+                // Personal tokens are not project-scoped and need nothing from the project list.
+                // Nothing below may replace this page while the tab is open: it holds a value shown once.
+                <>
+                  {projects.error ? (
+                    <Notice tone="error">
+                      {errorMessage(projects.error, t)}{" "}
+                      <Button
+                        variant="secondary"
+                        onClick={() => void projects.refetch()}
+                      >
+                        {t("retry")}
+                      </Button>
+                    </Notice>
+                  ) : null}
+                  <div key={scopeKey + ":tokens"}>{views.tokens}</div>
+                </>
+              ) : projects.isPending ? (
                 <EmptyState>{t("loading")}</EmptyState>
               ) : projects.error ? (
                 <Notice tone="error">
@@ -618,17 +635,10 @@ function Shell({
                   </Button>
                 </EmptyState>
               ) : !projectId &&
-                !["flows", "machines", "tokens"].includes(location.tab) ? (
+                !["flows", "machines"].includes(location.tab) ? (
                 <ProjectsView />
               ) : (
-                <div
-                  key={
-                    // Personal tokens are not project-scoped: a project switch must keep the page (and a value shown once).
-                    location.tab === "tokens"
-                      ? scopeKey + ":tokens"
-                      : scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab
-                  }
-                >
+                <div key={scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab}>
                   <RemoteUpdates
                     projectIds={
                       projects.data?.projects.map((project) => project.id) ?? []

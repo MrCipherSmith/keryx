@@ -34,6 +34,7 @@ function token(id: string, name: string) {
   };
 }
 function hub() {
+  const state = { projectsFail: false, projects };
   let tokens = [token("t-old", "Old laptop")];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
@@ -46,10 +47,14 @@ function hub() {
       return reply({ tokens });
     }
     if (path.endsWith("/session")) return reply({ principal });
-    if (path.endsWith("/projects")) return reply({ projects });
+    if (path.endsWith("/projects"))
+      return state.projectsFail
+        ? reply({ error: { code: "request-failed", message: "refused" } }, 500)
+        : reply({ projects: state.projects });
     if (path.endsWith("/preferences")) return reply({ theme: null, language: "en" });
     return reply({});
   });
+  return state;
 }
 function goTo(search: string) {
   window.history.pushState({}, "", "/" + search);
@@ -122,6 +127,44 @@ describe("personal tokens page inside the shell", () => {
     fireEvent.change(screen.getByLabelText("Project", { exact: true }), { target: { value: "" } });
     await waitFor(() => expect(window.location.search).not.toContain("project="));
     expect((screen.getByLabelText("Token value") as HTMLInputElement).value).toBe(secret);
+  });
+
+  test("a token value shown once survives a failed project-list refetch", async () => {
+    const state = hub();
+    goTo("?view=tokens");
+    render(<App />);
+    await screen.findByText("Old laptop");
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "Work machine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByLabelText("Token value");
+    state.projectsFail = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect((screen.getByLabelText("Token value") as HTMLInputElement).value).toBe(secret);
+    expect(screen.getByRole("heading", { level: 1, name: "Personal tokens" })).toBeInTheDocument();
+  });
+
+  test("a token value shown once survives the selected project disappearing", async () => {
+    const state = hub();
+    goTo("?project=alpha&view=tokens");
+    render(<App />);
+    await screen.findByText("Old laptop");
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "Work machine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByLabelText("Token value");
+    state.projects = [projects[1]!];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Alpha project" })).not.toBeInTheDocument());
+    expect((screen.getByLabelText("Token value") as HTMLInputElement).value).toBe(secret);
+  });
+
+  test("the tokens page does not wait for the project list", async () => {
+    const state = hub();
+    state.projectsFail = true;
+    goTo("?view=tokens");
+    render(<App />);
+    expect(await screen.findByLabelText("Token name")).toBeInTheDocument();
+    expect(await screen.findByText("Old laptop")).toBeInTheDocument();
   });
 
   test("without the tokens tab the shell shows the project list, not the page", async () => {

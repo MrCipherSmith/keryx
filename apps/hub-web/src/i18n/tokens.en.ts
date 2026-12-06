@@ -43,5 +43,7 @@ export default {
   createFailed: "The token could not be created.",
   createUncertain:
     "The Hub did not confirm the request, so a token may have been created. Check the list below and revoke it if it appears and you did not receive its value.",
+  revokeUncertain:
+    "The Hub did not confirm the request, so the token may already be revoked. The list is being checked.",
   revokedNotice: "The token “{{name}}” was revoked.",
 } as const;

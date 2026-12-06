@@ -477,6 +477,85 @@ describe("personal tokens page: focus and announcements", () => {
     await waitFor(() => expect(document.activeElement).toBe(announcer));
   });
 
+  test("a revoke whose reply is lost, then shown revoked by the refetch, clears the error, announces and focuses the status", async () => {
+    let current = token("t-1", "Laptop");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (init?.method === "DELETE") {
+        current = token("t-1", "Laptop", { revokedAt: "2026-12-02T10:00:00.000Z" });
+        throw new TypeError("network down");
+      }
+      return reply({ tokens: [current] });
+    });
+    renderHub(<PersonalTokensView />, context(personal));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    expect(await screen.findByText(/^Revoked /)).toBeInTheDocument();
+    const announcer = screen.getByTestId("personal-token-announcer");
+    await waitFor(() => expect(announcer.textContent).toBe("The token “Laptop” was revoked."));
+    await waitFor(() => expect(document.activeElement).toBe(announcer));
+    expect(screen.queryByText(/could not be revoked/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a revoke that failed keeps its error and the Revoke button focus while the token is still active", async () => {
+    listWith([token("t-1", "Laptop")], () => {
+      throw new TypeError("network down");
+    });
+    renderHub(<PersonalTokensView />, context(personal));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    expect(await screen.findByText(/could not be revoked/)).toBeInTheDocument();
+    expect(screen.getByText(/did not confirm the request/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Revoke: Laptop" })),
+    );
+    expect(screen.getByTestId("personal-token-announcer").textContent).toBe("");
+  });
+
+  test("a definite refusal of a revoke does not claim the Hub failed to confirm", async () => {
+    listWith([token("t-1", "Laptop")]);
+    renderHub(<PersonalTokensView />, context(personal));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    await screen.findByText(/could not be revoked/);
+    expect(screen.queryByText(/did not confirm the request/)).not.toBeInTheDocument();
+  });
+
+  test("a finished revoke does not take focus from a control the person moved to", async () => {
+    let release: (response: Response) => void = () => undefined;
+    let current = token("t-1", "Laptop");
+    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      if (init?.method === "DELETE")
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      return Promise.resolve(reply({ tokens: [current] }));
+    });
+    renderHub(<PersonalTokensView />, context(personal));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    const input = screen.getByLabelText("Token name");
+    input.focus();
+    current = token("t-1", "Laptop", { revokedAt: "2026-12-02T10:00:00.000Z" });
+    await act(async () => {
+      release(reply({ token: current }));
+    });
+    await screen.findByText(/^Revoked /);
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByTestId("personal-token-announcer").textContent).toBe("The token “Laptop” was revoked.");
+  });
+
+  test("the shown-once sentence describes the value field", async () => {
+    listWith([]);
+    renderHub(<PersonalTokensView />, context(personal));
+    await screen.findByText("You have no personal tokens yet.");
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "Fresh" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    const value = await screen.findByLabelText("Token value");
+    const described = value.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent);
+    expect(described.join(" ")).toMatch(/shown once and will not be shown again/);
+  });
+
   test("create success moves focus to the value field", async () => {
     listWith([]);
     renderHub(<PersonalTokensView />, context(personal));

@@ -43,7 +43,7 @@ export function PersonalTokensView() {
   const ids = useId();
   const mounted = useRef(true);
   const elements = useRef(new Map<string, HTMLElement>());
-  const focusNext = useRef<string | null>(null);
+  const focusNext = useRef<{ target: string; within?: string } | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   useEffect(() => {
     mounted.current = true;
@@ -54,9 +54,15 @@ export function PersonalTokensView() {
   useEffect(() => {
     const wanted = focusNext.current;
     if (!wanted) return;
-    const element = elements.current.get(wanted);
+    const element = elements.current.get(wanted.target);
     if (!element) return;
     focusNext.current = null;
+    // A reply that lands later must not take focus from a control the person has moved to.
+    if (wanted.within) {
+      const active = document.activeElement;
+      const area = elements.current.get(wanted.within);
+      if (active && active !== document.body && !area?.contains(active)) return;
+    }
     element.focus();
   }, [focusTick]);
   const list = useQuery({
@@ -75,10 +81,27 @@ export function PersonalTokensView() {
   const [revokeErrors, setRevokeErrors] = useState<Record<string, { error: unknown }>>({});
   const [announcement, setAnnouncement] = useState("");
   const language = i18n.language.startsWith("ru") ? "ru" : "en";
+  const tokenList = list.data?.tokens;
 
-  /** Elements that remount (rows, the value field) are focused after the next render. */
-  const focus = (target: string) => {
-    focusNext.current = target;
+  /**
+   * A revoke whose reply was lost can turn out committed: once the list shows the token revoked,
+   * its error no longer holds. Say so through the status region, as a confirmed revoke does.
+   */
+  useEffect(() => {
+    if (!tokenList) return;
+    const done = tokenList.filter((token) => token.revokedAt && revokeErrors[token.id]);
+    if (done.length === 0) return;
+    setRevokeErrors((current) => done.reduce((rest, token) => without(rest, token.id), current));
+    setAnnouncement(done.map((token) => t("revokedNotice", { name: token.name })).join(" "));
+    focus("announcer", "row:" + done[0]!.id);
+  }, [tokenList, revokeErrors]);
+
+  /**
+   * Elements that remount (rows, the value field) are focused after the next render.
+   * With `within`, only while focus is still inside that area (or lost to the page body).
+   */
+  const focus = (target: string, within?: string) => {
+    focusNext.current = { target, within };
     setFocusTick((tick) => tick + 1);
   };
   const register = (target: string) => (element: HTMLElement | null) => {
@@ -132,7 +155,7 @@ export function PersonalTokensView() {
         setShown({ tokenId: result.token.id, value: result.value });
         setCopy("idle");
         setName("");
-        focus("value");
+        focus("value", "form");
       }
     } catch (error) {
       if (mounted.current) setCreateError(error);
@@ -155,13 +178,13 @@ export function PersonalTokensView() {
         setConfirming((current) => without(current, token.id));
         setShown((current) => (current?.tokenId === token.id ? null : current));
         setAnnouncement(t("revokedNotice", { name: token.name }));
-        focus("announcer");
+        focus("announcer", "row:" + token.id);
       }
     } catch (error) {
       if (mounted.current) {
         setRevokeErrors((current) => ({ ...current, [token.id]: { error } }));
         setConfirming((current) => without(current, token.id));
-        focus("revoke:" + token.id);
+        focus("revoke:" + token.id, "row:" + token.id);
       }
     } finally {
       void settled();
@@ -199,10 +222,13 @@ export function PersonalTokensView() {
                 readOnly
                 value={shown.value}
                 autoComplete="off"
+                aria-describedby={ids + "-once"}
                 onFocus={(event) => event.currentTarget.select()}
               />
             </Field>
-            <p className="text-sm font-medium text-slate-800">{t("valueOnce")}</p>
+            <p id={ids + "-once"} className="text-sm font-medium text-slate-800">
+              {t("valueOnce")}
+            </p>
             <p className="text-sm text-slate-600">{t("valueUse")}</p>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" onClick={() => void copyValue(shown.value)}>
@@ -224,7 +250,7 @@ export function PersonalTokensView() {
         </Panel>
       ) : null}
       <Panel title={t("createTitle")}>
-        <form noValidate className="space-y-3" onSubmit={(event) => void create(event)}>
+        <form ref={register("form")} noValidate className="space-y-3" onSubmit={(event) => void create(event)}>
           <Field label={t("name")} hint={t("nameHint")}>
             <Input
               ref={register("name")}
@@ -256,7 +282,7 @@ export function PersonalTokensView() {
           role="status"
           tabIndex={-1}
           data-testid="personal-token-announcer"
-          className="text-sm text-slate-700 empty:hidden"
+          className="text-sm text-slate-700 empty:sr-only"
         >
           {announcement}
         </div>
@@ -289,7 +315,7 @@ export function PersonalTokensView() {
                   const sentenceId = ids + "-confirm-" + token.id;
                   const failure = revokeErrors[token.id];
                   return (
-                    <tr key={token.id} data-testid={"personal-token-" + token.id}>
+                    <tr ref={register("row:" + token.id)} key={token.id} data-testid={"personal-token-" + token.id}>
                       <td className="break-words [overflow-wrap:anywhere]">{token.name}</td>
                       <td>{formatDate(token.createdAt, language)}</td>
                       <td>
@@ -339,9 +365,10 @@ export function PersonalTokensView() {
                             {t("revoke")}
                           </Button>
                         )}
-                        {failure ? (
+                        {failure && !token.revokedAt ? (
                           <p role="alert" className="mt-1 text-red-700">
                             {t("revokeFailed")} {errorMessage(failure.error)}
+                            {isDefiniteRefusal(failure.error) ? "" : " " + t("revokeUncertain")}
                           </p>
                         ) : null}
                       </td>
