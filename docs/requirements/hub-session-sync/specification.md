@@ -90,7 +90,9 @@ their writer are unchanged.
 From `context.jsonl` and `archive.jsonl`:
 
 - each line as stored, passed again through the redaction used before disk
-  writes (the pass is idempotent);
+  writes. One pass is not idempotent — a second pass can change the output of
+  the first — so the serializer repeats it until the line stops changing, and
+  the canonical form and digest are computed over that fixed point;
 - with the whole `reasoning` field removed — both the opaque replay data
   (D-4) and the visible reasoning text (D-14);
 - with `spillPath` removed and the line marked as having withheld output.
