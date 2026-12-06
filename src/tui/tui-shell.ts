@@ -7,6 +7,7 @@ import { requestSessionInterrupt } from "../session/commands/session-control";
 import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
+import { emitSessionSyncSignal } from "../session/sync/signal";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -8078,6 +8079,7 @@ export async function launchTuiAgentShell(opts: {
         }
       },
       release: () => {
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
         detachSlateSession(slateSession);
         if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
         leaveBusThenRelease({ leaveBus: () => liveBus?.leave(), releaseLease: () => sessionLease.release() });
@@ -8172,6 +8174,8 @@ export async function launchTuiAgentShell(opts: {
         cwd: sessionCwd, ...target, provider: currentSel.provider, model: currentSel.model,
       }), async () => {
         flushSessionCheckpoint();
+        // The outgoing session gets no later turn (`/new`, `/clear`, resume).
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
         await closeSlateSession(slateSession, mintTimestampAttemptId);
         assertCanSwitch();
       });
@@ -11529,6 +11533,7 @@ export async function launchTuiAgentShell(opts: {
         } catch {
           // best-effort persist
         }
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "turn-completed", handle: liveSession, surface: "shell-tui", interactive: true });
         transcript.add(
           new otui.TextRenderable(r, { id: `w${uid++}`, content: otui.t`${dimChunk(otui, `worked for ${worked}`)}`, marginTop: 1 }),
         );

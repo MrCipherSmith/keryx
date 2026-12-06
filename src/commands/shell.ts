@@ -5,6 +5,7 @@ import { startShellStateExports } from "../session/shell-state-exports";
 import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
+import { emitSessionSyncSignal } from "../session/sync/signal";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
 //
@@ -1786,6 +1787,11 @@ export async function runAgentRepl(
     initialPrompt?: string;
     /** Deterministic interactive recovery test seams. */
     recovery?: import("./agent").InteractiveRecovery;
+    /**
+     * True only when a person drives this REPL (a terminal, no `--print` one-shot prompt). Omitted
+     * means not interactive: the session-sync signal then reports the run as unattended.
+     */
+    interactive?: boolean;
   },
   deps: AgentDeps,
   metaprojectPort: MetaprojectPort,
@@ -2454,6 +2460,7 @@ export async function runAgentRepl(
           sessionPersistTimer = undefined;
           syncArchive();
           if (live !== undefined) live = persistHistory(live, history, { archive, provider: deps.providerId, model: deps.modelId });
+          signalSessionSync("session-finalized"); // the outgoing session gets no later turn
           await (sessionOpts?.closeSlateForSwitch ?? closeSlateSession)(slateSession, mintTimestampAttemptId);
           if (finalizing || !leaseWatch.canPersist()) throw new Error("session ownership unavailable");
         },
@@ -2666,6 +2673,10 @@ export async function runAgentRepl(
     syncArchive();
     save();
   };
+  /** Session sync: a turn settled, or this REPL lets the session go. Only while this process still owns it. */
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live !== undefined && leaseWatch.canPersist()) emitSessionSyncSignal({ type, handle: live, surface: "shell-readline", interactive: rich.interactive === true });
+  };
   const preservationAbort = new AbortController();
   let finalizing = false;
   let activeAgentAbort: AbortController | undefined;
@@ -2700,6 +2711,7 @@ export async function runAgentRepl(
       await deps.sweepBackgroundJobs?.();
     },
     release: () => {
+      signalSessionSync("session-finalized");
       detachSlateSession(slateSession);
       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
       leaveBus(); releaseLease();
@@ -2816,6 +2828,7 @@ export async function runAgentRepl(
     }
     if (finalizing) return;
     flushSessionCheckpoint();
+    signalSessionSync("turn-completed");
     const usageLine = formatUsage(turnUsage);
     if (usageLine.length > 0) {
       out(`\n${GUTTER}${usageLine}\n`);
@@ -2910,6 +2923,7 @@ export async function runAgentRepl(
       }
       if (finalizing) return;
       flushSessionCheckpoint();
+      signalSessionSync("turn-completed");
       out(`\n${GUTTER}${turnSeparator()}\n\n`);
       printPromptWithBusNotice();
       continue;
@@ -5091,9 +5105,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               // Best-effort; a SessionStart hook failure must never block the shell.
             });
         }
+        // A `--print` one-shot run and piped stdin are not a person at the keyboard.
+        const replInteractive = process.stdin.isTTY === true && oneShotPrompt === undefined;
         let endReason = "normal";
         try {
-          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
+          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
         } catch (cause) {
           endReason = "error";
           throw cause;
