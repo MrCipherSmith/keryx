@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — decisions and evidence
-Version: 0.1.2
+Version: 0.2.0
 
 Status: draft. Records the 2026-12-06/07 research round and owner decisions.
 
@@ -16,20 +16,19 @@ Status: draft. Records the 2026-12-06/07 research round and owner decisions.
 | D-9 | A command-line client identifies a person with a personal, revocable token created in the Hub web application under a per-person sign-in. | 2026-12-07 |
 | D-14 | Synced sessions upload full tool calls and tool results, reversing the remote-session rule for them. Visible reasoning text is not uploaded. | 2026-12-07 |
 | D-15 | For a provider that rejects a tool-bearing history without replay data, restore converts earlier tool rounds to plain text. D-4 stands. | 2026-12-07 |
+| D-7 | Spilled tool output is withheld in the first version; the line keeps its text and a marker. | 2026-12-07 |
+| D-8 | Memory, rules, skills and decisions travel to the Hub. The earlier non-goal "no hosted shared memory" is reversed. | 2026-12-07 |
+| D-10 | Synced history is kept until deleted; the administrator may set a retention period in days. | 2026-12-07 |
+| D-11 | Restore into a checkout whose repository differs from the recorded one asks for confirmation and records the answer. | 2026-12-07 |
+| D-12 | The uncommitted working-copy diff is not uploaded in the first version; only the git state is recorded. | 2026-12-07 |
+| D-13 | Sync runs after every completed turn in `auto`, plus an explicit command. | 2026-12-07 |
+| D-16 | Only interactive shell and desktop sessions sync; unattended, scheduled and external-agent runs never. | 2026-12-07 |
+| D-17 | Implementation starts. Each phase lands as its own pull request into the package branch; the package pull request to the main line is reviewed as a whole at the end. | 2026-12-07 |
 
 ## Open decisions
 
-These are proposals in the specification, not owner decisions. P0 freezes them.
-
-| ID | Question | Proposed in this package |
-|---|---|---|
-| D-7 | Spilled tool output: upload with a size cap, or withhold? | Withhold in the first version; the line keeps its text and a marker. |
-| D-8 | "No hosted shared memory" was a written non-goal of context operations. R10 reverses it. | Needs explicit confirmation before P7. |
-| D-10 | Default retention of synced history. | Keep until deleted; administrator may set days. |
-| D-11 | Restore when the recorded repository differs from the target's. | Ask for confirmation, record the answer. |
-| D-12 | Upload of the uncommitted working-copy diff with a session. | Out of scope for the first version; only the git state is recorded. |
-| D-13 | Sync trigger. | After every completed turn in `auto`, plus an explicit command. |
-| D-16 | Which sessions sync. | Interactive shell and desktop sessions only; unattended, scheduled and external-agent runs never. |
+None. Every decision listed in earlier versions of this file was settled by the
+owner on 2026-12-07 and is recorded above.
 
 ## Evidence from the code
 

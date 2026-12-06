@@ -1,7 +1,8 @@
 # Hub session sync, shared metaproject and phone client — product requirements
-Version: 0.1.2
+Version: 0.2.0
 
-Status: draft. Nothing in this document is implemented.
+Status: spec ready; implementation started 2026-12-07. Nothing is implemented
+until the phase that delivers it is merged.
 
 ## Problem
 
@@ -169,8 +170,8 @@ machines.
     and state "No hidden reasoning". The owner confirmed on 2026-12-07 that
     synced sessions upload full tool calls and tool results; reasoning stays
     off the Hub, so that part of the earlier position holds.
-  - "No hosted shared memory" (context operations) is reversed by R10 and
-    needs the owner's explicit confirmation before that phase starts.
+  - "No hosted shared memory" (context operations) is reversed by R10; the
+    owner confirmed this on 2026-12-07.
   - "No second session store" (Keryx Remote Entry) is respected: the Hub copy
     is a replica with one writer.
 - **Verification wording.** Every requirement is marked `judged` because the

@@ -1,7 +1,7 @@
 # Hub session sync, shared metaproject and phone client
-Version: 0.1.2
+Version: 0.2.0
 
-Status: draft — requirements written, nothing implemented; no Flow, no frozen criteria.
+Status: spec ready — all owner decisions settled 2026-12-07; implementation started, nothing merged yet. Each phase is its own Flow.
 
 ## Purpose
 

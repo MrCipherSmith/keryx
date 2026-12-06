@@ -1,7 +1,8 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.1.2
+Version: 0.2.0
 
-Status: draft. Every surface below is planned; none exists. Statements about
+Status: spec ready; implementation started 2026-12-07. Every surface below is
+planned until the phase that delivers it is merged. Statements about
 current behaviour cite the source path they were read from.
 
 ## 1. Identity

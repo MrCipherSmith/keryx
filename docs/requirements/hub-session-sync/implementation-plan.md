@@ -1,21 +1,22 @@
 # Hub session sync, shared metaproject and phone client — implementation plan
-Version: 0.1.2
+Version: 0.2.0
 
-Status: draft. No phase has started. Each phase is its own Flow and is
-initialized when it starts, not in advance.
+Status: spec ready; implementation started 2026-12-07. Each phase is its own
+Flow, initialized when it starts, and lands as its own pull request into the
+package branch.
 
 ## Order and dependencies
 
 | Phase | Delivers | Depends on | Acceptance criteria |
 |---|---|---|---|
-| P0 | Owner freeze of this package and of the remaining open decisions in [brainstorm.md](brainstorm.md) | — | — |
+| P0 | Owner freeze of this package and its decisions in [brainstorm.md](brainstorm.md) — done 2026-12-07 | — | — |
 | P1 | Personal tokens; Hub storage, routes, ownership and visibility checks, limits, retention, delete | P0 | AC-6, AC-13, AC-33 |
 | P2 | Client upload: turn-completed signal, outbox, sender, redaction on upload, `sessions sync`, client reaction to limits and deletion | P1 | AC-1 – AC-5, AC-7, AC-14, AC-15, AC-27 – AC-29 |
 | P3 | Restore: `sessions list --hub`, `sessions pull`, sharing commands, origin note, git comparison, picker group in shell and desktop | P2 | AC-8 – AC-12, AC-30 |
 | P4 | Hub web session library and mobile layouts; manifest, service worker | P2 | AC-19, AC-20, AC-26, AC-31, AC-32 |
 | P5 | Web Push: keys, subscriptions, triggers, presence suppression | P4 | AC-21 – AC-23 |
 | P6 | Desktop live share to the Hub; Telegram links | P4 | AC-24, AC-25 |
-| P7 | Shared metaproject kinds and import secret scan | P0 decision D-8 | AC-16 – AC-18 |
+| P7 | Shared metaproject kinds and import secret scan | P0 | AC-16 – AC-18 |
 
 P1–P3 are the session-sync core and should ship together as the first usable
 result. P4–P6 are the phone client. P7 is independent and gated on its own
@@ -57,7 +58,7 @@ local push endpoint; a real device is an owner trial.
 shell-profile agent server; the desktop UI gets only the switch and the state.
 
 **P7.** Fix the checkout roots per kind from the module manifests first, then
-extend import and context sync. Does not start until the owner confirms D-8.
+extend import and context sync.
 
 ## Verification tasks
 
