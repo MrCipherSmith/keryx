@@ -13,10 +13,11 @@ import { fail, HubFailure, hubMutate, hubRead, object, returnLegacyFlow, sha256,
 import { deliverRevision, inspectGitPublication } from "./git-delivery";
 import { openHubStore } from "./store";
 import { webAssets } from "./web";
-import { PERSONAL_TOKEN_PREFIX } from "./session-sync/contract";
+import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREFIX, SESSION_SYNC_LIMIT_ENV, type SessionSyncLimits } from "./session-sync/contract";
 import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
+import { createSessionSyncHttp } from "./session-sync/http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
-export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets> };
+export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets>; sessionSync?: Partial<SessionSyncLimits> };
 const MAX_BODY = 32 * 1024 * 1024;
 function json(value: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers); h.set("Content-Type", "application/json; charset=utf-8"); h.set("Cache-Control", "no-store");
@@ -46,7 +47,15 @@ async function readJson(request: Request, maxBytes = MAX_BODY): Promise<unknown>
   } finally { reader.releaseLock(); }
   try { return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown; } catch { fail(400, "invalid-json", "Invalid JSON body"); }
 }
+function sessionSyncLimits(config: HubServerConfig): SessionSyncLimits {
+  const limits = { ...DEFAULT_SESSION_SYNC_LIMITS, ...config.sessionSync };
+  for (const key of Object.keys(DEFAULT_SESSION_SYNC_LIMITS) as (keyof SessionSyncLimits)[])
+    if (!Number.isSafeInteger(limits[key]) || limits[key] < 1) throw new Error(`${SESSION_SYNC_LIMIT_ENV[key]} must be a positive integer`);
+  if (limits.maxRequestBytes > HUB_MAX_REQUEST_BYTES) throw new Error(`${SESSION_SYNC_LIMIT_ENV.maxRequestBytes} must not exceed ${HUB_MAX_REQUEST_BYTES}`);
+  return limits;
+}
 function validateConfig(config: HubServerConfig) {
+  sessionSyncLimits(config);
   remoteBudgets(config.remoteBudgets);
   if(config.workManagement?.repositories!==undefined)validateWorkRepositories(config.workManagement.repositories);
   const tokens = [config.operatorToken, config.agentToken, ...(config.reviewerToken ? [config.reviewerToken] : [])];
@@ -144,6 +153,10 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   const work = createWorkHttp({ store, enabled: workEnabled, repositories: workRepositories,
     ...(config.workManagement?.observerFetch ? {observerFetch:config.workManagement.observerFetch} : {}),
     protectedValues, authenticate, checkOrigin, serialized, now });
+  const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config) });
+  syncedSessions.sweepRetention();
+  const retentionTimer = setInterval(() => { if (!closed) void serialized(async () => { syncedSessions.sweepRetention(); }).catch(() => undefined); }, 60 * 60 * 1000);
+  retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
   async function externalDelivery(request: Request, path: string[], body: unknown, key: string, digest: string): Promise<Response> {
@@ -265,8 +278,11 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       }));
     }
     if (path[0] === 'projects' && path[2] === 'delivery-jobs') deliveries.authorize(identity.actor,path[1]!);
+    // Synced-session routes answer a project outside the principal's scope with project-scope-denied, agents included.
+    if (syncedSessions.owns(path) && path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
     authorizeAgentRequest(identity.actor, path, request.method);
     if (path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
+    const syncedSessionsResponse = await syncedSessions.handle(request, path, identity); if (syncedSessionsResponse) return syncedSessionsResponse;
     const isProjectDeletion = path.length === 3 && path[0] === "projects" && path[2] === "deletion";
     if (isProjectDeletion) {
       if (identity.actor.kind !== "human" || identity.actor.role !== "operator" || identity.actor.readOnly)
@@ -394,7 +410,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     closeTransports() { remote.close(); },
     transportsClosed() { return remote.transportsClosed(); },
     async settle() { await mutationQueue.settle(); await deliveries.settle(); await mutationQueue.settle(); },
-    close() { if (!closed) { closed = true; mutationQueue.close(); work.close(); remote.close(); store.close(); } },
+    close() { if (!closed) { closed = true; clearInterval(retentionTimer); mutationQueue.close(); work.close(); remote.close(); store.close(); } },
   };
   return application;
 }
@@ -412,6 +428,15 @@ export function loadHubConfig(env: Record<string, string | undefined> = process.
   if (env.KERYX_HUB_ACCESS_ENABLED !== undefined && env.KERYX_HUB_ACCESS_ENABLED !== "true" && env.KERYX_HUB_ACCESS_ENABLED !== "false") throw new Error("Invalid KERYX_HUB_ACCESS_ENABLED; expected true or false");
   if (env.KERYX_HUB_ACCESS_ENABLED === "true") config.cloudflareAccess = { issuer: env.KERYX_HUB_ACCESS_ISSUER ?? "", audience: env.KERYX_HUB_ACCESS_AUDIENCE ?? "", rolesFile: env.KERYX_HUB_ACCESS_ROLES_FILE ?? "" };
   if (env.KERYX_HUB_ACCESS_SESSION_SECONDS !== undefined) config.accessSessionSeconds = Number(env.KERYX_HUB_ACCESS_SESSION_SECONDS);
+  const sessionSyncOverrides: Partial<SessionSyncLimits> = {};
+  for (const key of Object.keys(SESSION_SYNC_LIMIT_ENV) as (keyof SessionSyncLimits)[]) {
+    const raw = env[SESSION_SYNC_LIMIT_ENV[key]];
+    if (raw === undefined) continue;
+    const value = Number(raw);
+    if (raw.trim() === "" || !Number.isSafeInteger(value) || value < 1) throw new Error(`Invalid ${SESSION_SYNC_LIMIT_ENV[key]}; expected a positive integer`);
+    sessionSyncOverrides[key] = value;
+  }
+  if (Object.keys(sessionSyncOverrides).length > 0) config.sessionSync = sessionSyncOverrides;
   validateConfig(config); return config;
 }
 export function startHub(config: HubServerConfig = loadHubConfig()) {

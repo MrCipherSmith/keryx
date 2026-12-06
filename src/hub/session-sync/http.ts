@@ -1,0 +1,454 @@
+import { createHash } from "node:crypto";
+import { authorizeAgentRequest } from "../agent-credentials";
+import type { Principal } from "../contracts";
+import { fail } from "../domain";
+import {
+  EMPTY_ARCHIVE_DIGEST,
+  canonicalJson,
+  contextDigest,
+  extendPrefixDigest,
+  type ArchiveResponse,
+  type CreateSyncedSessionResponse,
+  type DeleteSyncedSessionResponse,
+  type GetSyncedSessionResponse,
+  type HubSessionSyncSettings,
+  type ListSyncedSessionsResponse,
+  type ProjectSessionSyncSettings,
+  type ReceiptResponse,
+  type SessionLine,
+  type SessionSyncErrorCode,
+  type SessionSyncLimits,
+  type SessionTombstone,
+  type SetVisibilityResponse,
+  type SyncCounters,
+  type SyncLimitDetail,
+  type SyncReceipt,
+  type SyncedSession,
+  type ContextResponse,
+} from "./contract";
+import { canSeeSession, decideSessionAccess, hasProjectAccess, isPersonalWriter, type Refusal, type SessionAction, type SessionTarget } from "./authorization";
+import {
+  checkContext,
+  checkLines,
+  parseAppend,
+  parseContextRequest,
+  parseCreate,
+  parseHubSettings,
+  parseProjectSettings,
+  parseReplace,
+  parseSetVisibility,
+  queryCount,
+  type RawContextUpload,
+} from "./requests";
+import { SessionSyncStorageError, type SessionLookup, type SessionSyncRepository } from "./storage";
+
+type Identity = { actor: Principal; cookie: boolean };
+
+type Dependencies = {
+  store: { sessionSync: SessionSyncRepository; workTransaction: <T>(action: () => T) => T; project: (id: string) => unknown };
+  authenticate: (request: Request) => Promise<Identity>;
+  checkOrigin: (request: Request) => void;
+  serialized: <T>(action: () => Promise<T>) => Promise<T>;
+  now: () => number;
+  respond: (value: unknown, status?: number) => Response;
+  limits: SessionSyncLimits;
+};
+
+/** A refusal with the structured error body of plan.md section 6. */
+class SyncRefusal extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: SessionSyncErrorCode | "project-scope-denied" | "operator-required",
+    message: string,
+    readonly extra: { current?: SyncCounters; limit?: SyncLimitDetail; tombstone?: SessionTombstone } = {},
+  ) {
+    super(message);
+    this.name = "SyncRefusal";
+  }
+}
+
+const refuse = (...args: ConstructorParameters<typeof SyncRefusal>): never => {
+  throw new SyncRefusal(...args);
+};
+
+const REFUSAL_MESSAGES: Record<Refusal["code"], string> = {
+  "project-scope-denied": "Project access denied",
+  "personal-identity-required": "Synced sessions require an individual sign-in with write access",
+  "not-found": "Synced session not found",
+  "session-deleted": "This synced session was deleted",
+  "not-owner": "Only the owner of a synced session may do this",
+  "not-origin-installation": "Only the installation that created the session may upload to it",
+};
+
+const sha256 = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
+const countersOf = (value: SyncCounters): SyncCounters => ({
+  generation: value.generation,
+  nextSeq: value.nextSeq,
+  prefixDigest: value.prefixDigest,
+  contextVersion: value.contextVersion,
+  contextDigest: value.contextDigest,
+  uploadComplete: value.uploadComplete,
+});
+/** A line without its top-level `ts`, the rule of `canonicalLine`: the store restamps it on every flush, so a retry may differ in it only. */
+const withoutTimestamp = (line: unknown): unknown => {
+  if (line === null || typeof line !== "object" || Array.isArray(line)) return line;
+  const { ts: _writeTimestamp, ...rest } = line as Record<string, unknown>;
+  return rest;
+};
+function withoutWriteTimestamps(body: unknown): unknown {
+  const source = body as { lines?: unknown[]; context?: { lines: unknown[] } };
+  return {
+    ...source,
+    ...(source.lines ? { lines: source.lines.map(withoutTimestamp) } : {}),
+    ...(source.context ? { context: { ...source.context, lines: source.context.lines.map(withoutTimestamp) } } : {}),
+  };
+}
+const lineBytes = (line: unknown): number => Buffer.byteLength(JSON.stringify(line), "utf8");
+
+/**
+ * The synced-session routes and the session-sync settings routes. `handle`
+ * returns `undefined` for any other path so the caller keeps dispatching.
+ * Every mutation runs in the mutation queue and in one SQLite transaction,
+ * after re-authenticating inside the queue.
+ */
+export function createSessionSyncHttp(dependencies: Dependencies) {
+  const { store, authenticate, checkOrigin, serialized, now, respond, limits } = dependencies;
+  const repository = store.sessionSync;
+  const stamp = (): string => new Date(now()).toISOString();
+
+  // -- request plumbing ------------------------------------------------------
+
+  /** Reads a JSON body under the session-sync request limit; an over-limit body is 413 `sync-limit-exceeded`. */
+  async function readBody(request: Request): Promise<unknown> {
+    if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) fail(400, "json-required", "Expected application/json");
+    if (!request.body) fail(400, "invalid-json", "JSON body required");
+    const declared = Number(request.headers.get("content-length") ?? "0");
+    if (declared > limits.maxRequestBytes) refuse(413, "sync-limit-exceeded", "Request exceeds the session sync request limit", { limit: { kind: "request-bytes", max: limits.maxRequestBytes, actual: declared } });
+    const reader = request.body.getReader();
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > limits.maxRequestBytes) break;
+        parts.push(value);
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+    if (size > limits.maxRequestBytes) refuse(413, "sync-limit-exceeded", "Request exceeds the session sync request limit", { limit: { kind: "request-bytes", max: limits.maxRequestBytes, actual: size } });
+    try {
+      return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
+    } catch {
+      return fail(400, "invalid-json", "Invalid JSON body");
+    }
+  }
+
+  /** Re-authenticates inside the mutation queue: the session may have changed while the request waited. */
+  async function reauthenticate(request: Request, identity: Identity, projectId?: string): Promise<Principal> {
+    const current = await authenticate(request);
+    if (current.actor.id !== identity.actor.id) fail(403, "access-denied", "Session changed");
+    if (current.cookie && request.method !== "GET") checkOrigin(request);
+    if (projectId !== undefined) {
+      if (!hasProjectAccess(current.actor, projectId)) refuse(403, "project-scope-denied", "Project access denied");
+      authorizeAgentRequest(current.actor, ["projects", projectId, "synced-sessions"], request.method);
+    }
+    return current.actor;
+  }
+
+  /** One mutation: queued, re-authenticated, atomic. A refusal thrown inside rolls everything back. */
+  function mutation(request: Request, identity: Identity, projectId: string | undefined, action: (actor: Principal) => Response): Promise<Response> {
+    return serialized(async () => {
+      const actor = await reauthenticate(request, identity, projectId);
+      return store.workTransaction(() => action(actor));
+    });
+  }
+
+  function targetOf(found: SessionLookup | undefined): SessionTarget {
+    if (!found) return { kind: "none" };
+    if (found.kind === "tombstone") return { kind: "tombstone", ownerId: found.tombstone.ownerId };
+    return { kind: "session", ownerId: found.session.ownerId, visibility: found.session.visibility, installationId: found.session.origin.installationId };
+  }
+
+  /** Decides one action on one session id and returns the live session, or refuses with the table's answer. */
+  function authorizeSession(actor: Principal, projectId: string, sessionId: string, action: SessionAction, installationId?: string): SyncedSession {
+    const found = repository.get(sessionId, projectId);
+    const decision = decideSessionAccess({ principal: actor, projectId, action, target: targetOf(found), ...(installationId === undefined ? {} : { installationId }) });
+    if (!decision.allow) {
+      const tombstone = decision.code === "session-deleted" && found?.kind === "tombstone" ? found.tombstone : undefined;
+      return refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code], tombstone ? { tombstone } : {});
+    }
+    return found?.kind === "session" ? found.session : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);
+  }
+
+  function requireProject(projectId: string): void {
+    if (!store.project(projectId)) fail(404, "not-found", "Project not found");
+  }
+
+  function requireSyncEnabled(projectId: string): void {
+    const effective = repository.settings.effective(projectId);
+    if (effective.enabled) return;
+    refuse(403, "session-sync-disabled", effective.hubEnabled ? "Session sync is disabled for this project" : "Session sync is disabled for this Hub");
+  }
+
+  // -- uploads ---------------------------------------------------------------
+
+  type Upload = {
+    kind: "append" | "replace" | "context";
+    operationId: string;
+    installationId: string;
+    expectedGeneration: number;
+    expectedNextSeq?: number;
+    expectedPrefixDigest?: string;
+    lines: unknown[];
+    resultPrefixDigest?: string;
+    context?: RawContextUpload;
+    body: unknown;
+    run: (checked: { lines: SessionLine[]; context: ReturnType<typeof checkContext> | undefined }, operation: { operationId: string; requestDigest: string }, at: string) => SyncReceipt;
+  };
+
+  /** Steps 1 to 11 of plan.md section 6, inside the caller's transaction. */
+  function applyUpload(actor: Principal, projectId: string, sessionId: string, upload: Upload): Response {
+    const action: SessionAction = upload.kind;
+    const session = authorizeSession(actor, projectId, sessionId, action, upload.installationId);
+    const requestDigest = sha256(canonicalJson({ route: upload.kind, body: withoutWriteTimestamps(upload.body) }));
+    const prior = repository.receipts.get(sessionId, upload.operationId);
+    if (prior) {
+      if (prior.requestDigest !== requestDigest) refuse(409, "idempotency-conflict", "Operation id was already used for another payload");
+      return respond({ receipt: prior.receipt } satisfies ReceiptResponse);
+    }
+    requireSyncEnabled(projectId);
+    const counters = countersOf(session);
+    for (const entry of [...upload.lines, ...(upload.context?.lines ?? [])]) {
+      const size = lineBytes(entry);
+      if (size > limits.maxLineBytes) refuse(413, "sync-limit-exceeded", "A line exceeds the session sync line limit", { limit: { kind: "line-bytes", max: limits.maxLineBytes, actual: size } });
+    }
+    const archiveLines = (upload.kind === "append" ? counters.nextSeq : 0) + upload.lines.length;
+    if (archiveLines > limits.maxArchiveLines) refuse(413, "sync-limit-exceeded", "The archive would exceed the session sync line limit", { limit: { kind: "archive-lines", max: limits.maxArchiveLines, actual: archiveLines } });
+    const stale =
+      upload.expectedGeneration !== counters.generation ||
+      (upload.kind === "append" && (upload.expectedNextSeq !== counters.nextSeq || upload.expectedPrefixDigest !== counters.prefixDigest)) ||
+      (upload.context !== undefined && upload.context.contextVersion !== counters.contextVersion + 1);
+    if (stale) refuse(409, "stale-expectation", "The session moved on; refresh its counters and retry", { current: counters });
+    const lines = checkLines(upload.lines, "lines");
+    const context = upload.context ? checkContext(upload.context) : undefined;
+    if (upload.resultPrefixDigest !== undefined) {
+      const computed = lines.reduce((digest, line) => extendPrefixDigest(digest, line), upload.kind === "append" ? counters.prefixDigest : EMPTY_ARCHIVE_DIGEST);
+      if (computed !== upload.resultPrefixDigest) refuse(400, "digest-mismatch", "resultPrefixDigest does not match the uploaded lines");
+    }
+    if (context?.digest !== undefined && context.digest !== contextDigest(context.lines)) refuse(400, "digest-mismatch", "context.digest does not match the uploaded context lines");
+    return respond({ receipt: upload.run({ lines, context }, { operationId: upload.operationId, requestDigest }, stamp()) } satisfies ReceiptResponse);
+  }
+
+  async function upload(request: Request, identity: Identity, projectId: string, sessionId: string, kind: Upload["kind"]): Promise<Response> {
+    const body = await readBody(request);
+    let prepared: Upload;
+    if (kind === "append") {
+      const parsed = parseAppend(body);
+      prepared = {
+        kind, body: parsed, operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration,
+        expectedNextSeq: parsed.expectedNextSeq, expectedPrefixDigest: parsed.expectedPrefixDigest, lines: parsed.lines,
+        ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
+        ...(parsed.context === undefined ? {} : { context: parsed.context }),
+        run: (checked, operation, at) =>
+          repository.append(sessionId, {
+            lines: checked.lines, operation, now: at,
+            ...(checked.context === undefined ? {} : { context: checked.context }),
+            ...(parsed.meta === undefined ? {} : { meta: parsed.meta }),
+            ...(parsed.more === undefined ? {} : { more: parsed.more }),
+          }),
+      };
+    } else if (kind === "replace") {
+      const parsed = parseReplace(body);
+      prepared = {
+        kind, body: parsed, operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, lines: parsed.lines, context: parsed.context,
+        ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
+        run: (checked, operation, at) =>
+          repository.replace(sessionId, { lines: checked.lines, context: checked.context!, meta: parsed.meta, operation, now: at, ...(parsed.more === undefined ? {} : { more: parsed.more }) }),
+      };
+    } else {
+      const parsed = parseContextRequest(body);
+      prepared = {
+        kind, body: parsed, operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, lines: [], context: parsed.context,
+        run: (checked, operation, at) => repository.putContext(sessionId, { context: checked.context!, operation, now: at }),
+      };
+    }
+    return mutation(request, identity, projectId, (actor) => applyUpload(actor, projectId, sessionId, prepared));
+  }
+
+  // -- session routes --------------------------------------------------------
+
+  async function create(request: Request, identity: Identity, projectId: string): Promise<Response> {
+    const body = await readBody(request);
+    return mutation(request, identity, projectId, (actor) => {
+      const decision = decideSessionAccess({ principal: actor, projectId, action: "create", target: { kind: "none" } });
+      if (!decision.allow) refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code]);
+      requireSyncEnabled(projectId);
+      const input = parseCreate(body);
+      const outcome = repository.createOrGet({
+        projectId, owner: { id: actor.id, label: actor.email ?? actor.id },
+        origin: { installationId: input.installationId, localSessionId: input.localSessionId, machineLabel: input.machineLabel, projectPath: input.projectPath },
+        meta: input.meta, visibility: input.visibility ?? "private", now: stamp(),
+      });
+      if (outcome.kind === "tombstoned") return refuse(410, "session-deleted", REFUSAL_MESSAGES["session-deleted"], { tombstone: outcome.tombstone });
+      return respond({ session: outcome.session, created: outcome.kind === "created" } satisfies CreateSyncedSessionResponse, outcome.kind === "created" ? 201 : 200);
+    });
+  }
+
+  function list(identity: Identity, projectId: string): Response {
+    const sessions = repository.listByProject(projectId).filter((session) => canSeeSession(identity.actor, session));
+    return respond({ sessions } satisfies ListSyncedSessionsResponse);
+  }
+
+  function readArchive(request: Request, identity: Identity, projectId: string, sessionId: string): Response {
+    authorizeSession(identity.actor, projectId, sessionId, "read");
+    const params = new URL(request.url).searchParams;
+    const fromSeq = queryCount(params, "fromSeq");
+    const limit = queryCount(params, "limit", 1);
+    const page: ArchiveResponse | undefined = repository.readArchive(sessionId, {
+      ...(fromSeq === undefined ? {} : { fromSeq }), ...(limit === undefined ? {} : { limit }), maxBytes: limits.maxRequestBytes,
+    });
+    return page ? respond(page) : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);
+  }
+
+  function readContext(identity: Identity, projectId: string, sessionId: string): Response {
+    authorizeSession(identity.actor, projectId, sessionId, "read");
+    const context: ContextResponse | undefined = repository.readContext(sessionId);
+    return context ? respond(context) : refuse(404, "context-not-found", "No context was uploaded for the current generation");
+  }
+
+  async function setVisibility(request: Request, identity: Identity, projectId: string, sessionId: string): Promise<Response> {
+    const body = await readBody(request);
+    return mutation(request, identity, projectId, (actor) => {
+      authorizeSession(actor, projectId, sessionId, "visibility");
+      const { visibility } = parseSetVisibility(body);
+      return respond({ session: repository.setVisibility(sessionId, visibility) } satisfies SetVisibilityResponse);
+    });
+  }
+
+  function remove(request: Request, identity: Identity, projectId: string, sessionId: string): Promise<Response> {
+    return mutation(request, identity, projectId, (actor) => {
+      const found = repository.get(sessionId, projectId);
+      const decision = decideSessionAccess({ principal: actor, projectId, action: "delete", target: targetOf(found) });
+      if (!decision.allow) return refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code]);
+      const tombstone = repository.tombstone(sessionId, "owner", stamp());
+      return tombstone ? respond({ tombstone } satisfies DeleteSyncedSessionResponse) : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);
+    });
+  }
+
+  async function sessions(request: Request, path: string[], identity: Identity): Promise<Response> {
+    const projectId = path[1]!;
+    if (!hasProjectAccess(identity.actor, projectId)) refuse(403, "project-scope-denied", "Project access denied");
+    const method = request.method;
+    const wrongMethod = (): never => fail(405, "method-not-allowed", "Unsupported method");
+    if (path.length === 3) {
+      if (method === "GET") return list(identity, projectId);
+      return method === "POST" ? create(request, identity, projectId) : wrongMethod();
+    }
+    const sessionId = path[3]!;
+    if (path.length === 4) {
+      if (method === "GET") {
+        const session = authorizeSession(identity.actor, projectId, sessionId, "read");
+        return respond({ session } satisfies GetSyncedSessionResponse);
+      }
+      return method === "DELETE" ? remove(request, identity, projectId, sessionId) : wrongMethod();
+    }
+    if (path.length !== 5) return fail(404, "not-found", "Route not found");
+    switch (path[4]) {
+      case "archive": return method === "GET" ? readArchive(request, identity, projectId, sessionId) : wrongMethod();
+      case "context":
+        if (method === "GET") return readContext(identity, projectId, sessionId);
+        return method === "POST" ? upload(request, identity, projectId, sessionId, "context") : wrongMethod();
+      case "append": return method === "POST" ? upload(request, identity, projectId, sessionId, "append") : wrongMethod();
+      case "replace": return method === "POST" ? upload(request, identity, projectId, sessionId, "replace") : wrongMethod();
+      case "visibility": return method === "POST" ? setVisibility(request, identity, projectId, sessionId) : wrongMethod();
+      default: return fail(404, "not-found", "Route not found");
+    }
+  }
+
+  // -- settings --------------------------------------------------------------
+
+  const isOperator = (actor: Principal): boolean => actor.kind === "human" && actor.role === "operator" && actor.readOnly !== true;
+  const requireOperator = (actor: Principal): void => {
+    if (!isOperator(actor)) refuse(403, "operator-required", "Changing session sync settings requires an operator");
+  };
+
+  function hubSettings(): HubSessionSyncSettings {
+    const hub = repository.settings.hub();
+    return { enabled: hub.enabled, retentionDays: hub.retentionDays, limits: { ...limits } };
+  }
+
+  function projectSettings(actor: Principal, projectId: string): ProjectSessionSyncSettings {
+    const effective = repository.settings.effective(projectId);
+    const canOwn = isPersonalWriter(actor) && hasProjectAccess(actor, projectId);
+    return { enabled: effective.enabled, hubEnabled: effective.hubEnabled, projectEnabled: effective.projectEnabled, retentionDays: effective.retentionDays, limits: { ...limits }, canOwn };
+  }
+
+  async function hubSettingsRoute(request: Request, identity: Identity): Promise<Response> {
+    if (request.method === "GET") {
+      if (identity.actor.projectIds !== undefined) refuse(403, "project-scope-denied", "Hub settings are not available to a project-scoped principal");
+      return respond(hubSettings());
+    }
+    if (request.method !== "POST") return fail(405, "method-not-allowed", "Unsupported method");
+    requireOperator(identity.actor);
+    const update = parseHubSettings(await readBody(request));
+    return mutation(request, identity, undefined, (actor) => {
+      requireOperator(actor);
+      repository.settings.updateHub(update);
+      return respond(hubSettings());
+    });
+  }
+
+  async function projectSettingsRoute(request: Request, identity: Identity, projectId: string): Promise<Response> {
+    if (!hasProjectAccess(identity.actor, projectId)) refuse(403, "project-scope-denied", "Project access denied");
+    requireProject(projectId);
+    if (request.method === "GET") return respond(projectSettings(identity.actor, projectId));
+    if (request.method !== "POST") return fail(405, "method-not-allowed", "Unsupported method");
+    requireOperator(identity.actor);
+    const { enabled } = parseProjectSettings(await readBody(request));
+    return mutation(request, identity, projectId, (actor) => {
+      requireOperator(actor);
+      repository.settings.setProject(projectId, enabled);
+      return respond(projectSettings(actor, projectId));
+    });
+  }
+
+  // -- entry -----------------------------------------------------------------
+
+  const failureResponse = (error: SyncRefusal): Response =>
+    respond({ error: { code: error.code, message: error.message, ...error.extra } }, error.status);
+
+  return {
+    /** Whether the path belongs to this module (the server uses it to place the project-scope check). */
+    owns(path: string[]): boolean {
+      return (path[0] === "projects" && (path[2] === "synced-sessions" || (path[2] === "session-sync" && path[3] === "settings" && path.length === 4))) || (path[0] === "session-sync" && path[1] === "settings" && path.length === 2);
+    },
+
+    async handle(request: Request, path: string[], identity: Identity): Promise<Response | undefined> {
+      try {
+        if (path[0] === "session-sync" && path[1] === "settings" && path.length === 2) return await hubSettingsRoute(request, identity);
+        if (path[0] === "projects" && path[2] === "session-sync") {
+          if (path[3] !== "settings" || path.length !== 4) return fail(404, "not-found", "Route not found");
+          return await projectSettingsRoute(request, identity, path[1]!);
+        }
+        if (path[0] === "projects" && path[2] === "synced-sessions") {
+          requireProject(path[1]!);
+          return await sessions(request, path, identity);
+        }
+        return undefined;
+      } catch (error) {
+        if (error instanceof SyncRefusal) return failureResponse(error);
+        if (error instanceof SessionSyncStorageError && error.kind === "not-found") return failureResponse(new SyncRefusal(404, "not-found", REFUSAL_MESSAGES["not-found"]));
+        throw error;
+      }
+    },
+
+    /** Tombstones the sessions past the Hub retention. Synchronous; the caller serializes it when requests may be running. */
+    sweepRetention(at: Date = new Date(now())): string[] {
+      return store.workTransaction(() => repository.sweepRetention(at));
+    },
+  };
+}
