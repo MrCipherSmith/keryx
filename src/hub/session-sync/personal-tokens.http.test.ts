@@ -1,72 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { HubApplication } from "../contracts";
-import { createHubApplication, type HubServerConfig } from "../server";
+import { createHash, randomUUID } from "node:crypto";
 import { PERSONAL_TOKEN_LIMIT, PERSONAL_TOKEN_NAME_MAX, PERSONAL_TOKEN_PREFIX, personalTokenPath, personalTokensPath, type PersonalToken } from "./contract";
+import { agentToken, bearer, createSyncHarness, errorCode, issuer, operatorToken, origin, type Person, type SyncHarness } from "./hub-harness.test-support";
 
-const issuer = "https://team.cloudflareaccess.com";
-const audience = "audience";
-const origin = "https://hub.example";
-const operatorToken = "operator-" + "o".repeat(64);
-const agentToken = "agent-" + "a".repeat(64);
-const signing = generateKeyPairSync("rsa", { modulusLength: 2048 });
-let directory: string;
-let rolesFile: string;
-let app: HubApplication;
-let config: HubServerConfig;
-let clock: number;
+let h: SyncHarness;
 
-const roles = (entries: unknown) => writeFileSync(rolesFile, JSON.stringify(entries));
-const assertion = (claims: Record<string, unknown> = {}) => {
-  const unsigned = [JSON.stringify({ alg: "RS256", kid: "key" }), JSON.stringify({ iss: issuer, aud: [audience], sub: "human-1", email: "Owner@Example.com", exp: Math.floor(clock / 1000) + 3600, ...claims })].map((s) => Buffer.from(s).toString("base64url")).join(".");
-  return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), signing.privateKey).toString("base64url")}`;
-};
-const call = (path: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) =>
-  app.fetch(new Request(`${origin}${path}`, { method, headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+const roles = (entries: unknown) => h.roles(entries);
+const call = (path: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) => h.call(path, method, headers, body);
+const signIn = (claims: Record<string, unknown> = {}): Promise<Person> => h.signIn(claims);
+const createToken = (person: Person, body: unknown = { name: "laptop" }) => h.createToken(person, body);
+const createValue = (person: Person, body: unknown = { name: "laptop" }) => h.createValue(person, body);
+const databaseBytes = () => h.databaseBytes();
 
-type Person = { cookie: string; jwt: string; principalId: string; headers: Record<string, string> };
-async function signIn(claims: Record<string, unknown> = {}): Promise<Person> {
-  const jwt = assertion(claims);
-  const response = await call("/hub/v1/session/cloudflare", "POST", { Origin: origin, "Cf-Access-Jwt-Assertion": jwt });
-  expect(response.status).toBe(200);
-  const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
-  const principalId = ((await response.json()) as { principal: { id: string } }).principal.id;
-  return { cookie, jwt, principalId, headers: { Cookie: cookie, "Cf-Access-Jwt-Assertion": jwt, Origin: origin } };
-}
-const bearer = (value: string) => ({ Authorization: `Bearer ${value}` });
-async function createToken(person: Person, body: unknown = { name: "laptop" }) {
-  const response = await call(personalTokensPath(), "POST", person.headers, body);
-  return { response, json: (await response.json()) as { token?: PersonalToken; value?: string; error?: { code: string } } };
-}
-async function createValue(person: Person, body: unknown = { name: "laptop" }): Promise<{ id: string; value: string }> {
-  const { response, json } = await createToken(person, body);
-  expect(response.status).toBe(201);
-  return { id: json.token!.id, value: json.value! };
-}
-async function errorCode(response: Response): Promise<string | undefined> {
-  return ((await response.json()) as { error?: { code: string } }).error?.code;
-}
-const databaseBytes = (): string => {
-  const base = join(directory, "data", "hub.sqlite");
-  return [base, `${base}-wal`].filter(existsSync).map((path) => readFileSync(path).toString("latin1")).join("\n");
-};
-
-beforeEach(() => {
-  directory = mkdtempSync(join(tmpdir(), "hub-personal-tokens-"));
-  rolesFile = join(directory, "roles.json");
-  clock = Date.now();
-  roles([{ email: "owner@example.com", role: "operator" }, { email: "other@example.com", role: "operator" }]);
-  config = {
-    dataDir: join(directory, "data"), operatorToken, agentToken, publicOrigin: origin,
-    cloudflareAccess: { issuer, audience, rolesFile },
-    accessDependencies: { now: () => clock, fetch: async () => Response.json({ keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "key", alg: "RS256" }] }) },
-  };
-  app = createHubApplication(config);
-});
-afterEach(() => { app?.close(); rmSync(directory, { recursive: true, force: true }); });
+beforeEach(() => { h = createSyncHarness({ prefix: "hub-personal-tokens-" }); });
+afterEach(() => { h?.close(); });
 
 test("a signed-in person creates, lists and revokes tokens and the value appears only in the create response", async () => {
   const person = await signIn();
@@ -103,9 +50,9 @@ test("a signed-in person creates, lists and revokes tokens and the value appears
 test("list is newest first and tokens survive a Hub restart", async () => {
   const person = await signIn();
   const first = await createValue(person, { name: "first" });
-  clock += 1000;
+  h.advance(1000);
   const second = await createValue(person, { name: "second" });
-  app.close(); app = createHubApplication(config);
+  h.reopen();
   const listed = ((await (await call(personalTokensPath(), "GET", person.headers)).json()) as { tokens: PersonalToken[] }).tokens;
   expect(listed.map((token) => token.id)).toEqual([second.id, first.id]);
   expect((await call("/hub/v1/session", "GET", bearer(first.value))).status).toBe(200);
@@ -206,9 +153,8 @@ test("a personal token cannot open a browser session", async () => {
 test("a personal token is refused when per-person sign-in is disabled", async () => {
   const person = await signIn();
   const { value } = await createValue(person);
-  app.close();
-  const { cloudflareAccess: _access, ...disabled } = config;
-  app = createHubApplication(disabled);
+  const { cloudflareAccess: _access, ...disabled } = h.config;
+  h.reopen(disabled);
   expect((await call("/hub/v1/session", "GET", bearer(value))).status).toBe(401);
 });
 
@@ -219,13 +165,13 @@ test("last use is refreshed at most once per ten minutes", async () => {
   expect(await lastUsed()).toBeUndefined();
   await call("/hub/v1/session", "GET", bearer(value));
   const first = await lastUsed();
-  expect(first).toBe(new Date(clock).toISOString());
-  clock += 9 * 60_000;
+  expect(first).toBe(new Date(h.now()).toISOString());
+  h.advance(9 * 60_000);
   await call("/hub/v1/session", "GET", bearer(value));
   expect(await lastUsed()).toBe(first);
-  clock += 2 * 60_000;
+  h.advance(2 * 60_000);
   await call("/hub/v1/session", "GET", bearer(value));
-  expect(await lastUsed()).toBe(new Date(clock).toISOString());
+  expect(await lastUsed()).toBe(new Date(h.now()).toISOString());
 });
 
 test("a person holds at most twenty unrevoked tokens", async () => {
