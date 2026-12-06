@@ -170,6 +170,25 @@ test("watch immediately syncs, waits after completed cycles, and stops without a
     });
 });
 
+// AC5: the watch loop is the same transaction as a one-shot sync, so a new kind reaches the cache in one cycle.
+test("one watch cycle merges a document of a new kind into the cache and reports the higher revision", async () => {
+    const watch = await watcher();
+    await fixture(async ({ connector, cachePath, requests, respond }) => {
+        expect((await connector.sync()).revision).toBe(1);
+        const rule = kindDocument("rule");
+        respond(() => Response.json({ ...snapshot(2, [document(), rule], false), documents: [rule] }));
+        const controller = new AbortController();
+        const events: { state: string; revision?: number }[] = [];
+        await watch({ connector, signal: controller.signal, onEvent: event => events.push(event), sleep: async () => { controller.abort(); } });
+        expect(events).toEqual([{ state: "updated", revision: 2 }, { state: "stopped", revision: 2 }]);
+        expect(requests.map(request => request.searchParams.get("after"))).toEqual([null, "1"]);
+        const cached = JSON.parse(await readFile(cachePath, "utf8")) as { revision: number; documents: HubDocument[] };
+        expect(cached.revision).toBe(2);
+        expect(cached.documents).toEqual([document(), rule]);
+        expect(cached.documents.map(entry => entry.kind)).toEqual(["wiki", "rule"]);
+    });
+});
+
 for (const status of [408, 429, 500, 503]) test(`transient HTTP ${status} backs off, retains context and resets after recovery`, async () => {
     const watch = await watcher();
     await fixture(async ({ connector, cachePath, respond }) => {

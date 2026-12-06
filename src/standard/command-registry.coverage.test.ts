@@ -159,7 +159,8 @@ const SUBCOMMAND_EXCLUSIONS: ReadonlyArray<{ command: string; reason: string }> 
   },
   {
     command: "hub import",
-    reason: "uploads this checkout's OpenSpec and wiki Markdown to the bound Hub; sending project documents to a remote service is the operator's call",
+    reason:
+      "uploads this checkout's OpenSpec specs and its Metaproject wiki, decision, memory, rule and skill documents to the bound Hub; sending project documents to a remote service is the operator's call",
   },
   {
     command: "hub sync",

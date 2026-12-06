@@ -5,7 +5,7 @@ import { dirname, join, resolve, relative } from "node:path";
 import { revisionOperand } from "../lib/git-revision";
 import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
 import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
-import { HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
+import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
 import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
 export type HubBinding = {
     url: string;
@@ -348,7 +348,8 @@ export class HubConnector {
         const before = (await exists(index)) ? await readFile(index, "utf8") : "# Metaproject Index\n";
         const begin = "<!-- keryx:hub:begin -->";
         const end = "<!-- keryx:hub:end -->";
-        const block = `${begin}\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nHub context is canonical; imported pages are unreviewed until human approval.\n${end}`;
+        // The kinds line follows the closed list; a block written before it existed differs in text and is replaced in place below.
+        const block = `${begin}\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nThe cache holds shared documents of these kinds: ${HUB_DOCUMENT_KINDS.join(", ")}.\nHub context is canonical; imported pages are unreviewed until human approval.\n${end}`;
         let text: string;
         if (before.includes(begin)) {
             const first = before.indexOf(begin), last = before.indexOf(end, first);

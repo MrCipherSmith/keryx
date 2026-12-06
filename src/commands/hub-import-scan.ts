@@ -9,8 +9,14 @@ import type { SecurityConfig } from "../security/types";
  */
 export async function createHubImportScanner(cwd: string): Promise<HubDocumentScanner> {
   const loaded = await loadSecurityConfig(cwd);
-  // A project that switched the secrets policy off still cannot upload unscanned: the detectors run on this copy.
-  const config: SecurityConfig = { ...loaded, policies: { ...loaded.policies, secrets: { ...loaded.policies.secrets, enabled: true } } };
+  // Forced on for this copy: the secrets policy and the rules backend, so a project that switched either off still cannot
+  // upload unscanned and the deterministic rule detectors always run for an import. `backends.entropy` stays as the project
+  // configured it: a project may have turned the entropy detector off because of false positives, and that choice is respected.
+  const config: SecurityConfig = {
+    ...loaded,
+    policies: { ...loaded.policies, secrets: { ...loaded.policies.secrets, enabled: true } },
+    backends: { ...loaded.backends, rules: { ...loaded.backends.rules, enabled: true } },
+  };
   return async ({ path, content }) => {
     const { decision } = await scanContent(cwd, { content, source: "trusted-project", target: "external", path }, { config });
     // Decided on the finding's category, whatever action the policy resolved to: neither the trust source nor a policy

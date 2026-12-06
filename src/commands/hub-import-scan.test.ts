@@ -46,6 +46,14 @@ describe("createHubImportScanner", () => {
     expect((await scan({ path: ".metaproject/rules/keys.mdc", kind: "rule", content: `key = ${CREDENTIAL}\n` })).policies.length).toBeGreaterThan(0);
   });
 
+  test("still flags when the project's security config disables the rules backend", async () => {
+    const root = await checkout({ backends: { rules: { enabled: false } } });
+    // The fixture must really switch the backend off, or this test proves nothing.
+    expect((await loadSecurityConfig(root)).backends.rules.enabled).toBe(false);
+    const scan = await createHubImportScanner(root);
+    expect((await scan({ path: ".metaproject/rules/keys.mdc", kind: "rule", content: `key = ${CREDENTIAL}\n` })).policies.length).toBeGreaterThan(0);
+  });
+
   test("writes no security state into the checkout", async () => {
     const root = await checkout();
     const scan = await createHubImportScanner(root);

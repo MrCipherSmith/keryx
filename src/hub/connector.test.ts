@@ -1,20 +1,29 @@
 import { test, expect } from "bun:test";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubConnector, snapshotTrackedFiles } from "./connector";
 import type { HubDocumentScanner } from "./connector";
-import type { HubDocument, HubDocumentKind } from "./contracts";
+import type { ContextResponse, HubDocument, HubDocumentKind, Proposal } from "./contracts";
 
 const cleanScanner: HubDocumentScanner = async () => ({ policies: [] });
 const HUMAN = "human-token-at-least-32-characters-long";
-/** A real in-process Hub with one project and a bound checkout; `requests` counts every HTTP request the Hub received. */
+/**
+ * A real in-process Hub with one project and a bound checkout; `requests` counts every HTTP request the Hub received and
+ * `context` records each context read: the `after` cursor the client sent and the body the Hub answered with.
+ */
 async function importFixture(scanDocument?: HubDocumentScanner) {
     const { createHubApplication } = await import("./server");
     const root = await mkdtemp(join(tmpdir(), "hub-import-"));
     const app = createHubApplication({ dataDir: join(root, "db"), operatorToken: HUMAN, agentToken: "agent-token-at-least-32-characters-long" });
-    const state = { requests: 0 };
-    const server = Bun.serve({ port: 0, fetch(request) { state.requests++; return app.fetch(request); } });
+    const state: { requests: number; context: { after: string | null; body: ContextResponse }[] } = { requests: 0, context: [] };
+    const server = Bun.serve({ port: 0, async fetch(request) {
+        state.requests++;
+        const response = await app.fetch(request);
+        const url = new URL(request.url);
+        if (url.pathname.endsWith("/context") && response.ok) state.context.push({ after: url.searchParams.get("after"), body: await response.clone().json() as ContextResponse });
+        return response;
+    } });
     const headers = { Authorization: `Bearer ${HUMAN}`, "Content-Type": "application/json" };
     const created = await fetch(`${server.url}hub/v1/projects`, { method: "POST", headers: { ...headers, "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ name: "import kinds" }) });
     const project = await created.json() as { id: string };
@@ -32,6 +41,24 @@ async function importFixture(scanDocument?: HubDocumentScanner) {
         async documents() {
             const response = await fetch(`${server.url}hub/v1/projects/${project.id}/documents`, { headers });
             return (await response.json() as { documents: HubDocument[] }).documents;
+        },
+        /** Another checkout of the same project: its own directory, binding and cache root. */
+        async secondCheckout() {
+            const other = join(root, "checkout-b");
+            await mkdir(other);
+            const second = new HubConnector({ cwd: other, token: HUMAN, cacheRoot: join(root, "cache-b") });
+            await second.connect(server.url.toString(), project.id);
+            return { cwd: other, cacheRoot: join(root, "cache-b"), connector: second };
+        },
+        /** A human accepts every pending proposal at its exact version and digest. */
+        async acceptPendingProposals() {
+            const listed = await (await fetch(`${server.url}hub/v1/projects/${project.id}/proposals`, { headers })).json() as { proposals: Proposal[] };
+            const pending = listed.proposals.filter(proposal => proposal.status === "pending");
+            for (const proposal of pending) {
+                const reviewed = await fetch(`${server.url}hub/v1/projects/${project.id}/proposals/${proposal.id}/review`, { method: "POST", headers: { ...headers, "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ decision: "accepted", expectedVersion: proposal.version, contentDigest: proposal.contentDigest }) });
+                if (!reviewed.ok) throw Error(`Proposal review failed: ${reviewed.status}`);
+            }
+            return pending.length;
         },
         async close() {
             server.stop(true);
@@ -501,5 +528,76 @@ test("a scanner that throws withholds that document as scan-failed and the rest 
         expect(result).toEqual({ imported: 2, proposals: 0, withheld: [{ path: ".metaproject/wiki/broken.md", kind: "wiki", reason: "scan-failed", policies: [] }] });
         expect(JSON.stringify(result)).not.toContain("scan-failure-detail");
         expect((await hub.documents()).map(document => document.path).sort()).toEqual([".metaproject/rules/x.mdc", ".metaproject/wiki/fine.md"]);
+    } finally { await hub.close(); }
+});
+// AC5: a second checkout, with its own binding and cache, receives every shared kind, and a later accepted change arrives as a delta.
+const SYNC_SOURCES: Record<string, HubDocumentKind> = {
+    ".metaproject/wiki/architecture/overview.md": "wiki",
+    "openspec/specs/feature/spec.md": "spec",
+    ".metaproject/memory/lessons/l.md": "memory",
+    ".metaproject/rules/x.mdc": "rule",
+    ".metaproject/skills/gdskills/review/SKILL.md": "skill",
+    ".metaproject/wiki/decisions/d.md": "decision"
+};
+test("a second checkout syncs all six kinds, then merges an accepted memory change from an incremental response", async () => {
+    const hub = await importFixture(cleanScanner);
+    try {
+        const memory = ".metaproject/memory/lessons/l.md";
+        for (const path of Object.keys(SYNC_SOURCES)) await hub.write(path, `# ${path}\n`);
+        expect(await hub.connector.importDocuments()).toEqual({ imported: 6, proposals: 0, withheld: [] });
+        const b = await hub.secondCheckout();
+        const first = await b.connector.sync();
+        expect(first.cacheDir.startsWith(`${b.cacheRoot}/`)).toBe(true);
+        const cached = async () => JSON.parse(await readFile(join(first.cacheDir, "context.json"), "utf8")) as { revision: number; documents: HubDocument[] };
+        const initial = await cached();
+        expect(hub.state.context.at(-1)).toMatchObject({ after: null, body: { fullSnapshot: true } });
+        expect(Object.fromEntries(initial.documents.map(document => [document.path, { kind: document.kind, content: document.content }])))
+            .toEqual(Object.fromEntries(Object.entries(SYNC_SOURCES).map(([path, kind]) => [path, { kind, content: `# ${path}\n` }])));
+        expect(initial.revision).toBe(first.revision);
+
+        await hub.write(memory, "# changed lesson\n");
+        expect(await hub.connector.importDocuments()).toEqual({ imported: 6, proposals: 1, withheld: [] });
+        expect(await hub.acceptPendingProposals()).toBe(1);
+        const second = await b.connector.sync();
+        const delta = hub.state.context.at(-1)!;
+        expect(delta.after).toBe(String(first.revision));
+        expect(delta.body.fullSnapshot).toBe(false);
+        expect(delta.body.documents.map(({ path, kind, content, version }) => ({ path, kind, content, version }))).toEqual([{ path: memory, kind: "memory", content: "# changed lesson\n", version: 2 }]);
+        expect(second.changed).toBe(true);
+        expect(second.revision).toBeGreaterThan(first.revision);
+        const merged = await cached();
+        expect(merged.revision).toBe(second.revision);
+        expect(merged.documents.filter(document => document.path !== memory)).toEqual(initial.documents.filter(document => document.path !== memory));
+        expect(merged.documents.find(document => document.path === memory)).toMatchObject({ kind: "memory", content: "# changed lesson\n", version: 2, approval: "accepted" });
+        expect(merged.documents).toHaveLength(6);
+
+        const contextReads = hub.state.context.length;
+        expect(await b.connector.sync()).toMatchObject({ changed: false, revision: second.revision });
+        expect(hub.state.context).toHaveLength(contextReads + 1);
+        expect(hub.state.context.at(-1)).toMatchObject({ after: String(second.revision), body: { fullSnapshot: false, documents: [] } });
+    } finally { await hub.close(); }
+});
+test("sync replaces an index block written before the kinds were listed, in place and without a second backup", async () => {
+    const hub = await importFixture();
+    try {
+        const index = join(hub.cwd, ".metaproject", "index.md");
+        const { cacheDir } = await hub.connector.sync();
+        const binding = await hub.connector.binding();
+        const oldBlock = `<!-- keryx:hub:begin -->\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nHub context is canonical; imported pages are unreviewed until human approval.\n<!-- keryx:hub:end -->`;
+        await writeFile(index, `# Local routing\nBefore the block.\n\n${oldBlock}\n\nAfter the block.\n`);
+        await hub.connector.sync();
+        const text = await readFile(index, "utf8");
+        expect(text.split("<!-- keryx:hub:begin -->")).toHaveLength(2);
+        expect(text.split("<!-- keryx:hub:end -->")).toHaveLength(2);
+        expect(text.startsWith("# Local routing\nBefore the block.\n\n<!-- keryx:hub:begin -->\n")).toBe(true);
+        expect(text.endsWith("<!-- keryx:hub:end -->\n\nAfter the block.\n")).toBe(true);
+        expect(text).toContain("kinds: wiki, spec, memory, rule, skill, decision.");
+        expect(text).toContain(`Canonical documents cache: ${join(cacheDir, "context.json")}`);
+        expect(text).toContain("imported pages are unreviewed until human approval.");
+        expect(text.split("## Team Hub context")).toHaveLength(2);
+        expect((await readdir(join(hub.cwd, ".metaproject"))).filter(name => name.includes(".pre-hub-"))).toEqual([]);
+        // A further sync with the current block leaves the file byte-identical.
+        await hub.connector.sync();
+        expect(await readFile(index, "utf8")).toBe(text);
     } finally { await hub.close(); }
 });
