@@ -29,6 +29,7 @@ import {
   X,
   Layers,
   Settings2,
+  KeyRound,
 } from "lucide-react";
 import type { Principal, Project } from "../api/types";
 import {
@@ -124,6 +125,11 @@ const SessionsView = lazy(() =>
 const RunsView = lazy(() =>
   import("../features/remote").then((module) => ({ default: module.RunsView })),
 );
+const PersonalTokensView = lazy(() =>
+  import("../features/personal-tokens").then((module) => ({
+    default: module.PersonalTokensView,
+  })),
+);
 function RemoteUpdates({ projectIds }: { projectIds: string[] }) {
   const online = useRemoteEvents(projectIds);
   const { t } = useTranslation("remote");
@@ -182,9 +188,10 @@ const icons: Record<Tab, typeof LayoutDashboard> = {
   machines: Monitor,
   sessions: MessagesSquare,
   runs: Play,
+  tokens: KeyRound,
 };
 function PersonalSettings({ principal }: { principal: Principal }) {
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation();
   const client = useQueryClient();
   const personal = principal.kind === "human" && !!principal.issuer && !!principal.subject;
   const key = ["personal-settings", principal.id];
@@ -208,6 +215,17 @@ function PersonalSettings({ principal }: { principal: Principal }) {
       <ThemeSelect preferred={preferences.data?.theme} disabled={busy} onSelect={remote ? (theme) => save.mutate({ theme }) : undefined} />
       <Locale disabled={busy} onSelect={remote ? (language) => save.mutate({ language }) : undefined} />
       {save.error ? <span role="alert">{errorMessage(save.error)}</span> : null}
+      <Button
+        variant="secondary"
+        onClick={(event) => {
+          navigate({ tab: "tokens" });
+          const disclosure = event.currentTarget.closest("details");
+          if (disclosure) disclosure.open = false;
+        }}
+      >
+        <KeyRound size={14} aria-hidden="true" />
+        {t("menu", { ns: "tokens" })}
+      </Button>
     </>
   );
 }
@@ -340,6 +358,7 @@ function Shell({
     machines: <MachinesView />,
     sessions: <SessionsView />,
     runs: <RunsView />,
+    tokens: <PersonalTokensView />,
   };
   const action = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -364,7 +383,7 @@ function Shell({
   const switchProject = (nextProjectId: string | null) => {
     navigate({
       projectId: nextProjectId,
-      tab: location.tab === "machines" || location.tab === "flows" ? location.tab : "overview",
+      tab: location.tab === "machines" || location.tab === "flows" || location.tab === "tokens" ? location.tab : "overview",
       flowId: undefined,
       machineId: undefined,
     });
@@ -596,7 +615,7 @@ function Shell({
                   </Button>
                 </EmptyState>
               ) : !projectId &&
-                !["flows", "machines"].includes(location.tab) ? (
+                !["flows", "machines", "tokens"].includes(location.tab) ? (
                 <ProjectsView />
               ) : (
                 <div
