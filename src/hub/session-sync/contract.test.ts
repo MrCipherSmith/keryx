@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   canonicalLine,
@@ -105,5 +106,18 @@ describe("route builders and error codes", () => {
 
   it("lists each error code once", () => {
     expect(new Set(SESSION_SYNC_ERROR_CODES).size).toBe(SESSION_SYNC_ERROR_CODES.length);
+  });
+
+  it("holds every code the session-sync route modules answer", () => {
+    const directory = new URL(".", import.meta.url).pathname;
+    const sources = readdirSync(directory).filter((name) => name.endsWith(".ts") && !name.includes(".test"));
+    expect(sources).toContain("http.ts");
+    const answered = new Set<string>();
+    for (const name of sources) {
+      for (const match of readFileSync(join(directory, name), "utf8").matchAll(/\b(?:fail|refuse)\(\s*\d{3},\s*"([a-z-]+)"/g)) answered.add(match[1]!);
+    }
+    expect(answered.size).toBeGreaterThan(10);
+    const listed = new Set<string>(SESSION_SYNC_ERROR_CODES);
+    expect([...answered].filter((code) => !listed.has(code))).toEqual([]);
   });
 });

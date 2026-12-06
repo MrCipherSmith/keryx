@@ -1,5 +1,5 @@
 # Hub session sync protocol
-Version: 0.2.0
+Version: 0.2.1
 
 Status: the Hub side is implemented by phase P1; the client phases consume it. This document describes the contract as the Hub implements it.
 
@@ -64,7 +64,7 @@ The codes in `SESSION_SYNC_ERROR_CODES` of the contract module:
 |---|---|---|
 | `unauthorized` | 401 | Unknown, revoked or missing credential. |
 | `access-denied` | 403 | The person has no role on this Hub, or the sign-in changed while the request waited in the mutation queue. |
-| `project-scope-denied` | 403 | The principal's project list excludes the project (a narrowed personal token, a named agent scoped to other projects), or, for the Hub settings read, the principal is confined to a project list. |
+| `project-scope-denied` | 403 | The principal's project list excludes the project (a narrowed personal token, a named agent scoped to other projects), or, for the Hub settings read and write, the principal is confined to a project list. |
 | `not-found` | 404 | Unknown project (synced-session and project-settings routes), unknown session id or a session of another project, a session or tombstone the caller may not see, an unknown personal token, an unknown route under a session. |
 | `individual-account-required` | 403 | The personal-token routes were called without a per-person browser session. |
 | `personal-identity-required` | 403 | Creating a synced session by a principal that is not a per-person, non-read-only human. |
@@ -80,21 +80,17 @@ The codes in `SESSION_SYNC_ERROR_CODES` of the contract module:
 | `invalid-request` | 400 | Malformed body, unknown field, field out of bounds, bad query parameter. |
 | `digest-mismatch` | 400 | A client-sent `resultPrefixDigest` or `context.digest` differs from the Hub's value. |
 | `context-not-found` | 404 | No context was uploaded for the current generation. |
-
-These routes can also answer the Hub's general codes, which are not in the contract list and have the same body shape without extra fields:
-
-| Code | Status | When |
-|---|---|---|
 | `json-required` | 400 | A body route without `Content-Type: application/json`. |
 | `invalid-json` | 400 | Missing or unparsable JSON body. |
 | `method-not-allowed` | 405 | A known route with an unsupported method. |
 | `operator-required` | 403 | A settings write by a principal that is not a human operator that is not read-only. |
 | `agent-scope-denied` | 403 | A named agent scoped to a project list calls a route outside `projects/<its project>` (this includes the Hub settings routes). |
 | `agent-read-only` | 403 | A read-only named agent sends a non-GET request. |
-| `agent-required` | 403 | A non-agent credential on `/mcp`. |
 | `origin-denied` | 403 | A cookie mutation whose `Origin` is not the Hub origin. |
 | `quota-exceeded` | 413 | A personal-token create body over 16 KiB. |
 | `access-unavailable` | 503 | The roles file cannot be read when a personal token is resolved. |
+
+The first rows are specific to these routes; the last nine (`json-required` onward) are the Hub's general codes that the routes pass through, with the same body shape and no extra fields. `agent-required` belongs to `/mcp` only and is not part of the list.
 
 ## Synced sessions
 
@@ -223,7 +219,7 @@ The Hub keeps one context window per session, for the current generation. `conte
 
 ### Archive read
 
-`fromSeq` is a count (default 0), `limit` an integer of at least 1 (default 500, values above 2000 are used as 2000). A repeated, empty or malformed parameter is 400 `invalid-request`. The page covers the current generation from `fromSeq`, in `seq` order. A page also stops before the stored line text would exceed the request-size limit; its first line is always returned. `nextSeq` is the `seq` after the last returned line (or `min(fromSeq, session nextSeq)` for an empty page) and `hasMore` is `nextSeq < session nextSeq`. A client pages with `fromSeq = nextSeq` until `hasMore` is false. The lines are returned as stored, with their original `ts`.
+`fromSeq` is a count (default 0), `limit` an integer of at least 1 (default 500, values above 2000 are used as 2000). A repeated, empty or malformed parameter is 400 `invalid-request`. The page covers the current generation from `fromSeq`, in `seq` order. A page also stops before its serialized JSON response, framing included, would exceed the request-size limit in UTF-8 bytes; its first line is always returned, so a single line can make a page larger than the limit. `nextSeq` is the `seq` after the last returned line (or `min(fromSeq, session nextSeq)` for an empty page) and `hasMore` is `nextSeq < session nextSeq`. A client pages with `fromSeq = nextSeq` until `hasMore` is false. The lines are returned as stored, with their original `ts`.
 
 ### Visibility
 
@@ -267,8 +263,8 @@ A value must be a positive integer; the request limit must not exceed 32 MiB (33
 
 | Route | Behaviour |
 |---|---|
-| `GET /hub/v1/session-sync/settings` | 200 `{ enabled, retentionDays, limits }` where `limits` is `{ maxRequestBytes, maxLineBytes, maxArchiveLines }`. Any authenticated principal that is not confined to a project list; a confined one is 403 `project-scope-denied`. |
-| `POST /hub/v1/session-sync/settings` body `{ enabled?, retentionDays? }` | Human operator, not read-only, else 403 `operator-required`. At least one field is required. `enabled` is a boolean. `retentionDays` is `null` (keep until deleted, the default) or an integer 1 to 3650. Returns the new settings as the read does. |
+| `GET /hub/v1/session-sync/settings` | 200 `{ enabled, retentionDays, limits }` where `limits` is `{ maxRequestBytes, maxLineBytes, maxArchiveLines }`. Any authenticated principal that is not confined to a project list; a confined one is 403 `project-scope-denied`, for the write as well. |
+| `POST /hub/v1/session-sync/settings` body `{ enabled?, retentionDays? }` | A principal confined to a project list is 403 `project-scope-denied`; otherwise human operator, not read-only, else 403 `operator-required`. At least one field is required. `enabled` is a boolean. `retentionDays` is `null` (keep until deleted, the default) or an integer 1 to 3650. Returns the new settings as the read does. |
 | `GET /hub/v1/projects/<id>/session-sync/settings` | 200 `{ enabled, hubEnabled, projectEnabled, retentionDays, limits, canOwn }`. `enabled` is `hubEnabled && projectEnabled`; `retentionDays` is the Hub's value; `canOwn` says whether the caller is a per-person writer with access to the project. Unknown project: 404. |
 | `POST /hub/v1/projects/<id>/session-sync/settings` body `{ enabled }` | Human operator, not read-only. Returns the project settings as the read does. |
 

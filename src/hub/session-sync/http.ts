@@ -309,7 +309,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     const fromSeq = queryCount(params, "fromSeq");
     const limit = queryCount(params, "limit", 1);
     const page: ArchiveResponse | undefined = repository.readArchive(sessionId, {
-      ...(fromSeq === undefined ? {} : { fromSeq }), ...(limit === undefined ? {} : { limit }), maxBytes: limits.maxRequestBytes,
+      ...(fromSeq === undefined ? {} : { fromSeq }), ...(limit === undefined ? {} : { limit }), maxResponseBytes: limits.maxRequestBytes,
     });
     return page ? respond(page) : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);
   }
@@ -376,6 +376,11 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     if (!isOperator(actor)) refuse(403, "operator-required", "Changing session sync settings requires an operator");
   };
 
+  /** Hub-wide settings are not available to a principal confined to a project list, for reads and writes alike. */
+  const requireUnconfined = (actor: Principal): void => {
+    if (actor.projectIds !== undefined) refuse(403, "project-scope-denied", "Hub settings are not available to a project-scoped principal");
+  };
+
   function hubSettings(): HubSessionSyncSettings {
     const hub = repository.settings.hub();
     return { enabled: hub.enabled, retentionDays: hub.retentionDays, limits: { ...limits } };
@@ -389,13 +394,15 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
 
   async function hubSettingsRoute(request: Request, identity: Identity): Promise<Response> {
     if (request.method === "GET") {
-      if (identity.actor.projectIds !== undefined) refuse(403, "project-scope-denied", "Hub settings are not available to a project-scoped principal");
+      requireUnconfined(identity.actor);
       return respond(hubSettings());
     }
     if (request.method !== "POST") return fail(405, "method-not-allowed", "Unsupported method");
+    requireUnconfined(identity.actor);
     requireOperator(identity.actor);
     const update = parseHubSettings(await readBody(request));
     return mutation(request, identity, undefined, (actor) => {
+      requireUnconfined(actor);
       requireOperator(actor);
       repository.settings.updateHub(update);
       return respond(hubSettings());

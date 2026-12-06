@@ -495,6 +495,25 @@ describe("limits", () => {
     expect(second.body.hasMore).toBe(false);
   });
 
+  test("an archive page never exceeds the request-size limit as a serialized response", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    await owner.append([big(250, "é"), big(300, "b")]);
+    await owner.append([big(520, "c"), big(100, "d")]);
+    let fromSeq = 0;
+    let pages = 0;
+    for (let hasMore = true; hasMore; pages += 1) {
+      const response = await owner.call(syncedSessionArchivePath(ctx.projectId, owner.state.id, { fromSeq }), "GET");
+      const text = await response.text();
+      const page = JSON.parse(text) as ArchiveResponse;
+      if (page.lines.length > 1) expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(1500);
+      fromSeq = page.nextSeq;
+      hasMore = page.hasMore;
+    }
+    expect(fromSeq).toBe(4);
+    expect(pages).toBeGreaterThan(1);
+  });
+
   test("the limits are reported by the settings routes", async () => {
     const owner = client(ctx);
     const hub = (await (await owner.call(hubSessionSyncSettingsPath(), "GET")).json()) as HubSessionSyncSettings;
@@ -607,6 +626,16 @@ describe("settings", () => {
     expect((await setHub(ctx.owner, { enabled: true })).status).toBe(200);
     expect((await setProject(ctx.owner, { enabled: true })).status).toBe(200);
     expect((await setProject(ctx.operator, { enabled: true }, "unknown-project")).status).toBe(404);
+  });
+
+  test("a principal confined to a project list cannot read or write Hub-wide settings", async () => {
+    const memberPerson = await ctx.h.signIn({ sub: "person-b", email: "member@example.com" });
+    const narrowed = bearer((await ctx.h.createValue(memberPerson, { name: "narrowed", projectIds: [ctx.otherProjectId] })).value);
+    for (const answer of [await ctx.h.call(hubSessionSyncSettingsPath(), "GET", narrowed), await setHub(narrowed, { enabled: false })]) {
+      expect(answer.status).toBe(403);
+      expect(((await answer.json()) as Body).error!.code).toBe("project-scope-denied");
+    }
+    expect(((await (await ctx.h.call(hubSessionSyncSettingsPath(), "GET", ctx.owner)).json()) as HubSessionSyncSettings).enabled).toBe(true);
   });
 
   test("retentionDays is null or an integer from 1 to 3650; unknown fields and empty bodies are refused", async () => {

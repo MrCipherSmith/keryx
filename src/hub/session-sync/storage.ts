@@ -118,8 +118,8 @@ export type ArchiveReadOptions = {
   fromSeq?: number;
   /** Clamped to 1..ARCHIVE_PAGE_MAX_LIMIT; defaults to ARCHIVE_PAGE_DEFAULT_LIMIT. */
   limit?: number;
-  /** A page stops before the stored line text would exceed this; the first line is always returned. */
-  maxBytes?: number;
+  /** A page stops before its serialized JSON response (framing included) would exceed this many UTF-8 bytes; the first line is always returned. */
+  maxResponseBytes?: number;
 };
 
 export type SessionSyncSettingsRow = { enabled: boolean; retentionDays: number | null };
@@ -478,10 +478,12 @@ export function sessionSyncRepository(db: Database) {
       const fromSeq = Math.max(0, Math.trunc(options.fromSeq ?? 0));
       const limit = Math.min(ARCHIVE_PAGE_MAX_LIMIT, Math.max(1, Math.trunc(options.limit ?? ARCHIVE_PAGE_DEFAULT_LIMIT)));
       const lines: { seq: number; line: SessionLine }[] = [];
-      let bytes = 0;
+      // Framing of the response with no lines, counting the largest `nextSeq` and `hasMore` it can carry.
+      let bytes = Buffer.byteLength(JSON.stringify({ generation: record.generation, fromSeq, lines: [], nextSeq: Number.MAX_SAFE_INTEGER, hasMore: false }), "utf8");
       for (const row of selectEntries.all(sessionId, record.generation, fromSeq, limit)) {
-        const size = Buffer.byteLength(row.body, "utf8");
-        if (lines.length > 0 && options.maxBytes !== undefined && bytes + size > options.maxBytes) break;
+        // One array element `{"seq":n,"line":<text>}` plus the comma that separates it.
+        const size = Buffer.byteLength(`{"seq":${row.seq},"line":${row.body}}`, "utf8") + 1;
+        if (lines.length > 0 && options.maxResponseBytes !== undefined && bytes + size > options.maxResponseBytes) break;
         bytes += size;
         lines.push({ seq: row.seq, line: JSON.parse(row.body) as SessionLine });
       }

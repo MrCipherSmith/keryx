@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
 /**
- * Hub session sync wire contract (protocol version 0.1.0).
+ * Hub session sync wire contract. The protocol version is stated in
+ * docs/requirements/hub-session-sync/protocol.md.
  *
  * This module is shared by the Hub server and by client code. It imports
  * nothing but `node:crypto`, so a client can use it without the Hub server.
@@ -12,7 +13,7 @@ import { createHash } from "node:crypto";
 // Errors
 // ---------------------------------------------------------------------------
 
-/** Every error code the session-sync and personal-token routes can answer. */
+/** Every error code the session-sync, session-sync settings and personal-token routes can answer, including the Hub's general codes they pass through. */
 export const SESSION_SYNC_ERROR_CODES = [
   "unauthorized",
   "access-denied",
@@ -32,6 +33,15 @@ export const SESSION_SYNC_ERROR_CODES = [
   "invalid-request",
   "digest-mismatch",
   "context-not-found",
+  "operator-required",
+  "method-not-allowed",
+  "json-required",
+  "invalid-json",
+  "agent-scope-denied",
+  "agent-read-only",
+  "origin-denied",
+  "quota-exceeded",
+  "access-unavailable",
 ] as const;
 
 export type SessionSyncErrorCode = (typeof SESSION_SYNC_ERROR_CODES)[number];

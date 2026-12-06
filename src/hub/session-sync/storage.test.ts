@@ -196,9 +196,12 @@ describe("archive pages", () => {
 
   test("stops before the byte budget but always returns one line", () => {
     const s = filled();
-    const lineBytes = Buffer.byteLength(JSON.stringify(lines(1)[0]));
-    expect(repo.readArchive(s.id, { maxBytes: lineBytes * 3 + 2 })!.lines).toHaveLength(3);
-    expect(repo.readArchive(s.id, { maxBytes: 1 })!.lines).toHaveLength(1);
+    const serialized = (budget: number) => Buffer.byteLength(JSON.stringify(repo.readArchive(s.id, { maxResponseBytes: budget })));
+    const three = repo.readArchive(s.id, { limit: 3 })!;
+    const budget = Buffer.byteLength(JSON.stringify(three)) + 32;
+    expect(repo.readArchive(s.id, { maxResponseBytes: budget })!.lines).toHaveLength(3);
+    expect(serialized(budget)).toBeLessThanOrEqual(budget);
+    expect(repo.readArchive(s.id, { maxResponseBytes: 1 })!.lines).toHaveLength(1);
   });
 
   test("clamps the limit", () => {
