@@ -38,7 +38,13 @@ function validCache(value: unknown, projectId: string): value is CachedContext {
     if (!record(value) || !integer(value.revision) || !entries(value.manifest, false, projectId) || !entries(value.documents, true, projectId)) return false;
     const manifest = value.manifest as ContextResponse["manifest"];
     const docs = value.documents as HubDocument[];
-    return manifest.length === docs.length && docs.every(doc => manifest.some(entry => entry.id === doc.id && entry.path === doc.path && entry.kind === doc.kind && entry.version === doc.version && entry.contentDigest === doc.contentDigest));
+    if (manifest.length !== docs.length) return false;
+    // `entries` proved the manifest ids unique, so one lookup per document finds the only entry that can match it.
+    const byId = new Map(manifest.map(entry => [entry.id, entry]));
+    return docs.every(doc => {
+        const entry = byId.get(doc.id);
+        return entry !== undefined && entry.path === doc.path && entry.kind === doc.kind && entry.version === doc.version && entry.contentDigest === doc.contentDigest;
+    });
 }
 export function mergeContext(value: unknown, prior: CachedContext | undefined, projectId: string): CachedContext {
     if (!record(value) || !integer(value.revision) || (prior && value.revision < prior.revision) || typeof value.fullSnapshot !== "boolean" || (!prior && !value.fullSnapshot) || !entries(value.manifest, false, projectId) || !entries(value.documents, true, projectId) || !Array.isArray(value.deletedDocumentIds) || !value.deletedDocumentIds.every(text) || new Set(value.deletedDocumentIds).size !== value.deletedDocumentIds.length) throw new HubSyncError("invalid-context");

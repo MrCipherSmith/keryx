@@ -288,7 +288,8 @@ describe("Team Hub shared document kinds", () => {
       { path: ".metaproject/rules/core/style.md", kind: "rule", content: "# Rule" },
     ];
     const first = await json<ImportResponse>(await send(p, stored));
-    for (const [path, kind] of [[stored[0]!.path, "wiki"], [stored[1]!.path, "spec"], [stored[1]!.path, "memory"], [stored[2]!.path, "decision"], [stored[2]!.path, "skill"]] as const) {
+    // A wiki page outside the decisions folder is not the pre-existing decision page the exception is for.
+    for (const [path, kind] of [[stored[0]!.path, "wiki"], [stored[1]!.path, "spec"], [stored[1]!.path, "memory"], [stored[1]!.path, "decision"], [stored[2]!.path, "decision"], [stored[2]!.path, "skill"]] as const) {
       const response = await send(first.project, [{ path, kind, content: "# Reclassified" }], "local-source-2");
       expect(response.status).toBe(409);
       expect(await errorCode(response)).toBe("kind-conflict");

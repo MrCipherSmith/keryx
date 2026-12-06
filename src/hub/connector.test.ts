@@ -439,15 +439,42 @@ test("import refuses a symlink, an escaping root and an oversized document under
         const link = join(hub.cwd, ".metaproject", "memory", "lessons", "link.md");
         await symlink(join(outside, "private.md"), link);
         const before = hub.state.requests;
-        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported");
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported: .metaproject/memory/lessons/link.md");
         await rm(link);
         await symlink(outside, join(hub.cwd, ".metaproject", "rules"));
-        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported");
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported: .metaproject/rules");
         await rm(join(hub.cwd, ".metaproject", "rules"));
+        // A linked directory is refused wherever it sits and whatever it is called: skipping it would drop its documents unnoticed.
+        const linkedDirectory = join(hub.cwd, ".metaproject", "memory", "lessons", "shared");
+        await symlink(outside, linkedDirectory);
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported: .metaproject/memory/lessons/shared");
+        await rm(linkedDirectory);
         await hub.write(".metaproject/rules/big.mdc", "x".repeat(1024 * 1024 + 1));
         await expect(hub.connector.importDocuments()).rejects.toThrow("Document exceeds 1 MiB");
         expect(hub.state.requests).toBe(before);
         expect(await hub.documents()).toEqual([]);
+    } finally { await hub.close(); }
+});
+test("import passes over a symlink no kind would import, without following or reading it", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const scanned: string[] = [];
+    const marker = ["linked", "helper", "content"].join("-");
+    const hub = await importFixture(async document => { scanned.push(document.path); return { policies: [] }; });
+    try {
+        const outside = join(hub.root, "outside");
+        await mkdir(outside);
+        await writeFile(join(outside, "helper.py"), `# ${marker}\n`);
+        await writeFile(join(outside, "notes.md"), `# ${marker}\n`);
+        await hub.write(".metaproject/skills/review/SKILL.md", "# skill\n");
+        // A script beside a skill, a Markdown target behind a name no kind takes, and a link whose target is gone.
+        await symlink(join(outside, "helper.py"), join(hub.cwd, ".metaproject", "skills", "review", "helper.py"));
+        await symlink(join(outside, "notes.md"), join(hub.cwd, ".metaproject", "skills", "review", "notes.txt"));
+        await symlink(join(outside, "missing.py"), join(hub.cwd, ".metaproject", "skills", "review", "dangling.py"));
+        expect(await hub.connector.importDocuments()).toEqual({ imported: 1, proposals: 0, withheld: [] });
+        expect(scanned).toEqual([".metaproject/skills/review/SKILL.md"]);
+        const stored = await hub.documents();
+        expect(stored.map(document => document.path)).toEqual([".metaproject/skills/review/SKILL.md"]);
+        expect(JSON.stringify(stored)).not.toContain(marker);
     } finally { await hub.close(); }
 });
 test("import refuses a root that resolves outside the checkout", async () => {
@@ -508,12 +535,46 @@ test("every document is scanned before the first upload request", async () => {
     });
     state.requests = () => hub.state.requests;
     try {
-        for (const path of Object.keys(KIND_BY_PATH)) await hub.write(path, "# page\n");
-        await hub.connector.importDocuments();
-        expect(scans).toBe(Object.keys(KIND_BY_PATH).length);
+        // More documents than one upload batch holds: scanning batch by batch would send the first batch before the last scan.
+        await mkdir(join(hub.cwd, ".metaproject", "memory"), { recursive: true });
+        await Promise.all(Array.from({ length: 501 }, (_, i) => writeFile(join(hub.cwd, ".metaproject", "memory", `${i}.md`), "# page\n")));
+        expect((await hub.connector.importDocuments()).imported).toBe(501);
+        expect(scans).toBe(501);
         expect(requestsAtLastScan).toBe(requestsAtFirstScan);
-        expect(hub.state.requests).toBeGreaterThan(requestsAtLastScan);
+        // The project read and one request per batch, all after the last scan.
+        expect(hub.state.requests - requestsAtLastScan).toBe(3);
+        expect(await hub.documents()).toHaveLength(501);
     } finally { await hub.close(); }
+});
+test("an import the Hub refuses for its document kinds says the Hub must be updated, and nothing is retried", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hub-older-"));
+    let code = "invalid-kind";
+    const imports: string[][] = [];
+    // A Hub on a build that knows fewer kinds: it answers the whole import request with 400 invalid-kind.
+    const server = Bun.serve({ port: 0, async fetch(request) {
+        if (!new URL(request.url).pathname.endsWith("/import")) return Response.json({ id: "p", version: 1 });
+        imports.push((await request.json() as { documents: { kind: string }[] }).documents.map(document => document.kind));
+        return Response.json({ error: { code, message: "Expected wiki or spec" } }, { status: 400 });
+    } });
+    try {
+        await mkdir(join(root, ".metaproject", "memory"), { recursive: true });
+        await mkdir(join(root, ".metaproject", "wiki"), { recursive: true });
+        await writeFile(join(root, ".metaproject", "memory", "lesson.md"), "# lesson\n");
+        await writeFile(join(root, ".metaproject", "wiki", "page.md"), "# page\n");
+        const connector = new HubConnector({ cwd: root, token: "t", cacheRoot: join(root, "cache"), scanDocument: cleanScanner });
+        await connector.connect(server.url.toString(), "p");
+        const failure = await connector.importDocuments().then(() => undefined, (error: unknown) => error);
+        expect(failure).toBeInstanceOf(Error);
+        expect((failure as Error).message).toBe("The Hub does not accept this client's document kinds (wiki, spec, memory, rule, skill, decision); update the Hub before importing");
+        // One request with every kind, and no second attempt with fewer.
+        expect(imports).toEqual([["wiki", "memory"]]);
+        // Any other refusal keeps the Hub's own status and message.
+        code = "invalid-field";
+        await expect(connector.importDocuments()).rejects.toThrow("Hub 400: Expected wiki or spec");
+    } finally {
+        server.stop(true);
+        await rm(root, { recursive: true, force: true });
+    }
 });
 test("a scanner that throws withholds that document as scan-failed and the rest upload", async () => {
     const hub = await importFixture(async document => {
