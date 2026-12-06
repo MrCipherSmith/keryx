@@ -1,4 +1,5 @@
 import { HubConnector } from "../hub/connector";
+import type { HubDocumentScanner } from "../hub/connector";
 import { validateWatchInterval, watchHubContext } from "../hub/context-watch";
 export const HUB_HELP = `keryx hub — Team Hub prototype
   serve                                      Start Hub from KERYX_HUB_* environment
@@ -7,7 +8,8 @@ export const HUB_HELP = `keryx hub — Team Hub prototype
   mcp --url <http(s)://host/mcp> [--token-env <name>]
                                              Bridge remote Hub MCP over local stdio; no checkout needed
   connect --url <http(s)://host> --project <id> [--token-env <name>]
-  import [--token-env <name>]                 Import bounded OpenSpec/wiki Markdown
+  import [--token-env <name>]                 Import bounded OpenSpec, wiki, memory, rules, skills and decisions Markdown;
+                                             documents with a secret finding are withheld and listed on stderr
   sync [--watch [--interval <seconds>]] [--token-env <name>]
                                              Refresh context; foreground watch defaults to 15 seconds (5..3600)
   submit --message <text> [--token-env <name>] Upload tracked file snapshot/delta
@@ -20,7 +22,7 @@ Run checkout commands from the intended checkout; mcp needs no checkout. Pull le
 export function printHubHelp(help = HUB_HELP): void {
     console.log(help);
 }
-export async function hubCommand(args: string[], machineHandler?: (args: string[]) => Promise<void>, help = HUB_HELP, serveHandler?: () => Promise<void>): Promise<void> {
+export async function hubCommand(args: string[], machineHandler?: (args: string[]) => Promise<void>, help = HUB_HELP, serveHandler?: () => Promise<void>, importScanner?: (cwd: string) => Promise<HubDocumentScanner>): Promise<void> {
     if (args[0] === "work") {
         const { runWorkCommand } = await import("./work/cli");
         await runWorkCommand(args.slice(1));
@@ -76,7 +78,16 @@ export async function hubCommand(args: string[], machineHandler?: (args: string[
         await runHubMcpBridge({ endpoint: required("--url"), ...(flags.has("--token-env") ? { tokenEnv: flags.get("--token-env")! } : {}) });
         return;
     }
-    const connector = new HubConnector({ cwd: process.cwd(), ...(flags.has("--token-env") ? { tokenEnv: flags.get("--token-env")! } : {}) });
+    const options = { cwd: process.cwd(), ...(flags.has("--token-env") ? { tokenEnv: flags.get("--token-env")! } : {}) };
+    if (command === "import") {
+        if (!importScanner) throw new Error("Import requires the full Keryx installation: its secret scan checks every document before upload; this package contains the Hub context client only.");
+        const imported = await new HubConnector({ ...options, scanDocument: await importScanner(options.cwd) }).importDocuments();
+        console.log(JSON.stringify(imported, null, 2));
+        for (const document of imported.withheld)
+            console.error(`withheld ${document.path}: ${document.reason}${document.policies.length ? ` (${document.policies.join(", ")})` : ""}`);
+        return;
+    }
+    const connector = new HubConnector(options);
     if (command === "status") {
         const status = await connector.status();
         if (!status.ok)
@@ -88,9 +99,6 @@ export async function hubCommand(args: string[], machineHandler?: (args: string[
     switch (command) {
         case "connect":
             result = await connector.connect(required("--url"), required("--project"));
-            break;
-        case "import":
-            result = await connector.importDocuments();
             break;
         case "sync":
             if (flags.has("--watch")) {

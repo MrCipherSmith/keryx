@@ -1,0 +1,142 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Read slice-01 and slice-02 in full, plus the head of src/hub/client-command.ts, src/security/service.ts (scanContent), src/security/detect/index.ts, src/security/resolve.ts and src/security/config.ts. Spec gate ran against the ten frozen criteria: every AC1..AC10 has code in the diff; no spec gap found. The core paths hold: kinds come from one closed list on the server, the cache and the MCP text; the connector scans every collected document before the first request and fails closed (no scanner, scanner throws, malformed scanner result all withhold); the scanner decides on finding category, which resolveDecision keeps whatever the policy action or trust source is, so the known 'trust tag changes nothing' mistake does not apply here. One major: the new client sends the new kinds unconditionally, so against a Hub that has not been updated yet every import is refused, wiki and spec included. The rest is minor or info. Not verified: the saved test output (research-evidence/verify-tests-to-run-1.txt, 523 pass, 0 fail) does not contain any of the changed test files (connector, server, context-watch, document-kinds, hub-import-scan, client-command, openapi tests), so no AC verify command is confirmed by it; I ran no tests (budget 0).",
+  "slices": ["slice-01", "slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "documents.push({ path, kind: target.kind, content: await readFile(join(this.cwd, path), \"utf8\") });",
+      "problem": "The updated client uploads `memory`, `rule`, `skill` and `decision` documents unconditionally, mixed into the same batches as `wiki` and `spec`. A Hub still on the previous build validates with `if (item.kind !== \"wiki\" && item.kind !== \"spec\") fail(400, \"invalid-kind\", \"Expected wiki or spec\")` (the removed line in src/hub/domain.ts) and rejects the whole batch. Every Keryx checkout has `.metaproject/rules` and `.metaproject/skills`, so every import from an updated CLI to a not-yet-updated Hub fails. The CLI (npm) and the Hub (`keryx hub update` on the server) are updated separately.",
+      "impact": "Trigger: CLI updated, Hub not yet. Outcome: `keryx hub import` exits with a 400 and uploads nothing in the usual one-batch case, including the wiki and spec documents that imported before the update; with more than 500 documents the earlier spec batches land and the later ones fail. There is no flag to send the old kinds only. Specification 8.4 lists the old-client/new-Hub direction and tells the reader to update every client first, which is the order that produces this failure.",
+      "suggested_fix": "Pick one: (a) state in specification 8.4 and connector.md that the Hub must be updated before any client, and turn a 400 `invalid-kind` answer during import into a client error that says the Hub is older than the client; or (b) have the client drop to wiki/spec when the Hub rejects a new kind and report the skipped documents the way `withheld` is reported. (a) is enough if a mixed deployment is not meant to work.",
+      "evidence": "Head: src/hub/connector.ts collectImportDocuments walks all OUTERMOST_IMPORT_ROOTS and importDocuments batches them together with no capability check. Base: the removed domain.ts line quoted above. This repo has 385 tracked files under the import roots (git ls-files), most of them rules and skills. docs/requirements/hub-session-sync/specification.md 8.4 has no row for new client with old Hub.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "class_scope": {
+        "sites": [
+          "src/hub/connector.ts importDocuments/collectImportDocuments (new client to old Hub: 400 invalid-kind, not documented)",
+          "src/hub/context-sync.ts entries() (old client reading a context with a new kind: invalid-context, documented in 8.4)",
+          "src/hub/domain.ts import kind check (old client re-importing a page a new client stored as decision sends wiki: 409 kind-conflict for the batch, covered only by 'update every client')"
+        ],
+        "enumeration_method": "Listed every place a document kind crosses the client/Hub boundary in the diff: the import request (connector.ts to domain.ts), the context response (domain.ts to context-sync.ts) and the work DocumentVersion schema (openapi.ts, response only, same build on both sides). `keryx ctx rg` for `isHubDocumentKind|invalid-kind|kind-conflict` over src/hub confirmed domain.ts and context-sync.ts are the only validators."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/hub-import-scan.ts",
+      "line": null,
+      "quote": "backends: { ...loaded.backends, rules: { ...loaded.backends.rules, enabled: true } },",
+      "problem": "Forcing `backends.rules.enabled` does nothing: no code reads that flag. `runDetectors` gates the secret detectors on `config.policies.secrets.enabled` and the entropy detector on `config.backends.entropy.enabled` only. The override, the comment above it, the test 'still flags when the project's security config disables the rules backend' and the documented sentence that the rule detectors are forced on all describe a switch that does not exist; the test passes with the override deleted.",
+      "impact": "No wrong behaviour today: the deterministic secret detectors run because the secrets policy is forced on. The cost is to the next editor, who reads a guarantee the code does not hold up: if a reader of `backends.rules` is added later, nothing here proves the import scan survives it, because the test cannot fail.",
+      "suggested_fix": "Remove the `backends.rules` override, its test and the 'rule detectors forced on' wording in specification 8.5, cli-reference.md and connector.md, or keep the override and say in the comment that the flag has no reader yet.",
+      "evidence": "src/security/detect/index.ts runDetectors: `if (config.policies.secrets.enabled) { matches.push(...detectSecrets(content)); if (config.backends.entropy.enabled) {`. Readers of the flag enumerated below.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [],
+        "enumeration_method": "Negative enumeration: `keryx ctx rg --all \"backends\\??\\.rules|rules: \\{ enabled|rules\\??\\.enabled\" src --glob '!*.test.ts'` returns four sites: src/security/config.ts:40 (default value), src/security/config.ts:384 (merge of the parsed file), src/security/types.ts:250 (type) and src/commands/hub-import-scan.ts:18 (this write). None is a read that changes behaviour."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/hub/domain.ts",
+      "line": null,
+      "quote": "if (existing.kind !== kind && !(existing.kind === \"wiki\" && kind === \"decision\")) fail(409, \"kind-conflict\", \"Document kind cannot change\");",
+      "problem": "The compatibility exception is wider than the rule it implements. Specification 8.4 limits it to 'a page under `.metaproject/wiki/decisions` that a Hub already stores as `wiki`'; the condition accepts a `decision` import for any stored `wiki` document at any path and answers 200 with the document unchanged.",
+      "impact": "No data is changed, so nothing is corrupted. A caller that sends `decision` for, say, `.metaproject/wiki/architecture.md` gets a success instead of the `kind-conflict` the contract promises for every other kind change, and the test 'any other kind change still fails 409' does not cover this pair on a non-decisions path.",
+      "suggested_fix": "Add the path to the condition (`existing.path.startsWith(\".metaproject/wiki/decisions/\")`), or widen the sentence in specification 8.4 and team-hub-prototype/specification.md to say any wiki document.",
+      "evidence": "The quoted line has no path term. src/hub/server.test.ts tests the exception only with `.metaproject/wiki/decisions/x.md` and the refusals only with wiki-to-spec, wiki-to-memory, decision-to-wiki, rule-to-decision and rule-to-skill.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "const target = stat.isFile() ? importKindForPath(path) : undefined;",
+      "problem": "The symlink refusal runs before the kind and extension check, so a symlink to a file the import would never upload (a script or schema inside a skill directory) aborts the whole import, while specification 8.1 says a file with an extension the kind does not accept 'is skipped without an error'. The check is unchanged from the base; the diff extends it to `.metaproject/skills`, `.metaproject/project-skills`, `.metaproject/rules` and `.metaproject/memory`, which hold non-Markdown assets.",
+      "impact": "No trigger demonstrated: this repository has 0 symlinks among 385 tracked files under the roots, and I found no Keryx code that creates one there. If a project links a skill asset, `keryx hub import` stops with 'Import symlinks are unsupported' and uploads nothing.",
+      "suggested_fix": "Decide which sentence wins. Either keep the refusal and say in 8.1/8.3 that any symlink below a root stops the import, or skip a symlinked entry whose path no kind accepts.",
+      "evidence": "collectImportDocuments: `if (stat.isSymbolicLink()) throw Error(\"Import symlinks are unsupported\");` precedes the quoted line. `git ls-files -s` over the roots: 385 entries, none with mode 120000.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "publication": "question"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/context.tsx",
+      "line": null,
+      "quote": "kind: event.target.value === 'wiki' ? 'wiki' : 'spec'",
+      "problem": "The web import form is untouched: it offers `spec` and `wiki` only and posts straight to `/import`. Specification 8.5 says the scan 'runs on the client, before any document is uploaded, for every kind'; that holds for `keryx hub import` and not for this form or any direct REST caller. AC3 is scoped to the CLI, so this is not a spec gap.",
+      "impact": "None added by this diff. A reader of 8.5 can take it as a guarantee about every upload path. Whether an unscanned path matters is the security reviewer's call.",
+      "suggested_fix": "Say in 8.5 that the scan covers `keryx hub import` only, and that the web form and direct API imports are not scanned.",
+      "evidence": "The form's submit builds `documents: [{ path: draft.path.trim(), kind: draft.kind, content: draft.content }]` with `draft.kind` typed `'spec' | 'wiki'`; src/hub/domain.ts import has no scan by design (plan.md, rejected: server-side scan).",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "pre-existing"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 2, "info": 2 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p7-metaproject-kinds-0fe1cf`
+- Base: `aedb4fb5e7c54021d2c1a9646fb4bece37976ca4`, head `87b1f021a12b4d032c74763a5b969a9b56c918b0`
+- Scope mode: supplied slices (slice-01, slice-02), both read in full
+- Spec compliance gate: ran against AC1..AC10; no unimplemented criterion found
+
+### Summary
+The change is logically sound on its main paths: one closed kind list, fail-closed scanning before the first request, and an unchanged merge. One major: an updated client cannot import into a Hub that is still on the previous build. Two minors and two infos follow.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 2  |  info: 2
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- [F-001] major — new client sends new kinds to an old Hub; every import is refused (src/hub/connector.ts).
+- [F-003] minor — the wiki-to-decision exception has no path term (src/hub/domain.ts).
+
+### The Change That Does Nothing
+- [F-002] minor — `backends.rules.enabled` is forced on and nothing reads it (src/commands/hub-import-scan.ts).
+
+### Async & Concurrency
+None detected.
+
+### Error Handling
+None detected. Checked: scanner missing, scanner throwing and a scanner result without `policies` all withhold rather than upload.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+- [F-004] info — any symlink below a new root stops the import, including one to a file that would be skipped.
+- [F-005] info — the web import form is not scanned and offers two kinds; pre-existing.
+
+### What was not verified
+- No test was run. The saved run does not include the changed test files, so the AC verify commands are unconfirmed by it.
+- Team Hub behaviour of the hub-web bundle (`src/hub/web-assets.generated.ts`) was out of the slices.
+- Layers: graph and wiki not consulted (slices and the named source files settled each question); memory entries from the brief applied.
+
+Routing audit: graph_used: no (not-relevant, supplied slices); wiki_used: no (not-relevant); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no (one raw `git ls-files -s` with a stated reason, to count symlinks).

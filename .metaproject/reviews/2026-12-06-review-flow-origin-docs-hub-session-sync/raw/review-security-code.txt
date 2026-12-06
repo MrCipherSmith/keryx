@@ -1,0 +1,79 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Round 1, flow 528, diff aedb4fb5e..87b1f021a. Both slices read in full, plus src/security/service.ts scanContent, src/security/detect/index.ts, src/security/resolve.ts, the tail of src/security/detect/secrets.ts, src/hub/git-delivery.ts safeHubPath and src/session/commands/project-tools.ts. No blocker, major or minor. The import secret scan fails closed on every path I could trace: no scanner -> refusal before the binding is read or any request is sent; scanner throw or malformed result -> that document withheld as scan-failed; the scanned string is the same string that is uploaded (one readFile, no re-read); the decision is taken on finding category, and resolveDecision/buildFinding build a finding for every detector match whatever the policy action, minConfidence or SecuritySource, so `trusted-project`, `action: allow|warn` and a raised minConfidence cannot drop a secret finding (the gdctx trust-tag mistake does not recur here: scanContent never calls filterSourceMatches). runDetectors gates the secret detectors only on policies.secrets.enabled (forced on) and backends.entropy.enabled (left to the project, a commented and documented decision whose reason I read and could not show wrong); backends.rules is not read by runDetectors at all, so forcing it on is inert, not harmful. Only policy ids and the path leave the scanner; the path passed safeHubPath (no control characters) before it is printed to stderr. The walk keeps the symlink refusal and the realpath containment check at every level for the new roots. Hub side: kind is validated through one closed guard on import and in the client cache; the wiki->decision exception cannot change a stored kind. One info observation about agent-imported unreviewed rule/skill documents. Not verified: test output of the round (research-evidence/verify-tests-to-run-1.txt absent -> Not run: tests-to-run (still running)); src/hub/server.ts authorization for the import route was not read (unchanged by the diff); src/security/detect/entropy.ts was not read in full; src/hub/web-assets.generated.ts is out of the slices.",
+  "slices": ["slice-01", "slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/hub/domain.ts",
+      "line": null,
+      "quote": "kind, content, contentDigest: sha256(content), version: 1, approval: \"unreviewed\", sourceRevision };",
+      "problem": "The import route takes the new kinds `rule` and `skill` from any principal allowed to import, an agent token included (no `human(actor)` on the import branch; the new server test imports all four new kinds with `agentToken`). A document at a new path is stored at once as `unreviewed`, with no proposal and no human step, and the context route serves it to every checkout's cache. The diff also makes the managed block in each checkout's `.metaproject/index.md` name `rule` and `skill` among the kinds the cache holds, next to the sentence `Hub context is canonical`. So text that reads as a project rule or skill, written by one agent, reaches the routing file's pointer and the cache of every other checkout unreviewed. The same path existed for `wiki` and `spec`; the diff widens it to kinds whose content is instructions by nature.",
+      "impact": "Not reached in the code under review, so no attacker impact is claimed: nothing in the repository installs or executes a cached rule or skill (specification 8.7), the index block also says `imported pages are unreviewed until human approval`, each cached document carries its `approval` field, the MCP tool descriptions call the content untrusted data, and the session tool `hub_context` returns it with `untrusted: true`. The step that would turn this into cross-agent instruction injection is an agent treating a cached `unreviewed` rule as binding, which is model behaviour, not a code path.",
+      "suggested_fix": "No change asked in this round. What would settle it: a decision recorded in specification section 8 on whether `unreviewed` documents of kind `rule` and `skill` should be served in context at all, or served only once accepted; and, whenever the installation step that 8.7 defers is built, a check on `approval === \"accepted\"` at that boundary.",
+      "evidence": "src/hub/domain.ts import branch (slice-02): `const kind = isHubDocumentKind(item.kind) ? item.kind : fail(400, \"invalid-kind\", ...)` followed by the new-document branch quoted above, with no `human(actor)` call (compare the proposal review branch, which calls `human(actor)`). src/hub/server.test.ts `imports one document of each new kind and serves them with their kinds in context`: `token: agentToken`, result `approval` `unreviewed`, then present in `/context` documents. src/hub/connector.ts updateContextIndex: `The cache holds shared documents of these kinds: ${HUB_DOCUMENT_KINDS.join(\", \")}.\\nHub context is canonical; imported pages are unreviewed until human approval.` src/session/commands/project-tools.ts: `return { output, isError: false, untrusted: true };`.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "hub-import-unreviewed-rule-skill-served-in-context",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "question"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Security Review
+
+### Scope
+- Branch: `feat-/hss-p7-metaproject-kinds-0fe1cf`
+- Merge-base: `aedb4fb5e7c54021d2c1a9646fb4bece37976ca4`, head `87b1f021a12b4d032c74763a5b969a9b56c918b0`
+- Scope mode: diff (supplied slices `slice-01`, `slice-02`, both read in full)
+- Read at the head for surroundings: `src/security/service.ts` (`scanContent`), `src/security/detect/index.ts`, `src/security/resolve.ts`, `src/security/detect/secrets.ts` (rules tail and `detectSecrets`), `src/hub/git-delivery.ts` (`safeHubPath`), `src/session/commands/project-tools.ts`, the flow's `plan.md` and `acceptance-criteria.md`.
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 1
+
+### Findings
+
+### [F-001] Agent-imported `rule` and `skill` documents are served to every checkout unreviewed
+- **Severity**: info (question)
+- **File**: `src/hub/domain.ts` (import branch, new-document case)
+- **Attack vector**: none claimed. The path ends at a cache file and an index pointer; no code installs or runs a cached rule or skill.
+- **Problem**: the import route accepts the new kinds from an agent token, stores a new path as `unreviewed` without a proposal, and context sync delivers it everywhere; the index block now names `rule` and `skill`.
+- **Why it matters**: these kinds are instructions by nature, so the day something installs them from the cache, `approval` has to be checked there.
+- **Fix**: none asked now; record the decision in specification section 8 and gate any later installer on `approval === "accepted"`.
+
+### Clean Areas
+- **Secret scan, fail-closed paths**: no scanner refuses before any read or request (`importDocuments`, `hubCommand`); a scanner throw or a malformed scanner result withholds the document; no flag or environment variable skips the scan; the standalone client cannot run `import`.
+- **Secret scan, what it actually runs**: `scanContent` -> `runDetectorsAsync` -> `runDetectors`: `detectSecrets` always (policy forced on), `detectEntropy` when the project leaves `backends.entropy` on. The findings are filtered on `category === "secret"`, and `resolveDecision` maps every match to a finding regardless of action, confidence threshold or source tag, so no configuration value other than the entropy switch removes a secret finding. The entropy switch is a commented, documented choice; its reason was read and not shown wrong. `backends.rules` is not consulted by `runDetectors`, so forcing it on has no effect either way.
+- **Scan/upload consistency**: one `readFile` per document; the scanned string is the uploaded string.
+- **Secret disclosure in output**: only path, kind, reason and policy ids reach stdout, stderr and the result; scanner error text is dropped; the path was validated by `safeHubPath` (no control characters) before printing.
+- **Path traversal and symlinks**: every level of the walk refuses a symlink by `lstat` and checks `realpath` containment; the new roots go through the same walk; roots are constants, not read from the checkout's configuration.
+- **Input validation at the Hub boundary**: one closed kind guard (`isHubDocumentKind`, strict string equality, rejects arrays, `__proto__`, `toString`) on import, in the client cache and in the work schema; path, size and count limits unchanged.
+- **Authorization**: the diff adds no route and changes no guard; the kind-change exception (`wiki` stays `wiki` on a `decision` re-import) cannot reclassify a stored document.
+- **Injection, crypto, CSRF, open redirect, XSS**: no query building, shell string, crypto or redirect in the diff; the web change is labels and a filter list rendered as text by React, with no `dangerouslySetInnerHTML`.
+
+### Not verified
+- Test output of the round: `research-evidence/verify-tests-to-run-1.txt` was absent, so `Not run: tests-to-run (still running)`. No test was executed (budget 0).
+- `src/hub/server.ts` authorization for the import route (project scope, read-only agents): unchanged by the diff and not read.
+- `src/security/detect/entropy.ts` was not read in full; `src/hub/web-assets.generated.ts` is outside the slices.
+
+### Routing audit
+- graph_used: no (not-relevant: the slices and named files settled every question)
+- wiki_used: no (not-relevant: the flow plan and specification section 8 in the slice carried the design decisions)
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx read`)
+- raw_rg_used: no

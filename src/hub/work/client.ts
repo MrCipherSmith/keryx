@@ -2,8 +2,9 @@ import { MAX_COMMAND_BYTES } from './limits';
 import type { WorkCommand, WorkEvent, WorkRecord } from "./model";
 import { matchesWorkSchema, workOpenApi, workReadRoutes, workRouteParameters, type WorkReadName, type WorkSchema } from "./openapi";
 import type { GitObservation } from "./git-observer-contract";
+import type { HubDocumentKind } from "../contracts";
 
-export type WorkDocumentVersion={document:{id:string;projectId:string;path:string;kind:'wiki'|'spec';version:number;contentDigest:string;content:string};eventCursor:string};
+export type WorkDocumentVersion={document:{id:string;projectId:string;path:string;kind:HubDocumentKind;version:number;contentDigest:string;content:string};eventCursor:string};
 export type WorkPage = { records: WorkRecord[]; nextCursor: string | null; eventCursor: string };
 export type WorkAggregate = { records: WorkRecord[]; actions: { command: WorkCommand["command"]; allowed: boolean; reasonCode: string }[]; eventCursor: string };
 export type WorkRecordResponse = { record: WorkRecord; eventCursor: string };
