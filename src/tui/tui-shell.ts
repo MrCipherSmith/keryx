@@ -99,7 +99,6 @@ import { describeApprovalForTopic, mirrorUndeliveredNote, operatorCardTooLongFor
 import type { LiveShellShare } from "../lib/hub-machine/live-shell-share";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellUsage } from "../remote-control/live-shell";
 import { menuDecisionHost, menuToolInput, publishMenuDecision } from "../lib/menu-decisions";
-import { looksLikeSecret, redactSensitiveText } from "../security/service";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { exportCallerSession } from "../lib/caller-session";
 import { MAX_APPROVAL_TIMEOUT_MS } from "../remote/protocol";
@@ -4619,6 +4618,8 @@ export async function launchTuiAgentShell(opts: {
     historyModal = undefined;
   };
   let hubShare: LiveShellShare | undefined;
+  // Set once the lazily loaded Hub transport is in; no share can exist before it.
+  let hubApprovalRule: typeof import("../lib/hub-machine/live-shell-share").hubApprovalAnswerable | undefined;
   let startingHubShare: AbortController | undefined;
   const closeHubShare = () => {
     startingHubShare?.abort();
@@ -6508,10 +6509,7 @@ export async function launchTuiAgentShell(opts: {
         let presented: typeof hubApprovalDock;
         // Share decisions only when Hub can show the entire, unchanged action.
         const canAnswer = eligible && race === undefined && turnId !== undefined &&
-          meta?.alwaysAsk !== true && meta?.untrustedOrigin !== true &&
-          summary.trim().length > 0 && Buffer.byteLength(summary) <= liveShellLimits.approvalSummaryBytes &&
-          !/[\p{Cc}\p{Cf}]/u.test(summary.replace(/[\r\n\t]/g, "")) &&
-          !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
+          hubApprovalRule?.(summary, { alwaysAsk: meta?.alwaysAsk, untrustedOrigin: meta?.untrustedOrigin });
         return {
           onSelectReady: (select: (id: string) => boolean) => {
             const share = hubShare;
@@ -11848,6 +11846,7 @@ export async function launchTuiAgentShell(opts: {
       startingHubShare = pending;
       try {
         const transport = await import("../lib/hub-machine/live-shell-share");
+        hubApprovalRule = transport.hubApprovalAnswerable;
         if (pending.signal.aborted || destroyed || !sessionLease.canPersist()) return;
         hubModels = undefined;
         const share = transport.LiveShellShare.open(sessionCwd, {

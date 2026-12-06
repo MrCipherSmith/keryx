@@ -34,6 +34,26 @@ export interface LiveShellHost {
   invoke?(name: string): { output?: string } | false | Promise<{ output?: string } | false>;
   selectModel?(candidateId: string): boolean | Promise<boolean>;
   answerApproval?(approvalId: string, decision: LiveShellDecision): boolean;
+  /** Title shown in Hub; defaults to `Keryx shell · <first 8 of session id>`. */
+  title?(): string;
+  /** Called only when the share state changes. A throwing observer never stops polling. */
+  onState?(state: LiveShellShareState): void;
+}
+
+export type LiveShellShareState = "connecting" | "shared" | "lost" | "off";
+
+/**
+ * Whether Hub may answer an approval: the whole action is shown, unchanged, as plain text and the policy
+ * allows a remote answer. Surface-specific conditions (a running turn, an open prompt) stay with the caller.
+ */
+export function hubApprovalAnswerable(
+  summary: string,
+  flags: { alwaysAsk?: boolean | undefined; untrustedOrigin?: boolean | undefined } = {},
+): boolean {
+  return flags.alwaysAsk !== true && flags.untrustedOrigin !== true &&
+    summary.trim().length > 0 && Buffer.byteLength(summary) <= liveShellLimits.approvalSummaryBytes &&
+    !/[\p{Cc}\p{Cf}]/u.test(summary.replace(/[\r\n\t]/g, "")) &&
+    !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
 }
 
 type Registration = {
@@ -43,9 +63,9 @@ type Registration = {
   checkoutId: string;
 };
 
-function registrationFor(cwd: string, shellId: string): Registration {
+function registrationFor(cwd: string, shellId: string, configDir: string): Registration {
   const actualCwd = realpathSync(cwd);
-  const matches = listEnrollments(keryxConfigDir()).flatMap((enrollment) =>
+  const matches = listEnrollments(configDir).flatMap((enrollment) =>
     enrollment.mappings.filter((mapping) => mapping.cwd === actualCwd).map((mapping) => ({ enrollment, mapping })),
   );
   if (matches.length !== 1) {
@@ -178,6 +198,7 @@ export class LiveShellShare {
   #lastHistory = "";
   #lastFullAt = 0;
   #lastFailure: string | undefined;
+  #state: LiveShellShareState = "connecting";
 
   constructor(
     private readonly host: LiveShellHost,
@@ -186,13 +207,24 @@ export class LiveShellShare {
     this.#sessionId = host.sessionId();
   }
 
-  static open(cwd: string, host: LiveShellHost): LiveShellShare {
+  static open(cwd: string, host: LiveShellHost, options: { configDir?: string } = {}): LiveShellShare {
     const id = randomUUID();
-    return new LiveShellShare(host, registrationFor(cwd, id));
+    return new LiveShellShare(host, registrationFor(cwd, id, options.configDir ?? keryxConfigDir()));
   }
 
   get active(): boolean { return this.#active && this.host.sessionId() === this.#sessionId; }
   get connected(): boolean { return this.active && this.#connected; }
+  get state(): LiveShellShareState { return this.#state; }
+
+  #setState(next: LiveShellShareState): void {
+    if (this.#state === next) return;
+    this.#state = next;
+    try {
+      this.host.onState?.(next);
+    } catch {
+      // An observer must not break polling.
+    }
+  }
 
   start(): void {
     if (!this.#active || this.#inFlight !== undefined || this.#timer !== undefined) return;
@@ -200,6 +232,7 @@ export class LiveShellShare {
     this.#inFlight = this.#poll().catch((cause: unknown) => {
       if (!this.active) return;
       this.#connected = false;
+      this.#setState("lost");
       const { code } = machineFailure(cause, "hub-unreachable");
       if (this.#lastFailure !== code) this.host.notice(`◇ Hub sharing could not connect (${code}).`);
       this.#lastFailure = code;
@@ -218,10 +251,18 @@ export class LiveShellShare {
   close(): Promise<void> {
     if (this.#closing !== undefined) return this.#closing;
     this.#active = false;
+    this.#setState("off");
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#closing = this.#detach();
     return this.#closing;
+  }
+
+  #title(): string {
+    const custom = this.host.title?.();
+    return custom !== undefined
+      ? sharedText(custom, liveShellLimits.titleBytes)
+      : `Keryx shell · ${this.#sessionId.slice(0, 8)}`;
   }
 
   async #poll(): Promise<void> {
@@ -238,7 +279,7 @@ export class LiveShellShare {
     const context = this.#supportsContext ? this.host.inspect?.() : undefined;
     const wireAck = ack && !this.#supportsContext ? { id: ack.id, status: ack.status } : ack;
     const update: LiveShellUpdate = {
-      projectId, checkoutId, title: `Keryx shell · ${this.#sessionId.slice(0, 8)}`, busy,
+      projectId, checkoutId, title: this.#title(), busy,
       ...(turnId !== undefined ? { turnId } : {}),
       ...(preview ? { preview } : {}),
       ...(publish ? { messages } : {}),
@@ -275,6 +316,7 @@ export class LiveShellShare {
     }
     if (!this.#connected) this.host.notice("◇ This shell is available in Team Hub. Use /remote-control hub off to disconnect it.");
     this.#connected = true;
+    this.#setState("shared");
     this.#supportsContext = supportsContext;
     this.#supportsStream = response.headers.get(liveShellStreamHeader) === "1";
     this.#lastFailure = undefined;
