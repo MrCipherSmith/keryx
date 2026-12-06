@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 40,
+  "droppedKey": "acc96e948711b674",
+  "fileBytes": {
+    "apps/hub-web/src/features/acceptance/canonical.tsx": 13404,
+    "apps/hub-web/src/features/acceptance/legacy.tsx": 5540,
+    "apps/hub-web/src/features/remote/settings.tsx": 12581,
+    "apps/hub-web/src/main.tsx": 249,
+    "scripts/smoke/team-hub-work.ts": 1850,
+    "scripts/smoke/team-hub.ts": 10632,
+    "scripts/verify-native-coverage.ts": 78005,
+    "src/cli.ts": 10793,
+    "src/commands/help.ts": 2179,
+    "src/commands/shell-subcommands.ts": 21330,
+    "src/hub/delivery-service.ts": 13874,
+    "src/hub/legacy-artifacts.ts": 7057,
+    "src/hub/legacy-flow-pins.ts": 1004,
+    "src/hub/main.ts": 446,
+    "src/hub/remote-v2/admission-state.ts": 1023,
+    "src/hub/remote-v2/fixture.test-support.ts": 14210,
+    "src/hub/remote-v2/guards.ts": 3912,
+    "src/hub/remote-v2/index.ts": 59888,
+    "src/hub/remote-v2/lifecycle.ts": 13662,
+    "src/hub/remote-v2/managed-execution.ts": 852,
+    "src/hub/remote-v2/queue.ts": 6484,
+    "src/hub/remote-v2/read-model.ts": 10666,
+    "src/hub/remote-v2/recovery.ts": 8150,
+    "src/hub/remote-v2/results.ts": 5827,
+    "src/hub/remote-v2/session-authority.test-support.ts": 592,
+    "src/hub/remote-v2/session-operations.ts": 8661,
+    "src/hub/remote-v2/sessions.ts": 15321,
+    "src/hub/work/execution.ts": 21786,
+    "src/hub/work/git-observer.ts": 17825,
+    "src/hub/work/handlers-attempts.ts": 13177,
+    "src/hub/work/handlers-integrations.ts": 5763,
+    "src/hub/work/handlers-requirements.ts": 17745,
+    "src/hub/work/handlers-reviews.ts": 5736,
+    "src/hub/work/http.ts": 32727,
+    "src/hub/work/quick-start.ts": 7770,
+    "src/hub/work/storage.fixture.test-support.ts": 5786,
+    "src/lib/hub-machine/bridge.test-support.ts": 18767,
+    "src/lib/hub-machine/bridge.ts": 140780,
+    "src/lib/hub-machine/trial.test-support.ts": 23371,
+    "src/tui/tui-shell.ts": 569760
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        "scripts/smoke/team-hub.ts",
+        "src/hub/remote-v2/fixture.test-support.ts"
+      ],
+      "bytes": 24842
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        "src/tui/tui-shell.ts"
+      ],
+      "bytes": 569760
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        "src/hub/remote-v2/guards.ts",
+        "src/cli.ts",
+        "src/hub/work/storage.fixture.test-support.ts",
+        "src/hub/remote-v2/sessions.ts",
+        "src/lib/hub-machine/bridge.test-support.ts",
+        "src/commands/shell-subcommands.ts",
+        "src/hub/remote-v2/index.ts",
+        "apps/hub-web/src/features/remote/settings.tsx"
+      ],
+      "bytes": 148378
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        "src/hub/work/execution.ts",
+        "src/hub/work/quick-start.ts"
+      ],
+      "bytes": 29556
+    },
+    {
+      "id": "chunk-005",
+      "files": [
+        "src/lib/hub-machine/bridge.ts",
+        "src/hub/remote-v2/recovery.ts"
+      ],
+      "bytes": 148930
+    },
+    {
+      "id": "chunk-006",
+      "files": [
+        "src/hub/remote-v2/results.ts",
+        "src/hub/work/git-observer.ts",
+        "src/hub/work/http.ts",
+        "src/hub/legacy-flow-pins.ts",
+        "src/lib/hub-machine/trial.test-support.ts",
+        "apps/hub-web/src/features/acceptance/canonical.tsx"
+      ],
+      "bytes": 94158
+    },
+    {
+      "id": "chunk-007",
+      "files": [
+        "scripts/verify-native-coverage.ts",
+        "src/commands/help.ts",
+        "src/hub/delivery-service.ts",
+        "src/hub/remote-v2/admission-state.ts",
+        "src/hub/remote-v2/lifecycle.ts",
+        "src/hub/remote-v2/session-authority.test-support.ts",
+        "apps/hub-web/src/features/acceptance/legacy.tsx",
+        "src/hub/legacy-artifacts.ts",
+        "src/hub/remote-v2/managed-execution.ts",
+        "src/hub/remote-v2/queue.ts",
+        "src/hub/remote-v2/read-model.ts",
+        "src/hub/remote-v2/session-operations.ts"
+      ],
+      "bytes": 148595
+    },
+    {
+      "id": "chunk-008",
+      "files": [
+        "src/hub/work/handlers-attempts.ts",
+        "src/hub/work/handlers-integrations.ts",
+        "src/hub/work/handlers-requirements.ts",
+        "src/hub/work/handlers-reviews.ts",
+        "apps/hub-web/src/main.tsx",
+        "scripts/smoke/team-hub-work.ts",
+        "src/hub/main.ts"
+      ],
+      "bytes": 44966
+    }
+  ]
+}

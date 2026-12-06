@@ -1,0 +1,30 @@
+# Decisions
+
+- architecture-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- architecture-F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- degradation-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- degradation-F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- degradation-F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- degradation-F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- frontend-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- frontend-F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- highload-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- logic-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- logic-F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- logic-F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- logic-F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- logic-F-005: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- performance-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- performance-F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- performance-F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- performance-F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- regression-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- security-code-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- testing-practices-F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- testing-practices-F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- testing-practices-F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- testing-practices-F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- testing-practices-F-005: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- testing-practices-F-006: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- ui-ux-UX-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- ui-ux-UX-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).

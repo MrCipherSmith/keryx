@@ -1,0 +1,75 @@
+STATUS: DONE
+
+## Architecture Review
+
+### Review Scope
+- Branch: feat-/hss-p7-metaproject-kinds-0fe1cf, base aedb4fb5e, head 87b1f021a; scope mode: diff (slices slice-01, slice-02, read in full)
+- Stack detected: generic-ts with React (hub-web) and a Bun/TS Hub package
+
+### Summary
+The change keeps the dependency direction: the new closed kind list (`src/hub/document-kinds.ts`) imports nothing, `src/hub` consumers (contracts, context-sync, connector, domain, mcp-tools, work/openapi) read that one list, and the secret scanner is injected into the connector from `src/commands/hub-import-scan.ts`, so `src/hub` gains no import of the security module. The new file is covered by the package allowlist (`include("src/hub", productionSource)` in `scripts/package-team-hub.ts`), and the one caller of `importDocuments` outside tests passes the scanner. No layer, boundary or DIP violation found; two info observations only.
+
+### Stats
+- blocker: 0 | major: 0 | minor: 0 | info: 2
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+None detected. Checked: `src/hub/*` new imports resolve inside `src/hub`; `src/commands/hub-import-scan.ts` imports `../hub/connector` as a type and `../security/*` (outer layer to inner, not the reverse); `apps/hub-web` reads the kind through `export type * from '../../../../src/hub/contracts'`, type-only.
+
+### Module Boundary Violations
+None detected. Enumeration: `keryx ctx rg "importDocuments\(|new HubConnector\(" src apps scripts` (non-test) found one importer-path call site (`src/hub/client-command.ts`), which injects the scanner; `src/hub/work/cli.ts` and `src/tui/quick-start-command.ts` construct a connector but never import.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected. The scanner is an interface at an I/O/substitution boundary (`HubDocumentScanner`), injected by the full CLI; the standalone client refuses `import`.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A — not detected in stack (hub-web change is a typed `Record<DocumentKind, ...>` label table; it fails the build when the list grows).
+
+### Suggested Patches
+None.
+
+```json
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Dependency direction and the src/hub allowlist boundary hold: document-kinds.ts imports nothing and is shipped by the allowlist, the secret scanner is injected from src/commands so src/hub does not import the security module, and every reader of the kind list uses the one source. Two info notes on implicit coupling; no blocker or major.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/hub/client-main.ts",
+      "line": null,
+      "quote": "HUB_HELP.replace(/^ {2}serve.*\\n/m, \"\").replace(/^ {2}import.*\\n(?: {8,}.*\\n)?/m, \"\")",
+      "problem": "The standalone client hides `import` by deleting lines from the shared HUB_HELP text with a regex that assumes the entry starts with two spaces and continues on lines indented eight or more. The capability set (which commands the standalone client has) is therefore encoded as a text transform on help layout rather than as data next to the `allowed` table in client-command.ts. src/commands/hub.ts does the same with a string replace of `  serve `.",
+      "impact": "A reflow of the import help entry silently re-advertises `import` in the standalone client (it would still refuse at run time). The new test in client-command.test.ts spawns client-main.ts --help and asserts `import` and `withheld` are absent, so the drift is caught today; this is coupling by text layout, not a defect.",
+      "suggested_fix": "Optional: keep per-command help entries as data with a `standalone` flag and render both helps from it. Not required for this change.",
+      "evidence": "src/hub/client-main.ts regex pair; src/hub/client-command.ts HUB_HELP import entry (two lines, continuation indented 45 spaces); src/hub/client-command.test.ts 'import needs the injected secret scanner and the standalone client does not advertise it'.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/hub/domain.ts",
+      "line": null,
+      "quote": "if (existing.kind !== kind && !(existing.kind === \"wiki\" && kind === \"decision\")) fail(409, \"kind-conflict\", \"Document kind cannot change\");",
+      "problem": "The Hub accepts any of the six kinds at any path; the path-to-kind mapping (HUB_IMPORT_ROOTS) lives only in the client importer, and the server enforces only the closed kind list and kind stability. The wiki-to-decision tolerance is a hard-coded special case in the domain import rule.",
+      "impact": "Server-side stored kind is a client assertion, as it already was for wiki/spec. Flow creation still requires kind 'spec' on the server, which bounds the one place a kind carries authority. No change to the trust model is introduced by this diff; noted because rule and skill documents are now stored with the same client-asserted kind.",
+      "suggested_fix": "None required here. If a later phase installs rules or skills from the Hub, validate path against kind on the server at that point.",
+      "evidence": "src/hub/domain.ts import branch; src/hub/document-kinds.ts exports HUB_IMPORT_ROOTS and importKindForPath, imported by src/hub/connector.ts only; docs/requirements/hub-session-sync/specification.md section 8.7 records that synced rules and skills are not installed.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 },
+  "slices": ["slice-01", "slice-02"]
+}
+```

@@ -1,0 +1,82 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "slices": ["slice-01", "slice-02"],
+  "summary": "Question: is the code worse than base aedb4fb5e after this change? No blocker or major found. One minor behaviour-delta that the spec documents but the Hub does not guard (older clients), one minor UI delta, two info items (one suspicion, one lane note). Cap: the graph consumer list was capped at 40 of 109 (69 dropped, 20 named in the brief); I did not open each of the 40 listed files. I traced the consumers that depend on a changed export's behaviour: the sole caller of importDocuments (src/hub/client-command.ts:84, rg over src and apps/hub-web/src, no other caller), the three document-kind readers that branch on kind (src/hub/domain.ts:203 flow spec lookup d.kind === 'spec', apps/hub-web/src/features/workflow.tsx:104 doc.kind === 'spec', src/hub/domain.ts:172 kind-conflict), the type consumers of HubDocumentKind (a widening of a union in contracts.ts, compile-level only), and src/security/service.ts scanContent. The graph named no importers for src/hub/document-kinds.ts (new file, not in the graph); its users were found by reading the diff: connector.ts, context-sync.ts, domain.ts, mcp-tools.ts, work/openapi.ts, contracts.ts (search-derived). The 8 changed files absent from the graph have unknown blast radius. No acceptance-criteria file content was re-checked here beyond the spec text in the slices. Test output of the round was not read (not supplied to me; Not run: tests-to-run). Verified clean: (1) HubConnector.importDocuments old return shape {imported,proposals} -> now also withheld; its only caller prints the whole object, so no consumer reads a removed field. (2) client-main.ts help regex /^ {2}import.*\\n(?: {8,}.*\\n)?/m removes the two-line import entry (second line has 45 leading spaces) and keeps sync; the test spawns the real entry and asserts it. (3) src/commands/hub.ts HUB_HELP derives from CLIENT_HELP and still lists import, correct for the full CLI. (4) mergeContext/readContext: the new isHubDocumentKind guard is a superset of the old wiki|spec check for every value the base accepted, so a cache of wiki/spec only still validates (test 'only wiki and spec' on the Hub side, 'mergeContext accepts every shared kind' on the client side). (5) domain.ts import: existing kind equal -> same path as base; wiki->decision exception is one-way and tested both ways, any other change still 409. (6) importKindForPath/OUTERMOST_IMPORT_ROOTS: every previously imported file (.metaproject/wiki/**.md except decisions, openspec/**) keeps its kind; decisions go from wiki to decision for NEW paths only, covered by the compatibility exception for existing ones. (7) scanContent: no security-state I/O (service.ts:291-318, comment O2-4), and the scanner decides on finding.category, so the trust tag cannot lower it; tests force enabled:true over a config with the policy off and action allow. (8) openapi.json diff equals the generated schema (openapi.test.ts compares the published file to workOpenApi). (9) hub-web i18n: every key used by KIND_LABELS (specification, specifications, wiki, memory, rule, rules, skill, skills, decision, decisions, all) exists in both en and ru. (10) Skills/rules/memory roots in this checkout hold no symlinks and no file over 1 MiB (105 .md under .metaproject/skills), so the new import does not abort here.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "location_class": "in-diff",
+      "file": "src/hub/domain.ts",
+      "line": null,
+      "quote": "if (existing.kind !== kind && !(existing.kind === \"wiki\" && kind === \"decision\")) fail(409, \"kind-conflict\", \"Document kind cannot change\");",
+      "problem": "On base every client and every Hub agreed on two kinds. Now the Hub accepts four more with no capability gate. Once one up-to-date client imports memory, rule, skill or decision pages, every older client of that project that runs hub sync or watch gets invalid-context for the whole context: base context-sync.ts entries() accepted only item.kind === wiki or spec, and mergeContext throws HubSyncError invalid-context on any other value. An older client that then imports .metaproject/wiki/decisions/*.md as wiki hits 409 kind-conflict for a decision page stored as decision (the exception in domain.ts is one-way, wiki stored and decision sent), and the batch fails.",
+      "impact": "A project that adopts the new kinds breaks sync for each machine not yet updated, including machines that only read context (src/lib/hub-machine/context.ts, src/tui/quick-start-command.ts use HubConnector.sync). Specification 8.4 states this and tells the owner to update every client first, so it is a known, documented cost, not a surprise; but the Hub itself gives no signal before the break and the error text of the old client is only 'invalid-context'.",
+      "suggested_fix": "Accept it as documented, or let the Hub serve only wiki and spec documents to a client that does not announce support for the new kinds (for example a header or query flag on the context read), so an older client keeps working. If neither is wanted, say in the release notes that the new kinds need a minimum client version.",
+      "evidence": "consumer-trace: read connector.ts sync -> context-sync.ts mergeContext -> entries(): base line required wiki|spec, head line uses isHubDocumentKind (slice-02). Refute attempt: read spec section 8.4 in slice-01 (documents the break and the update-first rule) and domain.ts:172 (the wiki->decision exception exists only for a Hub-stored wiki page); no guard upstream or downstream in the diff for older clients. Not run: no old client binary was executed.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "class_scope": {
+        "sites": ["src/hub/context-sync.ts:entries", "src/hub/connector.ts:sync", "src/lib/hub-machine/context.ts", "src/tui/quick-start-command.ts"],
+        "enumeration_method": "the graph consumers that import connector.ts (src/lib/hub-machine/context.ts, src/tui/quick-start-command.ts) plus the one reader of the kind list on the client side (context-sync.ts); those two consumers ship in the same build as the new code, so only clients from other builds are affected"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "location_class": "in-diff",
+      "file": "apps/hub-web/src/features/context.tsx",
+      "line": null,
+      "quote": "const kinds = KIND_ORDER.filter(value => value === kind || documents.some(doc => doc.kind === value));",
+      "problem": "Base always rendered three filter buttons (all, specifications, wiki) from a fixed array. Head renders only the kinds present in the loaded documents. While the query is pending, and for a project that holds only wiki (or only spec), the group shows 'all' plus at most one button, where base showed all three. The buttons also appear and disappear as documents load.",
+      "impact": "Small layout shift and a changed control set for projects with few kinds; the test 'shows only the earlier filters for a Hub that holds specifications and wiki alone' pins only the case that holds both, so a wiki-only Hub is not covered.",
+      "suggested_fix": "Keep specifications and wiki always visible and add the new kinds only when present, or state in the change that the filter now follows the data.",
+      "evidence": "base-diff: base line `{(['all', 'spec', 'wiki'] as const).map(value => (` versus head `{(['all', ...kinds] as const).map(value => (` (slice-01, context.tsx). Refute attempt: the test file context.case.tsx names this as intended (offers one filter per kind the loaded documents hold); the PR text does not call the filter set unchanged, so this is not diff-vs-description.",
+      "confidence": "high",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "degradation_class": "behaviour-delta",
+      "location_class": "in-diff",
+      "publication": "question",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "throw Error(\"Import symlinks are unsupported\");",
+      "problem": "The walk now covers .metaproject/skills, .metaproject/rules, .metaproject/memory and .metaproject/project-skills besides the old wiki and openspec roots, and the symlink, containment and 1 MiB checks run on every entry before the extension filter, so they also fire on non-Markdown files that are never uploaded (scripts, schemas next to a SKILL.md). Base walked trees that held Markdown only. One symlinked helper, or one over-size file, inside a skill folder makes the whole import throw, so even the wiki and spec documents are not uploaded. If true: minor, import is blocked for a checkout that has such a file until it is removed. The size check is after the extension filter, so only symlinks and unreadable entries are affected, not large non-Markdown files.",
+      "impact": "Import failure for checkouts whose skills folders hold symlinks. In this checkout no symlink exists under the import roots (checked with find).",
+      "suggested_fix": "Check: run keryx hub import in a checkout that has a symlink under .metaproject/skills (for example a linked scripts directory) and see whether it is acceptable that all kinds fail, or skip symlinked non-Markdown entries.",
+      "evidence": "refute: read collectImportDocuments in connector.ts: the isSymbolicLink throw comes before importKindForPath, same order as base for a root; base had it too but over wiki and openspec only. find over the import roots of this worktree listed no symlink. The trigger depends on user checkouts, which the code cannot answer.",
+      "confidence": "low",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "degradation_class": "behaviour-delta",
+      "location_class": "in-diff",
+      "publication": "omit",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "withheld.push({ path: document.path, kind: document.kind, reason: \"secret-finding\", policies });",
+      "problem": "The secret scan now also covers wiki and spec pages, which base uploaded unscanned. A page that base imported and that now has a finding is withheld: the Hub keeps the earlier version, a later edit never becomes a proposal, and the exit code stays 0. Documented in specification 8.5 (withheld until the text changes, script must read withheld).",
+      "impact": "Silent staleness of a Hub copy for pages with example credentials; accepted by the spec.",
+      "suggested_fix": "None needed beyond the documented behaviour; optionally print a summary line on stdout when withheld is not empty.",
+      "evidence": "base-diff: base importDocuments pushed every Markdown document; head filters through scanDocument (slice-02). Refute attempt: spec 8.5 and cli-reference describe it.",
+      "confidence": "high",
+      "reviewer": "review-degradation"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 2 }
+}
+```
