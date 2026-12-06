@@ -13,6 +13,8 @@ import { fail, HubFailure, hubMutate, hubRead, object, returnLegacyFlow, sha256,
 import { deliverRevision, inspectGitPublication } from "./git-delivery";
 import { openHubStore } from "./store";
 import { webAssets } from "./web";
+import { PERSONAL_TOKEN_PREFIX } from "./session-sync/contract";
+import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
 export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets> };
 const MAX_BODY = 32 * 1024 * 1024;
@@ -75,8 +77,17 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   function bearerIdentity(request: Request): Principal {
     const authorization = request.headers.get("authorization");
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-    const actor = token && principalForToken(token, config); if (!actor) fail(401, "unauthorized", "Invalid credentials");
+    const actor = token && (principalForToken(token, config) ?? personalTokenPrincipal(token)); if (!actor) fail(401, "unauthorized", "Invalid credentials");
     return actor;
+  }
+  /** A `kxp_` token acts as its owner: the principal is rebuilt like a browser sign-in, so the role is read live. */
+  function personalTokenPrincipal(value: string): Principal | undefined {
+    if (!value.startsWith(PERSONAL_TOKEN_PREFIX)) return undefined;
+    const stored = store.personalTokens.resolve(value);
+    if (!stored || stored.revokedAt !== undefined) return undefined;
+    const person = accessPrincipal({ issuer: stored.issuer, subject: stored.subject, email: stored.email, expiresAt: Number.MAX_SAFE_INTEGER });
+    store.personalTokens.recordUse(stored, now());
+    return stored.projectIds ? { ...person, projectIds: [...stored.projectIds] } : person;
   }
   function accessPrincipal(identity: VerifiedAccessIdentity): Principal {
     if (!config.cloudflareAccess) fail(401, "unauthorized", "Authentication required");
@@ -133,6 +144,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   const work = createWorkHttp({ store, enabled: workEnabled, repositories: workRepositories,
     ...(config.workManagement?.observerFetch ? {observerFetch:config.workManagement.observerFetch} : {}),
     protectedValues, authenticate, checkOrigin, serialized, now });
+  const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
   async function externalDelivery(request: Request, path: string[], body: unknown, key: string, digest: string): Promise<Response> {
     const actor = (await authenticate(request)).actor;
@@ -234,6 +246,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       });
       fail(405, "method-not-allowed", "Unsupported method");
     }
+    const personalTokensResponse = await personalTokens.handle(request, path, identity); if (personalTokensResponse) return personalTokensResponse;
     if (path.length === 1 && path[0] === "preferences") {
       if (!identity.cookie || identity.actor.kind !== "human" || !identity.actor.issuer || !identity.actor.subject)
         fail(403, "individual-account-required", "Personal settings require an individual sign-in");

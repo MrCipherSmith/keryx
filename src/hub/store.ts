@@ -6,6 +6,7 @@ import { deliveryJobs } from "./delivery-jobs";
 import { fail } from "./domain";
 import { Database } from "bun:sqlite";
 import { migrateWork, workRepository } from "./work/storage";
+import { personalTokenRepository } from "./session-sync/personal-tokens";
 import { REMOTE_TABLES, migrateRemote, syncProjectReferences, remoteRepository, type RemoteRepository } from "./remote-v2/storage";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -50,6 +51,7 @@ export function openHubStore(dataDir: string,budgets:Partial<RemoteBudgets>={}) 
       return updatePreferences.get(actorId, patch.theme ?? null, patch.language ?? null)!;
     },
   };
+  const personalTokens = personalTokenRepository(db);
   const remote = remoteRepository(db,budgetConfig);
   const work = workRepository(db);
   const deliveries = deliveryJobs(db);
@@ -253,6 +255,6 @@ export function openHubStore(dataDir: string,budgets:Partial<RemoteBudgets>={}) 
     db.query("DELETE FROM remote_project_ref WHERE id=?").run(projectId);
     state.projects = state.projects.filter(project => project.id !== projectId);
   };
-  return { load, save, preferences, projectDeletionBlockers, removeEmptyProject, remote, work, deliveries, legacyReview, project, session, workLegacyContext, workTransaction, writeTransaction, backup, subscribe(listener: (state: HubState, previous: HubState) => void) { listeners.add(listener); return () => listeners.delete(listener); }, close() { if (!closed) { closed = true; listeners.clear(); db.close(); } } };
+  return { load, save, preferences, personalTokens, projectDeletionBlockers, removeEmptyProject, remote, work, deliveries, legacyReview, project, session, workLegacyContext, workTransaction, writeTransaction, backup, subscribe(listener: (state: HubState, previous: HubState) => void) { listeners.add(listener); return () => listeners.delete(listener); }, close() { if (!closed) { closed = true; listeners.clear(); db.close(); } } };
 }
 export type HubStore = ReturnType<typeof openHubStore>;
