@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
-  EMPTY_ARCHIVE_DIGEST, EMPTY_CONTEXT_DIGEST, contextDigest, extendPrefixDigest, hubSessionSyncSettingsPath, projectSessionSyncSettingsPath, syncedSessionAppendPath, syncedSessionArchivePath,
-  syncedSessionContextPath, syncedSessionPath, syncedSessionReplacePath, syncedSessionsPath, syncedSessionVisibilityPath,
+  DEFAULT_MAX_OWNER_BYTES, EMPTY_ARCHIVE_DIGEST, EMPTY_CONTEXT_DIGEST, contextDigest, extendPrefixDigest, hubSessionSyncSettingsPath, projectSessionSyncSettingsPath, syncedSessionAppendPath, syncedSessionArchivePath,
+  syncedSessionContextPath, syncedSessionPath, syncedSessionReplacePath, syncedSessionsListPath, syncedSessionsPath, syncedSessionVisibilityPath,
   type AppendRequest, type ArchiveResponse, type ContextRequest, type ContextResponse, type CreateSyncedSessionRequest, type HubSessionSyncSettings, type ProjectSessionSyncSettings,
   type ReplaceRequest, type SessionLine, type SessionTombstone, type SyncCounters, type SyncedSession, type SyncedSessionMeta, type SyncLimitDetail, type SyncReceipt,
 } from "./contract";
@@ -517,7 +517,7 @@ describe("limits", () => {
   test("the limits are reported by the settings routes", async () => {
     const owner = client(ctx);
     const hub = (await (await owner.call(hubSessionSyncSettingsPath(), "GET")).json()) as HubSessionSyncSettings;
-    expect(hub.limits).toEqual({ maxRequestBytes: 1500, maxLineBytes: 600, maxArchiveLines: 5 });
+    expect(hub.limits).toEqual({ maxRequestBytes: 1500, maxLineBytes: 600, maxArchiveLines: 5, maxOwnerBytes: DEFAULT_MAX_OWNER_BYTES });
   });
 });
 
@@ -748,9 +748,9 @@ describe("restart", () => {
 describe("configuration", () => {
   const env = { KERYX_HUB_OPERATOR_TOKEN: "o".repeat(40), KERYX_HUB_AGENT_TOKEN: "a".repeat(40), KERYX_HUB_DATA_DIR: "/tmp/never-opened" };
 
-  test("the three limits are read from the environment", () => {
-    const config = loadHubConfig({ ...env, KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES: "2048", KERYX_HUB_SESSION_SYNC_MAX_LINE_BYTES: "512", KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES: "10" });
-    expect(config.sessionSync).toEqual({ maxRequestBytes: 2048, maxLineBytes: 512, maxArchiveLines: 10 });
+  test("the four limits are read from the environment", () => {
+    const config = loadHubConfig({ ...env, KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES: "2048", KERYX_HUB_SESSION_SYNC_MAX_LINE_BYTES: "512", KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES: "10", KERYX_HUB_SESSION_SYNC_MAX_OWNER_BYTES: "4096" });
+    expect(config.sessionSync).toEqual({ maxRequestBytes: 2048, maxLineBytes: 512, maxArchiveLines: 10, maxOwnerBytes: 4096 });
     expect(loadHubConfig(env).sessionSync).toBeUndefined();
   });
 
@@ -761,5 +761,234 @@ describe("configuration", () => {
   test("a request limit above the Hub-wide ceiling is refused", () => {
     expect(() => loadHubConfig({ ...env, KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES: String(33 * 1024 * 1024) })).toThrow("KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES");
     expect(() => createHubApplication({ dataDir: "/tmp/never-opened", operatorToken: "o".repeat(40), agentToken: "a".repeat(40), sessionSync: { maxArchiveLines: 0 } })).toThrow("KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// List pages
+// ---------------------------------------------------------------------------
+
+describe("list pages", () => {
+  let ctx: Context;
+  beforeAll(async () => { ctx = await setup("hub-session-list-"); });
+  afterAll(() => ctx?.h.close());
+
+  const listOf = async (headers: Record<string, string>, query: { limit?: number; cursor?: string } = {}) => {
+    const response = await ctx.h.call(syncedSessionsListPath(ctx.projectId, query), "GET", headers);
+    return { status: response.status, body: (await response.json()) as Body & { nextCursor?: string } };
+  };
+
+  test("pages newest first with limit and an opaque cursor, and the last page has no cursor", async () => {
+    const owner = client(ctx);
+    const ids: string[] = [];
+    for (let n = 0; n < 5; n += 1) {
+      ctx.h.advance(1000);
+      await owner.create(`local-page-${n}`);
+      ids.unshift(owner.state.id);
+    }
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await listOf(ctx.owner, { limit: 2, ...(cursor === undefined ? {} : { cursor }) });
+      expect(page.status).toBe(200);
+      expect(page.body.sessions!.length).toBeLessThanOrEqual(2);
+      seen.push(...page.body.sessions!.map((session) => session.id));
+      cursor = page.body.nextCursor;
+      pages += 1;
+    } while (cursor !== undefined && pages < 10);
+    expect(pages).toBe(3);
+    expect(seen).toEqual(ids);
+    const whole = await listOf(ctx.owner);
+    expect(whole.body.sessions!.map((session) => session.id)).toEqual(ids);
+    expect(whole.body.nextCursor).toBeUndefined();
+  });
+
+  test("a page holds only what the viewer may see, so a private session never shortens it", async () => {
+    const owner = client(ctx);
+    ctx.h.advance(1000);
+    await owner.create("local-private-top");
+    const privateId = owner.state.id;
+    const member = await listOf(ctx.member, { limit: 3 });
+    expect(member.body.sessions!.some((session) => session.id === privateId)).toBe(false);
+    expect(member.body.sessions).toHaveLength(0);
+    const own = await listOf(ctx.owner, { limit: 1 });
+    expect(own.body.sessions![0]!.id).toBe(privateId);
+  });
+
+  test("an unusable limit or cursor is 400 invalid-request", async () => {
+    for (const bad of [{ limit: 0 }, { limit: -1 }, { cursor: "not-a-cursor" }, { cursor: "x".repeat(401) }]) {
+      const answered = await listOf(ctx.owner, bad);
+      expect([JSON.stringify(bad), answered.status, answered.body.error?.code]).toEqual([JSON.stringify(bad), 400, "invalid-request"]);
+    }
+    const repeated = await ctx.h.call(`${syncedSessionsPath(ctx.projectId)}?limit=1&limit=2`, "GET", ctx.owner);
+    expect(repeated.status).toBe(400);
+  });
+
+  test("a limit above the maximum is served as the maximum", async () => {
+    const answered = await listOf(ctx.owner, { limit: 100_000 });
+    expect(answered.status).toBe(200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Owner storage budget
+// ---------------------------------------------------------------------------
+
+describe("owner storage budget", () => {
+  let ctx: Context;
+  const fat = (label: string): SessionLine => ({ type: "message", content: label.repeat(400) });
+  const budget = 2000;
+  beforeEach(async () => { ctx = await setup("hub-session-budget-", () => ({ sessionSync: { maxOwnerBytes: budget } })); });
+  afterEach(() => ctx?.h.close());
+
+  test("an append over the budget is 413 owner-bytes naming the budget and the usage it would reach, and stores nothing", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    expect((await owner.append([fat("a"), fat("b"), fat("c")])).status).toBe(200);
+    const before = { ...owner.state.counters };
+    const answered = await owner.append([fat("d"), fat("e")]);
+    expect(answered.status).toBe(413);
+    expect(answered.body.error!.code).toBe("sync-limit-exceeded");
+    expect(answered.body.error!.limit).toMatchObject({ kind: "owner-bytes", max: budget });
+    expect(answered.body.error!.limit!.actual).toBeGreaterThan(budget);
+    expect((await owner.session()).body.session).toMatchObject(before);
+    expect(rows(ctx, owner.state.id).entries).toBe(3);
+  });
+
+  test("the budget is per owner across sessions and does not touch another person", async () => {
+    const first = client(ctx);
+    await first.create();
+    await first.append([fat("a"), fat("b"), fat("c")]);
+    const second = client(ctx);
+    await second.create();
+    const refused = await second.append([fat("x"), fat("y"), fat("z")]);
+    expect(refused.status).toBe(413);
+    expect(refused.body.error!.limit).toMatchObject({ kind: "owner-bytes" });
+    const member = client(ctx, ctx.member);
+    await member.create();
+    expect((await member.append([fat("m"), fat("n"), fat("o")])).status).toBe(200);
+  });
+
+  test("a replace that shrinks the archive is allowed and a context over the budget is refused", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    await owner.append([fat("a"), fat("b"), fat("c")]);
+    expect((await owner.replace([fat("r")], { context: { contextVersion: 1, lines: [] } })).status).toBe(200);
+    const context = await owner.putContext(owner.contextBody([fat("1"), fat("2"), fat("3"), fat("4"), fat("5")]));
+    expect(context.status).toBe(413);
+    expect(context.body.error!.limit).toMatchObject({ kind: "owner-bytes", max: budget });
+    const tooBigReplace = await owner.replace([fat("1"), fat("2"), fat("3"), fat("4"), fat("5")], { context: { contextVersion: owner.state.counters.contextVersion + 1, lines: [] } });
+    expect(tooBigReplace.status).toBe(413);
+  });
+
+  test("deleting a session frees its bytes", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    await owner.append([fat("a"), fat("b"), fat("c")]);
+    const other = client(ctx);
+    await other.create();
+    expect((await other.append([fat("x"), fat("y"), fat("z")])).status).toBe(413);
+    expect((await owner.remove()).status).toBe(200);
+    expect((await other.append([fat("x"), fat("y"), fat("z")])).status).toBe(200);
+  });
+
+  test("the budget is in the settings and limits", async () => {
+    const hub = (await (await client(ctx).call(hubSessionSyncSettingsPath(), "GET")).json()) as HubSessionSyncSettings;
+    expect(hub.limits.maxOwnerBytes).toBe(budget);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Line shape
+// ---------------------------------------------------------------------------
+
+describe("line nesting", () => {
+  let ctx: Context;
+  beforeAll(async () => { ctx = await setup("hub-session-depth-"); });
+  afterAll(() => ctx?.h.close());
+
+  const nested = (depth: number): SessionLine => {
+    let value: unknown = "leaf";
+    for (let level = 0; level < depth; level += 1) value = { next: value };
+    return { type: "message", value };
+  };
+
+  test("a line nested too deeply is 400 invalid-request and stores nothing", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    const accepted = await owner.append([nested(40)]);
+    expect(accepted.status).toBe(200);
+    const refused = await owner.append([nested(70)], { resultPrefixDigest: undefined as unknown as string });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error!.code).toBe("invalid-request");
+    const context = await owner.putContext(owner.contextBody([nested(70)]));
+    expect(context.status).toBe(400);
+    expect(rows(ctx, owner.state.id).entries).toBe(1);
+  });
+
+  test("a line nested far past any stack is still 400, not a server error", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    const depth = 100_000;
+    const deep = "[".repeat(depth) + "]".repeat(depth);
+    const body = `{"operationId":"deep-1","installationId":"${INSTALLATION}","expectedGeneration":0,"expectedNextSeq":0,"expectedPrefixDigest":"${EMPTY_ARCHIVE_DIGEST}","lines":[{"type":"message","value":${deep}}]}`;
+    const response = await ctx.h.app.fetch(new Request(`https://hub.example${syncedSessionAppendPath(ctx.projectId, owner.state.id)}`, { method: "POST", headers: { ...ctx.owner, "Content-Type": "application/json" }, body }));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as Body).error!.code).toBe("invalid-request");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Idempotent retries of replace and context
+// ---------------------------------------------------------------------------
+
+describe("retries of replace and context", () => {
+  let ctx: Context;
+  beforeAll(async () => { ctx = await setup("hub-session-retry-"); });
+  afterAll(() => ctx?.h.close());
+
+  test("a replace retried with the same operationId returns the first receipt, even after the session moved on", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    await owner.append([line("a"), line("b")]);
+    const body = owner.replaceBody([line("r1"), line("r2")]);
+    const first = await parse(await owner.call(syncedSessionReplacePath(ctx.projectId, owner.state.id), "POST", body));
+    expect(first.status).toBe(200);
+    owner.state.counters = countersOf(first.body.receipt!);
+    expect((await owner.append([line("after")])).status).toBe(200);
+    const retry = await parse(await owner.call(syncedSessionReplacePath(ctx.projectId, owner.state.id), "POST", body));
+    expect(retry.status).toBe(200);
+    expect(retry.body.receipt).toEqual(first.body.receipt!);
+    expect((await owner.archive()).body.lines).toHaveLength(3);
+    const changed = await parse(await owner.call(syncedSessionReplacePath(ctx.projectId, owner.state.id), "POST", { ...body, meta: meta("different") }));
+    expect(changed.status).toBe(409);
+    expect(changed.body.error!.code).toBe("idempotency-conflict");
+  });
+
+  test("a context write retried with the same operationId returns the first receipt, even after the session moved on", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    const body = owner.contextBody([line("window")]);
+    const first = await parse(await owner.call(syncedSessionContextPath(ctx.projectId, owner.state.id), "POST", body));
+    expect(first.status).toBe(200);
+    owner.state.counters = countersOf(first.body.receipt!);
+    expect((await owner.putContext(owner.contextBody([line("newer")]))).status).toBe(200);
+    const retry = await parse(await owner.call(syncedSessionContextPath(ctx.projectId, owner.state.id), "POST", body));
+    expect(retry.status).toBe(200);
+    expect(retry.body.receipt).toEqual(first.body.receipt!);
+    expect((await owner.context()).body.lines[0]!.content).toBe("newer");
+  });
+
+  test("the write timestamp of a line may differ on retry and nothing else may", async () => {
+    const owner = client(ctx);
+    await owner.create();
+    const body = owner.appendBody([line("same", 1)]);
+    const first = await owner.sendAppend(body);
+    const restamped = await parse(await owner.call(syncedSessionAppendPath(ctx.projectId, owner.state.id), "POST", { ...body, lines: [line("same", 2)] }));
+    expect(restamped.status).toBe(200);
+    expect(restamped.body.receipt).toEqual(first.body.receipt!);
+    const edited = await parse(await owner.call(syncedSessionAppendPath(ctx.projectId, owner.state.id), "POST", { ...body, lines: [line("edited", 1)] }));
+    expect(edited.status).toBe(409);
   });
 });

@@ -42,11 +42,18 @@ export const SESSION_SYNC_ERROR_CODES = [
   "origin-denied",
   "quota-exceeded",
   "access-unavailable",
+  "hub-busy",
+  "hub-stopping",
+  "request-aborted",
+  "agent-credentials-unavailable",
+  "internal-error",
+  "closed",
+  "sso-required",
 ] as const;
 
 export type SessionSyncErrorCode = (typeof SESSION_SYNC_ERROR_CODES)[number];
 
-export type SyncLimitKind = "request-bytes" | "line-bytes" | "archive-lines";
+export type SyncLimitKind = "request-bytes" | "line-bytes" | "archive-lines" | "owner-bytes";
 
 export type SyncLimitDetail = { kind: SyncLimitKind; max: number; actual: number };
 
@@ -78,11 +85,14 @@ export type SessionSyncLimits = {
   maxRequestBytes: number;
   maxLineBytes: number;
   maxArchiveLines: number;
+  /** Bytes of stored lines and context one person may hold on this Hub, all projects together. */
+  maxOwnerBytes: number;
 };
 
 export const DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_MAX_LINE_BYTES = 1024 * 1024;
 export const DEFAULT_MAX_ARCHIVE_LINES = 100_000;
+export const DEFAULT_MAX_OWNER_BYTES = 2 * 1024 * 1024 * 1024;
 /** The Hub-wide request body ceiling a session-sync request limit cannot exceed. */
 export const HUB_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 
@@ -90,6 +100,7 @@ export const DEFAULT_SESSION_SYNC_LIMITS: SessionSyncLimits = {
   maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
   maxLineBytes: DEFAULT_MAX_LINE_BYTES,
   maxArchiveLines: DEFAULT_MAX_ARCHIVE_LINES,
+  maxOwnerBytes: DEFAULT_MAX_OWNER_BYTES,
 };
 
 /** Environment variables that set the limits, in the same order as the limits type. */
@@ -97,10 +108,15 @@ export const SESSION_SYNC_LIMIT_ENV = {
   maxRequestBytes: "KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES",
   maxLineBytes: "KERYX_HUB_SESSION_SYNC_MAX_LINE_BYTES",
   maxArchiveLines: "KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES",
+  maxOwnerBytes: "KERYX_HUB_SESSION_SYNC_MAX_OWNER_BYTES",
 } as const;
 
 export const ARCHIVE_PAGE_DEFAULT_LIMIT = 500;
 export const ARCHIVE_PAGE_MAX_LIMIT = 2000;
+export const SESSION_LIST_DEFAULT_LIMIT = 100;
+export const SESSION_LIST_MAX_LIMIT = 500;
+/** Nesting depth of an archive or context line, the line itself being depth 1. */
+export const LINE_MAX_DEPTH = 64;
 /** Receipts kept per session. */
 export const RECEIPTS_KEPT_PER_SESSION = 256;
 /** Unrevoked personal tokens one person may hold. */
@@ -244,7 +260,9 @@ export type CreateSyncedSessionRequest = {
   visibility?: SessionVisibility;
 };
 export type CreateSyncedSessionResponse = { session: SyncedSession; created: boolean };
-export type ListSyncedSessionsResponse = { sessions: SyncedSession[] };
+export type ListSyncedSessionsQuery = { limit?: number; cursor?: string };
+/** `nextCursor` is present when more sessions follow; pass it back as `cursor` unchanged. */
+export type ListSyncedSessionsResponse = { sessions: SyncedSession[]; nextCursor?: string };
 export type GetSyncedSessionResponse = { session: SyncedSession };
 
 export type AppendRequest = {
@@ -318,6 +336,13 @@ export const projectSessionSyncSettingsPath = (projectId: string): string =>
 
 export const syncedSessionsPath = (projectId: string): string =>
   `${HUB_API_PREFIX}/projects/${segment(projectId)}/synced-sessions`;
+export const syncedSessionsListPath = (projectId: string, query: ListSyncedSessionsQuery = {}): string => {
+  const params: string[] = [];
+  if (query.limit !== undefined) params.push(`limit=${encodeURIComponent(String(query.limit))}`);
+  if (query.cursor !== undefined) params.push(`cursor=${encodeURIComponent(query.cursor)}`);
+  const base = syncedSessionsPath(projectId);
+  return params.length === 0 ? base : `${base}?${params.join("&")}`;
+};
 export const syncedSessionPath = (projectId: string, sessionId: string): string =>
   `${syncedSessionsPath(projectId)}/${segment(sessionId)}`;
 export const syncedSessionAppendPath = (projectId: string, sessionId: string): string =>
@@ -346,7 +371,8 @@ const sortKeysDeep = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(sortKeysDeep);
   if (value !== null && typeof value === "object") {
     const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
+    // No prototype: an own `__proto__` key of a parsed line must stay a key.
+    const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(source).sort()) {
       if (source[key] !== undefined) sorted[key] = sortKeysDeep(source[key]);
     }
@@ -368,10 +394,19 @@ export const lineDigest = (line: SessionLine): string => sha256Hex(canonicalLine
 
 export const EMPTY_ARCHIVE_DIGEST: string = sha256Hex("keryx-synced-session-archive-v1");
 
-export const extendPrefixDigest = (previous: string, line: SessionLine): string =>
-  sha256Hex(`${previous}\n${lineDigest(line)}`);
+/** The fold step when the line digest is already known. */
+export const extendPrefixDigestWith = (previous: string, digestOfLine: string): string => sha256Hex(`${previous}\n${digestOfLine}`);
+
+export const extendPrefixDigest = (previous: string, line: SessionLine): string => extendPrefixDigestWith(previous, lineDigest(line));
 
 export const EMPTY_CONTEXT_DIGEST: string = sha256Hex("keryx-synced-session-context-v1");
 
 export const contextDigest = (lines: readonly SessionLine[]): string =>
   lines.reduce((digest, line) => extendPrefixDigest(digest, line), EMPTY_CONTEXT_DIGEST);
+
+/** `contextDigest` over line digests that are already known. */
+export const contextDigestOfLineDigests = (digests: readonly string[]): string =>
+  digests.reduce(extendPrefixDigestWith, EMPTY_CONTEXT_DIGEST);
+
+/** The text `sha256Hex` hashes; exported so a caller that canonicalised a line once can digest it without doing it again. */
+export const digestOfCanonicalText = (canonical: string): string => sha256Hex(canonical);

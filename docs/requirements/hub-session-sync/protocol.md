@@ -1,9 +1,9 @@
 # Hub session sync protocol
-Version: 0.2.1
+Version: 0.3.0
 
 Status: the Hub side is implemented by phase P1; the client phases consume it. This document describes the contract as the Hub implements it.
 
-The wire contract is code: `src/hub/session-sync/contract.ts` holds the request and response types, the error codes, the default limits, the route builders and the digest functions. It imports nothing but `node:crypto`, so client code uses it without the Hub server. This document describes the same contract in prose; where the two differ, the module is wrong or this document is, and the difference is a defect to fix. Request validation lives in `src/hub/session-sync/requests.ts`, the authorization decision in `authorization.ts`, the routes in `http.ts`, and the digest-relevant storage rules in `storage.ts`, all in the same directory.
+The wire contract is code: `src/hub/session-sync/contract.ts` holds the request and response types, the error codes, the default limits, the route builders and the digest functions. It imports nothing but `node:crypto`, so client code uses it without the Hub server. This document describes the same contract in prose; where the two differ, the module is wrong or this document is, and the difference is a defect to fix. Request validation lives in `src/hub/session-sync/requests.ts`, the authorization decision in `authorization.ts`, the synced-session and settings routes in `http.ts`, and the digest-relevant storage rules in `storage.ts`. The personal-token routes are in `personal-tokens-http.ts` and their storage is `personal-tokens.ts`. All of these are in the same directory.
 
 All routes are under `/hub/v1`. Bodies and responses are JSON (`Content-Type: application/json`). Every response carries `Cache-Control: no-store`. The synced-session and settings routes do not use the Hub's `Idempotency-Key` header; the idempotency identity of a mutation is `operationId` in the body.
 
@@ -36,6 +36,10 @@ A token object is `{ id, name, ownerId, issuer, subject, email, projectIds?, cre
 
 The token value is `kxp_` followed by 32 random bytes in base64url. It is returned only in the create response. The Hub stores only its SHA-256 digest.
 
+A personal token has no expiry and is not tied to the identity-provider session: it keeps working after the person's browser session ends, until it is revoked or the person loses their role on the Hub. Revoke tokens that are no longer used.
+
+Token create is not idempotent. The Hub keeps only a digest, so it cannot return the same value twice, and a repeated `POST` makes another token. A client whose create reply was lost does not know the value: it lists the tokens, revokes the one it cannot use (a token it never received shows in the list with no `lastUsedAt`) and creates again. Each unrevoked token counts towards the limit of 20.
+
 Using a personal token: send it as a bearer credential. The Hub rebuilds the person's principal as a browser sign-in would, reading the role live from the roles file. Consequences:
 
 | Situation | Answer |
@@ -44,7 +48,7 @@ Using a personal token: send it as a bearer credential. The Hub rebuilds the per
 | The Hub has per-person sign-in disabled | 401 `unauthorized` |
 | The person was removed from the roles file | 403 `access-denied` |
 | The roles file cannot be read | 503 `access-unavailable` |
-| `projectIds` present on the token | the principal's project list is exactly that list; any other project is 403 `project-scope-denied` |
+| `projectIds` present on the token | the principal's project list is exactly that list; any other project is 403 `project-scope-denied`. `GET /projects` lists only those projects. Creating a project (`POST /projects`, any non-GET request on the project collection itself) is 403 `project-scope-denied` for every principal that carries a project list, since a new project is outside every list. |
 | `POST /hub/v1/session` (open a browser session) with the token | 401 `unauthorized`; a personal token cannot open a browser session |
 | `/mcp` | 403 `agent-required` |
 
@@ -54,7 +58,7 @@ Using a personal token: send it as a bearer credential. The Hub rebuilds the per
 { "error": { "code", "message", "current?", "limit?", "tombstone?" } }
 ```
 
-`current` is `{ generation, nextSeq, prefixDigest, contextVersion, contextDigest, uploadComplete }` and is present on `stale-expectation`. `limit` is `{ kind, max, actual }` with `kind` one of `request-bytes`, `line-bytes`, `archive-lines` and is present on `sync-limit-exceeded` (not on a personal-token body-size refusal). `tombstone` is the deletion record and is present on `session-deleted`. `message` is for people; clients branch on `code`.
+`current` is `{ generation, nextSeq, prefixDigest, contextVersion, contextDigest, uploadComplete }` and is present on `stale-expectation`. `limit` is `{ kind, max, actual }` with `kind` one of `request-bytes`, `line-bytes`, `archive-lines`, `owner-bytes` and is present on `sync-limit-exceeded` (not on a personal-token body-size refusal). `tombstone` is the deletion record and is present on `session-deleted`. `message` is for people; clients branch on `code`.
 
 ## Error codes
 
@@ -64,7 +68,7 @@ The codes in `SESSION_SYNC_ERROR_CODES` of the contract module:
 |---|---|---|
 | `unauthorized` | 401 | Unknown, revoked or missing credential. |
 | `access-denied` | 403 | The person has no role on this Hub, or the sign-in changed while the request waited in the mutation queue. |
-| `project-scope-denied` | 403 | The principal's project list excludes the project (a narrowed personal token, a named agent scoped to other projects), or, for the Hub settings read and write, the principal is confined to a project list. |
+| `project-scope-denied` | 403 | The principal's project list excludes the project (a narrowed personal token, a named agent scoped to other projects); or the principal is confined to a project list and writes the project collection (`POST /projects`); or, for the Hub settings read and write, the principal is confined to a project list. |
 | `not-found` | 404 | Unknown project (synced-session and project-settings routes), unknown session id or a session of another project, a session or tombstone the caller may not see, an unknown personal token, an unknown route under a session. |
 | `individual-account-required` | 403 | The personal-token routes were called without a per-person browser session. |
 | `personal-identity-required` | 403 | Creating a synced session by a principal that is not a per-person, non-read-only human. |
@@ -77,7 +81,7 @@ The codes in `SESSION_SYNC_ERROR_CODES` of the contract module:
 | `sync-limit-exceeded` | 413 | A request over a limit; `limit` says which. |
 | `stale-expectation` | 409 | `expectedGeneration`, `expectedNextSeq`, `expectedPrefixDigest` or `context.contextVersion` differs from the Hub's; `current` holds the Hub's counters. |
 | `forbidden-field` | 400 | A line is not an object, or has a top-level `reasoning` or `spillPath` key. |
-| `invalid-request` | 400 | Malformed body, unknown field, field out of bounds, bad query parameter. |
+| `invalid-request` | 400 | Malformed body, unknown field, field out of bounds, bad query parameter, a line nested deeper than 64 levels, a list `cursor` this Hub did not issue. |
 | `digest-mismatch` | 400 | A client-sent `resultPrefixDigest` or `context.digest` differs from the Hub's value. |
 | `context-not-found` | 404 | No context was uploaded for the current generation. |
 | `json-required` | 400 | A body route without `Content-Type: application/json`. |
@@ -89,8 +93,15 @@ The codes in `SESSION_SYNC_ERROR_CODES` of the contract module:
 | `origin-denied` | 403 | A cookie mutation whose `Origin` is not the Hub origin. |
 | `quota-exceeded` | 413 | A personal-token create body over 16 KiB. |
 | `access-unavailable` | 503 | The roles file cannot be read when a personal token is resolved. |
+| `hub-busy` | 503 | The Hub's mutation queue or request slots are full, or the wait in the queue expired; the response carries `Retry-After: 1`. Retry the same request. |
+| `hub-stopping` | 503 | The Hub is shutting down; `Retry-After: 1`. |
+| `request-aborted` | 499 | The client abandoned the request while it waited in the queue. |
+| `agent-credentials-unavailable` | 503 | The named-agent credentials file cannot be read when an agent token is resolved. |
+| `internal-error` | 500 | An unexpected failure on the Hub; the message carries no detail. Nothing the request wrote is kept. |
+| `closed` | 503 | The Hub application is closed. |
+| `sso-required` | 401 | A cookie session opened with a bootstrap token is used together with a per-person assertion header; sign in through the identity provider again. |
 
-The first rows are specific to these routes; the last nine (`json-required` onward) are the Hub's general codes that the routes pass through, with the same body shape and no extra fields. `agent-required` belongs to `/mcp` only and is not part of the list.
+The first rows are specific to these routes; the last sixteen (`json-required` onward) are the Hub's general codes that the routes pass through, with the same body shape and no extra fields. `agent-required` belongs to `/mcp` only and is not part of the list.
 
 ## Synced sessions
 
@@ -99,7 +110,7 @@ Routes are under `/hub/v1/projects/<projectId>/synced-sessions`. The project id 
 | Route | Request body | Success |
 |---|---|---|
 | `POST <collection>` | `{ installationId, localSessionId, machineLabel, projectPath, meta, visibility? }` | 201 `{ session, created: true }`; if the owner already has the session of that origin: 200 `{ session, created: false }`; if that one is deleted: 410 `session-deleted`. |
-| `GET <collection>` | none | 200 `{ sessions }`: the caller's own sessions and the `project`-visible ones, no tombstones, newest `syncedAt` first (ties by id). |
+| `GET <collection>?limit=&cursor=` | none | 200 `{ sessions, nextCursor? }`: one page of the caller's own sessions and the `project`-visible ones, no tombstones, newest `syncedAt` first (ties by id). See List pages. |
 | `GET /<id>` | none | 200 `{ session }`. |
 | `POST /<id>/append` | `AppendRequest` | 200 `{ receipt }`. |
 | `POST /<id>/replace` | `ReplaceRequest` | 200 `{ receipt }`. |
@@ -161,6 +172,10 @@ Create:
 
 `POST /visibility` body: `{ visibility }` only.
 
+### List pages
+
+`limit` is an integer of at least 1 (default 100; values above 500 are used as 500). `cursor` is an opaque string of 1 to 400 characters taken unchanged from the `nextCursor` of the previous page; the list is read from the position after it. A repeated or empty parameter, a `limit` below 1 or a `cursor` the Hub did not issue is 400 `invalid-request`. The Hub filters visibility before it cuts the page, so a page holds `limit` sessions the caller may see whenever that many remain; `nextCursor` is present exactly when more sessions follow. A session created or synced while a client pages can appear on a page already passed or be skipped, as the order is by `syncedAt`; a client that needs a complete list pages again.
+
 ### Session record
 
 A session holds `id`, `projectId`, `ownerId`, `ownerLabel` (the owner's email, or the principal id when there is none, fixed at creation), `visibility`, `origin { installationId, localSessionId, machineLabel, projectPath }`, the `meta` fields `title`, `provider`, `model`, `createdAt`, `updatedAt`, `messageCounts`, `compactionCount`, optional `parentSessionId`, optional `restoredFrom`, `git { remote, branch, head, dirty }`, the counters `generation`, `nextSeq`, `prefixDigest`, `contextVersion`, `contextDigest`, `uploadComplete`, and the Hub times `createdOnHubAt` and `syncedAt` (ISO 8601). The Hub keeps an origin key, a SHA-256 of owner, project, installation and local session id; it is never returned.
@@ -182,16 +197,16 @@ Create is an upsert on the origin key: a client that lost the reply asks again a
 
 ### Order of checks
 
-Before the checks below, in this order: the credential is authenticated (401); the project scope is checked (403 `project-scope-denied`, then the named-agent checks `agent-scope-denied` and `agent-read-only`); a cookie mutation passes the origin check; the project must exist (404); for a body route the content type (400 `json-required`), the body size against the request limit (413, see Limits), and the JSON syntax (400 `invalid-json`) are checked. For append, replace and context the body shape and bounds (400 `invalid-request`) are checked here too, so a malformed body is refused before ownership is looked at. Line contents are not examined yet.
+Before the checks below, in this order: the credential is authenticated (401); the project scope is checked (403 `project-scope-denied`, then the named-agent checks `agent-scope-denied` and `agent-read-only`); a cookie mutation passes the origin check; the project must exist (404); for a body route the content type (400 `json-required`), the body size against the request limit (413, see Limits), and the JSON syntax (400 `invalid-json`) are checked. For append, replace and context the body shape and bounds (400 `invalid-request`) are checked here too, so a malformed body is refused before ownership is looked at, and so is the nesting depth of every line (400 `invalid-request`, more than 64 levels, the line itself being level 1). The Hub then serialises, canonicalises and digests each line once, still outside the queue; the stored text, the size and the digest of a line come from that one pass. Line contents are not otherwise examined yet.
 
-Then the mutation runs in the Hub's mutation queue and one SQLite transaction. The credential is authenticated again; a different principal is 403 `access-denied`. Nothing is written when any step refuses. For append, replace and context:
+Then the mutation runs in the Hub's mutation queue and one SQLite transaction. The credential is authenticated again; a different principal is 403 `access-denied`. The project is looked up again: one deleted while the request waited is 404 `not-found`, for every synced-session write and for project settings writes. Nothing is written when any step refuses. For append, replace and context:
 
 1. The session exists in this project, else 404 `not-found`. A deleted session is visible to its owner only: the owner gets 410 `session-deleted` with the tombstone, anyone else 404. A live session the caller may not see is 404.
 2. The caller is the owner, else 403 `not-owner`.
 3. `installationId` equals the origin installation, else 403 `not-origin-installation`.
 4. A receipt for `operationId` exists in this session: it is returned with 200 when the request digest equals the stored one, else 409 `idempotency-conflict`. This comes before the checks below, so a retry after the counters moved, or while sync is disabled, still gets its original receipt.
 5. Sync is disabled for the Hub or the project: 403 `session-sync-disabled`.
-6. Limits: every line of `lines` and of `context.lines` against the line limit, then the archive line total, else 413 `sync-limit-exceeded`.
+6. Limits: every line of `lines` and of `context.lines` against the line limit, then the archive line total, then the owner storage budget, else 413 `sync-limit-exceeded`.
 7. Expectations, in one check: `expectedGeneration` equals the Hub's generation; for append also `expectedNextSeq` and `expectedPrefixDigest`; when a `context` is present (append, replace, context) `context.contextVersion` equals the stored `contextVersion + 1`. A mismatch is 409 `stale-expectation` with `current`.
 8. Lines of `lines` and `context.lines` are objects without a top-level `reasoning` or `spillPath`, else 400 `forbidden-field`.
 9. `resultPrefixDigest`, when sent, equals the fold the Hub computes over the uploaded lines (starting from the current `prefixDigest` for append and from `EMPTY_ARCHIVE_DIGEST` for replace), and `context.digest`, when sent, equals `contextDigest(context.lines)`, else 400 `digest-mismatch`.
@@ -201,7 +216,7 @@ Create runs in the same queue and transaction: the principal must be a per-perso
 
 ### Idempotency
 
-Append, replace and context are idempotent by `operationId`, scoped to the session. The request digest is the SHA-256 of the canonical JSON (see Digests) of `{ route, body }`, where `route` is `append`, `replace` or `context` and `body` is the validated request body with the top-level `ts` key removed from every element of `lines` and of `context.lines`. The reason is that the local session store restamps `ts` on lines that have none, so a retry may differ in it only. Every other field takes part: `operationId`, `installationId`, the expectations, `resultPrefixDigest`, `context` with its `digest`, `meta`, `more`. The same `operationId` on another route has another digest and is 409 `idempotency-conflict`.
+Append, replace and context are idempotent by `operationId`, scoped to the session. The request digest is the SHA-256 of the canonical JSON (see Digests) of `{ route, body }`, where `route` is `append`, `replace` or `context` and `body` is the validated request body in which every element of `lines` and of `context.lines` is replaced by its `lineDigest`. A `lineDigest` leaves out the top-level `ts` key, and the reason is that the local session store restamps `ts` on lines that have none, so a retry may differ in it only. A client does not compute the request digest; it only has to resend the same request. Every other field takes part: `operationId`, `installationId`, the expectations, `resultPrefixDigest`, `context` with its `digest`, `meta`, `more`. The same `operationId` on another route has another digest and is 409 `idempotency-conflict`.
 
 A repeated request returns the receipt of the first acceptance, with the counters of that time, not the current ones. A request with a stale expectation is not recorded; the client refreshes from `error.current` (or `GET /<id>`) and sends a new `operationId` unless it is retrying the identical request. Receipts older than the 256 most recent are forgotten, and a deleted session loses all its receipts.
 
@@ -219,7 +234,7 @@ The Hub keeps one context window per session, for the current generation. `conte
 
 ### Archive read
 
-`fromSeq` is a count (default 0), `limit` an integer of at least 1 (default 500, values above 2000 are used as 2000). A repeated, empty or malformed parameter is 400 `invalid-request`. The page covers the current generation from `fromSeq`, in `seq` order. A page also stops before its serialized JSON response, framing included, would exceed the request-size limit in UTF-8 bytes; its first line is always returned, so a single line can make a page larger than the limit. `nextSeq` is the `seq` after the last returned line (or `min(fromSeq, session nextSeq)` for an empty page) and `hasMore` is `nextSeq < session nextSeq`. A client pages with `fromSeq = nextSeq` until `hasMore` is false. The lines are returned as stored, with their original `ts`.
+`fromSeq` is a count (default 0), `limit` an integer of at least 1 (default 500, values above 2000 are used as 2000). A repeated, empty or malformed parameter is 400 `invalid-request`. The page covers the current generation from `fromSeq`, in `seq` order. The Hub reads the sizes of the candidate lines first and loads only the lines the page will carry, so the memory of a read follows the size budget below, not the number of lines. A page also stops before its serialized JSON response, framing included, would exceed the request-size limit in UTF-8 bytes; its first line is always returned, so a single line can make a page larger than the limit. `nextSeq` is the `seq` after the last returned line (or `min(fromSeq, session nextSeq)` for an empty page) and `hasMore` is `nextSeq < session nextSeq`. A client pages with `fromSeq = nextSeq` until `hasMore` is false. The lines are returned as stored, with their original `ts`.
 
 ### Visibility
 
@@ -228,6 +243,8 @@ The Hub keeps one context window per session, for the current generation. `conte
 ### Delete and tombstones
 
 `DELETE /<id>` by the owner replaces the session by a tombstone `{ id, projectId, ownerId, deleted: true, deletedAt, deletedBy }` with `deletedBy` `owner` or `retention`, and deletes its lines, context and receipts in the same transaction. It does not check the installation. Repeating it returns 200 with the same tombstone. Deleting an unknown id is 404. The origin key stays, so create for the same origin answers 410 `session-deleted` and never recreates the session.
+
+When a project is deleted (the Hub allows it only with no live synced session in it), its tombstones and its session-sync setting row are deleted with it.
 
 What each actor sees of a tombstone: the owner gets 410 `session-deleted` with the tombstone on every route (read, archive, context, upload, visibility, create of the same origin) except delete, which is 200. Everyone else gets 404 `not-found`, whatever the visibility was. A tombstone is never in a list.
 
@@ -245,7 +262,7 @@ All digests are lowercase SHA-256 hex of the UTF-8 bytes of a string. Lines are 
 | `EMPTY_CONTEXT_DIGEST` | SHA-256 of the text `keryx-synced-session-context-v1`, which is `79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79`. |
 | `contextDigest(lines)` | The same fold over the context lines, starting from `EMPTY_CONTEXT_DIGEST`. The digest of an empty context is `EMPTY_CONTEXT_DIGEST`. |
 
-The Hub rejects a line that is not an object, or that has a top-level `reasoning` or `spillPath` key (also inside `context.lines`), with 400 `forbidden-field`. The client removes these fields before upload; the Hub check is a second guard, not the redaction.
+The Hub rejects a line that is not an object, or that has a top-level `reasoning` or `spillPath` key (also inside `context.lines`), with 400 `forbidden-field`. A line nested deeper than 64 levels is 400 `invalid-request`. An own key named `__proto__` is an ordinary key: it is kept and sorted like any other. The client removes these fields before upload; the Hub check is a second guard, not the redaction.
 
 ## Limits
 
@@ -256,14 +273,17 @@ Limits are Hub configuration, read from the environment at start. A request over
 | `request-bytes` | `KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES` | 8 MiB (8388608) | The request body in bytes. A declared `Content-Length` over the limit is refused without reading; otherwise the Hub stops reading once the limit is crossed, so `actual` is the declared length or the bytes read up to that point, not necessarily the full body size. |
 | `line-bytes` | `KERYX_HUB_SESSION_SYNC_MAX_LINE_BYTES` | 1 MiB (1048576) | The UTF-8 size of `JSON.stringify` of one line of `lines` or `context.lines` as received, `ts` included. `actual` is the first offending line. |
 | `archive-lines` | `KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES` | 100000 | The archive size after the request: `nextSeq + lines.length` for append, `lines.length` for replace. Context lines are not counted. |
+| `owner-bytes` | `KERYX_HUB_SESSION_SYNC_MAX_OWNER_BYTES` | 2 GiB (2147483648) | The stored bytes of one person on this Hub after the request, as described below. |
 
 A value must be a positive integer; the request limit must not exceed 32 MiB (33554432), the Hub-wide body ceiling. An invalid value makes the Hub refuse to start. The current limits are returned by both settings reads.
+
+`line-bytes` and `request-bytes` bound one request. `owner-bytes` bounds what one person stores: the sum, over every live session the person owns on this Hub (all projects), of the UTF-8 size of the stored lines of the current generation and of the stored context lines, each as `JSON.stringify` writes them. The Hub keeps this as a counter on each session, so checking it does not read the entries. An append adds the size of its lines (and replaces the context size when it carries a context), a replace sets both sizes to those of the request, and a context upload sets the context size. An upload is refused with 413 when the person's total after it would exceed the budget and exceed what the person stores now, so an upload that shrinks or keeps the total is never refused for the budget. `limit.actual` is that total after the upload, `limit.max` the budget. A deleted session (tombstone) stores nothing and frees its bytes. The budget is checked after the archive-line limit and before the expectations, so a client over budget learns it before it learns its counters are stale.
 
 ## Settings
 
 | Route | Behaviour |
 |---|---|
-| `GET /hub/v1/session-sync/settings` | 200 `{ enabled, retentionDays, limits }` where `limits` is `{ maxRequestBytes, maxLineBytes, maxArchiveLines }`. Any authenticated principal that is not confined to a project list; a confined one is 403 `project-scope-denied`, for the write as well. |
+| `GET /hub/v1/session-sync/settings` | 200 `{ enabled, retentionDays, limits }` where `limits` is `{ maxRequestBytes, maxLineBytes, maxArchiveLines, maxOwnerBytes }`. Any authenticated principal that is not confined to a project list; a confined one is 403 `project-scope-denied`, for the write as well. |
 | `POST /hub/v1/session-sync/settings` body `{ enabled?, retentionDays? }` | A principal confined to a project list is 403 `project-scope-denied`; otherwise human operator, not read-only, else 403 `operator-required`. At least one field is required. `enabled` is a boolean. `retentionDays` is `null` (keep until deleted, the default) or an integer 1 to 3650. Returns the new settings as the read does. |
 | `GET /hub/v1/projects/<id>/session-sync/settings` | 200 `{ enabled, hubEnabled, projectEnabled, retentionDays, limits, canOwn }`. `enabled` is `hubEnabled && projectEnabled`; `retentionDays` is the Hub's value; `canOwn` says whether the caller is a per-person writer with access to the project. Unknown project: 404. |
 | `POST /hub/v1/projects/<id>/session-sync/settings` body `{ enabled }` | Human operator, not read-only. Returns the project settings as the read does. |
@@ -274,7 +294,7 @@ Disabled sync refuses create, append, replace and context upload with 403 `sessi
 
 ## Retention
 
-With `retentionDays` set, a session whose `syncedAt` is older than that many days is deleted with `deletedBy: "retention"`, leaving a tombstone, and its lines, context and receipts are deleted. The sweep runs when the Hub application starts and every hour; changing the setting does not trigger it, so a new value acts at the next sweep. Retention is a Hub-wide value; there is no per-project retention. The default is to keep sessions until the owner deletes them.
+With `retentionDays` set, a session whose `syncedAt` is older than that many days is deleted with `deletedBy: "retention"`, leaving a tombstone, and its lines, context and receipts are deleted. The sweep runs when the Hub application starts and every hour; changing the setting does not trigger it, so a new value acts at the next sweep. A sweep deletes at most 200 sessions per turn of the mutation queue and takes another turn for the next batch, so requests are served between batches and the Hub is never held for the whole backlog. A sweep that fails is written to the Hub's error log and tried again at the next hour; the batches already done stay done. Retention is a Hub-wide value; there is no per-project retention. The default is to keep sessions until the owner deletes them.
 
 ## Authorization
 

@@ -141,6 +141,23 @@ test("a token narrowed to a project list is refused on other projects", async ()
   expect((await call(`/hub/v1/projects/${other}`, "GET", bearer(wide.value))).status).toBe(200);
 });
 
+test("a token narrowed to a project list cannot create a project; a wide token can", async () => {
+  const person = await signIn();
+  const create = (headers: Record<string, string>, name: string) => call("/hub/v1/projects", "POST", { ...headers, "Idempotency-Key": randomUUID() }, { name });
+  const allowed = ((await (await create(person.headers, "Allowed")).json()) as { id: string }).id;
+  const narrowed = await createValue(person, { name: "ci", projectIds: [allowed] });
+  const wide = await createValue(person, { name: "wide" });
+  const denied = await create(bearer(narrowed.value), "Escaped");
+  expect(denied.status).toBe(403);
+  expect(await errorCode(denied)).toBe("project-scope-denied");
+  const names = async (): Promise<string[]> => ((await (await call("/hub/v1/projects", "GET", bearer(wide.value))).json()) as { projects: { name: string }[] }).projects.map((project) => project.name);
+  expect(await names()).toEqual(["Allowed"]);
+  expect((await create(bearer(wide.value), "Wide project")).status).toBeLessThan(300);
+  expect(await names()).toEqual(["Allowed", "Wide project"]);
+  const listed = ((await (await call("/hub/v1/projects", "GET", bearer(narrowed.value))).json()) as { projects: { id: string }[] }).projects;
+  expect(listed.map((project) => project.id)).toEqual([allowed]);
+});
+
 test("a personal token cannot open a browser session", async () => {
   const person = await signIn();
   const { value } = await createValue(person);
@@ -197,7 +214,7 @@ test("token names and project lists are validated", async () => {
   for (const body of invalid) {
     const { response, json } = await createToken(person, body);
     expect(`${JSON.stringify(body)} ${response.status}`).toBe(`${JSON.stringify(body)} 400`);
-    expect(["invalid-request", "invalid-body"]).toContain(json.error!.code);
+    expect(json.error!.code).toBe("invalid-request");
   }
   expect((await createToken(person, { name: "x".repeat(PERSONAL_TOKEN_NAME_MAX) })).response.status).toBe(201);
   expect((await createToken(person, { name: "ok", extra: true })).response.status).toBe(400);

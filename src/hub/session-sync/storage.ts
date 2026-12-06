@@ -3,18 +3,19 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   ARCHIVE_PAGE_DEFAULT_LIMIT,
   ARCHIVE_PAGE_MAX_LIMIT,
+  SESSION_LIST_DEFAULT_LIMIT,
   EMPTY_ARCHIVE_DIGEST,
   EMPTY_CONTEXT_DIGEST,
   RECEIPTS_KEPT_PER_SESSION,
-  contextDigest,
-  extendPrefixDigest,
+  canonicalLine,
+  contextDigestOfLineDigests,
+  digestOfCanonicalText,
+  extendPrefixDigestWith,
   type ArchiveResponse,
   type ContextResponse,
   type SessionLine,
   type SessionTombstone,
   type SessionVisibility,
-  type SyncContextUpload,
-  type SyncCounters,
   type SyncReceipt,
   type SyncedSession,
   type SyncedSessionMeta,
@@ -38,6 +39,9 @@ const CONTEXT_TABLE = "synced_session_context";
 const OPERATION_TABLE = "synced_session_operation";
 const SETTING_TABLE = "synced_session_setting";
 
+/** Sessions one retention sweep turn tombstones. */
+export const RETENTION_SWEEP_BATCH = 200;
+
 export const SESSION_SYNC_TABLES = [SESSION_TABLE, ENTRY_TABLE, CONTEXT_TABLE, OPERATION_TABLE, SETTING_TABLE] as const;
 
 const ROW_SHAPE = "id TEXT PRIMARY KEY, projectId TEXT, sessionId TEXT, generation INTEGER, seq INTEGER CHECK(seq IS NULL OR seq>=0), body TEXT NOT NULL CHECK(json_valid(body))";
@@ -51,6 +55,7 @@ export function migrateSessionSync(db: Database): void {
       `CREATE TABLE IF NOT EXISTS ${OPERATION_TABLE} (${ROW_SHAPE});` +
       `CREATE TABLE IF NOT EXISTS ${SETTING_TABLE} (id TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(json_valid(body)));` +
       `CREATE INDEX IF NOT EXISTS synced_session_project ON ${SESSION_TABLE}(projectId, id);` +
+      `CREATE INDEX IF NOT EXISTS synced_session_project_recent ON ${SESSION_TABLE}(projectId, json_extract(body,'$.syncedAt') DESC, id);` +
       `CREATE INDEX IF NOT EXISTS synced_session_owner ON ${SESSION_TABLE}(json_extract(body,'$.ownerId'));` +
       `CREATE UNIQUE INDEX IF NOT EXISTS synced_session_origin ON ${SESSION_TABLE}(json_extract(body,'$.originKey'));` +
       `CREATE UNIQUE INDEX IF NOT EXISTS synced_session_entry_position ON ${ENTRY_TABLE}(sessionId, generation, seq);` +
@@ -63,7 +68,8 @@ export function migrateSessionSync(db: Database): void {
 // Types
 // ---------------------------------------------------------------------------
 
-type StoredSession = SyncedSession & { originKey: string };
+/** A live session as stored: the public record plus the origin key and the byte counters the owner budget sums. */
+type StoredSession = SyncedSession & { originKey: string; entryBytes: number; contextBytes: number };
 type StoredTombstone = SessionTombstone & { originKey: string };
 type StoredRecord = StoredSession | StoredTombstone;
 
@@ -71,6 +77,60 @@ type StoredRecord = StoredSession | StoredTombstone;
 export type SessionLookup = { kind: "session"; session: SyncedSession } | { kind: "tombstone"; tombstone: SessionTombstone };
 
 export type SessionOwner = { id: string; label: string };
+
+/**
+ * One archive or context line with the work the upload needs done once: its
+ * stored JSON text, that text's UTF-8 size and its line digest. The route layer
+ * builds these before it takes the mutation queue and the repository reuses
+ * them, so a line is serialised and canonicalised once per upload.
+ */
+export class PreparedLine {
+  constructor(
+    readonly text: string,
+    readonly bytes: number,
+    /** `lineDigest` of the line; empty for a value that is not an object (the route refuses those before storage). */
+    readonly digest: string,
+  ) {}
+}
+
+export function prepareLine(line: unknown): PreparedLine {
+  const text = JSON.stringify(line);
+  const isObject = line !== null && typeof line === "object" && !Array.isArray(line);
+  return new PreparedLine(text, Buffer.byteLength(text, "utf8"), isObject ? digestOfCanonicalText(canonicalLine(line as SessionLine)) : "");
+}
+
+/** A line as the repository accepts it: a plain line, or one the caller already prepared. */
+export type LineInput = SessionLine | PreparedLine;
+
+export type StorageContext = { contextVersion: number; lines: readonly LineInput[]; digest?: string };
+
+const prepared = (line: LineInput): PreparedLine => (line instanceof PreparedLine ? line : prepareLine(line));
+
+/** An opaque position in the project list: the `syncedAt` and id of the last session of the previous page. */
+export type ListCursor = { syncedAt: string; id: string };
+
+export const encodeListCursor = (cursor: ListCursor): string => Buffer.from(JSON.stringify([cursor.syncedAt, cursor.id]), "utf8").toString("base64url");
+
+/** The position a cursor names, or `undefined` for text that is not a cursor this module wrote. */
+export function decodeListCursor(value: string): ListCursor | undefined {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "string" && typeof parsed[1] === "string") return { syncedAt: parsed[0], id: parsed[1] };
+  } catch { /* not a cursor */ }
+  return undefined;
+}
+
+export type ListOptions = {
+  /** Only the viewer's own sessions and `project`-visible ones; every live session when absent. */
+  viewerId?: string;
+  limit?: number;
+  after?: ListCursor;
+};
+
+export type SessionPage = { sessions: SyncedSession[]; nextCursor?: string };
+
+/** How an upload would change what its owner stores, for the budget check. */
+export type StorageChange = { kind: "append" | "replace" | "context"; lineBytes: number; contextBytes?: number };
 
 export type CreateSessionInput = {
   projectId: string;
@@ -95,8 +155,8 @@ export type OperationIdentity = { operationId: string; requestDigest: string };
 export type StoredReceipt = { receipt: SyncReceipt; requestDigest: string };
 
 export type AppendInput = {
-  lines: readonly SessionLine[];
-  context?: SyncContextUpload;
+  lines: readonly LineInput[];
+  context?: StorageContext;
   meta?: SyncedSessionMeta;
   more?: boolean;
   operation: OperationIdentity;
@@ -104,15 +164,15 @@ export type AppendInput = {
 };
 
 export type ReplaceInput = {
-  lines: readonly SessionLine[];
-  context: SyncContextUpload;
+  lines: readonly LineInput[];
+  context: StorageContext;
   meta: SyncedSessionMeta;
   more?: boolean;
   operation: OperationIdentity;
   now: string;
 };
 
-export type ContextInput = { context: SyncContextUpload; operation: OperationIdentity; now: string };
+export type ContextInput = { context: StorageContext; operation: OperationIdentity; now: string };
 
 export type ArchiveReadOptions = {
   fromSeq?: number;
@@ -155,19 +215,11 @@ export const originKeyOf = (ownerId: string, projectId: string, origin: Pick<Syn
 
 const isTombstone = (record: StoredRecord): record is StoredTombstone => "deleted" in record && record.deleted === true;
 
-const stripOriginKey = <T extends { originKey: string }>(record: T): Omit<T, "originKey"> => {
-  const { originKey: _originKey, ...rest } = record;
+/** The record as clients see it: without the origin key and the byte counters. */
+const stripOriginKey = <T extends { originKey: string }>(record: T): Omit<T, "originKey" | "entryBytes" | "contextBytes"> => {
+  const { originKey: _originKey, entryBytes: _entryBytes, contextBytes: _contextBytes, ...rest } = record as T & { entryBytes?: number; contextBytes?: number };
   return rest;
 };
-
-const countersOf = (session: SyncCounters): SyncCounters => ({
-  generation: session.generation,
-  nextSeq: session.nextSeq,
-  prefixDigest: session.prefixDigest,
-  contextVersion: session.contextVersion,
-  contextDigest: session.contextDigest,
-  uploadComplete: session.uploadComplete,
-});
 
 /** Replaces the client-supplied metadata fields; optional ones that the new metadata omits are dropped. */
 const withMeta = (session: StoredSession, meta: SyncedSessionMeta): StoredSession => {
@@ -200,19 +252,29 @@ export function sessionSyncRepository(db: Database) {
   const selectByOrigin = db.query<BodyRow, [string]>(`SELECT body FROM ${SESSION_TABLE} WHERE json_extract(body,'$.originKey')=?`);
   const insertSession = db.query<unknown, [string, string, string, string]>(`INSERT INTO ${SESSION_TABLE}(id, projectId, sessionId, body) VALUES (?, ?, ?, ?)`);
   const updateSession = db.query<unknown, [string, string]>(`UPDATE ${SESSION_TABLE} SET body=? WHERE id=?`);
-  const selectLive = db.query<BodyRow, [string]>(
-    `SELECT body FROM ${SESSION_TABLE} WHERE projectId=? AND json_extract(body,'$.deleted') IS NULL ORDER BY json_extract(body,'$.syncedAt') DESC, id`,
+  const selectPage = db.query<BodyRow, [string, string | null, string | null, number, string, string, string, number]>(
+    `SELECT body FROM ${SESSION_TABLE} WHERE projectId=? AND json_extract(body,'$.deleted') IS NULL` +
+      ` AND (? IS NULL OR json_extract(body,'$.visibility')='project' OR json_extract(body,'$.ownerId')=?)` +
+      ` AND (?=0 OR json_extract(body,'$.syncedAt')<? OR (json_extract(body,'$.syncedAt')=? AND id>?))` +
+      ` ORDER BY json_extract(body,'$.syncedAt') DESC, id LIMIT ?`,
+  );
+  const selectOwnerBytes = db.query<{ bytes: number }, [string]>(
+    `SELECT coalesce(sum(coalesce(json_extract(body,'$.entryBytes'),0) + coalesce(json_extract(body,'$.contextBytes'),0)),0) AS bytes FROM ${SESSION_TABLE} WHERE json_extract(body,'$.ownerId')=?`,
   );
   const anyLive = db.query<unknown, [string]>(`SELECT 1 FROM ${SESSION_TABLE} WHERE projectId=? AND json_extract(body,'$.deleted') IS NULL LIMIT 1`);
-  const selectExpired = db.query<{ id: string }, [string]>(
-    `SELECT id FROM ${SESSION_TABLE} WHERE json_extract(body,'$.deleted') IS NULL AND json_extract(body,'$.syncedAt') < ? ORDER BY id`,
+  const selectExpired = db.query<{ id: string }, [string, number]>(
+    `SELECT id FROM ${SESSION_TABLE} WHERE json_extract(body,'$.deleted') IS NULL AND json_extract(body,'$.syncedAt') < ? ORDER BY id LIMIT ?`,
   );
 
   const insertEntry = db.query<unknown, [string, string, string, number, number, string]>(
     `INSERT INTO ${ENTRY_TABLE}(id, projectId, sessionId, generation, seq, body) VALUES (?, ?, ?, ?, ?, ?)`,
   );
-  const selectEntries = db.query<{ seq: number; body: string }, [string, number, number, number]>(
-    `SELECT seq, body FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=? AND seq>=? ORDER BY seq LIMIT ?`,
+  // Sizes first, bodies only for the lines a page will carry: memory follows the byte budget, not the row count.
+  const selectEntrySizes = db.query<{ seq: number; size: number }, [string, number, number, number]>(
+    `SELECT seq, length(CAST(body AS BLOB)) AS size FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=? AND seq>=? ORDER BY seq LIMIT ?`,
+  );
+  const selectEntryRange = db.query<{ seq: number; body: string }, [string, number, number, number]>(
+    `SELECT seq, body FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=? AND seq>=? AND seq<=? ORDER BY seq`,
   );
   const countEntries = db.query<{ count: number }, [string, number]>(`SELECT count(*) AS count FROM ${ENTRY_TABLE} WHERE sessionId=? AND generation=?`);
   const deleteEntries = db.query<unknown, [string]>(`DELETE FROM ${ENTRY_TABLE} WHERE sessionId=?`);
@@ -232,6 +294,7 @@ export function sessionSyncRepository(db: Database) {
   const deleteOperations = db.query<unknown, [string]>(`DELETE FROM ${OPERATION_TABLE} WHERE sessionId=?`);
 
   const selectSetting = db.query<BodyRow, [string]>(`SELECT body FROM ${SETTING_TABLE} WHERE id=?`);
+  const deleteSetting = db.query<unknown, [string]>(`DELETE FROM ${SETTING_TABLE} WHERE id=?`);
   const upsertSetting = db.query<unknown, [string, string]>(`INSERT INTO ${SETTING_TABLE}(id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`);
 
   const readRecord = (id: string): StoredRecord | undefined => {
@@ -283,24 +346,29 @@ export function sessionSyncRepository(db: Database) {
   // -- lines and context -----------------------------------------------------
 
   /** Writes lines at `seq` = session.nextSeq onward and returns the session with advanced counters. */
-  const writeLines = (session: StoredSession, lines: readonly SessionLine[]): StoredSession => {
+  const writeLines = (session: StoredSession, lines: readonly LineInput[]): StoredSession => {
     let seq = session.nextSeq;
     let digest = session.prefixDigest;
-    for (const line of lines) {
-      insertEntry.run(`${session.id}:${session.generation}:${seq}`, session.projectId, session.id, session.generation, seq, JSON.stringify(line));
-      digest = extendPrefixDigest(digest, line);
+    let bytes = 0;
+    for (const input of lines) {
+      const line = prepared(input);
+      insertEntry.run(`${session.id}:${session.generation}:${seq}`, session.projectId, session.id, session.generation, seq, line.text);
+      digest = extendPrefixDigestWith(digest, line.digest);
+      bytes += line.bytes;
       seq += 1;
     }
-    return { ...session, nextSeq: seq, prefixDigest: digest };
+    return { ...session, nextSeq: seq, prefixDigest: digest, entryBytes: session.entryBytes + bytes };
   };
 
-  const writeContext = (session: StoredSession, context: SyncContextUpload): StoredSession => {
+  const writeContext = (session: StoredSession, context: StorageContext): StoredSession => {
     if (context.contextVersion !== session.contextVersion + 1) {
       throw failure("invariant", `Context version must be ${session.contextVersion + 1}, got ${context.contextVersion}`);
     }
-    const digest = contextDigest(context.lines);
-    upsertContext.run(session.id, session.projectId, session.id, session.generation, JSON.stringify({ generation: session.generation, contextVersion: context.contextVersion, digest, lines: context.lines }));
-    return { ...session, contextVersion: context.contextVersion, contextDigest: digest };
+    const lines = context.lines.map(prepared);
+    const digest = contextDigestOfLineDigests(lines.map((line) => line.digest));
+    const body = `{"generation":${session.generation},"contextVersion":${context.contextVersion},"digest":${JSON.stringify(digest)},"lines":[${lines.map((line) => line.text).join(",")}]}`;
+    upsertContext.run(session.id, session.projectId, session.id, session.generation, body);
+    return { ...session, contextVersion: context.contextVersion, contextDigest: digest, contextBytes: lines.reduce((sum, line) => sum + line.bytes, 0) };
   };
 
   const archiveInvariant = (session: StoredSession): void => {
@@ -400,6 +468,8 @@ export function sessionSyncRepository(db: Database) {
           createdOnHubAt: input.now,
           syncedAt: input.now,
           originKey,
+          entryBytes: 0,
+          contextBytes: 0,
         };
         insertSession.run(id, session.projectId, id, JSON.stringify(session));
         return { kind: "created", session: stripOriginKey(session) };
@@ -413,9 +483,15 @@ export function sessionSyncRepository(db: Database) {
       return lookupOf(record);
     },
 
-    /** Every live session of the project, newest `syncedAt` first. Visibility filtering belongs to the caller. */
-    listByProject(projectId: string): SyncedSession[] {
-      return selectLive.all(projectId).map((row) => stripOriginKey(JSON.parse(row.body) as StoredSession));
+    /** One page of the live sessions of the project, newest `syncedAt` first (ties by id), filtered by visibility in SQL. */
+    listByProject(projectId: string, options: ListOptions = {}): SessionPage {
+      const limit = Math.max(1, Math.trunc(options.limit ?? SESSION_LIST_DEFAULT_LIMIT));
+      const viewer = options.viewerId ?? null;
+      const after = options.after;
+      const rows = selectPage.all(projectId, viewer, viewer, after ? 1 : 0, after?.syncedAt ?? "", after?.syncedAt ?? "", after?.id ?? "", limit + 1);
+      const page = rows.slice(0, limit).map((row) => stripOriginKey(JSON.parse(row.body) as StoredSession));
+      const last = page[page.length - 1];
+      return rows.length > limit && last ? { sessions: page, nextCursor: encodeListCursor({ syncedAt: last.syncedAt, id: last.id }) } : { sessions: page };
     },
 
     /** Whether the project still holds a session that is not tombstoned. */
@@ -423,10 +499,14 @@ export function sessionSyncRepository(db: Database) {
       return Boolean(anyLive.get(projectId));
     },
 
-    /** The counters the route layer compares expectations against, in one read. */
-    counters(id: string): SyncCounters | undefined {
-      const record = readRecord(id);
-      return record && !isTombstone(record) ? countersOf(record) : undefined;
+    /** What storing `change` would do to the owner's stored bytes: the current total and the total after the change. Undefined for a missing or tombstoned session. */
+    ownerBytes(sessionId: string, change: StorageChange): { current: number; projected: number } | undefined {
+      const record = readRecord(sessionId);
+      if (!record || isTombstone(record)) return undefined;
+      const current = selectOwnerBytes.get(record.ownerId)?.bytes ?? 0;
+      const entryBytes = change.kind === "append" ? record.entryBytes + change.lineBytes : change.kind === "replace" ? change.lineBytes : record.entryBytes;
+      const contextBytes = change.contextBytes === undefined ? record.contextBytes : change.contextBytes;
+      return { current, projected: current - record.entryBytes - record.contextBytes + entryBytes + contextBytes };
     },
 
     /** Appends lines at the current `nextSeq`, optionally with a context window and metadata, and stores the receipt. */
@@ -449,7 +529,7 @@ export function sessionSyncRepository(db: Database) {
         const previous = requireSession(sessionId);
         deleteEntries.run(sessionId);
         deleteContext.run(sessionId);
-        let session: StoredSession = { ...previous, generation: previous.generation + 1, nextSeq: 0, prefixDigest: EMPTY_ARCHIVE_DIGEST };
+        let session: StoredSession = { ...previous, generation: previous.generation + 1, nextSeq: 0, prefixDigest: EMPTY_ARCHIVE_DIGEST, entryBytes: 0, contextBytes: 0 };
         session = writeLines(session, input.lines);
         session = writeContext(session, input.context);
         session = withMeta(session, input.meta);
@@ -477,16 +557,18 @@ export function sessionSyncRepository(db: Database) {
       if (!record || isTombstone(record)) return undefined;
       const fromSeq = Math.max(0, Math.trunc(options.fromSeq ?? 0));
       const limit = Math.min(ARCHIVE_PAGE_MAX_LIMIT, Math.max(1, Math.trunc(options.limit ?? ARCHIVE_PAGE_DEFAULT_LIMIT)));
-      const lines: { seq: number; line: SessionLine }[] = [];
       // Framing of the response with no lines, counting the largest `nextSeq` and `hasMore` it can carry.
       let bytes = Buffer.byteLength(JSON.stringify({ generation: record.generation, fromSeq, lines: [], nextSeq: Number.MAX_SAFE_INTEGER, hasMore: false }), "utf8");
-      for (const row of selectEntries.all(sessionId, record.generation, fromSeq, limit)) {
+      let lastSeq = -1;
+      for (const row of selectEntrySizes.all(sessionId, record.generation, fromSeq, limit)) {
         // One array element `{"seq":n,"line":<text>}` plus the comma that separates it.
-        const size = Buffer.byteLength(`{"seq":${row.seq},"line":${row.body}}`, "utf8") + 1;
-        if (lines.length > 0 && options.maxResponseBytes !== undefined && bytes + size > options.maxResponseBytes) break;
+        const size = row.size + String(row.seq).length + 17;
+        if (lastSeq >= 0 && options.maxResponseBytes !== undefined && bytes + size > options.maxResponseBytes) break;
         bytes += size;
-        lines.push({ seq: row.seq, line: JSON.parse(row.body) as SessionLine });
+        lastSeq = row.seq;
       }
+      const lines: { seq: number; line: SessionLine }[] =
+        lastSeq < 0 ? [] : selectEntryRange.all(sessionId, record.generation, fromSeq, lastSeq).map((row) => ({ seq: row.seq, line: JSON.parse(row.body) as SessionLine }));
       const nextSeq = lines.length > 0 ? lines[lines.length - 1]!.seq + 1 : Math.min(fromSeq, record.nextSeq);
       return { generation: record.generation, fromSeq, lines, nextSeq, hasMore: nextSeq < record.nextSeq };
     },
@@ -508,15 +590,6 @@ export function sessionSyncRepository(db: Database) {
       })();
     },
 
-    /** Replaces the client-supplied metadata of a session outside an upload. */
-    updateMeta(sessionId: string, meta: SyncedSessionMeta, now: string): SyncedSession {
-      return db.transaction((): SyncedSession => {
-        const session = { ...withMeta(requireSession(sessionId), meta), syncedAt: now };
-        writeSession(session);
-        return stripOriginKey(session);
-      })();
-    },
-
     /**
      * Replaces the session by its tombstone and deletes its lines, context and receipts.
      * Repeating it returns the existing tombstone. Undefined when the id is unknown.
@@ -528,24 +601,28 @@ export function sessionSyncRepository(db: Database) {
         const row = selectOperation.get(receiptId(sessionId, operationId));
         return row ? (JSON.parse(row.body) as StoredReceipt) : undefined;
       },
-      /** Stores a receipt for the session's current counters and keeps the most recent `RECEIPTS_KEPT_PER_SESSION`. */
-      put(sessionId: string, operation: OperationIdentity, acceptedLines: number): SyncReceipt {
-        return db.transaction(() => storeReceipt(requireSession(sessionId), operation, acceptedLines))();
-      },
     },
 
     settings,
 
-    /** Tombstones every live session whose `syncedAt` is older than the Hub retention at `now`. Returns their ids. */
-    sweepRetention(now: Date): string[] {
+    /** Tombstones up to `limit` live sessions whose `syncedAt` is older than the Hub retention at `now` and returns their ids; call again while it returns `limit` ids. */
+    sweepRetention(now: Date, limit = RETENTION_SWEEP_BATCH): string[] {
       return db.transaction((): string[] => {
         const { retentionDays } = settings.hub();
         if (retentionDays === null) return [];
         const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
         const stamp = now.toISOString();
-        const ids = selectExpired.all(cutoff).map((row) => row.id);
+        const ids = selectExpired.all(cutoff, limit).map((row) => row.id);
         for (const id of ids) tombstoneSession(id, "retention", stamp);
         return ids;
+      })();
+    },
+
+    /** Removes what a deleted project leaves behind: tombstones, any other row of its sessions, and its settings row. */
+    purgeProject(projectId: string): void {
+      db.transaction(() => {
+        for (const table of [ENTRY_TABLE, CONTEXT_TABLE, OPERATION_TABLE, SESSION_TABLE]) db.query(`DELETE FROM ${table} WHERE projectId=?`).run(projectId);
+        deleteSetting.run(`project:${projectId}`);
       })();
     },
   };

@@ -18,7 +18,7 @@ import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
 import { createSessionSyncHttp } from "./session-sync/http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
 export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets>; sessionSync?: Partial<SessionSyncLimits> };
-const MAX_BODY = 32 * 1024 * 1024;
+const MAX_BODY = HUB_MAX_REQUEST_BYTES;
 function json(value: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers); h.set("Content-Type", "application/json; charset=utf-8"); h.set("Cache-Control", "no-store");
   h.set("X-Content-Type-Options", "nosniff"); return new Response(JSON.stringify(value), { status, headers: h });
@@ -46,6 +46,10 @@ async function readJson(request: Request, maxBytes = MAX_BODY): Promise<unknown>
     }
   } finally { reader.releaseLock(); }
   try { return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown; } catch { fail(400, "invalid-json", "Invalid JSON body"); }
+}
+/** A principal confined to a project list (a narrowed personal token) cannot write the project collection itself: a new project is outside every list. */
+function denyConfinedProjectWrite(actor: Principal, path: string[], method: string): void {
+  if (actor.projectIds !== undefined && path.length === 1 && path[0] === "projects" && method !== "GET") fail(403, "project-scope-denied", "A project-scoped principal cannot create projects");
 }
 function sessionSyncLimits(config: HubServerConfig): SessionSyncLimits {
   const limits = { ...DEFAULT_SESSION_SYNC_LIMITS, ...config.sessionSync };
@@ -154,8 +158,10 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     ...(config.workManagement?.observerFetch ? {observerFetch:config.workManagement.observerFetch} : {}),
     protectedValues, authenticate, checkOrigin, serialized, now });
   const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config) });
-  syncedSessions.sweepRetention();
-  const retentionTimer = setInterval(() => { if (!closed) void serialized(async () => { syncedSessions.sweepRetention(); }).catch(() => undefined); }, 60 * 60 * 1000);
+  syncedSessions.sweepRetentionAtStart();
+  const retentionTimer = setInterval(() => {
+    if (!closed) void syncedSessions.sweepRetention().catch((error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"));
+  }, 60 * 60 * 1000);
   retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
@@ -281,6 +287,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     // Synced-session routes answer a project outside the principal's scope with project-scope-denied, agents included.
     if (syncedSessions.owns(path) && path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
     authorizeAgentRequest(identity.actor, path, request.method);
+    denyConfinedProjectWrite(identity.actor, path, request.method);
     if (path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
     const syncedSessionsResponse = await syncedSessions.handle(request, path, identity); if (syncedSessionsResponse) return syncedSessionsResponse;
     const isProjectDeletion = path.length === 3 && path[0] === "projects" && path[2] === "deletion";
@@ -347,6 +354,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     return serialized(async () => {
       const currentIdentity = await authenticate(request);
       authorizeAgentRequest(currentIdentity.actor, path, request.method);
+      denyConfinedProjectWrite(currentIdentity.actor, path, request.method);
       if (currentIdentity.actor.projectIds && path[1] && !currentIdentity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
       if (isReviewReturn) {
         if (currentIdentity.actor.kind!=='human' || !['operator','reviewer'].includes(currentIdentity.actor.role)) fail(403,'human-required','This review action requires an authorized human');

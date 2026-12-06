@@ -4,9 +4,11 @@ import type { Principal } from "../contracts";
 import { fail } from "../domain";
 import {
   EMPTY_ARCHIVE_DIGEST,
+  SESSION_LIST_DEFAULT_LIMIT,
+  SESSION_LIST_MAX_LIMIT,
   canonicalJson,
-  contextDigest,
-  extendPrefixDigest,
+  contextDigestOfLineDigests,
+  extendPrefixDigestWith,
   type ArchiveResponse,
   type CreateSyncedSessionResponse,
   type DeleteSyncedSessionResponse,
@@ -15,7 +17,6 @@ import {
   type ListSyncedSessionsResponse,
   type ProjectSessionSyncSettings,
   type ReceiptResponse,
-  type SessionLine,
   type SessionSyncErrorCode,
   type SessionSyncLimits,
   type SessionTombstone,
@@ -26,9 +27,10 @@ import {
   type SyncedSession,
   type ContextResponse,
 } from "./contract";
-import { canSeeSession, decideSessionAccess, hasProjectAccess, isPersonalWriter, type Refusal, type SessionAction, type SessionTarget } from "./authorization";
+import { decideSessionAccess, hasProjectAccess, isPersonalWriter, type Refusal, type SessionAction, type SessionTarget } from "./authorization";
 import {
   checkContext,
+  checkLineDepth,
   checkLines,
   parseAppend,
   parseContextRequest,
@@ -38,9 +40,19 @@ import {
   parseReplace,
   parseSetVisibility,
   queryCount,
+  queryText,
   type RawContextUpload,
 } from "./requests";
-import { SessionSyncStorageError, type SessionLookup, type SessionSyncRepository } from "./storage";
+import {
+  PreparedLine,
+  RETENTION_SWEEP_BATCH,
+  SessionSyncStorageError,
+  decodeListCursor,
+  prepareLine,
+  type SessionLookup,
+  type SessionSyncRepository,
+  type StorageContext,
+} from "./storage";
 
 type Identity = { actor: Principal; cookie: boolean };
 
@@ -52,6 +64,8 @@ type Dependencies = {
   now: () => number;
   respond: (value: unknown, status?: number) => Response;
   limits: SessionSyncLimits;
+  /** Sessions one retention sweep turn tombstones; the default is `RETENTION_SWEEP_BATCH`. */
+  sweepBatchSize?: number;
 };
 
 /** A refusal with the structured error body of plan.md section 6. */
@@ -89,21 +103,15 @@ const countersOf = (value: SyncCounters): SyncCounters => ({
   contextDigest: value.contextDigest,
   uploadComplete: value.uploadComplete,
 });
-/** A line without its top-level `ts`, the rule of `canonicalLine`: the store restamps it on every flush, so a retry may differ in it only. */
-const withoutTimestamp = (line: unknown): unknown => {
-  if (line === null || typeof line !== "object" || Array.isArray(line)) return line;
-  const { ts: _writeTimestamp, ...rest } = line as Record<string, unknown>;
-  return rest;
-};
-function withoutWriteTimestamps(body: unknown): unknown {
-  const source = body as { lines?: unknown[]; context?: { lines: unknown[] } };
-  return {
-    ...source,
-    ...(source.lines ? { lines: source.lines.map(withoutTimestamp) } : {}),
-    ...(source.context ? { context: { ...source.context, lines: source.context.lines.map(withoutTimestamp) } } : {}),
-  };
+/** Which module route a path is; `unknown-session-sync` is a path under `session-sync` the module answers 404 itself. */
+type Route = "hub-settings" | "project-settings" | "unknown-session-sync" | "sessions";
+
+function classify(path: string[]): Route | undefined {
+  if (path[0] === "session-sync" && path[1] === "settings" && path.length === 2) return "hub-settings";
+  if (path[0] !== "projects") return undefined;
+  if (path[2] === "session-sync") return path[3] === "settings" && path.length === 4 ? "project-settings" : "unknown-session-sync";
+  return path[2] === "synced-sessions" ? "sessions" : undefined;
 }
-const lineBytes = (line: unknown): number => Buffer.byteLength(JSON.stringify(line), "utf8");
 
 /**
  * The synced-session routes and the session-sync settings routes. `handle`
@@ -113,6 +121,7 @@ const lineBytes = (line: unknown): number => Buffer.byteLength(JSON.stringify(li
  */
 export function createSessionSyncHttp(dependencies: Dependencies) {
   const { store, authenticate, checkOrigin, serialized, now, respond, limits } = dependencies;
+  const sweepBatchSize = dependencies.sweepBatchSize ?? RETENTION_SWEEP_BATCH;
   const repository = store.sessionSync;
   const stamp = (): string => new Date(now()).toISOString();
 
@@ -159,11 +168,17 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     return current.actor;
   }
 
-  /** One mutation: queued, re-authenticated, atomic. A refusal thrown inside rolls everything back. */
+  /**
+   * One mutation: queued, re-authenticated, atomic. A refusal thrown inside rolls everything back.
+   * The project is looked up again inside the queue: it may have been deleted while the request waited.
+   */
   function mutation(request: Request, identity: Identity, projectId: string | undefined, action: (actor: Principal) => Response): Promise<Response> {
     return serialized(async () => {
       const actor = await reauthenticate(request, identity, projectId);
-      return store.workTransaction(() => action(actor));
+      return store.workTransaction(() => {
+        if (projectId !== undefined) requireProject(projectId);
+        return action(actor);
+      });
     });
   }
 
@@ -196,6 +211,9 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
 
   // -- uploads ---------------------------------------------------------------
 
+  /** What an upload needs of its lines, worked out once before the mutation queue is taken. */
+  type Preparation = { lines: PreparedLine[]; contextLines: PreparedLine[]; requestDigest: string };
+
   type Upload = {
     kind: "append" | "replace" | "context";
     operationId: string;
@@ -203,18 +221,44 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     expectedGeneration: number;
     expectedNextSeq?: number;
     expectedPrefixDigest?: string;
-    lines: unknown[];
     resultPrefixDigest?: string;
+    /** `lines` as sent, for the object check that comes after the limits. */
+    rawLines: unknown[];
     context?: RawContextUpload;
-    body: unknown;
-    run: (checked: { lines: SessionLine[]; context: ReturnType<typeof checkContext> | undefined }, operation: { operationId: string; requestDigest: string }, at: string) => SyncReceipt;
+    prepared: Preparation;
+    run: (checked: { lines: PreparedLine[]; context: StorageContext | undefined }, operation: { operationId: string; requestDigest: string }, at: string) => SyncReceipt;
   };
+
+  const sum = (lines: readonly PreparedLine[]): number => lines.reduce((total, line) => total + line.bytes, 0);
+
+  /**
+   * Serialises, canonicalises and digests every line once. The request digest is
+   * the SHA-256 of the canonical JSON of `{ route, body }` where the elements of
+   * `lines` and `context.lines` are replaced by their line digests, which leave
+   * out the write timestamp.
+   */
+  function prepare(kind: Upload["kind"], parsed: { lines?: unknown[]; context?: RawContextUpload }): Preparation {
+    const rawLines = parsed.lines ?? [];
+    const rawContextLines = parsed.context?.lines ?? [];
+    // Depth first: serialising a line nested thousands of levels deep overflows the stack.
+    checkLineDepth(rawLines, "lines");
+    checkLineDepth(rawContextLines, "context.lines");
+    const lines = rawLines.map(prepareLine);
+    const contextLines = rawContextLines.map(prepareLine);
+    const folded = {
+      ...parsed,
+      ...(parsed.lines === undefined ? {} : { lines: lines.map((line) => line.digest) }),
+      ...(parsed.context === undefined ? {} : { context: { ...parsed.context, lines: contextLines.map((line) => line.digest) } }),
+    };
+    return { lines, contextLines, requestDigest: sha256(canonicalJson({ route: kind, body: folded })) };
+  }
 
   /** Steps 1 to 11 of plan.md section 6, inside the caller's transaction. */
   function applyUpload(actor: Principal, projectId: string, sessionId: string, upload: Upload): Response {
     const action: SessionAction = upload.kind;
     const session = authorizeSession(actor, projectId, sessionId, action, upload.installationId);
-    const requestDigest = sha256(canonicalJson({ route: upload.kind, body: withoutWriteTimestamps(upload.body) }));
+    const { prepared, context: rawContext } = upload;
+    const { requestDigest } = prepared;
     const prior = repository.receipts.get(sessionId, upload.operationId);
     if (prior) {
       if (prior.requestDigest !== requestDigest) refuse(409, "idempotency-conflict", "Operation id was already used for another payload");
@@ -222,25 +266,28 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     }
     requireSyncEnabled(projectId);
     const counters = countersOf(session);
-    for (const entry of [...upload.lines, ...(upload.context?.lines ?? [])]) {
-      const size = lineBytes(entry);
-      if (size > limits.maxLineBytes) refuse(413, "sync-limit-exceeded", "A line exceeds the session sync line limit", { limit: { kind: "line-bytes", max: limits.maxLineBytes, actual: size } });
+    for (const line of [...prepared.lines, ...prepared.contextLines]) {
+      if (line.bytes > limits.maxLineBytes) refuse(413, "sync-limit-exceeded", "A line exceeds the session sync line limit", { limit: { kind: "line-bytes", max: limits.maxLineBytes, actual: line.bytes } });
     }
-    const archiveLines = (upload.kind === "append" ? counters.nextSeq : 0) + upload.lines.length;
+    const archiveLines = (upload.kind === "append" ? counters.nextSeq : 0) + prepared.lines.length;
     if (archiveLines > limits.maxArchiveLines) refuse(413, "sync-limit-exceeded", "The archive would exceed the session sync line limit", { limit: { kind: "archive-lines", max: limits.maxArchiveLines, actual: archiveLines } });
+    const usage = repository.ownerBytes(sessionId, { kind: upload.kind, lineBytes: sum(prepared.lines), ...(rawContext === undefined ? {} : { contextBytes: sum(prepared.contextLines) }) });
+    if (usage && usage.projected > limits.maxOwnerBytes && usage.projected > usage.current)
+      refuse(413, "sync-limit-exceeded", "The owner would exceed the session sync storage budget", { limit: { kind: "owner-bytes", max: limits.maxOwnerBytes, actual: usage.projected } });
     const stale =
       upload.expectedGeneration !== counters.generation ||
       (upload.kind === "append" && (upload.expectedNextSeq !== counters.nextSeq || upload.expectedPrefixDigest !== counters.prefixDigest)) ||
-      (upload.context !== undefined && upload.context.contextVersion !== counters.contextVersion + 1);
+      (rawContext !== undefined && rawContext.contextVersion !== counters.contextVersion + 1);
     if (stale) refuse(409, "stale-expectation", "The session moved on; refresh its counters and retry", { current: counters });
-    const lines = checkLines(upload.lines, "lines");
-    const context = upload.context ? checkContext(upload.context) : undefined;
+    checkLines(upload.rawLines, "lines");
+    const context = rawContext ? checkContext(rawContext) : undefined;
     if (upload.resultPrefixDigest !== undefined) {
-      const computed = lines.reduce((digest, line) => extendPrefixDigest(digest, line), upload.kind === "append" ? counters.prefixDigest : EMPTY_ARCHIVE_DIGEST);
+      const computed = prepared.lines.reduce((digest, line) => extendPrefixDigestWith(digest, line.digest), upload.kind === "append" ? counters.prefixDigest : EMPTY_ARCHIVE_DIGEST);
       if (computed !== upload.resultPrefixDigest) refuse(400, "digest-mismatch", "resultPrefixDigest does not match the uploaded lines");
     }
-    if (context?.digest !== undefined && context.digest !== contextDigest(context.lines)) refuse(400, "digest-mismatch", "context.digest does not match the uploaded context lines");
-    return respond({ receipt: upload.run({ lines, context }, { operationId: upload.operationId, requestDigest }, stamp()) } satisfies ReceiptResponse);
+    if (context?.digest !== undefined && context.digest !== contextDigestOfLineDigests(prepared.contextLines.map((line) => line.digest))) refuse(400, "digest-mismatch", "context.digest does not match the uploaded context lines");
+    const stored = context === undefined ? undefined : { contextVersion: context.contextVersion, lines: prepared.contextLines };
+    return respond({ receipt: upload.run({ lines: prepared.lines, context: stored }, { operationId: upload.operationId, requestDigest }, stamp()) } satisfies ReceiptResponse);
   }
 
   async function upload(request: Request, identity: Identity, projectId: string, sessionId: string, kind: Upload["kind"]): Promise<Response> {
@@ -249,8 +296,8 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     if (kind === "append") {
       const parsed = parseAppend(body);
       prepared = {
-        kind, body: parsed, operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration,
-        expectedNextSeq: parsed.expectedNextSeq, expectedPrefixDigest: parsed.expectedPrefixDigest, lines: parsed.lines,
+        kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration,
+        expectedNextSeq: parsed.expectedNextSeq, expectedPrefixDigest: parsed.expectedPrefixDigest, rawLines: parsed.lines,
         ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
         ...(parsed.context === undefined ? {} : { context: parsed.context }),
         run: (checked, operation, at) =>
@@ -264,7 +311,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     } else if (kind === "replace") {
       const parsed = parseReplace(body);
       prepared = {
-        kind, body: parsed, operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, lines: parsed.lines, context: parsed.context,
+        kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, rawLines: parsed.lines, context: parsed.context,
         ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
         run: (checked, operation, at) =>
           repository.replace(sessionId, { lines: checked.lines, context: checked.context!, meta: parsed.meta, operation, now: at, ...(parsed.more === undefined ? {} : { more: parsed.more }) }),
@@ -272,7 +319,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     } else {
       const parsed = parseContextRequest(body);
       prepared = {
-        kind, body: parsed, operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, lines: [], context: parsed.context,
+        kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, rawLines: [], context: parsed.context,
         run: (checked, operation, at) => repository.putContext(sessionId, { context: checked.context!, operation, now: at }),
       };
     }
@@ -298,9 +345,18 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     });
   }
 
-  function list(identity: Identity, projectId: string): Response {
-    const sessions = repository.listByProject(projectId).filter((session) => canSeeSession(identity.actor, session));
-    return respond({ sessions } satisfies ListSyncedSessionsResponse);
+  function list(request: Request, identity: Identity, projectId: string): Response {
+    const params = new URL(request.url).searchParams;
+    const requested = queryCount(params, "limit", 1);
+    const cursor = queryText(params, "cursor", 400);
+    const after = cursor === undefined ? undefined : decodeListCursor(cursor);
+    if (cursor !== undefined && after === undefined) fail(400, "invalid-request", "cursor is not a cursor this Hub issued");
+    const page = repository.listByProject(projectId, {
+      viewerId: identity.actor.id,
+      limit: Math.min(requested ?? SESSION_LIST_DEFAULT_LIMIT, SESSION_LIST_MAX_LIMIT),
+      ...(after === undefined ? {} : { after }),
+    });
+    return respond(page satisfies ListSyncedSessionsResponse);
   }
 
   function readArchive(request: Request, identity: Identity, projectId: string, sessionId: string): Response {
@@ -345,7 +401,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     const method = request.method;
     const wrongMethod = (): never => fail(405, "method-not-allowed", "Unsupported method");
     if (path.length === 3) {
-      if (method === "GET") return list(identity, projectId);
+      if (method === "GET") return list(request, identity, projectId);
       return method === "POST" ? create(request, identity, projectId) : wrongMethod();
     }
     const sessionId = path[3]!;
@@ -428,24 +484,29 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
   const failureResponse = (error: SyncRefusal): Response =>
     respond({ error: { code: error.code, message: error.message, ...error.extra } }, error.status);
 
+  /** Tombstones one batch of the sessions past the Hub retention, synchronously; the caller serializes it when requests may be running. */
+  function sweepBatch(at: Date): number {
+    return store.workTransaction(() => repository.sweepRetention(at, sweepBatchSize)).length;
+  }
+
   return {
     /** Whether the path belongs to this module (the server uses it to place the project-scope check). */
     owns(path: string[]): boolean {
-      return (path[0] === "projects" && (path[2] === "synced-sessions" || (path[2] === "session-sync" && path[3] === "settings" && path.length === 4))) || (path[0] === "session-sync" && path[1] === "settings" && path.length === 2);
+      const route = classify(path);
+      return route !== undefined && route !== "unknown-session-sync";
     },
 
     async handle(request: Request, path: string[], identity: Identity): Promise<Response | undefined> {
       try {
-        if (path[0] === "session-sync" && path[1] === "settings" && path.length === 2) return await hubSettingsRoute(request, identity);
-        if (path[0] === "projects" && path[2] === "session-sync") {
-          if (path[3] !== "settings" || path.length !== 4) return fail(404, "not-found", "Route not found");
-          return await projectSettingsRoute(request, identity, path[1]!);
+        switch (classify(path)) {
+          case "hub-settings": return await hubSettingsRoute(request, identity);
+          case "project-settings": return await projectSettingsRoute(request, identity, path[1]!);
+          case "unknown-session-sync": return fail(404, "not-found", "Route not found");
+          case "sessions":
+            requireProject(path[1]!);
+            return await sessions(request, path, identity);
+          default: return undefined;
         }
-        if (path[0] === "projects" && path[2] === "synced-sessions") {
-          requireProject(path[1]!);
-          return await sessions(request, path, identity);
-        }
-        return undefined;
       } catch (error) {
         if (error instanceof SyncRefusal) return failureResponse(error);
         if (error instanceof SessionSyncStorageError && error.kind === "not-found") return failureResponse(new SyncRefusal(404, "not-found", REFUSAL_MESSAGES["not-found"]));
@@ -453,9 +514,24 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       }
     },
 
-    /** Tombstones the sessions past the Hub retention. Synchronous; the caller serializes it when requests may be running. */
-    sweepRetention(at: Date = new Date(now())): string[] {
-      return store.workTransaction(() => repository.sweepRetention(at));
+    /** Startup sweep: every batch in turn, no requests are running yet. Returns the sessions tombstoned. */
+    sweepRetentionAtStart(at: Date = new Date(now())): number {
+      let total = 0;
+      while (true) {
+        const swept = sweepBatch(at);
+        total += swept;
+        if (swept < sweepBatchSize) return total;
+      }
+    },
+
+    /** Tombstones the sessions past the Hub retention in batches, each in its own turn of the mutation queue so requests run between them. Returns the sessions tombstoned. */
+    async sweepRetention(at: Date = new Date(now())): Promise<number> {
+      let total = 0;
+      while (true) {
+        const swept = await serialized(async () => sweepBatch(at));
+        total += swept;
+        if (swept < sweepBatchSize) return total;
+      }
     },
   };
 }

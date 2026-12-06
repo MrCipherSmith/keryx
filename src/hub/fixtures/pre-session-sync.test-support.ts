@@ -2,7 +2,9 @@
 // (branch docs/hub-session-sync, the base of the session-sync flow), BEFORE any session-sync table existed.
 // Produced by running that commit's createHubApplication with per-person sign-in: a person signed in, created a
 // project, imported one document and stored a preference; the store was then closed and reopened by the same code
-// (a fixed point: nothing changed) and dumped. Identities are placeholders; throwaway tokens are not in the dump.
+// (a fixed point: nothing changed) and dumped. Identities are placeholders and no sign-in credential or
+// personal token is in the dump. The one secret-shaped row, `cursor-secret` in hub_work_settings, is a random value the
+// store generated for that throwaway database; it protected nothing and is kept only because the dump is frozen.
 // Never update this file: it is the proof that opening an old database with newer code changes nothing it held.
 export type FrozenValue = null | number | string | { $blob: string };
 export type FrozenSchemaEntry = { type: string; name: string; sql: string };

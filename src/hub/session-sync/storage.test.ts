@@ -17,6 +17,9 @@ import {
   SESSION_SYNC_TABLES,
   SessionSyncStorageError,
   migrateSessionSync,
+  PreparedLine,
+  decodeListCursor,
+  prepareLine,
   sessionSyncRepository,
   type CreateSessionInput,
   type SessionSyncRepository,
@@ -80,29 +83,27 @@ describe("create and read", () => {
     expect(otherInstallation.kind).toBe("created");
     const otherOwner = repo.createOrGet(create({ owner: { id: "owner-2", label: "other@example.com" } }));
     expect(otherOwner.kind).toBe("created");
-    expect(repo.listByProject("project-1")).toHaveLength(3);
+    expect(repo.listByProject("project-1").sessions).toHaveLength(3);
   });
 
   test("lists live sessions of one project, newest sync first", () => {
     const a = created({ now: T0 });
     const b = created({ now: T1, origin: { installationId: "install-1", localSessionId: "local-2", machineLabel: "laptop", projectPath: "/work/example" } });
     created({ projectId: "project-2" });
-    expect(repo.listByProject("project-1").map((s) => s.id)).toEqual([b.id, a.id]);
+    expect(repo.listByProject("project-1").sessions.map((s) => s.id)).toEqual([b.id, a.id]);
   });
 
-  test("counters returns the current counters in one read", () => {
+  test("a visibility update changes only the visibility", () => {
     const session = created();
-    repo.append(session.id, { lines: lines(2), operation: op(1), now: T1 });
-    expect(repo.counters(session.id)).toEqual({ generation: 0, nextSeq: 2, prefixDigest: fold(EMPTY_ARCHIVE_DIGEST, lines(2)), contextVersion: 0, contextDigest: EMPTY_CONTEXT_DIGEST, uploadComplete: true });
-    expect(repo.counters("missing")).toBeUndefined();
+    expect(repo.setVisibility(session.id, "project")).toEqual({ ...session, visibility: "project" });
   });
 
-  test("visibility and metadata updates change only their fields", () => {
+  test("an append and its metadata replace the metadata as a whole and keep the counters", () => {
     const session = created();
-    expect(repo.setVisibility(session.id, "project").visibility).toBe("project");
-    const updated = repo.updateMeta(session.id, { ...meta("Renamed"), parentSessionId: "parent-1" }, T1);
-    expect(updated).toMatchObject({ title: "Renamed", parentSessionId: "parent-1", visibility: "project", syncedAt: T1, nextSeq: 0 });
-    expect(repo.updateMeta(session.id, meta("Renamed"), T1).parentSessionId).toBeUndefined();
+    repo.append(session.id, { lines: lines(2), meta: { ...meta("Renamed"), parentSessionId: "parent-1" }, operation: op(1), now: T1 });
+    expect(repo.get(session.id)).toMatchObject({ session: { title: "Renamed", parentSessionId: "parent-1", syncedAt: T1, nextSeq: 2, prefixDigest: fold(EMPTY_ARCHIVE_DIGEST, lines(2)), contextVersion: 0, contextDigest: EMPTY_CONTEXT_DIGEST, uploadComplete: true } });
+    repo.append(session.id, { lines: [], meta: meta("Renamed"), operation: op(2), now: T1 });
+    expect((repo.get(session.id) as { session: { parentSessionId?: string } }).session.parentSessionId).toBeUndefined();
   });
 });
 
@@ -137,7 +138,7 @@ describe("append", () => {
     const session = created();
     expect(() => repo.append(session.id, { lines: lines(2), context: { contextVersion: 5, lines: [] }, operation: op(1), now: T1 })).toThrow(SessionSyncStorageError);
     expect(entryCount(session.id)).toBe(0);
-    expect(repo.counters(session.id)).toMatchObject({ nextSeq: 0, prefixDigest: EMPTY_ARCHIVE_DIGEST });
+    expect(repo.get(session.id)).toMatchObject({ session: { nextSeq: 0, prefixDigest: EMPTY_ARCHIVE_DIGEST } });
     expect(repo.receipts.get(session.id, "op-1")).toBeUndefined();
   });
 
@@ -204,6 +205,35 @@ describe("archive pages", () => {
     expect(repo.readArchive(s.id, { maxResponseBytes: 1 })!.lines).toHaveLength(1);
   });
 
+  test("reads only the lines the page returns, whatever the row count", () => {
+    const bodies: string[] = [];
+    const wrap = <T extends object>(statement: T): T => new Proxy(statement, {
+      get(target, property) {
+        const value = Reflect.get(target, property) as unknown;
+        if (typeof value !== "function") return value;
+        if (property === "all" || property === "get") {
+          return (...args: unknown[]) => {
+            const result = (value as (...a: unknown[]) => unknown).apply(target, args);
+            for (const row of Array.isArray(result) ? result : [result]) if (row && typeof (row as { body?: unknown }).body === "string") bodies.push((row as { body: string }).body);
+            return result;
+          };
+        }
+        return value.bind(target);
+      },
+    });
+    const spied = sessionSyncRepository({ query: (sql: string) => wrap(db.query(sql)), exec: db.exec.bind(db), transaction: db.transaction.bind(db) } as unknown as Database);
+    const outcome = spied.createOrGet(create({ origin: { installationId: "install-9", localSessionId: "local-9", machineLabel: "laptop", projectPath: "/work/example" } }));
+    if (outcome.kind !== "created") throw new Error("expected created");
+    const big = Array.from({ length: 40 }, (_, i) => ({ type: "message", index: i, text: "x".repeat(10_000) }));
+    spied.append(outcome.session.id, { lines: big, operation: op(1), now: T1 });
+    bodies.length = 0;
+    const page = spied.readArchive(outcome.session.id, { limit: 2000, maxResponseBytes: 35_000 })!;
+    expect(page.lines.length).toBeGreaterThan(1);
+    expect(page.lines.length).toBeLessThan(5);
+    expect(page.hasMore).toBe(true);
+    expect(bodies.filter((body) => body.includes("x".repeat(1000)))).toHaveLength(page.lines.length);
+  });
+
   test("clamps the limit", () => {
     const s = filled();
     expect(repo.readArchive(s.id, { limit: 0 })!.lines).toHaveLength(1);
@@ -215,8 +245,9 @@ describe("receipts", () => {
   test("keeps the most recent 256 per session and one session's receipts never touch another's", () => {
     const a = created();
     const b = created({ origin: { installationId: "install-1", localSessionId: "local-9", machineLabel: "laptop", projectPath: "/work/example" } });
-    repo.receipts.put(b.id, op("b"), 0);
-    for (let i = 0; i < RECEIPTS_KEPT_PER_SESSION + 20; i++) repo.receipts.put(a.id, op(i), 0);
+    const receipt = (id: string, operation: ReturnType<typeof op>) => repo.append(id, { lines: [], operation, now: T1 });
+    receipt(b.id, op("b"));
+    for (let i = 0; i < RECEIPTS_KEPT_PER_SESSION + 20; i++) receipt(a.id, op(i));
     expect(repo.receipts.get(a.id, "op-0")).toBeUndefined();
     expect(repo.receipts.get(a.id, "op-19")).toBeUndefined();
     expect(repo.receipts.get(a.id, "op-20")).toBeDefined();
@@ -227,8 +258,8 @@ describe("receipts", () => {
 
   test("an operation id gets one receipt", () => {
     const s = created();
-    repo.receipts.put(s.id, op(1), 0);
-    expect(() => repo.receipts.put(s.id, op(1), 0)).toThrow(expect.objectContaining({ kind: "invariant" }));
+    repo.append(s.id, { lines: [], operation: op(1), now: T1 });
+    expect(() => repo.append(s.id, { lines: [], operation: op(1), now: T1 })).toThrow(expect.objectContaining({ kind: "invariant" }));
   });
 });
 
@@ -243,7 +274,7 @@ describe("tombstone", () => {
     expect(repo.tombstone(s.id, "retention", "2027-01-01T00:00:00.000Z")).toEqual(tombstone);
     expect(repo.get(s.id)).toEqual({ kind: "tombstone", tombstone });
     expect(repo.tombstone("missing", "owner", T1)).toBeUndefined();
-    expect(repo.listByProject("project-1")).toEqual([]);
+    expect(repo.listByProject("project-1").sessions).toEqual([]);
     expect(JSON.stringify(repo.get(s.id))).not.toContain("originKey");
   });
 
@@ -255,12 +286,10 @@ describe("tombstone", () => {
       () => repo.replace(s.id, { lines: [], context: { contextVersion: 1, lines: [] }, meta: meta(), operation: op(2), now: T1 }),
       () => repo.putContext(s.id, { context: { contextVersion: 1, lines: [] }, operation: op(3), now: T1 }),
       () => repo.setVisibility(s.id, "project"),
-      () => repo.receipts.put(s.id, op(4), 0),
     ]) expect(attempt).toThrow(expect.objectContaining({ kind: "tombstoned" }));
     expect(entryCount(s.id)).toBe(0);
     expect(repo.readArchive(s.id)).toBeUndefined();
     expect(repo.readContext(s.id)).toBeUndefined();
-    expect(repo.counters(s.id)).toBeUndefined();
     expect(repo.createOrGet(create({ now: T1 }))).toEqual({ kind: "tombstoned", tombstone: { id: s.id, projectId: "project-1", ownerId: "owner-1", deleted: true, deletedAt: T1, deletedBy: "owner" } });
   });
 });
@@ -301,7 +330,159 @@ describe("retention sweep", () => {
   });
 });
 
+describe("prepared lines", () => {
+  test("a prepared line stores and digests exactly as the plain line does", () => {
+    const [first, second] = [created(), created({ origin: { installationId: "install-1", localSessionId: "local-2", machineLabel: "laptop", projectPath: "/work/example" } })];
+    const plain = lines(3);
+    const a = repo.append(first.id, { lines: plain, context: { contextVersion: 1, lines: lines(2) }, operation: op(1), now: T1 });
+    const b = repo.append(second.id, { lines: plain.map(prepareLine), context: { contextVersion: 1, lines: lines(2).map(prepareLine) }, operation: op(1), now: T1 });
+    expect({ ...b, sessionId: first.id }).toEqual(a);
+    expect(repo.readArchive(second.id)).toEqual(repo.readArchive(first.id));
+    expect(repo.readContext(second.id)).toEqual(repo.readContext(first.id));
+    expect(prepareLine(plain[0])).toBeInstanceOf(PreparedLine);
+    expect(prepareLine(plain[0]).bytes).toBe(Buffer.byteLength(JSON.stringify(plain[0])));
+  });
+});
+
+describe("owner byte accounting", () => {
+  const size = (all: readonly SessionLine[]) => all.reduce((total, line) => total + Buffer.byteLength(JSON.stringify(line)), 0);
+  const second = () => created({ origin: { installationId: "install-1", localSessionId: "local-2", machineLabel: "laptop", projectPath: "/work/example" } });
+
+  test("sums the stored lines and context of every session of the owner, and nothing of another owner", () => {
+    const a = created();
+    const b = second();
+    const other = created({ owner: { id: "owner-2", label: "other@example.com" } });
+    repo.append(a.id, { lines: lines(3), context: { contextVersion: 1, lines: lines(2) }, operation: op(1), now: T1 });
+    repo.append(b.id, { lines: lines(1), operation: op(2), now: T1 });
+    repo.append(other.id, { lines: lines(5), operation: op(3), now: T1 });
+    const expected = size(lines(3)) + size(lines(2)) + size(lines(1));
+    expect(repo.ownerBytes(a.id, { kind: "append", lineBytes: 0 })).toEqual({ current: expected, projected: expected });
+  });
+
+  test("projects an append, a replace and a context upload against what the session holds now", () => {
+    const a = created();
+    repo.append(a.id, { lines: lines(3), context: { contextVersion: 1, lines: lines(2) }, operation: op(1), now: T1 });
+    const entries = size(lines(3));
+    const context = size(lines(2));
+    const current = entries + context;
+    expect(repo.ownerBytes(a.id, { kind: "append", lineBytes: 100 })).toEqual({ current, projected: current + 100 });
+    expect(repo.ownerBytes(a.id, { kind: "append", lineBytes: 100, contextBytes: 7 })).toEqual({ current, projected: entries + 100 + 7 });
+    expect(repo.ownerBytes(a.id, { kind: "replace", lineBytes: 10, contextBytes: 4 })).toEqual({ current, projected: 14 });
+    expect(repo.ownerBytes(a.id, { kind: "context", lineBytes: 0, contextBytes: 9 })).toEqual({ current, projected: entries + 9 });
+    expect(repo.ownerBytes("missing", { kind: "append", lineBytes: 1 })).toBeUndefined();
+  });
+
+  test("follows a replace and frees a tombstoned session", () => {
+    const a = created();
+    const b = second();
+    repo.append(a.id, { lines: lines(4), operation: op(1), now: T1 });
+    repo.append(b.id, { lines: lines(2), operation: op(2), now: T1 });
+    repo.replace(a.id, { lines: lines(1), context: { contextVersion: 1, lines: [] }, meta: meta(), operation: op(3), now: T1 });
+    expect(repo.ownerBytes(b.id, { kind: "append", lineBytes: 0 })!.current).toBe(size(lines(1)) + size(lines(2)));
+    repo.tombstone(a.id, "owner", T1);
+    expect(repo.ownerBytes(b.id, { kind: "append", lineBytes: 0 })!.current).toBe(size(lines(2)));
+    expect(repo.ownerBytes(a.id, { kind: "append", lineBytes: 0 })).toBeUndefined();
+  });
+
+  test("the counters never reach a client", () => {
+    const a = created();
+    repo.append(a.id, { lines: lines(1), operation: op(1), now: T1 });
+    expect(JSON.stringify([repo.get(a.id), repo.listByProject("project-1")])).not.toMatch(/entryBytes|contextBytes|originKey/);
+  });
+});
+
+describe("project list pages", () => {
+  const origin = (n: number) => ({ installationId: "install-1", localSessionId: `local-${n}`, machineLabel: "laptop", projectPath: "/work/example" });
+  const stamp = (n: number) => `2026-12-01T10:00:0${n}.000Z`;
+
+  test("pages newest first with an opaque cursor and no overlap", () => {
+    const made = [0, 1, 2, 3, 4].map((n) => created({ now: stamp(n), origin: origin(n) }).id);
+    const newest = [...made].reverse();
+    const first = repo.listByProject("project-1", { limit: 2 });
+    expect(first.sessions.map((s) => s.id)).toEqual(newest.slice(0, 2));
+    expect(first.nextCursor).toBeString();
+    const second = repo.listByProject("project-1", { limit: 2, after: decodeListCursor(first.nextCursor!)! });
+    expect(second.sessions.map((s) => s.id)).toEqual(newest.slice(2, 4));
+    const third = repo.listByProject("project-1", { limit: 2, after: decodeListCursor(second.nextCursor!)! });
+    expect(third.sessions.map((s) => s.id)).toEqual(newest.slice(4));
+    expect(third.nextCursor).toBeUndefined();
+    expect(repo.listByProject("project-1", { limit: 5 }).nextCursor).toBeUndefined();
+  });
+
+  test("ties on syncedAt are ordered by id and still page without gaps", () => {
+    const ids = [0, 1, 2, 3].map((n) => created({ now: stamp(0), origin: origin(n) }).id).sort();
+    const seen: string[] = [];
+    let after: ReturnType<typeof decodeListCursor>;
+    for (let guard = 0; guard < 10; guard += 1) {
+      const page = repo.listByProject("project-1", { limit: 3, ...(after ? { after } : {}) });
+      seen.push(...page.sessions.map((s) => s.id));
+      if (!page.nextCursor) break;
+      after = decodeListCursor(page.nextCursor);
+    }
+    expect(seen).toEqual(ids);
+  });
+
+  test("filters visibility in SQL so a page is full of what the viewer may see", () => {
+    for (let n = 0; n < 6; n += 1) created({ now: stamp(n), origin: origin(n), visibility: "private" });
+    const shared = created({ now: stamp(0), origin: origin(9), visibility: "project", owner: { id: "owner-2", label: "o2" } }).id;
+    const mine = created({ now: stamp(1), origin: origin(10), visibility: "private", owner: { id: "owner-3", label: "o3" } }).id;
+    const page = repo.listByProject("project-1", { viewerId: "owner-3", limit: 2 });
+    expect(page.sessions.map((s) => s.id)).toEqual([mine, shared]);
+    expect(page.nextCursor).toBeUndefined();
+    expect(repo.listByProject("project-1", { viewerId: "owner-1" }).sessions).toHaveLength(7);
+  });
+
+  test("a cursor is only what this module wrote", () => {
+    expect(decodeListCursor("not a cursor")).toBeUndefined();
+    expect(decodeListCursor(Buffer.from(JSON.stringify({ a: 1 })).toString("base64url"))).toBeUndefined();
+  });
+});
+
+describe("retention sweep batches", () => {
+  test("tombstones at most `limit` sessions per call and reports them", () => {
+    const ids = [0, 1, 2, 3, 4].map((n) => created({ now: "2026-10-01T00:00:00.000Z", origin: { installationId: "install-1", localSessionId: `local-${n}`, machineLabel: "laptop", projectPath: "/work/example" } }).id).sort();
+    repo.settings.updateHub({ retentionDays: 30 });
+    const now = new Date("2026-12-01T00:00:00.000Z");
+    expect(repo.sweepRetention(now, 2)).toEqual(ids.slice(0, 2));
+    expect(repo.sweepRetention(now, 2)).toEqual(ids.slice(2, 4));
+    expect(repo.sweepRetention(now, 2)).toEqual(ids.slice(4));
+    expect(repo.sweepRetention(now, 2)).toEqual([]);
+  });
+});
+
+describe("project purge", () => {
+  test("removes tombstones and the project setting of a deleted project and nothing of another", () => {
+    const gone = created();
+    const kept = created({ projectId: "project-2" });
+    repo.tombstone(gone.id, "owner", T1);
+    repo.settings.setProject("project-1", false);
+    repo.settings.setProject("project-2", false);
+    repo.purgeProject("project-1");
+    expect(repo.get(gone.id)).toBeUndefined();
+    expect(repo.settings.project("project-1")).toEqual({ enabled: true });
+    expect(repo.settings.project("project-2")).toEqual({ enabled: false });
+    expect(repo.get(kept.id)).toMatchObject({ kind: "session" });
+    expect(db.query("SELECT count(*) AS n FROM synced_session WHERE projectId='project-1'").get()).toEqual({ n: 0 });
+  });
+});
+
 describe("through the Hub store", () => {
+  test("deleting an empty project removes its tombstones and its sync setting", () => {
+    const dir = mkdtempSync(join(tmpdir(), "session-sync-purge-"));
+    const store = openHubStore(dir);
+    try {
+      const outcome = store.sessionSync.createOrGet(create());
+      if (outcome.kind !== "created") throw new Error("expected created");
+      store.sessionSync.tombstone(outcome.session.id, "owner", T1);
+      store.sessionSync.settings.setProject("project-1", false);
+      store.removeEmptyProject(store.load(), "project-1");
+      expect(store.sessionSync.get(outcome.session.id)).toBeUndefined();
+      expect(store.sessionSync.settings.project("project-1").enabled).toBe(true);
+    } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("through the Hub store (retained history)", () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "session-sync-store-")); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));

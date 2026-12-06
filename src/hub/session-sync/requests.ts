@@ -1,5 +1,6 @@
 import { fail } from "../domain";
 import {
+  LINE_MAX_DEPTH,
   RETENTION_DAYS_MAX,
   RETENTION_DAYS_MIN,
   type AppendRequest,
@@ -106,8 +107,24 @@ function parseContext(value: unknown): RawContextUpload {
   return context;
 }
 
-/** An archive or context line is a JSON object without the fields the client must have removed. */
+/** Whether `value` nests containers deeper than `remaining`; the recursion stops at that depth, so a hostile line cannot exhaust the stack. */
+function nestsDeeperThan(value: unknown, remaining: number): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (remaining <= 0) return true;
+  for (const child of Array.isArray(value) ? value : Object.values(value)) if (nestsDeeperThan(child, remaining - 1)) return true;
+  return false;
+}
+
+/** 400 `invalid-request` for a line nested deeper than `LINE_MAX_DEPTH`. Run before anything serialises or canonicalises a line. */
+export function checkLineDepth(lines: readonly unknown[], what: string): void {
+  for (const [index, entry] of lines.entries()) {
+    if (nestsDeeperThan(entry, LINE_MAX_DEPTH)) invalid(`${what}[${index}] is nested deeper than ${LINE_MAX_DEPTH} levels`);
+  }
+}
+
+/** An archive or context line is a JSON object without the fields the client must have removed, nested at most `LINE_MAX_DEPTH` levels. */
 export function checkLines(lines: readonly unknown[], what: string): SessionLine[] {
+  checkLineDepth(lines, what);
   for (const [index, entry] of lines.entries()) {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return fail(400, "forbidden-field", `${what}[${index}] must be a JSON object`);
     const key = FORBIDDEN_LINE_KEYS.find((name) => Object.hasOwn(entry, name));
@@ -196,6 +213,15 @@ export function parseHubSettings(value: unknown): UpdateHubSessionSyncSettingsRe
 
 export function parseProjectSettings(value: unknown): UpdateProjectSessionSyncSettingsRequest {
   return { enabled: flag(record(value, "Request", ["enabled"]).enabled, "enabled") };
+}
+
+/** An opaque query value of at most `max` characters, or `undefined` when absent. */
+export function queryText(params: URLSearchParams, name: string, max: number): string | undefined {
+  const values = params.getAll(name);
+  if (values.length === 0) return undefined;
+  const value = values[0]!;
+  if (values.length > 1 || value.length < 1 || value.length > max) return invalid(`${name} must be one value of 1 to ${max} characters`);
+  return value;
 }
 
 /** A non-negative integer query parameter, or `undefined` when absent. */

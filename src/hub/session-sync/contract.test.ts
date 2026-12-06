@@ -13,6 +13,7 @@ import {
   syncedSessionArchivePath,
   syncedSessionAppendPath,
   syncedSessionPath,
+  syncedSessionsListPath,
 } from "./contract";
 
 // Vectors were computed once with a standalone script (node:crypto SHA-256 over
@@ -89,6 +90,14 @@ describe("line digest sensitivity", () => {
     expect(lineDigest({ ...ab })).toBe(lineDigest(ab));
   });
 
+  it("keeps an own __proto__ key of a parsed line, sorted like any other", () => {
+    const parsed = JSON.parse('{"b":2,"__proto__":{"a":1}}') as Record<string, unknown>;
+    expect(canonicalLine(parsed)).toBe('{"__proto__":{"a":1},"b":2}');
+    expect(lineDigest(parsed)).toBe("8d6c652f4aa72c9b091d3bbace50453a7acf63914c029720b36c6feb1db06324");
+    expect(lineDigest(parsed)).not.toBe(lineDigest({ b: 2 }));
+    expect(lineDigest(JSON.parse('{"__proto__":{"a":2},"b":2}') as Record<string, unknown>)).not.toBe(lineDigest(parsed));
+  });
+
   it("depends on line order in the fold", () => {
     expect(contextDigest([USER_LINE, ASSISTANT_LINE])).not.toBe(contextDigest([ASSISTANT_LINE, USER_LINE]));
   });
@@ -102,6 +111,8 @@ describe("route builders and error codes", () => {
       "/hub/v1/projects/p/synced-sessions/s/archive?fromSeq=5&limit=100",
     );
     expect(syncedSessionArchivePath("p", "s")).toBe("/hub/v1/projects/p/synced-sessions/s/archive");
+    expect(syncedSessionsListPath("p")).toBe("/hub/v1/projects/p/synced-sessions");
+    expect(syncedSessionsListPath("p", { limit: 50, cursor: "a+b/c=" })).toBe("/hub/v1/projects/p/synced-sessions?limit=50&cursor=a%2Bb%2Fc%3D");
   });
 
   it("lists each error code once", () => {
