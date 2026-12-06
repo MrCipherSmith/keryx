@@ -15,6 +15,13 @@ test("responses reject unknown fields, invalid records, and unsupported actions"
     expect(matchesWorkSchema({ records: [], actions: [{ command: "trust.me", allowed: true, reasonCode: "ok" }], eventCursor: "opaque-cursor" }, { $ref: "#/components/schemas/Aggregate" })).toBe(false);
 });
 
+test('a document version carries any shared document kind and no other', () => {
+    const version = (kind: unknown) => ({ document: { id: 'd1', projectId: 'p1', path: '.metaproject/memory/a.md', kind, version: 1, contentDigest: 'a'.repeat(64), content: '# Page' }, eventCursor: 'opaque-cursor' });
+    const schema = { $ref: '#/components/schemas/DocumentVersion' };
+    for (const kind of ['wiki', 'spec', 'memory', 'rule', 'skill', 'decision']) expect(matchesWorkSchema(version(kind), schema)).toBe(true);
+    for (const kind of ['code', '', ['wiki'], null]) expect(matchesWorkSchema(version(kind), schema)).toBe(false);
+});
+
 test('the quick-start request schema accepts what the surfaces send and rejects unknown fields', () => {
     const body = { mode: 'bug', description: 'Export does nothing', answers: [{ q: 'steps-to-reproduce', a: 'Press Export', skipped: false }, { q: 'expected-vs-actual', a: null, skipped: true }], criteria: ['Downloads a CSV'] };
     const schema = { $ref: '#/components/schemas/QuickStartRequest' };

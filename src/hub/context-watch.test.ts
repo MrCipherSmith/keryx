@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubConnector } from "./connector";
+import { HubSyncError, mergeContext } from "./context-sync";
 import type { ContextResponse, HubDocument } from "./contracts";
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -93,6 +94,29 @@ for (const [name, mutate] of invalidResponses) test(`invalid context: ${name} pr
         await expect(connector.sync()).rejects.toMatchObject({ code: "invalid-context" });
         expect(await readFile(cachePath, "utf8")).toBe(before);
     });
+});
+
+// The client cache validates kinds through the same closed list the Hub imports by.
+const kindDocument = (kind: string): HubDocument => ({ ...document(kind, `# ${kind} page`), path: `shared/${kind}.md`, kind: kind as HubDocument["kind"] });
+test("mergeContext accepts a response whose manifest and documents carry every shared kind", () => {
+    const documents = ["wiki", "spec", "memory", "rule", "skill", "decision"].map(kindDocument);
+    const merged = mergeContext(snapshot(1, documents), undefined, "p");
+    expect(merged.manifest.map(entry => entry.kind)).toEqual(["wiki", "spec", "memory", "rule", "skill", "decision"]);
+    expect(merged.documents).toEqual(documents);
+    const revised = { ...kindDocument("decision"), content: "# decision revised", contentDigest: hash("# decision revised"), version: 2 };
+    const next = mergeContext({ ...snapshot(2, [revised], false), manifest: snapshot(2, documents.map(doc => doc.id === revised.id ? revised : doc)).manifest }, merged, "p");
+    expect(next.revision).toBe(2);
+    expect(next.documents.map(doc => [doc.kind, doc.version])).toEqual([["wiki", 1], ["spec", 1], ["memory", 1], ["rule", 1], ["skill", 1], ["decision", 2]]);
+});
+for (const [name, mutate] of [
+    ["document", (r: ContextResponse) => ({ ...r, documents: [{ ...r.documents[0], kind: "code" }] })],
+    ["manifest entry", (r: ContextResponse) => ({ ...r, manifest: [{ ...r.manifest[0], kind: "code" }] })],
+    ["document and manifest entry", (r: ContextResponse) => ({ ...r, documents: [{ ...r.documents[0], kind: "note" }], manifest: [{ ...r.manifest[0], kind: "note" }] })],
+] as const) test(`mergeContext rejects an unknown kind on a ${name} as invalid-context`, () => {
+    let thrown: unknown;
+    try { mergeContext(mutate(snapshot(1, [kindDocument("memory")])), undefined, "p"); } catch (error) { thrown = error; }
+    expect(thrown).toBeInstanceOf(HubSyncError);
+    expect(thrown).toMatchObject({ code: "invalid-context" });
 });
 
 test("a delta without prior cache fails instead of creating a partial snapshot", async () => {

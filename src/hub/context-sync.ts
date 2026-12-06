@@ -3,6 +3,7 @@ import { renameSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ContextResponse, HubDocument } from "./contracts";
+import { isHubDocumentKind } from "./document-kinds";
 
 export type SyncErrorCode = "network" | "timeout" | "rate-limited" | "server-unavailable" | "cache-busy" | "unauthorized" | "forbidden" | "permanent-http" | "invalid-context" | "invalid-cache" | "filesystem" | "index-update-failed" | "configuration";
 export class HubSyncError extends Error {
@@ -28,7 +29,7 @@ function entries(value: unknown, documents: boolean, projectId: string): boolean
     if (!Array.isArray(value)) return false;
     const ids = new Set<string>(), paths = new Set<string>();
     return value.every(item => {
-        if (!record(item) || !text(item.id) || !path(item.path) || !text(item.path) || ids.has(item.id) || paths.has(item.path) || (item.kind !== "wiki" && item.kind !== "spec") || !integer(item.version) || item.version < 1 || typeof item.contentDigest !== "string" || !/^[a-f0-9]{64}$/.test(item.contentDigest)) return false;
+        if (!record(item) || !text(item.id) || !path(item.path) || !text(item.path) || ids.has(item.id) || paths.has(item.path) || !isHubDocumentKind(item.kind) || !integer(item.version) || item.version < 1 || typeof item.contentDigest !== "string" || !/^[a-f0-9]{64}$/.test(item.contentDigest)) return false;
         ids.add(item.id); paths.add(item.path);
         return !documents || (item.projectId === projectId && typeof item.content === "string" && hash(item.content) === item.contentDigest && (item.approval === "accepted" || item.approval === "unreviewed") && text(item.sourceRevision) && (item.acceptedBy === undefined || text(item.acceptedBy)) && (item.acceptedAt === undefined || text(item.acceptedAt)));
     });

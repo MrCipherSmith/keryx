@@ -6,6 +6,7 @@ import { legacyStorageLimits } from "./legacy-limits";
 import { canTransition } from "../flow/machine";
 import type { CodeRevision, GitDeliveryAdapter, GitDeliveryRequest, GitDeliveryResult, HubConfig, HubDocument, HubFlow, LegacyReviewReceipt, Principal, Project, Proposal, Receipt, RevisionChange, RevisionFile } from "./contracts";
 import type { HubState } from "./store";
+import { HUB_DOCUMENT_KINDS, isHubDocumentKind } from "./document-kinds";
 export class HubFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
@@ -164,14 +165,15 @@ export async function hubMutate(state: HubState, actor: Principal, path: string[
     for (const raw of list(body.documents, 500)) {
       const item = object(raw); const path = pathName(item.path); const content = documentContent(item.content);
       if (seen.has(path)) fail(400, "duplicate-path", "Duplicate document path"); seen.add(path);
-      if (item.kind !== "wiki" && item.kind !== "spec") fail(400, "invalid-kind", "Expected wiki or spec");
+      const kind = isHubDocumentKind(item.kind) ? item.kind : fail(400, "invalid-kind", `Expected one of: ${HUB_DOCUMENT_KINDS.join(", ")}`);
       const existing = state.documents.find((d) => d.projectId === p.id && d.path === path);
       if (existing) {
-        if (existing.kind !== item.kind) fail(409, "kind-conflict", "Document kind cannot change");
+        // Kind is fixed at first import. A decision page stored as wiki before the decision kind existed stays wiki.
+        if (existing.kind !== kind && !(existing.kind === "wiki" && kind === "decision")) fail(409, "kind-conflict", "Document kind cannot change");
         if (existing.contentDigest !== sha256(content)) proposals.push(proposal(state, actor, p, existing, content, "Imported source changed", sourceRevision));
         documents.push(existing);
       } else {
-        const doc: HubDocument = { id: randomUUID(), projectId: p.id, path, kind: item.kind, content, contentDigest: sha256(content), version: 1, approval: "unreviewed", sourceRevision };
+        const doc: HubDocument = { id: randomUUID(), projectId: p.id, path, kind, content, contentDigest: sha256(content), version: 1, approval: "unreviewed", sourceRevision };
         state.documents.push(doc); changedDocument(state, p, doc); documents.push(doc);
       }
     }
