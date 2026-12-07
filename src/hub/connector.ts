@@ -15,7 +15,15 @@ export type HubBinding = {
     gitCommonDir?: string;
     lastRevisionId?: string;
     lastAppliedRevisionId?: string;
+    /** Whether this checkout's interactive sessions sync to the Hub; absent means `off`. Read it with `readSessionSyncMode`. */
+    sessionSync?: SessionSyncMode;
 };
+/** `off` sends nothing, `manual` sends on command, `auto` sends after every completed turn. */
+export type SessionSyncMode = "off" | "manual" | "auto";
+/** The mode a stored binding value names; anything that is not exactly `manual` or `auto` is `off`, so a damaged value never enables sync. */
+export function readSessionSyncMode(value: unknown): SessionSyncMode {
+    return value === "manual" || value === "auto" ? value : "off";
+}
 type ImportDocument = { path: string; kind: HubDocumentKind; content: string };
 /**
  * Secret scan of one document about to be uploaded: the policy ids it matched, empty when clean. Injected, because the Team Hub
@@ -140,6 +148,29 @@ export class HubConnector {
             return { ok: false, error: "invalid-binding" };
         }
     }
+    /** The session sync mode of the trusted binding; `off` when there is no binding or it cannot be read or is invalid. Never throws. */
+    async sessionSyncMode(): Promise<SessionSyncMode> {
+        try {
+            const status = await this.status();
+            if (!status.ok || !status.connection)
+                return "off";
+            return readSessionSyncMode((await this.binding()).sessionSync);
+        }
+        catch {
+            return "off";
+        }
+    }
+    /** Stores the mode in both binding copies and keeps every other field; refuses a checkout that is not connected. */
+    async setSessionSyncMode(mode: SessionSyncMode): Promise<HubBinding> {
+        const status = await this.status();
+        if (!status.ok)
+            throw Error(status.error === "unreadable-binding" ? "Cannot read Hub connection binding." : "Invalid Hub connection binding.");
+        if (!status.connection)
+            throw Error("This checkout is not connected to Team Hub; run keryx hub connect first.");
+        const binding: HubBinding = { ...await this.binding(), sessionSync: mode };
+        await this.saveBinding(binding);
+        return binding;
+    }
     private async saveBinding(binding: HubBinding): Promise<void> {
         const meta = await exists(dirname(this.bindingPath));
         if (meta?.isSymbolicLink())
@@ -192,6 +223,9 @@ export class HubConnector {
         const binding: HubBinding = {
             url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? "KERYX_HUB_TOKEN"
         };
+        const keptSessionSync = readSessionSyncMode(old?.sessionSync);
+        if (keptSessionSync !== "off")
+            binding.sessionSync = keptSessionSync;
         await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, binding);
         try {
             binding.gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();

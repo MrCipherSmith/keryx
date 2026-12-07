@@ -1,5 +1,5 @@
 import { HubConnector } from "../hub/connector";
-import type { HubDocumentScanner } from "../hub/connector";
+import type { HubDocumentScanner, SessionSyncMode } from "../hub/connector";
 import { validateWatchInterval, watchHubContext } from "../hub/context-watch";
 export const HUB_HELP = `keryx hub — Team Hub prototype
   serve                                      Start Hub from KERYX_HUB_* environment
@@ -16,9 +16,26 @@ export const HUB_HELP = `keryx hub — Team Hub prototype
   fetch --delivery <id> [--token-env <name>]   Fetch/verify publication receipt; preview only
   pull [--revision <id>] [--apply] [--token-env <name>]
                                              Preview selected code; apply with recovery checkpoint
+  session-sync [off|manual|auto]              Show or set whether this checkout's sessions sync to the Hub; no network or token
 Credentials: KERYX_HUB_TOKEN by default; binding never stores tokens.
 Run checkout commands from the intended checkout; mcp needs no checkout. Pull leaves Git HEAD/index unchanged; commit or inspect normally.
 `;
+const SESSION_SYNC_USAGE = "Usage: keryx hub session-sync [off|manual|auto]";
+const SESSION_SYNC_MODES: readonly SessionSyncMode[] = ["off", "manual", "auto"];
+async function sessionSyncCommand(args: string[], options: { cwd: string }): Promise<void> {
+    const connector = new HubConnector(options);
+    if (!args.length) {
+        console.log(`Session sync: ${await connector.sessionSyncMode()}`);
+        return;
+    }
+    const mode = SESSION_SYNC_MODES.find(candidate => candidate === args[0]);
+    if (args.length > 1 || !mode)
+        throw Error(`Unknown session-sync argument. ${SESSION_SYNC_USAGE}`);
+    const binding = await connector.setSessionSyncMode(mode);
+    console.log(`Session sync: ${mode}`);
+    if (mode !== "off")
+        console.log(`Synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator. Syncing needs a personal token in the environment variable ${binding.tokenEnv}.`);
+}
 export function printHubHelp(help = HUB_HELP): void {
     console.log(help);
 }
@@ -39,10 +56,14 @@ export async function hubCommand(args: string[], machineHandler?: (args: string[
         return;
     }
     const allowed: Record<string, string[]> = {
-        fetch: ["--delivery", "--token-env"], serve: [], status: [], mcp: ["--url", "--token-env"], connect: ["--url", "--project", "--token-env"], import: ["--token-env"], sync: ["--token-env", "--watch", "--interval"], submit: ["--message", "--token-env"], pull: ["--revision", "--apply", "--token-env"]
+        fetch: ["--delivery", "--token-env"], serve: [], status: [], mcp: ["--url", "--token-env"], connect: ["--url", "--project", "--token-env"], import: ["--token-env"], sync: ["--token-env", "--watch", "--interval"], submit: ["--message", "--token-env"], pull: ["--revision", "--apply", "--token-env"], "session-sync": []
     };
     if (!command || !allowed[command])
         throw Error("Unknown hub command; use keryx hub --help");
+    if (command === "session-sync") {
+        await sessionSyncCommand(rest, { cwd: process.cwd() });
+        return;
+    }
     const flags = new Map<string, string>();
     for (let i = 0; i < rest.length; i++) {
         const flag = rest[i]!;
