@@ -199,7 +199,7 @@ describe("keryx sessions fork (flow 134, S4)", () => {
     await runSessions(["fork", child.id, "--title", "grandchild"]);
     logged = [];
     await runSessions(["list"]);
-    const titles = logged.filter((line) => /original work|child/.test(line)).map((line) => line.slice(69)); // the TITLE column: ID 10 + UPDATED 22 + MSGS 6 + LIVE 7 + MODEL 24
+    const titles = logged.filter((line) => /original work|child/.test(line)).map((line) => line.slice(79)); // the TITLE column: ID 10 + UPDATED 22 + MSGS 6 + LIVE 7 + MODEL 24 + SYNC 10
     expect(titles).toEqual(["original work", "↳ child", "  ↳ grandchild"]);
   });
   test("help mentions fork", async () => {

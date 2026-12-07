@@ -1,0 +1,779 @@
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { projectSessionSyncSettingsPath, syncedSessionPath } from "../../hub/session-sync/contract";
+import { bearer, origin } from "../../hub/session-sync/hub-harness.test-support";
+import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
+import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, readOutboxEntry } from "./outbox";
+import {
+  SESSION_SYNC_SWITCH_ENV,
+  SessionSyncBindingUnreadableError,
+  hubBindingResolver,
+  sessionSyncUploadDeps,
+  startSessionSyncSender,
+  storedSessionRunKind,
+  syncSession,
+  type SessionSyncBinding,
+  type SessionSyncRef,
+  type SessionSyncSender,
+  type SessionSyncSenderOptions,
+} from "./sender";
+import {
+  FIXTURE_TOKEN_ENV,
+  FakeTimers,
+  expectHubEqualsLocal,
+  hubLines,
+  hubSessionIds,
+  patchSummary,
+  syncWire,
+  syncWorld,
+  turns,
+  until,
+  workspace,
+  type LocalSession,
+  type SyncWorld,
+  type Wire,
+  type Workspace,
+} from "./sender.test-support";
+import { emitSessionSyncSignal, type SessionSyncSignalType } from "./signal";
+import { readSessionSyncState, writeSessionSyncState } from "./state";
+import { sessionSyncStatus } from "./status";
+import { sessionSyncLockPath, type UploadOutcome } from "./uploader";
+
+/**
+ * The sender against the real Hub application in this process. Signals go
+ * through the real `emitSessionSyncSignal`; faults are put around the transport
+ * only; the clock and the timers are the test's.
+ */
+
+const FLUSH_MS = 60_000;
+const DRAIN_DELAY_MS = 500;
+const START_DELAY_MS = 1_500;
+
+type Rig = {
+  sender: SessionSyncSender;
+  timers: FakeTimers;
+  wire: Wire;
+  outcomes: { session: SessionSyncRef; outcome: UploadOutcome }[];
+  /** The binding of each project path; a project that is absent is not connected. */
+  bindings: Map<string, SessionSyncBinding>;
+  env: Record<string, string | undefined>;
+};
+
+const rigs: Rig[] = [];
+const workspaces: Workspace[] = [];
+
+function space(): Workspace {
+  const ws = workspace("keryx-sender-");
+  workspaces.push(ws);
+  return ws;
+}
+
+/** A sender on `ws`, with every project of `ws.cwd` bound in `mode`. */
+function rig(w: SyncWorld, ws: Workspace, mode: SessionSyncBinding["mode"] | undefined, overrides: SessionSyncSenderOptions = {}): Rig {
+  const timers = new FakeTimers();
+  const wire = syncWire(w.h);
+  const outcomes: Rig["outcomes"] = [];
+  const bindings = new Map<string, SessionSyncBinding>();
+  if (mode !== undefined) bindings.set(ws.cwd, w.binding(mode));
+  const env = w.env();
+  const sender = startSessionSyncSender({
+    dataDir: ws.dataDir,
+    env,
+    fetch: wire.fetch,
+    now: () => new Date(w.h.now()),
+    random: () => 0,
+    timers,
+    resolveBinding: async (projectPath) => bindings.get(projectPath),
+    collectGitState: async () => undefined,
+    machineLabel: "fixture-laptop",
+    onOutcome: (session, outcome) => { outcomes.push({ session, outcome }); },
+    ...overrides,
+  });
+  const made: Rig = { sender, timers, wire, outcomes, bindings, env };
+  rigs.push(made);
+  return made;
+}
+
+function emit(local: LocalSession, type: SessionSyncSignalType = "turn-completed", interactive = true): void {
+  const returned: unknown = emitSessionSyncSignal({ type, handle: local.handle(), surface: "shell-readline", interactive });
+  expect(returned).toBeUndefined();
+}
+
+/** Fires the drain timers that are pending (never a flush deadline), then waits for the sender to be idle. */
+async function drain(r: Rig): Promise<void> {
+  await r.sender.flush(FLUSH_MS);
+  r.timers.fire((timer) => timer.delayMs !== FLUSH_MS);
+  await r.sender.flush(FLUSH_MS);
+}
+
+/** Lets everything that is ready to run, run: several turns of the event loop. */
+async function idle(turnCount = 50): Promise<void> {
+  for (let turn = 0; turn < turnCount; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+}
+
+const entryOf = (ws: Workspace, local: LocalSession) => readOutboxEntry(local.dir, ws.dataDir);
+const queued = (ws: Workspace): string[] => listOutboxEntries(ws.dataDir).entries.map((entry) => entry.sessionId);
+const isoAfter = (w: SyncWorld, delayMs: number): string => new Date(w.h.now() + delayMs).toISOString();
+
+/** The trusted binding copies, where `keryx hub connect` writes them: one file per connected directory. */
+function bindingStore(ws: Workspace, w: SyncWorld): { cacheRoot: string; bind(cwd: string, sessionSync: unknown): void; write(cwd: string, text: string): void } {
+  const cacheRoot = path.join(ws.root, "hub-cache");
+  mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
+  const write = (cwd: string, text: string): void => {
+    writeFileSync(path.join(cacheRoot, "bindings", `${createHash("sha256").update(path.resolve(cwd)).digest("hex")}.json`), text);
+  };
+  return {
+    cacheRoot, write,
+    bind: (cwd, sessionSync) => {
+      write(cwd, JSON.stringify({ url: origin, projectId: w.projectId, checkoutId: "checkout-1", tokenEnv: FIXTURE_TOKEN_ENV, ...(sessionSync !== undefined ? { sessionSync } : {}) }));
+    },
+  };
+}
+
+beforeAll(() => setEntropyBackendEnabledForTests(true));
+afterAll(() => resetEntropyGateForTests());
+afterEach(() => {
+  for (const made of rigs.splice(0)) {
+    made.sender.stop();
+    // Every timer the sender made, drain or deadline, was unreferenced exactly once: none keeps a process alive.
+    expect(made.timers.created.length).toBeGreaterThan(0);
+    expect(made.timers.created.filter((timer) => timer.unrefs !== 1)).toEqual([]);
+    // A stopped sender holds no timer.
+    expect(made.timers.pending()).toEqual([]);
+  }
+  for (const ws of workspaces.splice(0)) ws.cleanup();
+});
+
+describe("which signals are recorded and sent", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-modes-"); });
+  afterAll(() => w?.h.close());
+
+  test("off, an unrecognised mode value and a checkout with no binding: no entry and no request for either signal (AC1)", async () => {
+    const ws = space();
+    const cacheRoot = path.join(ws.root, "hub-cache");
+    mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
+    /** The trusted binding copy, where `keryx hub connect` writes it for this directory. */
+    const bind = (cwd: string, sessionSync: unknown): void => {
+      const name = `${createHash("sha256").update(path.resolve(cwd)).digest("hex")}.json`;
+      writeFileSync(path.join(cacheRoot, "bindings", name), JSON.stringify({
+        url: origin, projectId: w.projectId, checkoutId: "checkout-1", tokenEnv: FIXTURE_TOKEN_ENV, ...(sessionSync !== undefined ? { sessionSync } : {}),
+      }));
+    };
+    const checkouts = { unbound: ws.checkout("unbound"), absent: ws.checkout("absent"), off: ws.checkout("off"), bad: ws.checkout("bad"), auto: ws.checkout("auto") };
+    bind(checkouts.absent, undefined);
+    bind(checkouts.off, "off");
+    bind(checkouts.bad, "always");
+    bind(checkouts.auto, "auto");
+    const r = rig(w, ws, undefined, { resolveBinding: hubBindingResolver({ cacheRoot }) });
+
+    for (const cwd of [checkouts.unbound, checkouts.absent, checkouts.off, checkouts.bad]) {
+      const local = ws.session({ cwd });
+      local.write(turns(2));
+      emit(local, "turn-completed");
+      emit(local, "session-finalized");
+      await drain(r);
+      expect(queued(ws)).toEqual([]);
+      expect(r.wire.log).toEqual([]);
+      expect(readSessionSyncState(local.dir)).toBeUndefined();
+    }
+
+    // The same fixture with the mode `auto` is recorded and sent, so the silence above is the mode's doing.
+    const local = ws.session({ cwd: checkouts.auto });
+    local.write(turns(2));
+    emit(local, "session-finalized");
+    await r.sender.flush(FLUSH_MS);
+    expect(queued(ws)).toEqual([]);
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("auto: the turn is recorded without a request, the drain timer sends it, and the Hub holds the history (AC3)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(4));
+
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    expect(entryOf(ws, local)).toMatchObject({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath, status: "pending", attempts: 0 });
+    expect(r.wire.log).toEqual([]);
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toContain(DRAIN_DELAY_MS);
+
+    r.timers.fire((timer) => timer.delayMs === DRAIN_DELAY_MS);
+    await until(() => entryOf(ws, local) === undefined, "the drain to send the session");
+    await expectHubEqualsLocal(w, local);
+    await r.sender.flush(FLUSH_MS);
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0]).toMatchObject({ session: { sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, outcome: { kind: "synced", mode: "append", linesSent: 4 } });
+
+    // A later turn and the finalizer after it: one upload of the tail.
+    local.write(turns(7));
+    emit(local);
+    emit(local, "session-finalized");
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    expect(r.wire.sent("append")).toHaveLength(2);
+    expect((await hubLines(w, readSessionSyncState(local.dir)!.hubSessionId)).lines).toHaveLength(7);
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("manual: the turn is recorded and nothing is sent until the command path runs (AC9)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "manual");
+    const local = ws.session();
+    local.write(turns(3));
+
+    emit(local);
+    emit(local, "session-finalized");
+    await drain(r);
+    await drain(r);
+    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
+    expect(r.wire.log).toEqual([]);
+    expect(readSessionSyncState(local.dir)).toBeUndefined();
+
+    // What `keryx sessions sync` calls.
+    const deps = sessionSyncUploadDeps({ dataDir: ws.dataDir, env: r.env, fetch: r.wire.fetch, now: () => new Date(w.h.now()), collectGitState: async () => undefined });
+    const attempt = await syncSession(deps, w.binding("manual"), { sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
+    expect(attempt).toMatchObject({ outcome: { kind: "synced", linesSent: 3 }, requeued: false });
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("unattended and external-agent signals write no entry, and an entry that names such a session is dropped unsent (AC10)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const unattended = ws.session();
+    unattended.write(turns(2));
+    const external = ws.session({ provider: "acp:fixture-agent" });
+    external.write(turns(2));
+
+    emit(unattended, "turn-completed", false);
+    emit(unattended, "session-finalized", false);
+    emit(external, "turn-completed", true);
+    emit(external, "session-finalized", true);
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    expect(r.wire.log).toEqual([]);
+
+    // The run kind is read again from the summary at send time: an entry is only an identifier.
+    const marked = ws.session();
+    marked.write(turns(2));
+    patchSummary(marked.dir, { runMode: "unattended" });
+    for (const local of [marked, external]) enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
+    expect(queued(ws)).toHaveLength(2);
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    expect(r.wire.log).toEqual([]);
+    expect(r.outcomes).toEqual([]);
+  });
+
+  test("an emit returns at once while a request never answers, and a failing listener task does not escape", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    r.wire.faults.push({ when: () => true, kind: "hold", times: 100 });
+    const local = ws.session();
+    local.write(turns(2));
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    r.timers.fire();
+    await until(() => r.wire.log.length === 1, "the upload to be waiting for the Hub");
+
+    // The Hub has not answered and never will; the next turn's emit returns and is recorded all the same.
+    const before = entryOf(ws, local)!.revision;
+    local.write(turns(4));
+    emit(local);
+    expect(r.wire.log).toHaveLength(1);
+    await until(() => entryOf(ws, local)?.revision !== before, "the second turn to be recorded");
+    expect(r.wire.log).toHaveLength(1);
+    expect(r.wire.log[0]!.signal?.aborted).toBe(false);
+    r.sender.stop();
+    expect(r.wire.log[0]!.signal?.aborted).toBe(true);
+    await until(() => !existsSync(sessionSyncLockPath(local.dir, ws.dataDir)), "the abandoned upload to end");
+    // A request the sender abandoned itself is not counted as a failed attempt and is not reported.
+    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
+    expect(r.outcomes).toEqual([]);
+    // A stopped sender has unsubscribed: a later turn is not recorded by it and a flush returns at once.
+    // The uploader's own retries of the abandoned request were refused before they left: none reached the Hub.
+    expect(r.wire.log.every((exchange) => exchange.signal?.aborted === true && exchange.status === undefined)).toBe(true);
+    const stoppedAt = entryOf(ws, local)!.revision;
+    const requests = r.wire.log.length;
+    emit(local);
+    await idle();
+    await r.sender.flush(FLUSH_MS);
+    expect(entryOf(ws, local)!.revision).toBe(stoppedAt);
+    expect(r.wire.log).toHaveLength(requests);
+
+    // A data directory that cannot be written, and a resolver that throws: the emit still returns and the flush still resolves.
+    const blocker = path.join(ws.root, "not-a-directory");
+    writeFileSync(blocker, "");
+    const broken = rig(w, ws, "auto", { dataDir: blocker });
+    const throwing = rig(w, ws, "auto", { resolveBinding: () => { throw new Error("the binding store is on fire"); } });
+    const escaped: unknown[] = [];
+    const onRejection = (reason: unknown): void => { escaped.push(reason); };
+    process.on("unhandledRejection", onRejection);
+    try {
+      emit(local);
+      emit(local, "session-finalized");
+      // Nobody awaits the listener's work here: a rejection of it would be unhandled.
+      await idle();
+      expect(escaped).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+    await broken.sender.flush(FLUSH_MS);
+    await throwing.sender.flush(FLUSH_MS);
+    expect(broken.wire.log).toEqual([]);
+    expect(throwing.wire.log).toEqual([]);
+  });
+});
+
+describe("failures, backoff and recovery", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-failures-"); });
+  afterAll(() => w?.h.close());
+
+  test("Hub unreachable: the entry stays, attempts and the next attempt time grow by the backoff, retrying becomes failing at the bound, and once the Hub answers the history arrives without a duplicate (AC3, AC14)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(4));
+    // Four drains never reach the Hub (three sends each). The fifth reaches it, and every reply to its append is lost.
+    r.wire.faults.push({ when: () => true, kind: "before", times: 12, message: `could not send Authorization: Bearer ${w.token.value}` });
+    r.wire.faults.push({ when: (exchange) => exchange.route === "append", kind: "after", times: 3 });
+
+    emit(local);
+    await drain(r);
+    expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts: 1, nextAttemptAt: isoAfter(w, 5_000), lastError: { code: "transport" } });
+    expect(r.wire.log).toHaveLength(3);
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([5_000]);
+
+    // A turn during the backoff refreshes the entry and does not bring the next attempt forward.
+    const waiting = entryOf(ws, local)!;
+    emit(local);
+    await drain(r);
+    expect(r.wire.log).toHaveLength(3);
+    expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts: 1, nextAttemptAt: waiting.nextAttemptAt! });
+    expect(entryOf(ws, local)!.revision).not.toBe(waiting.revision);
+
+    let delayMs = 5_000;
+    for (let attempts = 2; attempts < OUTBOX_MAX_ATTEMPTS; attempts += 1) {
+      w.h.advance(delayMs);
+      delayMs *= 2;
+      await drain(r);
+      expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts, nextAttemptAt: isoAfter(w, delayMs) });
+      expect(r.wire.log).toHaveLength(3 * attempts);
+    }
+
+    // The bound: failing, with the last error, still queued, retried at the capped interval.
+    w.h.advance(delayMs);
+    await drain(r);
+    const failing = entryOf(ws, local)!;
+    expect(failing).toMatchObject({ status: "failing", attempts: OUTBOX_MAX_ATTEMPTS, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: "transport" } });
+    expect(r.wire.sent("append").map((exchange) => exchange.status)).toEqual([200, 200, 200]);
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([OUTBOX_BACKOFF_CAP_MS]);
+    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["failed", "failed", "failed", "failed", "failed"]);
+
+    // AC13/AC14: the outbox holds identifiers, counters and the last error; no token and no history text.
+    const stored = ws.syncFilesText();
+    expect(stored).toContain(local.id);
+    expect(stored).not.toContain(w.token.value);
+    expect(stored).not.toContain("turn 0");
+    expect(JSON.stringify(r.outcomes)).not.toContain(w.token.value);
+
+    // Not before the capped interval has passed.
+    const requests = r.wire.log.length;
+    w.h.advance(OUTBOX_BACKOFF_CAP_MS - 1);
+    await drain(r);
+    expect(r.wire.log).toHaveLength(requests);
+
+    // The Hub answers again. It already holds the four lines whose receipts were lost; none is added twice.
+    w.h.advance(1);
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "synced", seq: 4 });
+    expect((await hubLines(w, readSessionSyncState(local.dir)!.hubSessionId)).lines).toHaveLength(4);
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("a refusal a retry repeats and a session that cannot be read are failing at once, and stay queued", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const unknown = ws.session();
+    unknown.write(turns(2));
+    // The sync state names a Hub session the Hub does not know.
+    writeSessionSyncState(unknown.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId: randomUUID(), generation: 0, seq: 0, contextVersion: 0, prefixDigest: "e".repeat(64) });
+    const damaged = ws.session();
+    damaged.write(turns(2));
+    writeFileSync(path.join(damaged.dir, "summary.json"), "{ not json");
+
+    emit(unknown);
+    enqueueOutboxEntry({ sessionId: damaged.id, sessionDir: damaged.dir, projectPath: damaged.projectPath }, ws.dataDir);
+    await drain(r);
+    expect(entryOf(ws, unknown)).toMatchObject({ status: "failing", attempts: 1, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: "not-found" } });
+    expect(entryOf(ws, damaged)).toMatchObject({ status: "failing", attempts: 1, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: "unreadable" } });
+    // Nothing of the session whose summary could not be read was sent: every request belongs to the other one.
+    expect(r.wire.mutations().map((exchange) => exchange.route)).toEqual(["replace"]);
+    expect(r.wire.log.filter((exchange) => exchange.route === "settings")).toHaveLength(1);
+  });
+
+  test("blocked reasons keep the entry, name the reason, and clear once the cause is gone (AC9, AC13)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(3));
+    const setProject = async (enabled: boolean): Promise<void> => {
+      expect((await w.h.call(projectSessionSyncSettingsPath(w.projectId), "POST", w.operator, { enabled })).status).toBe(200);
+    };
+    const blockedBy = async (reason: string): Promise<void> => {
+      await drain(r);
+      expect(entryOf(ws, local)).toMatchObject({ status: "blocked", attempts: 0, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: reason } });
+      expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "blocked", reason });
+      expect(readSessionSyncState(local.dir)?.stopped).toBeUndefined();
+      w.h.advance(OUTBOX_BACKOFF_CAP_MS);
+    };
+
+    // The variable the binding names is not set: nothing is requested.
+    delete r.env[FIXTURE_TOKEN_ENV];
+    emit(local);
+    await blockedBy("token-missing");
+    expect(r.wire.log).toEqual([]);
+
+    // A shared credential cannot own a session: no session data leaves the machine.
+    r.env[FIXTURE_TOKEN_ENV] = w.h.config.operatorToken;
+    await blockedBy("personal-identity-required");
+    expect(r.wire.mutations()).toEqual([]);
+
+    // Disabled by the administrator for the project: the reason says which side.
+    r.env[FIXTURE_TOKEN_ENV] = w.token.value;
+    await setProject(false);
+    try {
+      await blockedBy("sync-disabled-project");
+      expect(r.wire.mutations()).toEqual([]);
+    } finally {
+      await setProject(true);
+    }
+
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+    expect(ws.syncFilesText()).not.toContain(w.token.value);
+    expect(ws.syncFilesText()).not.toContain(w.h.config.operatorToken);
+  });
+
+  test("deleted on the Hub: the upload is refused, the entry is removed, later signals write none and nothing is created again (AC7)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(3));
+    emit(local);
+    await drain(r);
+    await expectHubEqualsLocal(w, local);
+    const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
+    expect((await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "DELETE", bearer(w.token.value))).status).toBe(200);
+    const listedAfterDelete = await hubSessionIds(w);
+    expect(listedAfterDelete).not.toContain(hubSessionId);
+
+    local.write(turns(5));
+    emit(local);
+    await drain(r);
+    expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "stopped", code: "session-deleted" });
+    expect(readSessionSyncState(local.dir)).toMatchObject({ hubSessionId, stopped: { code: "session-deleted" } });
+    expect(entryOf(ws, local)).toBeUndefined();
+    expect(r.wire.log.at(-1)).toMatchObject({ route: "append", status: 410 });
+
+    // Later turns and the finalizer: no entry, no request.
+    const requests = r.wire.log.length;
+    local.write(turns(7));
+    emit(local);
+    emit(local, "session-finalized");
+    await drain(r);
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    expect(r.wire.log).toHaveLength(requests);
+    expect(await hubSessionIds(w)).toEqual(listedAfterDelete);
+
+    // In manual mode no drain would clear an entry, so its absence is the signal's doing: a stopped session is not queued.
+    r.bindings.set(ws.cwd, w.binding("manual"));
+    emit(local);
+    emit(local, "session-finalized");
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    // The same signal for a session that is not stopped is queued, so the fixture can tell the difference.
+    const other = ws.session();
+    other.write(turns(2));
+    emit(other);
+    await drain(r);
+    expect(queued(ws)).toEqual([other.id]);
+    expect(r.wire.log).toHaveLength(requests);
+  });
+});
+
+describe("the drain", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-drain-"); });
+  afterAll(() => w?.h.close());
+
+  test("a new sender on the same data directory sends the entry an earlier process left (AC14)", async () => {
+    const ws = space();
+    const first = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(3));
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    // The process ends before its drain ran.
+    first.sender.stop();
+    expect(first.wire.log).toEqual([]);
+
+    const second = rig(w, ws, "auto");
+    expect(second.timers.pending().map((timer) => timer.delayMs)).toEqual([START_DELAY_MS]);
+    second.timers.fire();
+    await until(() => entryOf(ws, local) === undefined, "the restarted sender to send the session");
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("an entry refreshed during its upload is uploaded again in the same drain, not removed", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(3));
+    let refreshed = false;
+    r.wire.hooks.push(async (exchange) => {
+      if (exchange.route !== "append" || refreshed) return;
+      refreshed = true;
+      // A turn completes while the first upload is on the wire.
+      const before = entryOf(ws, local)!.revision;
+      local.write(turns(5));
+      emit(local);
+      await until(() => entryOf(ws, local)?.revision !== before, "the turn during the upload to be recorded");
+    });
+
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    r.timers.fire();
+    await until(() => entryOf(ws, local) === undefined, "both uploads to finish");
+    expect(r.wire.sent("append").map((exchange) => (exchange.body!.lines as unknown[]).length)).toEqual([3, 2]);
+    await expectHubEqualsLocal(w, local);
+    await r.sender.flush(FLUSH_MS);
+    // One outcome for the session: what the two rounds sent together.
+    expect(r.outcomes.map(({ outcome }) => outcome)).toMatchObject([{ kind: "synced", mode: "append", linesSent: 5, seq: 5 }]);
+  });
+
+  test("one drain at a time, sessions one after another, and a drain asked for meanwhile runs once after it", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto", { onOutcome: () => { throw new Error("an observer that fails"); } });
+    const first = ws.session();
+    const second = ws.session();
+    const late = ws.session();
+    for (const local of [first, second, late]) local.write(turns(2));
+    let asked = false;
+    r.wire.hooks.push(async (exchange) => {
+      if (exchange.route !== "append" || asked) return;
+      asked = true;
+      // While the first drain is uploading: a third session is queued and a drain timer fires. Its entry is
+      // older than the one in flight, so a second drain, if one could start, would reach it first and send it.
+      emit(late);
+      await until(() => r.timers.pending().length === 1, "the late turn to ask for a drain");
+      enqueueOutboxEntry({ sessionId: late.id, sessionDir: late.dir, projectPath: late.projectPath }, ws.dataDir, () => isoAfter(w, -60_000));
+      expect(listOutboxEntries(ws.dataDir).entries[0]!.sessionId).toBe(late.id);
+      expect(r.timers.fire()).toBe(1);
+      // The upload in flight stays on the wire while everything else that is ready runs.
+      const requests = r.wire.log.length;
+      await idle();
+      expect(r.wire.log).toHaveLength(requests);
+    });
+
+    emit(first);
+    emit(second);
+    await until(() => queued(ws).length === 2, "both turns to be recorded");
+    r.timers.fire();
+    // No timer is fired from here on: the third session is sent by the drain that was asked for meanwhile.
+    await until(() => queued(ws).length === 0, "all three sessions to be sent");
+    expect(r.wire.maxInFlight()).toBe(1);
+    expect(r.wire.mutations().map((exchange) => exchange.route)).toEqual(["synced-sessions", "append", "synced-sessions", "append", "synced-sessions", "append"]);
+    for (const local of [first, second, late]) await expectHubEqualsLocal(w, local);
+  });
+
+  test("flush returns at its deadline while a request never answers and does not halt the sender: the upload ends once the Hub answers and a later turn is still sent", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    // The Hub does not answer until the test lets it.
+    let release: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { release = resolve; });
+    r.wire.hooks.push(() => answered);
+    const local = ws.session();
+    local.write(turns(2));
+
+    // The signal comes just before the exit: nothing awaited it, and the flush still finds it.
+    emit(local, "session-finalized");
+    let settled = false;
+    const flushed = r.sender.flush(3_000).then(() => { settled = true; });
+    await until(() => r.wire.log.length === 1, "the flush to start the upload");
+    expect(entryOf(ws, local)).toMatchObject({ status: "pending" });
+    await idle();
+    expect(settled).toBe(false);
+    const deadline = r.timers.pending().filter((timer) => timer.delayMs === 3_000);
+    expect(deadline).toHaveLength(1);
+    expect(deadline[0]!.unrefs).toBe(1);
+
+    // The deadline: the flush returns. The request is not abandoned and nothing is recorded as failed.
+    r.timers.fire((timer) => timer.delayMs === 3_000);
+    await flushed;
+    expect(r.wire.log).toHaveLength(1);
+    expect(r.wire.log[0]!.signal?.aborted).toBe(false);
+    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
+    expect(r.outcomes).toEqual([]);
+
+    // A second flush while the Hub is still silent returns at its own deadline too.
+    const again = r.sender.flush(3_000);
+    await until(() => r.timers.pending().some((timer) => timer.delayMs === 3_000), "the second flush to wait");
+    r.timers.fire((timer) => timer.delayMs === 3_000);
+    await again;
+    expect(r.wire.log).toHaveLength(1);
+
+    // The Hub answers: the upload that was in flight ends, and the sender goes on working.
+    release();
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["synced"]);
+
+    // A signal after the missed deadline is recorded and uploaded like any other.
+    const later = ws.session();
+    later.write(turns(3));
+    emit(later);
+    await until(() => entryOf(ws, later) !== undefined, "the later turn to be recorded");
+    r.timers.fire((timer) => timer.delayMs === DRAIN_DELAY_MS);
+    await until(() => entryOf(ws, later) === undefined, "the later turn to be sent");
+    await expectHubEqualsLocal(w, later);
+  });
+
+  test("at drain time entries of a checkout that is off or not connected any more are removed; a binding that cannot be read and a manual checkout keep theirs", async () => {
+    const ws = space();
+    const store = bindingStore(ws, w);
+    const checkouts = { off: ws.checkout("off"), gone: ws.checkout("gone"), broken: ws.checkout("broken"), manual: ws.checkout("manual"), auto: ws.checkout("auto") };
+    // Every checkout was syncing when its turn was queued.
+    const sessions = Object.fromEntries(Object.entries(checkouts).map(([name, cwd]) => {
+      const local = ws.session({ cwd });
+      local.write(turns(2));
+      enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
+      return [name, local];
+    })) as Record<keyof typeof checkouts, LocalSession>;
+    expect(queued(ws)).toHaveLength(5);
+    // Since then: one was turned off, one was never connected (or disconnected), one binding file is damaged.
+    store.bind(checkouts.off, "off");
+    store.write(checkouts.broken, "{ not json");
+    store.bind(checkouts.manual, "manual");
+    store.bind(checkouts.auto, "auto");
+
+    const r = rig(w, ws, undefined, { resolveBinding: hubBindingResolver({ cacheRoot: store.cacheRoot }) });
+    await drain(r);
+
+    expect(queued(ws).sort()).toEqual([sessions.broken.id, sessions.manual.id].sort());
+    // Off means nothing is pending and nothing is shown as pending.
+    expect(sessionSyncStatus(sessions.off.dir, { dataDir: ws.dataDir })).toEqual({ state: "none" });
+    expect(sessionSyncStatus(sessions.gone.dir, { dataDir: ws.dataDir })).toEqual({ state: "none" });
+    expect(entryOf(ws, sessions.broken)).toMatchObject({ status: "pending", attempts: 0 });
+    expect(entryOf(ws, sessions.manual)).toMatchObject({ status: "pending", attempts: 0 });
+    // Only the auto checkout's session went to the Hub.
+    await expectHubEqualsLocal(w, sessions.auto);
+    expect(r.wire.sent("synced-sessions")).toHaveLength(1);
+    for (const name of ["off", "gone", "broken", "manual"] as const) expect(readSessionSyncState(sessions[name].dir)).toBeUndefined();
+
+    // The damaged binding is repaired: the entry that was kept is sent.
+    store.bind(checkouts.broken, "auto");
+    await drain(r);
+    expect(queued(ws)).toEqual([sessions.manual.id]);
+    await expectHubEqualsLocal(w, sessions.broken);
+  });
+
+  test("KERYX_SESSION_SYNC=off: the sender is inert, with no subscription, no timer and no file read or written", async () => {
+    const ws = space();
+    const timers = new FakeTimers();
+    const wire = syncWire(w.h);
+    let resolved = 0;
+    const local = ws.session();
+    local.write(turns(2));
+    enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
+    const before = entryOf(ws, local);
+    const options: SessionSyncSenderOptions = {
+      dataDir: ws.dataDir, fetch: wire.fetch, timers, now: () => new Date(w.h.now()),
+      resolveBinding: async () => { resolved += 1; return w.binding("auto"); },
+    };
+
+    const off = startSessionSyncSender({ ...options, env: { ...w.env(), [SESSION_SYNC_SWITCH_ENV]: "off" } });
+    emit(local);
+    emit(local, "session-finalized");
+    await idle();
+    await off.flush(FLUSH_MS);
+    off.stop();
+    expect(timers.created).toEqual([]);
+    expect(resolved).toBe(0);
+    expect(wire.log).toEqual([]);
+    expect(entryOf(ws, local)).toEqual(before);
+
+    // Any other value leaves the client on: the same options without the switch send the entry.
+    const on = startSessionSyncSender({ ...options, env: { ...w.env(), [SESSION_SYNC_SWITCH_ENV]: "on" } });
+    try {
+      await on.flush(FLUSH_MS);
+      expect(entryOf(ws, local)).toBeUndefined();
+      await expectHubEqualsLocal(w, local);
+    } finally {
+      on.stop();
+    }
+    // The test run itself has the switch set by the preload, which is why no other suite drains a real outbox.
+    expect(process.env[SESSION_SYNC_SWITCH_ENV]).toBe("off");
+  });
+});
+
+describe("what a session and a binding on disk are read as", () => {
+  test("the run kind comes from the summary and fails closed", () => {
+    const ws = space();
+    const local = ws.session();
+    expect(storedSessionRunKind(local.dir)).toBe("interactive");
+    patchSummary(local.dir, { runMode: "interactive" });
+    expect(storedSessionRunKind(local.dir)).toBe("interactive");
+    patchSummary(local.dir, { runMode: "unattended" });
+    expect(storedSessionRunKind(local.dir)).toBe("unattended");
+    patchSummary(local.dir, { runMode: "something-new" });
+    expect(storedSessionRunKind(local.dir)).toBe("unattended");
+    expect(storedSessionRunKind(ws.session({ provider: "acp:fixture-agent" }).dir)).toBe("external-agent");
+    patchSummary(local.dir, { runMode: "interactive", provider: 7 });
+    expect(storedSessionRunKind(local.dir)).toBe("unreadable");
+    writeFileSync(path.join(local.dir, "summary.json"), "[]");
+    expect(storedSessionRunKind(local.dir)).toBe("unreadable");
+    expect(storedSessionRunKind(path.join(ws.root, "no-such-session"))).toBe("unreadable");
+  });
+
+  test("the binding resolver reads the trusted copy of exactly that directory and refuses what it cannot use", async () => {
+    const ws = space();
+    const cacheRoot = path.join(ws.root, "hub-cache");
+    mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
+    const file = (cwd: string): string => path.join(cacheRoot, "bindings", `${createHash("sha256").update(path.resolve(cwd)).digest("hex")}.json`);
+    const base = { url: "https://hub.example", projectId: "project-1", checkoutId: "checkout-1" };
+    const resolve = hubBindingResolver({ cacheRoot });
+
+    writeFileSync(file(ws.cwd), JSON.stringify({ ...base, tokenEnv: "FIXTURE_HUB_TOKEN", sessionSync: "manual" }));
+    expect(await resolve(ws.cwd)).toEqual({ url: "https://hub.example", projectId: "project-1", tokenEnv: "FIXTURE_HUB_TOKEN", mode: "manual" });
+    // Keyed by the directory itself: a directory below the bound one has no binding.
+    expect(await resolve(ws.checkout(path.join("checkout", "packages", "inner")))).toBeUndefined();
+
+    writeFileSync(file(ws.cwd), JSON.stringify({ ...base, sessionSync: "auto" }));
+    expect(await resolve(ws.cwd)).toMatchObject({ tokenEnv: "KERYX_HUB_TOKEN", mode: "auto" });
+    // A binding that is there and cannot be used is not "not connected": the resolver throws one fixed error.
+    const unusable = [
+      JSON.stringify({ ...base, tokenEnv: "not a variable name", sessionSync: "auto" }),
+      JSON.stringify({ ...base, url: "ftp://hub.example", tokenEnv: "FIXTURE_HUB_TOKEN", sessionSync: "auto" }),
+      "{ not json",
+    ];
+    for (const text of unusable) {
+      writeFileSync(file(ws.cwd), text);
+      const refused: unknown = await resolve(ws.cwd).then(() => undefined, (error: unknown) => error);
+      expect(refused).toBeInstanceOf(SessionSyncBindingUnreadableError);
+      expect((refused as Error).message).toBe("The Hub binding of this checkout cannot be read.");
+    }
+    // No file at all is "not connected".
+    expect(await resolve(ws.checkout("never-connected"))).toBeUndefined();
+  });
+});

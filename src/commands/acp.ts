@@ -19,6 +19,7 @@ import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
 import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
+import { startSessionSyncSender } from "../session/sync/sender";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
 import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
 import { detectProviders, type DetectedProvider } from "./select";
@@ -456,6 +457,9 @@ export function rememberAcpModel(choice: AcpModelChoice, configDir?: string): vo
   }), configDir);
 }
 
+/** The longest an exiting agent server waits for session history to reach the Team Hub. */
+const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;
+
 export async function acpCommand(args: string[]): Promise<void> {
   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
     printHelp();
@@ -508,6 +512,8 @@ export async function acpCommand(args: string[]): Promise<void> {
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
+  // Session sync (hub-session-sync 5.2): one sender per process, on the data directory the sessions are stored under.
+  const sessionSync = startSessionSyncSender(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {});
   try {
     await runAcpServer({
       shutdown: shutdown.signal,
@@ -552,6 +558,9 @@ export async function acpCommand(args: string[]): Promise<void> {
       idSeq: () => randomUUID(),
     });
   } finally {
+    // The server finalized its sessions before it settled; bounded, and it never rejects.
+    await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    sessionSync.stop();
     process.off("SIGTERM", onSignal);
     process.off("SIGINT", onSignal);
   }

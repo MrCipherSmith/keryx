@@ -296,6 +296,15 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "  agents    Manage optional global agent bootstrap instructions\n",
       "  agents    Manage optional global agent bootstrap instructions, and the agent catalog (list/show/export/verify/generate)\n",
     ],
+    // Session sync (flow 531): `keryx sessions sync` joins the existing sessions line.
+    [
+      "  keryx sessions list|fork <id>|export <id>|path\n",
+      "  keryx sessions list|fork <id>|export <id>|path|sync [<id>]\n",
+    ],
+    [
+      "                                               List / branch / export sessions for the current project\n",
+      "                                               List / branch / export sessions for the current project; sync sends history to the Team Hub\n",
+    ],
   ];
 
   test("the flat --help block is the pre-flow fixture plus exactly those lines, nothing else", async () => {

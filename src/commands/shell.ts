@@ -6,6 +6,7 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
 import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
+import { startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
 //
@@ -3942,6 +3943,30 @@ export interface ShellCommandRuntime {
   isTty?: boolean;
   launchAgent?: typeof launchTuiAgentShell;
   launchChat?: typeof launchTuiChatShell;
+  /** Session sync sender of this process; a test passes its own so no outbox outside the test is drained. */
+  startSessionSync?: typeof startSessionSyncSender;
+}
+
+/** The longest an exiting shell waits for session history to reach the Team Hub. */
+export const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;
+
+/**
+ * What a signal shutdown preserves before it releases the session: the session's
+ * finalizer, then a bounded flush of session sync. The flush comes after the
+ * finalizer, which emits `session-finalized`, and runs even when the finalizer
+ * fails; the finalizer's failure is still the caller's to see.
+ */
+export function preserveThenFlushSessionSync(
+  finalize: () => Promise<void> | undefined,
+  sessionSync: Pick<SessionSyncSender, "flush">,
+): () => Promise<void> {
+  return async () => {
+    try {
+      await finalize();
+    } finally {
+      await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    }
+  };
 }
 
 
@@ -4111,6 +4136,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     currentVersion: packageJson.version,
     ...(runtime.cacheDir !== undefined ? { cacheDir: runtime.cacheDir } : {}),
   })))();
+  // Session sync (hub-session-sync 5.2): one sender per process. It ignores every run that is not interactive.
+  const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)();
   const providerArg = flags.providerArg;
   const modelArg = flags.modelArg;
   let baseUrl = flags.baseUrl;
@@ -4636,6 +4663,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     }
     // else: optional dep absent / init failed → fall through to the readline shell.
     } finally {
+      // The full-screen shell finalized its session before it returned; bounded, and it never rejects.
+      await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
       reviewAgentsSessionOpen = false;
       const reviewAgentsStop = await reviewAgentsHost?.close();
       if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");
@@ -4705,7 +4734,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         busBox,
         leaseBox,
         jobRegistryBox,
-        preserve: async () => { await finalizerBox.current?.(); },
+        preserve: preserveThenFlushSessionSync(() => finalizerBox.current?.(), sessionSync),
         closeMcp: () => readlineMcp?.close(),
         closeReadline: () => rl.close(),
         beforeAbort: () => {
@@ -5187,6 +5216,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     } catch {
       // Exiting; a failed close must not become the last thing printed.
     }
+    await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    sessionSync.stop();
     destroy();
     rl.close();
   }

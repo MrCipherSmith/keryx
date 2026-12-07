@@ -386,7 +386,7 @@ current state); the setting lives in
 Inspect the append-only agent sessions recorded for the current project.
 
 ```
-keryx sessions list | fork <id> | export <id> | path
+keryx sessions list | fork <id> | export <id> | path | sync [<id>] [--json]
 ```
 
 | Subcommand | Description |
@@ -395,6 +395,33 @@ keryx sessions list | fork <id> | export <id> | path
 | `fork <id>` | Branch a session: a new session with the same history and `parentSessionId` set to the original. `--title "<t>"` names it, `--json` prints the result as JSON. Writing to the fork never touches its source. |
 | `export <id>` | Emit one session in full, for archiving or review. |
 | `path` | Print the directory sessions are stored under. |
+| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. `--json` prints `{ schemaVersion, project, mode, results, refusal? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
+
+The `SYNC` column of `list` is the state of the session's copy on the Team Hub:
+blank (never synced), `pending` (history waits to be sent), `synced`, `retrying`
+(a send failed and is tried again), `failing` (it kept failing; still retried,
+more slowly), `blocked` (something on your side or the Hub's must change first)
+or `stopped` (sync of this session ended: it was deleted on the Hub or reached a
+size limit). A `failing`, `blocked` or `stopped` session has a
+`! sync <state>: <reason>: <last error>` line under its row. In `--json` every
+row carries `sync`: `null`, or `{ state, reason, detail, attempts, at }`.
+
+Session sync has three modes per checkout, set with
+`keryx hub session-sync off|manual|auto`: `off` (the default) records and sends
+nothing, `manual` records which sessions have unsent history and sends only when
+`keryx sessions sync` runs, `auto` also sends in the background after each turn
+and when the shell or the agent server exits. Only interactive sessions are
+sent: a session of an unattended run or of an external agent is refused in every
+mode. The token is read from the environment variable the checkout's Hub binding
+names (`KERYX_HUB_TOKEN` unless `keryx hub connect` was given another name); it
+must be a personal token, and its value is never printed or stored by sync. The
+binding is looked up at the checkout root (the git top level), so run
+`keryx hub connect` there: a connection made from a subdirectory is not found.
+
+Setting the environment variable `KERYX_SESSION_SYNC=off` turns the background
+sync client off for one process, whatever the checkout's mode: a `keryx shell`
+or `keryx acp` started with it records and sends nothing. `keryx sessions sync`
+is a command you run yourself and is not affected by it.
 
 `session` is accepted as a singular alias. Sessions are per-project — isolated by
 git root, or by absolute cwd outside a repository — so `list` never shows another
