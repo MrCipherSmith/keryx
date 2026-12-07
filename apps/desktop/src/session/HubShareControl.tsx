@@ -4,7 +4,7 @@ import { HUB_SHARE_IDLE, hubShareLabel, supportsHubShare, type HubShareView } fr
 /** The part of the session hook the share's switch and notice read. */
 export interface HubShareSource {
   extensions: readonly string[];
-  state: { sessionId: string | null; hubShare?: HubShareView };
+  state: { sessionId: string | null; hubShare?: HubShareView; held: boolean; loadingIds: readonly string[] };
   setHubShare(sessionId: string, on: boolean): Promise<void>;
   dismissHubShareNote(sessionId: string): void;
 }
@@ -22,12 +22,16 @@ export function HubShareControl({ s }: { s: HubShareSource }) {
   const share = s.state.hubShare ?? HUB_SHARE_IDLE;
   // Connecting and a lost connection are a share that is on: the switch then turns it off.
   const on = share.state !== "off";
+  // The hook takes a command only for a session keryx holds that has no command of its own and is not being
+  // replayed; in every other case the switch says so instead of dropping the click.
+  const waiting = share.pending || s.state.loadingIds.includes(sessionId);
+  const blocked = waiting || !s.state.held;
   return (
     <span className={`hub-share is-${share.state}`} role="group" aria-label="Team Hub sharing">
       {/* aria-disabled, not disabled: the switch keeps keyboard focus while its command is answered. */}
       <button type="button" className={`icon-btn titlebar-toggle${on ? " is-on" : ""}`} aria-pressed={on} aria-label={NAME} title={ABOUT}
-        aria-disabled={share.pending} aria-busy={share.pending}
-        onClick={() => { if (!share.pending) void s.setHubShare(sessionId, !on); }}>
+        aria-disabled={blocked} aria-busy={waiting}
+        onClick={() => { if (!blocked) void s.setHubShare(sessionId, !on); }}>
         <Icon name="external" size={15} />
       </button>
       <span className="hub-share-state" role="status" title={ABOUT}>{hubShareLabel(share)}</span>

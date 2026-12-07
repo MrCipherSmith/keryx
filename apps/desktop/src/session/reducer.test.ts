@@ -508,13 +508,13 @@ describe("Team Hub share", () => {
   });
 
   test("a command is pending until answered and never moves the state; its answer is kept only as a failure note", () => {
-    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true });
-    expect(shareOf(asked, "s1")).toEqual({ state: "off", pending: true, note: null });
+    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "on" });
+    expect(shareOf(asked, "s1")).toEqual({ state: "off", pending: true, command: "on", note: null });
     const refused = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false, note: "Not enrolled." });
     expect(shareOf(refused, "s1")).toEqual({ state: "off", pending: false, note: "Not enrolled." });
     expect(shareOf(refused, "s2")).toBeUndefined();
     // The next command clears the note; a share that starts clears it too.
-    expect(shareOf(run(refused, { t: "hubShareCommand", sessionId: "s1", pending: true }), "s1")?.note).toBeNull();
+    expect(shareOf(run(refused, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "on" }), "s1")?.note).toBeNull();
     expect(shareOf(said(refused, "s1", "connecting"), "s1")).toEqual({ state: "connecting", pending: false, note: null });
     // An `off` from keryx leaves what the command said.
     expect(shareOf(said(refused, "s1", "off"), "s1")?.note).toBe("Not enrolled.");
@@ -523,23 +523,61 @@ describe("Team Hub share", () => {
   });
 
   test("a command that timed out stays pending with its note, and dismissing the note leaves it pending", () => {
-    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true });
-    const timedOut = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: true, note: "No answer in time." });
-    expect(shareOf(timedOut, "s1")).toEqual({ state: "off", pending: true, note: "No answer in time." });
+    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "on" });
+    const timedOut = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "on", note: "No answer in time." });
+    expect(shareOf(timedOut, "s1")).toEqual({ state: "off", pending: true, command: "on", note: "No answer in time." });
     const dismissed = run(timedOut, { t: "hubShareNoteDismissed", sessionId: "s1" });
-    expect(shareOf(dismissed, "s1")).toEqual({ state: "off", pending: true, note: null });
+    expect(shareOf(dismissed, "s1")).toEqual({ state: "off", pending: true, command: "on", note: null });
     expect(run(dismissed, { t: "hubShareNoteDismissed", sessionId: "s1" })).toBe(dismissed);
     expect(run(twoHeld, { t: "hubShareNoteDismissed", sessionId: "s2" })).toBe(twoHeld);
   });
 
-  test("the label says the command in flight in words: turning a share on is Connecting, turning one off is Stopping", () => {
-    const view = (state: "off" | "connecting" | "shared" | "lost", pending: boolean, command?: "on" | "off") =>
-      hubShareLabel({ state, pending, note: null, ...(command ? { command } : {}) });
-    expect(view("off", false)).toBe("Off");
-    expect(view("shared", false)).toBe("Shared");
-    expect(view("lost", false)).toBe("Connection lost");
-    expect(view("off", true)).toBe("Connecting…");
-    for (const state of ["connecting", "shared", "lost"] as const) expect(view(state, true)).toBe("Stopping…");
+  test("a held command's backstop frees the switch and leaves the note as the user has it", () => {
+    const held = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "off", note: "No answer in time." });
+    // Not dismissed: the note still says why the switch was held.
+    expect(shareOf(run(held, { t: "hubShareFreed", sessionId: "s1" }), "s1")).toEqual({ state: "off", pending: false, note: "No answer in time." });
+    // Dismissed: it does not come back.
+    const freed = run(held, { t: "hubShareNoteDismissed", sessionId: "s1" }, { t: "hubShareFreed", sessionId: "s1" });
+    expect(shareOf(freed, "s1")).toEqual({ state: "off", pending: false, note: null });
+    expect(run(freed, { t: "hubShareFreed", sessionId: "s1" })).toBe(freed);
+    expect(run(twoHeld, { t: "hubShareFreed", sessionId: "s2" })).toBe(twoHeld);
+  });
+
+  test("a state keryx reports while a command is not over leaves the command's note; with no command it answers the note", () => {
+    const shared = said(twoHeld, "s1", "shared");
+    const held = run(shared, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "off", note: "No answer in time." });
+    expect(shareOf(said(held, "s1", "lost"), "s1")).toEqual({ state: "lost", pending: true, command: "off", note: "No answer in time." });
+    const refused = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: false, note: "Not enrolled." });
+    expect(shareOf(said(refused, "s1", "shared"), "s1")?.note).toBeNull();
+  });
+
+  test("a reload of a held session keeps its pending command and note, with the state keryx re-sent in the load", () => {
+    const reload = (s: WindowState, ...resent: string[]) => run(
+      resent.length ? said(run(s, { t: "loadStart", sessionId: "s1" }), "s1", ...resent) : run(s, { t: "loadStart", sessionId: "s1" }),
+      { t: "loadDone", sessionId: "s1", show: true });
+    const shared = said(twoHeld, "s1", "shared");
+    const held = run(shared, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "off", note: "No answer in time." });
+    expect(shareOf(reload(held, "shared"), "s1")).toEqual({ state: "shared", pending: true, command: "off", note: "No answer in time." });
+    // A dismissed note stays dismissed; the command stays pending.
+    const dismissed = run(held, { t: "hubShareNoteDismissed", sessionId: "s1" });
+    expect(shareOf(reload(dismissed, "shared"), "s1")).toEqual({ state: "shared", pending: true, command: "off", note: null });
+    // A refusal's note stays while the share is off, and goes when the replay says a share runs.
+    const refused = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: false, note: "Not enrolled." });
+    expect(shareOf(reload(refused), "s1")).toEqual({ state: "off", pending: false, note: "Not enrolled." });
+    expect(shareOf(reload(refused, "shared"), "s1")).toEqual({ state: "shared", pending: false, note: null });
+    // Nothing asked: the replayed state alone, as before.
+    expect(shareOf(reload(shared, "shared"), "s1")).toEqual({ state: "shared", pending: false, note: null });
+    expect(shareOf(reload(twoHeld), "s1")).toBeUndefined();
+    // A release ends the command: the session loaded again starts free.
+    expect(shareOf(reload(run(held, { t: "released", sessionId: "s1" })), "s1")).toBeUndefined();
+  });
+
+  test("the label with no command pending is the state keryx reported", () => {
+    const view = (state: "off" | "connecting" | "shared" | "lost") => hubShareLabel({ state, pending: false, note: null });
+    expect(view("off")).toBe("Off");
+    expect(view("connecting")).toBe("Connecting…");
+    expect(view("shared")).toBe("Shared");
+    expect(view("lost")).toBe("Connection lost");
   });
 
   test("the pending word follows the command's direction, not the state keryx reported before its answer", () => {
@@ -554,15 +592,15 @@ describe("Team Hub share", () => {
     // The direction rides with the pending flag and goes with it.
     const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "off" });
     expect(shareOf(asked, "s1")).toEqual({ state: "off", pending: true, command: "off", note: null });
-    expect(shareOf(run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false }), "s1")?.command).toBeUndefined();
+    expect(shareOf(run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false }), "s1")).toEqual({ state: "off", pending: false, note: null });
   });
 
   test("a released session and a new connection share nothing, and a released session takes no command", () => {
-    const shared = run(said(said(twoHeld, "s1", "shared"), "s2", "lost"), { t: "hubShareCommand", sessionId: "s2", pending: true });
+    const shared = run(said(said(twoHeld, "s1", "shared"), "s2", "lost"), { t: "hubShareCommand", sessionId: "s2", pending: true, command: "off" });
     const released = run(shared, { t: "released", sessionId: "s1" });
     expect(shareOf(released, "s1")).toBeUndefined();
     expect(shareOf(released, "s2")?.state).toBe("lost");
-    expect(run(released, { t: "hubShareCommand", sessionId: "s1", pending: true })).toBe(released);
+    expect(run(released, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "on" })).toBe(released);
     expect(said(released, "s1", "shared")).toBe(released);
     const reset = run(shared, { t: "connectionReset" });
     expect(shareOf(reset, "s1")).toBeUndefined();

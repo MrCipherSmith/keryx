@@ -15,7 +15,7 @@ test("a keryx that does not list _keryx/hub_share gets no switch and no command"
   expect(typeof run("no-extension")).toBe("string");
 });
 
-test("a command keryx never answers leaves the switch pending without a second command, until keryx's state update, the hold's end or a new connection frees it", () => {
+test("a command whose answer is lost: only a state that is its outcome settles it or ends its hold (not `lost`, a re-sent state or an earlier command's update), the hold ends with the backstop, a release or a new connection and survives a reload, a dismissed note stays dismissed, a second session is not affected, and nothing is left after the window closes", () => {
   expect(typeof run("timeout")).toBe("string");
 });
 

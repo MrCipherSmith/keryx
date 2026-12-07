@@ -20,7 +20,7 @@ import { applySubagentEvent, isActiveSubagent, mergeArchivedSubagents, replaySpa
 import { isLegacySystemText, isSystemMeta, parseSystemNote } from "./systemNote";
 import { keryxPlanStatus } from "./planStaleness";
 import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
-import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareView } from "./hubShare";
+import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
 import { readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
 
 /** Where a user message was typed when not in this window. */
@@ -558,8 +558,9 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       const state = readHubShareState(u);
       if (!d.held || !state) return false;
       const share = d.hubShare ?? HUB_SHARE_IDLE;
-      // A share that started answers the last command: what it said about a failure no longer holds.
-      const note = state === "off" ? share.note : null;
+      // A share that started answers the last command: what it said about a failure no longer holds. The note of a
+      // command that is not over (held after a lost answer) is the window's to end, with the command.
+      const note = share.pending || state === "off" ? share.note : null;
       if (share.state === state && share.note === note) return false;
       d.hubShare = { ...share, state, note };
       return true;
@@ -722,7 +723,10 @@ export type Action =
    * A `hub on` / `hub off` command went out (`pending`), or was answered: `note` is its answer when it did not
    * do what was asked, null otherwise. The share's state itself only ever comes from keryx's updates.
    */
-  | { t: "hubShareCommand"; sessionId: string; pending: boolean; command?: "on" | "off"; note?: string | null }
+  | { t: "hubShareCommand"; sessionId: string; pending: true; command: HubShareDirection; note?: string | null }
+  | { t: "hubShareCommand"; sessionId: string; pending: false; note?: string | null }
+  /** A held command's backstop: the switch is free, the note stays as the user has it. */
+  | { t: "hubShareFreed"; sessionId: string }
   | { t: "hubShareNoteDismissed"; sessionId: string }
   /** A command card; with `replaceId` it takes the place of that card (a view acting on itself). */
   /** `_keryx/delegate_result`: a terminal run's turn answer, shown in the session it was delegated from. */
@@ -847,6 +851,17 @@ function releaseConversation(c: ConvState, reason: LostReason): ConvState {
   return { ...c, held: false, busy: false, telegram: null, remoteTurn: null, hubShare: undefined, lostReason: c.held ? reason : c.lostReason,
     interrupted: c.interrupted || (reason === "connection" && c.busy),
     subagents: c.subagents.map(row => isActiveSubagent(row) ? { ...row, status: "unknown" } : row) };
+}
+
+/**
+ * The share of a held session after its reload: keryx's state from the replay (`loaded`), with the pending command and
+ * the note the window showed before it (`before`). A note with no command pending follows the state as in an update.
+ */
+function reloadedHubShare(loaded: HubShareView | undefined, before: HubShareView | undefined): HubShareView | undefined {
+  if (!before || (!before.pending && before.note === null)) return loaded;
+  const state = loaded?.state ?? HUB_SHARE_IDLE.state;
+  if (before.pending) return { state, note: before.note, pending: true, command: before.command };
+  return { state, note: state === "off" ? before.note : null, pending: false };
 }
 
 export function reducer(state: WindowState, a: Action): WindowState {
@@ -987,10 +1002,12 @@ export function reducer(state: WindowState, a: Action): WindowState {
         const share = c.hubShare ?? HUB_SHARE_IDLE;
         const note = a.note ?? null;
         const command = a.pending ? a.command : undefined;
-        if (share.pending === a.pending && share.note === note && share.command === command) return c;
-        const { command: _previous, ...rest } = share;
-        return { ...c, hubShare: { ...rest, pending: a.pending, note, ...(command ? { command } : {}) } };
+        if (share.pending === a.pending && share.note === note && (share.pending ? share.command : undefined) === command) return c;
+        return { ...c, hubShare: { state: share.state, note, ...(a.pending ? { pending: true, command: a.command } : { pending: false }) } };
       });
+    case "hubShareFreed":
+      return withConv(state, a.sessionId, (c) => (c.hubShare?.pending
+        ? { ...c, hubShare: { state: c.hubShare.state, note: c.hubShare.note, pending: false } } : c));
     case "hubShareNoteDismissed":
       return withConv(state, a.sessionId, (c) => (c.hubShare?.note ? { ...c, hubShare: { ...c.hubShare, note: null } } : c));
     case "config":
@@ -1021,6 +1038,9 @@ export function reducer(state: WindowState, a: Action): WindowState {
         const current = new Set(loaded.subagents.filter(agent => agent.turn === loaded.parentTurn).map(agent => agent.id));
         replayedTurn = { archiveTurn: parentTurn, members: new Map(subagents.map(agent => [agent.id, current.has(agent.id)])) };
       }
+      // A reload is not a release: the window's command for the session is still not over, so the switch stays
+      // pending with its note. The state is the one keryx re-sent during the load.
+      const share = held?.held ? reloadedHubShare(loaded.hubShare, held.hubShare) : loaded.hubShare;
       const conv: ConvState = {
         ...loaded,
         replaying: false,
@@ -1034,6 +1054,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
         nextId: Math.max(loaded.nextId, held?.nextId ?? 0),
         subagents, parentTurn, replayedTurn,
         tasks: held?.tasks ?? [],
+        ...(share ? { hubShare: share } : {}),
         modes: a.modes ?? loaded.modes,
         configOptions: a.configOptions ?? loaded.configOptions,
       };
