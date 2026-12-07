@@ -1,5 +1,5 @@
 import type { DeskReviewModel } from "../review/desk-run-options";
-import { deskReviewRoutingRoot, deskReviewOptions } from "../review/autonomous-profile";
+import { deskReviewRoutingRoot, deskReviewOptions, sessionReviewOptions } from "../review/autonomous-profile";
 import { ACCOUNTS_USAGE, runReviewAccounts } from "./review-accounts";
 import { RULES_USAGE, runReviewRules } from "./review-rules";
 import { runReviewWatch, WATCH_USAGE } from "./review-watch";
@@ -1921,10 +1921,17 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   }
   const tierDecision = decideDispatchModel(session, signals, []);
   const deskTier = requestedTier === "deep" || requestedTier === "standard" || requestedTier === "light" ? requestedTier : undefined;
-  const pool = deskTier && options ? options.modelPools[deskTier === "deep" ? "strong" : deskTier === "standard" ? "middle" : "light"] : [];
+  // A review that runs as a turn in a live session: its host bound the operator's launch settings to this command, and
+  // the pool of the tier computed here is where the model comes from. The caller passes no flag for it and cannot
+  // name a pool of its own.
+  const launch = options ?? (deskTier === undefined ? sessionReviewOptions() : undefined);
+  const poolTier = deskTier ?? (launch ? tierDecision.tier : undefined);
+  const poolName = poolTier === "deep" ? "strong" : poolTier === "standard" ? "middle" : "light";
+  const pool = poolTier && launch ? launch.modelPools[poolName] : [];
 
   const { decision, routed, routingRefused, notices: routeNotices, routing } = await applyReviewRoutingCategory(
-    deskTier ? { ...tierDecision, tier: deskTier, tier_reasons: [options?.adaptive ? "desktop:adaptive" : "desktop:fixed"] } : tierDecision,
+    deskTier ? { ...tierDecision, tier: deskTier, tier_reasons: [options?.adaptive ? "desktop:adaptive" : "desktop:fixed"] }
+      : pool.length ? { ...tierDecision, tier_reasons: [...tierDecision.tier_reasons, `launch-pool:${poolName}`] } : tierDecision,
     routingRoot,
     catalog,
     session,
@@ -1936,9 +1943,14 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
       outputTokensReserved: 4_096,
     },
     pool,
-    options?.adaptive === true,
+    launch?.adaptive === true,
   );
-  const notices = [...settings.notices, ...routeNotices];
+  const notices = [...settings.notices, ...routeNotices,
+    // Fixed launch settings: the operator asked for this pool and nothing else stands in for it.
+    ...(routingRefused === true && pool.length && deskTier === undefined
+      ? [`the review's ${poolName} pool (${pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use`
+        + (launch?.adaptive ? "" : ", and the launch settings are not adaptive") + ". Report it to the operator."]
+      : [])];
   // AC11(d): a routed pick is NEVER folded into `dispatchModelBlock`'s
   // `pinsModel`-gated provider/model — that path exists for the TIER's own
   // "discovered" resolution. `routed: true` is an ADDITIVE field on top of
@@ -2077,6 +2089,19 @@ export function sessionModelFromArgs(
     fromShellConfig: args.includes("--from-shell-config"),
     env,
   });
+  // A host that runs this command from a session (keryx shell, the ACP server) names that session in the environment,
+  // and reviewer dispatch routes from the same session. Flags naming another model would produce a block the
+  // dispatcher is certain to refuse: say so here, where the fix is one edit, instead of at the first reviewer.
+  const hosted = resolveCallerSession({ env });
+  if (resolved.source === "flags" && hosted.source === "env" && hosted.providerId !== "" && hosted.modelId !== "" &&
+      (hosted.providerId !== resolved.providerId || hosted.modelId !== resolved.modelId)) {
+    throw new Error(
+      `This session runs on ${hosted.providerId}/${hosted.modelId}, but --session-provider/--session-model name `
+        + `${resolved.providerId || "(none)"}/${resolved.modelId || "(none)"}. Reviewer dispatch routes from the session's own model, `
+        + "so a model block computed for another one is refused when the reviewer starts. Run the command without the two flags. "
+        + "The models a review's launch settings list are not a session model: only the operator switching the session's model changes it.",
+    );
+  }
   return { session: { providerId: resolved.providerId, modelId: resolved.modelId }, source: resolved.source };
 }
 

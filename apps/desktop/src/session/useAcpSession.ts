@@ -1,3 +1,4 @@
+import { parseDeskReviewOptions, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
@@ -488,7 +489,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -1390,10 +1391,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
-    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number) => {
+    // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
+    // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
+    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {
       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
       if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
-      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }) });
+      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }),
+        ...(options && { reviewOptions: parseDeskReviewOptions(options) }) });
     },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");

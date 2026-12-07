@@ -23,6 +23,7 @@ import { harnessEnvelopePrefix, runAgentTurn } from "../../../commands/agent";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../../provider/types";
 import { approveProjectRouting, setRoutingCategory } from "../../routing/settings";
 import { writeActiveReview } from "../../../review/active-review";
+import type { DeskReviewOptions } from "../../../review/desk-run-options";
 import { splitUsage } from "../../../review/dispatch-usage";
 import { isEmptyOutput, parseReviewResult } from "../../../review/ledger";
 import { ReviewerActivity } from "./reviewer-activity";
@@ -989,6 +990,8 @@ test("an isolated reviewer reads the approved host project routing and verifies 
   expect(mismatch.output).toContain("does not match the review plan");
   expect(mismatch.output).toContain("ollama/different");
   expect(mismatch.output).toContain("ollama/session-model");
+  // The caller named the model itself: the refusal says how to make the two agree instead of sending it to the operator.
+  expect(mismatch.output).toContain("run `keryx review tier` without --session-provider/--session-model");
   expect(children).toBe(0);
   expect((await tool.invoke(request)).isError).toBe(false);
   expect(children).toBe(1);
@@ -1113,6 +1116,75 @@ test("only an unchanged prepared Desktop reviewer call resolves the host-authori
   expect((await desktop.invoke(request)).output).toContain("no longer matches the host-authorized Review model");
   expect((await fixed.invoke(ref)).status).toBe("Denied");
   expect(used).toEqual([session.modelId, session.modelId]);
+});
+
+test("a session review's reviewer runs on the operator's pool model only when the host supplied the launch settings", async () => {
+  const project = await mkdtemp(path.join(tmpdir(), "keryx-session-pools-"));
+  routingRoots.push(project);
+  const pkg = ".metaproject/reviews/session-round";
+  const session = { providerId: "ollama", modelId: "session-model" };
+  await mkdir(path.join(project, pkg, "raw"), { recursive: true });
+  await writeFile(path.join(project, pkg, "manifest.json"), JSON.stringify({ status: "draft" }));
+  expect(await writeActiveReview(project, { id: "session-round", dir: pkg })).toBe(true);
+  const poolModel = { provider: "anthropic", model: "fixture-middle" };
+  const unavailable = { provider: "anthropic", model: "not-in-live-catalog" };
+  const { setModelProfileField } = await import("../../routing/model-profile");
+  await setModelProfileField(poolModel.provider, poolModel.model, { field: "contextLength", value: 100_000 }, project);
+  const observedAt = new Date().toISOString();
+  const selections: Array<{ provider: string; model: string }> = [];
+  let options: DeskReviewOptions | undefined;
+  const tool = createSpawnSubagentTool({
+    cwd: project, routingConfigDir: project,
+    getParentModel: () => session,
+    getReviewOptions: () => options,
+    getDetectedProviders: () => [{ name: "ollama" }, { name: poolModel.provider, models: [poolModel.model], observedAt }],
+    describeProvider: () => {
+      const description = stubProvider("").describe();
+      return { ...description, capabilities: { ...description.capabilities, toolCalls: true } };
+    },
+    makeProvider(provider, model) {
+      selections.push({ provider, model });
+      return stubProvider("reviewed");
+    },
+  });
+  // What an orchestrator in a live session sends: no `mode` (read-only by default), the wave, the model `review tier` printed.
+  const request = {
+    task: "Review slice-01", label: "review-logic", review_wave: { package: pkg, pass: "round" },
+    expected_model: poolModel, save_result_to: `${pkg}/raw/review-logic-w1.txt`,
+  };
+
+  // No host settings: a model the caller names selects nothing, and the refusal says how to make the plan agree.
+  const unsupplied = await tool.invoke(request);
+  expect(unsupplied.status).toBe("Denied");
+  expect(unsupplied.output).toContain("does not match the review plan");
+  expect(unsupplied.output).toContain("run `keryx review tier` without --session-provider/--session-model");
+  expect(selections).toEqual([]);
+
+  options = { mode: "auto", adaptive: false, modelPools: { strong: [], middle: [unavailable, poolModel], light: [] } };
+  expect((await tool.invoke(request)).status).toBe("Completed");
+  expect(selections).toEqual([poolModel]);
+  // A pool member the live catalogue does not hold: the next model of the same pool stands in.
+  expect((await tool.invoke({ ...request, expected_model: unavailable })).status).toBe("Completed");
+  expect(selections).toEqual([poolModel, poolModel]);
+  // A model outside every pool gains nothing from the settings, and neither does a write-capable child.
+  expect((await tool.invoke({ ...request, expected_model: { provider: "anthropic", model: "outside-the-pools" } })).output)
+    .toContain("does not match the review plan");
+  expect((await tool.invoke({ ...request, mode: "general" })).status).not.toBe("Completed");
+  expect(selections).toEqual([poolModel, poolModel]);
+  // The session's own model is not a pool member: it runs as an ordinary child, as before.
+  expect((await tool.invoke({ ...request, expected_model: { provider: session.providerId, model: session.modelId } })).status).toBe("Completed");
+  expect(selections.at(-1)).toEqual({ provider: session.providerId, model: session.modelId });
+
+  // Fixed settings whose pool has nothing usable: refused, naming the pool. Adaptive: the project's Review route stands in.
+  options = { mode: "auto", adaptive: false, modelPools: { strong: [], middle: [unavailable], light: [] } };
+  const before = selections.length;
+  const fixed = await tool.invoke({ ...request, expected_model: unavailable });
+  expect(fixed.status).toBe("Denied");
+  expect(fixed.output).toContain("middle pool (anthropic/not-in-live-catalog)");
+  expect(selections.length).toBe(before);
+  options = { ...options, adaptive: true };
+  expect((await tool.invoke({ ...request, expected_model: unavailable })).status).toBe("Completed");
+  expect(selections.at(-1)).toEqual({ provider: session.providerId, model: session.modelId });
 });
 
 test("a malformed routing.config.json refuses the spawn with the reason, never routing around it", async () => {

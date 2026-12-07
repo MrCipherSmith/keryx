@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { reviewCommand, runReviewers } from "./review";
+import { reviewCommand, runReviewers, sessionModelFromArgs } from "./review";
 import type { StructuredReviewFinding } from "../review/types";
 import { readyResearchFixture } from "../review/research.test-helpers";
 import { replaceRoutingLayer } from "../harness/routing/settings";
@@ -1101,6 +1101,37 @@ test("all three Desktop tiers authorize their configured provider and model pair
   }
 });
 
+test("in a session review, `review tier` takes the model from the pool its host named for the computed tier", async () => {
+  const pools = { strong: [], middle: [{ provider: "openai", model: "gpt-4.1" }], light: [] };
+  const env = {
+    OPENAI_API_KEY: "fixture",
+    KERYX_REVIEW_SESSION_OPTIONS: JSON.stringify({ mode: "auto", adaptive: false, modelPools: pools }),
+  };
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  const args = ["tier", "--session-provider", "ollama", "--session-model", "llama3.2", "--catalog", "session-pools.json", "--json"];
+  try {
+    await setModelProfileField("openai", "gpt-4.1", { field: "contextLength", value: 100_000 });
+    await writeFile(path.join(ROOT, "session-pools.json"), JSON.stringify([{ name: "ollama", models: ["llama3.2"] }, { name: "openai", models: ["gpt-4.1"] }]), "utf8");
+    Object.assign(process.env, env);
+    // No --desk-tier: the caller names no pool. The tier computed from the signals (standard) picks the middle pool.
+    await reviewCommand(args);
+    const block = modelBlock();
+    expect(block).toMatchObject({ tier: "standard", provider: "openai", model: "gpt-4.1" });
+    expect(block.tier_reasons).toContain("launch-pool:middle");
+    // A tier whose pool the operator left empty routes from the session, as it does with no settings at all.
+    logs.length = 0;
+    process.env.KERYX_REVIEW_SESSION_OPTIONS = JSON.stringify({ mode: "auto", adaptive: false, modelPools: { strong: pools.middle, middle: [], light: [] } });
+    await reviewCommand(args);
+    expect(modelBlock().model).not.toBe("gpt-4.1");
+    expect(modelBlock().tier_reasons).not.toContain("launch-pool:middle");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("the routing review category is the canonical selection, not the relative tier", async () => {
   await configureUserRouting({
     schemaVersion: 2,
@@ -1199,6 +1230,22 @@ test("`review tier` with no session model names the flags that supply one instea
   expect(message).not.toContain("routing snapshot baseline is invalid");
   expect(message).toContain("--from-shell-config");
   expect(message).toContain("--session-provider <id> --session-model <id>");
+});
+
+test("`review tier` refuses flags that name another model than the session the host exported", async () => {
+  const hosted = { KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "llama3.2" };
+  // The launch settings of a Desktop review list models per tier; an agent that passes one as its session model gets
+  // a block the dispatcher refuses at the first reviewer.
+  expect(() => sessionModelFromArgs(["--session-provider", "anthropic", "--session-model", "model-x"], hosted))
+    .toThrow("This session runs on ollama/llama3.2, but --session-provider/--session-model name anthropic/model-x");
+  expect(() => sessionModelFromArgs(["--session-provider", "ollama"], hosted)).toThrow("ollama/(none)");
+  // Flags that repeat the session, the session alone, and flags with no hosted session all resolve as before.
+  expect(sessionModelFromArgs(["--session-provider", "ollama", "--session-model", "llama3.2"], hosted))
+    .toEqual({ session: { providerId: "ollama", modelId: "llama3.2" }, source: "flags" });
+  expect(sessionModelFromArgs([], hosted)).toEqual({ session: { providerId: "ollama", modelId: "llama3.2" }, source: "env" });
+  expect(sessionModelFromArgs(["--session-provider", "anthropic", "--session-model", "model-x"], {}))
+    .toEqual({ session: { providerId: "anthropic", modelId: "model-x" }, source: "flags" });
+  expect(sessionModelFromArgs(["--session-provider", "anthropic", "--session-model", "model-x"], { KERYX_SESSION_PROVIDER: "ollama" }).source).toBe("flags");
 });
 
 test("`review tier` never runs a security finding below standard, even when verified by execution", async () => {

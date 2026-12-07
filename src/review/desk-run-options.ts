@@ -21,6 +21,12 @@ export const DESK_MAX_PARALLEL = REVIEW_WAVE_MAX_CHILDREN;
 export const DESK_MAX_POOL_MODELS = 32;
 export const DESK_REVIEW_POOLS: readonly DeskReviewPool[] = ["strong", "middle", "light"];
 export const DESK_OPTIONS_ENV = "KERYX_DESK_REVIEW_OPTIONS";
+/**
+ * Names a session review's launch settings to the commands that session runs. Only `keryx review tier` reads it. It is
+ * not `DESK_OPTIONS_ENV`: that one marks a detached Desktop worker and changes how planning, estimates and the agent
+ * loop behave.
+ */
+export const SESSION_REVIEW_OPTIONS_ENV = "KERYX_REVIEW_SESSION_OPTIONS";
 function invalid(field: string): never {
   throw new Error(`configuration: Invalid Review option ${field}.`);
 }

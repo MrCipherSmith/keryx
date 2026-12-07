@@ -161,7 +161,8 @@ import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
-import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+import { managedReviewTarget, reviewLaunchOptions, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+import { SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/desk-run-options";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
@@ -642,6 +643,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * ends (`teardownSession`). Opening or loading another session leaves it running.
    */
   const sessionJobs = new Map<string, JobRegistry>();
+  /**
+   * The launch settings of the review each session is running, as its Desktop host sent them with the review's turn.
+   * Reviewer dispatch and `keryx review tier` take the operator's model pools from here and from nowhere else: the copy
+   * in `review.json` is written by the agent, and a model the agent names gains no routing override.
+   */
+  const sessionReviewOptions = new Map<string, DeskReviewOptions>();
   const jobsFor = (sessionId: string, root: string): JobRegistry => {
     let jobs = sessionJobs.get(sessionId);
     if (jobs === undefined) {
@@ -655,7 +662,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // on its own model, so the pair is bound per session here. Without it `keryx review tier` has no baseline.
         childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
           KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
-          ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options) }),
+          ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options),
+          ...(sessionReviewOptions.has(sessionId) && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviewOptions.get(sessionId)) }) }),
         ...(shellProfile
           ? {
               onEvent: taskEventSink(
@@ -1085,6 +1093,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const model = sessionModels.get(sessionId);
     if (model !== undefined) releasedModelChoices.set(sessionId, model.choice.value);
     sessionModels.delete(sessionId);
+    sessionReviewOptions.delete(sessionId);
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
     sessionReadOnly.delete(sessionId);
@@ -2103,6 +2112,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
     return {
       getParentModel: parent,
+      getReviewOptions: () => sessionReviewOptions.get(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
         if (options.makeProvider !== undefined) return options.makeProvider(providerId, modelId, baseUrl);
         const { binding } = sessionModel(sessionId, method);
@@ -2628,6 +2638,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
       refuse(invalidParams("The review deadline has expired or is invalid. No turn was started."));
     }
+    // The host's launch settings for this review. They travel with the turn that names the review and with no other.
+    const rawReviewOptions = (obj["_meta"] as { keryx?: { reviewOptions?: unknown } } | undefined)?.keryx?.reviewOptions;
+    let reviewOptions: DeskReviewOptions | undefined;
+    if (rawReviewOptions !== undefined) {
+      if (!managedReview) refuse(invalidParams("Review launch settings need the review they belong to. No turn was started.", { field: "_meta.keryx.reviewOptions" }));
+      try { reviewOptions = reviewLaunchOptions(rawReviewOptions); }
+      catch { refuse(invalidParams("The review launch settings are invalid. No turn was started.", { field: "_meta.keryx.reviewOptions" })); }
+    }
     const state = registry.get(sessionId);
     if (state === undefined) {
       refuse({
@@ -2656,6 +2674,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     refuseIfStopping(ACP_AGENT_METHODS.sessionPrompt);
     requireProvider(ACP_AGENT_METHODS.sessionPrompt);
     touch(sessionId);
+    // A review's turn replaces the settings of the review the session ran before it; one sent without settings clears
+    // them, so an earlier review's model pools never route a later review's reviewers.
+    if (managedReview) {
+      if (reviewOptions) sessionReviewOptions.set(sessionId, reviewOptions);
+      else sessionReviewOptions.delete(sessionId);
+    }
     // Review R2-HL-002: a result is stored at most once per run id and kind (R3-LG-006: a final result
     // after a stored running snapshot is new). The desktop re-sends results whose prompt was lost with its
     // connection, so an entry the session already stored is skipped. A prompt holding nothing else stores

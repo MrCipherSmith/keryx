@@ -70,6 +70,33 @@ test("an ACP shell task is told the model its session runs on, so `keryx review 
   } finally { await h.end(); }
 }, 15000);
 
+test("a review turn's launch settings reach the session's commands from the host, and only with the review they belong to", async () => {
+  const h = shellHarness({ storedMode: "trust", rounds: [
+    toolRound("launch-settings", "shell_exec", { command: 'printf "settings=%s" "$KERYX_REVIEW_SESSION_OPTIONS"' }),
+    textRound("Done."), textRound("Nothing further."),
+  ] });
+  try {
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+    const { review } = await openReviewRound(h.projectDir, { pr: { repo: "org/repo", number: 7, url: "https://github.com/org/repo/pull/7" },
+      viewer: "lee", sessionId, ...revision });
+    const managedReview = { reviewId: review.id, round: 1, ...revision };
+    const reviewOptions = { mode: "manual", adaptive: false,
+      modelPools: { strong: [], middle: [{ provider: "anthropic", model: "fixture-middle" }], light: [] } };
+    const send = (keryx: Record<string, unknown>) => h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Review." }], _meta: { keryx } });
+    // Settings with no review, and settings that do not parse, start no turn: a host never believes they were applied.
+    const orphan = send({ reviewOptions });
+    expect((await h.waitFor(frame => frame.id === orphan)).error?.message).toContain("need the review they belong to");
+    const malformed = send({ managedReview, reviewOptions: { ...reviewOptions, modelPools: { strong: "anthropic/fixture-middle" } } });
+    expect((await h.waitFor(frame => frame.id === malformed)).error?.message).toContain("launch settings are invalid");
+    const accepted = send({ managedReview, reviewOptions });
+    await h.waitFor(frame => frame.id === accepted);
+    const output = callsOf(h.frames, "shell_exec").updates.map(update => String(update.rawOutput ?? "")).join("\n");
+    expect(output).toContain('"middle":[{"provider":"anthropic","model":"fixture-middle"}]');
+  } finally { await h.end(); }
+}, 15_000);
+
 test("a review deadline refuses an expired turn and cancels a live turn awaiting the operator", async () => {
   const h = shellHarness({ storedMode: "ask", rounds: [
     toolRound("wait", "shell_exec", { command: "touch deadline-test" }), textRound("next turn"),

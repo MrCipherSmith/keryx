@@ -1,3 +1,4 @@
+import { parseDeskReviewOptions, type DeskReviewOptions } from "../review/desk-run-options";
 import type { ManagedReviewTarget } from "../review/session/contract";
 export type { SessionReviewSummary } from "../review/session/contract";
 
@@ -13,4 +14,13 @@ export function managedReviewTarget(value: unknown): ManagedReviewTarget | undef
     || typeof item.headSha !== "string" || !/^[a-f0-9]{40}$/.test(item.headSha)
     || (item.round !== undefined && (!Number.isSafeInteger(item.round) || item.round < 1))) return;
   return { reviewId: item.reviewId, baseSha: item.baseSha, headSha: item.headSha, ...(item.round !== undefined && { round: item.round }) };
+}
+
+/**
+ * The launch settings a Desktop host sends with a review's turn (`session/prompt` `_meta.keryx.reviewOptions`).
+ * `undefined` when the turn carries none; throws on a malformed value, so a host never believes settings were applied
+ * that were not. This is the only way the settings reach routing: `review.json` holds a copy the agent wrote.
+ */
+export function reviewLaunchOptions(value: unknown): DeskReviewOptions | undefined {
+  return value === undefined ? undefined : parseDeskReviewOptions(value);
 }

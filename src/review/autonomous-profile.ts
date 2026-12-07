@@ -4,7 +4,7 @@
 // --autonomous` and observed through its events file. Nothing here starts a process; the runner
 // (`autonomous-run`) and every surface (TUI, scheduler, docs) read the numbers from this module.
 
-import { DESK_OPTIONS_ENV, readDeskOptionsJson, type DeskReviewOptions } from "./desk-run-options";
+import { DESK_OPTIONS_ENV, SESSION_REVIEW_OPTIONS_ENV, readDeskOptionsJson, type DeskReviewOptions } from "./desk-run-options";
 import path from "node:path";
 import { DEFAULT_REVIEW_PARALLEL } from "./wave-limits";
 import { shellWord } from "../lib/shell-quote";
@@ -27,6 +27,17 @@ export function deskReviewRoutingRoot(env: NodeJS.ProcessEnv = process.env): str
 export function deskReviewOptions(env: NodeJS.ProcessEnv = process.env): DeskReviewOptions | undefined {
   const json = env[DESK_OPTIONS_ENV];
   return deskReviewRoutingRoot(env) && json ? readDeskOptionsJson(json) : undefined;
+}
+
+/**
+ * The launch settings of the review a live session runs, as the session's host bound them to this command's
+ * environment (the ACP server, per session). `undefined` when the host named none or the value does not parse: a
+ * command then routes from the session alone, as it did before the host could say more.
+ */
+export function sessionReviewOptions(env: Readonly<Record<string, string | undefined>> = process.env): DeskReviewOptions | undefined {
+  const json = env[SESSION_REVIEW_OPTIONS_ENV];
+  if (!json) return undefined;
+  try { return readDeskOptionsJson(json); } catch { return undefined; }
 }
 
 export const AUTONOMOUS_PROFILE_ID = "review-autonomous";
