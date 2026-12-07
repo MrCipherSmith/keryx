@@ -101,21 +101,48 @@ export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: 
   return found;
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * How long ago anything last changed at the top of a review package: the newest modification time of the package
+ * directory and of its direct entries. A round that is working adds or rewrites files there (the manifest, findings,
+ * raw output). Undefined when the package cannot be read, which never counts as idle.
+ */
+async function packageIdleMs(packageDir: string, now: number): Promise<number | undefined> {
+  const names = await readdir(packageDir).catch(() => undefined);
+  if (names === undefined) return undefined;
+  let newest = 0;
+  for (const target of [packageDir, ...names.map(name => path.join(packageDir, name))]) {
+    const stats = await lstat(target).catch(() => undefined);
+    if (stats !== undefined) newest = Math.max(newest, stats.mtimeMs);
+  }
+  return newest === 0 ? undefined : now - newest;
+}
+
 /**
  * Remove the checkouts {@link findLeftoverCheckouts} found. A package checkout goes through the shared worktree
  * mechanism, so git forgets it too; an attempt copy is a plain directory and is deleted, only when it really lies
  * inside `attemptsRoot`. A checkout of a round that is not closed is left unless `includeOpen`: that round may still
- * be reading it. Never throws.
+ * be reading it. `openIdleDays` removes such a checkout too once nothing in its package changed for that many days:
+ * a round nobody closed and nobody touches is abandoned, and it is the one kind closing a round never cleans.
+ * Never throws.
  */
 export async function removeLeftoverCheckouts(
-  projectRoot: string, checkouts: readonly LeftoverCheckout[], options: { attemptsRoot?: string | undefined; includeOpen?: boolean } = {},
+  projectRoot: string, checkouts: readonly LeftoverCheckout[],
+  options: { attemptsRoot?: string | undefined; includeOpen?: boolean; openIdleDays?: number | undefined; now?: () => Date } = {},
 ): Promise<{ removed: LeftoverCheckout[]; kept: LeftoverCheckout[]; failed: Array<{ checkout: LeftoverCheckout; reason: string }> }> {
   const result = { removed: [] as LeftoverCheckout[], kept: [] as LeftoverCheckout[], failed: [] as Array<{ checkout: LeftoverCheckout; reason: string }> };
   const attempts = options.attemptsRoot === undefined ? undefined : await canonical(options.attemptsRoot);
+  const reviews = await canonical(path.join(projectRoot, ".metaproject", "reviews"));
+  const abandoned = async (name: string): Promise<boolean> => {
+    if (options.openIdleDays === undefined) return false;
+    const idle = await packageIdleMs(path.join(reviews, name), (options.now?.() ?? new Date()).getTime());
+    return idle !== undefined && idle >= options.openIdleDays * DAY_MS;
+  };
   for (const checkout of checkouts) {
     try {
       if (checkout.kind === "package") {
-        if (!checkout.closed && options.includeOpen !== true) { result.kept.push(checkout); continue; }
+        if (!checkout.closed && options.includeOpen !== true && !(await abandoned(checkout.package))) { result.kept.push(checkout); continue; }
         await removeWorktree({ cwd: projectRoot, name: checkout.path, force: true });
       } else {
         const relative = attempts === undefined ? ".." : path.relative(attempts, await canonical(checkout.path));

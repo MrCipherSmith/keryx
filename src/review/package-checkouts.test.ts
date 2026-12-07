@@ -103,3 +103,19 @@ test("an attempt copy is deleted only when it lies in an attempt's package insid
   // With no attempt store named, nothing in it is deleted either.
   expect((await removeLeftoverCheckouts(fixture.main, [{ kind: "attempt", path: outside, attempt: "attempt-1" }])).failed).toHaveLength(1);
 });
+
+test("a round that is not closed loses its checkout only once nothing in its package changed for the idle limit", async () => {
+  const open = headCheckout("head-worktree");
+  writeFileSync(path.join(pkg, "manifest.json"), JSON.stringify({ status: "draft" }));
+  const found = await findLeftoverCheckouts(fixture.main);
+  const day = 24 * 60 * 60_000;
+
+  const fresh = await removeLeftoverCheckouts(fixture.main, found, { openIdleDays: 7, now: () => new Date(Date.now() + 6 * day) });
+  expect(fresh.kept.map(checkout => checkout.path)).toEqual([found[0]!.path]);
+  expect(existsSync(open)).toBe(true);
+
+  const idle = await removeLeftoverCheckouts(fixture.main, found, { openIdleDays: 7, now: () => new Date(Date.now() + 8 * day) });
+  expect(idle.removed.map(checkout => checkout.path)).toEqual([found[0]!.path]);
+  expect(existsSync(open)).toBe(false);
+  expect(existsSync(path.join(pkg, "report.md"))).toBe(true);
+});

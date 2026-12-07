@@ -66,6 +66,7 @@ import { localMachineName } from "../remote/naming";
 import { openRemoteService } from "../remote/service";
 import { createServeDigestTicker } from "./serve-digest";
 import { createServeResearchSync } from "./serve-research-sync";
+import { createServeReviewCheckouts } from "./serve-review-checkouts";
 import { createServeIntake } from "./serve-intake";
 import { helpOptions, helpTitle, helpUsage, note, style, symbols } from "../lib/ui";
 
@@ -389,6 +390,14 @@ async function runServe(args: string[]): Promise<void> {
       });
       researchSync.start();
       stoppers.push({ failure: "research sync: stop failed", stop: () => researchSync.stop() });
+
+      // Leftover review checkouts are removed once a day from here, for a project that opted in with
+      // `keryx review checkouts --schedule daily`. A failed pass is a notice line, never a stop of serve.
+      const reviewCheckouts = createServeReviewCheckouts({
+        onNotice: (message) => console.log(`  ${style.yellow(symbols.bullet)} ${sanitizeForDisplay(message)}`),
+      });
+      reviewCheckouts.start();
+      stoppers.push({ failure: "review checkouts: stop failed", stop: () => reviewCheckouts.stop() });
 
       machineBridges = import("../lib/hub-machine/startup")
         .then(async ({ startConfiguredMachineBridges }) => {

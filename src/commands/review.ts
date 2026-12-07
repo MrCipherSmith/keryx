@@ -5734,7 +5734,7 @@ Usage:
   keryx review decide-premise --package <dir> --finding <id> --answer uphold|dismiss --reason "<why>"
                                                                      (terminal; card review_decide_premise)
   keryx review verify-run --package <dir> --finding <id> -- <command…>
-  keryx review checkouts [--remove] [--include-open] [--json]
+  keryx review checkouts [--remove] [--include-open] [--idle-days <n>] [--json] | --schedule daily [--idle-days <n>] | --unschedule
   keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>]
                       [--research <ledger.json>] [--review-id <id>] [--automatic]
                       [--verifications <file|->] [--premises <file|->]... [--verification-mode ${VERIFICATION_MODES.join("|")}]

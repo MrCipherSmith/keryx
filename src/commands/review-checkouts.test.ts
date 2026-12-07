@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createFixture, fixtureGit, type Fixture } from "../worktree/test-support";
+import { readReviewCheckoutsEntry } from "../scheduler/review-checkouts-job";
 import { runReviewCheckouts } from "./review-checkouts";
 
 let fixture: Fixture;
@@ -61,6 +62,42 @@ test("--include-open without --remove is refused, and --help removes nothing", a
   const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
   await expect(runReviewCheckouts(["--include-open"], deps)).rejects.toThrow("--include-open only applies with --remove.");
   expect(await runReviewCheckouts(["--remove", "--help"], deps)).toBe(0);
-  expect(lines.join("\n")).toContain("keryx review checkouts [--remove] [--include-open] [--json]");
+  expect(lines.join("\n")).toContain("keryx review checkouts [--remove] [--include-open] [--idle-days <n>] [--json]");
   expect(existsSync(closed)).toBe(true);
+});
+
+test("--schedule daily writes the entry and removes nothing; the listing reports it; --unschedule stops it", async () => {
+  const closed = round("round-1", "closed");
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+
+  expect(await runReviewCheckouts(["--schedule", "daily", "--idle-days=14"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: daily removal scheduled");
+  expect((await readReviewCheckoutsEntry(fixture.main))?.idleDays).toBe(14);
+  expect(existsSync(closed)).toBe(true);
+  // The entry is in a directory that ignores itself, so git never tracks it.
+  expect(fixtureGit(fixture.base, fixture.main, ["status", "--porcelain", "--", ".metaproject/data"]).trim()).toBe("?? .metaproject/data/");
+  expect(fixtureGit(fixture.base, fixture.main, ["status", "--porcelain", "--", ".metaproject/data/review-checkouts/schedule.json"]).trim()).toBe("");
+
+  lines = [];
+  expect(await runReviewCheckouts(["--schedule", "daily"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: daily removal updated");
+  expect((await readReviewCheckoutsEntry(fixture.main))?.idleDays).toBeUndefined();
+
+  lines = [];
+  expect(await runReviewCheckouts([], deps)).toBe(0);
+  expect(lines.at(-1)).toBe("Daily removal is scheduled; no pass yet. It runs while keryx serve is running.");
+
+  lines = [];
+  expect(await runReviewCheckouts(["--unschedule"], deps)).toBe(0);
+  expect(lines).toEqual(["review checkouts: daily removal stopped"]);
+  expect(await readReviewCheckoutsEntry(fixture.main)).toBeUndefined();
+});
+
+test("schedule flags that contradict each other or carry a bad value are refused", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  await expect(runReviewCheckouts(["--schedule", "hourly"], deps)).rejects.toThrow('--schedule takes "daily" only');
+  await expect(runReviewCheckouts(["--schedule", "daily", "--remove"], deps)).rejects.toThrow("cannot be used together");
+  await expect(runReviewCheckouts(["--idle-days", "7"], deps)).rejects.toThrow("--idle-days only applies with --remove or --schedule.");
+  await expect(runReviewCheckouts(["--remove", "--idle-days", "0"], deps)).rejects.toThrow("--idle-days needs a whole number of days from 1");
+  expect(await readReviewCheckoutsEntry(fixture.main)).toBeUndefined();
 });
