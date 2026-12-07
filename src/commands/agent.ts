@@ -4279,13 +4279,14 @@ async function runAgentTurnCore(
       let nudge = outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES;
       if (nudge && roundState.round >= roundState.maxRounds) {
         // The nudge is one more model request. At the round limit an operator is offered the same
-        // extension the toolless reprompt offers; a subagent's own budget path owns its limit, so
-        // its cut reply is left as it is.
-        if (subagentBudget !== undefined) {
+        // extension the toolless reprompt offers, and only an extension earns the nudge: without
+        // one the cut reply ends the turn the way it did before, not as a budget stop. A subagent's
+        // own budget path owns its limit, and an unattended run has nobody to ask (asking would
+        // record it as budget-exhausted), so their cut reply is left as it is.
+        if (subagentBudget !== undefined || deps.unattended === true) {
           nudge = false;
         } else if ((await stopAtRoundLimit()) === "stop") {
-          warnOutputLimit();
-          return { finishReason: "budget" };
+          nudge = false;
         } else if (isAborted()) {
           return { finishReason: "interrupted" };
         }
