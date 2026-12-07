@@ -1,0 +1,417 @@
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md
+@@ 1,36 @@
++# Acceptance Criteria
++
++Rules:
++
++- Criteria lines use the exact format `- ACn: <criterion>`.
++- Every criterion ends with [verify: exec `<command>`],
++  [verify: invariant `<command>`], [verify: judged] or
++  [verify: none — <reason>].
++- After `flow freeze` this file is checksum-protected: any edit outside
++  `keryx flow ac update` fails every gate and status transition.
++- Completion requires every ACn to be confirmed via
++  `keryx flow ac confirm <id> <ACn>`.
++
++The specification criterion each line covers is named in parentheses
++(`docs/requirements/hub-session-sync/specification.md`, section 11).
++
++## Criteria
++
++- AC1: (spec AC-1) With session sync `off`, with an unrecognised mode value, and in a checkout with no Hub binding, a turn-completed and a session-finalized signal write no outbox entry and cause no request, and `keryx sessions sync` sends nothing and prints why. [verify: exec `bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts`]
++- AC2: (spec AC-2) With session sync `auto`, after one turn-completed signal the real in-process Hub holds every archive line of the session in order and its current context, under the caller's personal identity, with visibility `private`. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]
++- AC3: (spec AC-3) With the Hub unreachable or never answering, the call that emits the signal returns without waiting for any request and the outbox entry stays; once the Hub answers again, the missed history is delivered and the Hub archive equals the local archive line for line, with no duplicate. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]
++- AC4: (spec AC-4) A request repeated with the same operation identifier after its reply was lost adds no line; a request with stale counters is refused and the client converges to the Hub archive equal to the local one, appending when the Hub holds a prefix and replacing otherwise. [verify: exec `bun test src/session/sync/uploader.test.ts` · sensitive: failure-scenario]
++- AC5: (spec AC-5) After the local archive is shortened or an earlier line is rewritten, the next upload opens a new generation and the Hub archive and context equal the local ones. [verify: exec `bun test src/session/sync/uploader.test.ts`]
++- AC6: (spec AC-7) After the fixture session is uploaded, the bytes of the Hub database contain no fixture credential, no reasoning text, no reasoning replay data, no slate content, no spilled-output path, no lease content, no rewind data, no project key and no remote-control record. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]
++- AC7: (spec AC-14) After the Hub copy is deleted by its owner or by retention, the next upload is refused, the client records the session as stopped with the deletion as the reason, removes its outbox entry, writes no entry and sends nothing on later turns, and never creates the session again. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts`]
++- AC8: (spec AC-15) A session with a line over the Hub's line limit, more archive lines than the archive limit, or a Hub refusal `sync-limit-exceeded` stops syncing with a reason that names the limit, its maximum and the actual value; no line is shortened and no part of the refused upload is sent after the refusal. [verify: exec `bun test src/session/sync/uploader.test.ts`]
++- AC9: (spec AC-27) With session sync `manual`, a turn-completed signal causes no request and the history is sent only when `keryx sessions sync` runs; with sync disabled by the administrator for the Hub or for the project, the upload is refused, the reason names which of the two, and the outbox entry stays. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/uploader.test.ts src/commands/sessions.sync.test.ts`]
++- AC10: (spec AC-28) A signal whose run kind is `unattended` or `external-agent` writes no outbox entry, and `keryx sessions sync <id>` refuses a session whose summary marks it as unattended or as an external agent's run, in every mode. [verify: exec `bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts`]
++- AC11: (spec AC-29) A history checkpoint written through the session store without a turn-completed signal causes no outbox entry and no request; the upload after the signal carries the finished last line. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]
++- AC12: One fixture file of lines and expected digests is read by a test of `src/session/sync/canonical.ts` and by a test of `src/hub/session-sync/contract.ts`, and both compute the fixture's line digests, archive prefix digests and context digests, including a line with a top-level `ts`, a nested `ts`, unsorted keys, a `__proto__` key and non-ASCII text. [verify: exec `bun test src/session/sync/digest-vectors.test.ts src/hub/session-sync/digest-vectors.test.ts`]
++- AC13: The personal token is read only from the environment variable the binding names; when it is absent, rejected by the Hub, or resolves to a shared or agent principal, the session is reported blocked with that reason and its outbox entry stays; the token value appears in no outbox file, no sync state file, no error message and no output of `keryx sessions sync`. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/outbox.test.ts src/commands/sessions.sync.test.ts`]
++- AC14: An outbox entry holds identifiers, counters and the last error and no history line; it survives a process restart; an upload interrupted between chunks resumes from the last acknowledged line without duplicates; failed attempts back off with a capped delay, and after the bounded number of attempts the entry is marked failing with the last error and stays. [verify: exec `bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]
++- AC15: `keryx sessions sync [<id>]` prints one result per session and exits non-zero when any session was not sent; `keryx sessions list` shows the sync state of each session in a `SYNC` column and in the `sync` field of `--json`, including the last error of a failing session. [verify: exec `bun test src/commands/sessions.sync.test.ts src/commands/sessions.list.test.ts src/cli-reference-coverage.test.ts`]
++- AC16: When a session's sync state changes to failing, blocked or stopped, the readline shell and the full-screen shell print one notice naming the reason, the shell-profile agent server sends a `_keryx/session_sync` session update carrying the state and reason, and the desktop application shows that state for the open session. [verify: exec `bun test src/session/sync/status.test.ts src/acp/session-sync-status.test.ts && bun test --cwd apps/desktop src/session/sessionSync.test.ts`]
++- AC17: Two installations with separate data directories and different checkout paths upload to one real in-process Hub: each session is observed on the Hub with its own origin, a repeated upload changes nothing, and neither installation can append to the other's session. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]
++- AC18: The change keeps the import policy, the configuration-directory source guards, the Team Hub packaging closure and the native command coverage inventory passing, and no file under `src/hub` imports `src/session`. [verify: exec `bun test src/lib/import-policy.live.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts scripts/package-team-hub.test.ts && bun --no-env-file scripts/verify-native-coverage.ts --check`]
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md
+@@ 1,60 @@
++# Context
++
++Compact findings for flow 531 (hub-session-sync P2b). Requirements:
++`docs/requirements/hub-session-sync/{specification,protocol,implementation-plan,brainstorm}.md`.
++
++## What exists
++
++- Hub side (P1): `src/hub/session-sync/contract.ts` (types, error codes, limits, route builders, digests; imports only
++  `node:crypto`), `http.ts`, `storage.ts`, `requests.ts`, `authorization.ts`, personal tokens. Test harness with per-person
++  sign-in and personal tokens: `src/hub/session-sync/hub-harness.test-support.ts` (`createSyncHarness`, `bearer`,
++  `createValue`, `reopen`, `databaseBytes`, `advance`).
++- Client side (P2a): `src/session/sync/` — `signal.ts` (`subscribeSessionSync`, synchronous dispatch, `runKind`),
++  `upload-serializer.ts` (`serializeSessionForUpload`), `canonical.ts` (`decideArchiveUpload`, prefix digests),
++  `git-state.ts`, `state.ts` (`sync-state.json`, installation id under `<dataDir>/sync/installation.json`),
++  `fixture.test-support.ts` (`buildSyncFixtureSession`, its `forbidden` strings).
++- No production subscriber of the signal exists. Emit points: `src/commands/shell.ts:2679` (readline),
++  `src/tui/tui-shell.ts:8086,8184,11540`, `src/acp/server.ts:1121,3078`.
++
++## Defect found while planning
++
++`canonical.ts` seeds both digests with `sha256("")`; the Hub uses `sha256("keryx-synced-session-archive-v1")` for the
++archive and `sha256("keryx-synced-session-context-v1")` for the context, drops `undefined` properties and keeps an own
++`__proto__` key (contract.ts:368-409, protocol.md "Digests"). Uploads would be refused with `stale-expectation` /
++`digest-mismatch`. Fixed in T5.
++
++## Constraints from the codebase
++
++- Import policy (`src/lib/import-zones.ts`, `import-policy.live.test.ts`): `hub` is a core zone with no facade;
++  `session` and `commands` may import `src/hub/*`; nothing under `src/hub` may import `src/session`, `src/commands`,
++  `src/tui` or `src/acp`. Security code is reached only through `src/security/service`.
++- Team Hub archive (`scripts/package-team-hub.ts`): every production `.ts` in `src/hub`, `src/hub/session-sync`,
++  `src/hub/remote-v2`, `src/hub/work` ships; `*.test.ts` and `*.test-support.ts` do not; the closure test fails when a
++  shipped file imports something outside the archive at runtime.
++- Config-dir guards (`src/lib/config-dir.scan.ts`): a non-test file under `src/` that names a path resolver
++  (`keryxDataDir(`, `sessionDir(`, `projectSessionsDir(` …) must not also contain a raw fs read or write call; use
++  `readConfigFile`, `writeOwnerOnlyFileAtomic`, `ensureKeryxSubdir`, `createOwnerOnlyFileExclusive` from
++  `src/lib/config-dir.ts`. `*.test-support.ts` files are scanned too.
++- Binding: `HubBinding` in `src/hub/connector.ts:10`; trusted copy under the user config dir keyed by the resolved cwd;
++  `binding()` does not validate; `status()` returns only `url`, `projectId`, `checkoutId` (pinned by
++  `src/hub/status.test.ts`); `connect()` rebuilds the binding from scratch. Hub command flags are a closed table in
++  `src/hub/client-command.ts:41-45`; help text is edited by string replace in `src/commands/hub.ts:4` and
++  `src/hub/client-main.ts:4`.
++- CLI reference test (`src/cli-reference-coverage.test.ts`): a `sub === "x"` dispatch in `src/commands/sessions.ts`
++  needs the literal `x` in the `## sessions` section of `docs/docs/cli-reference.md`.
++- Native coverage inventory (`scripts/verify-native-coverage.ts --write`): stale after any edit of a pinned file, among
++  them `src/tui/tui-shell.ts` and `src/commands/agent-commands.ts`; `src/commands/shell.ts`, `sessions.ts`, `acp.ts` and
++  `src/acp/server.ts` are not pinned. Commit `output/hub-remote-sessions/native-command-coverage.json` and
++  `src/session/native-coverage.generated.ts` together.
++- Exit points with an awaited slot: readline `makeSignalShutdown` (`shell.ts:3978`) and the `finally` blocks at
++  `shell.ts:4638` and `:5177`; full-screen `tui-shell.ts:12144`; agent server `src/acp/server.ts:3874-3900`
++  (`hubShares.closeAll()` is the precedent for a bounded Hub call at connection end).
++- Desktop state push precedent: `_keryx/hub_share` (`src/acp/protocol.ts:913`, `profile.ts:140`, `server.ts:620,3620`,
++  `apps/desktop/src/session/hubShare.ts`, `reducer.ts:558`, `HubShareControl.tsx`).
++- Local environment: about 36 `src/rewind` tests fail because of a git template hook; unrelated.
++
++## Memory entries applied
++
++- Dispatches pin the absolute worktree path; no `git stash`; no `git add -A`; `.metaproject/data/gdgraph/*` is rewritten
++  by the post-commit hook and stays uncommitted.
++- With a pull request open, only targeted tests run locally; CI runs the matrix.
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/description.md
+@@ 1,46 @@
++# Hub session sync P2b: session uploader (outbox, sender, sessions sync, modes, personal token, limits and deletion reactions)
++
++Status: formalized
++Source: phase P2b of `docs/requirements/hub-session-sync/implementation-plan.md` (owner decision D-17: each phase is its own pull request into `docs/hub-session-sync`)
++
++## Problem
++
++The Hub can store synced sessions (P1, `src/hub/session-sync/`) and the client can
++state turn boundaries and serialize a session for upload (P2a, `src/session/sync/`),
++but nothing connects them: no local session reaches the Hub. A person who works in
++`keryx shell` or the desktop app has no copy of the conversation outside the machine.
++
++## Expected Outcome
++
++- A checkout bound to a Hub project carries a session-sync mode `off` (default),
++  `manual` or `auto`.
++- In `auto`, every completed turn and every session finalization of an interactive
++  session records the session in a per-installation outbox and returns; a background
++  sender drains the outbox against the P1 routes with append / replace / context
++  uploads, idempotent operation ids, backoff, and resume after a restart.
++- `keryx sessions sync [<id>]` sends pending history now and prints a per-session result.
++- The person's identity is a personal token read from the environment variable the
++  binding names; it is never written to disk, logs or output. A missing, shared,
++  revoked or under-scoped token is a visible reason, not a silent stop.
++- Hub limits, Hub- or project-disabled sync and deletion of the Hub copy each stop
++  syncing for that session with a visible reason; nothing is truncated, and a deleted
++  session is never recreated.
++- `keryx sessions list` shows the sync state of each session, and the shell and the
++  desktop app state it where the specification asks for an indicator.
++- The client and the Hub compute identical digests for the same lines, proven by one
++  fixture set consumed by both sides.
++
++## Outcome criteria
++
++- After a turn in a checkout with mode `auto`, the Hub holds every archive line and
++  the current context of the session; after a Hub outage the missed history arrives
++  without duplicates (specification AC-2, AC-3).
++
++## Out of Scope
++
++- Restore from the Hub, `sessions list --hub`, `sessions pull`, `sessions share`,
++  `sessions forget`, the "From Hub" picker group (P3).
++- The Hub web session library (P4b), Web Push (P5), Telegram links (P6b).
++- Any change to the Hub storage or routes beyond what a defect found by the shared
++  digest vectors requires.
++- A session-host daemon or Hub-side execution (owner decision D-1).
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md
+@@ 1,95 @@
++# Flow Journal
++
++- 2026-12-07T18:52:43.689Z - flow created
++- 2026-12-07T19:04:13.976Z - task-added: T5: Align client digests with the Hub contract; shared digest vectors read by both sides
++- 2026-12-07T19:04:14.307Z - task-added: T6: Session-sync mode on the Hub binding and keryx hub session-sync
++- 2026-12-07T19:04:14.607Z - task-added: T7: Durable per-session outbox and stop marker in the sync state
++- 2026-12-07T19:04:14.919Z - task-added: T8: Hub client and single-session uploader
++- 2026-12-07T19:04:15.220Z - task-added: T9: Sender runtime, install points, keryx sessions sync, sessions list SYNC column, CLI reference
++- 2026-12-07T19:04:15.515Z - task-added: T10: Sync status indicator: shell notices, _keryx/session_sync update, desktop label
++- 2026-12-07T19:04:15.828Z - task-added: T11: Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix
++- 2026-12-07T19:04:16.120Z - task-added: T12: Typecheck, lint, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub packaging, native coverage inventory
++- 2026-12-07T19:04:16.441Z - task-added: T13: Requirements package state for P2b and the user-facing session sync page
++- 2026-12-07T19:04:16.743Z - task-done: T1: Collect remaining context
++- 2026-12-07T19:04:17.050Z - task-done: T2: Implement per plan
++- 2026-12-07T19:04:17.357Z - task-done: T3: Add/adjust tests and make them pass
++- 2026-12-07T19:04:48.203Z - frozen: 18 criteria; checksum recorded
++- 2026-12-07T19:04:48.541Z - started
++- 2026-12-07T19:05:55.047Z - task-attempt: T5: started (attempt 1) — 531-T5
++- 2026-12-07T19:05:55.622Z - task-attempt: T6: started (attempt 1) — 531-T6
++- 2026-12-07T19:05:56.180Z - task-attempt: T7: started (attempt 1) — 531-T7
++- 2026-12-07T19:08:39.818Z - task-done: T6: Session-sync mode on the Hub binding and keryx hub session-sync
++
++- T6 accepted (STATUS: DONE): binding sync mode and `keryx hub session-sync`; 71 pass / 1 skip on the targeted tests, typecheck clean. Worker did not open the resolved must_read rule files individually (enforcement is warn); diff read by the orchestrator.
++- 2026-12-07T19:09:06.205Z - task-done: T5: Align client digests with the Hub contract; shared digest vectors read by both sides
++
++- T5 accepted (STATUS: DONE): client digests aligned with the Hub contract; shared fixture `src/hub/session-sync/digest-vectors.fixture.json` (10 cases) read by both sides; 214 pass on the targeted tests. Expected values were generated once with the Hub implementation; the two seeds equal the literals in protocol.md.
++- 2026-12-07T19:10:26.317Z - task-done: T7: Durable per-session outbox and stop marker in the sync state
++
++- T7 accepted (STATUS: DONE): outbox.ts and the stop record in state.ts; 96 pass on targeted tests. Concerns carried forward: (1) `writeSessionSyncState` without `stopped` drops an existing stop record — the uploader must carry it or use the helpers (put into the T8 brief); (2) entry read-modify-write is not locked across processes, the revision check is the mitigation; (3) the outbox directory is listed with a glob scan because the readers guard refuses `readdirSync(` next to a path resolver.
++- 2026-12-07T19:10:27.146Z - task-attempt: T8: started (attempt 1) — 531-T8
++
++- T8 first result (STATUS: DONE_WITH_CONCERNS): hub-client.ts and uploader.ts, 62 tests against the real in-process Hub, 60 of 63 single-change mutations killed. The worker wrote code before tests (TDD order not kept; the mutation run is the evidence the tests can fail).
++  - Hub behaviour differing from the brief: limits are checked before expectations, so a client whose counters are behind can get `sync-limit-exceeded` instead of `stale-expectation`; the uploader re-reads the session once on an `archive-lines` / `owner-bytes` refusal and stops only when the counters were current. Kept.
++  - `behavior_changes` flagged `needs_operator`. This is a dispatched run with no operator in the session; the orchestrator decided each and reports them in the PR as decisions the owner did not make:
++    1. create runs before the local limit check, so a never-synced over-limit session leaves an empty Hub session (metadata only) — kept, because a stop record needs a Hub session id;
++    2. `retryStopped` keeps the stop record until the retry succeeds — kept (matches plan D-b);
++    3. lock file inside the session directory — rejected (specification 3.2); moved under `<dataDir>/sync/locks/` in a follow-up to the same worker;
++    4. local `request-bytes` stops for a line or a context that fits no request — kept;
++    5. one extra session read on a no-change upload — kept;
++    6. a limit refusal of the create request itself is `failed`, not `stopped` — kept.
++  - Follow-up sent to the same dispatch id: lock location, deciding Hub-versus-project disabled from the settings route instead of message text, the stale empty-digest literal in state.ts, split of uploader.ts (851 lines) into upload-plan.ts, missing clip tests.
++  - Carried forward: a Hub session id unknown to the Hub (Hub data reset) ends as a non-retryable failure a person resolves; `HubSyncTransportError` keeps no `cause` on purpose (a fetch error may reference the request with its token).
++- 2026-12-07T19:45:36.267Z - task-done: T8: Hub client and single-session uploader
++- 2026-12-07T19:45:37.116Z - task-attempt: T9: started (attempt 1) — 531-T9
++
++- T9 first result (STATUS: DONE_WITH_CONCERNS): sender.ts, status.ts, sessions-sync.ts, install points in shell.ts and acp.ts, SYNC column; 454 pass on the targeted set, 221 pass on the shell and agent-server suites next to the edits; 26 single-behaviour mutations killed after three tests were strengthened.
++  - Concerns: (1) sessions.fork.test.ts title offset and (2) cli.test.ts banner lines edited outside the file list — accepted, both forced by the required changes; (3) existing shell tests would start a real sender on the developer data directory — fixed in a follow-up (environment switch and inert sender under test); (4) a binding made from a subdirectory is not found: the binding is looked up at the checkout root — documented, reported in the PR; (5) install-point flush calls had no test — follow-up.
++  - Orchestrator decisions on undecided behaviour: flush must not halt the sender (changed); outbox entries of a project now `off` or unbound are removed at drain (changed); the rest of the worker's choices stand (blocked entries wait the capped interval, `busy` is an ordinary retryable failure, refusals are not reported through onOutcome, the SYNC column sits before TITLE).
++- 2026-12-07T20:23:12.058Z - task-done: T9: Sender runtime, install points, keryx sessions sync, sessions list SYNC column, CLI reference
++- 2026-12-07T20:23:23.037Z - task-attempt: T10: started (attempt 1) — 531-T10
++- 2026-12-07T20:23:23.606Z - task-attempt: T11: started (attempt 1) — 531-T11
++- 2026-12-07T20:24:12.087Z - task-attempt: T13: started (attempt 1) — 531-T13
++- 2026-12-07T20:38:51.145Z - task-done: T11: Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix
++
++
++## T11 — two-installation integration test (commit e9772406d)
++
++- `src/session/sync/sync-integration.test.ts`, 16 tests against the real in-process Hub; no production file changed, no defect found.
++- 30 single mutations of production code were tried by the worker; 29 killed. The survivor (success removes an entry refreshed during upload) is covered by `sender.test.ts`.
++- Interpretations: cross-installation write is driven by a planted sync state of another installation; "one tombstone" is shown by 410 on read, absence from the list and a refused re-create; the Hub is the in-process app, not a socket.
++- 2026-12-07T20:44:22.539Z - task-done: T10: Sync status indicator: shell notices, _keryx/session_sync update, desktop label
++- 2026-12-07T20:47:33.745Z - task-done: T13: Requirements package state for P2b and the user-facing session sync page
++
++
++## T10 — status indicator (commits 4ac62b5bd, d49f5c10c)
++
++- `status.ts` gained a process-local change feed (`noteSessionSyncOutcome`, `subscribeSessionSyncStatus`, `subscribeSessionSyncNotices`, `sessionSyncOutcomeObserver`) and the line wording; `src/acp/session-sync-status.ts` sends `_keryx/session_sync`; the desktop client shows a title-bar label.
++- Orchestrator correction: the worker imported `blockedAction` from `src/commands/sessions-sync.ts` into `src/session/sync/status.ts`. Moved the function into `status.ts`; the command imports it from there.
++- Full-screen shell now stops the sender after its exit flush unless it falls through to the readline shell.
++- Native coverage inventory regenerated after the `tui-shell.ts` edit.
++- Decisions of this task (not the owner's): notice wording; the token variable is named generically in notices because the outcome does not carry the binding; readline notices only on an interactive run; a first plain `synced` prints nothing in the shells; desktop labels and colours; the desktop clears the state on release.
++- Not covered by a test: the subscription inside the full-screen shell, the `keryx acp` observer wiring, CSS colours. Native window and full-screen UI were not opened.
++
++## T13 — docs (commit 9a5ff05c0)
++
++- Requirements package notes (specification 7.1, protocol client notes), user guide `docs/docs/guides/team-hub-session-sync.md`, nav entries. Indicator statements re-checked against T10's code. `mkdocs build --strict` not run (mkdocs is not installed here).
++- 2026-12-07T20:52:24.104Z - ac-confirmed: AC1: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:24.428Z - ac-confirmed: AC2: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:24.752Z - ac-confirmed: AC3: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:25.072Z - ac-confirmed: AC4: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:25.398Z - ac-confirmed: AC5: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:25.731Z - ac-confirmed: AC6: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:26.043Z - ac-confirmed: AC7: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:26.372Z - ac-confirmed: AC8: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:26.683Z - ac-confirmed: AC9: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:26.994Z - ac-confirmed: AC10: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:27.370Z - ac-confirmed: AC11: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:27.686Z - ac-confirmed: AC12: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:28.009Z - ac-confirmed: AC13: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:28.347Z - ac-confirmed: AC14: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:28.674Z - ac-confirmed: AC15: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:28.996Z - ac-confirmed: AC16: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:29.300Z - ac-confirmed: AC17: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:29.619Z - ac-confirmed: AC18: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
++- 2026-12-07T20:52:29.929Z - task-done: T12: Typecheck, lint, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub packaging, native coverage inventory
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md
+@@ 1,104 @@
++# Implementation Plan
++
++Status: ready for freeze
++
++Sources of truth: `docs/requirements/hub-session-sync/specification.md` (sections 3.2, 4, 5.1–5.3, 6, 7, 10, 11),
++`protocol.md` (0.3.1), `src/hub/session-sync/contract.ts`. Where this plan and those differ, they win.
++
++## Approach
++
++One client, three layers, all under `src/session/sync/` (zone `session`), plus a thin command and a Hub-side setting.
++
++1. **Digest alignment (defect found while planning).** `canonical.ts` seeds the prefix digest with `sha256("")` and uses the
++   same seed for the context; the Hub seeds the archive with `sha256("keryx-synced-session-archive-v1")` and the context with
++   `sha256("keryx-synced-session-context-v1")`, leaves out `undefined` properties and keeps an own `__proto__` key. The client
++   is changed to the Hub's definition (protocol.md "Digests" is normative). Both implementations stay separate and are proven
++   equal by one fixture file read by a test on each side.
++2. **Sync mode on the binding.** `HubBinding.sessionSync?: "off" | "manual" | "auto"`; anything else reads as `off`
++   (fail closed). `HubConnector.connect` keeps the stored value on re-connect. `keryx hub session-sync [off|manual|auto]`
++   prints or sets it. The value is read from the trusted binding copy only.
++3. **Personal token.** Read at send time from the environment variable the binding names (`tokenEnv`). Never written to the
++   outbox, the state file, a log or command output. Absent, rejected (401), shared (`personal-identity-required`) and
++   under-scoped (`project-scope-denied`, `access-denied`) each map to a visible reason; the outbox entry stays.
++4. **Outbox.** One small owner-only JSON file per session under `<dataDir>/sync/outbox/`, written atomically through
++   `lib/config-dir.ts` helpers. It holds identifiers, counters, attempt bookkeeping and the last error — never a line body.
++   One file per session, so concurrent shells never rewrite each other's entries.
++5. **Uploader (one session).** Reads project settings (enabled, limits, `canOwn`) → creates or re-finds the Hub session
++   (upsert) when there is no local state → serializes with the P2a serializer → `decideArchiveUpload` → append or replace in
++   chunks bounded by the Hub's request limit (`more: true` on all but the last) → context when its digest changed → writes
++   the sync state after every receipt. `stale-expectation` adopts `error.current`: append the suffix when the Hub holds a
++   prefix of the local archive, replace otherwise. The same request object is resent on a transport failure, so a repeated
++   request returns the original receipt.
++6. **Sender (process).** `subscribeSessionSync` listener: for an `interactive` signal in a checkout whose mode is `auto` or
++   `manual` it writes the outbox entry and returns; in `auto` it also schedules a background drain. Backoff with a cap;
++   after a bounded number of attempts the entry is marked `failing` with the last error and stays. At start the sender
++   drains entries left by an earlier process. A bounded best-effort flush runs when the shell or the agent server exits.
++7. **Surface.** `keryx sessions sync [<id>]`; a `SYNC` column and a `sync` JSON field in `keryx sessions list`; a one-line
++   notice in the shells when a session's sync state changes to a state the person must know about; a
++   `_keryx/session_sync` session update from the shell-profile agent server and a status label in the desktop app.
++
++### Alternatives not taken
++
++- Importing the Hub contract's digest functions into the client instead of aligning `canonical.ts`: one implementation
++  could not disagree with itself, so the required cross-check would prove nothing; the client also keeps a string-based API
++  (`canonical` texts) the serializer already produces.
++- One shared `outbox.json`: needs a cross-process lock for every turn of every shell.
++- Persisting the operation id of an in-flight request across restarts: a retry after a restart can carry newer metadata and
++  would be answered `idempotency-conflict`; convergence through `stale-expectation` needs no extra state and is the path
++  the protocol documents.
++- A slash command in the shells for sync: section 7 lists CLI commands only; the picker and in-shell commands are P3.
++
++## Design decisions made here (not owner decisions; reported in the PR)
++
++- D-a: `manual` mode still records turns in the outbox (identifiers only) and sends nothing; `keryx sessions sync` sends
++  what is recorded for the current project. `off` records nothing.
++- D-b: a limit stop and a deletion stop are recorded in `sync-state.json` (`stopped`). A deletion stop is permanent. A limit
++  stop is retried only by an explicit `keryx sessions sync <id>`.
++- D-c: administrator-disabled sync and token problems are `blocked`: the entry stays and is retried on the capped backoff
++  and by the command; they are not permanent stops.
++- D-d: the machine label sent to the Hub is the host name.
++- D-e: metadata strings are clipped to the protocol's bounds (title 2000 and so on); history lines never are.
++- D-f: the mode is set with `keryx hub session-sync`, next to `keryx hub connect`, because the binding is Hub-owned code.
++
++## Per-session state × event matrix
++
++States as shown in `sessions list` / notices. "entry" = outbox file.
++
++| state \ event | turn completed (auto) | turn completed (manual) | `sessions sync` | Hub unreachable / 5xx | `stale-expectation` | limit exceeded | `session-deleted` | sync disabled / token problem | process restart |
++|---|---|---|---|---|---|---|---|---|---|
++| none (never synced) | entry written, drain scheduled → `pending` | entry written → `pending`, nothing sent | bare: nothing pending; with id: uploads → `synced` | — | — | — | — | — | — |
++| `pending` | entry refreshed | entry refreshed | uploads → `synced` | attempt counted, backoff → `retrying` | adopt Hub counters, recompute, continue | → `stopped: limit`, entry removed, reason shown | → `stopped: deleted`, entry removed | → `blocked: <reason>`, entry stays | entry found, drain resumes from acknowledged seq |
++| `retrying` | entry refreshed, next attempt not brought forward past the backoff | entry refreshed | attempts now, ignoring backoff | after N attempts → `failing` with last error, entry stays | as above | as above | as above | as above | as above |
++| `failing` | entry refreshed; still retried at the capped interval | entry refreshed | attempts now | stays `failing`, last error updated | as above | as above | as above | as above | as above |
++| `blocked` | entry refreshed | entry refreshed | attempts now; reason printed if it still holds | stays, reason kept | — | — | — | stays | as above |
++| `synced` | entry written → `pending` | entry written → `pending` | "up to date" | — | — | — | — | — | no entry, nothing to do |
++| `stopped: limit` | no entry written, nothing sent | same | bare: not listed (a stopped session has no entry); with id: one retry | — | — | stays | → `stopped: deleted` | — | stays |
++| `stopped: deleted` | no entry written, nothing sent, never recreated | same | reports the deletion, sends nothing | — | — | — | stays | — | stays |
++
++Mode `off`, an unbound checkout and a non-interactive run kind: no entry, no request, in every state.
++
++## Steps (tasks)
++
++1. T5 digest alignment and shared vectors.
++2. T6 binding sync mode and `keryx hub session-sync`.
++3. T7 outbox and stop marker in the sync state.
++4. T8 Hub client and single-session uploader, tested against a real in-process Hub.
++5. T9 sender runtime, install points, `keryx sessions sync`, `sessions list` column, CLI reference.
++6. T10 status indicator in the shells, the agent server and the desktop app.
++7. T11 two-installation integration test and the acceptance-criterion matrix.
++8. T12 verification: typecheck, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub
++   packaging, native coverage inventory.
++9. T13 documentation: requirements package state, user-facing page.
++10. T4 review rounds and pull request against `docs/hub-session-sync`.
++
++T5, T6 and T7 touch disjoint files and run in parallel; the rest are sequential.
++
++## Risks
++
++- `src/hub` may not import `src/session` (import policy rule 1, and the Team Hub archive closure test): everything the
++  client needs from the Hub side is in `contract.ts` and `connector.ts`; the dependency goes session → hub only.
++- Config-dir source guards: outbox and state code use the sanctioned helpers only.
++- Editing `src/tui/tui-shell.ts` makes the native coverage inventory stale; it is regenerated in T12.
++- A flush at exit must be bounded and must never keep the process alive: timers are unreferenced and the flush has a deadline.
++- The exit flush and the background sender race with a second process draining the same session: uploads of one session
++  are serialized with a lock file, and the protocol's expectations make a lost race converge instead of duplicating.
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md
+@@ 1,59 @@
++# Tasks
++
++Task definitions live here; task **statuses** live in flow.json and are managed
++only via `keryx flow task done <id> <taskId>`.
++
++| ID | Kind | Title |
++|----|------|-------|
++| T1 | context | Collect remaining context |
++| T2 | implement | (scaffold row; superseded by T5–T10) |
++| T3 | test | (scaffold row; superseded by T11) |
++| T4 | review | Review rounds and pull request against docs/hub-session-sync |
++| T5 | implement | Align client digests with the Hub contract; shared digest vectors read by both sides |
++| T6 | implement | Session-sync mode on the Hub binding and `keryx hub session-sync` |
++| T7 | implement | Durable per-session outbox and stop marker in the sync state |
++| T8 | implement | Hub client and single-session uploader (create, append, replace, context, chunks, stale convergence, limits, deletion, disabled, token reasons) |
++| T9 | implement | Sender runtime (listener, background drain, backoff, resume, exit flush), install points, `keryx sessions sync`, `sessions list` SYNC column, CLI reference |
++| T10 | implement | Sync status indicator: shell notices, `_keryx/session_sync` update, desktop label |
++| T11 | test | Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix |
++| T12 | verify | Typecheck, lint, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub packaging, native coverage inventory |
++| T13 | docs | Requirements package state for P2b and the user-facing session sync page |
++
++## Task notes
++
++**T5.** `src/session/sync/canonical.ts`: archive seed = SHA-256 of `keryx-synced-session-archive-v1`, context seed =
++SHA-256 of `keryx-synced-session-context-v1`, a `contextDigest` over canonical texts, `undefined` properties left out, an
++own `__proto__` key kept as a key (protocol.md "Digests"). `upload-serializer.ts` uses the context seed for
++`context.digest`. Fixture `src/hub/session-sync/digest-vectors.fixture.json` with expected values written out as
++literals (generated once, then fixed), read by `src/session/sync/digest-vectors.test.ts` and
++`src/hub/session-sync/digest-vectors.test.ts`. Existing tests updated to the new seeds.
++
++**T6.** `HubBinding.sessionSync`, `HubConnector.sessionSyncMode()` (fail closed to `off`) and
++`setSessionSyncMode(mode)`, `connect()` keeps the stored mode, `keryx hub session-sync [off|manual|auto]` in
++`src/hub/client-command.ts` with help text. `keryx hub status` output is unchanged. Tests in
++`src/hub/session-sync-mode.test.ts`. No import from `src/session` into `src/hub`.
++
++**T7.** `src/session/sync/outbox.ts`: one file per session under `<dataDir>/sync/outbox/`, written with the helpers of
++`src/lib/config-dir.ts`; entry = schema version, session id, session directory, project path, enqueued-at, a revision
++that changes on every enqueue, attempts, next-attempt time, status (`pending` | `retrying` | `failing` | `blocked`),
++last error `{ code, message, at }`. Functions to enqueue, list, read, record an attempt result and remove only when the
++revision is unchanged. `state.ts`: optional `stopped { code: "session-deleted" | "sync-limit-exceeded", message, at }`
++that round-trips and never invalidates a file written without it. Tests `outbox.test.ts`, `state.test.ts`.
++
++**T8.** `src/session/sync/hub-client.ts` (fetch injected, bearer token, 30 s timeout, `redirect: "error"`, typed error with
++status, code, `current`, `limit`, `tombstone`; route builders and types from the contract module) and
++`src/session/sync/uploader.ts` (`uploadSession` returning a typed outcome). Tests `uploader.test.ts` use
++`createSyncHarness` of `src/hub/session-sync/hub-harness.test-support.ts` with `fetch` routed to `harness.app.fetch`;
++transport faults are injected around that fetch, never by faking Hub answers.
++
++**T9.** `src/session/sync/sender.ts` (`startSessionSyncSender` → `{ flush(deadlineMs), stop() }`, clock, timers and fetch
++injected), installed once in `shellCommand` and `acpCommand`; bounded flush at the awaited exit points.
++`src/commands/sessions-sync.ts` for the command body, dispatched from `sessions.ts`. `SYNC` column and `sync` JSON field.
++`docs/docs/cli-reference.md` `## sessions` and `## hub` sections.
++
++**T10.** `src/session/sync/status.ts` (derive the shown state of a session from outbox entry and sync state; subscribe to
++changes), notices in both shells, `_keryx/session_sync` in `src/acp` modelled on `_keryx/hub_share`, desktop reducer field
++and status label modelled on `apps/desktop/src/session/hubShare.ts`.
++
++**T11.** `src/session/sync/sync-integration.test.ts`: two data directories, two checkout paths, one Hub; fixture session
++from `fixture.test-support.ts`; Hub restart through `harness.reopen()`.

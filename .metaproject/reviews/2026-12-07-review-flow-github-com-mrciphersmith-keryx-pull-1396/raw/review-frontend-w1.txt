@@ -1,0 +1,52 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-frontend",
+  "status": "DONE",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "severity": "minor",
+      "file": "apps/desktop/src/session/SessionSyncStatus.tsx",
+      "quote": "title={sessionSyncTitle(sync)}>{sessionSyncLabel(sync)}</span>",
+      "rule": "code-style-patterns (accessibility)",
+      "problem": "The reason and the one-line explanation of a problem state (failing, blocked, stopped) live only in the title attribute of a non-focusable span. Keyboard and touch users never see what to do (for example set the token variable).",
+      "why_it_matters": "The only actionable text of a blocked or stopped sync is hover-only; the visible label says just 'Sync blocked'.",
+      "suggested_fix": "Make the status focusable (tabIndex 0) with aria-label/aria-description carrying the message, or surface a problem state through the existing banner mechanism."
+    },
+    {
+      "severity": "minor",
+      "file": "apps/desktop/src/session/sessionSync.ts",
+      "quote": "if (sessionSyncNeedsAttention(sync.state)) return sync.message ?? sync.reason ?? SESSION_SYNC_LABEL[sync.state];",
+      "rule": "wire contract (src/acp/session-sync-status.ts:43)",
+      "problem": "The tooltip shows keryx's message verbatim. That message is the terminal line from sessionSyncStatusText/sessionSyncStatusLine: it starts with 'Session sync: <state> (<reason>)' and holds markdown backticks around `keryx sessions sync`. The GUI shows both literally and repeats the state the label already says.",
+      "why_it_matters": "Tooltip noise and raw backticks in a GUI; the same line is also used for the terminal.",
+      "suggested_fix": "Accept as the shared wording, or strip the 'Session sync: ' prefix and backticks in sessionSyncTitle; or have the server send a GUI-neutral message."
+    },
+    {
+      "severity": "minor",
+      "file": "apps/desktop/src/session/sessionSync.test.ts",
+      "quote": "expect(css).toContain(\".session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }\");",
+      "rule": "testing doctrine (assert behaviour, not source text)",
+      "problem": "The test pins the exact text of two CSS rules, including spacing and selector order. Any reformat or token rename fails it without any visible regression.",
+      "why_it_matters": "Brittle test that does not prove the element is styled.",
+      "suggested_fix": "Drop it, or check only that the class names used by the component exist in the stylesheet."
+    },
+    {
+      "severity": "info",
+      "file": "apps/desktop/src/session/reducer.ts",
+      "quote": "sessionSync: undefined, lostReason: c.held ? reason : c.lostReason,",
+      "rule": "none (observation)",
+      "problem": "Checked: the sync state is cleared on release and a reload gets keryx's resent state (src/acp/session-sync-status.ts resend, which sends nothing for state none). No defect found; recorded as a verified path.",
+      "why_it_matters": "Records what was checked."
+    }
+  ]
+}
+```
+
+## Summary
+Slice-03 frontend files (desktop reducer, sessionSync.ts, SessionSyncStatus.tsx, SessionView.tsx, styles.css, tests) read in full. The state is per-session, replaced on each report, ignored for unknown or malformed input, cleared on release, and hidden for remote hosts and for a keryx without the extension. The wire matches src/acp/protocol.ts and src/acp/session-sync-status.ts. No blockers or majors. Desktop here uses a reducer and hooks, so the MobX laws do not apply. Docs and flow JSON in the slice were not reviewed as frontend. Tests were not run (exec budget 0).
+
+Counts: blocker 0, major 0, minor 3, info 1.

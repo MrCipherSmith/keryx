@@ -1,0 +1,29 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-logic","status":"DONE","findings":[],"slices":["slice-05","slice-06"]}
+
+## Logic Review (wave 5: slice-05, slice-06)
+
+### Summary
+Slice-05 adds the `sessionSync` binding field, `readSessionSyncMode` (fail-closed: anything but exactly `manual`/`auto` is `off`), `HubConnector.sessionSyncMode`/`setSessionSyncMode`, the `keryx hub session-sync [off|manual|auto]` command, the shared digest fixture and the preload switch `KERYX_SESSION_SYNC=off`. Slice-06 is almost entirely tests (canonical, digest vectors, hub-client, outbox, sender, state, status). I found no blocker, major or minor defect in the changed lines.
+
+### What I checked
+- Mode storage: `setSessionSyncMode` spreads the trusted binding and writes both copies through `saveBinding`; later writers (`lastRevisionId` at connector.ts:450, `lastAppliedRevisionId` at :630) also spread the binding, so the mode survives them. `connect()` keeps a stored non-`off` mode on re-connect and drops a damaged one.
+- Reader: `sessionSyncMode()` reads only the trusted copy (config dir), not the checkout's `.metaproject/hub.json` mirror, so a repository file cannot turn sync on. It never throws.
+- Command: argument handling (`args.length > 1 || !mode`) refuses unknown, extra and flag arguments; `--help` is handled before dispatch; `"session-sync": []` in `allowed` is only a registry entry and the command returns before flag parsing.
+- Digest fixture vectors: negative zero, `1e21`, `1e-7`, own `__proto__` key and astral characters are consistent with `JSON.stringify` / `JSON.parse` behaviour, so the expected canonical strings are plausible; both sides read the one fixture file.
+- Tests: assertions in sender/outbox/status/state tests are consistent with each other (attempt counts, backoff 5 s doubling to 900 s, "failing" at the bound of 5, revision-guarded removal, stop record fail-closed read). No test found that cannot fail for the behaviour it names.
+
+### Not verified
+- The source of canonical.ts, hub-client.ts, outbox.ts, sender.ts, state.ts, status.ts, uploader.ts is not in these two slices; I judged the tests against their own assertions and the slice-05 source only. The round's listed tests had not finished running, so I did not rely on any test output.
+- Whether the fixture's contextDigest/archiveDigest literals equal what src/hub/session-sync/contract.ts computes: not recomputed (no exec budget); the Hub test in the same slice pins them.
+
+### Spec gaps
+None detected.
+
+### Stats
+blocker: 0 | major: 0 | minor: 0 | info: 0
+
+Routing audit: graph_used: no (not-relevant, diff slices supplied); wiki_used: no (not-relevant); ctx_used: yes; raw_rg_used: no.

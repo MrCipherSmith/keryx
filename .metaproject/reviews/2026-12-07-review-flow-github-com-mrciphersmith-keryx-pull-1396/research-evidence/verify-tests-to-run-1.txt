@@ -1,0 +1,679 @@
+# keryx review verify-run
+finding: tests-to-run
+command: bun test --timeout 60000 apps/hub-web/tests/service-worker-registration.case.ts src/acp/agent-io.test.ts src/acp/delegate-history-replay.test.ts src/acp/editor-profile-golden.test.ts src/acp/hook-notices.test.ts src/acp/hub-share.network.test.ts src/acp/hub-share.test.ts src/acp/mcp-servers.process.test.ts src/acp/operator-cards.test.ts src/acp/plan-staleness.test.ts src/acp/prepare-review.test.ts src/acp/protocol.test.ts src/acp/server-archive.test.ts src/acp/server-mcp.test.ts src/acp/server-models.test.ts src/acp/server-remember-model.test.ts src/acp/session-lease.test.ts src/acp/shell-command-views.test.ts src/acp/shell-commands.test.ts src/acp/shell-delegate-model.test.ts src/acp/shell-delegate-terminal.test.ts src/acp/shell-goal-delegate.test.ts src/acp/shell-profile-modes.test.ts src/acp/shell-providers.test.ts src/acp/shell-session-organize.test.ts src/acp/shell-session-switch.test.ts src/acp/shell-subagents.test.ts src/acp/shell-tasks.test.ts src/acp/telegram-eligibility.test.ts src/acp/telegram-session.server.test.ts src/acp/terminal-result.server.test.ts src/cli-registry.test.ts src/commands/acp.process.test.ts src/commands/acp.test.ts src/commands/hub-machine.test.ts src/commands/hub-update.test.ts src/commands/review-ac-check-cli.test.ts src/commands/review-ci-triage-cli.test.ts src/commands/review-comments-cli.test.ts src/commands/review-conform-cli.test.ts src/commands/review-floor-cli.test.ts src/commands/review-jev-comments-cli.test.ts src/commands/review-jev-contract-cli.test.ts src/commands/review-jev-docs-cli.test.ts src/commands/review-jev-profile-cli.test.ts src/commands/review-jev-risk-cli.test.ts src/commands/review-jev-rules-cli.test.ts src/commands/review-jev-scenarios-cli.test.ts src/commands/review-jev-select-cli.test.ts src/commands/review-jev-triage-cli.test.ts src/commands/review-learn-cli.test.ts src/commands/review-learn-reviewer-cli.test.ts src/commands/review-operator-cli.test.ts src/commands/review-parity-cli.test.ts src/commands/review-premises-cli.test.ts src/commands/serve.cli.test.ts src/commands/shell-agent-repl.test.ts src/commands/shell-approval.test.ts src/commands/shell-bus.process.test.ts src/commands/shell-bus.test.ts src/commands/shell-chat-preservation.test.ts src/commands/shell-cli-validation.test.ts src/commands/shell-events.test.ts src/commands/shell-grant-refresh.test.ts src/commands/shell-headless-sigint.test.ts src/commands/shell-initial-prompt.test.ts src/commands/shell-launch.test.ts src/commands/shell-lease.process.test.ts src/commands/shell-lease.test.ts src/commands/shell-pause.process.test.ts src/commands/shell-preservation-signal.test.ts src/commands/shell-pty-launch.smoke.test.ts src/commands/shell-slash-registry.test.ts src/commands/shell-starting-line.test.ts src/commands/shell-startup-exit.test.ts src/commands/shell-subcommand-route.test.ts src/commands/shell-subcommands-repl.test.ts src/commands/shell-subscription-selection.test.ts src/commands/shell-task-registry-wiring.test.ts src/commands/shell-task-tools.test.ts src/commands/shell.test.ts src/flow/base-branch-cli.test.ts src/flow/owner-status-cli.test.ts src/harness/external/acp-interop.process.test.ts src/harness/external/bounded.test.ts src/harness/external/bun-spawn-port.test.ts src/harness/external/codec/antigravity-cli.test.ts src/harness/external/codec/claude-cli.test.ts src/harness/external/codec/codex-cli.test.ts src/hub/client-command.test.ts src/hub/connector.test.ts src/hub/context-watch.process.test.ts src/hub/context-watch.test.ts src/hub/work/cli.test.ts src/integrations/issues-launch.test.ts src/lib/hub-machine/access.test.ts src/lib/hub-machine/context-native.test.ts src/lib/hub-machine/context.test.ts src/lib/test-preload.test.ts src/remote/desktop-telegram-loopback.test.ts src/review/cost-cli.test.ts src/session/commands/reasoning.test.ts src/session/sync/emit-points.test.ts src/session/sync/git-state.test.ts src/session/sync/signal.test.ts src/tui/main-queue-drain.test.ts src/tui/tui-shell.test.ts  ; bun test --cwd apps/desktop src/App.dom.test.tsx src/panels/RunButton.dom.test.tsx src/review/PrWorkRow.dom.test.tsx src/review/ReviewBoard.dom.test.tsx src/review/ReviewDetail.dom.test.tsx src/reviews/ReviewsView.dom.test.tsx src/session/ActivityPanel.dom.test.tsx src/session/CommandCard.dom.test.tsx src/session/Composer.dom.test.tsx src/session/ComposerCommands.dom.test.tsx src/session/ComposerMentions.dom.test.tsx src/session/ComposerProvider.dom.test.tsx src/session/ContextMeter.dom.test.tsx src/session/DelegateResultCard.dom.test.tsx src/session/LineComments.dom.test.tsx src/session/QueuePanel.dom.test.tsx src/session/SessionAttention.dom.test.tsx src/session/SessionInfoPanel.dom.test.tsx src/session/SessionSidebar.dom.test.tsx src/session/Transcript.dom.test.tsx src/session/TranscriptReviewCards.dom.test.tsx src/session/activity.test.ts src/session/agentRequests.test.ts src/session/commandRunner.test.ts src/session/delegateTerminals.test.ts src/session/feedSplit.test.ts src/session/reducer.test.ts src/session/subagentHistory.test.ts src/session/terminalRunCard.dom.test.tsx src/session/terminalRuns.test.ts src/shell/ProjectNavigation.dom.test.tsx 
+cwd: /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea
+time: 2026-12-07T21:12:24.299Z
+exit: 0
+
+--- stdout ---
+bun test v1.4.2 (744846f84)
+Usage: keryx shell [options] [prompt]
+
+  prompt                        Submit this as the first turn of the session (quote it; use -- before one starting with -;
+                                a bare -r takes the next word as the session, so put the prompt first or after --)
+
+  --help, -h                    Show this help without starting a session
+  --provider <name>             Use this provider (otherwise choose interactively)
+  --model <name>                Use this model
+  --base-url <url>              Override the provider endpoint
+  --agent | --chat              Choose agent (default) or chat mode
+  --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
+  --continue, -c                Continue the most recent session no other shell has open
+  --resume, -r [id-or-title]     Resume a session, or open the session picker
+  --fork                        With -r <id>: continue in a fork of that session
+  --take-over                   With -r <id>: take the session from a stale holder
+  --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
+  --permission-mode <mode>      Agent permissions: ask, trust or auto
+  --deny-tools <a,b>            Withhold these tools from the session entirely
+  --ask | --trust | --auto       Permission shortcuts; last flag wins
+  --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
+                                (the review's own approval questions are answered automatically;
+                                destructive, credential, publish and hook-tightened calls still ask)
+  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
+  --events-max-field <n>        Per-field character cap in that transcript (default 4000)
+  --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
+                                that re-arms terminal input if it stops; see debug/latest.txt
+  --guard                       Turn on the turn guard for this session (TUI only; default off — /guard on|off persists it)
+
+Session continuation and resume are mutually exclusive. Permission flags
+are ignored in chat mode. Without a TTY, resume without an ID uses the latest
+session no other shell has open. A session open in another shell is refused;
+--fork and --take-over (stale holders only) need an explicit -r <id> and
+cannot be combined with each other or with --continue.
+
+A shell that stops reacting to keys can be recovered from another terminal
+with: kill -USR2 <keryx pid>
+
+Example: keryx shell --provider ollama --model llama3.1:latest
+Usage: keryx shell [options] [prompt]
+
+  prompt                        Submit this as the first turn of the session (quote it; use -- before one starting with -;
+                                a bare -r takes the next word as the session, so put the prompt first or after --)
+
+  --help, -h                    Show this help without starting a session
+  --provider <name>             Use this provider (otherwise choose interactively)
+  --model <name>                Use this model
+  --base-url <url>              Override the provider endpoint
+  --agent | --chat              Choose agent (default) or chat mode
+  --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
+  --continue, -c                Continue the most recent session no other shell has open
+  --resume, -r [id-or-title]     Resume a session, or open the session picker
+  --fork                        With -r <id>: continue in a fork of that session
+  --take-over                   With -r <id>: take the session from a stale holder
+  --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
+  --permission-mode <mode>      Agent permissions: ask, trust or auto
+  --deny-tools <a,b>            Withhold these tools from the session entirely
+  --ask | --trust | --auto       Permission shortcuts; last flag wins
+  --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
+                                (the review's own approval questions are answered automatically;
+                                destructive, credential, publish and hook-tightened calls still ask)
+  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
+  --events-max-field <n>        Per-field character cap in that transcript (default 4000)
+  --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
+                                that re-arms terminal input if it stops; see debug/latest.txt
+  --guard                       Turn on the turn guard for this session (TUI only; default off — /guard on|off persists it)
+
+Session continuation and resume are mutually exclusive. Permission flags
+are ignored in chat mode. Without a TTY, resume without an ID uses the latest
+session no other shell has open. A session open in another shell is refused;
+--fork and --take-over (stale holders only) need an explicit -r <id> and
+cannot be combined with each other or with --continue.
+
+A shell that stops reacting to keys can be recovered from another terminal
+with: kill -USR2 <keryx pid>
+
+Example: keryx shell --provider ollama --model llama3.1:latest
+  ✓ Owner → Aleks
+  ✓ Confirmed AC1 (1 total)
+  Signed: Priya [stated] — `--signed-by` flag
+  ✓ Confirmed AC1 (1 total)
+  Signed: checkout-only@example.com [derived] — git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer.
+bun test v1.4.2 (744846f84)
+--- stderr ---
+
+src/integrations/issues-launch.test.ts:
+270 |   expect((await run("prepare-flow")).initialTurn).toBeUndefined();
+271 | });
+272 | 
+273 | test("AC11 Shell and Desktop race to initialize an issue in separate worktrees of one clone", async () => {
+274 |   const git = (args: string[]) => execFileSync("git", args, { cwd:project.cwd, stdio:"pipe" });
+275 |   git(["-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-q","--allow-empty","-m","fixture"]);
+        ^
+error: Command failed: git -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m fixture
+refusing: author email fixture@example.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+ signal: null,
+ status: 1,
+ output: [ null, "", "refusing: author email fixture@example.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com\ncheck: git config user.email; env | grep GIT_AUTHOR; --author flag\n" ],
+    pid: 47411,
+ stdout: "",
+ stderr: "refusing: author email fixture@example.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com\ncheck: git config user.email; env | grep GIT_AUTHOR; --author flag\n",
+
+      at genericNodeError (node:child_process:1081:13)
+      at checkExecSyncError (node:child_process:503:27)
+      at execFileSync (node:child_process:300:31)
+      at <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/integrations/issues-launch.test.ts:275:3)
+(fail) AC11 Shell and Desktop race to initialize an issue in separate worktrees of one clone [842.19ms]
+
+src/review/cost-cli.test.ts:
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-09-15-cost/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-09-15-silent/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-09-15-priced/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-09-15-unpriced/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/missing-ledger/layers-refresh.log)
+keryx: starting…
+keryx: continuous diagnostics -> /private/var/folders/dr/0zsc52nd5yn7p2htt__lxshw0000gp/T/keryx-test-config-OKJvqb/keryx/diagnostics/55b50402-0d70-4038-a235-055d9b8d2209.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /private/var/folders/dr/0zsc52nd5yn7p2htt__lxshw0000gp/T/keryx-test-config-OKJvqb/keryx/diagnostics/4e013034-2a20-4f9a-a0c7-0c61f2ae10a8.events.ndjson
+
+src/commands/review-premises-cli.test.ts:
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-premises/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-17-premises-many/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-17-premises-many/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-reingest/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-reingest/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-typo/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-typo/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-sibling/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-sibling/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-planted/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-planted/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-nofile/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-nofile/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-scope/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-scope/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-damaged/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-fresh/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-fresh/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-changed/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-upheld/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-10-16-upheld/layers-refresh.log)
+
+src/commands/review-ac-check-cli.test.ts:
+45 | /** A local `git` invocation — same shape as `flow-check-ac.test.ts`'s own helper, needed now that the AC6 hook computes a real diff to verify freshness against. */
+46 | async function git(cwd: string, args: string[]): Promise<void> {
+47 |   const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+48 |   const code = await proc.exited;
+49 |   if (code !== 0) {
+50 |     throw new Error(`git ${args.join(" ")} failed: ${await new Response(proc.stderr).text()}`);
+                   ^
+error: git commit -q -m fixture base failed: refusing: author email fixture@example.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-ac-check-cli.test.ts:50:15)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-ac-check-cli.test.ts:111:9)
+(fail) opt-in on, the cache matches this round's own diff: ac-check.md is attached and announced [571.21ms]
+45 | /** A local `git` invocation — same shape as `flow-check-ac.test.ts`'s own helper, needed now that the AC6 hook computes a real diff to verify freshness against. */
+46 | async function git(cwd: string, args: string[]): Promise<void> {
+47 |   const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+48 |   const code = await proc.exited;
+49 |   if (code !== 0) {
+50 |     throw new Error(`git ${args.join(" ")} failed: ${await new Response(proc.stderr).text()}`);
+                   ^
+error: git commit -q -m fixture base failed: refusing: author email fixture@example.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-ac-check-cli.test.ts:50:15)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-ac-check-cli.test.ts:150:9)
+(fail) opt-in on, checksum unchanged but the diff changed since the cache was written: a STALE note, not the cached report [419.97ms]
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/flows/001-2026-09-25-no-opt-in-fixture/reviews/2026-09-25-ac-check-no-optin/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/flows/001-2026-09-25-no-cache-fixture/reviews/2026-09-25-ac-check-no-cache/layers-refresh.log)
+keryx review: --ref is an alias of --target-ref; prefer --target-ref.
+layers: graph: failed; wiki unknown; memory unknown (refresh exited 1; log: .metaproject/reviews/2026-09-25-ac-check-no-flow/layers-refresh.log)
+keryx: starting…
+keryx: continuous diagnostics -> /private/var/folders/dr/0zsc52nd5yn7p2htt__lxshw0000gp/T/keryx-shell-launch-gr9zgK/diagnostics/fd6a99bc-4549-48a8-a72c-3d9548b2ef55.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /private/var/folders/dr/0zsc52nd5yn7p2htt__lxshw0000gp/T/keryx-shell-launch-mWNsvO/diagnostics/99fc9ab9-3a0e-46e1-bd69-065713874519.events.ndjson
+
+src/commands/shell-cli-validation.test.ts:
+usage: keryx shell --debug-watcher --pid <pid> --dir <debug run dir>
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/commands/review-floor-cli.test.ts:
+155 | 
+156 | async function git(...args: string[]): Promise<void> {
+157 |   const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+158 |   const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+159 |   if (exitCode !== 0) {
+160 |     throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+                    ^
+error: git commit -qm base failed: refusing: author email floor@test.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:160:15)
+      at async forkedRepo (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:175:9)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:197:9)
+(fail) assertions the BASE gained after the fork are not reported as this branch's removals [549.88ms]
+155 | 
+156 | async function git(...args: string[]): Promise<void> {
+157 |   const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+158 |   const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+159 |   if (exitCode !== 0) {
+160 |     throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+                    ^
+error: git commit -qm base failed: refusing: author email floor@test.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:160:15)
+      at async forkedRepo (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:175:9)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:212:9)
+(fail) an assertion this branch removed is still reported [621.89ms]
+155 | 
+156 | async function git(...args: string[]): Promise<void> {
+157 |   const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+158 |   const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+159 |   if (exitCode !== 0) {
+160 |     throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+                    ^
+error: git commit -qm base failed: refusing: author email floor@test.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:160:15)
+      at async forkedRepo (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:175:9)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:229:9)
+(fail) a ref that shares no history with HEAD is refused, not silently diffed [481.40ms]
+155 | 
+156 | async function git(...args: string[]): Promise<void> {
+157 |   const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+158 |   const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+159 |   if (exitCode !== 0) {
+160 |     throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+                    ^
+error: git commit -qm base failed: refusing: author email floor@test.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:160:15)
+      at async forkedRepo (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:175:9)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:254:9)
+(fail) an unresolvable ref exits 2 and says so as DATA under --json [505.17ms]
+155 | 
+156 | async function git(...args: string[]): Promise<void> {
+157 |   const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+158 |   const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+159 |   if (exitCode !== 0) {
+160 |     throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+                    ^
+error: git commit -qm base failed: refusing: author email floor@test.invalid, this repo expects 200531777+MrCipherSmith@users.noreply.github.com
+check: git config user.email; env | grep GIT_AUTHOR; --author flag
+
+      at git (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:160:15)
+      at async forkedRepo (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:175:9)
+      at async <anonymous> (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/src/commands/review-floor-cli.test.ts:330:9)
+(fail) a shallow clone is told to unshallow, not told its history is unrelated [435.52ms]
+
+src/flow/owner-status-cli.test.ts:
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+ 1708 pass
+ 7 skip
+ 8 fail
+ 8808 expect() calls
+Ran 1723 tests across 106 files. [185.58s]
+
+src/session/Composer.dom.test.tsx:
+Warning: An update to ForwardRef(Composer) inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at Composer (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/Composer.tsx:117:5)
+Warning: An update to ForwardRef(Composer) inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at Composer (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/Composer.tsx:117:5)
+
+src/session/DelegateResultCard.dom.test.tsx:
+Warning: An update to DelegateResultCard inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at DelegateResultCard (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/DelegateResultCard.tsx:32:38)
+    at div
+    at div
+    at div
+    at TranscriptView (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/Transcript.tsx:412:27)
+    at Transcript (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/Transcript.tsx:406:40)
+
+src/session/ActivityPanel.dom.test.tsx:
+Warning: An update to OpenTerminal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at OpenTerminal (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:194:25)
+    at div
+    at SubagentDetail (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:158:16)
+    at SubagentsTab (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:114:36)
+    at div
+    at aside
+    at ActivityPanel (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:43:72)
+    at Host (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.dom.test.tsx:540:33)
+Warning: An update to OpenTerminal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at OpenTerminal (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:194:25)
+    at div
+    at SubagentDetail (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:158:16)
+    at SubagentsTab (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:114:36)
+    at div
+    at aside
+    at ActivityPanel (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.tsx:43:72)
+    at Host (/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/apps/desktop/src/session/ActivityPanel.dom.test.tsx:540:33)
+
+ 566 pass
+ 0 fail
+ 2589 expect() calls
+Ran 566 tests across 31 files. [10.42s]

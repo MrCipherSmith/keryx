@@ -1,0 +1,38 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, wave 4, slice-05 (src/hub/client-command.ts, src/hub/connector.ts, src/lib/test-preload.ts, plus the new digest fixture and two new tests). No regression found at the dependents these files reach. Read by code only: no test was run (exec_budget_s 0, and the round's test output was not available). The blast-radius set was capped: 18 files were dropped and 34 changed files are absent from the code graph, so this is not a complete sweep.",
+  "findings": [],
+  "slices": ["slice-05"],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+No findings. What was checked for slice-05, dependent by dependent:
+
+- `src/commands/hub.ts` (-> `src/hub/client-command.ts`): its `HUB_HELP` is built by `CLIENT_HELP.replace("  serve ", ...)`. The new help line (`  session-sync [off|manual|auto] ...`) does not contain `  serve `, so the insertion point is unchanged. `hubCommand` passes its handlers positionally; the signature of the client `hubCommand` did not change. The `update` and `machine` routes return before the new `session-sync` branch.
+- `src/hub/client-main.ts` (standalone client; not in the computed set, read as context): its two help rewrites (`^ {2}serve.*\n`, `^ {2}import.*\n(?: {8,}.*\n)?`) do not match the new line, which is added after `pull`.
+- `src/hub/client-command.ts` flag parsing: `"session-sync": []` is added to `allowed` and handled before the flag loop; the parsing of every existing command is untouched.
+- `src/lib/hub-machine/context.ts` (-> `src/hub/connector.ts`): `ExplicitMachineConnector.binding()` returns a literal `HubBinding`; the new field `sessionSync` is optional, so the override still typechecks and its value is unchanged. It does not call the two new methods.
+- `src/tui/quick-start-command.ts`, `src/hub/work/cli.ts` (-> `src/hub/connector.ts`): both use `Pick<HubConnector, "status" | "binding">` and read `url`, `projectId`, `tokenEnv` only. `status()` is not changed and still returns `url`, `projectId`, `checkoutId` only.
+- `HubConnector.connect()`: the re-bind adds `sessionSync` only when the stored value is `manual` or `auto`; a checkout that never set a mode gets the same binding object as before. The other two writers (`submit`, `pull --apply`) spread the stored binding, so they keep the new field.
+- `scripts/package-team-hub.ts` (not in the computed set, read as context): `productionSource` takes `.ts` files that are not `.test.ts` or `.test-support.ts`, so the new fixture JSON and the two new tests under `src/hub/` do not enter the Team Hub archive.
+- `src/lib/test-preload.ts`: the new default `KERYX_SESSION_SYNC=off` is set only when the variable is undefined. No existing reader of that variable exists outside the change (`src/session/sync/sender.ts`), and `src/lib/test-preload.test.ts` asserts nothing about the list of defaulted variables.
+
+## Limits of this result
+
+- No test was run. The claims above come from reading the code at head 9870d1f3f.
+- The cap dropped 18 files from the set (NOT CHECKED), and 34 changed files are absent from the code graph (NOT ANSWERABLE). Their blast radius is unknown, not empty.
+- The graph carries no runtime edges. A reader of `.metaproject/hub.json` or of the trusted binding file outside this repository (another tool, the desktop app's native side) was not checked. Inside `src` and `apps/desktop/src`, a search for `hub.json`, `lastAppliedRevisionId` and `tokenEnv` found no strict reader of the binding that would refuse the new field.
+- The other dependents listed in the brief (desktop `reducer.ts`, `SessionView.tsx`, `src/acp/protocol.ts`, `src/acp/server.ts`, `src/commands/shell.ts`, `src/tui/tui-shell.ts`) are reached by files outside slice-05 and were not checked in this wave.
+
+Routing audit: graph_used: no (the brief supplied the computed set); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no.

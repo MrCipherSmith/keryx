@@ -1,0 +1,290 @@
+{
+  "v": 1,
+  "package": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/.metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396",
+  "target": {
+    "kind": "pr",
+    "ref": "https://github.com/MrCipherSmith/keryx/pull/1396",
+    "base": "origin/docs/hub-session-sync",
+    "head": "9870d1f3f4e46dc2bacd802eaacacc708a390aa5"
+  },
+  "round": {
+    "number": 1,
+    "mode": "first",
+    "source": "none",
+    "previous": null,
+    "range": {
+      "base": "9f6f352d7c9bce7a15f48690f20457d272c58ffa",
+      "head": "9870d1f3f4e46dc2bacd802eaacacc708a390aa5"
+    },
+    "fixHunks": 0,
+    "newHunks": 526,
+    "priorFindings": 0,
+    "carried": 0,
+    "line": "round 1 — no previous round found (sources tried: local-package: none, git-history: none, github-block: none, github-comments: none, flow: not consulted (the package is not bound to a flow))"
+  },
+  "slices": {
+    "fix": [],
+    "new": [
+      {
+        "id": "slice-01",
+        "files": [
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/description.md",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-style"
+        ]
+      },
+      {
+        "id": "slice-02",
+        "files": [
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T10.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T11.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T13.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T5.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T6.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T7.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T8.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T9.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T5.implement.json"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-highload",
+          "review-logic",
+          "review-regression",
+          "review-security-code"
+        ]
+      },
+      {
+        "id": "slice-03",
+        "files": [
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T6.implement.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T8.implement.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T9.implement.json",
+          ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T11.test.json",
+          "apps/desktop/src/panels/SideTabs.dom.test.tsx",
+          "apps/desktop/src/session/sessionSync.test.ts",
+          "apps/desktop/src/session/SessionSyncStatus.tsx",
+          "apps/desktop/src/session/SessionView.tsx",
+          "apps/desktop/src/session/reducer.ts",
+          "apps/desktop/src/session/sessionSync.ts",
+          "apps/desktop/src/styles.css",
+          "docs/docs/cli-reference.md",
+          "docs/docs/guides/team-hub-session-sync.md",
+          "docs/docs/index.md",
+          "docs/requirements/hub-session-sync/README.md",
+          "docs/requirements/hub-session-sync/implementation-plan.md",
+          "docs/requirements/hub-session-sync/protocol.md",
+          "docs/requirements/hub-session-sync/specification.md",
+          "mkdocs.yml"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-layout",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices",
+          "review-ui-ux"
+        ]
+      },
+      {
+        "id": "slice-04",
+        "files": [
+          "src/acp/profile.ts",
+          "src/acp/protocol.ts",
+          "src/acp/server.ts",
+          "src/acp/session-sync-status.ts",
+          "src/acp/session-sync-status.test.ts",
+          "src/acp/shell-profile.test.ts",
+          "src/cli-registry.ts",
+          "src/cli.test.ts",
+          "src/commands/acp.ts",
+          "src/commands/sessions-sync.ts",
+          "src/commands/sessions.ts",
+          "src/commands/shell.ts",
+          "src/commands/sessions.fork.test.ts",
+          "src/commands/sessions.list.test.ts",
+          "src/commands/sessions.sync.test.ts",
+          "src/commands/shell-session-sync.test.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-05",
+        "files": [
+          "src/hub/client-command.ts",
+          "src/hub/connector.ts",
+          "src/hub/session-sync/digest-vectors.fixture.json",
+          "src/hub/session-sync-mode.test.ts",
+          "src/hub/session-sync/digest-vectors.test.ts",
+          "src/lib/test-preload.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-06",
+        "files": [
+          "src/session/sync/canonical.test.ts",
+          "src/session/sync/digest-vectors.test.ts",
+          "src/session/sync/hub-client.test.ts",
+          "src/session/sync/outbox.test.ts",
+          "src/session/sync/sender.test.ts",
+          "src/session/sync/state.test.ts",
+          "src/session/sync/status.test.ts"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-07",
+        "files": [
+          "src/session/sync/sync-integration.test.ts",
+          "src/session/sync/upload-plan.test.ts",
+          "src/session/sync/upload-serializer.test.ts"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-08",
+        "files": [
+          "src/session/sync/uploader.test.ts"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-09",
+        "files": [
+          "src/session/sync/canonical.ts",
+          "src/session/sync/hub-client.ts",
+          "src/session/sync/index.ts",
+          "src/session/sync/outbox.ts",
+          "src/session/sync/sender.test-support.ts",
+          "src/session/sync/sender.ts",
+          "src/session/sync/state.ts",
+          "src/session/sync/status.ts",
+          "src/session/sync/upload-plan.ts",
+          "src/session/sync/upload-serializer.ts",
+          "src/session/sync/uploader.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style"
+        ]
+      },
+      {
+        "id": "slice-10",
+        "files": [
+          "src/tui/tui-shell.ts",
+          "output/hub-remote-sessions/native-command-coverage.json"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style"
+        ]
+      }
+    ]
+  },
+  "roster": [
+    "review-architecture",
+    "review-degradation",
+    "review-frontend",
+    "review-highload",
+    "review-layout",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices",
+    "review-ui-ux"
+  ],
+  "dispatches": 55,
+  "minutes": {
+    "min": 28,
+    "max": 70
+  },
+  "overThreshold": false,
+  "overReasons": [],
+  "planKey": "266868bbaf541fba",
+  "warnings": [],
+  "next": "dispatch"
+}

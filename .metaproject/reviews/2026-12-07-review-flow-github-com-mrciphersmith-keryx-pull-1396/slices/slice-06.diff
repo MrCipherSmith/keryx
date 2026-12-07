@@ -1,0 +1,2083 @@
+--- src/session/sync/canonical.test.ts
+@@ 1,27 @@
+ import { createHash } from "node:crypto";
+ import { describe, expect, test } from "bun:test";
+ import {
++  EMPTY_CONTEXT_DIGEST,
+   EMPTY_PREFIX_DIGEST,
+   canonicalLine,
++  contextDigest,
+   decideArchiveUpload,
+   extendPrefixDigest,
+   lineDigest,
+   prefixDigest,
+   prefixDigestAt,
+ } from "./canonical";
+ 
+ const sha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+ 
+ function canonicalOf(contents: readonly string[]): string[] {
+   return contents.map((content) => canonicalLine({ role: "user", content, ts: "2026-01-01T00:00:00.000Z", kind: "message" }));
+ }
+ 
+ describe("canonicalLine", () => {
+   test("two writes of one message that differ only in ts are byte-identical", () => {
+     const first = { role: "assistant", content: "hello", ts: "2026-01-01T00:00:00.000Z", kind: "message" };
+     const second = { ...first, ts: "2026-06-30T12:34:56.789Z" };
+ 
+     expect(canonicalLine(first)).toBe(canonicalLine(second));
+     expect(canonicalLine(first)).toBe(canonicalLine({ role: "assistant", content: "hello", kind: "message" }));
+
+--- src/session/sync/canonical.test.ts
+@@ 35,108 @@
+     expect(canonicalLine(a)).toBe('{"content":"x","role":"assistant","toolCalls":[{"arguments":"{}","id":"c1","name":"read_file"}]}');
+   });
+ 
+   test("arrays keep their order, nested ones included", () => {
+     const forward = canonicalLine({ role: "assistant", content: "", toolCalls: [{ id: "a" }, { id: "b" }], nested: [[1, 2], [3]] });
+     const swapped = canonicalLine({ role: "assistant", content: "", toolCalls: [{ id: "b" }, { id: "a" }], nested: [[1, 2], [3]] });
+     const innerSwapped = canonicalLine({ role: "assistant", content: "", toolCalls: [{ id: "a" }, { id: "b" }], nested: [[2, 1], [3]] });
+ 
+     expect(forward).not.toBe(swapped);
+     expect(forward).not.toBe(innerSwapped);
+   });
+ 
+   test("only the top-level ts is dropped; a nested ts and a content change still count", () => {
+     const base = { role: "tool", content: "out", ts: "t1", meta: { ts: "inner-1" } };
+ 
+     expect(canonicalLine(base)).not.toBe(canonicalLine({ ...base, meta: { ts: "inner-2" } }));
+     expect(canonicalLine(base)).not.toBe(canonicalLine({ ...base, content: "out!" }));
+     expect(canonicalLine(base)).toContain('"ts":"inner-1"');
+   });
+ 
++  test("properties whose value is undefined are left out and an own __proto__ key is kept", () => {
++    expect(canonicalLine({ b: undefined, a: 1, c: { d: undefined } })).toBe('{"a":1,"c":{}}');
++    expect(canonicalLine(JSON.parse('{"b":1,"__proto__":{"x":1}}') as Record<string, unknown>)).toBe('{"__proto__":{"x":1},"b":1}');
++  });
++
+   test("an empty line has a canonical form and does not mutate its input", () => {
+     const line = { ts: "t", b: 1, a: 2 };
+ 
+     expect(canonicalLine({})).toBe("{}");
+     expect(canonicalLine(line)).toBe('{"a":2,"b":1}');
+     expect(Object.keys(line)).toEqual(["ts", "b", "a"]);
+   });
+ });
+ 
+ describe("prefix digest", () => {
+   test("is the documented chain of sha256 values", () => {
+     const [one = "", two = ""] = canonicalOf(["one", "two"]);
+ 
+     expect(lineDigest(one)).toBe(sha(one));
+-    expect(EMPTY_PREFIX_DIGEST).toBe(sha(""));
++    expect(EMPTY_PREFIX_DIGEST).toBe(sha("keryx-synced-session-archive-v1"));
+     expect(extendPrefixDigest(EMPTY_PREFIX_DIGEST, one)).toBe(sha(`${EMPTY_PREFIX_DIGEST}\n${sha(one)}`));
+     expect(prefixDigest([one, two])).toBe(extendPrefixDigest(extendPrefixDigest(EMPTY_PREFIX_DIGEST, one), two));
+     expect(prefixDigest([])).toBe(EMPTY_PREFIX_DIGEST);
+   });
+ 
++  test("the context digest has its own seed and the same fold", () => {
++    const [one = "", two = ""] = canonicalOf(["one", "two"]);
++
++    expect(EMPTY_CONTEXT_DIGEST).toBe(sha("keryx-synced-session-context-v1"));
++    expect(EMPTY_CONTEXT_DIGEST).not.toBe(EMPTY_PREFIX_DIGEST);
++    expect(contextDigest([])).toBe(EMPTY_CONTEXT_DIGEST);
++    expect(contextDigest([one, two])).toBe(extendPrefixDigest(extendPrefixDigest(EMPTY_CONTEXT_DIGEST, one), two));
++  });
++
+   test("chaining is order-sensitive", () => {
+     const [one = "", two = ""] = canonicalOf(["one", "two"]);
+ 
+     expect(prefixDigest([one, two])).not.toBe(prefixDigest([two, one]));
+   });
+ 
+   test("prefixDigestAt covers exactly the first count lines", () => {
+     const lines = canonicalOf(["one", "two", "three"]);
+ 
+     expect(prefixDigestAt(lines, 0)).toBe(EMPTY_PREFIX_DIGEST);
+     expect(prefixDigestAt(lines, 2)).toBe(prefixDigest(lines.slice(0, 2)));
+     expect(prefixDigestAt(lines, 3)).toBe(prefixDigest(lines));
+   });
+ 
+   test("a count outside the lines is refused, not answered", () => {
+     const lines = canonicalOf(["one"]);
+ 
+     expect(() => prefixDigestAt(lines, 2)).toThrow(RangeError);
+     expect(() => prefixDigestAt(lines, -1)).toThrow(RangeError);
+     expect(() => prefixDigestAt(lines, 0.5)).toThrow(/0\.5 lines requested from 1 lines/);
+
+--- src/session/sync/digest-vectors.test.ts
+@@ 1,52 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, test } from "bun:test";
++import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, contextDigest, extendPrefixDigest, lineDigest } from "./canonical";
++
++// The fixture is shared with the Hub's own test (`src/hub/session-sync/digest-vectors.test.ts`):
++// both sides must compute the same digests for the same lines.
++
++type VectorCase = {
++  name: string;
++  lines: Record<string, unknown>[];
++  expected: {
++    lines: { canonical: string; lineDigest: string; archivePrefixDigest: string }[];
++    archiveDigest: string;
++    contextDigest: string;
++  };
++};
++
++const MIN_CASES = 10;
++
++const fixture = JSON.parse(readFileSync(new URL("../../hub/session-sync/digest-vectors.fixture.json", import.meta.url), "utf8")) as {
++  cases: VectorCase[];
++};
++
++describe("digest vectors shared with the Hub contract", () => {
++  test("the fixture holds at least the stated number of cases", () => {
++    expect(fixture.cases.length).toBeGreaterThanOrEqual(MIN_CASES);
++  });
++
++  for (const vector of fixture.cases) {
++    test(vector.name, () => {
++      expect(vector.expected.lines).toHaveLength(vector.lines.length);
++      let prefix = EMPTY_PREFIX_DIGEST;
++      const canonicals: string[] = [];
++      vector.lines.forEach((line, index) => {
++        const expected = vector.expected.lines[index]!;
++        const canonical = canonicalLine(line);
++        canonicals.push(canonical);
++        expect(canonical).toBe(expected.canonical);
++        expect(lineDigest(canonical)).toBe(expected.lineDigest);
++        prefix = extendPrefixDigest(prefix, canonical);
++        expect(prefix).toBe(expected.archivePrefixDigest);
++      });
++      expect(prefix).toBe(vector.expected.archiveDigest);
++      expect(contextDigest(canonicals)).toBe(vector.expected.contextDigest);
++    });
++  }
++
++  test("the seeds are the documented literals", () => {
++    expect(EMPTY_PREFIX_DIGEST).toBe("e20a7998f893c43b430019dcc66e3f7bcf9a9edb75c1d8778fe8b67b90f3a80c");
++    expect(EMPTY_CONTEXT_DIGEST).toBe("79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79");
++  });
++});
+
+--- src/session/sync/hub-client.test.ts
+@@ 1,277 @@
++import { afterAll, beforeAll, describe, expect, test } from "bun:test";
++import { randomUUID } from "node:crypto";
++import {
++  EMPTY_ARCHIVE_DIGEST,
++  EMPTY_CONTEXT_DIGEST,
++  contextDigest,
++  extendPrefixDigest,
++  projectSessionSyncSettingsPath,
++  syncedSessionAppendPath,
++  syncedSessionPath,
++  syncedSessionsPath,
++  type AppendRequest,
++  type SessionLine,
++  type SyncedSessionMeta,
++} from "../../hub/session-sync/contract";
++import { bearer, createSyncHarness, origin, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
++import {
++  HUB_SYNC_REQUEST_TIMEOUT_MS,
++  HubSyncClient,
++  HubSyncRequestError,
++  HubSyncTokenMissingError,
++  HubSyncTransportError,
++  type HubSyncFetch,
++} from "./hub-client";
++
++/**
++ * The Hub client against the real Hub application in this process. Hub answers
++ * are never invented here; the only stand-ins are for what sits between the
++ * client and the Hub (a connection that fails, a request that never answers, an
++ * intermediary that answers in the Hub's place).
++ */
++
++const INSTALLATION = "installation-client";
++const meta = (): SyncedSessionMeta => ({
++  title: "client session", provider: "fixture-provider", model: "fixture-model",
++  createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z",
++  messageCounts: { context: 1, archive: 1 }, compactionCount: 0,
++  git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: false },
++});
++const line = (text: string): SessionLine => ({ role: "user", content: text, ts: "2026-12-06T10:00:00.000Z" });
++const fold = (lines: readonly SessionLine[], from = EMPTY_ARCHIVE_DIGEST): string => lines.reduce(extendPrefixDigest, from);
++
++type Seen = { url: string; init: RequestInit };
++
++let h: SyncHarness;
++let projectId: string;
++let token: string;
++let seen: Seen[];
++
++/** Every request goes to the real application; `seen` keeps what the client handed to fetch. */
++const toHub: HubSyncFetch = (input, init) => {
++  seen.push({ url: input, init });
++  return h.app.fetch(new Request(input, init));
++};
++
++const clientWith = (fetch: HubSyncFetch = toHub, tokenOf: () => string | undefined = () => token, hubUrl = origin): HubSyncClient =>
++  new HubSyncClient({ hubUrl, projectId, token: tokenOf, fetch });
++
++async function caught(work: () => Promise<unknown>): Promise<unknown> {
++  try {
++    await work();
++  } catch (error) {
++    return error;
++  }
++  throw new Error("expected the call to throw");
++}
++
++/** Everything reachable from an error as text: its message and every own field. */
++const textOf = (error: unknown): string => `${String((error as Error).message)}\n${JSON.stringify(error, Object.getOwnPropertyNames(error as object))}`;
++
++beforeAll(async () => {
++  h = createSyncHarness({ prefix: "hub-client-" });
++  const person = await h.signIn();
++  const created = await h.call("/hub/v1/projects", "POST", { ...person.headers, "Idempotency-Key": randomUUID() }, { name: "Client" });
++  expect(created.status).toBeLessThan(300);
++  projectId = ((await created.json()) as { id: string }).id;
++  token = (await h.createValue(person)).value;
++});
++
++afterAll(() => h?.close());
++
++describe("requests", () => {
++  test("every request carries the bearer token, refuses redirects and has a timeout signal; a body is JSON", async () => {
++    seen = [];
++    const client = clientWith();
++    await client.projectSettings();
++    const { session } = await client.createSession({ installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "laptop", projectPath: "/work/repo", meta: meta() });
++
++    expect(seen.map((entry) => `${entry.init.method} ${entry.url}`)).toEqual([
++      `GET ${origin}${projectSessionSyncSettingsPath(projectId)}`,
++      `POST ${origin}${syncedSessionsPath(projectId)}`,
++    ]);
++    for (const { init } of seen) {
++      expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
++      expect(init.redirect).toBe("error");
++      expect(init.signal).toBeInstanceOf(AbortSignal);
++    }
++    expect((seen[0]!.init.headers as Record<string, string>)["Content-Type"]).toBeUndefined();
++    expect(seen[0]!.init.body).toBeUndefined();
++    expect((seen[1]!.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
++    expect(JSON.parse(seen[1]!.init.body as string)).toMatchObject({ installationId: INSTALLATION, machineLabel: "laptop" });
++    expect(session.visibility).toBe("private");
++  });
++
++  test("the timeout asked for is 30 seconds", async () => {
++    seen = [];
++    const asked: number[] = [];
++    const client = new HubSyncClient({ hubUrl: origin, projectId, token: () => token, fetch: toHub, timeoutSignal: (ms) => { asked.push(ms); return new AbortController().signal; } });
++    await client.projectSettings();
++    expect(asked).toEqual([30_000]);
++    expect(HUB_SYNC_REQUEST_TIMEOUT_MS).toBe(30_000);
++  });
++
++  test("the token is read for each request, and a trailing slash of the Hub URL does not double", async () => {
++    seen = [];
++    let reads = 0;
++    const client = clientWith(toHub, () => { reads += 1; return token; }, `${origin}/`);
++    await client.projectSettings();
++    await client.projectSettings();
++    expect(reads).toBe(2);
++    expect(seen[0]!.url).toBe(`${origin}${projectSessionSyncSettingsPath(projectId)}`);
++  });
++
++  test("with no token nothing is sent", async () => {
++    seen = [];
++    for (const absent of [undefined, ""]) {
++      const error = await caught(() => clientWith(toHub, () => absent).projectSettings());
++      expect(error).toBeInstanceOf(HubSyncTokenMissingError);
++    }
++    expect(seen).toEqual([]);
++  });
++});
++
++describe("routes against the real Hub", () => {
++  test("settings, create, append, replace, context and the reads round-trip", async () => {
++    seen = [];
++    const client = clientWith();
++    const settings = await client.projectSettings();
++    expect(settings).toMatchObject({ enabled: true, hubEnabled: true, projectEnabled: true, canOwn: true });
++    expect(settings.limits.maxLineBytes).toBeGreaterThan(0);
++
++    const request = { installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "laptop", projectPath: "/work/repo", meta: meta() };
++    const first = await client.createSession(request);
++    expect(first.created).toBe(true);
++    expect(first.session).toMatchObject({ generation: 0, nextSeq: 0, prefixDigest: EMPTY_ARCHIVE_DIGEST, contextVersion: 0, contextDigest: EMPTY_CONTEXT_DIGEST });
++    const again = await client.createSession(request);
++    expect(again).toMatchObject({ created: false, session: { id: first.session.id } });
++    const id = first.session.id;
++
++    const lines = [line("one"), line("two"), line("three")];
++    const appended = await client.append(id, {
++      operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST,
++      lines, resultPrefixDigest: fold(lines), meta: meta(),
++    });
++    expect(appended).toMatchObject({ sessionId: id, generation: 0, nextSeq: 3, acceptedLines: 3, prefixDigest: fold(lines), uploadComplete: true });
++
++    const window = [line("window")];
++    const context = await client.uploadContext(id, { operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, context: { contextVersion: 1, lines: window, digest: contextDigest(window) } });
++    expect(context).toMatchObject({ contextVersion: 1, contextDigest: contextDigest(window), acceptedLines: 0 });
++    expect(await client.readContext(id)).toEqual({ generation: 0, contextVersion: 1, digest: contextDigest(window), lines: window });
++
++    const page = await client.readArchive(id, { fromSeq: 1, limit: 1 });
++    expect(page).toEqual({ generation: 0, fromSeq: 1, lines: [{ seq: 1, line: lines[1]! }], nextSeq: 2, hasMore: true });
++    expect((await client.readArchive(id)).lines.map((entry) => entry.line)).toEqual(lines);
++
++    const replaced = await client.replace(id, {
++      operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, lines: [line("rewritten")], resultPrefixDigest: fold([line("rewritten")]),
++      context: { contextVersion: 2, lines: window }, meta: meta(),
++    });
++    expect(replaced).toMatchObject({ generation: 1, nextSeq: 1, contextVersion: 2 });
++    expect(await client.getSession(id)).toMatchObject({ id, generation: 1, nextSeq: 1, ownerId: expect.any(String), visibility: "private" });
++  });
++});
++
++describe("refusals", () => {
++  const stale = (id: string): AppendRequest => ({
++    operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 7, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST,
++    lines: [line(`SECRET-BODY-MARKER for ${id}`)],
++  });
++
++  test("a stale expectation is a request error with the status, the code and the Hub's counters", async () => {
++    const client = clientWith();
++    const { session } = await client.createSession({ installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "laptop", projectPath: "/work/repo", meta: meta() });
++    const error = await caught(() => client.append(session.id, stale(session.id)));
++    expect(error).toBeInstanceOf(HubSyncRequestError);
++    const refusal = error as HubSyncRequestError;
++    expect(refusal).toMatchObject({ status: 409, code: "stale-expectation", limit: undefined, tombstone: undefined });
++    expect(refusal.current).toEqual({ generation: 0, nextSeq: 0, prefixDigest: EMPTY_ARCHIVE_DIGEST, contextVersion: 0, contextDigest: EMPTY_CONTEXT_DIGEST, uploadComplete: true });
++    expect(refusal.message).toContain("409 stale-expectation");
++    expect(refusal.message).toContain(`POST ${syncedSessionAppendPath(projectId, session.id)}`);
++    expect(textOf(refusal)).not.toContain(token);
++    expect(textOf(refusal)).not.toContain("SECRET-BODY-MARKER");
++  });
++
++  test("a deleted session is 410 with the tombstone", async () => {
++    const client = clientWith();
++    const { session } = await client.createSession({ installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "laptop", projectPath: "/work/repo", meta: meta() });
++    expect((await h.call(syncedSessionPath(projectId, session.id), "DELETE", bearer(token))).status).toBe(200);
++    const refusal = (await caught(() => client.getSession(session.id))) as HubSyncRequestError;
++    expect(refusal).toBeInstanceOf(HubSyncRequestError);
++    expect(refusal).toMatchObject({ status: 410, code: "session-deleted", tombstone: { id: session.id, deleted: true, deletedBy: "owner" } });
++  });
++
++  test("an unknown token is 401 unauthorized and the token is in no part of the error", async () => {
++    const unknown = `kxp_${"u".repeat(43)}`;
++    const refusal = (await caught(() => clientWith(toHub, () => unknown).projectSettings())) as HubSyncRequestError;
++    expect(refusal).toMatchObject({ status: 401, code: "unauthorized" });
++    expect(textOf(refusal)).not.toContain(unknown);
++  });
++
++  test("an unknown session is 404 not-found", async () => {
++    const refusal = (await caught(() => clientWith().readContext(randomUUID()))) as HubSyncRequestError;
++    expect(refusal).toMatchObject({ status: 404, code: "not-found" });
++  });
++
++  test("a line over the Hub's limit is 413 with the limit", async () => {
++    const small = createSyncHarness({ prefix: "hub-client-limits-", config: () => ({ sessionSync: { maxLineBytes: 200 } }) });
++    try {
++      const person = await small.signIn();
++      const created = await small.call("/hub/v1/projects", "POST", { ...person.headers, "Idempotency-Key": randomUUID() }, { name: "Small" });
++      const smallProject = ((await created.json()) as { id: string }).id;
++      const value = (await small.createValue(person)).value;
++      const client = new HubSyncClient({ hubUrl: origin, projectId: smallProject, token: () => value, fetch: (input, init) => small.app.fetch(new Request(input, init)) });
++      const { session } = await client.createSession({ installationId: INSTALLATION, localSessionId: "local-limit", machineLabel: "laptop", projectPath: "/work/repo", meta: meta() });
++      const refusal = (await caught(() => client.append(session.id, {
++        operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST, lines: [line("x".repeat(400))],
++      }))) as HubSyncRequestError;
++      expect(refusal).toMatchObject({ status: 413, code: "sync-limit-exceeded", limit: { kind: "line-bytes", max: 200 } });
++      expect(refusal.limit!.actual).toBeGreaterThan(200);
++    } finally {
++      small.close();
++    }
++  });
++
++  test("an answer that is not the Hub's error shape is a request error without a code", async () => {
++    // An intermediary in front of the Hub answers in its place.
++    const gateway: HubSyncFetch = async () => new Response("<html>bad gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } });
++    const refusal = (await caught(() => clientWith(gateway).projectSettings())) as HubSyncRequestError;
++    expect(refusal).toBeInstanceOf(HubSyncRequestError);
++    expect(refusal).toMatchObject({ status: 502, code: undefined, current: undefined });
++  });
++});
++
++describe("transport failures", () => {
++  test("a fetch that throws is a transport error; the token in the thrown message is cut out", async () => {
++    const broken: HubSyncFetch = async () => { throw new TypeError(`connection refused while sending Bearer ${token}`); };
++    const error = await caught(() => clientWith(broken).projectSettings());
++    expect(error).toBeInstanceOf(HubSyncTransportError);
++    expect(error).not.toBeInstanceOf(HubSyncRequestError);
++    expect((error as HubSyncTransportError).reason).toBe("network");
++    expect((error as Error).message).toContain("connection refused");
++    expect(textOf(error)).not.toContain(token);
++    expect((error as Error).cause).toBeUndefined();
++  });
++
++  test("a request that never answers ends with the timeout signal as a transport error", async () => {
++    const controller = new AbortController();
++    const never: HubSyncFetch = (_input, init) =>
++      new Promise((_resolve, reject) => {
++        init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
++        controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
++      });
++    const client = new HubSyncClient({ hubUrl: origin, projectId, token: () => token, fetch: never, timeoutSignal: () => controller.signal });
++    const error = await caught(() => client.projectSettings());
++    expect(error).toBeInstanceOf(HubSyncTransportError);
++    expect((error as HubSyncTransportError).reason).toBe("timeout");
++  });
++
++  test("a success status with a body that is not a JSON object is a transport error", async () => {
++    for (const body of ["<html>captive portal</html>", "[]", "null"]) {
++      const portal: HubSyncFetch = async () => new Response(body, { status: 200 });
++      const error = await caught(() => clientWith(portal).projectSettings());
++      expect(error).toBeInstanceOf(HubSyncTransportError);
++      expect((error as HubSyncTransportError).reason).toBe("invalid-response");
++    }
++  });
++});
+
+--- src/session/sync/outbox.test.ts
+@@ 1,260 @@
++import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import {
++  enqueueOutboxEntry,
++  listOutboxEntries,
++  OUTBOX_BACKOFF_CAP_MS,
++  OUTBOX_MAX_ATTEMPTS,
++  OUTBOX_MAX_ERROR_MESSAGE_CHARS,
++  outboxBackoffDelayMs,
++  readOutboxEntry,
++  recordOutboxBlocked,
++  recordOutboxFailure,
++  removeOutboxEntry,
++  removeOutboxEntryIfUnchanged,
++} from "./outbox";
++
++let dataDir = "";
++
++beforeEach(() => {
++  dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-sync-outbox-")));
++});
++
++afterEach(() => {
++  rmSync(dataDir, { recursive: true, force: true });
++});
++
++const outboxDir = () => path.join(dataDir, "sync", "outbox");
++const DIR_A = "/data/sessions/project-a/session-1";
++const input = (sessionDir = DIR_A, sessionId = "session-1") => ({ sessionId, sessionDir, projectPath: "/work/project-a" });
++const at = (n: number) => `2026-12-07T00:00:0${n}.000Z`;
++
++describe("outbox entries", () => {
++  test("enqueue creates a pending entry that survives a re-read", () => {
++    const created = enqueueOutboxEntry(input(), dataDir, () => at(1));
++    expect(created).toMatchObject({
++      schemaVersion: 1,
++      sessionId: "session-1",
++      sessionDir: DIR_A,
++      projectPath: "/work/project-a",
++      enqueuedAt: at(1),
++      attempts: 0,
++      status: "pending",
++    });
++    expect(created.revision.length).toBeGreaterThan(0);
++    expect("nextAttemptAt" in created).toBe(false);
++    expect("lastError" in created).toBe(false);
++    expect(readOutboxEntry(DIR_A, dataDir)).toEqual(created);
++  });
++
++  test("the file holds only the documented keys", () => {
++    enqueueOutboxEntry(input(), dataDir, () => at(1));
++    recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down", nextAttemptAt: at(5) }, dataDir, () => at(2));
++    const [name] = readdirSync(outboxDir());
++    const stored = JSON.parse(readFileSync(path.join(outboxDir(), name!), "utf8")) as Record<string, unknown>;
++    expect(Object.keys(stored).sort()).toEqual(
++      ["attempts", "enqueuedAt", "lastError", "nextAttemptAt", "projectPath", "revision", "schemaVersion", "sessionDir", "sessionId", "status"].sort(),
++    );
++    expect(Object.keys(stored.lastError as object).sort()).toEqual(["at", "code", "message"]);
++  });
++
++  test("a bare entry has no key beyond the identifiers and counters", () => {
++    enqueueOutboxEntry(input(), dataDir);
++    const [name] = readdirSync(outboxDir());
++    const stored = JSON.parse(readFileSync(path.join(outboxDir(), name!), "utf8")) as Record<string, unknown>;
++    expect(Object.keys(stored).sort()).toEqual(
++      ["attempts", "enqueuedAt", "projectPath", "revision", "schemaVersion", "sessionDir", "sessionId", "status"].sort(),
++    );
++  });
++
++  test("enqueue of an existing entry refreshes time and revision but keeps the backoff", () => {
++    const first = enqueueOutboxEntry(input(), dataDir, () => at(1));
++    recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down", nextAttemptAt: at(9) }, dataDir, () => at(2));
++    const second = enqueueOutboxEntry(input(), dataDir, () => at(3));
++    expect(second.revision).not.toBe(first.revision);
++    expect(second.enqueuedAt).toBe(at(3));
++    expect(second).toMatchObject({
++      attempts: 1,
++      status: "retrying",
++      nextAttemptAt: at(9),
++      lastError: { code: "net", message: "down", at: at(2) },
++    });
++  });
++
++  test("two session directories with the same session id do not collide", () => {
++    const dirB = "/data/sessions/project-b/session-1";
++    enqueueOutboxEntry(input(DIR_A, "same-id"), dataDir);
++    enqueueOutboxEntry(input(dirB, "same-id"), dataDir);
++    expect(readdirSync(outboxDir())).toHaveLength(2);
++    expect(readOutboxEntry(DIR_A, dataDir)?.sessionDir).toBe(DIR_A);
++    expect(readOutboxEntry(dirB, dataDir)?.sessionDir).toBe(dirB);
++    removeOutboxEntry(DIR_A, dataDir);
++    expect(readOutboxEntry(dirB, dataDir)).toBeDefined();
++  });
++
++  test("an id with path characters cannot leave the folder", () => {
++    const hostile = "/data/sessions/../../etc/passwd";
++    enqueueOutboxEntry(input(hostile, "../../escape"), dataDir);
++    const names = readdirSync(outboxDir());
++    expect(names).toHaveLength(1);
++    expect(names[0]).toMatch(/^[0-9a-f]{64}\.json$/);
++    expect(readdirSync(path.join(dataDir, "sync"))).toEqual(["outbox"]);
++  });
++
++  test("enqueue refuses empty identifiers and writes nothing", () => {
++    expect(() => enqueueOutboxEntry({ ...input(), sessionId: "" }, dataDir)).toThrow(TypeError);
++    expect(() => enqueueOutboxEntry({ ...input(), sessionDir: "" }, dataDir)).toThrow(TypeError);
++    expect(() => enqueueOutboxEntry({ ...input(), projectPath: "" }, dataDir)).toThrow(TypeError);
++    expect(listOutboxEntries(dataDir)).toEqual({ entries: [], skipped: 0 });
++  });
++
++  test("the file and its directory are owner-only and no temporary file remains", () => {
++    enqueueOutboxEntry(input(), dataDir);
++    enqueueOutboxEntry(input(), dataDir);
++    const names = readdirSync(outboxDir());
++    expect(names).toHaveLength(1);
++    expect(names[0]!.endsWith(".json")).toBe(true);
++    if (process.platform === "win32") return;
++    expect(statSync(outboxDir()).mode & 0o777).toBe(0o700);
++    expect(statSync(path.join(outboxDir(), names[0]!)).mode & 0o777).toBe(0o600);
++  });
++});
++
++describe("listing", () => {
++  test("an absent folder lists as empty", () => {
++    expect(listOutboxEntries(dataDir)).toEqual({ entries: [], skipped: 0 });
++  });
++
++  test("lists oldest first and skips and counts unusable files without throwing", () => {
++    enqueueOutboxEntry(input("/s/2", "two"), dataDir, () => at(2));
++    enqueueOutboxEntry(input("/s/1", "one"), dataDir, () => at(1));
++    writeFileSync(path.join(outboxDir(), `${"a".repeat(64)}.json`), "{not json");
++    writeFileSync(path.join(outboxDir(), `${"b".repeat(64)}.json`), JSON.stringify({ schemaVersion: 1 }));
++    mkdirSync(path.join(outboxDir(), "a-directory"));
++    writeFileSync(path.join(outboxDir(), "stray.tmp"), "x");
++    const listing = listOutboxEntries(dataDir);
++    expect(listing.entries.map((entry) => entry.sessionId)).toEqual(["one", "two"]);
++    expect(listing.skipped).toBe(2);
++  });
++
++  test("a well-formed file under a name that is not the hash of its directory is skipped", () => {
++    enqueueOutboxEntry(input(), dataDir);
++    const [name] = readdirSync(outboxDir());
++    const body = readFileSync(path.join(outboxDir(), name!), "utf8");
++    writeFileSync(path.join(outboxDir(), `${"d".repeat(64)}.json`), body);
++    expect(listOutboxEntries(dataDir)).toMatchObject({ skipped: 1 });
++    expect(listOutboxEntries(dataDir).entries).toHaveLength(1);
++  });
++
++  test("a corrupt file reads as absent and the next enqueue replaces it", () => {
++    enqueueOutboxEntry(input(), dataDir);
++    const [name] = readdirSync(outboxDir());
++    writeFileSync(path.join(outboxDir(), name!), "garbage");
++    expect(readOutboxEntry(DIR_A, dataDir)).toBeUndefined();
++    const fresh = enqueueOutboxEntry(input(), dataDir);
++    expect(fresh.attempts).toBe(0);
++    expect(readOutboxEntry(DIR_A, dataDir)).toEqual(fresh);
++  });
++});
++
++describe("recording results", () => {
++  test("a failed attempt increments attempts and sets status, error and next time; the revision stays", () => {
++    const created = enqueueOutboxEntry(input(), dataDir, () => at(1));
++    const one = recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down", nextAttemptAt: at(5) }, dataDir, () => at(2));
++    expect(one).toMatchObject({
++      attempts: 1,
++      status: "retrying",
++      nextAttemptAt: at(5),
++      lastError: { code: "net", message: "down", at: at(2) },
++      revision: created.revision,
++      enqueuedAt: at(1),
++    });
++    const two = recordOutboxFailure(DIR_A, "failing", { code: "net", message: "still down" }, dataDir, () => at(3));
++    expect(two).toMatchObject({ attempts: 2, status: "failing", lastError: { message: "still down", at: at(3) } });
++    expect("nextAttemptAt" in (two ?? {})).toBe(false);
++    expect(readOutboxEntry(DIR_A, dataDir)).toEqual(two);
++  });
++
++  test("the stored message is clipped to 500 characters", () => {
++    enqueueOutboxEntry(input(), dataDir);
++    const long = "x".repeat(OUTBOX_MAX_ERROR_MESSAGE_CHARS + 300);
++    const entry = recordOutboxFailure(DIR_A, "retrying", { code: "big", message: long }, dataDir);
++    expect(entry?.lastError?.message).toHaveLength(500);
++    expect(readOutboxEntry(DIR_A, dataDir)?.lastError?.message).toBe("x".repeat(500));
++    const short = recordOutboxFailure(DIR_A, "retrying", { code: "small", message: "ok" }, dataDir);
++    expect(short?.lastError?.message).toBe("ok");
++  });
++
++  test("a blocked result sets status, error and next time and leaves attempts unchanged", () => {
++    enqueueOutboxEntry(input(), dataDir, () => at(1));
++    recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down" }, dataDir);
++    const blocked = recordOutboxBlocked(DIR_A, { code: "auth", message: "token refused", nextAttemptAt: at(8) }, dataDir, () => at(4));
++    expect(blocked).toMatchObject({
++      attempts: 1,
++      status: "blocked",
++      nextAttemptAt: at(8),
++      lastError: { code: "auth", message: "token refused", at: at(4) },
++    });
++  });
++
++  test("recording against a session with no entry does nothing", () => {
++    expect(recordOutboxFailure(DIR_A, "retrying", { code: "c", message: "m" }, dataDir)).toBeUndefined();
++    expect(recordOutboxBlocked(DIR_A, { code: "c", message: "m" }, dataDir)).toBeUndefined();
++    expect(listOutboxEntries(dataDir).entries).toEqual([]);
++  });
++});
++
++describe("removal", () => {
++  test("conditional remove deletes the entry when the revision still matches", () => {
++    const entry = enqueueOutboxEntry(input(), dataDir);
++    expect(removeOutboxEntryIfUnchanged(DIR_A, entry.revision, dataDir)).toBe(true);
++    expect(readOutboxEntry(DIR_A, dataDir)).toBeUndefined();
++    expect(readdirSync(outboxDir())).toEqual([]);
++    expect(removeOutboxEntryIfUnchanged(DIR_A, entry.revision, dataDir)).toBe(false);
++  });
++
++  test("conditional remove with a moved revision keeps the entry and resets it to pending", () => {
++    const first = enqueueOutboxEntry(input(), dataDir, () => at(1));
++    recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down", nextAttemptAt: at(9) }, dataDir);
++    const second = enqueueOutboxEntry(input(), dataDir, () => at(3));
++    expect(removeOutboxEntryIfUnchanged(DIR_A, first.revision, dataDir)).toBe(false);
++    const kept = readOutboxEntry(DIR_A, dataDir);
++    expect(kept).toMatchObject({ revision: second.revision, enqueuedAt: at(3), attempts: 0, status: "pending" });
++    expect("nextAttemptAt" in (kept ?? {})).toBe(false);
++    expect("lastError" in (kept ?? {})).toBe(false);
++  });
++
++  test("unconditional remove reports whether it removed", () => {
++    enqueueOutboxEntry(input(), dataDir);
++    expect(removeOutboxEntry(DIR_A, dataDir)).toBe(true);
++    expect(removeOutboxEntry(DIR_A, dataDir)).toBe(false);
++  });
++});
++
++describe("backoff", () => {
++  test("starts at 5 s, doubles and caps at 15 minutes", () => {
++    const values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 40].map((attempt) => outboxBackoffDelayMs(attempt, 0));
++    expect(values).toEqual([5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 320_000, 640_000, 900_000, 900_000, 900_000]);
++    expect(OUTBOX_BACKOFF_CAP_MS).toBe(900_000);
++  });
++
++  test("jitter only shortens the delay and never passes the cap", () => {
++    expect(outboxBackoffDelayMs(1, 1)).toBe(3_750);
++    expect(outboxBackoffDelayMs(3, 0.5)).toBe(17_500);
++    expect(outboxBackoffDelayMs(20, 1)).toBeLessThanOrEqual(OUTBOX_BACKOFF_CAP_MS);
++    expect(outboxBackoffDelayMs(2, 7)).toBe(outboxBackoffDelayMs(2, 1));
++    expect(outboxBackoffDelayMs(2, -3)).toBe(outboxBackoffDelayMs(2, 0));
++    expect(outboxBackoffDelayMs(2, Number.NaN)).toBe(outboxBackoffDelayMs(2, 0));
++  });
++
++  test("an attempt below one is treated as the first", () => {
++    expect(outboxBackoffDelayMs(0, 0)).toBe(5_000);
++    expect(outboxBackoffDelayMs(-4, 0)).toBe(5_000);
++  });
++
++  test("the attempt bound is five", () => {
++    expect(OUTBOX_MAX_ATTEMPTS).toBe(5);
++  });
++});
+
+--- src/session/sync/sender.test.ts
+@@ 1,779 @@
++import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
++import { createHash, randomUUID } from "node:crypto";
++import { existsSync, mkdirSync, writeFileSync } from "node:fs";
++import path from "node:path";
++import { projectSessionSyncSettingsPath, syncedSessionPath } from "../../hub/session-sync/contract";
++import { bearer, origin } from "../../hub/session-sync/hub-harness.test-support";
++import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
++import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, readOutboxEntry } from "./outbox";
++import {
++  SESSION_SYNC_SWITCH_ENV,
++  SessionSyncBindingUnreadableError,
++  hubBindingResolver,
++  sessionSyncUploadDeps,
++  startSessionSyncSender,
++  storedSessionRunKind,
++  syncSession,
++  type SessionSyncBinding,
++  type SessionSyncRef,
++  type SessionSyncSender,
++  type SessionSyncSenderOptions,
++} from "./sender";
++import {
++  FIXTURE_TOKEN_ENV,
++  FakeTimers,
++  expectHubEqualsLocal,
++  hubLines,
++  hubSessionIds,
++  patchSummary,
++  syncWire,
++  syncWorld,
++  turns,
++  until,
++  workspace,
++  type LocalSession,
++  type SyncWorld,
++  type Wire,
++  type Workspace,
++} from "./sender.test-support";
++import { emitSessionSyncSignal, type SessionSyncSignalType } from "./signal";
++import { readSessionSyncState, writeSessionSyncState } from "./state";
++import { sessionSyncStatus } from "./status";
++import { sessionSyncLockPath, type UploadOutcome } from "./uploader";
++
++/**
++ * The sender against the real Hub application in this process. Signals go
++ * through the real `emitSessionSyncSignal`; faults are put around the transport
++ * only; the clock and the timers are the test's.
++ */
++
++const FLUSH_MS = 60_000;
++const DRAIN_DELAY_MS = 500;
++const START_DELAY_MS = 1_500;
++
++type Rig = {
++  sender: SessionSyncSender;
++  timers: FakeTimers;
++  wire: Wire;
++  outcomes: { session: SessionSyncRef; outcome: UploadOutcome }[];
++  /** The binding of each project path; a project that is absent is not connected. */
++  bindings: Map<string, SessionSyncBinding>;
++  env: Record<string, string | undefined>;
++};
++
++const rigs: Rig[] = [];
++const workspaces: Workspace[] = [];
++
++function space(): Workspace {
++  const ws = workspace("keryx-sender-");
++  workspaces.push(ws);
++  return ws;
++}
++
++/** A sender on `ws`, with every project of `ws.cwd` bound in `mode`. */
++function rig(w: SyncWorld, ws: Workspace, mode: SessionSyncBinding["mode"] | undefined, overrides: SessionSyncSenderOptions = {}): Rig {
++  const timers = new FakeTimers();
++  const wire = syncWire(w.h);
++  const outcomes: Rig["outcomes"] = [];
++  const bindings = new Map<string, SessionSyncBinding>();
++  if (mode !== undefined) bindings.set(ws.cwd, w.binding(mode));
++  const env = w.env();
++  const sender = startSessionSyncSender({
++    dataDir: ws.dataDir,
++    env,
++    fetch: wire.fetch,
++    now: () => new Date(w.h.now()),
++    random: () => 0,
++    timers,
++    resolveBinding: async (projectPath) => bindings.get(projectPath),
++    collectGitState: async () => undefined,
++    machineLabel: "fixture-laptop",
++    onOutcome: (session, outcome) => { outcomes.push({ session, outcome }); },
++    ...overrides,
++  });
++  const made: Rig = { sender, timers, wire, outcomes, bindings, env };
++  rigs.push(made);
++  return made;
++}
++
++function emit(local: LocalSession, type: SessionSyncSignalType = "turn-completed", interactive = true): void {
++  const returned: unknown = emitSessionSyncSignal({ type, handle: local.handle(), surface: "shell-readline", interactive });
++  expect(returned).toBeUndefined();
++}
++
++/** Fires the drain timers that are pending (never a flush deadline), then waits for the sender to be idle. */
++async function drain(r: Rig): Promise<void> {
++  await r.sender.flush(FLUSH_MS);
++  r.timers.fire((timer) => timer.delayMs !== FLUSH_MS);
++  await r.sender.flush(FLUSH_MS);
++}
++
++/** Lets everything that is ready to run, run: several turns of the event loop. */
++async function idle(turnCount = 50): Promise<void> {
++  for (let turn = 0; turn < turnCount; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
++}
++
++const entryOf = (ws: Workspace, local: LocalSession) => readOutboxEntry(local.dir, ws.dataDir);
++const queued = (ws: Workspace): string[] => listOutboxEntries(ws.dataDir).entries.map((entry) => entry.sessionId);
++const isoAfter = (w: SyncWorld, delayMs: number): string => new Date(w.h.now() + delayMs).toISOString();
++
++/** The trusted binding copies, where `keryx hub connect` writes them: one file per connected directory. */
++function bindingStore(ws: Workspace, w: SyncWorld): { cacheRoot: string; bind(cwd: string, sessionSync: unknown): void; write(cwd: string, text: string): void } {
++  const cacheRoot = path.join(ws.root, "hub-cache");
++  mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
++  const write = (cwd: string, text: string): void => {
++    writeFileSync(path.join(cacheRoot, "bindings", `${createHash("sha256").update(path.resolve(cwd)).digest("hex")}.json`), text);
++  };
++  return {
++    cacheRoot, write,
++    bind: (cwd, sessionSync) => {
++      write(cwd, JSON.stringify({ url: origin, projectId: w.projectId, checkoutId: "checkout-1", tokenEnv: FIXTURE_TOKEN_ENV, ...(sessionSync !== undefined ? { sessionSync } : {}) }));
++    },
++  };
++}
++
++beforeAll(() => setEntropyBackendEnabledForTests(true));
++afterAll(() => resetEntropyGateForTests());
++afterEach(() => {
++  for (const made of rigs.splice(0)) {
++    made.sender.stop();
++    // Every timer the sender made, drain or deadline, was unreferenced exactly once: none keeps a process alive.
++    expect(made.timers.created.length).toBeGreaterThan(0);
++    expect(made.timers.created.filter((timer) => timer.unrefs !== 1)).toEqual([]);
++    // A stopped sender holds no timer.
++    expect(made.timers.pending()).toEqual([]);
++  }
++  for (const ws of workspaces.splice(0)) ws.cleanup();
++});
++
++describe("which signals are recorded and sent", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sender-modes-"); });
++  afterAll(() => w?.h.close());
++
++  test("off, an unrecognised mode value and a checkout with no binding: no entry and no request for either signal (AC1)", async () => {
++    const ws = space();
++    const cacheRoot = path.join(ws.root, "hub-cache");
++    mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
++    /** The trusted binding copy, where `keryx hub connect` writes it for this directory. */
++    const bind = (cwd: string, sessionSync: unknown): void => {
++      const name = `${createHash("sha256").update(path.resolve(cwd)).digest("hex")}.json`;
++      writeFileSync(path.join(cacheRoot, "bindings", name), JSON.stringify({
++        url: origin, projectId: w.projectId, checkoutId: "checkout-1", tokenEnv: FIXTURE_TOKEN_ENV, ...(sessionSync !== undefined ? { sessionSync } : {}),
++      }));
++    };
++    const checkouts = { unbound: ws.checkout("unbound"), absent: ws.checkout("absent"), off: ws.checkout("off"), bad: ws.checkout("bad"), auto: ws.checkout("auto") };
++    bind(checkouts.absent, undefined);
++    bind(checkouts.off, "off");
++    bind(checkouts.bad, "always");
++    bind(checkouts.auto, "auto");
++    const r = rig(w, ws, undefined, { resolveBinding: hubBindingResolver({ cacheRoot }) });
++
++    for (const cwd of [checkouts.unbound, checkouts.absent, checkouts.off, checkouts.bad]) {
++      const local = ws.session({ cwd });
++      local.write(turns(2));
++      emit(local, "turn-completed");
++      emit(local, "session-finalized");
++      await drain(r);
++      expect(queued(ws)).toEqual([]);
++      expect(r.wire.log).toEqual([]);
++      expect(readSessionSyncState(local.dir)).toBeUndefined();
++    }
++
++    // The same fixture with the mode `auto` is recorded and sent, so the silence above is the mode's doing.
++    const local = ws.session({ cwd: checkouts.auto });
++    local.write(turns(2));
++    emit(local, "session-finalized");
++    await r.sender.flush(FLUSH_MS);
++    expect(queued(ws)).toEqual([]);
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("auto: the turn is recorded without a request, the drain timer sends it, and the Hub holds the history (AC3)", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const local = ws.session();
++    local.write(turns(4));
++
++    emit(local);
++    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
++    expect(entryOf(ws, local)).toMatchObject({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath, status: "pending", attempts: 0 });
++    expect(r.wire.log).toEqual([]);
++    expect(r.timers.pending().map((timer) => timer.delayMs)).toContain(DRAIN_DELAY_MS);
++
++    r.timers.fire((timer) => timer.delayMs === DRAIN_DELAY_MS);
++    await until(() => entryOf(ws, local) === undefined, "the drain to send the session");
++    await expectHubEqualsLocal(w, local);
++    await r.sender.flush(FLUSH_MS);
++    expect(r.outcomes).toHaveLength(1);
++    expect(r.outcomes[0]).toMatchObject({ session: { sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, outcome: { kind: "synced", mode: "append", linesSent: 4 } });
++
++    // A later turn and the finalizer after it: one upload of the tail.
++    local.write(turns(7));
++    emit(local);
++    emit(local, "session-finalized");
++    await drain(r);
++    expect(queued(ws)).toEqual([]);
++    expect(r.wire.sent("append")).toHaveLength(2);
++    expect((await hubLines(w, readSessionSyncState(local.dir)!.hubSessionId)).lines).toHaveLength(7);
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("manual: the turn is recorded and nothing is sent until the command path runs (AC9)", async () => {
++    const ws = space();
++    const r = rig(w, ws, "manual");
++    const local = ws.session();
++    local.write(turns(3));
++
++    emit(local);
++    emit(local, "session-finalized");
++    await drain(r);
++    await drain(r);
++    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
++    expect(r.wire.log).toEqual([]);
++    expect(readSessionSyncState(local.dir)).toBeUndefined();
++
++    // What `keryx sessions sync` calls.
++    const deps = sessionSyncUploadDeps({ dataDir: ws.dataDir, env: r.env, fetch: r.wire.fetch, now: () => new Date(w.h.now()), collectGitState: async () => undefined });
++    const attempt = await syncSession(deps, w.binding("manual"), { sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
++    expect(attempt).toMatchObject({ outcome: { kind: "synced", linesSent: 3 }, requeued: false });
++    expect(entryOf(ws, local)).toBeUndefined();
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("unattended and external-agent signals write no entry, and an entry that names such a session is dropped unsent (AC10)", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const unattended = ws.session();
++    unattended.write(turns(2));
++    const external = ws.session({ provider: "acp:fixture-agent" });
++    external.write(turns(2));
++
++    emit(unattended, "turn-completed", false);
++    emit(unattended, "session-finalized", false);
++    emit(external, "turn-completed", true);
++    emit(external, "session-finalized", true);
++    await drain(r);
++    expect(queued(ws)).toEqual([]);
++    expect(r.wire.log).toEqual([]);
++
++    // The run kind is read again from the summary at send time: an entry is only an identifier.
++    const marked = ws.session();
++    marked.write(turns(2));
++    patchSummary(marked.dir, { runMode: "unattended" });
++    for (const local of [marked, external]) enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
++    expect(queued(ws)).toHaveLength(2);
++    await drain(r);
++    expect(queued(ws)).toEqual([]);
++    expect(r.wire.log).toEqual([]);
++    expect(r.outcomes).toEqual([]);
++  });
++
++  test("an emit returns at once while a request never answers, and a failing listener task does not escape", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    r.wire.faults.push({ when: () => true, kind: "hold", times: 100 });
++    const local = ws.session();
++    local.write(turns(2));
++    emit(local);
++    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
++    r.timers.fire();
++    await until(() => r.wire.log.length === 1, "the upload to be waiting for the Hub");
++
++    // The Hub has not answered and never will; the next turn's emit returns and is recorded all the same.
++    const before = entryOf(ws, local)!.revision;
++    local.write(turns(4));
++    emit(local);
++    expect(r.wire.log).toHaveLength(1);
++    await until(() => entryOf(ws, local)?.revision !== before, "the second turn to be recorded");
++    expect(r.wire.log).toHaveLength(1);
++    expect(r.wire.log[0]!.signal?.aborted).toBe(false);
++    r.sender.stop();
++    expect(r.wire.log[0]!.signal?.aborted).toBe(true);
++    await until(() => !existsSync(sessionSyncLockPath(local.dir, ws.dataDir)), "the abandoned upload to end");
++    // A request the sender abandoned itself is not counted as a failed attempt and is not reported.
++    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
++    expect(r.outcomes).toEqual([]);
++    // A stopped sender has unsubscribed: a later turn is not recorded by it and a flush returns at once.
++    // The uploader's own retries of the abandoned request were refused before they left: none reached the Hub.
++    expect(r.wire.log.every((exchange) => exchange.signal?.aborted === true && exchange.status === undefined)).toBe(true);
++    const stoppedAt = entryOf(ws, local)!.revision;
++    const requests = r.wire.log.length;
++    emit(local);
++    await idle();
++    await r.sender.flush(FLUSH_MS);
++    expect(entryOf(ws, local)!.revision).toBe(stoppedAt);
++    expect(r.wire.log).toHaveLength(requests);
++
++    // A data directory that cannot be written, and a resolver that throws: the emit still returns and the flush still resolves.
++    const blocker = path.join(ws.root, "not-a-directory");
++    writeFileSync(blocker, "");
++    const broken = rig(w, ws, "auto", { dataDir: blocker });
++    const throwing = rig(w, ws, "auto", { resolveBinding: () => { throw new Error("the binding store is on fire"); } });
++    const escaped: unknown[] = [];
++    const onRejection = (reason: unknown): void => { escaped.push(reason); };
++    process.on("unhandledRejection", onRejection);
++    try {
++      emit(local);
++      emit(local, "session-finalized");
++      // Nobody awaits the listener's work here: a rejection of it would be unhandled.
++      await idle();
++      expect(escaped).toEqual([]);
++    } finally {
++      process.off("unhandledRejection", onRejection);
++    }
++    await broken.sender.flush(FLUSH_MS);
++    await throwing.sender.flush(FLUSH_MS);
++    expect(broken.wire.log).toEqual([]);
++    expect(throwing.wire.log).toEqual([]);
++  });
++});
++
++describe("failures, backoff and recovery", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sender-failures-"); });
++  afterAll(() => w?.h.close());
++
++  test("Hub unreachable: the entry stays, attempts and the next attempt time grow by the backoff, retrying becomes failing at the bound, and once the Hub answers the history arrives without a duplicate (AC3, AC14)", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const local = ws.session();
++    local.write(turns(4));
++    // Four drains never reach the Hub (three sends each). The fifth reaches it, and every reply to its append is lost.
++    r.wire.faults.push({ when: () => true, kind: "before", times: 12, message: `could not send Authorization: Bearer ${w.token.value}` });
++    r.wire.faults.push({ when: (exchange) => exchange.route === "append", kind: "after", times: 3 });
++
++    emit(local);
++    await drain(r);
++    expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts: 1, nextAttemptAt: isoAfter(w, 5_000), lastError: { code: "transport" } });
++    expect(r.wire.log).toHaveLength(3);
++    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([5_000]);
++
++    // A turn during the backoff refreshes the entry and does not bring the next attempt forward.
++    const waiting = entryOf(ws, local)!;
++    emit(local);
++    await drain(r);
++    expect(r.wire.log).toHaveLength(3);
++    expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts: 1, nextAttemptAt: waiting.nextAttemptAt! });
++    expect(entryOf(ws, local)!.revision).not.toBe(waiting.revision);
++
++    let delayMs = 5_000;
++    for (let attempts = 2; attempts < OUTBOX_MAX_ATTEMPTS; attempts += 1) {
++      w.h.advance(delayMs);
++      delayMs *= 2;
++      await drain(r);
++      expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts, nextAttemptAt: isoAfter(w, delayMs) });
++      expect(r.wire.log).toHaveLength(3 * attempts);
++    }
++
++    // The bound: failing, with the last error, still queued, retried at the capped interval.
++    w.h.advance(delayMs);
++    await drain(r);
++    const failing = entryOf(ws, local)!;
++    expect(failing).toMatchObject({ status: "failing", attempts: OUTBOX_MAX_ATTEMPTS, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: "transport" } });
++    expect(r.wire.sent("append").map((exchange) => exchange.status)).toEqual([200, 200, 200]);
++    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([OUTBOX_BACKOFF_CAP_MS]);
++    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["failed", "failed", "failed", "failed", "failed"]);
++
++    // AC13/AC14: the outbox holds identifiers, counters and the last error; no token and no history text.
++    const stored = ws.syncFilesText();
++    expect(stored).toContain(local.id);
++    expect(stored).not.toContain(w.token.value);
++    expect(stored).not.toContain("turn 0");
++    expect(JSON.stringify(r.outcomes)).not.toContain(w.token.value);
++
++    // Not before the capped interval has passed.
++    const requests = r.wire.log.length;
++    w.h.advance(OUTBOX_BACKOFF_CAP_MS - 1);
++    await drain(r);
++    expect(r.wire.log).toHaveLength(requests);
++
++    // The Hub answers again. It already holds the four lines whose receipts were lost; none is added twice.
++    w.h.advance(1);
++    await drain(r);
++    expect(entryOf(ws, local)).toBeUndefined();
++    expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "synced", seq: 4 });
++    expect((await hubLines(w, readSessionSyncState(local.dir)!.hubSessionId)).lines).toHaveLength(4);
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("a refusal a retry repeats and a session that cannot be read are failing at once, and stay queued", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const unknown = ws.session();
++    unknown.write(turns(2));
++    // The sync state names a Hub session the Hub does not know.
++    writeSessionSyncState(unknown.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId: randomUUID(), generation: 0, seq: 0, contextVersion: 0, prefixDigest: "e".repeat(64) });
++    const damaged = ws.session();
++    damaged.write(turns(2));
++    writeFileSync(path.join(damaged.dir, "summary.json"), "{ not json");
++
++    emit(unknown);
++    enqueueOutboxEntry({ sessionId: damaged.id, sessionDir: damaged.dir, projectPath: damaged.projectPath }, ws.dataDir);
++    await drain(r);
++    expect(entryOf(ws, unknown)).toMatchObject({ status: "failing", attempts: 1, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: "not-found" } });
++    expect(entryOf(ws, damaged)).toMatchObject({ status: "failing", attempts: 1, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: "unreadable" } });
++    // Nothing of the session whose summary could not be read was sent: every request belongs to the other one.
++    expect(r.wire.mutations().map((exchange) => exchange.route)).toEqual(["replace"]);
++    expect(r.wire.log.filter((exchange) => exchange.route === "settings")).toHaveLength(1);
++  });
++
++  test("blocked reasons keep the entry, name the reason, and clear once the cause is gone (AC9, AC13)", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const local = ws.session();
++    local.write(turns(3));
++    const setProject = async (enabled: boolean): Promise<void> => {
++      expect((await w.h.call(projectSessionSyncSettingsPath(w.projectId), "POST", w.operator, { enabled })).status).toBe(200);
++    };
++    const blockedBy = async (reason: string): Promise<void> => {
++      await drain(r);
++      expect(entryOf(ws, local)).toMatchObject({ status: "blocked", attempts: 0, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: reason } });
++      expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "blocked", reason });
++      expect(readSessionSyncState(local.dir)?.stopped).toBeUndefined();
++      w.h.advance(OUTBOX_BACKOFF_CAP_MS);
++    };
++
++    // The variable the binding names is not set: nothing is requested.
++    delete r.env[FIXTURE_TOKEN_ENV];
++    emit(local);
++    await blockedBy("token-missing");
++    expect(r.wire.log).toEqual([]);
++
++    // A shared credential cannot own a session: no session data leaves the machine.
++    r.env[FIXTURE_TOKEN_ENV] = w.h.config.operatorToken;
++    await blockedBy("personal-identity-required");
++    expect(r.wire.mutations()).toEqual([]);
++
++    // Disabled by the administrator for the project: the reason says which side.
++    r.env[FIXTURE_TOKEN_ENV] = w.token.value;
++    await setProject(false);
++    try {
++      await blockedBy("sync-disabled-project");
++      expect(r.wire.mutations()).toEqual([]);
++    } finally {
++      await setProject(true);
++    }
++
++    await drain(r);
++    expect(entryOf(ws, local)).toBeUndefined();
++    await expectHubEqualsLocal(w, local);
++    expect(ws.syncFilesText()).not.toContain(w.token.value);
++    expect(ws.syncFilesText()).not.toContain(w.h.config.operatorToken);
++  });
++
++  test("deleted on the Hub: the upload is refused, the entry is removed, later signals write none and nothing is created again (AC7)", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const local = ws.session();
++    local.write(turns(3));
++    emit(local);
++    await drain(r);
++    await expectHubEqualsLocal(w, local);
++    const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
++    expect((await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "DELETE", bearer(w.token.value))).status).toBe(200);
++    const listedAfterDelete = await hubSessionIds(w);
++    expect(listedAfterDelete).not.toContain(hubSessionId);
++
++    local.write(turns(5));
++    emit(local);
++    await drain(r);
++    expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "stopped", code: "session-deleted" });
++    expect(readSessionSyncState(local.dir)).toMatchObject({ hubSessionId, stopped: { code: "session-deleted" } });
++    expect(entryOf(ws, local)).toBeUndefined();
++    expect(r.wire.log.at(-1)).toMatchObject({ route: "append", status: 410 });
++
++    // Later turns and the finalizer: no entry, no request.
++    const requests = r.wire.log.length;
++    local.write(turns(7));
++    emit(local);
++    emit(local, "session-finalized");
++    await drain(r);
++    await drain(r);
++    expect(queued(ws)).toEqual([]);
++    expect(r.wire.log).toHaveLength(requests);
++    expect(await hubSessionIds(w)).toEqual(listedAfterDelete);
++
++    // In manual mode no drain would clear an entry, so its absence is the signal's doing: a stopped session is not queued.
++    r.bindings.set(ws.cwd, w.binding("manual"));
++    emit(local);
++    emit(local, "session-finalized");
++    await drain(r);
++    expect(queued(ws)).toEqual([]);
++    // The same signal for a session that is not stopped is queued, so the fixture can tell the difference.
++    const other = ws.session();
++    other.write(turns(2));
++    emit(other);
++    await drain(r);
++    expect(queued(ws)).toEqual([other.id]);
++    expect(r.wire.log).toHaveLength(requests);
++  });
++});
++
++describe("the drain", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sender-drain-"); });
++  afterAll(() => w?.h.close());
++
++  test("a new sender on the same data directory sends the entry an earlier process left (AC14)", async () => {
++    const ws = space();
++    const first = rig(w, ws, "auto");
++    const local = ws.session();
++    local.write(turns(3));
++    emit(local);
++    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
++    // The process ends before its drain ran.
++    first.sender.stop();
++    expect(first.wire.log).toEqual([]);
++
++    const second = rig(w, ws, "auto");
++    expect(second.timers.pending().map((timer) => timer.delayMs)).toEqual([START_DELAY_MS]);
++    second.timers.fire();
++    await until(() => entryOf(ws, local) === undefined, "the restarted sender to send the session");
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("an entry refreshed during its upload is uploaded again in the same drain, not removed", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    const local = ws.session();
++    local.write(turns(3));
++    let refreshed = false;
++    r.wire.hooks.push(async (exchange) => {
++      if (exchange.route !== "append" || refreshed) return;
++      refreshed = true;
++      // A turn completes while the first upload is on the wire.
++      const before = entryOf(ws, local)!.revision;
++      local.write(turns(5));
++      emit(local);
++      await until(() => entryOf(ws, local)?.revision !== before, "the turn during the upload to be recorded");
++    });
++
++    emit(local);
++    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
++    r.timers.fire();
++    await until(() => entryOf(ws, local) === undefined, "both uploads to finish");
++    expect(r.wire.sent("append").map((exchange) => (exchange.body!.lines as unknown[]).length)).toEqual([3, 2]);
++    await expectHubEqualsLocal(w, local);
++    await r.sender.flush(FLUSH_MS);
++    // One outcome for the session: what the two rounds sent together.
++    expect(r.outcomes.map(({ outcome }) => outcome)).toMatchObject([{ kind: "synced", mode: "append", linesSent: 5, seq: 5 }]);
++  });
++
++  test("one drain at a time, sessions one after another, and a drain asked for meanwhile runs once after it", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto", { onOutcome: () => { throw new Error("an observer that fails"); } });
++    const first = ws.session();
++    const second = ws.session();
++    const late = ws.session();
++    for (const local of [first, second, late]) local.write(turns(2));
++    let asked = false;
++    r.wire.hooks.push(async (exchange) => {
++      if (exchange.route !== "append" || asked) return;
++      asked = true;
++      // While the first drain is uploading: a third session is queued and a drain timer fires. Its entry is
++      // older than the one in flight, so a second drain, if one could start, would reach it first and send it.
++      emit(late);
++      await until(() => r.timers.pending().length === 1, "the late turn to ask for a drain");
++      enqueueOutboxEntry({ sessionId: late.id, sessionDir: late.dir, projectPath: late.projectPath }, ws.dataDir, () => isoAfter(w, -60_000));
++      expect(listOutboxEntries(ws.dataDir).entries[0]!.sessionId).toBe(late.id);
++      expect(r.timers.fire()).toBe(1);
++      // The upload in flight stays on the wire while everything else that is ready runs.
++      const requests = r.wire.log.length;
++      await idle();
++      expect(r.wire.log).toHaveLength(requests);
++    });
++
++    emit(first);
++    emit(second);
++    await until(() => queued(ws).length === 2, "both turns to be recorded");
++    r.timers.fire();
++    // No timer is fired from here on: the third session is sent by the drain that was asked for meanwhile.
++    await until(() => queued(ws).length === 0, "all three sessions to be sent");
++    expect(r.wire.maxInFlight()).toBe(1);
++    expect(r.wire.mutations().map((exchange) => exchange.route)).toEqual(["synced-sessions", "append", "synced-sessions", "append", "synced-sessions", "append"]);
++    for (const local of [first, second, late]) await expectHubEqualsLocal(w, local);
++  });
++
++  test("flush returns at its deadline while a request never answers and does not halt the sender: the upload ends once the Hub answers and a later turn is still sent", async () => {
++    const ws = space();
++    const r = rig(w, ws, "auto");
++    // The Hub does not answer until the test lets it.
++    let release: () => void = () => {};
++    const answered = new Promise<void>((resolve) => { release = resolve; });
++    r.wire.hooks.push(() => answered);
++    const local = ws.session();
++    local.write(turns(2));
++
++    // The signal comes just before the exit: nothing awaited it, and the flush still finds it.
++    emit(local, "session-finalized");
++    let settled = false;
++    const flushed = r.sender.flush(3_000).then(() => { settled = true; });
++    await until(() => r.wire.log.length === 1, "the flush to start the upload");
++    expect(entryOf(ws, local)).toMatchObject({ status: "pending" });
++    await idle();
++    expect(settled).toBe(false);
++    const deadline = r.timers.pending().filter((timer) => timer.delayMs === 3_000);
++    expect(deadline).toHaveLength(1);
++    expect(deadline[0]!.unrefs).toBe(1);
++
++    // The deadline: the flush returns. The request is not abandoned and nothing is recorded as failed.
++    r.timers.fire((timer) => timer.delayMs === 3_000);
++    await flushed;
++    expect(r.wire.log).toHaveLength(1);
++    expect(r.wire.log[0]!.signal?.aborted).toBe(false);
++    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
++    expect(r.outcomes).toEqual([]);
++
++    // A second flush while the Hub is still silent returns at its own deadline too.
++    const again = r.sender.flush(3_000);
++    await until(() => r.timers.pending().some((timer) => timer.delayMs === 3_000), "the second flush to wait");
++    r.timers.fire((timer) => timer.delayMs === 3_000);
++    await again;
++    expect(r.wire.log).toHaveLength(1);
++
++    // The Hub answers: the upload that was in flight ends, and the sender goes on working.
++    release();
++    await drain(r);
++    expect(entryOf(ws, local)).toBeUndefined();
++    await expectHubEqualsLocal(w, local);
++    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["synced"]);
++
++    // A signal after the missed deadline is recorded and uploaded like any other.
++    const later = ws.session();
++    later.write(turns(3));
++    emit(later);
++    await until(() => entryOf(ws, later) !== undefined, "the later turn to be recorded");
++    r.timers.fire((timer) => timer.delayMs === DRAIN_DELAY_MS);
++    await until(() => entryOf(ws, later) === undefined, "the later turn to be sent");
++    await expectHubEqualsLocal(w, later);
++  });
++
++  test("at drain time entries of a checkout that is off or not connected any more are removed; a binding that cannot be read and a manual checkout keep theirs", async () => {
++    const ws = space();
++    const store = bindingStore(ws, w);
++    const checkouts = { off: ws.checkout("off"), gone: ws.checkout("gone"), broken: ws.checkout("broken"), manual: ws.checkout("manual"), auto: ws.checkout("auto") };
++    // Every checkout was syncing when its turn was queued.
++    const sessions = Object.fromEntries(Object.entries(checkouts).map(([name, cwd]) => {
++      const local = ws.session({ cwd });
++      local.write(turns(2));
++      enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
++      return [name, local];
++    })) as Record<keyof typeof checkouts, LocalSession>;
++    expect(queued(ws)).toHaveLength(5);
++    // Since then: one was turned off, one was never connected (or disconnected), one binding file is damaged.
++    store.bind(checkouts.off, "off");
++    store.write(checkouts.broken, "{ not json");
++    store.bind(checkouts.manual, "manual");
++    store.bind(checkouts.auto, "auto");
++
++    const r = rig(w, ws, undefined, { resolveBinding: hubBindingResolver({ cacheRoot: store.cacheRoot }) });
++    await drain(r);
++
++    expect(queued(ws).sort()).toEqual([sessions.broken.id, sessions.manual.id].sort());
++    // Off means nothing is pending and nothing is shown as pending.
++    expect(sessionSyncStatus(sessions.off.dir, { dataDir: ws.dataDir })).toEqual({ state: "none" });
++    expect(sessionSyncStatus(sessions.gone.dir, { dataDir: ws.dataDir })).toEqual({ state: "none" });
++    expect(entryOf(ws, sessions.broken)).toMatchObject({ status: "pending", attempts: 0 });
++    expect(entryOf(ws, sessions.manual)).toMatchObject({ status: "pending", attempts: 0 });
++    // Only the auto checkout's session went to the Hub.
++    await expectHubEqualsLocal(w, sessions.auto);
++    expect(r.wire.sent("synced-sessions")).toHaveLength(1);
++    for (const name of ["off", "gone", "broken", "manual"] as const) expect(readSessionSyncState(sessions[name].dir)).toBeUndefined();
++
++    // The damaged binding is repaired: the entry that was kept is sent.
++    store.bind(checkouts.broken, "auto");
++    await drain(r);
++    expect(queued(ws)).toEqual([sessions.manual.id]);
++    await expectHubEqualsLocal(w, sessions.broken);
++  });
++
++  test("KERYX_SESSION_SYNC=off: the sender is inert, with no subscription, no timer and no file read or written", async () => {
++    const ws = space();
++    const timers = new FakeTimers();
++    const wire = syncWire(w.h);
++    let resolved = 0;
++    const local = ws.session();
++    local.write(turns(2));
++    enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
++    const before = entryOf(ws, local);
++    const options: SessionSyncSenderOptions = {
++      dataDir: ws.dataDir, fetch: wire.fetch, timers, now: () => new Date(w.h.now()),
++      resolveBinding: async () => { resolved += 1; return w.binding("auto"); },
++    };
++
++    const off = startSessionSyncSender({ ...options, env: { ...w.env(), [SESSION_SYNC_SWITCH_ENV]: "off" } });
++    emit(local);
++    emit(local, "session-finalized");
++    await idle();
++    await off.flush(FLUSH_MS);
++    off.stop();
++    expect(timers.created).toEqual([]);
++    expect(resolved).toBe(0);
++    expect(wire.log).toEqual([]);
++    expect(entryOf(ws, local)).toEqual(before);
++
++    // Any other value leaves the client on: the same options without the switch send the entry.
++    const on = startSessionSyncSender({ ...options, env: { ...w.env(), [SESSION_SYNC_SWITCH_ENV]: "on" } });
++    try {
++      await on.flush(FLUSH_MS);
++      expect(entryOf(ws, local)).toBeUndefined();
++      await expectHubEqualsLocal(w, local);
++    } finally {
++      on.stop();
++    }
++    // The test run itself has the switch set by the preload, which is why no other suite drains a real outbox.
++    expect(process.env[SESSION_SYNC_SWITCH_ENV]).toBe("off");
++  });
++});
++
++describe("what a session and a binding on disk are read as", () => {
++  test("the run kind comes from the summary and fails closed", () => {
++    const ws = space();
++    const local = ws.session();
++    expect(storedSessionRunKind(local.dir)).toBe("interactive");
++    patchSummary(local.dir, { runMode: "interactive" });
++    expect(storedSessionRunKind(local.dir)).toBe("interactive");
++    patchSummary(local.dir, { runMode: "unattended" });
++    expect(storedSessionRunKind(local.dir)).toBe("unattended");
++    patchSummary(local.dir, { runMode: "something-new" });
++    expect(storedSessionRunKind(local.dir)).toBe("unattended");
++    expect(storedSessionRunKind(ws.session({ provider: "acp:fixture-agent" }).dir)).toBe("external-agent");
++    patchSummary(local.dir, { runMode: "interactive", provider: 7 });
++    expect(storedSessionRunKind(local.dir)).toBe("unreadable");
++    writeFileSync(path.join(local.dir, "summary.json"), "[]");
++    expect(storedSessionRunKind(local.dir)).toBe("unreadable");
++    expect(storedSessionRunKind(path.join(ws.root, "no-such-session"))).toBe("unreadable");
++  });
++
++  test("the binding resolver reads the trusted copy of exactly that directory and refuses what it cannot use", async () => {
++    const ws = space();
++    const cacheRoot = path.join(ws.root, "hub-cache");
++    mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
++    const file = (cwd: string): string => path.join(cacheRoot, "bindings", `${createHash("sha256").update(path.resolve(cwd)).digest("hex")}.json`);
++    const base = { url: "https://hub.example", projectId: "project-1", checkoutId: "checkout-1" };
++    const resolve = hubBindingResolver({ cacheRoot });
++
++    writeFileSync(file(ws.cwd), JSON.stringify({ ...base, tokenEnv: "FIXTURE_HUB_TOKEN", sessionSync: "manual" }));
++    expect(await resolve(ws.cwd)).toEqual({ url: "https://hub.example", projectId: "project-1", tokenEnv: "FIXTURE_HUB_TOKEN", mode: "manual" });
++    // Keyed by the directory itself: a directory below the bound one has no binding.
++    expect(await resolve(ws.checkout(path.join("checkout", "packages", "inner")))).toBeUndefined();
++
++    writeFileSync(file(ws.cwd), JSON.stringify({ ...base, sessionSync: "auto" }));
++    expect(await resolve(ws.cwd)).toMatchObject({ tokenEnv: "KERYX_HUB_TOKEN", mode: "auto" });
++    // A binding that is there and cannot be used is not "not connected": the resolver throws one fixed error.
++    const unusable = [
++      JSON.stringify({ ...base, tokenEnv: "not a variable name", sessionSync: "auto" }),
++      JSON.stringify({ ...base, url: "ftp://hub.example", tokenEnv: "FIXTURE_HUB_TOKEN", sessionSync: "auto" }),
++      "{ not json",
++    ];
++    for (const text of unusable) {
++      writeFileSync(file(ws.cwd), text);
++      const refused: unknown = await resolve(ws.cwd).then(() => undefined, (error: unknown) => error);
++      expect(refused).toBeInstanceOf(SessionSyncBindingUnreadableError);
++      expect((refused as Error).message).toBe("The Hub binding of this checkout cannot be read.");
++    }
++    // No file at all is "not connected".
++    expect(await resolve(ws.checkout("never-connected"))).toBeUndefined();
++  });
++});
+
+--- src/session/sync/state.test.ts
+@@ 1,37 @@
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ import { createSession } from "../store";
++import { EMPTY_PREFIX_DIGEST, prefixDigestAt } from "./canonical";
+ import {
+   clearSessionSyncState,
+   ensureInstallationId,
+   InstallationIdUnreadableError,
+   readInstallationId,
+   readSessionSyncState,
+   SESSION_SYNC_STATE_FILE,
+   type SessionSyncStateInput,
++  clearSessionSyncStop,
+   writeSessionSyncState,
++  writeSessionSyncStop,
+ } from "./state";
+ 
+ let base = "";
+ 
+ beforeEach(() => {
+   base = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-sync-state-")));
+ });
+ 
+ afterEach(() => {
+   rmSync(base, { recursive: true, force: true });
+ });
+ 
+ const INPUT: SessionSyncStateInput = {
+   hubUrl: "https://hub.example.test",
+   hubProjectId: "proj-1",
+   hubSessionId: "sess-1",
+   generation: 3,
+   seq: 42,
+   contextVersion: 7,
+   prefixDigest: "sha256:abc",
+
+--- src/session/sync/state.test.ts
+@@ 166,309 @@
+     const before = snapshot();
+     expect(Object.keys(before)).toContain("summary.json");
+ 
+     writeSessionSyncState(dir, INPUT);
+     writeSessionSyncState(dir, { ...INPUT, seq: 43 });
+ 
+     expect(snapshot()).toEqual(before);
+     expect(readdirSync(dir).sort()).toEqual([...Object.keys(before), SESSION_SYNC_STATE_FILE].sort());
+   });
+ 
+   test("clear removes the file and reports whether it did", () => {
+     const dir = newDir();
+     expect(clearSessionSyncState(dir)).toBe(false);
+     writeSessionSyncState(dir, INPUT);
+     expect(clearSessionSyncState(dir)).toBe(true);
+     expect(readSessionSyncState(dir)).toBeUndefined();
+     expect(clearSessionSyncState(dir)).toBe(false);
+   });
+ });
+ 
++describe("session sync stop record", () => {
++  const IDS = { hubUrl: "https://hub.example.test", hubProjectId: "proj-1", hubSessionId: "sess-1" };
++  const STOP = { code: "session-deleted", message: "deleted on the server" } as const;
++  const T = () => "2026-12-07T01:00:00.000Z";
++
++  test("round-trips through write and read", () => {
++    const dir = newDir();
++    const stopped = { code: "sync-limit-exceeded", message: "line over 1000", at: "2026-12-07T00:00:00.000Z" } as const;
++    const written = writeSessionSyncState(dir, { ...INPUT, stopped });
++    expect(readSessionSyncState(dir)).toEqual(written);
++    expect(readSessionSyncState(dir)?.stopped).toEqual(stopped);
++  });
++
++  test("a file written without it still reads, as not stopped", () => {
++    const dir = newDir();
++    plant(dir, { schemaVersion: 1, ...INPUT, updatedAt: "t" });
++    const state = readSessionSyncState(dir);
++    expect(state).toBeDefined();
++    expect("stopped" in (state ?? {})).toBe(false);
++  });
++
++  test("a present stop record that is not valid reads as stopped, never as absent", () => {
++    const valid = { schemaVersion: 1, ...INPUT, updatedAt: "2026-12-07T02:00:00.000Z" };
++    const bad: unknown[] = [
++      null,
++      "deleted",
++      [],
++      {},
++      { code: "other", message: "m", at: "t" },
++      { code: "session-deleted", at: "t" },
++      { code: "session-deleted", message: 5, at: "t" },
++      { code: "session-deleted", message: "m" },
++      { code: "session-deleted", message: "m", at: "" },
++    ];
++    bad.forEach((stopped, index) => {
++      const dir = newDir(`bad-stop-${index}`);
++      plant(dir, { ...valid, stopped });
++      expect({ index, stopped: readSessionSyncState(dir)?.stopped }).toEqual({
++        index,
++        stopped: { code: "sync-limit-exceeded", message: "unreadable stop record", at: "2026-12-07T02:00:00.000Z" },
++      });
++    });
++  });
++
++  test("invalid stop input is refused on write", () => {
++    const dir = newDir();
++    expect(() =>
++      writeSessionSyncState(dir, { ...INPUT, stopped: { code: "nope", message: "m", at: "t" } } as unknown as SessionSyncStateInput),
++    ).toThrow(TypeError);
++    expect(readdirSync(dir)).toEqual([]);
++  });
++
++  test("stopping keeps the counters of an existing state", () => {
++    const dir = newDir();
++    writeSessionSyncState(dir, INPUT);
++    const stopped = writeSessionSyncStop(dir, STOP, undefined, T);
++    expect(stopped).toEqual({ schemaVersion: 1, ...INPUT, stopped: { ...STOP, at: T() }, updatedAt: T() });
++    expect(readSessionSyncState(dir)).toEqual(stopped);
++  });
++
++  test("stopping with no state file creates one from the identifiers", () => {
++    const dir = newDir();
++    const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
++    expect(stopped).toMatchObject({ ...IDS, generation: 0, seq: 0, contextVersion: 0, stopped: { ...STOP, at: T() } });
++    expect(readSessionSyncState(dir)?.stopped).toEqual({ ...STOP, at: T() });
++  });
++
++  test("a stop written with no state carries the digest of an empty archive prefix", () => {
++    const dir = newDir();
++    const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
++    expect(stopped.prefixDigest).toBe(EMPTY_PREFIX_DIGEST);
++    expect(readSessionSyncState(dir)?.prefixDigest).toBe(EMPTY_PREFIX_DIGEST);
++    expect(prefixDigestAt([], 0)).toBe(EMPTY_PREFIX_DIGEST);
++  });
++
++  test("stopping with neither a state file nor identifiers is refused and writes nothing", () => {
++    const dir = newDir();
++    expect(() => writeSessionSyncStop(dir, STOP)).toThrow(TypeError);
++    expect(readdirSync(dir)).toEqual([]);
++  });
++
++  test("clearing removes only the stop record", () => {
++    const dir = newDir();
++    expect(clearSessionSyncStop(dir)).toBe(false);
++    writeSessionSyncState(dir, INPUT);
++    expect(clearSessionSyncStop(dir)).toBe(false);
++    writeSessionSyncStop(dir, STOP, undefined, T);
++    expect(clearSessionSyncStop(dir, T)).toBe(true);
++    const state = readSessionSyncState(dir);
++    expect(state).toMatchObject(INPUT);
++    expect("stopped" in (state ?? {})).toBe(false);
++    expect(clearSessionSyncStop(dir)).toBe(false);
++  });
++
++  test("clearing also clears an unreadable stop record, keeping the counters", () => {
++    const dir = newDir();
++    plant(dir, { schemaVersion: 1, ...INPUT, updatedAt: "t", stopped: 7 });
++    expect(clearSessionSyncStop(dir)).toBe(true);
++    const state = readSessionSyncState(dir);
++    expect(state).toMatchObject(INPUT);
++    expect("stopped" in (state ?? {})).toBe(false);
++  });
++});
++
+ describe("installation identifier", () => {
+   const dataDirOf = (name: string) => path.join(base, name);
+   const fileOf = (dataDir: string) => path.join(dataDir, "sync", "installation.json");
+ 
+   test("is absent until created, then created once and stable", () => {
+     const dataDir = dataDirOf("a");
+     expect(readInstallationId(dataDir)).toBeUndefined();
+     const first = ensureInstallationId(dataDir);
+     expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+     expect(ensureInstallationId(dataDir)).toBe(first);
+     expect(readInstallationId(dataDir)).toBe(first);
+     const stored = JSON.parse(readFileSync(fileOf(dataDir), "utf8")) as Record<string, unknown>;
+     expect(stored.schemaVersion).toBe(1);
+     expect(stored.installationId).toBe(first);
+     expect(typeof stored.createdAt).toBe("string");
+   });
+ 
+   test("the directory and file are owner-only and no temporary file remains", () => {
+     const dataDir = dataDirOf("modes");
+     ensureInstallationId(dataDir);
+
+--- src/session/sync/status.test.ts
+@@ 1,406 @@
++import { afterEach, describe, expect, test } from "bun:test";
++import { createHash } from "node:crypto";
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { createSession } from "../store";
++import { enqueueOutboxEntry, readOutboxEntry, recordOutboxBlocked, recordOutboxFailure, removeOutboxEntry } from "./outbox";
++import { SESSION_SYNC_STATE_FILE, writeSessionSyncState, writeSessionSyncStop } from "./state";
++import {
++  SESSION_SYNC_SENT_LINE,
++  noteSessionSyncOutcome,
++  resetSessionSyncStatusFeed,
++  sessionSyncOutcomeObserver,
++  sessionSyncStatus,
++  sessionSyncStatusLine,
++  sessionSyncStatusListenerCount,
++  sessionSyncStatusText,
++  subscribeSessionSyncNotices,
++  subscribeSessionSyncStatus,
++  type SessionSyncStatusChange,
++} from "./status";
++
++/**
++ * The state `keryx sessions list` shows, derived from the records the real
++ * outbox and sync-state writers leave. No network and no Hub: this reads files.
++ */
++
++const roots: string[] = [];
++
++function fixture(): { dataDir: string; dir: string; ref: { sessionId: string; sessionDir: string; projectPath: string } } {
++  const root = mkdtempSync(path.join(tmpdir(), "keryx-sync-status-"));
++  roots.push(root);
++  const dataDir = path.join(root, "data");
++  const cwd = path.join(root, "checkout");
++  mkdirSync(cwd, { recursive: true });
++  const handle = createSession({ cwd, dataDir, provider: "fixture-provider", model: "fixture-model" });
++  return { dataDir, dir: handle.dir, ref: { sessionId: handle.summary.id, sessionDir: handle.dir, projectPath: handle.summary.projectPath } };
++}
++
++const at = (iso: string) => () => iso;
++const SYNCED = { hubUrl: "https://hub.example", hubProjectId: "project-1", hubSessionId: "hub-session-1", generation: 0, seq: 4, contextVersion: 1, prefixDigest: "a".repeat(64) };
++const outboxFile = (dataDir: string, dir: string): string =>
++  path.join(dataDir, "sync", "outbox", `${createHash("sha256").update(dir).digest("hex")}.json`);
++
++afterEach(() => {
++  resetSessionSyncStatusFeed();
++  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
++});
++
++describe("sessionSyncStatus", () => {
++  test("no record at all is none", () => {
++    const { dataDir, dir } = fixture();
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({ state: "none" });
++  });
++
++  test("a queued turn is pending, with zero attempts and the time it was queued", () => {
++    const { dataDir, dir, ref } = fixture();
++    enqueueOutboxEntry(ref, dataDir, at("2030-01-01T00:00:00.000Z"));
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({ state: "pending", attempts: 0, at: "2030-01-01T00:00:00.000Z" });
++  });
++
++  test("a sync state without an entry is synced, at the last acknowledged upload", () => {
++    const { dataDir, dir } = fixture();
++    writeSessionSyncState(dir, SYNCED, at("2030-01-02T00:00:00.000Z"));
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({ state: "synced", at: "2030-01-02T00:00:00.000Z" });
++  });
++
++  test("a synced session with a new queued turn is pending again", () => {
++    const { dataDir, dir, ref } = fixture();
++    writeSessionSyncState(dir, SYNCED, at("2030-01-02T00:00:00.000Z"));
++    enqueueOutboxEntry(ref, dataDir, at("2030-01-03T00:00:00.000Z"));
++    expect(sessionSyncStatus(dir, { dataDir })).toMatchObject({ state: "pending", at: "2030-01-03T00:00:00.000Z" });
++  });
++
++  test("retrying and failing carry the last error's code, message, time and the attempt count", () => {
++    const { dataDir, dir, ref } = fixture();
++    enqueueOutboxEntry(ref, dataDir, at("2030-01-01T00:00:00.000Z"));
++    recordOutboxFailure(dir, "retrying", { code: "transport", message: "the Hub did not answer", nextAttemptAt: "2030-01-01T00:00:10.000Z" }, dataDir, at("2030-01-01T00:00:05.000Z"));
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({
++      state: "retrying", reason: "transport", detail: "the Hub did not answer", attempts: 1, at: "2030-01-01T00:00:05.000Z",
++    });
++    recordOutboxFailure(dir, "failing", { code: "not-found", message: "the Hub does not know this session", nextAttemptAt: "2030-01-01T00:20:00.000Z" }, dataDir, at("2030-01-01T00:05:00.000Z"));
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({
++      state: "failing", reason: "not-found", detail: "the Hub does not know this session", attempts: 2, at: "2030-01-01T00:05:00.000Z",
++    });
++  });
++
++  test("blocked names what blocks it and does not count an attempt", () => {
++    const { dataDir, dir, ref } = fixture();
++    enqueueOutboxEntry(ref, dataDir, at("2030-01-01T00:00:00.000Z"));
++    recordOutboxBlocked(dir, { code: "token-missing", message: "no token in the environment", nextAttemptAt: "2030-01-01T00:15:00.000Z" }, dataDir, at("2030-01-01T00:00:01.000Z"));
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({
++      state: "blocked", reason: "token-missing", detail: "no token in the environment", attempts: 0, at: "2030-01-01T00:00:01.000Z",
++    });
++  });
++
++  test("a stop record is stopped whatever the outbox holds", () => {
++    const { dataDir, dir, ref } = fixture();
++    writeSessionSyncState(dir, SYNCED, at("2030-01-02T00:00:00.000Z"));
++    writeSessionSyncStop(dir, { code: "session-deleted", message: "deleted on the Hub" }, undefined, at("2030-01-04T00:00:00.000Z"));
++    const stopped = { state: "stopped", reason: "session-deleted", detail: "deleted on the Hub", at: "2030-01-04T00:00:00.000Z" } as const;
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual(stopped);
++    enqueueOutboxEntry(ref, dataDir);
++    expect(readOutboxEntry(dir, dataDir)).toBeDefined();
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual(stopped);
++  });
++
++  test("a record that cannot be read counts as absent and never throws", () => {
++    const { dataDir, dir, ref } = fixture();
++    // A damaged sync state alone: nothing is known.
++    writeFileSync(path.join(dir, SESSION_SYNC_STATE_FILE), "{ not json");
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({ state: "none" });
++    // With a usable entry beside it the entry still shows.
++    enqueueOutboxEntry(ref, dataDir);
++    expect(sessionSyncStatus(dir, { dataDir }).state).toBe("pending");
++    // A damaged entry beside a usable state: the state shows.
++    writeSessionSyncState(dir, SYNCED);
++    writeFileSync(outboxFile(dataDir, dir), "[1, 2");
++    expect(readOutboxEntry(dir, dataDir)).toBeUndefined();
++    expect(sessionSyncStatus(dir, { dataDir }).state).toBe("synced");
++    // Both damaged, and a directory that does not exist.
++    writeFileSync(path.join(dir, SESSION_SYNC_STATE_FILE), "\u0000");
++    expect(sessionSyncStatus(dir, { dataDir })).toEqual({ state: "none" });
++    expect(sessionSyncStatus(path.join(dir, "no-such-session"), { dataDir })).toEqual({ state: "none" });
++    // A data directory that is a file.
++    const blocker = path.join(path.dirname(dataDir), "not-a-directory");
++    writeFileSync(blocker, "");
++    expect(sessionSyncStatus(dir, { dataDir: blocker })).toEqual({ state: "none" });
++  });
++});
++
++/**
++ * The change feed, driven the way the sender drives it: the real outbox and
++ * sync-state writers leave a record, then the outcome is noted. Nothing here
++ * starts a sender or opens a connection.
++ */
++describe("the status change feed", () => {
++  /** A token-shaped string that must never reach a line; assembled so no scanner reads it as a credential. */
++  const FAKE_TOKEN = "khp_" + "f4K3".repeat(8);
++  const later = "2030-01-01T00:20:00.000Z";
++
++  function world() {
++    const { dataDir, dir, ref } = fixture();
++    const changes: SessionSyncStatusChange[] = [];
++    const unsubscribe = subscribeSessionSyncStatus((change) => { changes.push(change); });
++    const note = (): void => { noteSessionSyncOutcome(dir, { dataDir }); };
++    return {
++      dataDir, dir, ref, changes, unsubscribe, note,
++      states: () => changes.map((change) => change.status.state),
++      lines: () => changes.map((change) => sessionSyncStatusLine(change)),
++      queue: (): void => { enqueueOutboxEntry(ref, dataDir); },
++      fail: (state: "retrying" | "failing", code = "transport", message = "the Hub did not answer"): void => {
++        recordOutboxFailure(dir, state, { code, message, nextAttemptAt: later }, dataDir);
++      },
++      block: (code: string, message: string): void => { recordOutboxBlocked(dir, { code, message, nextAttemptAt: later }, dataDir); },
++      synced: (): void => {
++        writeSessionSyncState(dir, SYNCED);
++        removeOutboxEntry(dir, dataDir);
++      },
++    };
++  }
++
++  test("a session retried ten times for one reason is one notification, and the listener hears it before the call returns", () => {
++    const w = world();
++    w.queue();
++    for (let attempt = 0; attempt < 10; attempt += 1) {
++      w.fail("retrying");
++      const before = w.changes.length;
++      w.note();
++      // Synchronous: the first note has told the listener by the time it returns, the other nine tell nobody.
++      expect(w.changes.length).toBe(attempt === 0 ? before + 1 : before);
++    }
++    expect(w.states()).toEqual(["retrying"]);
++    expect(w.changes[0]).toEqual({
++      sessionDir: w.dir,
++      status: expect.objectContaining({ state: "retrying", reason: "transport", detail: "the Hub did not answer", attempts: 1 }),
++      before: { state: "none", synced: false },
++    });
++  });
++
++  test("each changed state is one notification, an unchanged one is none, and a new reason in the same state is a change", () => {
++    const w = world();
++    w.note();
++    expect(w.states()).toEqual([]); // nothing recorded: still none
++    w.queue();
++    w.note();
++    w.note();
++    w.fail("retrying");
++    w.note();
++    w.fail("failing", "transport");
++    w.note();
++    w.note();
++    w.fail("failing", "not-found", "the Hub does not know this session");
++    w.note();
++    w.block("token-missing", "No personal Hub token is set.");
++    w.note();
++    w.synced();
++    w.note();
++    w.note();
++    expect(w.states()).toEqual(["pending", "retrying", "failing", "failing", "blocked", "synced"]);
++    expect(w.changes.map((change) => change.status.reason)).toEqual([undefined, "transport", "transport", "not-found", "token-missing", undefined]);
++    expect(w.changes.map((change) => change.before.state)).toEqual(["none", "pending", "retrying", "failing", "failing", "blocked"]);
++  });
++
++  test("sessions are told apart: what one was notified does not silence or wake another", () => {
++    const a = world();
++    const b = fixture();
++    a.queue();
++    a.fail("failing");
++    a.note();
++    enqueueOutboxEntry(b.ref, b.dataDir);
++    recordOutboxFailure(b.dir, "failing", { code: "transport", message: "the Hub did not answer", nextAttemptAt: later }, b.dataDir);
++    noteSessionSyncOutcome(b.dir, { dataDir: b.dataDir });
++    expect(a.changes.map((change) => change.sessionDir)).toEqual([a.dir, b.dir]);
++  });
++
++  test("the sent line appears on the first synced and on a recovery, never for a synced that follows a synced", () => {
++    const w = world();
++    w.synced();
++    w.note();
++    w.queue();
++    w.note();
++    w.synced();
++    w.note();
++    expect(w.states()).toEqual(["synced", "pending", "synced"]);
++    expect(w.lines()).toEqual([SESSION_SYNC_SENT_LINE, undefined, undefined]);
++    w.queue();
++    w.fail("failing");
++    w.note();
++    // The upload that follows a new turn: pending in between does not spend the recovery.
++    removeOutboxEntry(w.dir, w.dataDir);
++    w.queue();
++    w.note();
++    w.synced();
++    w.note();
++    expect(w.states().slice(3)).toEqual(["failing", "pending", "synced"]);
++    expect(w.lines().slice(4)).toEqual([undefined, SESSION_SYNC_SENT_LINE]);
++    expect(w.changes.at(-1)?.before).toEqual({ state: "pending", problem: "failing", synced: true });
++    // Recovered: the next synced after a quiet turn says nothing again.
++    w.queue();
++    w.note();
++    w.synced();
++    w.note();
++    expect(w.lines().at(-1)).toBeUndefined();
++    expect(w.changes.at(-1)?.before.problem).toBeUndefined();
++  });
++
++  test("a retry after a block is still the block until an upload succeeds", () => {
++    const w = world();
++    w.queue();
++    w.block("token-rejected", "The Hub rejected the token.");
++    w.note();
++    w.fail("retrying");
++    w.note();
++    w.synced();
++    w.note();
++    expect(w.changes.map((change) => change.before.problem)).toEqual([undefined, "blocked", "blocked"]);
++  });
++
++  test("a throwing listener is contained: the others still hear the change and the call does not throw", () => {
++    const w = world();
++    const heard: string[] = [];
++    subscribeSessionSyncStatus(() => { throw new Error("an observer failed"); });
++    subscribeSessionSyncStatus((change) => { heard.push(change.status.state); });
++    w.queue();
++    expect(() => { w.note(); }).not.toThrow();
++    expect(heard).toEqual(["pending"]);
++    expect(w.states()).toEqual(["pending"]);
++  });
++
++  test("unsubscribe ends the notifications of that listener only", () => {
++    const w = world();
++    const other: string[] = [];
++    subscribeSessionSyncStatus((change) => { other.push(change.status.state); });
++    w.queue();
++    w.note();
++    expect(sessionSyncStatusListenerCount()).toBe(2);
++    w.unsubscribe();
++    w.unsubscribe(); // twice is harmless
++    expect(sessionSyncStatusListenerCount()).toBe(1);
++    w.fail("failing");
++    w.note();
++    expect(w.states()).toEqual(["pending"]);
++    expect(other).toEqual(["pending", "failing"]);
++  });
++
++  test("the sender's observer notes the session it is told about, under its data directory", () => {
++    const w = world();
++    w.queue();
++    w.fail("failing");
++    sessionSyncOutcomeObserver(w.dataDir)({ sessionDir: w.dir });
++    expect(w.states()).toEqual(["failing"]);
++  });
++
++  test("one line per problem state names the state, the reason and what to do; none, pending and synced have none", () => {
++    expect(sessionSyncStatusText({ state: "none" })).toBeUndefined();
++    expect(sessionSyncStatusText({ state: "pending", attempts: 0 })).toBeUndefined();
++    expect(sessionSyncStatusText({ state: "synced" })).toBeUndefined();
++    expect(sessionSyncStatusText({ state: "retrying", reason: "transport", detail: "The Hub did not answer." }))
++      .toBe("Session sync: retrying (transport): The Hub did not answer. It is tried again later.");
++    expect(sessionSyncStatusText({ state: "failing", reason: "not-found", detail: "The Hub does not know this session." }))
++      .toBe("Session sync: failing (not-found): The Hub does not know this session. It is tried again at a longer interval; `keryx sessions sync` tries again now.");
++    expect(sessionSyncStatusText({ state: "stopped", reason: "session-deleted", detail: "Deleted on the Hub." }))
++      .toBe("Session sync: stopped (session-deleted): Deleted on the Hub.");
++    // The action is the one `keryx sessions sync` prints for the same block.
++    expect(sessionSyncStatusText({ state: "blocked", reason: "token-missing", detail: "No personal Hub token is set." }, { tokenEnv: "KERYX_FIXTURE_SYNC_TOKEN" }))
++      .toBe("Session sync: blocked (token-missing): No personal Hub token is set. Set the environment variable KERYX_FIXTURE_SYNC_TOKEN to your personal Hub token. Then `keryx sessions sync` tries again now.");
++    expect(sessionSyncStatusText({ state: "blocked", reason: "sync-disabled-project", detail: "Disabled." }))
++      .toBe("Session sync: blocked (sync-disabled-project): Disabled. Ask the Hub administrator to enable session sync for this project. Then `keryx sessions sync` tries again now.");
++    // Without the variable's name the line still says which variable is meant.
++    expect(sessionSyncStatusText({ state: "blocked", reason: "token-rejected", detail: "Rejected." }))
++      .toContain("Set KERYX_HUB_TOKEN (or the variable this checkout's Hub binding names) to a personal token the Hub still accepts.");
++    // A block with no action of its own, a reason nothing here knows, and a record with no reason at all.
++    expect(sessionSyncStatusText({ state: "blocked", reason: "not-owner", detail: "Another person's." }))
++      .toBe("Session sync: blocked (not-owner): Another person's. Then `keryx sessions sync` tries again now.");
++    expect(sessionSyncStatusText({ state: "blocked", reason: "from-a-newer-version", detail: "Something." }))
++      .toBe("Session sync: blocked (from-a-newer-version): Something. Then `keryx sessions sync` tries again now.");
++    expect(sessionSyncStatusText({ state: "failing" })).toBe("Session sync: failing It is tried again at a longer interval; `keryx sessions sync` tries again now.");
++  });
++
++  test("a line is one line, safe to print, and holds no token: only codes, the recorded message and a variable's name", () => {
++    const w = world();
++    const previous = process.env.KERYX_FIXTURE_SYNC_TOKEN;
++    process.env.KERYX_FIXTURE_SYNC_TOKEN = FAKE_TOKEN;
++    try {
++      w.queue();
++      const steps: (() => void)[] = [
++        () => { w.fail("retrying"); },
++        () => { w.fail("failing", "unreadable", "The session's summary could not be read."); },
++        () => { w.block("token-missing", "No personal Hub token is set."); },
++        () => { w.block("token-rejected", "The Hub rejected the token."); },
++        () => {
++          writeSessionSyncState(w.dir, SYNCED);
++          writeSessionSyncStop(w.dir, { code: "session-deleted", message: "deleted on the Hub" });
++        },
++      ];
++      for (const step of steps) {
++        step();
++        w.note();
++      }
++      expect(w.states()).toEqual(["retrying", "failing", "blocked", "blocked", "stopped"]);
++      for (const change of w.changes) {
++        const line = sessionSyncStatusLine(change, { tokenEnv: "KERYX_FIXTURE_SYNC_TOKEN" });
++        expect(line).toStartWith(`Session sync: ${change.status.state} (${change.status.reason})`);
++        expect(line).not.toContain(FAKE_TOKEN);
++        expect(line).not.toContain("\n");
++      }
++      // A damaged record cannot smuggle an escape sequence or a second line into the terminal.
++      const hostile = sessionSyncStatusText({ state: "failing", reason: "unknown", detail: "first\nsecond \u001b[31mred" });
++      expect(hostile).not.toContain("\n");
++      expect(hostile).not.toContain("\u001b");
++    } finally {
++      if (previous === undefined) delete process.env.KERYX_FIXTURE_SYNC_TOKEN;
++      else process.env.KERYX_FIXTURE_SYNC_TOKEN = previous;
++    }
++  });
++
++  test("a shell's notices: failing, blocked and stopped print, retrying and pending do not, and synced prints only as a recovery", () => {
++    const w = world();
++    const other = fixture();
++    const printed: string[] = [];
++    let open: string | undefined = w.dir;
++    const stop = subscribeSessionSyncNotices(() => open, (line) => { printed.push(line); });
++    // A first upload that simply works is not news in a shell.
++    w.synced();
++    w.note();
++    w.queue();
++    w.note();
++    w.fail("retrying");
++    w.note();
++    expect(printed).toEqual([]);
++    w.fail("failing");
++    w.note();
++    expect(printed).toEqual(["Session sync: failing (transport): the Hub did not answer It is tried again at a longer interval; `keryx sessions sync` tries again now."]);
++    w.synced();
++    w.note();
++    expect(printed.slice(1)).toEqual([SESSION_SYNC_SENT_LINE]);
++    // A retry that recovers without ever failing is silent on both ends.
++    w.queue();
++    w.fail("retrying");
++    w.note();
++    w.synced();
++    w.note();
++    expect(printed).toHaveLength(2);
++    w.queue();
++    w.block("sync-disabled-hub", "Session sync is disabled for this Hub by its administrator.");
++    w.note();
++    writeSessionSyncStop(w.dir, { code: "session-deleted", message: "deleted on the Hub" });
++    w.note();
++    expect(printed.slice(2).map((line) => line.slice(0, 22))).toEqual(["Session sync: blocked ", "Session sync: stopped "]);
++    // Another session's failure is not this shell's to print, until the shell has that session open.
++    enqueueOutboxEntry(other.ref, other.dataDir);
++    recordOutboxFailure(other.dir, "failing", { code: "transport", message: "the Hub did not answer", nextAttemptAt: later }, other.dataDir);
++    noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
++    expect(printed).toHaveLength(4);
++    open = other.dir;
++    recordOutboxFailure(other.dir, "failing", { code: "not-found", message: "gone", nextAttemptAt: later }, other.dataDir);
++    noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
++    expect(printed).toHaveLength(5);
++    // After the shell finalized, nothing more is printed.
++    stop();
++    recordOutboxFailure(other.dir, "failing", { code: "transport", message: "again", nextAttemptAt: later }, other.dataDir);
++    noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
++    expect(printed).toHaveLength(5);
++  });
++});

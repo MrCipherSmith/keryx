@@ -1,0 +1,2947 @@
+--- src/acp/profile.ts
+@@ 1,32 @@
+ // `keryx acp --profile <editor|shell>` (Keryx Desktop Client M1, specification §3).
+ //
+ // `editor` is the narrowed editor agent flow 285–288 built, unchanged. `shell`
+ // is the profile the desktop client launches: the `keryx shell` roster, its
+ // permission modes, `ask_user`, plan/usage/title updates.
+ //
+ // Pure: importing this reads nothing and spawns nothing.
+ 
+ import { PREPARE_REVIEW_METHOD } from "./review-draft";
+ import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+ import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
+-import { KERYX_HUB_SHARE_UPDATE, type AcpSessionMode, type AcpSessionModeState } from "./protocol";
++import { KERYX_HUB_SHARE_UPDATE, KERYX_SESSION_SYNC_UPDATE, type AcpSessionMode, type AcpSessionModeState } from "./protocol";
+ 
+ export type AcpProfile = "editor" | "shell";
+ 
+ export const ACP_PROFILES: readonly AcpProfile[] = ["editor", "shell"];
+ 
+ export const DEFAULT_ACP_PROFILE: AcpProfile = "editor";
+ 
+ /**
+  * The oldest Keryx desktop app (`apps/desktop`, `desktop-v*` releases) this
+  * keryx works with (decision D-15). Raise it when a `shell`-profile change
+  * needs a newer client; an older app then shows its update banner as
+  * required. Reported in `initialize._meta.keryx` and by `keryx app status`.
+  */
+ export const MIN_DESKTOP_VERSION = "0.1.0";
+ 
+ export function isAcpProfile(value: string): value is AcpProfile {
+   return (ACP_PROFILES as readonly string[]).includes(value);
+ }
+ 
+ /** keryx's own extension methods (ACP reserves the leading underscore for them). */
+
+--- src/acp/profile.ts
+@@ 121,161 @@
+         KERYX_ACP_EXTENSION_METHODS.providersTest,
+         KERYX_ACP_EXTENSION_METHODS.providersDisconnect,
+         KERYX_ACP_EXTENSION_METHODS.providersConnect,
+         KERYX_ACP_EXTENSION_METHODS.providersLogin,
+         KERYX_ACP_EXTENSION_METHODS.providersLoginCancel,
+         KERYX_ACP_EXTENSION_METHODS.providersLoginChallenge,
+         KERYX_ACP_EXTENSION_METHODS.searchProvidersList,
+         KERYX_ACP_EXTENSION_METHODS.searchProvidersConnect,
+         KERYX_ACP_EXTENSION_METHODS.searchProvidersSelect,
+         KERYX_ACP_EXTENSION_METHODS.subagent,
+         KERYX_ACP_EXTENSION_METHODS.tasksEvent,
+         KERYX_ACP_EXTENSION_METHODS.tasksList,
+         KERYX_ACP_EXTENSION_METHODS.tasksOutput,
+         KERYX_ACP_EXTENSION_METHODS.tasksKill,
+         KERYX_ACP_EXTENSION_METHODS.sessionFlags,
+         KERYX_ACP_EXTENSION_METHODS.sessionTrash,
+         KERYX_ACP_EXTENSION_METHODS.delegateResult,
+         KERYX_ACP_EXTENSION_METHODS.delegateExited,
+         KERYX_ACP_EXTENSION_METHODS.delegateTerminal,
+         KERYX_HUB_SHARE_UPDATE,
++        KERYX_SESSION_SYNC_UPDATE,
+       ]
+     : [KERYX_ACP_EXTENSION_METHODS.info];
+ }
+ 
+ /**
+  * What `initialize._meta.keryx` and `_keryx/info` report for a profile.
+  * `liveSessions` (shell profile only): every session a connection opens stays
+  * held and running until the idle cap releases it (`_keryx/session_released`)
+  * or the connection ends — switching between them releases nothing.
+  * `terminalResults` (shell profile only, flow 523): `session/prompt` accepts
+  * `_meta.keryx.terminalResults` (the result of a Run in the client's terminal) only from a
+  * client that advertised `initialize.clientCapabilities._meta.keryx.terminalResults: true`
+  * (`clientTakesTerminalResults` in `terminal-result.ts`); `_meta.keryx.terminal` alone is the
+  * `/delegate` capability and is refused. A client sends none to a keryx without it.
+  */
+ export interface KeryxAcpProfileMeta {
+   readonly profile: AcpProfile;
+   readonly profiles: readonly AcpProfile[];
+   readonly extensions: readonly string[];
+   readonly liveSessions?: true;
+
+--- src/acp/protocol.ts
+@@ 899,955 @@
+   readonly status: "pending" | "in_progress" | "completed";
+   readonly _meta?: AcpMeta;
+ }
+ 
+ export interface AcpUsageCost {
+   readonly amount: number;
+   readonly currency: string;
+   readonly _meta?: AcpMeta;
+ }
+ 
+ /**
+  * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: the state of a session's
+  * opt-in live share to the Team Hub, sent on every change. `off` until `/remote-control hub on`.
+  */
+ export const KERYX_HUB_SHARE_UPDATE = "_keryx/hub_share";
+ /**
+  * Shell profile: a turn started by a message from the Team Hub begins (`started`, followed by the
+  * message as a `user_message_chunk`) and ends (`finished`). `turnId` pairs the two.
+  */
+ export const KERYX_HUB_SHARE_TURN_UPDATE = "_keryx/hub_share/turn";
++/**
++ * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: how the copy of a session's
++ * history to the Team Hub stands, sent when it changes and again after a load. `reason` is a short code,
++ * `message` one line for a person; neither ever holds a token or a line of history.
++ */
++export const KERYX_SESSION_SYNC_UPDATE = "_keryx/session_sync";
++/** What a `_keryx/session_sync` update carries. The states are those of `sessionSyncStatus` (src/session/sync/status.ts). */
++export interface AcpSessionSyncState {
++  readonly state: "none" | "pending" | "synced" | "retrying" | "failing" | "blocked" | "stopped";
++  readonly reason?: string;
++  readonly message?: string;
++}
+ 
+ export type AcpSessionUpdate =
+   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
+   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
++  | { readonly sessionUpdate: typeof KERYX_SESSION_SYNC_UPDATE; readonly sessionSync: AcpSessionSyncState }
+   | { readonly sessionUpdate: "_keryx/telegram/decision"; readonly requestId: string; readonly phase: "closed" }
+   | { readonly sessionUpdate: "_keryx/telegram/delivery"; readonly status: "unconfirmed" }
+   | { readonly sessionUpdate: "_keryx/telegram/turn"; readonly source: "telegram"; readonly phase: "started" | "finished"; readonly actorId: number; readonly updateId: number; readonly generation: string }
+   | { readonly sessionUpdate: "_keryx/telegram/session"; readonly telegram: import("./telegram-session").TelegramSessionState }
+   | {
+       readonly sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk";
+       readonly content: AcpContentBlock;
+       readonly messageId?: AcpMessageId | null;
+       readonly _meta?: AcpMeta;
+     }
+   | ({ readonly sessionUpdate: "tool_call" } & AcpToolCall)
+   | ({ readonly sessionUpdate: "tool_call_update" } & AcpToolCallUpdate)
+   | { readonly sessionUpdate: "plan"; readonly entries: readonly AcpPlanEntry[]; readonly _meta?: AcpMeta }
+   | {
+       readonly sessionUpdate: "available_commands_update";
+       readonly availableCommands: readonly AcpAvailableCommand[];
+       readonly _meta?: AcpMeta;
+     }
+   | {
+       readonly sessionUpdate: "current_mode_update";
+
+--- src/acp/server.ts
+@@ 1,41 @@
+ import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
+ import { readProcessIdentity } from "../lib/hub-machine/process-identity";
+ // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
+ // + keryx session/turn handlers over one stdio connection.
+ //
+ // Nothing but protocol frames reaches `options.write` — every diagnostic goes
+ // through `options.logError` instead, per the transport's own MUST NOT
+ // (`context.md` §0: "a stray console.log corrupts the stream").
+ //
+ // One call to `runAcpServer` is one connection, matching how a real ACP
+ // client launches the agent: a fresh subprocess per session. `initialized`
+ // and `clientCapabilities` are therefore connection-scoped local state, never
+ // module-level globals — two connections in the same test process (or two
+ // launches of the CLI) never see each other's state.
+ 
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { RemoteClient } from "../remote/client";
+ import { ChannelsClient } from "../remote/channels-client";
+ import { raceProjectedApproval } from "./telegram-approval";
+ import { AcpHubShares, trackHubPreview } from "./hub-share";
++import { acpSessionSyncUpdates } from "./session-sync-status";
+ import { ProjectedDecision } from "./telegram-decision";
+ import { redactSensitiveText } from "../security/service";
+ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
+ import {
+   agentContextWindow,
+   buildAgentSystemInstruction,
+   generateControlNonce,
+   isReasoningEffortLevel,
+   REASONING_EFFORT_LEVELS,
+   runAgentTurn,
+   type AgentDeps,
+   type AgentFinishReason,
+   type ReasoningEffortLevel,
+ } from "../commands/agent";
+ import { buildShellHookRuntime, type ShellHookContext } from "../commands/agent-hooks";
+ import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+ import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
+ import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, resolveProjectRoot, titleFromPrompt } from "../session";
+ import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
+ import {
+
+--- src/acp/server.ts
+@@ 102,142 @@
+   type AcpClientCapabilities,
+   type AcpImplementation,
+   type AcpInitializeResponse,
+   type AcpListSessionsResponse,
+   type AcpLoadSessionResponse,
+   type AcpNewSessionResponse,
+   type AcpPlanEntry,
+   type AcpPromptResponse,
+   type AcpReadTextFileRequest,
+   type AcpReadTextFileResponse,
+   type AcpRequestPermissionRequest,
+   type AcpRequestPermissionResponse,
+   type AcpSessionInfo,
+   type AcpSessionNotification,
+   type AcpSessionConfigOption,
+   type AcpSessionUpdate,
+   type AcpSetSessionConfigOptionResponse,
+   type AcpStopReason,
+   KERYX_HUB_SHARE_TURN_UPDATE,
+   KERYX_HUB_SHARE_UPDATE,
++  KERYX_SESSION_SYNC_UPDATE,
+ } from "./protocol";
+ import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
+ import { renderAcpPrompt } from "./prompt-content";
+ import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
+ import { SessionMcpGrants } from "./mcp-grants";
+ import { catalogDestructiveResolver, catalogFingerprintResolver } from "../mcp-servers/approval-render";
+ import {
+   acpMcpSetKey,
+   firstPartyFloorExempt,
+   parseAcpMcpServers,
+   startAcpSessionMcp,
+   type AcpMcpServerProblem,
+   type AcpSessionMcp,
+   type ParsedAcpMcpServers,
+ } from "./session-mcp";
+ import type { ConnectFn } from "../mcp-servers/manager";
+ import type { JsonRpcId } from "./jsonrpc";
+ import type { McpToolBinding } from "../commands/interactive-agent-tools";
+ import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
+ import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
+
+--- src/acp/server.ts
+@@ 606,655 @@
+     },
+     owns: (sessionId, lease) => registry.get(sessionId)?.lease === lease && registry.canPersist(sessionId),
+     turn: (sessionId) => activeTurns.get(sessionId),
+     opening: (sessionId) => opening.has(sessionId),
+     stopping: () => stopping || inputEnded,
+     submit: (sessionId, text) => {
+       // Tracked like a client's own prompt: the end of the connection waits for it, so it persists before its session is released.
+       const task = handleSessionPrompt({ sessionId, prompt: [{ type: "text", text }] }, { source: "hub", text });
+       inflight.add(task);
+       void task.finally(() => inflight.delete(task)).catch(() => undefined);
+       return task;
+     },
+     stop: (sessionId, turn) => {
+       const active = activeTurns.get(sessionId);
+       if (active === turn) cancelTurn(active);
+     },
+     sendState: (sessionId, state) => sendUpdate(sessionId, { sessionUpdate: KERYX_HUB_SHARE_UPDATE, hubShare: { state } }),
+     logError: options.logError,
+   });
+ 
++  // Shell profile: the sync indicator of the sessions this connection holds, from the process's status feed.
++  const sessionSyncUpdates = shellProfile
++    ? acpSessionSyncUpdates({
++        dataDir: options.dataDir,
++        sessionIdOf: (dir) => registry.ids().find((sessionId) => registry.get(sessionId)?.handle.dir === dir),
++        sessionDirOf: (sessionId) => registry.get(sessionId)?.handle.dir,
++        send: (sessionId, sessionSync) => { if (!stopping) sendUpdate(sessionId, { sessionUpdate: KERYX_SESSION_SYNC_UPDATE, sessionSync }); },
++      })
++    : undefined;
++
+   /**
+    * Flow 306 (W6, T15): one `keryx shell` lifecycle hook runtime per ACP
+    * session, bound to the session's `resolvedRoot` and built `interactive:
+    * true` — ACP has a permission-requesting client on the other end of this
+    * connection (`session/request_permission`, `permission.ts`), the same
+    * "an operator is present, just over a different transport" reasoning
+    * `handleSessionPrompt` already gives for leaving `AgentDeps.unattended`
+    * unset. `monitored-trusted-local` mirrors `keryx shell`'s own fixed
+    * construction-time profile (`commands/shell.ts`'s `getShellHooks`) rather
+    * than tracking a live `/plan`-style toggle — ACP has no such toggle today.
+    *
+    * Built once per session (`session/new` or `session/load`), not per turn:
+    * a fresh `HookRuntime` per turn would re-read both config files and reset
+    * `inheritedHookIds()`'s dedup/first-edit-in-session state for no reason,
+    * exactly like the interactive shell's own reasoning. `session/load`
+    * REPLACES the registry entry for its `sessionId` (same hazard as
+    * `AcpSessionState.history`, see `AcpActiveTurn`'s doc above), so it also
+    * replaces this session's hook runtime, keyed by the same id.
+    */
+   const shellHooksBySession = new Map<string, ShellHookContext>();
+
+--- src/acp/server.ts
+@@ 3572,3612 @@
+         // Replay BEFORE responding — the spec's own ordering requirement.
+         replayHistory(sessionId, loaded.history);
+         // Flow 306 (W6, T15): the load REPLACES the registry entry, so it also
+         // replaces (or creates, if this connection has never seen this session
+         // id) this session's hook runtime — same hazard, same fix, as the MCP
+         // rebind just below.
+         await ensureShellHooksAndFireStart(sessionId, loaded.resolvedRoot, requestId);
+         refuseIfStopping(method);
+         // The load REPLACES the session's entry, so it replaces its MCP servers
+         // too: whatever an earlier `session/new`/`session/load` on this connection
+         // started for this id is stopped, and this request's list is started.
+         bindSessionMcp(sessionId, requestId, parsedMcp, loaded.resolvedRoot);
+         announceCommands(sessionId, requestId);
+         // After a restart, or a release by the idle cap, continue on the model the
+         // session was on, when it can run here (flow 288, T14).
+         await restoreRecordedModel(loaded, requestId, method);
+         refuseIfStopping(method);
+         // A session this connection ran before keeps its mode, across a release
+         // and reload too; otherwise the project's default.
+         const mode = shellProfile ? bindShellSession(loaded, requestId, true) : undefined;
++        onReplied(requestId, () => sessionSyncUpdates?.resend(sessionId));
+         const configOptions = await configOptionsFor(sessionId, method);
+         refuseIfStopping(method);
+         const recovery = await recoveryMeta(loaded);
+         refuseIfStopping(method);
+         enforceIdleCap();
+         return { ...(mode !== undefined ? { modes: acpModeState(modeOf(sessionId)) } : {}), configOptions, ...recovery };
+       } catch (error) {
+         abandonOpen(sessionId);
+         throw error;
+       } finally {
+         opening.delete(sessionId);
+       }
+     });
+   }
+ 
+   /**
+    * Shell profile: `session/load` of a session this connection already holds
+    * (live sessions, r04). Nothing is rebuilt — its mode, model, usage, shell
+    * tasks, MCP set and hook runtime stay as they are, and the `mcpServers` this
+    * request names are not started. Its transcript is replayed, its title, plan
+
+--- src/acp/server.ts
+@@ 3614,3654 @@
+    * config options. A failure leaves it held.
+    */
+   async function loadHeldSession(state: AcpSessionState, cwd: string, requestId: JsonRpcId): Promise<AcpLoadSessionResponse> {
+     const method = ACP_AGENT_METHODS.sessionLoad;
+     const sessionId = state.sessionId;
+     // Same answer as a not-held load of an id from another project.
+     if (resolveProjectRoot(cwd) !== state.resolvedRoot) {
+       refuse({
+         code: JSON_RPC_ERROR_CODES.resourceNotFound,
+         message: `Unknown ACP session: ${sessionId}`,
+         data: { sessionId, cwd },
+       });
+     }
+     touch(sessionId);
+     return withSessionWork(sessionId, async () => {
+       replayHistory(sessionId, state.history);
+       announceCommands(sessionId, requestId);
+       bindShellSession(state, requestId, true);
+       // A client that reloads a shared session shows the switch as it is.
+       onReplied(requestId, () => hubShares.resend(sessionId));
++      onReplied(requestId, () => sessionSyncUpdates?.resend(sessionId));
+       const configOptions = await configOptionsFor(sessionId, method);
+       const recovery = await recoveryMeta(state);
+       refuseIfStopping(method);
+       return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recovery };
+     });
+   }
+ 
+   /**
+    * `session/set_config_option` (flow 288, AC6). keryx has one option, the
+    * model. Answered with the COMPLETE option list, as the spec requires. Not
+    * refused while a turn runs: that turn keeps the model it started with.
+    */
+   async function handleSetConfigOption(params: unknown): Promise<AcpSetSessionConfigOptionResponse> {
+     const method = ACP_AGENT_METHODS.sessionSetConfigOption;
+     requireInitialized(method);
+     refuseIfStopping(method);
+     const obj = requireObjectParams(params, method);
+     const sessionId = requireStringField(obj, "sessionId", method);
+     const configId = requireStringField(obj, "configId", method);
+     const value = obj["value"];
+
+--- src/acp/server.ts
+@@ 3882,3917 @@
+       // observable to the client instead of dying with the process.
+       while (inflight.size > 0) {
+         await Promise.allSettled([...inflight]);
+       }
+     }
+     endReason = ended === "shutdown" ? "shutdown" : "connection-closed";
+   } finally {
+     stopping = true;
+     providers?.close();
+     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
+     // `SharedMcpSet` doc comment above) — the connection itself is the only
+     // boundary every session this process created actually has. The same
+     // per-session teardown the shell profile's idle cap runs gives their leases back
+     // (synchronously, so a shell can resume them), sweeps their shell tasks,
+     // and fires each hook runtime's `SessionEnd` once — never awaited past its
+     // own hook timeouts (`fire()`'s own contract).
+     const held = new Set([...registry.ids(), ...shellHooksBySession.keys()]);
+     const teardowns = [...held].map((sessionId) => teardownSession(sessionId, endReason));
+     teardowns.push(hubShares.closeAll());
+     unsubscribePlans();
++    sessionSyncUpdates?.close();
+     // Flow 287, AC3: every MCP server process this connection started is
+     // stopped, and AWAITED — on a clean end of input, on a read loop that
+     // throws, and on `shutdown`. Returning first would orphan the children.
+     // Shell profile: the same for every shell task its sessions started
+     // (including teardowns the idle cap started), and for keryx's own configured
+     // MCP servers.
+     await Promise.allSettled([
+       closeAllMcp(),
+       ...teardowns,
+       ...releasing,
+       ...[...sessionJobs.values()].map((jobs) => jobs.sweepAll()),
+       ...[...keryxMcpRuntimes.values()].map((runtime) => runtime?.close()),
+     ]);
+   }
+ }
+
+--- src/acp/session-sync-status.ts
+@@ 1,54 @@
++// The shell profile's session sync indicator: `_keryx/session_sync` updates for the sessions a connection
++// holds, taken from the process's status change feed (src/session/sync/status.ts). Reads the feed and the
++// two local sync records; sends nothing to a Hub and starts no upload.
++
++import {
++  sessionSyncStatus,
++  sessionSyncStatusLine,
++  sessionSyncStatusText,
++  subscribeSessionSyncStatus,
++  type SessionSyncStatus,
++} from "../session/sync/status";
++import type { AcpSessionSyncState } from "./protocol";
++
++export interface AcpSessionSyncUpdatesDeps {
++  /** The data directory the connection's sessions are stored under. */
++  readonly dataDir?: string | undefined;
++  /** The held session stored in `sessionDir`, if this connection holds one. */
++  sessionIdOf(sessionDir: string): string | undefined;
++  /** The directory of a held session; `undefined` once it is released. */
++  sessionDirOf(sessionId: string): string | undefined;
++  send(sessionId: string, sessionSync: AcpSessionSyncState): void;
++}
++
++export interface AcpSessionSyncUpdates {
++  /** Sends the current state again, for a client that loaded a session. Nothing for a session that was never queued or synced. */
++  resend(sessionId: string): void;
++  /** The connection ended: no further update is sent. */
++  close(): void;
++}
++
++function wire(status: SessionSyncStatus, message: string | undefined): AcpSessionSyncState {
++  return {
++    state: status.state,
++    ...(status.reason !== undefined ? { reason: status.reason } : {}),
++    ...(message !== undefined ? { message } : {}),
++  };
++}
++
++/** Subscribes at once. Every state is sent, `pending` and `synced` included, so the client can show a quiet indicator. */
++export function acpSessionSyncUpdates(deps: AcpSessionSyncUpdatesDeps): AcpSessionSyncUpdates {
++  const unsubscribe = subscribeSessionSyncStatus((change) => {
++    const sessionId = deps.sessionIdOf(change.sessionDir);
++    if (sessionId !== undefined) deps.send(sessionId, wire(change.status, sessionSyncStatusLine(change)));
++  });
++  return {
++    resend: (sessionId) => {
++      const sessionDir = deps.sessionDirOf(sessionId);
++      if (sessionDir === undefined) return;
++      const status = sessionSyncStatus(sessionDir, deps.dataDir !== undefined ? { dataDir: deps.dataDir } : {});
++      if (status.state !== "none") deps.send(sessionId, wire(status, sessionSyncStatusText(status)));
++    },
++    close: unsubscribe,
++  };
++}
+
+--- src/acp/session-sync-status.test.ts
+@@ 1,265 @@
++// The shell profile's `_keryx/session_sync` update, driven in-process: the records the real outbox and
++// sync-state writers leave, then the outcome noted the way the sender's observer notes it. No Hub runs
++// here; the one upload in this file meets a transport that refuses its token.
++
++import { afterEach, describe, expect, test } from "bun:test";
++import path from "node:path";
++import { resolveProjectRoot, sessionDir } from "../session";
++import { enqueueOutboxEntry, recordOutboxBlocked, recordOutboxFailure, removeOutboxEntry } from "../session/sync/outbox";
++import { sessionSyncUploadDeps, syncSession } from "../session/sync/sender";
++import { writeSessionSyncState } from "../session/sync/state";
++import { SESSION_SYNC_SENT_LINE, resetSessionSyncStatusFeed, sessionSyncOutcomeObserver, sessionSyncStatusListenerCount } from "../session/sync/status";
++import { ACP_AGENT_METHODS, KERYX_SESSION_SYNC_UPDATE } from "./protocol";
++import type { Frame } from "./server-harness.test-helpers";
++import { isUpdate, shellHarness, textRound, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
++
++const TIMEOUT_MS = 30_000;
++const LATER = "2030-01-01T00:20:00.000Z";
++const SYNCED = { hubUrl: "https://hub.example", hubProjectId: "project-1", hubSessionId: "hub-session-1", generation: 0, seq: 2, contextVersion: 1, prefixDigest: "a".repeat(64) };
++const TOKEN_ENV = "KERYX_FIXTURE_SYNC_TOKEN";
++/** A token-shaped string; assembled so no scanner reads it as a credential. */
++const FAKE_TOKEN = "khp_" + "f4K3".repeat(8);
++
++afterEach(() => {
++  resetSessionSyncStatusFeed();
++});
++
++interface Held {
++  readonly sessionId: string;
++  readonly dir: string;
++  readonly ref: { sessionId: string; sessionDir: string; projectPath: string };
++}
++
++interface World {
++  readonly h: ShellHarness;
++  readonly dataDir: string;
++  /** A new session with one finished turn, so it is on disk. */
++  session(): Promise<Held>;
++  /** What the sender's observer does after an upload outcome. */
++  note(held: Held): void;
++  /** Every `_keryx/session_sync` update so far, with the session it names. */
++  sent(): { sessionId: string | undefined; sessionSync: unknown }[];
++}
++
++async function world(options: { profile?: "editor" | "shell"; turns?: number; dataDir?: string } = {}): Promise<World> {
++  const rounds = Array.from({ length: options.turns ?? 2 }, (_, index) => textRound(`answer ${index}`));
++  const h = shellHarness({
++    rounds,
++    ...(options.profile !== undefined ? { profile: options.profile } : {}),
++    ...(options.dataDir !== undefined ? { serverOptions: { dataDir: options.dataDir } } : {}),
++  });
++  const dataDir = options.dataDir ?? path.join(h.projectDir, "data");
++  await h.initialize();
++  return {
++    h, dataDir,
++    session: async () => {
++      const { sessionId } = await h.newSession();
++      const promptId = h.prompt(sessionId, "hello");
++      await h.waitFor((f) => f.id === promptId && f.method === undefined);
++      const dir = sessionDir(resolveProjectRoot(h.projectDir), sessionId, dataDir);
++      return { sessionId, dir, ref: { sessionId, sessionDir: dir, projectPath: h.projectDir } };
++    },
++    note: (held) => { sessionSyncOutcomeObserver(dataDir)(held.ref); },
++    sent: () => h.frames.filter(isUpdate(KERYX_SESSION_SYNC_UPDATE)).map((frame) => ({ sessionId: frame.params?.sessionId, sessionSync: updateOf(frame)["sessionSync"] })),
++  };
++}
++
++const failing = (w: World, held: Held, code: string, message: string): void => {
++  enqueueOutboxEntry(held.ref, w.dataDir);
++  recordOutboxFailure(held.dir, "failing", { code, message, nextAttemptAt: LATER }, w.dataDir);
++};
++
++const initResult = (h: ShellHarness): string => JSON.stringify(h.frames.find((f: Frame) => f.result?.["protocolVersion"] !== undefined)?.result);
++
++describe("AC16 — the shell profile tells the client how a session's sync stands", () => {
++  test("the extension is advertised in the shell profile", async () => {
++    const w = await world();
++    try {
++      expect(initResult(w.h)).toContain(`"${KERYX_SESSION_SYNC_UPDATE}"`);
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("a status change is exactly one update, for the session it is about and no other; an unchanged status is none", async () => {
++    const w = await world();
++    try {
++      const first = await w.session();
++      const second = await w.session();
++      expect(w.sent()).toEqual([]);
++
++      failing(w, first, "not-found", "The Hub does not know this session.");
++      w.note(first);
++      // The listener runs before the note returns, so what was sent is already in the frame log.
++      expect(w.sent()).toEqual([{
++        sessionId: first.sessionId,
++        sessionSync: {
++          state: "failing",
++          reason: "not-found",
++          message: "Session sync: failing (not-found): The Hub does not know this session. It is tried again at a longer interval; `keryx sessions sync` tries again now.",
++        },
++      }]);
++      // The same outcome again, and a note about a session nothing here holds: nothing more.
++      w.note(first);
++      sessionSyncOutcomeObserver(w.dataDir)({ sessionDir: path.join(w.dataDir, "no-such-session") });
++      expect(w.sent()).toHaveLength(1);
++
++      // The other session's change names the other session.
++      enqueueOutboxEntry(second.ref, w.dataDir);
++      recordOutboxBlocked(second.dir, { code: "sync-disabled-hub", message: "Session sync is disabled for this Hub by its administrator.", nextAttemptAt: LATER }, w.dataDir);
++      w.note(second);
++      expect(w.sent().map((update) => update.sessionId)).toEqual([first.sessionId, second.sessionId]);
++      expect(w.sent()[1]?.sessionSync).toMatchObject({ state: "blocked", reason: "sync-disabled-hub" });
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("every state is sent, the quiet ones too: pending and synced carry no reason, and a recovery says it was sent", async () => {
++    const w = await world();
++    try {
++      const held = await w.session();
++      enqueueOutboxEntry(held.ref, w.dataDir);
++      w.note(held);
++      recordOutboxFailure(held.dir, "retrying", { code: "transport", message: "The Hub did not answer.", nextAttemptAt: LATER }, w.dataDir);
++      w.note(held);
++      writeSessionSyncState(held.dir, SYNCED);
++      removeOutboxEntry(held.dir, w.dataDir);
++      w.note(held);
++      enqueueOutboxEntry(held.ref, w.dataDir);
++      w.note(held);
++      removeOutboxEntry(held.dir, w.dataDir);
++      w.note(held);
++      expect(w.sent().map((update) => update.sessionSync)).toEqual([
++        { state: "pending" },
++        { state: "retrying", reason: "transport", message: "Session sync: retrying (transport): The Hub did not answer. It is tried again later." },
++        { state: "synced", message: SESSION_SYNC_SENT_LINE },
++        { state: "pending" },
++        { state: "synced" },
++      ]);
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("a load of a held session is told the state again, after its reply; a session never queued is told nothing", async () => {
++    const w = await world();
++    try {
++      const quiet = await w.session();
++      const held = await w.session();
++      failing(w, held, "not-found", "The Hub does not know this session.");
++      w.note(held);
++      expect(w.sent()).toHaveLength(1);
++
++      const load = async (sessionId: string): Promise<Frame> => {
++        const id = w.h.request(ACP_AGENT_METHODS.sessionLoad, { sessionId, cwd: w.h.projectDir, mcpServers: [] });
++        return w.h.waitFor((f) => f.id === id && f.method === undefined);
++      };
++      const reply = await load(held.sessionId);
++      expect(reply.error).toBeUndefined();
++      const resent = await w.h.waitFor((f) => isUpdate(KERYX_SESSION_SYNC_UPDATE)(f) && w.h.frames.indexOf(f) > w.h.frames.indexOf(reply));
++      expect(resent.params?.sessionId).toBe(held.sessionId);
++      expect(updateOf(resent)["sessionSync"]).toEqual(w.sent()[0]?.sessionSync);
++      expect(w.sent()).toHaveLength(2);
++
++      const quietReply = await load(quiet.sessionId);
++      expect(quietReply.error).toBeUndefined();
++      // A later frame for the quiet session would have to follow its reply; the prompt below proves the connection moved on.
++      const promptId = w.h.prompt(quiet.sessionId, "again");
++      await w.h.waitFor((f) => f.id === promptId && f.method === undefined);
++      expect(w.sent()).toHaveLength(2);
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("a session opened by a later connection is told the state it was left in", async () => {
++    const earlier = await world();
++    const held = await earlier.session();
++    failing(earlier, held, "not-found", "The Hub does not know this session.");
++    await earlier.h.end();
++
++    const w = await world({ dataDir: earlier.dataDir });
++    try {
++      const id = w.h.request(ACP_AGENT_METHODS.sessionLoad, { sessionId: held.sessionId, cwd: earlier.h.projectDir, mcpServers: [] });
++      const reply = await w.h.waitFor((f) => f.id === id && f.method === undefined);
++      expect(reply.error).toBeUndefined();
++      const resent = await w.h.waitFor(isUpdate(KERYX_SESSION_SYNC_UPDATE));
++      expect(w.h.frames.indexOf(resent)).toBeGreaterThan(w.h.frames.indexOf(reply));
++      expect(resent.params?.sessionId).toBe(held.sessionId);
++      expect(updateOf(resent)["sessionSync"]).toMatchObject({ state: "failing", reason: "not-found" });
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("the editor profile does not advertise the update and never sends one, on a change or on a load", async () => {
++    const w = await world({ profile: "editor" });
++    try {
++      expect(initResult(w.h)).not.toContain(KERYX_SESSION_SYNC_UPDATE);
++      expect(sessionSyncStatusListenerCount()).toBe(0);
++      const held = await w.session();
++      failing(w, held, "not-found", "The Hub does not know this session.");
++      w.note(held);
++      const id = w.h.request(ACP_AGENT_METHODS.sessionLoad, { sessionId: held.sessionId, cwd: w.h.projectDir, mcpServers: [] });
++      const reply = await w.h.waitFor((f) => f.id === id && f.method === undefined);
++      expect(reply.error).toBeUndefined();
++      const promptId = w.h.prompt(held.sessionId, "again");
++      await w.h.waitFor((f) => f.id === promptId && f.method === undefined);
++      expect(w.sent()).toEqual([]);
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("after the connection ended nothing more is sent, and its subscription to the feed is gone", async () => {
++    expect(sessionSyncStatusListenerCount()).toBe(0);
++    const w = await world();
++    const held = await w.session();
++    expect(sessionSyncStatusListenerCount()).toBe(1);
++    await w.h.end();
++    expect(sessionSyncStatusListenerCount()).toBe(0);
++    const frames = w.h.frames.length;
++    failing(w, held, "not-found", "The Hub does not know this session.");
++    w.note(held);
++    expect(w.h.frames.length).toBe(frames);
++  }, TIMEOUT_MS);
++
++  test("an upload the Hub refuses for its token becomes a blocked update that names the variable's default and never the token", async () => {
++    const w = await world();
++    try {
++      const held = await w.session();
++      const authorizations: string[] = [];
++      // The turn queued the session, as the sender records it.
++      enqueueOutboxEntry(held.ref, w.dataDir);
++      const attempt = await syncSession(
++        sessionSyncUploadDeps({
++          dataDir: w.dataDir,
++          env: { [TOKEN_ENV]: FAKE_TOKEN },
++          collectGitState: async () => undefined,
++          machineLabel: "fixture-machine",
++          // A transport that refuses the token, whatever is asked of it.
++          fetch: async (_input, init) => {
++            authorizations.push(new Headers(init.headers).get("authorization") ?? "");
++            return new Response(JSON.stringify({ error: { code: "unauthorized", message: "unknown token" } }), { status: 401, headers: { "content-type": "application/json" } });
++          },
++        }),
++        { url: "https://hub.example", projectId: "project-1", tokenEnv: TOKEN_ENV, mode: "auto" },
++        held.ref,
++      );
++      expect(attempt.outcome).toMatchObject({ kind: "blocked", reason: "token-rejected" });
++      // The token really was in play: it went out in the request.
++      expect(authorizations.some((value) => value.includes(FAKE_TOKEN))).toBe(true);
++
++      w.note(held);
++      expect(w.sent()).toHaveLength(1);
++      const update = w.sent()[0]?.sessionSync as { state: string; reason: string; message: string };
++      expect(update.state).toBe("blocked");
++      expect(update.reason).toBe("token-rejected");
++      expect(update.message).toContain("Set KERYX_HUB_TOKEN (or the variable this checkout's Hub binding names) to a personal token the Hub still accepts.");
++      expect(JSON.stringify(w.h.frames)).not.toContain(FAKE_TOKEN);
++    } finally {
++      await w.h.end();
++    }
++  }, TIMEOUT_MS);
++});
+
+--- src/acp/shell-profile.test.ts
+@@ 474,514 @@
+           "_keryx/providers/test",
+           "_keryx/providers/disconnect",
+           "_keryx/providers/connect",
+           "_keryx/providers/login",
+           "_keryx/providers/login_cancel",
+           "_keryx/providers/login_challenge",
+           "_keryx/search_providers/list",
+           "_keryx/search_providers/connect",
+           "_keryx/search_providers/select",
+           "_keryx/subagent",
+           "_keryx/tasks/event",
+           "_keryx/tasks/list",
+           "_keryx/tasks/output",
+           "_keryx/tasks/kill",
+           "_keryx/session_flags",
+           "_keryx/session_trash",
+           "_keryx/delegate_result",
+           "_keryx/delegate_exited",
+           "_keryx/delegate_terminal",
+           "_keryx/hub_share",
++          "_keryx/session_sync",
+         ],
+         liveSessions: true,
+         issuePreparation: true,
+         minDesktopVersion: MIN_DESKTOP_VERSION,
+         terminalResults: true,
+         reviewDeadline: true,
+       });
+       const infoId = c.request("_keryx/info", {});
+       const info = await c.waitFor((m) => m.id === infoId, "the _keryx/info reply");
+       expect(info.result).toEqual({ version: packageJson.version, ...result._meta.keryx });
+     } finally {
+       await c.kill();
+     }
+   }, TIMEOUT_MS);
+ 
+   test("editor profile (the default): initialize has no _meta, and _keryx/info still answers", async () => {
+     const c = client(undefined);
+     try {
+       const reply = await initialize(c);
+       expect(reply.result?.["_meta"]).toBeUndefined();
+
+--- src/cli-registry.ts
+@@ 262,303 @@
+ /** Every group name this file has verified subcommand data for — the table `cli.test.ts`'s coverage test iterates. */
+ export function groupsWithKnownSubcommands(): readonly string[] {
+   return ["mcp", ...GROUP_SUBCOMMANDS.keys()];
+ }
+ 
+ /**
+  * The usage body `printHelp` (`cli.ts`) prints — and the single source
+  * {@link groupUsage} reads a group's own lines from. Hoisted rather than
+  * duplicated: a second copy of this text would drift from the one operators
+  * actually read.
+  */
+ export const USAGE_BODY = `Usage:
+   keryx issues <viewer|origin|list|detail|comments|project|move|workspace|open-session|prepare-flow> --login LOGIN --request JSON --json
+   keryx hub <serve|connect|import|sync|submit|pull|fetch> Team Hub prototype (--help for arguments)
+   keryx                                        Show CLI usage
+   keryx help [group|command]                   Grouped command help by task (--help/-h keep this flat usage)
+   keryx doctor [--json]                        One page: version, Bun floor, ripgrep, sandbox, providers, MCP, integrations, standard, worktrees, graph/wiki freshness
+   keryx setup [init|refresh|repair]            Print the Metaproject preparation guide (does not run it)
+   keryx shell [-c|--continue] [-r|--resume [id]] [--provider <p>] [--model <m>] [--base-url <url>] [--agent|--chat] [--tui|--no-tui]
+                                                Start TUI agent shell (sessions are per-project)
+-  keryx sessions list|fork <id>|export <id>|path
+-                                               List / branch / export sessions for the current project
++  keryx sessions list|fork <id>|export <id>|path|sync [<id>]
++                                               List / branch / export sessions for the current project; sync sends history to the Team Hub
+   keryx acp [--provider <p>] [--model <m>] [--base-url <url>] [--data-dir <dir>]
+                                                Agent Client Protocol agent server over stdio
+   keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build
+                                                Install, update or build the Keryx desktop app (macOS) from GitHub Releases
+   keryx bus list [--json] | log [--since <seq>] [--limit N] [--json] | send <@name|@all> [--kind <k>] [--reply-to <id>] <text> | prune
+                                                Agent bus: peers, events and messages shared across this clone's worktrees
+   keryx report --to @name [--from <name>] "<text>"
+                                                One-way, unverified report to a live keryx shell over the bus
+   keryx version check [--json]                 Check npm latest (advisory; never installs)
+   keryx harness run --provider <fake|anthropic|ollama> --model <m> [--base-url <url>] [--record <path>] "<prompt>"
+   keryx harness exec [--allow-env KEY]... [--max-runtime-ms N] [--allow-real-subprocess]
+                      [--allowed-domains a,b] [--mask-env NAME@host] [--tls-terminate] [--mask-mode auto|manual|off] [--auto-mask] -- <path> [args...]
+   keryx harness extension --spec <path>
+   keryx harness wave --spec <path>
+   keryx harness replay --record <path> [--fixture <path>] [--write-fixture <path>] [--json]
+                                                Validate a recorded run's log against a fixture (no re-execution)
+   keryx init [--yes] [--no-gdgraph] [--no-gdctx] [--no-gdwiki] [--no-gdskills] [--gdskills-profile recommended] [--no-health] [--no-testing] [--no-memory] [--no-gdgraph-hook] [--no-gdskills-hook] [--no-health-hook] [--no-testing-post-commit-hook] [--no-testing-pre-push-hook]
+   keryx status
+   keryx modules [status | enable <name> | disable <name>]
+   keryx projects [list [--json] | register <path> | forget <id>]
+
+--- src/cli.test.ts
+@@ 279,327 @@
+     "  keryx worktree status [--json]                Label, ports, dependencies, env file names, unpromoted entries\n",
+     "  keryx worktree remove <name> [--keep-branch] [--force]\n",
+     "                                               Free the ports and remove the worktree; refuses unpromoted or dirty without --force\n",
+     "  worktree  Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal\n",
+     // Linked projects: `keryx ref`, a brand-new verb, so a USAGE_BODY block (wrapped over two lines).
+     "  keryx ref [list | add <folder> [--name <n>] [--note <text>] | remove <name|folder>] [--json]\n",
+     "                                               Linked projects: other folders this project organises\n",
+   ];
+ 
+   // R700-09: lines the pre-flow fixture already had, whose TEXT changed
+   // (rather than a brand-new line being added) — `NEW_LINES` above only
+   // handles pure additions, so a changed line is instead named here as
+   // [oldLine, newLine]: the test asserts the new text is present, then
+   // substitutes the OLD text back in before comparing against the immutable
+   // pre-flow-303 capture, which still carries the original wording.
+   const REPLACED_LINES: ReadonlyArray<readonly [string, string]> = [
+     [
+       "  agents    Manage optional global agent bootstrap instructions\n",
+       "  agents    Manage optional global agent bootstrap instructions, and the agent catalog (list/show/export/verify/generate)\n",
+     ],
++    // Session sync (flow 531): `keryx sessions sync` joins the existing sessions line.
++    [
++      "  keryx sessions list|fork <id>|export <id>|path\n",
++      "  keryx sessions list|fork <id>|export <id>|path|sync [<id>]\n",
++    ],
++    [
++      "                                               List / branch / export sessions for the current project\n",
++      "                                               List / branch / export sessions for the current project; sync sends history to the Team Hub\n",
++    ],
+   ];
+ 
+   test("the flat --help block is the pre-flow fixture plus exactly those lines, nothing else", async () => {
+     const cliPath = path.join(import.meta.dir, "cli.ts");
+     const current = await runBun([cliPath, "--help"]);
+     const preFlow = readFileSync(path.join(FIXTURES_ROOT, "flat-help.txt"), "utf8");
+ 
+     let reconstructed = current;
+     for (const line of NEW_LINES) {
+       expect(reconstructed).toContain(line);
+       reconstructed = reconstructed.replace(line, "");
+     }
+     for (const [oldLine, newLine] of REPLACED_LINES) {
+       expect(reconstructed).toContain(newLine);
+       reconstructed = reconstructed.replace(newLine, oldLine);
+     }
+     // The banner's version moves with every release; the block under it is what AC5 pins.
+     const withoutVersion = (text: string): string => text.replace(/^keryx \S+\n/, "keryx <version>\n");
+     expect(withoutVersion(reconstructed)).toBe(withoutVersion(preFlow));
+   });
+
+--- src/commands/acp.ts
+@@ 2,43 @@
+ //
+ // Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (`../acp/framing.ts`)
+ // and answers `initialize`, `session/new`, `session/prompt`, `session/cancel`,
+ // `session/list`, `session/load` and `session/set_config_option`
+ // (`../acp/server.ts`); every other agent
+ // method ACP defines is refused with `-32601` (`../acp/protocol.ts`'s
+ // `ACP_REFUSED_AGENT_METHODS`). Nothing but protocol frames may ever reach
+ // stdout — every diagnostic below goes to stderr, matching the transport's
+ // own MUST NOT ("a stray console.log corrupts the stream", `context.md` §0).
+ 
+ import { randomUUID } from "node:crypto";
+ import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, type AcpProfile } from "../acp/profile";
+ import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
+ import { loadAcpFixture } from "../acp/fixture-provider";
+ import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+ import { catalogToFlatPickerProviders, loadOrRefreshProviderCatalogLive, CATALOG_FETCH_TIMEOUT_MS } from "../harness/provider-catalog";
+ import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
+ import { FakeProvider } from "../harness/provider/fake-provider";
+ import type { ProviderPort } from "../harness/provider/types";
+ import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
++import { startSessionSyncSender } from "../session/sync/sender";
++import { sessionSyncOutcomeObserver } from "../session/sync/status";
+ import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
+ import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
+ import { detectProviders, type DetectedProvider } from "./select";
+ import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup, withSavedBaseUrls } from "./shell";
+ import packageJson from "../../package.json" with { type: "json" };
+ 
+ export interface ParsedAcpArgs {
+   /** `undefined` = no flag: resolved the way `keryx shell` resolves it (see `resolveAcpProvider`). */
+   provider?: string;
+   model?: string;
+   baseUrl?: string;
+   /** Test-only: a deterministic scripted provider (`../acp/fixture-provider.ts`), never used in production. */
+   fixture?: string;
+   dataDir?: string;
+   /**
+    * `--profile <editor|shell>` exactly as given (validated by `resolveAcpProfile`).
+    * `""` when the flag had no value.
+    */
+   profile?: string;
+ }
+
+--- src/commands/acp.ts
+@@ 441,483 @@
+       configDir,
+       ...(provider === undefined ? [] : [[provider]]),
+     );
+   };
+ }
+ 
+ /**
+  * Save an explicitly chosen model as `keryx shell`'s saved provider/model (the
+  * keys its `/model` writes), so the terminal and the desktop start new sessions
+  * on the same one. A choice without a base URL clears a stale saved one.
+  */
+ export function rememberAcpModel(choice: AcpModelChoice, configDir?: string): void {
+   updateShellConfig(({ baseUrl: _dropped, ...rest }) => ({
+     ...rest,
+     provider: choice.providerId,
+     model: choice.modelId,
+     ...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {}),
+   }), configDir);
+ }
+ 
++/** The longest an exiting agent server waits for session history to reach the Team Hub. */
++const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;
++
+ export async function acpCommand(args: string[]): Promise<void> {
+   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
+     printHelp();
+     return;
+   }
+   const parsed = parseAcpArgs(args);
+   const logError = (line: string): void => {
+     process.stderr.write(`${line}\n`);
+   };
+   // A usage error, before anything else starts: an unknown profile is not
+   // something to answer `initialize` with and then quietly ignore.
+   const selectedProfile = resolveAcpProfile(parsed);
+   if (!selectedProfile.ok) {
+     logError(selectedProfile.message);
+     process.exit(2);
+   }
+   const profile = selectedProfile.profile;
+   const resolution = await resolveAcpProvider(parsed, {
+     // The same bounded refresh `keryx shell` runs before any surface builds a
+     // provider from a stored grant (K-013).
+
+--- src/commands/acp.ts
+@@ 496,541 @@
+   // is told to shut down — which stops those servers and waits for them — and
+   // the process then exits with the conventional 128+signal status. A second
+   // signal while that runs exits immediately.
+   //
+   // SIGKILL cannot be handled, and a process-group sweep is not cheap here: the
+   // SDK spawns each server in keryx's own process group (not detached), so a
+   // client that kills the GROUP takes them down too, and one that kills only
+   // keryx's pid closes their stdin — a conforming stdio MCP server exits on
+   // EOF. A server that ignores EOF outlives a SIGKILL; that limit is documented.
+   const shutdown = new AbortController();
+   let signalled: NodeJS.Signals | undefined;
+   const onSignal = (signal: NodeJS.Signals): void => {
+     if (signalled !== undefined) {
+       process.exit(signal === "SIGINT" ? 130 : 143);
+     }
+     signalled = signal;
+     shutdown.abort();
+   };
+   process.on("SIGTERM", onSignal);
+   process.on("SIGINT", onSignal);
++  // Session sync (hub-session-sync 5.2): one sender per process, on the data directory the sessions are stored under.
++  // Every upload outcome goes to the status feed the agent server sends `_keryx/session_sync` updates from.
++  const sessionSync = startSessionSyncSender({
++    ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),
++    onOutcome: sessionSyncOutcomeObserver(parsed.dataDir),
++  });
+   try {
+     await runAcpServer({
+       shutdown: shutdown.signal,
+       input: process.stdin,
+       write: (chunk) => {
+         process.stdout.write(chunk);
+       },
+       logError,
+       ...(resolution.kind === "ready"
+         ? {
+             provider: resolution.provider,
+             providerId: resolution.providerId,
+             modelId: resolution.modelId,
+             turnSettings: resolution.turnSettings,
+             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
+       // An explicit model switch is keryx shell's saved selection too (the keys its /model saves).
+       rememberModel: (choice) => rememberAcpModel(choice),
+           }
+         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
+       agentInfo: { name: "keryx", version: packageJson.version },
+
+--- src/commands/acp.ts
+@@ 546,588 @@
+           const env = envWithSavedApiKeys(process.env);
+           const catalog = await loadOrRefreshProviderCatalogLive({
+             fetch: globalThis.fetch,
+             env,
+             redetect: async () => withSavedBaseUrls(await detectProviders({
+               fetch: ((input: string | URL | Request, init?: RequestInit) =>
+                 globalThis.fetch(input, { ...init, signal: AbortSignal.timeout(CATALOG_FETCH_TIMEOUT_MS) })) as typeof fetch,
+               env,
+               ...(parsed.baseUrl !== undefined ? { baseUrl: parsed.baseUrl } : {}),
+             }), loadShellConfig()),
+           }, { ttlMs: ROUTING_AVAILABILITY_TTL_MS, force, checkEntryDates: true });
+           return catalogToFlatPickerProviders(catalog, { withStatusRows: true });
+         },
+       } : {}),
+       // The shell profile's `spawn_subagent` builds a child's provider the way `keryx shell` does.
+       makeProvider: realMakeProvider(() => {}),
+       ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),
+       idSeq: () => randomUUID(),
+     });
+   } finally {
++    // The server finalized its sessions before it settled; bounded, and it never rejects.
++    await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
++    sessionSync.stop();
+     process.off("SIGTERM", onSignal);
+     process.off("SIGINT", onSignal);
+   }
+   if (signalled !== undefined) {
+     // stdin is still being read by nothing that will return; exit explicitly.
+     process.exit(signalled === "SIGINT" ? 130 : 143);
+   }
+ }
+ 
+ function printHelp(): void {
+   console.log(`keryx acp
+ 
+ Speak the Agent Client Protocol (ACP) v1 over stdio: newline-delimited
+ JSON-RPC 2.0 on stdin, the same framing on stdout. Launch this as a
+ subprocess from an ACP client (an editor, e.g.) — it answers initialize,
+ session/new, session/prompt (streaming session/update notifications as a
+ turn runs rather than only at the end), session/cancel, session/list,
+ session/load and session/set_config_option; every other agent method ACP
+ defines is refused with -32601.
+ 
+
+--- src/commands/sessions-sync.ts
+@@ 1,188 @@
++// `keryx sessions sync [<id>] [--json]`: send session history to the Team Hub now
++// (hub-session-sync specification 7).
++//
++// Without an id it sends every session of the current project that a completed
++// turn queued, ignoring the retry backoff. With an id it sends that one session
++// whether or not it is queued, and retries a session stopped by a size limit.
++// It uses the same upload and the same outbox bookkeeping as the background
++// sender (`syncSession`), so a command and a drain cannot disagree about what an
++// outcome means.
++//
++// The token is read by the uploader from the environment variable the binding
++// names. This file prints that variable's NAME and never its value.
++
++import { rejectUnknownFlags } from "../lib/args";
++import { terminalSafe } from "../lib/terminal-safe";
++import { findSession, listSessions, resolveProjectRoot, sessionDir, shortSessionId } from "../session";
++import { listOutboxEntries } from "../session/sync/outbox";
++import {
++  hubBindingResolver,
++  sessionSyncUploadDeps,
++  syncSession,
++  type SessionSyncBinding,
++  type SessionSyncBindingResolver,
++  type SessionSyncOutcome,
++  type SessionSyncRef,
++  type SessionSyncUploadOverrides,
++} from "../session/sync/sender";
++import { blockedAction } from "../session/sync/status";
++
++export interface SessionsSyncDeps extends SessionSyncUploadOverrides {
++  cwd?: string;
++  resolveBinding?: SessionSyncBindingResolver;
++  /** One line of the answer (stdout). */
++  write?: (line: string) => void;
++  /** One line that is not the answer: a usage error (stderr). */
++  writeError?: (line: string) => void;
++}
++
++const ACCEPTED_FLAGS = ["--json"] as const;
++const USAGE = "Usage: keryx sessions sync [<id>] [--json]";
++const TURN_ON = "Turn it on for this checkout with `keryx hub session-sync manual` or `keryx hub session-sync auto`.";
++
++type Refusal = { code: "not-connected" | "binding-unreadable" | "sync-off" | "unknown-session"; message: string };
++
++interface Target extends SessionSyncRef {
++  title: string;
++}
++
++interface SessionResult {
++  target: Target;
++  outcome: SessionSyncOutcome;
++}
++
++function outcomeWords(outcome: SessionSyncOutcome, tokenEnv: string): string {
++  switch (outcome.kind) {
++    case "synced": {
++      const lines = `${outcome.linesSent} ${outcome.linesSent === 1 ? "line" : "lines"}`;
++      if (outcome.mode === "replace") return `sent ${lines} (replaced under generation ${outcome.generation})`;
++      if (outcome.mode === "append") return `sent ${lines} (appended)`;
++      return outcome.contextSent ? "sent 0 lines (context window updated)" : "up to date";
++    }
++    case "stopped":
++      return `stopped (${outcome.code}): ${outcome.message}`;
++    case "blocked": {
++      const action = blockedAction(outcome.reason, tokenEnv);
++      return `blocked (${outcome.reason}): ${outcome.message}${action.length > 0 ? ` ${action}` : ""}`;
++    }
++    case "failed":
++      return `failed (${outcome.code}): ${outcome.message}${outcome.retryable ? " It is tried again later." : ""}`;
++    case "unreadable":
++      return `failed (unreadable): ${outcome.message}`;
++    case "refused":
++      return `not sent (${outcome.runKind}): ${outcome.message}`;
++  }
++}
++
++/** The JSON form of one result: the same information as the line, in a fixed key order. */
++function resultJson({ target, outcome }: SessionResult, tokenEnv: string): Record<string, unknown> {
++  const head = { sessionId: target.sessionId, shortId: shortSessionId(target.sessionId), title: target.title, outcome: outcome.kind };
++  switch (outcome.kind) {
++    case "synced":
++      return {
++        ...head, hubSessionId: outcome.hubSessionId, mode: outcome.mode, linesSent: outcome.linesSent, contextSent: outcome.contextSent,
++        generation: outcome.generation, seq: outcome.seq, contextVersion: outcome.contextVersion,
++      };
++    case "stopped":
++      return { ...head, code: outcome.code, message: outcome.message };
++    case "blocked":
++      return { ...head, reason: outcome.reason, message: outcome.message, action: blockedAction(outcome.reason, tokenEnv), tokenEnv };
++    case "failed":
++      return { ...head, code: outcome.code, message: outcome.message, retryable: outcome.retryable };
++    case "unreadable":
++      return { ...head, code: "unreadable", message: outcome.message };
++    case "refused":
++      return { ...head, runKind: outcome.runKind, message: outcome.message };
++  }
++}
++
++/** The sessions of this project a completed turn queued, oldest first, with the titles the store knows. */
++function queuedTargets(project: string, cwd: string, dataDir: string | undefined): Target[] {
++  const titles = new Map(listSessions(cwd, dataDir).map((summary) => [sessionDir(project, summary.id, dataDir), summary.title]));
++  return listOutboxEntries(dataDir)
++    .entries.filter((entry) => resolveProjectRoot(entry.projectPath) === project)
++    .map((entry) => ({ sessionId: entry.sessionId, sessionDir: entry.sessionDir, projectPath: entry.projectPath, title: titles.get(entry.sessionDir) ?? "" }));
++}
++
++/**
++ * Runs the command and returns its exit code: 0 when every session named was
++ * sent or was already up to date, 1 when sync is off, the session is unknown or
++ * any session was not sent. An unknown flag throws the shared refusal.
++ */
++export async function sessionsSyncCommand(args: readonly string[], deps: SessionsSyncDeps = {}): Promise<number> {
++  const write = deps.write ?? ((line: string) => { console.log(line); });
++  const writeError = deps.writeError ?? ((line: string) => { console.error(line); });
++  rejectUnknownFlags(args, ACCEPTED_FLAGS, "sessions sync");
++  const asJson = args.includes("--json");
++  const positionals = args.filter((argument) => !argument.startsWith("-"));
++  if (positionals.length > 1 || args.some((argument) => argument.startsWith("-") && argument !== "--json")) {
++    writeError(USAGE);
++    return 1;
++  }
++  const id = positionals[0];
++  const cwd = deps.cwd ?? process.cwd();
++  const project = resolveProjectRoot(cwd);
++  const upload = sessionSyncUploadDeps(deps);
++  // The binding is looked up for the checkout root: the directory `keryx hub connect` ran in.
++  let binding: SessionSyncBinding | undefined;
++  let bindingUnreadable = false;
++  try {
++    binding = await (deps.resolveBinding ?? hubBindingResolver())(project);
++  } catch {
++    // A binding that exists and cannot be used: nothing is sent, and it is not reported as "not connected".
++    bindingUnreadable = true;
++  }
++
++  const finish = (mode: SessionSyncBinding["mode"], results: SessionResult[], refusal?: Refusal, note?: string): number => {
++    const tokenEnv = binding?.tokenEnv ?? "";
++    if (asJson) {
++      write(JSON.stringify({
++        schemaVersion: 1, project, mode, results: results.map((result) => resultJson(result, tokenEnv)),
++        ...(refusal !== undefined ? { refusal } : {}),
++      }, null, 2));
++    } else {
++      if (refusal !== undefined) write(refusal.message);
++      for (const { target, outcome } of results) {
++        write(terminalSafe(`${shortSessionId(target.sessionId)}  ${target.title.length > 0 ? `${target.title}  ` : ""}${outcomeWords(outcome, tokenEnv)}`).text);
++      }
++      if (note !== undefined) write(note);
++    }
++    return refusal !== undefined || results.some(({ outcome }) => outcome.kind !== "synced") ? 1 : 0;
++  };
++
++  if (bindingUnreadable) {
++    return finish("off", [], {
++      code: "binding-unreadable",
++      message: `The Hub binding of this checkout (${terminalSafe(project).text}) cannot be read. Nothing was sent. Connect it again with \`keryx hub connect\`.`,
++    });
++  }
++  if (binding === undefined) {
++    return finish("off", [], {
++      code: "not-connected",
++      message: `Session sync is off: this checkout (${terminalSafe(project).text}) is not connected to a Team Hub. Nothing was sent. Connect it with \`keryx hub connect\`, then: ${TURN_ON}`,
++    });
++  }
++  if (binding.mode === "off") {
++    return finish("off", [], { code: "sync-off", message: `Session sync is off for this checkout. Nothing was sent. ${TURN_ON}` });
++  }
++
++  let targets: Target[];
++  if (id === undefined) {
++    targets = queuedTargets(project, cwd, upload.dataDir);
++    if (targets.length === 0) return finish(binding.mode, [], undefined, "Nothing to sync: no session of this project has unsent history.");
++  } else {
++    const found = findSession(cwd, id, upload.dataDir);
++    if (found === undefined) {
++      return finish(binding.mode, [], { code: "unknown-session", message: `No session "${terminalSafe(id).text}" in this project. Nothing was sent. Use \`keryx sessions list\`.` });
++    }
++    targets = [{ sessionId: found.id, sessionDir: sessionDir(project, found.id, upload.dataDir), projectPath: found.projectPath, title: found.title }];
++  }
++
++  const results: SessionResult[] = [];
++  // One after another: each upload takes the session's lock and the Hub's answer decides the next request.
++  for (const target of targets) {
++    const { outcome } = await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {});
++    results.push({ target, outcome });
++  }
++  return finish(binding.mode, results);
++}
+
+--- src/commands/sessions.ts
+@@ 1,139 @@
+-// `keryx sessions` — list / export per-project interactive shell sessions.
++// `keryx sessions` — list / fork / export / sync per-project interactive shell sessions.
+ 
+ import { sessionTree } from "../session/session-tree";
+ import {
+   TranscriptUnreadableError,
+   UnknownSessionError,
+   describeRemote,
+   exportSessionMarkdown,
+   findSession,
+   forkSession,
+   listSessions,
+   projectSessionsDir,
+   resolveProjectRoot,
++  sessionDir,
+   shortSessionId,
+ } from "../session";
+ import { sessionLeaseState } from "../session/lease";
++import { sessionSyncStatus, type SessionSyncStatus } from "../session/sync/status";
+ import { terminalSafe } from "../lib/terminal-safe";
++import { sessionsSyncCommand } from "./sessions-sync";
+ 
+ export async function sessionsCommand(args: string[]): Promise<void> {
+   const sub = args[0] ?? "list";
+   if (sub === "--help" || sub === "-h" || sub === "help") {
+     printHelp();
+     return;
+   }
+ 
+   const cwd = process.cwd();
+ 
+   if (sub === "list") {
+     const asJson = args.includes("--json");
+-    const listed = listSessions(cwd).map((s) => ({ summary: s, lease: leaseColumn(cwd, s.id) }));
++    const listed = listSessions(cwd).map((s) => ({ summary: s, lease: leaseColumn(cwd, s.id), sync: sessionSyncStatus(sessionDir(cwd, s.id)) }));
+     if (asJson) {
+-      // An unreadable lease is `null` in JSON (unknown), `?` in the table.
+-      const rows = listed.map(({ summary, lease }) => ({ ...summary, live: lease === "?" ? null : lease }));
++      // An unreadable lease is `null` in JSON (unknown), `?` in the table. A session that never synced has `sync: null`.
++      const rows = listed.map(({ summary, lease, sync }) => ({ ...summary, live: lease === "?" ? null : lease, sync: sync.state === "none" ? null : sync }));
+       console.log(JSON.stringify({ schemaVersion: 1, project: resolveProjectRoot(cwd), sessions: rows }, null, 2));
+       return;
+     }
+     if (listed.length === 0) {
+       console.log(`No sessions for project ${resolveProjectRoot(cwd)}`);
+       console.log(`(store: ${projectSessionsDir(cwd)})`);
+       return;
+     }
+     console.log(`Project: ${resolveProjectRoot(cwd)}`);
+     console.log(`Store:   ${projectSessionsDir(cwd)}`);
+     console.log("");
+     console.log(
+-      pad("ID", 10) + pad("UPDATED", 22) + pad("MSGS", 6) + pad("LIVE", 7) + pad("MODEL", 24) + "TITLE",
++      pad("ID", 10) + pad("UPDATED", 22) + pad("MSGS", 6) + pad("LIVE", 7) + pad("MODEL", 24) + pad("SYNC", 10) + "TITLE",
+     );
+     // Forks under the session they came from, one level deeper per generation.
+-    for (const { item: { summary: s, lease }, depth, parentMissing } of sessionTree(listed, (row) => row.summary.id, (row) => row.summary.parentSessionId)) {
++    for (const { item: { summary: s, lease, sync }, depth, parentMissing } of sessionTree(listed, (row) => row.summary.id, (row) => row.summary.parentSessionId)) {
+       const model =
+         s.provider !== undefined && s.model !== undefined
+           ? `${s.provider}/${s.model}`
+           : s.model ?? "-";
+       console.log(
+         pad(shortSessionId(s.id), 10) +
+           pad(s.updatedAt.slice(0, 19).replace("T", " "), 22) +
+           pad(String(s.messageCount), 6) +
+           pad(lease ?? "", 7) +
+           pad(clip(model, 22), 24) +
++          pad(sync.state === "none" ? "" : sync.state, 10) +
+           // A fork is marked in the listing rather than only in `--json`: the
+           // ancestry is the whole point of the verb, and a row that looks
+           // identical to an unrelated session hides it.
+           `${depth > 0 ? `${"  ".repeat(depth - 1)}↳ ` : parentMissing ? "↳ " : ""}${terminalSafe(s.title).text}`,
+       );
+       // Flow 376 (AC4): a session driven from Telegram shows the topic and every interval.
+       if (s.remote !== undefined) {
+         console.log(`${" ".repeat(10)}⇄ ${describeRemote(s.remote)}`);
+       }
++      // A session whose history is not reaching the Hub says why, under its row.
++      const trouble = syncTroubleLine(sync);
++      if (trouble !== undefined) {
++        console.log(`${" ".repeat(10)}${trouble}`);
++      }
+     }
+     console.log("");
+     console.log("Resume: keryx shell -r <id>   Continue last: keryx shell -c");
+     return;
+   }
+ 
+   if (sub === "export") {
+     const id = args[1];
+     if (id === undefined || id.length === 0) {
+       console.error("Usage: keryx sessions export <id>");
+       process.exitCode = 1;
+       return;
+     }
+     const found = findSession(cwd, id);
+     if (found === undefined) {
+       console.error(`No session "${id}" in this project.`);
+       process.exitCode = 1;
+       return;
+     }
+     // Guarded, because `loadContext` throws on a transcript it cannot read
+     // rather than returning an empty one. Unguarded, that throw left `main()`
+     // to print a stack trace carrying an absolute home-directory path, for a
+     // condition — an oversized or non-regular transcript — the operator can act
+     // on if simply told which file and why.
+     try {
+       console.log(exportSessionMarkdown(cwd, found.id));
+     } catch (cause) {
+       if (!(cause instanceof TranscriptUnreadableError)) {
+         throw cause;
+       }
+       console.error(`Cannot export session "${found.id}": ${cause.message}`);
+       process.exitCode = 1;
+     }
+     return;
+   }
+ 
++  if (sub === "sync") {
++    const code = await sessionsSyncCommand(args.slice(1));
++    if (code !== 0) process.exitCode = code;
++    return;
++  }
++
+   if (sub === "fork") {
+     const id = args[1];
+     if (id === undefined || id.length === 0 || id.startsWith("-")) {
+       console.error("Usage: keryx sessions fork <id> [--title \"<t>\"]");
+       process.exitCode = 1;
+       return;
+     }
+     const titleIndex = args.indexOf("--title");
+     const title = titleIndex >= 0 ? args[titleIndex + 1] : undefined;
+     if (titleIndex >= 0 && (title === undefined || title.length === 0)) {
+       console.error("Usage: keryx sessions fork <id> [--title \"<t>\"]");
+       process.exitCode = 1;
+       return;
+     }
+     try {
+       const forked = forkSession({ cwd, sourceIdOrPrefix: id, ...(title !== undefined ? { title } : {}) });
+       if (args.includes("--json")) {
+         console.log(
+           JSON.stringify(
+             {
+
+--- src/commands/sessions.ts
+@@ 187,271 @@
+ 
+ /**
+  * The LIVE column (specification §6.1): `live` when a shell holds the session —
+  * this process included (`mine`) — `stale` when its holder stopped
+  * heartbeating, null when nobody holds it. A gone holder reads as free. `?`
+  * when the lease cannot be read (EACCES, ENOTDIR, ...): one bad lease must not
+  * fail the whole listing (review F6).
+  */
+ function leaseColumn(cwd: string, sessionId: string): "live" | "stale" | "?" | null {
+   let state: ReturnType<typeof sessionLeaseState>["state"];
+   try {
+     state = sessionLeaseState(cwd, sessionId).state;
+   } catch {
+     return "?";
+   }
+   if (state === "live" || state === "mine") return "live";
+   if (state === "stale") return "stale";
+   return null;
+ }
+ 
++/**
++ * The second line of a row whose sync is `failing`, `blocked` or `stopped`: the
++ * reason code and the last error, safe to print. Nothing for the other states.
++ */
++function syncTroubleLine(sync: SessionSyncStatus): string | undefined {
++  if (sync.state !== "failing" && sync.state !== "blocked" && sync.state !== "stopped") return undefined;
++  const why = [sync.reason, sync.detail].filter((part): part is string => part !== undefined && part.length > 0).join(": ");
++  return terminalSafe(`! sync ${sync.state}${why.length > 0 ? `: ${why}` : ""}`).text;
++}
++
+ function pad(s: string, n: number): string {
+   return s.length >= n ? `${s.slice(0, n - 1)} ` : s + " ".repeat(n - s.length);
+ }
+ 
+ function clip(s: string, n: number): string {
+   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+ }
+ 
+ function printHelp(): void {
+   console.log(`keryx sessions
+ 
+ Per-project interactive shell sessions (isolated by git root / cwd).
+ 
+ Usage:
+   keryx sessions list [--json]     List sessions for the current project
++  keryx sessions sync [<id>] [--json]
++                                   Send session history to the Team Hub now
+   keryx sessions fork <id>         Branch a session into a new one (--title, --json)
+   keryx sessions export <id>       Export transcript as Markdown
+   keryx sessions path              Print the on-disk sessions directory
+ 
+-List columns: ID, UPDATED, MSGS, LIVE, MODEL, TITLE. LIVE is "live" when a
++List columns: ID, UPDATED, MSGS, LIVE, MODEL, SYNC, TITLE. LIVE is "live" when a
+ shell has the session open, "stale" when its holder stopped heartbeating, and
+ blank when no shell holds it. In --json every row carries "live": "live" |
+ "stale" | null.
++SYNC is the state of the session's copy on the Team Hub: blank (never synced),
++"pending" (history waits to be sent), "synced", "retrying" (a send failed and is
++tried again), "failing" (several sends failed; still retried), "blocked"
++(nothing can be sent until you change something) or "stopped" (the Hub copy was
++deleted, or the session is over a size limit). A failing, blocked or stopped
++session has a "! sync <state>: <reason>: <last error>" line under its row. In
++--json every row carries "sync": null or { state, reason, detail, attempts, at }.
+ A session that was driven from a Telegram topic (/remote-control) has a
+ "⇄ remote <topic>: <from> - <to>" line under its row, one span per time remote
+ control was on; in --json the row carries "remote": { name, intervals }.
+ 
++Sync (sessions sync): only interactive sessions of a checkout connected with
++"keryx hub connect" are sent, in the mode set with "keryx hub session-sync":
++off (the default; nothing is sent), manual (only this command sends) or auto
++(sent after every completed turn; this command sends what is still waiting).
++Without an id it sends every session of this project with unsent history; with
++an id it sends that session, and retries one stopped by a size limit. The
++personal Hub token is read from the environment variable the binding names
++(KERYX_HUB_TOKEN unless "hub connect" was given another). The binding is looked
++up for the checkout root. Exit code 1 when sync is off or a session was not sent.
++KERYX_SESSION_SYNC=off turns the background sync of one keryx shell or keryx acp
++process off; "sessions sync" itself is not affected.
++
+ Shell:
+   keryx shell -c                   Continue the last session no other shell has open
+   keryx shell -r [id]              Resume session (id / short id / title)
+   keryx shell -r <id> --fork       Fork a session another shell has open
+   keryx shell -r <id> --take-over  Take over a session whose holder is stale
+ `);
+ }
+
+--- src/commands/shell.ts
+@@ 1,30 @@
+ import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
+ import { acceptShellIssuePreparation, issueShellSource, startIssueSessionActivity } from "../session/issues/runtime";
+ import { executePlanCommand } from "../session/commands/plan-command";
+ import { startShellStateExports } from "../session/shell-state-exports";
+ import { startShellStartupTrace } from "../lib/shell-startup-trace";
+ import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
+ import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
+ import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
++import { startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
++import { sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
+ import { executeReasoningCommand } from "../session/commands/reasoning";
+ // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
+ //
+ // `runShell(io, deps)` is the injectable, deterministic REPL core: it reaches NO
+ // real `process.stdin`/`process.stdout`/TTY. `io` supplies an async line source
+ // + a write sink; `deps` supplies a `ProviderPort` factory + `clock`/`idSeq` +
+ // the initial provider/model selection. It keeps an in-memory
+ // `history: NormalizedMessage[]` (empty at start) and turns each non-slash line
+ // into one provider streaming turn — see `.metaproject/flows/
+ // 021-2026-07-13-keryx-interactive-shell/acceptance-criteria.md` (AC1-AC2).
+ //
+ // `shellCommand(args)` is the thin TTY wrapper (NOT unit-tested): it wires a real
+ // `node:readline` line source over `process.stdin`, a `process.stdout` write
+ // sink, a wall-clock `clock`, a uuid `idSeq`, and a `makeProvider` factory that
+ // mirrors `harness.ts`'s provider selection (fake / ollama loopback grant /
+ // anthropic-with-ANTHROPIC_API_KEY). It writes NO managed flow state.
+ //
+ // Determinism: `runShell` uses ONLY `deps.clock`/`deps.idSeq` (never `Date.now`
+ // / `Math.random`). Offline: the core never imports a provider SDK or touches
+ // the network directly; all provider I/O flows through the injected port.
+
+--- src/commands/shell.ts
+@@ 2665,2753 @@
+       if (message !== undefined) {
+         archive.push(message);
+       }
+       nextArchiveIndex += 1;
+     }
+   };
+   const flushSessionCheckpoint = (): void => {
+     if (sessionPersistTimer !== undefined) {
+       clearTimeout(sessionPersistTimer);
+       sessionPersistTimer = undefined;
+     }
+     syncArchive();
+     save();
+   };
+   /** Session sync: a turn settled, or this REPL lets the session go. Only while this process still owns it. */
+   const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+     if (live !== undefined && leaseWatch.canPersist()) emitSessionSyncSignal({ type, handle: live, surface: "shell-readline", interactive: rich.interactive === true });
+   };
+   const preservationAbort = new AbortController();
+   let finalizing = false;
++  let stopSessionSyncNotices: () => void = () => {};
+   let activeAgentAbort: AbortController | undefined;
+   let activeAgentFlight: Promise<unknown> | undefined;
+ 
+   const finalizeShell = createShellFinalizer({
+     stop: async () => {
+       finalizing = true;
+       preservationAbort.abort();
+       activeAgentAbort?.abort();
+       await activeAgentFlight?.catch(() => {});
+       await activeSessionSwitch?.catch(() => {});
+       await stateExports.stop();
+     },
+     checkpoint: () => {
+       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
+       sessionPersistTimer = undefined;
+       syncArchive();
+       if (live !== undefined) {
+         if (!leaseWatch.canPersist()) throw new Error("session ownership lost");
+         live = persistHistory(live, history, { archive, provider: deps.providerId, model: deps.modelId });
+       }
+     },
+     preserve: async () => {
+       await closeSlateSession(slateSession, mintTimestampAttemptId);
+     },
+     cleanup: async (signal) => {
+       if (live !== undefined && leaseWatch.canPersist()) {
+         await replayPreservationOutbox({ cwd: sessionCwd, dir: live.dir, signal, deadline: Date.now() + 2_000 });
+       }
+       signal.throwIfAborted();
+       await deps.sweepBackgroundJobs?.();
+     },
+     release: () => {
++      stopSessionSyncNotices();
+       signalSessionSync("session-finalized");
+       detachSlateSession(slateSession);
+       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
+       leaveBus(); releaseLease();
+     },
+     progress: (stage) => {
+       if (stage === "failed") process.exitCode = 1;
+       process.stderr.write(`${preservationProgress(stage)}\n`);
+     },
+   });
+   const finalizeForSignal = async (): Promise<void> => { await finalizeShell(); };
+   if (sessionOpts?.finalizerBox !== undefined) sessionOpts.finalizerBox.current = finalizeForSignal;
++  // Session sync notices for the session this REPL has open: failing, blocked, stopped, and the recovery after one.
++  // Only where a person reads the output; `--print` and piped runs keep their output to the answer.
++  if (rich.interactive === true) stopSessionSyncNotices = subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\n`));
+   if (live !== undefined && leaseWatch.canPersist()) {
+     try {
+       const replay = await replayProjectPreservationOutboxes({ cwd: sessionCwd, dir: live.dir, signal: preservationAbort.signal });
+       if (replay.proposed + replay.deferred > 0) process.stderr.write(`keryx: preserved evidence: ${replay.proposed} proposed, ${replay.deferred} deferred (not accepted memory).\n`);
+     } catch { /* an unreadable sessions root must not keep the lease held or end the shell */ }
+   }
+   if (finalizing) return;
+   // `/rewind`: per-turn file snapshots in a shadow repo under the session dir.
+   const rewindRecorder = createRewindRecorder({
+     workTree: sessionCwd,
+     dir: () => (live === undefined ? undefined : joinPath(live.dir, "rewind")),
+     enabled: () => !rewindDisabledByEnv() && leaseWatch.canPersist(),
+     onError: (message) => agentIo.onSystem?.(`${message}\n`),
+   });
+   agentIo.beforeMutation = () => rewindRecorder.beforeMutation();
+   const rewindCommand = createRewindReadlineCommand({
+     recorder: rewindRecorder,
+     hasSession: () => live !== undefined,
+     history: () => history,
+     archive: () => archive,
+
+--- src/commands/shell.ts
+@@ 3932,3995 @@
+  * Thin TTY wrapper (NOT unit-tested end-to-end): parses flags, wires IO, and
+  * runs the deterministic core.
+  *
+  * Defaults: **TUI + agent** when stdout is a TTY. Escape hatches:
+  * - `--no-tui` → classic readline shell
+  * - `--chat` → chat mode (no tools) — in the TUI too since flow 112
+  * - `--tui` is accepted for compatibility (TUI is already the default)
+  *
+  * When `--provider` is ABSENT, providers are detected and the user picks one
+  * (in-TUI picker, or readline picker on fallback). When `--provider X` is
+  * given, the picker is skipped: the model is `--model Y` if given, otherwise
+  * that provider's first detected model.
+  */
+ export interface ShellCommandRuntime {
+   issuePreparation?: { sessionId: string; launchId: string };
+   checkVersion?: () => Promise<VersionCheckResult>;
+   cacheDir?: string;
+   isTty?: boolean;
+   launchAgent?: typeof launchTuiAgentShell;
+   launchChat?: typeof launchTuiChatShell;
++  /** Session sync sender of this process; a test passes its own so no outbox outside the test is drained. */
++  startSessionSync?: typeof startSessionSyncSender;
++}
++
++/** The longest an exiting shell waits for session history to reach the Team Hub. */
++export const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;
++
++/**
++ * What a signal shutdown preserves before it releases the session: the session's
++ * finalizer, then a bounded flush of session sync. The flush comes after the
++ * finalizer, which emits `session-finalized`, and runs even when the finalizer
++ * fails; the finalizer's failure is still the caller's to see.
++ */
++export function preserveThenFlushSessionSync(
++  finalize: () => Promise<void> | undefined,
++  sessionSync: Pick<SessionSyncSender, "flush">,
++): () => Promise<void> {
++  return async () => {
++    try {
++      await finalize();
++    } finally {
++      await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
++    }
++  };
+ }
+ 
+ 
+ /** What {@link makeSignalShutdown} tears down; each part injectable for tests. */
+ export interface SignalShutdownParts {
+   readonly busBox: { current: BusClient | undefined };
+   readonly leaseBox: { current: SessionLeaseHandle | undefined };
+   readonly jobRegistryBox: { current: Pick<JobRegistry, "sweepAll"> | undefined };
+   readonly closeMcp: () => Promise<void> | undefined;
+   readonly closeReadline: () => void;
+   readonly abortTurn?: () => void;
+   /** Flow 487: runs once, first, before the turn is aborted, so a stuck call can still be described. Must not throw. */
+   readonly beforeAbort?: () => void;
+   readonly releaseLease: (lease: SessionLeaseHandle | undefined) => void;
+   readonly exit: (code: number) => void;
+   readonly preserve?: () => Promise<void>;
+   readonly cleanupTimeoutMs?: number;
+   /** Shared by every handler of one process so SIGINT/SIGTERM/SIGHUP do not each start a shutdown. */
+   readonly guard?: { startedAt: number | undefined };
+   /** A signal arriving this long after the first one forces the exit instead of being ignored. */
+
+--- src/commands/shell.ts
+@@ 4125,4167 @@
+       cwd: process.cwd(),
+       stdinTTY: process.stdin.isTTY === true,
+       stdoutTTY: process.stdout.isTTY === true,
+       env: Object.fromEntries(
+         ["TERM", "TERM_PROGRAM", "COLORTERM", "TMUX", "HERDR_ENV", "HERDR_PANE_ID", "HC_TERMINAL_ID", "SSH_TTY", "LANG"].map((k) => [k, process.env[k]]),
+       ),
+       watcherPid,
+       dir: run.dir,
+     });
+     process.on("exit", (code) => {
+       debugEvent("session.exit", { code });
+       process.stderr.write(`keryx debug log: ${run.dir}\n`);
+     });
+   }
+   // Start exactly once, before provider detection, renderer creation, or
+   // readline. Nothing below awaits this promise during startup.
+   const versionCheck = (runtime.checkVersion ?? (() => checkVersion({
+     currentVersion: packageJson.version,
+     ...(runtime.cacheDir !== undefined ? { cacheDir: runtime.cacheDir } : {}),
+   })))();
++  // Session sync (hub-session-sync 5.2): one sender per process. It ignores every run that is not interactive.
++  // Every upload outcome goes to the status feed the shells and their notices read.
++  const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)({ onOutcome: sessionSyncOutcomeObserver() });
+   const providerArg = flags.providerArg;
+   const modelArg = flags.modelArg;
+   let baseUrl = flags.baseUrl;
+   // Mode precedence: an explicit `--agent`/`--chat` flag wins; otherwise the
+   // interactive picker asks (agent-default), and the non-interactive path
+   // defaults to agent. `undefined` = "no explicit flag given".
+   let modeFlag = flags.modeFlag;
+   // `--fork` / `--take-over` (flow 271): passed to every surface's session opts.
+   const leaseFlagOpts: { fork?: boolean; takeOver?: boolean } = {
+     ...(flags.fork === true ? { fork: true } : {}),
+     ...(flags.takeOver === true ? { takeOver: true } : {}),
+   };
+ 
+   // OpenTUI path (default when TTY): OpenTUI owns the terminal from the START —
+   // NO readline is created here, so it cannot consume the terminal's responses
+   // to OpenTUI's capability queries (the flows 065/066 corruption).
+   // Provider/model come from flags, the persisted config, or an in-TUI picker.
+   // On no-TTY / absent optional dep / init failure / `--no-tui` it falls through
+   // to the readline shell below.
+   //
+
+--- src/commands/shell.ts
+@@ 4555,4596 @@
+     const tuiDetected = startup.detected;
+     startLiveCodexModels();
+     // The chat TUI's session lease (flow 271), written by `runShell` and
+     // released in the `finally` below on every exit from the TUI branch.
+     const chatLeaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
+     // The chat TUI's bus client (flow 273 T6), left in that same `finally`.
+     const chatBusBox: { current: BusClient | undefined } = { current: undefined };
+     // The tui-agent surface's session opts (flow 273 T6: carries `busName`
+     // for T7's `joinBus` wiring — see the call site below for why this is a
+     // named variable rather than an inline literal).
+     const tuiAgentSessionOpts = {
+       cwd,
+       ...(flags.continueLast === true ? { continueLast: true } : {}),
+       ...(flags.resumeId !== undefined ? { resumeId: flags.resumeId } : {}),
+       ...(flags.resumePick === true ? { pickOnStart: true } : {}),
+       // Flow 271: `--fork` / `--take-over` for the TUI's leased open (T8).
+       ...leaseFlagOpts,
+       ...(flags.name !== undefined ? { busName: flags.name } : {}),
+     };
+ 
++    // False while the full-screen shell is the whole run: it returned, or it threw. True only on the way to the readline shell.
++    let fallsThroughToReadline = false;
+     try {
+     if (surface === "tui-chat") {
+       // Chat: the SAME `runShell` the readline fallback below runs, rendered
+       // through the shared chrome.
+       const chatFactory = realMakeProvider(() => {});
+       let chatResumeId = flags.resumeId;
+       // Bare `-r` never picks a session another shell holds (§6.1, AC4). The
+       // renderer is not up yet, so the skipped-session line is held and shown
+       // in the transcript once the chat driver starts.
+       const chatNotes: string[] = [];
+       if (flags.resumePick === true && chatResumeId === undefined) {
+         chatResumeId = bareResumeTarget(cwd, (text) => {
+           chatNotes.push(text);
+         });
+       }
+       if (
+         await (runtime.launchChat ?? launchTuiChatShell)({
+           detected: tuiDetected,
+           redetect,
+           ...(tuiInitial !== undefined ? { initial: tuiInitial } : {}),
+
+--- src/commands/shell.ts
+@@ 4654,4700 @@
+         // object literal. `launchTuiAgentShell`'s own `session` option type
+         // (`src/tui/tui-shell.ts`, T7's file) does not (yet) declare
+         // `busName` — a fresh literal here would fail an excess-property
+         // check that a variable's assignability does not run, so this reaches
+         // T7's own `joinBus` wiring there without this file depending on, or
+         // needing to touch, that type's shape.
+         session: tuiAgentSessionOpts,
+         ...(flags.permissionModeFlag !== undefined ? { initialPermissionMode: flags.permissionModeFlag } : {}),
+         // Flow 329: `--guard` turns the turn guard on for THIS session only
+         // (never persisted) — `undefined` lets the TUI fall back to the
+         // persisted `ShellConfig.turnGuard.enabled` default (off).
+         ...(flags.guard === true ? { initialGuardEnabled: true } : {}),
+         ...(flags.initialPrompt !== undefined ? { takeInitialPrompt } : {}),
+         ...(runtime.issuePreparation ? { admitInitialPrompt } : {}),
+         versionCheck,
+       })
+     ) {
+       return;
+     }
+     // else: optional dep absent / init failed → fall through to the readline shell.
++    fallsThroughToReadline = true;
+     } finally {
++      // The full-screen shell finalized its session before it returned; bounded, and it never rejects.
++      await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
++      // Exiting: an upload still in flight past the flush deadline must not hold the process until its request
++      // times out. `stop` abandons it without counting a failed attempt. The readline shell stops its own.
++      if (!fallsThroughToReadline) sessionSync.stop();
+       reviewAgentsSessionOpen = false;
+       const reviewAgentsStop = await reviewAgentsHost?.close();
+       if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");
+       // The chat TUI's bus client and lease (flow 273 T6, flow 271, AC7).
+       // Idempotent: `runShell` usually released both already on its own
+       // return. Bus first, so a peer never sees presence outlive the lease.
+       chatBusBox.current?.leave();
+       chatBusBox.current = undefined;
+       releaseSessionLease(chatLeaseBox.current);
+       chatLeaseBox.current = undefined;
+       // Runs on every exit from the TUI branch — the two `return`s above and
+       // the fall-through to readline alike. Each connected server is a child
+       // process holding a pipe; on fall-through the readline path builds its
+       // own runtime, so not closing here would leave two sets alive.
+       // `mcpRuntime` is undefined when nothing ever asked for it, which is
+       // the `--chat` case.
+       if (mcpRuntime !== undefined) {
+         await mcpRuntime.close();
+         // AFTER the alternate screen is gone. Printed at start-up it lands
+         // ~170 lines before the renderer mounts and is wiped by it, so the
+
+--- src/commands/shell.ts
+@@ 4730,4770 @@
+   // Registered for TTY as well as non-TTY now. `process.exit` runs no
+   // `finally`, so Ctrl-C used to skip `mcpRuntime.close()` entirely and
+   // leave a child process per connected server behind; on a TTY there was
+   // no handler at all, so Node's default disposition did the same thing
+   // faster. This interface is created without an `output`, so it is not in
+   // terminal mode and readline raises no SIGINT of its own — there is no
+   // confirmation flow here to preserve, and the observable outcome is
+   // unchanged apart from the cleanup.
+   //
+   // `close()` is bounded (see `CLOSE_GRACE_MS`), so this cannot turn Ctrl-C
+   // into a hang.
+   const readlineAbort = new AbortController();
+   const signalGuard: { startedAt: number | undefined } = { startedAt: undefined };
+   const closeAndExit = (code: number): (() => void) =>
+     makeSignalShutdown(
+       {
+         guard: signalGuard,
+         busBox,
+         leaseBox,
+         jobRegistryBox,
+-        preserve: async () => { await finalizerBox.current?.(); },
++        preserve: preserveThenFlushSessionSync(() => finalizerBox.current?.(), sessionSync),
+         closeMcp: () => readlineMcp?.close(),
+         closeReadline: () => rl.close(),
+         beforeAbort: () => {
+           // Flow 487: Ctrl-C here is the only interrupt the readline shell has; dump what a long wait left.
+           const note = maybeDumpOnInterrupt();
+           if (note !== undefined) process.stderr.write(note);
+         },
+         abortTurn: () => readlineAbort.abort("shell shutdown"),
+         releaseLease: releaseSessionLease,
+         exit: (c) => process.exit(c),
+       },
+       code,
+     );
+   process.on("SIGINT", closeAndExit(130));
+   // SIGTERM too. Only SIGINT was handled, so `kill <pid>` — what a
+   // supervisor, a CI job or a terminal-closing window manager sends — took
+   // the default disposition and left one child process per connected
+   // server behind.
+   process.on("SIGTERM", closeAndExit(143));
+   process.on("SIGHUP", closeAndExit(129));
+
+--- src/commands/shell.ts
+@@ 5212,5237 @@
+             finalizerBox,
+           },
+           (session) => runShell(io, { ...deps, session }),
+           leaseChoiceRuntime,
+         ),
+       );
+     }
+   } finally {
+     // Every exit closes the readline session's MCP runtime (K-012). The agent
+     // branch creates it before building the tool list, and a start-up refusal
+     // thrown while the list is built — an unknown `--deny-tools` name — used to
+     // leave before the REPL's own `finally` was reached: a connected server then
+     // kept its child and pipe open, the error printed, and the shell never
+     // exited. On the normal path the REPL has already closed it, and a second
+     // `close()` finds nothing left to close.
+     try {
+       await readlineMcp?.close();
+     } catch {
+       // Exiting; a failed close must not become the last thing printed.
+     }
++    await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
++    sessionSync.stop();
+     destroy();
+     rl.close();
+   }
+ }
+
+--- src/commands/sessions.fork.test.ts
+@@ 182,209 @@
+     expect(listSessions(projectDir).length).toBe(1);
+   });
+ 
+   test("the listing marks a fork so its ancestry is visible without --json", async () => {
+     const sourceId = seedSession();
+     await runSessions(["fork", sourceId]);
+     logged = [];
+ 
+     await runSessions(["list"]);
+ 
+     expect(logged.join("\n")).toContain("↳ original work (fork)");
+   });
+ 
+   test("the listing is a tree: a fork of a fork sits under its own parent, one level deeper", async () => {
+     const sourceId = seedSession();
+     await runSessions(["fork", sourceId, "--title", "child"]);
+     const child = listSessions(projectDir).find((summary) => summary.title === "child")!;
+     await runSessions(["fork", child.id, "--title", "grandchild"]);
+     logged = [];
+     await runSessions(["list"]);
+-    const titles = logged.filter((line) => /original work|child/.test(line)).map((line) => line.slice(69)); // the TITLE column: ID 10 + UPDATED 22 + MSGS 6 + LIVE 7 + MODEL 24
++    const titles = logged.filter((line) => /original work|child/.test(line)).map((line) => line.slice(79)); // the TITLE column: ID 10 + UPDATED 22 + MSGS 6 + LIVE 7 + MODEL 24 + SYNC 10
+     expect(titles).toEqual(["original work", "↳ child", "  ↳ grandchild"]);
+   });
+   test("help mentions fork", async () => {
+     await runSessions(["--help"]);
+     expect(logged.join("\n")).toContain("keryx sessions fork");
+   });
+ });
+
+--- src/commands/sessions.list.test.ts
+@@ 1,38 @@
+ // `keryx sessions list` — the LIVE column and the `live` JSON field (flow 271, AC10).
+ //
+ // A session leased by a heartbeating shell reads `live`, one whose holder is on
+ // this host with a live pid but an old heartbeat reads `stale`, and an unleased
+ // one reads blank / null. The lease state is produced by writing `owner.json`
+ // directly, so no timer or second process is involved.
+ //
+ // Isolation: every test points `KERYX_DATA_DIR` at a fresh temp directory, so
+ // nothing here reads or writes the developer's real sessions.
+-import { randomUUID } from "node:crypto";
++import { createHash, randomUUID } from "node:crypto";
+ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+ import { hostname, tmpdir } from "node:os";
+ import path from "node:path";
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+-import { createSession, shortSessionId } from "../session";
++import { createSession, sessionDir, shortSessionId } from "../session";
+ import { SESSION_LEASE_STALE_MS, sessionLeasePath, type SessionLeaseOwner } from "../session/lease";
++import { enqueueOutboxEntry, recordOutboxBlocked, recordOutboxFailure } from "../session/sync/outbox";
++import { SESSION_SYNC_STATE_FILE, writeSessionSyncState, writeSessionSyncStop } from "../session/sync/state";
+ import { sessionsCommand } from "./sessions";
+ 
+ let dataDir: string;
+ let projectDir: string;
+ let previousDataDir: string | undefined;
+ let logged: string[];
+ let restoreLog: () => void;
+ 
+ function captureConsole(): () => void {
+   const originalLog = console.log;
+   console.log = (...args: unknown[]) => {
+     logged.push(args.map(String).join(" "));
+   };
+   return () => {
+     console.log = originalLog;
+   };
+ }
+ 
+ beforeEach(() => {
+   dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-list-data-")));
+
+--- src/commands/sessions.list.test.ts
+@@ 162,319 @@
+     expect(process.exitCode).toBe(0);
+   });
+ 
+   test("a title with escape, bidi or zero-width characters is printed escaped, never raw", async () => {
+     const id = seedSession("fork \u001b[2J\u202eevil\u200b");
+ 
+     await runSessions(["list"]);
+ 
+     const row = logged.find((line) => line.startsWith(shortSessionId(id))) as string;
+     expect(row).toBeDefined();
+     // eslint-disable-next-line no-control-regex -- the point is that no control character reaches the terminal
+     expect(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(row)).toBe(false);
+     expect(row).toContain("fork ");
+   });
+ 
+   test("help describes the LIVE column", async () => {
+     await runSessions(["--help"]);
+     expect(logged.join("\n")).toContain("LIVE");
+   });
+ });
++
++// The SYNC column and the `sync` JSON field (hub-session-sync 7). The states are
++// produced by the real outbox and sync-state writers; no Hub is involved because
++// a listing reads files only.
++describe("keryx sessions list — SYNC", () => {
++  const SYNCED = { hubUrl: "https://hub.example", hubProjectId: "project-1", hubSessionId: "hub-session-1", generation: 0, seq: 2, contextVersion: 1, prefixDigest: "a".repeat(64) };
++  const NEXT = "2030-01-01T00:15:00.000Z";
++  const dirOf = (id: string): string => sessionDir(projectDir, id);
++  const queue = (id: string): void => {
++    enqueueOutboxEntry({ sessionId: id, sessionDir: dirOf(id), projectPath: projectDir });
++  };
++
++  function seedEveryState(): Record<"none" | "pending" | "synced" | "retrying" | "failing" | "blocked" | "stopped", string> {
++    const ids = {
++      none: seedSession("never synced"),
++      pending: seedSession("waits to be sent"),
++      synced: seedSession("on the hub"),
++      retrying: seedSession("failed once"),
++      failing: seedSession("keeps failing"),
++      blocked: seedSession("no token"),
++      stopped: seedSession("deleted there"),
++    };
++    queue(ids.pending);
++    writeSessionSyncState(dirOf(ids.synced), SYNCED);
++    queue(ids.retrying);
++    recordOutboxFailure(dirOf(ids.retrying), "retrying", { code: "transport", message: "the Hub did not answer", nextAttemptAt: NEXT });
++    queue(ids.failing);
++    recordOutboxFailure(dirOf(ids.failing), "failing", { code: "not-found", message: "the Hub does not know this session", nextAttemptAt: NEXT });
++    queue(ids.blocked);
++    recordOutboxBlocked(dirOf(ids.blocked), { code: "token-missing", message: "the token variable is not set", nextAttemptAt: NEXT });
++    writeSessionSyncState(dirOf(ids.stopped), SYNCED);
++    writeSessionSyncStop(dirOf(ids.stopped), { code: "session-deleted", message: "deleted on the Hub" });
++    return ids;
++  }
++
++  test("the table shows the state in a SYNC column between MODEL and TITLE, blank for a session that never synced", async () => {
++    const ids = seedEveryState();
++
++    await runSessions(["list"]);
++
++    const header = logged.find((line) => line.startsWith("ID")) as string;
++    const modelCol = header.indexOf("MODEL");
++    const syncCol = header.indexOf("SYNC");
++    const titleCol = header.indexOf("TITLE");
++    expect(syncCol).toBeGreaterThan(modelCol);
++    expect(titleCol).toBeGreaterThan(syncCol);
++    for (const [state, id] of Object.entries(ids)) {
++      const row = logged.find((line) => line.startsWith(shortSessionId(id))) as string;
++      expect(row).toBeDefined();
++      expect(row.slice(syncCol, titleCol).trim()).toBe(state === "none" ? "" : state);
++    }
++  });
++
++  test("failing, blocked and stopped have a second line with the reason and the last error; the other states have none", async () => {
++    const ids = seedEveryState();
++
++    await runSessions(["list"]);
++
++    const under = (id: string): string | undefined => {
++      const next = logged[logged.findIndex((line) => line.startsWith(shortSessionId(id))) + 1];
++      return next !== undefined && next.trimStart().startsWith("! sync") ? next.trim() : undefined;
++    };
++    expect(under(ids.failing)).toBe("! sync failing: not-found: the Hub does not know this session");
++    expect(under(ids.blocked)).toBe("! sync blocked: token-missing: the token variable is not set");
++    expect(under(ids.stopped)).toBe("! sync stopped: session-deleted: deleted on the Hub");
++    for (const quiet of [ids.none, ids.pending, ids.synced, ids.retrying]) expect(under(quiet)).toBeUndefined();
++    expect(logged.filter((line) => line.includes("! sync"))).toHaveLength(3);
++  });
++
++  test("--json carries sync: null for a session that never synced and { state, reason, detail, attempts, at } otherwise", async () => {
++    const ids = seedEveryState();
++
++    await runSessions(["list", "--json"]);
++
++    const payload = JSON.parse(logged.join("\n")) as { sessions: { id: string; sync: Record<string, unknown> | null }[] };
++    const sync = new Map(payload.sessions.map((row) => [row.id, row.sync]));
++    expect(payload.sessions.every((row) => "sync" in row)).toBe(true);
++    expect(sync.get(ids.none)).toBeNull();
++    expect(sync.get(ids.pending)).toMatchObject({ state: "pending", attempts: 0 });
++    expect(Object.keys(sync.get(ids.pending)!)).toEqual(["state", "attempts", "at"]);
++    expect(sync.get(ids.synced)).toMatchObject({ state: "synced" });
++    expect(sync.get(ids.retrying)).toMatchObject({ state: "retrying", reason: "transport", detail: "the Hub did not answer", attempts: 1 });
++    expect(sync.get(ids.failing)).toMatchObject({ state: "failing", reason: "not-found", detail: "the Hub does not know this session", attempts: 1 });
++    expect(Object.keys(sync.get(ids.failing)!)).toEqual(["state", "reason", "detail", "attempts", "at"]);
++    expect(sync.get(ids.blocked)).toMatchObject({ state: "blocked", reason: "token-missing", detail: "the token variable is not set", attempts: 0 });
++    expect(sync.get(ids.stopped)).toMatchObject({ state: "stopped", reason: "session-deleted", detail: "deleted on the Hub" });
++    for (const value of sync.values()) {
++      if (value !== null) expect(typeof value.at).toBe("string");
++    }
++  });
++
++  test("a sync state or an outbox entry that cannot be read does not fail the listing: the session reads as never synced", async () => {
++    const ids = seedEveryState();
++    writeFileSync(path.join(dirOf(ids.synced), SESSION_SYNC_STATE_FILE), "{ not json");
++    const entryFile = path.join(dataDir, "sync", "outbox", `${createHash("sha256").update(dirOf(ids.pending)).digest("hex")}.json`);
++    writeFileSync(entryFile, "[1, 2");
++
++    await runSessions(["list"]);
++    const header = logged.find((line) => line.startsWith("ID")) as string;
++    const cell = (id: string): string =>
++      (logged.find((line) => line.startsWith(shortSessionId(id))) as string).slice(header.indexOf("SYNC"), header.indexOf("TITLE")).trim();
++    expect(cell(ids.synced)).toBe("");
++    expect(cell(ids.pending)).toBe("");
++    expect(cell(ids.failing)).toBe("failing");
++
++    logged = [];
++    await runSessions(["list", "--json"]);
++    const payload = JSON.parse(logged.join("\n")) as { sessions: { id: string; sync: unknown }[] };
++    expect(payload.sessions).toHaveLength(7);
++    expect(payload.sessions.find((row) => row.id === ids.synced)?.sync).toBeNull();
++    expect(payload.sessions.find((row) => row.id === ids.pending)?.sync).toBeNull();
++    expect(process.exitCode).toBe(0);
++  });
++
++  test("an error message with escape or bidi characters is printed escaped under the row, never raw", async () => {
++    const id = seedSession("hostile error");
++    queue(id);
++    recordOutboxFailure(dirOf(id), "failing", { code: "transport", message: "refused \u001b[2J\u202eby the peer", nextAttemptAt: NEXT });
++
++    await runSessions(["list"]);
++
++    const line = logged.find((candidate) => candidate.includes("! sync failing")) as string;
++    expect(line).toBeDefined();
++    // eslint-disable-next-line no-control-regex -- the point is that no control character reaches the terminal
++    expect(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(line)).toBe(false);
++    expect(line).toContain("transport: refused ");
++  });
++
++  test("help describes the SYNC column, its states and the sync subcommand", async () => {
++    await runSessions(["--help"]);
++    const help = logged.join("\n");
++    expect(help).toContain("keryx sessions sync [<id>] [--json]");
++    expect(help).toContain("SYNC");
++    for (const state of ["pending", "synced", "retrying", "failing", "blocked", "stopped"]) expect(help).toContain(`"${state}"`);
++    for (const mode of ["off", "manual", "auto"]) expect(help).toContain(mode);
++    expect(help).toContain("checkout root");
++  });
++});
+
+--- src/commands/sessions.sync.test.ts
+@@ 1,600 @@
++// `keryx sessions sync [<id>] [--json]` against the real Hub application in this
++// process. Faults are put around the transport only; the binding is either the
++// trusted copy the real resolver reads or a fixed one for the test's checkout.
++//
++// Isolation: every test has its own data directory and checkout under a temp
++// root; the one test that goes through `sessionsCommand` points
++// `KERYX_DATA_DIR` at such a directory.
++import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
++import { createHash } from "node:crypto";
++import { mkdirSync, writeFileSync } from "node:fs";
++import path from "node:path";
++import { hubSessionSyncSettingsPath, projectSessionSyncSettingsPath, syncedSessionPath } from "../hub/session-sync/contract";
++import { bearer, origin } from "../hub/session-sync/hub-harness.test-support";
++import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
++import { shortSessionId } from "../session";
++import { OUTBOX_BACKOFF_CAP_MS, enqueueOutboxEntry, listOutboxEntries, readOutboxEntry, recordOutboxFailure } from "../session/sync/outbox";
++import { hubBindingResolver, type SessionSyncBinding } from "../session/sync/sender";
++import {
++  FIXTURE_TOKEN_ENV,
++  expectHubEqualsLocal,
++  hubSessionIds,
++  patchSummary,
++  syncWire,
++  syncWorld,
++  turns,
++  workspace,
++  type LocalSession,
++  type SyncWorld,
++  type Wire,
++  type Workspace,
++} from "../session/sync/sender.test-support";
++import { readSessionSyncState } from "../session/sync/state";
++import { sessionsCommand } from "./sessions";
++import { sessionsSyncCommand, type SessionsSyncDeps } from "./sessions-sync";
++
++type Run = { code: number; out: string[]; err: string[]; text: string; wire: Wire };
++
++const workspaces: Workspace[] = [];
++/** Everything any run printed, with the secrets that must not be in it. */
++const printed: string[] = [];
++const secrets = new Set<string>();
++
++function space(): Workspace {
++  const ws = workspace("keryx-sessions-sync-");
++  workspaces.push(ws);
++  return ws;
++}
++
++/** Runs the command in `ws.cwd`, bound in `mode` (or not connected when `mode` is undefined). */
++async function run(w: SyncWorld, ws: Workspace, mode: SessionSyncBinding["mode"] | undefined, args: string[], overrides: SessionsSyncDeps = {}): Promise<Run> {
++  const wire = syncWire(w.h);
++  const out: string[] = [];
++  const err: string[] = [];
++  secrets.add(w.token.value);
++  secrets.add(w.h.config.operatorToken);
++  const code = await sessionsSyncCommand(args, {
++    cwd: ws.cwd,
++    dataDir: ws.dataDir,
++    env: w.env(),
++    fetch: wire.fetch,
++    now: () => new Date(w.h.now()),
++    random: () => 0,
++    collectGitState: async () => undefined,
++    machineLabel: "fixture-laptop",
++    resolveBinding: async (projectPath) => (mode !== undefined && projectPath === ws.cwd ? w.binding(mode) : undefined),
++    write: (line) => { out.push(line); },
++    writeError: (line) => { err.push(line); },
++    ...overrides,
++  });
++  printed.push(...out, ...err);
++  return { code, out, err, text: out.join("\n"), wire };
++}
++
++const refOf = (local: LocalSession) => ({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
++const queue = (ws: Workspace, local: LocalSession) => enqueueOutboxEntry(refOf(local), ws.dataDir);
++const entryOf = (ws: Workspace, local: LocalSession) => readOutboxEntry(local.dir, ws.dataDir);
++const queued = (ws: Workspace): string[] => listOutboxEntries(ws.dataDir).entries.map((entry) => entry.sessionId);
++/** The line of the answer that belongs to `local`. */
++const lineOf = (result: Run, local: LocalSession): string => {
++  const line = result.out.find((candidate) => candidate.startsWith(shortSessionId(local.id)));
++  expect(line).toBeDefined();
++  return line!;
++};
++type Json = { schemaVersion: number; project: string; mode: string; results: Record<string, unknown>[]; refusal?: { code: string; message: string } };
++const jsonOf = (result: Run): Json => JSON.parse(result.text) as Json;
++
++beforeAll(() => setEntropyBackendEnabledForTests(true));
++afterAll(() => resetEntropyGateForTests());
++afterEach(() => {
++  // AC13: no token value in anything the command printed, on either stream, in either format.
++  const all = printed.splice(0).join("\n");
++  for (const secret of secrets) expect(all).not.toContain(secret);
++  for (const ws of workspaces.splice(0)) {
++    for (const secret of secrets) expect(ws.syncFilesText()).not.toContain(secret);
++    ws.cleanup();
++  }
++});
++
++describe("keryx sessions sync: when it refuses to start", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sessions-sync-off-"); });
++  afterAll(() => w?.h.close());
++
++  test("off, an unrecognised mode and a checkout that is not connected: the message says so, exit 1, no request, the outbox untouched (AC1)", async () => {
++    const ws = space();
++    const cacheRoot = path.join(ws.root, "hub-cache");
++    mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
++    // The trusted binding copy, where `keryx hub connect` writes it for this directory.
++    const bind = (sessionSync: unknown): void => {
++      const name = `${createHash("sha256").update(path.resolve(ws.cwd)).digest("hex")}.json`;
++      writeFileSync(path.join(cacheRoot, "bindings", name), JSON.stringify({
++        url: origin, projectId: w.projectId, checkoutId: "checkout-1", tokenEnv: FIXTURE_TOKEN_ENV, ...(sessionSync !== undefined ? { sessionSync } : {}),
++      }));
++    };
++    const local = ws.session();
++    local.write(turns(2));
++    const before = queue(ws, local);
++    const real = { resolveBinding: hubBindingResolver({ cacheRoot }) };
++
++    const silent = async (args: string[], code: string, words: string): Promise<void> => {
++      const result = await run(w, ws, undefined, args, real);
++      expect(result.code).toBe(1);
++      expect(result.text).toContain("Session sync is off");
++      expect(result.text).toContain(words);
++      expect(result.text).toContain("Nothing was sent");
++      expect(result.text).toContain("keryx hub session-sync manual");
++      expect(result.err).toEqual([]);
++      expect(result.wire.log).toEqual([]);
++      expect(entryOf(ws, local)).toEqual(before);
++      expect(readSessionSyncState(local.dir)).toBeUndefined();
++      const json = await run(w, ws, undefined, [...args, "--json"], real);
++      expect(json.code).toBe(1);
++      expect(jsonOf(json)).toMatchObject({ schemaVersion: 1, project: ws.cwd, mode: "off", results: [], refusal: { code } });
++      expect(json.wire.log).toEqual([]);
++    };
++
++    await silent([], "not-connected", "keryx hub connect");
++    await silent([local.id], "not-connected", "keryx hub connect");
++    for (const stored of [undefined, "off", "always"]) {
++      bind(stored);
++      await silent([], "sync-off", "off for this checkout");
++      await silent([local.id], "sync-off", "off for this checkout");
++    }
++
++    // The same binding file with the mode `manual` sends, so the silence above is the mode's doing.
++    bind("manual");
++    const sent = await run(w, ws, undefined, [], real);
++    expect(sent.code).toBe(0);
++    expect(lineOf(sent, local)).toContain("sent 2 lines (appended)");
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("a binding that is there and cannot be read: said so, not reported as not connected, exit 1, no request, the outbox untouched", async () => {
++    const ws = space();
++    const cacheRoot = path.join(ws.root, "hub-cache");
++    mkdirSync(path.join(cacheRoot, "bindings"), { recursive: true });
++    writeFileSync(path.join(cacheRoot, "bindings", `${createHash("sha256").update(path.resolve(ws.cwd)).digest("hex")}.json`), "{ not json");
++    const local = ws.session();
++    local.write(turns(2));
++    const before = queue(ws, local);
++    const real = { resolveBinding: hubBindingResolver({ cacheRoot }) };
++    for (const args of [[], [local.id]]) {
++      const result = await run(w, ws, undefined, args, real);
++      expect(result.code).toBe(1);
++      expect(result.text).toContain("cannot be read");
++      expect(result.text).toContain("Nothing was sent");
++      expect(result.text).not.toContain("not connected");
++      expect(result.wire.log).toEqual([]);
++      expect(jsonOf(await run(w, ws, undefined, [...args, "--json"], real))).toMatchObject({ mode: "off", results: [], refusal: { code: "binding-unreadable" } });
++    }
++    expect(entryOf(ws, local)).toEqual(before);
++  });
++
++  test("an unknown flag is refused by name, and a second id or a short flag prints the usage with exit 1; nothing is sent", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(2));
++    queue(ws, local);
++    expect(run(w, ws, "auto", ["--force"])).rejects.toThrow(/--force/);
++    for (const args of [[local.id, "another"], ["-j"]]) {
++      const result = await run(w, ws, "auto", args);
++      expect(result.code).toBe(1);
++      expect(result.err).toEqual(["Usage: keryx sessions sync [<id>] [--json]"]);
++      expect(result.out).toEqual([]);
++      expect(result.wire.log).toEqual([]);
++    }
++    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
++  });
++
++  test("an id no session of this project has: exit 1, the message names it, no request", async () => {
++    const ws = space();
++    const elsewhere = ws.session({ cwd: ws.checkout("another-project") });
++    elsewhere.write(turns(2));
++    for (const id of ["no-such-session", elsewhere.id]) {
++      const result = await run(w, ws, "manual", [id]);
++      expect(result.code).toBe(1);
++      expect(result.text).toContain(`No session "${id}" in this project`);
++      expect(result.wire.log).toEqual([]);
++      expect(jsonOf(await run(w, ws, "manual", [id, "--json"]))).toMatchObject({ mode: "manual", results: [], refusal: { code: "unknown-session" } });
++    }
++    expect(readSessionSyncState(elsewhere.dir)).toBeUndefined();
++  });
++
++  test("through `keryx sessions sync`: the subcommand is dispatched and a refusal sets the process exit code", async () => {
++    const ws = space();
++    const previous = { dataDir: process.env.KERYX_DATA_DIR, cwd: process.cwd(), log: console.log };
++    const logged: string[] = [];
++    process.env.KERYX_DATA_DIR = ws.dataDir;
++    process.chdir(ws.cwd);
++    console.log = (...values: unknown[]) => { logged.push(values.map(String).join(" ")); };
++    try {
++      process.exitCode = 0;
++      // The temp checkout was never connected to a Hub.
++      await sessionsCommand(["sync"]);
++      expect(process.exitCode).toBe(1);
++      expect(logged.join("\n")).toContain("Session sync is off");
++      expect(logged.join("\n")).toContain("not connected to a Team Hub");
++    } finally {
++      console.log = previous.log;
++      process.chdir(previous.cwd);
++      if (previous.dataDir === undefined) delete process.env.KERYX_DATA_DIR;
++      else process.env.KERYX_DATA_DIR = previous.dataDir;
++      process.exitCode = 0;
++    }
++  });
++});
++
++describe("keryx sessions sync: what it sends", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sessions-sync-send-"); });
++  afterAll(() => w?.h.close());
++
++  test("without an id and nothing waiting: it says so, exit 0, no request", async () => {
++    const ws = space();
++    const idle = ws.session();
++    idle.write(turns(2));
++    for (const mode of ["manual", "auto"] as const) {
++      const result = await run(w, ws, mode, []);
++      expect(result.code).toBe(0);
++      expect(result.out).toEqual(["Nothing to sync: no session of this project has unsent history."]);
++      expect(result.wire.log).toEqual([]);
++      const json = await run(w, ws, mode, ["--json"]);
++      expect(json.code).toBe(0);
++      expect(jsonOf(json)).toEqual({ schemaVersion: 1, project: ws.cwd, mode, results: [] });
++    }
++    expect(readSessionSyncState(idle.dir)).toBeUndefined();
++  });
++
++  test("without an id: every queued session of this project is sent whatever its backoff, and no other project's (AC9)", async () => {
++    const ws = space();
++    const fresh = ws.session();
++    fresh.write(turns(3));
++    const waiting = ws.session();
++    waiting.write(turns(1));
++    const unqueued = ws.session();
++    unqueued.write(turns(2));
++    const other = ws.session({ cwd: ws.checkout("another-project") });
++    other.write(turns(2));
++    for (const local of [fresh, waiting, other]) queue(ws, local);
++    // One of them failed before and is not due for a long time.
++    recordOutboxFailure(waiting.dir, "failing", { code: "transport", message: "earlier", nextAttemptAt: new Date(w.h.now() + OUTBOX_BACKOFF_CAP_MS).toISOString() }, ws.dataDir);
++
++    const result = await run(w, ws, "manual", []);
++    expect(result.code).toBe(0);
++    expect(result.out).toHaveLength(2);
++    expect(lineOf(result, fresh)).toContain("sent 3 lines (appended)");
++    expect(lineOf(result, waiting)).toContain("sent 1 line (appended)");
++    await expectHubEqualsLocal(w, fresh);
++    await expectHubEqualsLocal(w, waiting);
++    // What was not queued and what belongs to another project stays where it was.
++    expect(queued(ws)).toEqual([other.id]);
++    expect(readSessionSyncState(other.dir)).toBeUndefined();
++    expect(readSessionSyncState(unqueued.dir)).toBeUndefined();
++    expect(result.wire.sent("synced-sessions")).toHaveLength(2);
++
++    const again = await run(w, ws, "manual", []);
++    expect(again.out).toEqual(["Nothing to sync: no session of this project has unsent history."]);
++    expect(again.wire.log).toEqual([]);
++  });
++
++  test("with an id: a session that is not queued is sent; then up to date, a context-only change and a rewrite each say what happened", async () => {
++    const ws = space();
++    const local = ws.session();
++    const archive = turns(6);
++    local.write(archive, archive.slice(4));
++    expect(queued(ws)).toEqual([]);
++
++    // The full id, with no outbox entry.
++    const first = await run(w, ws, "manual", [local.id]);
++    expect(first.code).toBe(0);
++    expect(first.out).toHaveLength(1);
++    expect(lineOf(first, local)).toContain("sent 6 lines (appended)");
++    await expectHubEqualsLocal(w, local);
++
++    // The short id: nothing changed.
++    const same = await run(w, ws, "manual", [shortSessionId(local.id)]);
++    expect(same.code).toBe(0);
++    expect(lineOf(same, local)).toContain("up to date");
++    expect(same.wire.mutations()).toEqual([]);
++
++    // A unique prefix of the id: the context window alone changed.
++    local.write(archive, [{ role: "user", content: "[Compacted] a shorter window" }, ...archive.slice(5)]);
++    const context = await run(w, ws, "manual", [local.id.slice(0, 6)]);
++    expect(context.code).toBe(0);
++    expect(lineOf(context, local)).toContain("sent 0 lines (context window updated)");
++    expect(context.wire.mutations().map((exchange) => exchange.route)).toEqual(["context"]);
++
++    // An earlier line was rewritten: the history is replaced under the next generation.
++    const rewritten = turns(4);
++    rewritten[1] = { role: "assistant", content: "turn 1, said differently" };
++    local.write(rewritten);
++    const replaced = await run(w, ws, "manual", [local.id]);
++    expect(replaced.code).toBe(0);
++    expect(lineOf(replaced, local)).toContain("sent 4 lines (replaced under generation 1)");
++    expect(replaced.wire.mutations().map((exchange) => exchange.route)).toEqual(["replace"]);
++    await expectHubEqualsLocal(w, local);
++    expect(queued(ws)).toEqual([]);
++  });
++
++  test("--json: one object with schemaVersion, the project, the mode and one result per session, keys in a fixed order", async () => {
++    const ws = space();
++    const local = ws.session({ title: "A fixture title" });
++    local.write(turns(3));
++    queue(ws, local);
++
++    const result = await run(w, ws, "auto", ["--json"]);
++    expect(result.code).toBe(0);
++    expect(result.out).toHaveLength(1);
++    const payload = jsonOf(result);
++    const state = readSessionSyncState(local.dir)!;
++    expect(Object.keys(payload)).toEqual(["schemaVersion", "project", "mode", "results"]);
++    expect(payload).toMatchObject({ schemaVersion: 1, project: ws.cwd, mode: "auto" });
++    expect(payload.results).toEqual([{
++      sessionId: local.id, shortId: shortSessionId(local.id), title: "A fixture title", outcome: "synced",
++      hubSessionId: state.hubSessionId, mode: "append", linesSent: 3, contextSent: true, generation: 0, seq: 3, contextVersion: 1,
++    }]);
++    expect(Object.keys(payload.results[0]!)).toEqual([
++      "sessionId", "shortId", "title", "outcome", "hubSessionId", "mode", "linesSent", "contextSent", "generation", "seq", "contextVersion",
++    ]);
++    // The table form of the same session carries the title.
++    const line = lineOf(await run(w, ws, "auto", [local.id]), local);
++    expect(line).toBe(`${shortSessionId(local.id)}  A fixture title  up to date`);
++  });
++
++  test("a title with escape or bidi characters is printed escaped, never raw", async () => {
++    const ws = space();
++    const local = ws.session({ title: "evil \u001b[2J\u202etitle" });
++    local.write(turns(2));
++    const line = lineOf(await run(w, ws, "manual", [local.id]), local);
++    // eslint-disable-next-line no-control-regex -- the point is that no control character reaches the terminal
++    expect(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e]/.test(line)).toBe(false);
++    expect(line).toContain("evil ");
++    expect(line).toContain("sent 2 lines (appended)");
++  });
++
++  test("a session of an unattended run or of an external agent is refused in manual and in auto, with no request (AC10)", async () => {
++    const ws = space();
++    const unattended = ws.session();
++    unattended.write(turns(2));
++    patchSummary(unattended.dir, { runMode: "unattended" });
++    const external = ws.session({ provider: "acp:fixture-agent" });
++    external.write(turns(2));
++    const interactive = ws.session();
++    interactive.write(turns(2));
++
++    for (const mode of ["manual", "auto"] as const) {
++      for (const [local, runKind] of [[unattended, "unattended"], [external, "external-agent"]] as const) {
++        const result = await run(w, ws, mode, [local.id]);
++        expect(result.code).toBe(1);
++        expect(lineOf(result, local)).toContain(`not sent (${runKind})`);
++        expect(result.wire.log).toEqual([]);
++        expect(readSessionSyncState(local.dir)).toBeUndefined();
++        expect(jsonOf(await run(w, ws, mode, [local.id, "--json"])).results).toMatchObject([{ sessionId: local.id, outcome: "refused", runKind }]);
++      }
++      // Queued by hand: the bare command refuses both, drops their entries and still sends the interactive one.
++      for (const local of [unattended, external, interactive]) queue(ws, local);
++      interactive.write(turns(interactive.handle().summary.messageCount + 1));
++      const all = await run(w, ws, mode, []);
++      expect(all.code).toBe(1);
++      expect(lineOf(all, unattended)).toContain("not sent (unattended)");
++      expect(lineOf(all, external)).toContain("not sent (external-agent)");
++      expect(lineOf(all, interactive)).toContain("(appended)");
++      expect(queued(ws)).toEqual([]);
++      expect(await hubSessionIds(w)).not.toContain(unattended.id);
++      expect(all.wire.sent("synced-sessions").length + all.wire.sent("append").length).toBeGreaterThan(0);
++      expect(all.wire.mutations().every((exchange) => JSON.stringify(exchange.body).includes(external.id) === false)).toBe(true);
++    }
++    await expectHubEqualsLocal(w, interactive);
++    expect(readSessionSyncState(unattended.dir)).toBeUndefined();
++    expect(readSessionSyncState(external.dir)).toBeUndefined();
++  });
++});
++
++describe("keryx sessions sync: when a session is not sent", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sessions-sync-fail-"); });
++  afterAll(() => w?.h.close());
++
++  const setHub = async (enabled: boolean): Promise<void> => {
++    expect((await w.h.call(hubSessionSyncSettingsPath(), "POST", w.operator, { enabled })).status).toBe(200);
++  };
++  const setProject = async (enabled: boolean): Promise<void> => {
++    expect((await w.h.call(projectSessionSyncSettingsPath(w.projectId), "POST", w.operator, { enabled })).status).toBe(200);
++  };
++
++  test("no token: blocked, the line names the environment variable and not a value, no request, exit 1 (AC13)", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(2));
++    queue(ws, local);
++    const result = await run(w, ws, "manual", [], { env: {} });
++    expect(result.code).toBe(1);
++    const line = lineOf(result, local);
++    expect(line).toContain("blocked (token-missing)");
++    expect(line).toContain(`Set the environment variable ${FIXTURE_TOKEN_ENV} to your personal Hub token.`);
++    expect(result.wire.log).toEqual([]);
++    expect(entryOf(ws, local)).toMatchObject({ status: "blocked", attempts: 0, lastError: { code: "token-missing" } });
++    const json = jsonOf(await run(w, ws, "manual", ["--json"], { env: {} }));
++    expect(json.results).toMatchObject([{ sessionId: local.id, outcome: "blocked", reason: "token-missing", tokenEnv: FIXTURE_TOKEN_ENV }]);
++
++    // A session that was not queued is blocked the same way and is not put in the outbox by the failure.
++    const direct = ws.session();
++    direct.write(turns(2));
++    expect((await run(w, ws, "manual", [direct.id], { env: {} })).code).toBe(1);
++    expect(entryOf(ws, direct)).toBeUndefined();
++
++    // With the token set the same command sends it.
++    const sent = await run(w, ws, "manual", []);
++    expect(sent.code).toBe(0);
++    expect(entryOf(ws, local)).toBeUndefined();
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("a shared credential: blocked, the line says a personal token from the Hub web application is needed, no session data is sent", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(2));
++    const result = await run(w, ws, "auto", [local.id], { env: { [FIXTURE_TOKEN_ENV]: w.h.config.operatorToken } });
++    expect(result.code).toBe(1);
++    const line = lineOf(result, local);
++    expect(line).toContain("blocked (personal-identity-required)");
++    expect(line).toContain("Hub web application under your own sign-in");
++    expect(line).toContain(FIXTURE_TOKEN_ENV);
++    expect(result.wire.mutations()).toEqual([]);
++    expect(readSessionSyncState(local.dir)).toBeUndefined();
++  });
++
++  test("disabled by the administrator: the line says for the Hub, for the project, or neither when that cannot be told", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(2));
++    expect((await run(w, ws, "manual", [local.id])).code).toBe(0);
++    local.write(turns(3));
++
++    await setHub(false);
++    try {
++      const result = await run(w, ws, "manual", [local.id]);
++      expect(result.code).toBe(1);
++      expect(lineOf(result, local)).toContain("blocked (sync-disabled-hub)");
++      expect(lineOf(result, local)).toContain("Ask the Hub administrator to enable session sync for the Hub.");
++      expect(result.wire.mutations()).toEqual([]);
++    } finally {
++      await setHub(true);
++    }
++
++    await setProject(false);
++    try {
++      const result = await run(w, ws, "manual", [local.id]);
++      expect(result.code).toBe(1);
++      expect(lineOf(result, local)).toContain("blocked (sync-disabled-project)");
++      expect(lineOf(result, local)).toContain("Ask the Hub administrator to enable session sync for this project.");
++      expect(result.wire.mutations()).toEqual([]);
++    } finally {
++      await setProject(true);
++    }
++
++    // Disabled between the settings read and the upload, and the settings cannot be read again: which side is unknown.
++    const wire = syncWire(w.h);
++    const settingsReads = (): number => wire.log.filter((exchange) => exchange.route === "settings").length;
++    wire.hooks.push(async (exchange) => { if (exchange.route === "append") await setHub(false); });
++    wire.faults.push({ when: (exchange) => exchange.route === "settings" && settingsReads() > 1, kind: "before", times: 100 });
++    try {
++      const result = await run(w, ws, "manual", [local.id], { fetch: wire.fetch });
++      expect(result.code).toBe(1);
++      const line = lineOf(result, local);
++      expect(line).toContain("blocked (sync-disabled)");
++      expect(line).toContain("Ask the Hub administrator whether session sync is disabled for the Hub or for this project.");
++      expect(line).not.toContain("sync-disabled-hub");
++      expect(line).not.toContain("sync-disabled-project");
++    } finally {
++      await setHub(true);
++    }
++
++    const sent = await run(w, ws, "manual", [local.id]);
++    expect(sent.code).toBe(0);
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("the Hub does not answer: failed, tried again later, the queued entry counts the attempt, and a later run sends without a duplicate (AC14)", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(3));
++    queue(ws, local);
++    const wire = syncWire(w.h);
++    // The Hub takes the lines and every reply is lost; the transport error text carries the token.
++    wire.faults.push({ when: (exchange) => exchange.route === "append", kind: "after", times: 3, message: `lost Authorization: Bearer ${w.token.value}` });
++
++    const result = await run(w, ws, "manual", [], { fetch: wire.fetch });
++    expect(result.code).toBe(1);
++    const line = lineOf(result, local);
++    expect(line).toContain("failed (transport)");
++    expect(line).toContain("It is tried again later.");
++    expect(wire.sent("append").map((exchange) => exchange.status)).toEqual([200, 200, 200]);
++    expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts: 1, lastError: { code: "transport" } });
++    const json = jsonOf(await run(w, ws, "manual", ["--json"], { fetch: async () => { throw new TypeError("connection refused"); } }));
++    expect(json.results).toMatchObject([{ sessionId: local.id, outcome: "failed", code: "transport", retryable: true }]);
++    expect(entryOf(ws, local)).toMatchObject({ status: "retrying", attempts: 2 });
++
++    // The backoff does not hold the command back, and the lines the Hub already has are not added twice.
++    const sent = await run(w, ws, "manual", []);
++    expect(sent.code).toBe(0);
++    expect(entryOf(ws, local)).toBeUndefined();
++    await expectHubEqualsLocal(w, local);
++  });
++
++  test("deleted on the Hub: stopped with the reason, exit 1, and no later run creates it again (AC7)", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(2));
++    expect((await run(w, ws, "auto", [local.id])).code).toBe(0);
++    const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
++    expect((await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "DELETE", bearer(w.token.value))).status).toBe(200);
++    const listed = await hubSessionIds(w);
++
++    local.write(turns(4));
++    queue(ws, local);
++    const result = await run(w, ws, "auto", []);
++    expect(result.code).toBe(1);
++    expect(lineOf(result, local)).toContain("stopped (session-deleted)");
++    expect(entryOf(ws, local)).toBeUndefined();
++    expect(readSessionSyncState(local.dir)).toMatchObject({ hubSessionId, stopped: { code: "session-deleted" } });
++
++    // Naming it retries only a size limit: a deleted session stays deleted, with no request.
++    const named = await run(w, ws, "auto", [local.id]);
++    expect(named.code).toBe(1);
++    expect(lineOf(named, local)).toContain("stopped (session-deleted)");
++    expect(named.wire.log).toEqual([]);
++    expect(jsonOf(await run(w, ws, "auto", [local.id, "--json"])).results).toMatchObject([{ outcome: "stopped", code: "session-deleted" }]);
++    expect(await hubSessionIds(w)).toEqual(listed);
++  });
++
++  test("a session whose summary cannot be read: failed, nothing sent, exit 1", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(2));
++    queue(ws, local);
++    patchSummary(local.dir, { provider: 7 });
++    const result = await run(w, ws, "manual", []);
++    expect(result.code).toBe(1);
++    expect(lineOf(result, local)).toContain("failed (unreadable)");
++    expect(result.wire.log).toEqual([]);
++    expect(entryOf(ws, local)).toMatchObject({ status: "failing", lastError: { code: "unreadable" } });
++  });
++});
++
++describe("keryx sessions sync: a session stopped by a size limit", () => {
++  let w: SyncWorld;
++  beforeAll(async () => { w = await syncWorld("sessions-sync-limit-", () => ({ sessionSync: { maxArchiveLines: 5 } })); });
++  afterAll(() => w?.h.close());
++
++  test("the stop names the limit; the bare command does not retry it; naming the session retries once and sends when it fits", async () => {
++    const ws = space();
++    const local = ws.session();
++    local.write(turns(6));
++    queue(ws, local);
++
++    const stopped = await run(w, ws, "manual", []);
++    expect(stopped.code).toBe(1);
++    const line = lineOf(stopped, local);
++    expect(line).toContain("stopped (sync-limit-exceeded)");
++    expect(line).toContain("the maximum is 5");
++    expect(line).toContain("the actual value is 6");
++    expect(entryOf(ws, local)).toBeUndefined();
++    expect(readSessionSyncState(local.dir)?.stopped).toMatchObject({ code: "sync-limit-exceeded" });
++
++    // It fits now, but only naming it retries: the bare command repeats the stop without a request.
++    local.write(turns(4));
++    queue(ws, local);
++    const bare = await run(w, ws, "manual", []);
++    expect(bare.code).toBe(1);
++    expect(lineOf(bare, local)).toContain("stopped (sync-limit-exceeded)");
++    expect(bare.wire.log).toEqual([]);
++
++    const named = await run(w, ws, "manual", [local.id]);
++    expect(named.code).toBe(0);
++    expect(lineOf(named, local)).toContain("sent 4 lines (appended)");
++    expect(readSessionSyncState(local.dir)?.stopped).toBeUndefined();
++    await expectHubEqualsLocal(w, local);
++  });
++});
+
+--- src/commands/shell-session-sync.test.ts
+@@ 1,209 @@
++// Where the shell starts the session sync sender and where it flushes it
++// (hub-session-sync 5.2). The sender itself is tested in
++// src/session/sync/sender.test.ts; here a recording stand-in is passed through
++// the `startSessionSync` seam, so each test fails when the shell stops calling
++// `flush` at that exit.
++import { afterEach, beforeEach, expect, test } from "bun:test";
++import { mkdtempSync, realpathSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { PassThrough } from "node:stream";
++import { createSession } from "../session/store";
++import { enqueueOutboxEntry, recordOutboxFailure } from "../session/sync/outbox";
++import type { SessionSyncSender, SessionSyncSenderOptions } from "../session/sync/sender";
++import { subscribeSessionSync } from "../session/sync/signal";
++import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
++import type { UploadOutcome } from "../session/sync/uploader";
++import {
++  SESSION_SYNC_EXIT_FLUSH_MS,
++  makeSignalShutdown,
++  preserveThenFlushSessionSync,
++  shellCommand,
++  type ShellCommandRuntime,
++  type SignalShutdownParts,
++} from "./shell";
++
++const UP_TO_DATE = async () => ({ status: "up-to-date" as const, currentVersion: "test", latestVersion: "test", source: "cache" as const });
++
++/** A sender that only records, in `order`, what the shell asked of it, and keeps the options it was started with. */
++function recordingSender(order: string[]): {
++  start: NonNullable<ShellCommandRuntime["startSessionSync"]>;
++  sender: SessionSyncSender;
++  options: () => SessionSyncSenderOptions | undefined;
++} {
++  const sender: SessionSyncSender = {
++    flush: async (deadlineMs) => { order.push(`flush:${deadlineMs}`); },
++    stop: () => { order.push("stop"); },
++  };
++  let started: SessionSyncSenderOptions | undefined;
++  return { sender, options: () => started, start: (options) => { order.push("start"); started = options; return sender; } };
++}
++
++const REFUSED: UploadOutcome = { kind: "failed", code: "not-found", message: "The Hub does not know this session.", retryable: false };
++const LATER = "2030-01-01T00:20:00.000Z";
++
++let root: string;
++let previous: { dataDir: string | undefined; cwd: string };
++
++beforeEach(() => {
++  root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-shell-sync-")));
++  previous = { dataDir: process.env.KERYX_DATA_DIR, cwd: process.cwd() };
++  process.env.KERYX_DATA_DIR = path.join(root, "data");
++  process.chdir(root);
++});
++
++afterEach(() => {
++  process.chdir(previous.cwd);
++  if (previous.dataDir === undefined) delete process.env.KERYX_DATA_DIR;
++  else process.env.KERYX_DATA_DIR = previous.dataDir;
++  rmSync(root, { recursive: true, force: true });
++  process.exitCode = 0;
++  resetSessionSyncStatusFeed();
++});
++
++test("the exit flush waits three seconds at most", () => {
++  expect(SESSION_SYNC_EXIT_FLUSH_MS).toBe(3_000);
++});
++
++test("signal shutdown: the flush runs after the finalizer and before the session is released and the process exits", async () => {
++  const order: string[] = [];
++  const { sender } = recordingSender(order);
++  let done: (code: number) => void = () => {};
++  const exited = new Promise<number>((resolve) => { done = resolve; });
++  const shutdown = makeSignalShutdown({
++    busBox: { current: undefined },
++    leaseBox: { current: {} as NonNullable<SignalShutdownParts["leaseBox"]["current"]> },
++    jobRegistryBox: { current: undefined },
++    preserve: preserveThenFlushSessionSync(async () => { order.push("finalizer"); }, sender),
++    releaseLease: () => { order.push("release"); },
++    closeMcp: async () => {},
++    closeReadline: () => {},
++    exit: (code) => { order.push("exit"); done(code); },
++  }, 130);
++  shutdown();
++  expect(await exited).toBe(130);
++  expect(order).toEqual(["finalizer", `flush:${SESSION_SYNC_EXIT_FLUSH_MS}`, "release", "exit"]);
++});
++
++test("signal shutdown: a failing finalizer still flushes, and its failure is still the shutdown's to report", async () => {
++  const order: string[] = [];
++  const { sender } = recordingSender(order);
++  const preserve = preserveThenFlushSessionSync(async () => { order.push("finalizer"); throw new Error("the finalizer failed"); }, sender);
++  expect(preserve()).rejects.toThrow("the finalizer failed");
++  await preserve().catch(() => {});
++  expect(order).toEqual(["finalizer", "flush:3000", "finalizer", "flush:3000"]);
++  // No finalizer registered yet (a signal before the session exists): the flush alone.
++  order.length = 0;
++  await preserveThenFlushSessionSync(() => undefined, sender)();
++  expect(order).toEqual(["flush:3000"]);
++});
++
++test("full-screen shell: one sender is started, and after the full-screen shell returned it is flushed and then stopped, in agent and in chat mode", async () => {
++  for (const mode of ["--agent", "--chat"] as const) {
++    const order: string[] = [];
++    const { start } = recordingSender(order);
++    await shellCommand([mode, "--provider", "fake", "--model", "fake-echo"], {
++      cacheDir: root,
++      isTty: true,
++      checkVersion: UP_TO_DATE,
++      startSessionSync: start,
++      launchAgent: async () => { order.push("ui-returned"); return true; },
++      launchChat: async () => { order.push("ui-returned"); return true; },
++    });
++    // Flush, then stop: an upload still in flight past the deadline is abandoned instead of holding the process.
++    expect(order).toEqual(["start", "ui-returned", "flush:3000", "stop"]);
++  }
++});
++
++test("full-screen shell that throws is an exit too: flush, then stop", async () => {
++  const order: string[] = [];
++  const { start } = recordingSender(order);
++  const run = shellCommand(["--agent", "--provider", "fake", "--model", "fake-echo"], {
++    cacheDir: root,
++    isTty: true,
++    checkVersion: UP_TO_DATE,
++    startSessionSync: start,
++    launchAgent: async () => { order.push("ui-threw"); throw new Error("the renderer failed"); },
++  });
++  expect(run).rejects.toThrow("the renderer failed");
++  await run.catch(() => {});
++  expect(order).toEqual(["start", "ui-threw", "flush:3000", "stop"]);
++});
++
++test("the sender is started with an observer that feeds the status feed: an outcome it is told about reaches a subscriber", async () => {
++  const order: string[] = [];
++  const { start, options } = recordingSender(order);
++  await shellCommand(["--agent", "--provider", "fake", "--model", "fake-echo"], {
++    cacheDir: root, isTty: true, checkVersion: UP_TO_DATE, startSessionSync: start, launchAgent: async () => true,
++  });
++  const dataDir = path.join(root, "data");
++  const handle = createSession({ cwd: root, dataDir, provider: "fake", model: "fake-echo" });
++  const ref = { sessionId: handle.summary.id, sessionDir: handle.dir, projectPath: handle.summary.projectPath };
++  enqueueOutboxEntry(ref, dataDir);
++  recordOutboxFailure(handle.dir, "failing", { code: REFUSED.code, message: REFUSED.message, nextAttemptAt: LATER }, dataDir);
++  const heard: string[] = [];
++  subscribeSessionSyncStatus((change) => { heard.push(`${change.sessionDir === handle.dir ? "this" : "other"}:${change.status.state}:${change.status.reason}`); });
++  options()?.onOutcome?.(ref, REFUSED);
++  expect(heard).toEqual(["this:failing:not-found"]);
++});
++
++test("fall-through to the readline shell: the sender is not stopped before the readline session ended, and that session prints the sync notice of its own session", async () => {
++  const order: string[] = [];
++  const { start, options } = recordingSender(order);
++  const stdin = Object.assign(new PassThrough(), { isTTY: true });
++  const realStdin = Object.getOwnPropertyDescriptor(process, "stdin");
++  Object.defineProperty(process, "stdin", { value: stdin, configurable: true });
++  const written = process.stdout.write.bind(process.stdout);
++  let output = "";
++  process.stdout.write = ((chunk: string | Uint8Array) => { output += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"); return true; }) as typeof process.stdout.write;
++  const unsubscribe = subscribeSessionSync((signal) => {
++    order.push(signal.type);
++    if (signal.type !== "turn-completed") return;
++    // What the sender leaves and reports after the Hub refused this session's upload.
++    const ref = { sessionId: signal.sessionId, sessionDir: signal.sessionDir, projectPath: signal.projectPath };
++    enqueueOutboxEntry(ref);
++    recordOutboxFailure(signal.sessionDir, "failing", { code: REFUSED.code, message: REFUSED.message, nextAttemptAt: LATER });
++    options()?.onOutcome?.(ref, REFUSED);
++    stdin.end();
++  });
++  try {
++    stdin.write("say something\n");
++    await shellCommand(["--agent", "--provider", "fake", "--model", "fake-echo"], {
++      cacheDir: root,
++      isTty: true,
++      checkVersion: UP_TO_DATE,
++      startSessionSync: start,
++      launchAgent: async () => { order.push("ui-returned"); return false; },
++    });
++  } finally {
++    process.stdout.write = written;
++    unsubscribe();
++    if (realStdin !== undefined) Object.defineProperty(process, "stdin", realStdin);
++  }
++  expect(order.slice(0, 3)).toEqual(["start", "ui-returned", "flush:3000"]);
++  expect(order).toContain("turn-completed");
++  // One stop, and it is the last thing: after the readline session's own flush.
++  expect(order.filter((step) => step === "stop")).toHaveLength(1);
++  expect(order.slice(-2)).toEqual(["flush:3000", "stop"]);
++  expect(order.indexOf("stop")).toBeGreaterThan(order.lastIndexOf("session-finalized"));
++  expect(output).toContain("Session sync: failing (not-found): The Hub does not know this session.");
++  expect(output.split("Session sync: failing").length - 1).toBe(1);
++});
++
++test("readline shell, one prompt: the flush comes after session-finalized was signalled, then the sender is stopped", async () => {
++  const order: string[] = [];
++  const { start } = recordingSender(order);
++  const unsubscribe = subscribeSessionSync((signal) => { order.push(signal.type); });
++  const written = process.stdout.write.bind(process.stdout);
++  process.stdout.write = (() => true) as typeof process.stdout.write;
++  try {
++    await shellCommand(["--print", "say something", "--provider", "fake", "--model", "fake-echo"], { checkVersion: UP_TO_DATE, startSessionSync: start });
++  } finally {
++    process.stdout.write = written;
++    unsubscribe();
++  }
++  expect(order[0]).toBe("start");
++  expect(order).toContain("session-finalized");
++  expect(order.slice(order.lastIndexOf("session-finalized") + 1)).toEqual(["flush:3000", "stop"]);
++  expect(order.filter((step) => step.startsWith("flush"))).toHaveLength(1);
++});

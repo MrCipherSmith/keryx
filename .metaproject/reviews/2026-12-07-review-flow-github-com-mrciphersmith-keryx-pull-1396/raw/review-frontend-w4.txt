@@ -1,0 +1,41 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-frontend",
+  "status": "DONE",
+  "slices": ["slice-09"],
+  "findings": [
+    {
+      "severity": "info",
+      "file": "src/session/sync/status.ts",
+      "quote": "const shown = new Map<string, Shown>();",
+      "title": "Module-level notification map grows with each uploaded session directory and is never pruned",
+      "problem": "`shown` keeps one record per session directory this process uploaded; only `resetSessionSyncStatusFeed` (tests) clears it. The comment states the cost is one small record per session.",
+      "why_it_matters": "No concrete bug: a long-lived agent server or desktop process holds a few bytes per uploaded session. Observation only.",
+      "suggested_fix": "None required. If a long-lived host is measured to matter, drop the entry when a session is deleted or archived."
+    }
+  ]
+}
+```
+
+## Frontend Review (wave 4, slice-09)
+
+### Scope
+Slice-09 holds only Node/CLI session-sync modules under src/session/sync/ (canonical, hub-client, index, outbox, sender, sender.test-support, state, status, upload-plan, upload-serializer, uploader). It has no React component, no MobX store, no JSX and no stories, so Parts A-C and D of the frontend checklist have nothing to match. I read it for TypeScript safety and for the status feed the shells and desktop client consume.
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 1
+
+### Checked and clean
+- Digest definition matches the Hub: EMPTY_PREFIX_DIGEST and EMPTY_CONTEXT_DIGEST seed texts, the newline fold, undefined-skipping, and the prototype-less sorted object in canonical.ts equal src/hub/session-sync/contract.ts lines 370-409.
+- Status feed (status.ts): listeners are copied before iteration, a listener that throws is isolated, dedup is on state+reason, and `problem` recovery tracking is consistent between `unrecovered` and `subscribeSessionSyncNotices`.
+- TypeScript: no `any`, no non-null assertion without a stated proof, no `I` prefixes. Imports used here resolve to existing modules; `from "bun"` is already used elsewhere in src.
+
+### Not verified
+- Tests of the round were not run (brief says exec budget 0 and the run had not finished).
+- The Hub's own behaviour was not re-read beyond the digest helpers in contract.ts.

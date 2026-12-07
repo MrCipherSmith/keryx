@@ -1,0 +1,63 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, wave 5, slice-09 (src/session/sync/: canonical.ts, hub-client.ts, index.ts, outbox.ts, sender.test-support.ts, sender.ts, state.ts, status.ts, upload-plan.ts, upload-serializer.ts, uploader.ts). No regression found: no file that existed at the base and is unchanged by this pull request depends on a symbol whose behaviour slice-09 moved. Not a clean bill for the whole blast-radius set: only the entries that reach slice-09 files were examined in this wave, the cap dropped 18 files, 34 changed files are absent from the code graph, and no test or typecheck was run (exec_budget_s 0; the round's test output was not available).",
+  "findings": [],
+  "slices": ["slice-09"],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "Typecheck at the head was not run by this reviewer (read-only, exec budget 0) and CI 'Lint and typecheck' was pending: src/session/sync/index.ts now re-exports hub-client, outbox, sender, status and uploader with `export *`. I compared the exported names of the pre-existing modules (signal.ts, git-state.ts, upload-serializer.ts, canonical.ts, state.ts) with the names read in the slice and found no duplicate, but a TS2308 collision is settled only by the typecheck run.",
+    "The source-scanning guards that include non-`.test.` files (src/lib/config-dir.readers.test.ts, src/lib/config-dir.writers.test.ts, src/session/store.callers.test.ts) were checked by reading, not by running: confirm they are green at the head in the round's test run."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+**Result: no regression finding for slice-09.** Zero findings at any severity.
+
+### What changed in existing code (the only places a regression can start in this slice)
+
+Everything else in the slice is a new file. Four pre-existing modules were modified:
+
+1. `src/session/sync/canonical.ts` — `EMPTY_PREFIX_DIGEST` is now the digest of a fixed seed text instead of the empty string; `sortKeysDeep` builds prototype-less objects and leaves out `undefined` properties; `EMPTY_CONTEXT_DIGEST` and `contextDigest` are added.
+2. `src/session/sync/state.ts` — optional `stopped` record on read and write; new `writeSessionSyncStop`, `clearSessionSyncStop`.
+3. `src/session/sync/upload-serializer.ts` — `context.digest` is computed with `contextDigest` (own seed) instead of `prefixDigest`.
+4. `src/session/sync/index.ts` — five more `export *` lines.
+
+### Verified clean, with the sites it rests on
+
+- **Dependents of the changed symbols.** `keryx ctx rg "session/sync\"|from \"\./sync\"|session/sync/index|EMPTY_PREFIX_DIGEST|context\.digest|session/sync/(canonical|state|upload-serializer)\"" src apps scripts fixtures bench --glob '!src/session/sync/**'`: the only importers of `canonical`, `state` or `upload-serializer` outside the folder are `src/acp/session-sync-status.test.ts`, `src/commands/sessions.list.test.ts` and `src/commands/sessions.sync.test.ts`, all added or modified by this pull request. Nothing imports the `index.ts` barrel. So no unchanged consumer reads the moved digest seed, the context digest or the widened state shape.
+- **The digest seed change cannot invalidate a stored state.** At the base no production code called `writeSessionSyncState` (same search; the base importers of `state.ts` are tests), so no `sync-state.json` holding the old empty-string seed exists on a user's machine.
+- **`sortKeysDeep`.** `JSON.stringify` already drops `undefined` object properties and serializes a prototype-less object the same way, so `canonicalLine` output is unchanged for every input the base accepted, except an own `__proto__` key, which the base dropped silently.
+- **Barrel collisions.** Exports of `signal.ts`, `git-state.ts` and `upload-serializer.ts` (`keryx ctx rg "^export …"`) against the exports read in the slice: no shared name. Not confirmed by a typecheck run (follow-up 1).
+- **Source guards that scan non-`.test.` files** (`sender.test-support.ts` is one, by its name):
+  - `src/lib/config-dir.readers.test.ts` and `src/lib/config-dir.writers.test.ts` (via `scanFor` in `src/lib/config-dir.scan.ts`) flag a file only when it calls a config-path resolver (`keryxDataDir(`, `sessionDir(`, …) and a listed raw call. `outbox.ts` and `uploader.ts` call `keryxDataDir(` and use only `readConfigFile`, `writeOwnerOnlyFileAtomic`, `ensureKeryxSubdir`, `unlinkSync`, `utimesSync` and a `Glob` scan, none of which is on either list. `sender.test-support.ts` uses `readFileSync`, `readdirSync`, `writeFileSync`, `mkdirSync` but calls no resolver, so it is outside the numerator. `sender.ts`, `status.ts`, `hub-client.ts`, `upload-plan.ts` call no resolver.
+  - `src/session/store.callers.test.ts`: no slice-09 file calls `openSession(`, `loadContext(`, `loadArchive(`, `loadTranscript(` or `exportSessionMarkdown(`.
+  - `src/lib/contained-write.ratchet.test.ts`: its `COVERED_DIRS`/`COVERED_FILES` do not include `src/session`.
+- **Existing APIs the new code calls keep their contract.** `withFileLockAsync` (`src/lib/file-lock.ts`) returns `null` on timeout, which `uploadSession` maps to `busy`. `HubConnector.status()` (`src/hub/connector.ts`) is one local file read with no network call and no write, so `hubBindingResolver` running on every turn adds no side effect for a checkout that is not connected.
+
+### Coverage of the blast-radius set, stated plainly
+
+- The 40-file set is shared by all six waves. This wave read slice-09 only, so I examined the entries whose path reaches a slice-09 file and did **not** examine the dependents of `reducer.ts`, `SessionView.tsx`, `server.ts`, `protocol.ts`, `connector.ts`, `client-command.ts`, `shell.ts`, `tui-shell.ts` or `styles.css`; those belong to the waves that read those files.
+- The set's entries that point at slice-09 are all edges into **new test files** (`src/hub/session-sync/requests.ts` and `apps/desktop/src/session/useCheckoutStatus.ts` → `upload-plan.test.ts`; the flow-441 review artifacts and `src/gdskills/bundled/stacks/ts-js-node/governance/eval.json` → `sender.test.ts`). A new test file cannot change the behaviour of an unchanged production file or data file, and these edges look like name matches of the graph rather than imports. The real dependents of slice-09 (`layers.affected`) are all files this pull request adds or modifies, which is scope A.
+- **The cap dropped 18 files** (NOT CHECKED) and **34 changed files are absent from the code graph** (NOT ANSWERABLE); for those the radius is unknown, not empty.
+- **Runtime edges the graph cannot see** matter for this slice: the sender attaches through the process-wide `subscribeSessionSync` listener list and is turned off in tests by an environment variable set in `src/lib/test-preload.ts`. Whether existing shell and agent-server tests still behave the same with the sender started is decided in `src/commands/shell.ts`, `src/commands/acp.ts` and the preload, which are outside this slice.
+
+### Not verified
+
+- No test, typecheck or build was run (read-only, exec budget 0). The brief's test output was "Not run".
+- Guard tests were judged by reading their predicates against the slice text, not by running them.
+
+### Routing audit
+
+- `graph_used`: yes, the payload's `layers.affected` and the brief's blast-radius set (no extra `keryx gdgraph` call was needed).
+- `wiki_used`: not-relevant (the question was caller enumeration, not intent).
+- `ctx_used`: yes (`keryx ctx rg`, `keryx ctx run -- git diff --name-status`).
+- `raw_rg_used`: no.

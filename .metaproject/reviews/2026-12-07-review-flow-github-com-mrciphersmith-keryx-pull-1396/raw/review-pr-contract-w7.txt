@@ -1,0 +1,62 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-pr-contract",
+  "summary": "Slice-07 is tests only (sync-integration.test.ts, upload-plan.test.ts, upload-serializer.test.ts). The PR body has no checkbox list; its claims were checked as rows. One disagreement: the acceptance-criterion labels in the test titles do not follow specification section 11, which the PR body table does.",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "src/session/sync/sync-integration.test.ts",
+      "line": null,
+      "quote": "no installation appends to another's session (AC17)",
+      "problem": "The PR body maps criteria to this file by the numbering of specification section 11: `| AC-7 | sync-integration.test.ts (Hub database bytes) |`, `| AC-14 | ... sync-integration.test.ts |`, `| AC-29 | sync-integration.test.ts |`. The test titles in the same file use another numbering: the two-installation test is `(AC17)` (spec AC-6; spec AC-17 is the shared-metaproject secret finding), the token test `(AC13)` (spec AC-13 is 'a shared or agent principal cannot create a synced session'), the fixture-bytes test `(AC6)` (spec AC-7), the deletion tests `(AC7)` (spec AC-14), the checkpoint test `(AC11)` (spec AC-29; spec AC-11 is restore into another Hub project), manual/disabled `(AC9)` (spec AC-27; spec AC-9 is provider adapters), run kinds `(AC10)` (spec AC-28; spec AC-10 is the restore origin note). The chunked and lost-reply tests carry `(AC14)`, which the spec assigns to deletion and retention. The same mismatch is in sender.test.ts, uploader.test.ts and sessions.sync.test.ts (e.g. `Limits (AC8)`, spec AC-15). Only AC-1, AC-2, AC-3 and AC-5 agree in this file.",
+      "impact": "A reader who looks for the test of AC-7, AC-14 or AC-29 by searching the label finds a different criterion's test, or none (no `AC29` string exists in src/session/sync). The labels cannot be used to trace a criterion to its test, and a criterion with no test is hidden by a label that looks like coverage. No runtime effect.",
+      "suggested_fix": "Renumber the labels in the test titles and section comments to specification section 11 (or add the spec number beside the plan-local one), so they match the PR body table.",
+      "evidence": "pr-context.md acceptance table rows AC-7, AC-14, AC-29; docs/requirements/hub-session-sync/specification.md section 11, lines 570-620 (AC-6, AC-7, AC-9, AC-10, AC-13, AC-14, AC-15, AC-17, AC-27, AC-28, AC-29); keryx ctx rg 'AC-?29|AC29' src/session/sync returned 0 matches.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:ac-label-numbering"
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "file": null,
+      "line": null,
+      "quote": null,
+      "problem": "The PR body acceptance table does not list AC-6 (append from another installation or principal rejected), although the integration test of slice-07 exercises it: it writes another installation's sync state into an intruder session and asserts refusals of 403/404. The plan assigns AC-6 to P1 (the Hub side), so the omission may be deliberate; the table is incomplete only if the client side is meant to claim it.",
+      "impact": "A reader of the table cannot see that the client side is tested against the Hub's origin and owner checks.",
+      "suggested_fix": "Add the row, or state that AC-6 is P1's and only exercised here.",
+      "evidence": "implementation-plan.md P1 row lists AC-6, AC-13, AC-33; the P2 row does not list AC-6. Unverified which the author intends.",
+      "confidence": "low",
+      "reviewer": "review-pr-contract",
+      "publication": "question"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 },
+  "slices": ["slice-07"]
+}
+```
+
+## Checklist form
+
+The PR body has no checklist boxes (no Documentation / Tests updated / Breaking change / Screenshots rows). Its claims were worked as rows.
+
+| Box or claim (quoted) | State | What the diff shows | Expectation |
+|---|---|---|---|
+| "The integration test runs three installations with separate data directories against the real in-process Hub; faults are injected only around the transport." | claim | `uploadFromThreeInstallations` installs a, b, c with their own `dataDir`; faults are `wire.faults` entries; `w.h.reopen()` and retention advance are the Hub's own behaviour | holds |
+| "AC-7 ... sync-integration.test.ts (Hub database bytes)" | claim | `w.h.databaseBytes()` in the fixture test, labelled `(AC6)` | content holds, label disagrees (PC-001) |
+| "AC-14 ... sync-integration.test.ts" | claim | tests labelled `(AC14)` cover lost replies and chunks; deletion is labelled `(AC7)` | content covers spec AC-14, label disagrees (PC-001) |
+| "AC-29 ... sync-integration.test.ts" | claim | the checkpoint test is labelled `(AC11)` | content holds, label disagrees (PC-001) |
+| "AC-4, AC-5 ... (and the rewind case of sync-integration.test.ts)" | claim | `a rewind ... opens the next generation ... (AC5)` | holds |
+| "AC-15 ... uploader.test.ts, upload-plan.test.ts" | claim | `localLimitViolation` tests in upload-plan.test.ts | holds |
+| "Backoff 5 s doubling to 15 min" | claim | tests use `OUTBOX_BACKOFF_CAP_MS` from outbox.ts, not in this slice | not settled by this slice |
+| "the client's archive and context digests now follow the Hub contract" | claim | upload-serializer.test.ts uses `contextDigest` and `EMPTY_CONTEXT_DIGEST` for the context instead of the prefix digest | holds |
+| Documentation (user guide, CLI reference, spec 7.1) | claim | docs are in the diff (docs/requirements/hub-session-sync/*), outside this slice; slice-07 changes no user-visible string | nothing to file |
+
+Documents outside the diff were not searched for a stale description: slice-07 changes no behaviour a reader sees.
+
+Not verified: that other slices contain the documentation the body lists; CI results (pending in pr-context.md).
