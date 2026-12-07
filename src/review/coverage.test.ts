@@ -725,6 +725,35 @@ describe("a pull-request package's diff is read at the repository top level agai
     expect(await lightErrors(await pkgAt(nested, { base: bulk, prBase: "trunk", head }))).toContain("depth light, but the full set applies");
   });
 
+  /** A repository that merges into `develop`, with a `master` left 30 files behind it, and a one-file change on top of `develop`. */
+  function staleMaster(): { fork: string; head: string } {
+    repo();
+    git(root, "branch", "master");
+    git(root, "branch", "-m", "main", "develop");
+    const fork = commitFiles(root, Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`src/m${i}.ts`, `export const m${i} = ${i};\n`])), "develop moves on");
+    git(root, "checkout", "-q", "-b", "feature");
+    const head = commitFiles(root, { "src/a.ts": "export const a = 3;\n" }, "a small change");
+    git(root, "checkout", "-q", "develop");
+    return { fork, head };
+  }
+
+  test("a pull request into develop is measured against its own base, not against a master the repository left behind", async () => {
+    const { fork, head } = staleMaster();
+    // With no pull request base recorded, master is the only default that resolves: the guess still widens the check.
+    expect(await lightErrors(await pkgAt(root, { base: fork, head }))).toContain("depth light, but the full set applies");
+    const nested = path.join(root, "again");
+    await mkdir(nested, { recursive: true });
+    await cp(path.join(root, ".metaproject"), path.join(nested, ".metaproject"), { recursive: true });
+    expect(await lightErrors(await pkgAt(nested, { base: fork, prBase: "develop", head }))).toBe("");
+  });
+
+  test("without a recorded pull request base, the remote's default branch comes before the main/master guess", async () => {
+    const { fork, head } = staleMaster();
+    git(root, "update-ref", "refs/remotes/origin/develop", "develop");
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+    expect(await lightErrors(await pkgAt(root, { base: fork, head }))).toBe("");
+  });
+
   test("a project reached through a symlink still excludes its committed review packages from the measured diff", async () => {
     // Four committed package files and two source files: six changed files, over the light limit unless the packages are excluded.
     const head = repo(Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`.metaproject/reviews/old-${i}/manifest.json`, "{}\n"])));
