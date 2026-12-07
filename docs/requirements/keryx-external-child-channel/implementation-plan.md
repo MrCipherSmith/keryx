@@ -1,5 +1,5 @@
 # Implementation Plan: Keryx External Child Channel
-Version: 0.1.0
+Version: 0.2.0
 
 Status: **plan — nothing implemented.** A box is ticked only when its work is
 merged and its acceptance criteria pass in CI.
@@ -44,6 +44,7 @@ Pure code, no process, no ACP. Owns new files only:
 - [ ] Envelope builder: `measured` and `signals` from injected worktree and event facts (AC30).
 - [ ] Escalation rules: one function from an envelope and the child's history to a decision with reasons (AC34, AC35, AC36 rule half).
 - [ ] Config shape `externalAgents.managed` with defaults and validation.
+- [ ] Follow-up for package 0.5.0 (D-17): `commits` out of the report schema; `measured.commit` and the `commit_refused` reason in the envelope schema, fixtures and escalation rules.
 
 ### 1B — Real-CLI evidence: `claude`, `codex`, `agy`
 
@@ -92,6 +93,7 @@ branch of `src/harness/tool/builtin/spawn-subagent-tool.ts`.
 - [ ] Managed start with a brief; worktree per child through `src/worktree/` (AC1–AC3, AC13, AC14, AC16).
 - [ ] `child_list`, `child_stop`, end-of-child worktree rule (AC4, AC8, AC15).
 - [ ] Turn loop: report validation, `repair`, envelope, escalation, automatic `continue` (AC29, AC31, AC36).
+- [ ] Turn commit by keryx after every turn that changed files: secret check, message, `commit_refused` (AC37, AC38).
 - [ ] Child inbox, envelope in the banner, three drains, `child_wait` (AC9–AC11, AC22).
 - [ ] `child_send`, queue, resumed turns (AC5–AC7).
 - [ ] Refusals for `ask` mode and for a client without `managedChildren` (AC23, AC26).
@@ -119,6 +121,7 @@ left one seam for each; otherwise 3C follows 3A. 3B follows 3A.
 - [ ] `codex-cli` adapter over `codex mcp-server` (AC20 for codex).
 - [ ] A child's requests through `resolveApprovalDecision`; human requests to the client with the child's name; timeout as denial (AC17).
 - [ ] Publish and out-of-worktree requests denied in every mode (AC18).
+- [ ] Git-history requests of a child denied in every mode (AC39).
 - [ ] `restricted` tier for an agent with no request path (AC19).
 
 ### 3B — Review floor

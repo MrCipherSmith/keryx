@@ -112,6 +112,7 @@
         "duration_ms",
         "tool_calls",
         "new_commits",
+        "commit",
         "commits_ahead",
         "files_changed",
         "dirty",
@@ -129,9 +130,18 @@
           "minimum": 0
         },
         "new_commits": {
-          "description": "Commits added on the child's branch during this turn.",
+          "description": "Commits keryx added on the child's branch for this turn: 1 when the turn changed files and the turn commit was made, else 0.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 1
+        },
+        "commit": {
+          "description": "The turn commit keryx made, or null when the turn changed nothing or the commit was refused.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{7,40}$"
         },
         "commits_ahead": {
           "description": "Commits on the child's branch ahead of its base.",
@@ -139,11 +149,12 @@
           "minimum": 0
         },
         "files_changed": {
-          "description": "Files whose content differs from the end of the previous turn, committed or not.",
+          "description": "Files whose content differs from the end of the previous turn.",
           "type": "integer",
           "minimum": 0
         },
         "dirty": {
+          "description": "The worktree has uncommitted changes after the turn. True only when the turn commit was refused or failed.",
           "type": "boolean"
         },
         "permission_requests": {
@@ -183,7 +194,7 @@
       ],
       "properties": {
         "no_change": {
-          "description": "This turn added no commit and changed no file.",
+          "description": "This turn changed no file.",
           "type": "boolean"
         },
         "consecutive_no_change": {
@@ -204,7 +215,7 @@
           }
         },
         "claims_mismatch": {
-          "description": "Where the report disagrees with what keryx measured: files or commits it names that do not exist, or changes it does not name.",
+          "description": "Where the report disagrees with what keryx measured: files it names that do not exist, or changes it does not name.",
           "type": "array",
           "maxItems": 20,
           "items": {
@@ -256,6 +267,7 @@
               "repeated_report",
               "acceptance_regressed",
               "claims_mismatch",
+              "commit_refused",
               "out_of_scope",
               "permission_denials",
               "auto_turn_cap",

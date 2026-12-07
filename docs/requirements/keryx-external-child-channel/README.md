@@ -1,5 +1,5 @@
 # Keryx External Child Channel
-Version: 0.4.1
+Version: 0.5.0
 
 ## Purpose
 
@@ -15,8 +15,8 @@ envelope. keryx continues a healthy child by itself and hands a turn to the
 parent only when the child is done, needs context, is blocked, or shows a
 loop or drift.
 
-Each child runs **headless**, one turn at a time, in **its own git worktree**,
-and its permission requests are decided by **keryx's own gate**. In Keryx
+Each child runs **headless**, one turn at a time, in **its own git worktree**.
+A child makes no commit: **keryx commits its work after every turn**. Its permission requests are decided by **keryx's own gate**. In Keryx
 Desktop a child is shown as a subagent of the session: in the session tree and
 in the Subagents tab, with its feed.
 
@@ -77,6 +77,8 @@ In scope for v1:
 - headless turns continued by the vendor's own session resume;
 - a git worktree and branch of its own for every child, made by the shared
   worktree mechanism (`src/worktree/`);
+- one commit by keryx on the child's branch after every turn that changed
+  files, for every agent;
 - a child's permission requests decided by keryx's gate, or a restricted child
   where the agent cannot hand them over;
 - parent to child: follow-up message, stop, list, wait;
@@ -95,6 +97,7 @@ In scope for v1:
 - A second level: a child cannot start children.
 - Input into a running turn. A message starts the next turn.
 - Publishing by a child, in any permission mode.
+- A child committing or changing git history by itself.
 - keryx merging a child's branch by itself, and force-removing a worktree.
 - A money budget for children. Cost is reported where the agent reports it.
 - An OS sandbox around a child's commands in this version.

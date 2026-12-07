@@ -1,5 +1,5 @@
 # Specification: Keryx External Child Channel
-Version: 0.4.0
+Version: 0.5.0
 
 Status: **draft — not implemented**. Every name below is proposed unless the
 text says it exists today and cites the file.
@@ -26,6 +26,7 @@ text says it exists today and cites the file.
 | Escalation | keryx's decision that an ended turn needs the parent (§6.2). A turn that is not escalated is continued by keryx itself, with no model call of the parent. |
 | Brief | The structured task a child is started with (`child-task.schema.json`). |
 | Report | The structured answer a child ends every turn with (`child-report.schema.json`). |
+| Turn commit | The commit keryx itself makes on the child's branch after a turn that changed files (§2.7). A child makes no commit. |
 | Envelope | What keryx records for every ended turn, and delivers to the parent for an escalated one: the report plus what keryx measured (`child-envelope.schema.json`). |
 | Managed | Started by the model with `runtime.managed: true`. Only a managed child can be sent to or stopped. |
 | Operator run | A run the human started with `/delegate`. Unchanged by this package and not part of the channel. |
@@ -87,6 +88,10 @@ Rules of the gate for a `gated` child:
   (`git push`, tag and push, `gh release`, `gh pr merge`, `npm publish`,
   `bun publish`) is denied for a child in every mode, without a prompt (D-08).
 - A request for a path outside the child's worktree is denied.
+- **A child never writes git history.** A request to commit, amend, merge,
+  rebase, reset, stash, tag, or to create or switch a branch or a worktree is
+  denied for a child in every mode, without a prompt (D-17). Reading git
+  (`status`, `diff`, `log`, `show`) is decided like any other command.
 - A denial goes back to the vendor CLI as a denial; the turn continues.
 
 keryx's OS sandbox is not applied to a child's commands in this version. They
@@ -110,9 +115,12 @@ Every managed child runs in its own git worktree (D-12).
 - **Preparation.** The project's own `prepare` steps of the mechanism run
   first. A failed step is reported in the start result and does not stop the
   child; a failed creation refuses the start.
+- **Commits.** keryx commits a child's work after every turn (§2.7). The
+  child itself never commits.
 - **What the parent learns.** Each child message carries the child's branch,
-  how many commits it is ahead of its base, and whether its worktree has
-  uncommitted changes. The parent merges the work into the session's branch
+  how many commits it is ahead of its base, the commit of the turn, and
+  whether its worktree has uncommitted changes, which is the case only when
+  a turn commit was refused or failed. The parent merges the work into the session's branch
   with its own git commands, under its own gate; keryx merges nothing itself.
   Merged child work then passes the project's review before it is published
   (§2.6, D-13).
@@ -122,7 +130,8 @@ Every managed child runs in its own git worktree (D-12).
   kept one with `keryx worktree remove`.
 - **No fallback.** If the project is not a git checkout, or creation fails, a
   managed start is refused. `managed.isolation: "shared"` is the explicit
-  choice to run children in the session's own directory.
+  choice to run children in the session's own directory. keryx makes no turn
+  commit there: the directory and its branch are the session's.
 
 A worktree separates files. It does not confine the process.
 
@@ -141,6 +150,44 @@ The parent merges; the merged work is still reviewed (D-13).
   the merged range. Which stored review counts is OQ-11.
 - The parent's final answer names every merged child branch and says whether
   the merged range was reviewed.
+
+### 2.7 Turn commits
+
+keryx commits for every child, whatever the agent (D-17). `codex` and `agy`
+run in a vendor sandbox that cannot write the repository's git data, so a
+child that commits by itself is not possible for all four agents; one rule for
+all keeps their branches comparable.
+
+- **When.** After every ended turn of a child, whatever its kind (`turn`,
+  `failed`, `blocked`, `timeout`), before the envelope is built. A turn that
+  left the worktree unchanged gets no commit.
+- **What.** Every change in the child's worktree that git does not ignore:
+  modified, added, deleted and renamed files. One commit per turn, on the
+  child's branch.
+- **Who runs it.** keryx, as its own git call in the child's worktree. It is
+  not a tool call of the parent or the child and does not pass the gate. A
+  managed start is the consent to these commits; they stay on the child's
+  branch and are never pushed by keryx.
+- **Secret check first.** The staged change is scanned by the security
+  service (`src/security/service.ts`). A hit means no commit: the change
+  stays uncommitted in the worktree and the turn is escalated with
+  `commit_refused` and the findings, without the secret's value.
+- **Message.** Subject: the brief's title, the turn number, and the first
+  line of the report's `summary`, cut to 72 characters. Body: the report's
+  `done` items. For a turn without a valid report: the brief's title, the
+  turn number and how the turn ended. Author and committer are the
+  repository's configured git identity. The message names no agent, model or
+  tool.
+- **Failure.** If git refuses the commit for another reason, the change stays
+  in the worktree and the turn is escalated with `commit_refused` and git's
+  message. The next turn's commit takes the earlier change with it.
+- **What it gives.** `measured.commit` is the turn's commit or `null`;
+  `no_change` is "this turn has no changed file". Each turn commit is a point
+  the parent can return an idle child's branch to with its own git commands.
+  At merge the parent chooses between the branch as it is and one squashed
+  commit.
+
+Whether the project's commit hooks run on a turn commit is OQ-13.
 
 ## 3. Storage
 
@@ -192,7 +239,7 @@ Under the existing `externalAgents` block of the keryx user config:
 | `maxQueuedPerChild` | 3 | Messages waiting for one busy child. |
 | `approvalTimeoutMs` | 600000 | How long a child's permission request waits for a human. |
 | `escalation.maxAutoTurns` | 10 | Turns of one child keryx continues by itself before it sends the parent a progress check. |
-| `escalation.noChangeTurns` | 2 | Turns in a row with no commit and no changed file that escalate. |
+| `escalation.noChangeTurns` | 2 | Turns in a row with no changed file that escalate. |
 | `escalation.permissionDenials` | 3 | Denied permission requests in one turn that escalate. |
 | `escalation.repairAttempts` | 1 | Times keryx asks a child to re-emit a report that did not validate before it escalates. |
 
@@ -317,8 +364,8 @@ package:
 |---|---|---|
 | [child-task.schema.json](schemas/child-task.schema.json) | parent to child, at start | Role, objective, acceptance criteria with ids, scope, context, constraints, deliverable, verification commands, checkpoint rule. |
 | [child-message.schema.json](schemas/child-message.schema.json) | parent, operator or keryx to child, later | One of `continue`, `correct`, `answer`, `extend`, `wrap_up`, `repair`, with answers by question id or criteria to add and drop, and who sent it. |
-| [child-report.schema.json](schemas/child-report.schema.json) | child to keryx, every turn | Status, summary, every acceptance criterion by id with evidence, steps done and next, changed files, commits, verification results, findings, questions, blockers. |
-| [child-envelope.schema.json](schemas/child-envelope.schema.json) | keryx's record of every turn; to the parent when escalated | The child's identity, the turn, how it ended, the validated report, what keryx measured, loop and drift signals, and the escalation decision with its reasons. |
+| [child-report.schema.json](schemas/child-report.schema.json) | child to keryx, every turn | Status, summary, every acceptance criterion by id with evidence, steps done and next, changed files, verification results, findings, questions, blockers. No commits: a child makes none (§2.7). |
+| [child-envelope.schema.json](schemas/child-envelope.schema.json) | keryx's record of every turn; to the parent when escalated | The child's identity, the turn, how it ended, the validated report, what keryx measured, the turn's commit, loop and drift signals, and the escalation decision with its reasons. |
 
 Rules:
 
@@ -343,7 +390,7 @@ Rules:
   the raw text, capped and quarantined.
 - **The child's claim and keryx's measurement are kept apart.** `report` is
   what the child says. `measured` and `signals` are what keryx saw: time, tool
-  calls, commits, changed files, permission requests and denials, cost, and
+  calls, the turn commit, changed files, permission requests and denials, cost, and
   whether the turn changed nothing, repeated the last report, regressed a
   criterion, named files that do not exist, or touched a path the brief put
   out of scope. A parent judges every child by the same fields.
@@ -411,7 +458,8 @@ to the parent with the reasons, and the child waits.
 | `no_change` | `consecutive_no_change` reached `noChangeTurns`. |
 | `repeated_report` | The report repeats the previous one. |
 | `acceptance_regressed` | A criterion is worse than in the previous report. |
-| `claims_mismatch` | The report names files or commits that do not exist, or leaves out changes that do. |
+| `claims_mismatch` | The report names files that do not exist, or leaves out changes that do. |
+| `commit_refused` | keryx could not make the turn commit: the secret check hit, or git refused (§2.7). |
 | `out_of_scope` | A path the brief put out of scope was changed. |
 | `permission_denials` | `permissionDenials` requests were denied in the turn. |
 | `auto_turn_cap` | keryx continued the child `maxAutoTurns` times in a row: a progress check, not a failure. |
@@ -537,7 +585,7 @@ from the refused tool result itself.
 | D-05 | **Children live in the subagent mechanism.** The session tree and the Subagents tab already show external runs with a log. A terminal tab per child is dropped. Decided by the owner on 2026-12-07. |
 | D-06 | **One level.** A second level needs a tool surface inside a vendor CLI, a return path, and tree rules, for a case the session agent covers by coordinating itself. The `parent` field is kept for later. Decided by the owner on 2026-12-07. |
 | D-07 | **A child's permission requests go to keryx's gate.** A headless child has no dialog a human can answer, so the policy must be keryx's. An agent with no way to hand requests over is `restricted` to reading and editing. Decided by the owner on 2026-12-07. |
-| D-08 | **A child never publishes.** Publishing is the parent's act, under the parent's gate. A child hands over a branch. |
+| D-08 | **A child never publishes.** Publishing is the parent's act, under the parent's gate. A child hands over a branch, committed by keryx (D-17). |
 | D-09 | **The operator steers a child through the same queue as the parent.** One path, one record, and the operator is never locked out. |
 | D-10 | **The client starts the wake turn.** It keeps the ACP rule that a prompt turn is client-initiated, and the client owns the busy state of a session. |
 | D-11 | **Same rule for who may start.** Model-started external runs are allowed only in `trust` or `auto` today; managed children inherit that. |
@@ -546,6 +594,7 @@ from the refused tool result itself.
 | D-14 | **Four agents, one contract.** `claude-cli`, `codex-cli`, `antigravity-cli` and `grok-build` are driven through the adapter contract of §5.6. What an agent can do comes from its registry entry and adapter, so an agent is added without touching the channel. |
 | D-15 | **Formal schemas for everything that crosses the channel.** A brief, a follow-up message, a report for every turn and an envelope, each with a JSON Schema, so that every agent is asked the same way and every result is judged by the same fields. The existing `subagent-result` contract is not reused as is: it requires orchestrator ids and artifact records a vendor CLI cannot know. Its status values are kept. Decided by the owner on 2026-12-07. |
 | D-16 | **No turn limit; keryx continues a healthy child and escalates by rule.** Asking the parent after every turn costs a model turn of the parent each time and slows every child down. So keryx checks each ended turn itself, with fixed rules and no model call: it continues the child while the report is valid and nothing is wrong, and hands the turn to the parent when the child is done, needs context, is blocked, failed, loops, drifts out of scope, or has run `maxAutoTurns` turns unreviewed. A fixed number of turns would cut long legitimate work and would not notice a child that loops inside the limit. Decided by the owner on 2026-12-07. |
+| D-17 | **keryx commits for every child, after every turn.** Lane 1B found that `codex` and `agy` cannot write the repository's git data from their own sandbox, so they cannot commit. Widening a vendor sandbox to the shared git data would let a child touch other branches and hooks, and differs per vendor. So no child commits: keryx makes one commit per turn that changed files, after a secret check, and git-history commands are denied to a child. One rule for all four agents; a commit per turn gives a rollback point and an exact no-change signal. The cost is a history by turn, not by meaning; the parent can squash at merge. Decided by the owner on 2026-12-07. |
 
 | ID | Open question | Decided by |
 |---|---|---|
@@ -561,6 +610,7 @@ from the refused tool result itself.
 | OQ-10 | Is the shared wake cap right when ten children report every turn? One wake drains the whole inbox, so the count is of parent turns, not of messages; whether child wakes need their own cap is open. | P5, measured on a real run. |
 | OQ-11 | Which stored review clears the unreviewed-child-work record: what the review process writes, and how its range is matched to the merged commits. | P3, by reading the review registry. |
 | OQ-12 | For each agent: can the report schema be enforced by the CLI (for `codex` through `codex mcp-server`, for `agy`, for Grok Build), and how often does a prompt-only contract yield a valid report? | P0, counted on recorded runs. |
+| OQ-13 | Do the project's commit hooks run on a turn commit? Running them can be slow and can refuse a checkpoint; skipping them puts unchecked commits on a branch the parent later merges. | P1, measured on this repository. |
 
 ## 11. Acceptance criteria
 
@@ -596,13 +646,16 @@ from the refused tool result itself.
 | AC27 | A managed start with a brief that does not validate is refused with `invalid-brief` and the errors, and creates no worktree. | R23 |
 | AC28 | The first prompt of a child contains the rendered brief and the report contract; where the codec has an output-schema flag, the report schema is passed through it. | R23, R24 |
 | AC29 | A turn whose final text validates yields an envelope with `report_valid: true` and the report. One that does not is answered with a `repair` message up to `repairAttempts` times, and then escalated with `report_valid: false`, the errors and the capped raw text. | R24 |
-| AC30 | `measured` and `signals` are computed by keryx: a turn with no commit and no changed file has `no_change: true` and raises `consecutive_no_change`; an identical report sets `repeated_report`; a changed path listed in `scope.paths_out` appears in `out_of_scope_paths`; a file the report names that does not exist appears in `claims_mismatch`. | R25 |
+| AC30 | `measured` and `signals` are computed by keryx: a turn with no changed file has `no_change: true` and raises `consecutive_no_change`; an identical report sets `repeated_report`; a changed path listed in `scope.paths_out` appears in `out_of_scope_paths`; a file the report names that does not exist appears in `claims_mismatch`. | R25 |
 | AC31 | A turn with a valid `IN_PROGRESS` report and no fired rule is followed by a `continue` of origin `keryx`, with no message to the parent and no model call of the parent. There is no turn limit. | R26 |
 | AC34 | Each escalation rule of §6.2, alone, sends the envelope to the parent with exactly its reason and leaves the child waiting. | R26 |
 | AC35 | After `maxAutoTurns` turns continued by keryx the next envelope is escalated with `auto_turn_cap`, and carries `auto_continued_turns` and the totals since the last escalation. | R26 |
 | AC36 | A queued parent or operator message is sent instead of keryx's `continue`; a brief with `every_turn` escalates every turn; a brief cannot switch a rule off. | R26 |
 | AC32 | When a child's commit becomes reachable from the session's branch, the session is marked as holding unreviewed child work, and a publish command of the parent needs approval in every mode until a review covers the range. | R27 |
 | AC33 | All four schemas are valid JSON Schema 2020-12, and the fixtures of each (valid and invalid) are accepted and rejected as labelled. | R23, R24, R25 |
+| AC37 | A turn that changed files ends with exactly one new commit on the child's branch holding every non-ignored change, with the repository's git identity and a message that names no agent, model or tool; `measured.commit` is its id and `dirty` is false. A turn that changed nothing adds no commit. | R28 |
+| AC38 | A turn whose change holds a secret gets no commit: the change stays in the worktree, and the turn is escalated with `commit_refused`. With `isolation: "shared"` no turn commit is made. | R28 |
+| AC39 | A child's request to commit, amend, merge, rebase, reset, stash, tag, or to create or switch a branch or worktree is denied in every mode without a prompt. | R12, R28 |
 
 R21 and R22 are judged: R21 on the recorded Desktop run, R22 in P0.
 
@@ -611,9 +664,9 @@ R21 and R22 are judged: R21 on the recorded Desktop run, R22 in P0.
 | Phase | Content | Done when |
 |---|---|---|
 | P0 | Settle OQ-1 to OQ-6 on the real CLIs and in the code, with recorded transcripts. | A written result for each, and the tier of each agent fixed. |
-| P1 | Registry and storage; adapter contract with `claude-cli` and `antigravity-cli`; managed start; worktree per child; `child_list`, `child_stop`; inbox, envelope, drains; `child_wait`; the four schemas, brief rendering, report validation, envelope with measured facts and signals, the escalation rules. | AC1–AC4, AC8–AC11, AC13–AC16, AC22–AC24, AC26–AC31, AC33–AC36. |
+| P1 | Registry and storage; adapter contract with `claude-cli` and `antigravity-cli`; managed start; worktree per child; `child_list`, `child_stop`; inbox, envelope, drains; `child_wait`; the four schemas, brief rendering, report validation, envelope with measured facts and signals, the escalation rules; turn commits. | AC1–AC4, AC8–AC11, AC13–AC16, AC22–AC24, AC26–AC31, AC33–AC38. |
 | P2 | `child_send`, the queue, resume turns. | AC5–AC7. |
-| P3 | The gate: `codex-cli` over `codex mcp-server`, permission requests to the client, the publish and path rules, the `restricted` tier; the unreviewed-child-work floor. | AC17–AC19, AC32. |
+| P3 | The gate: `codex-cli` over `codex mcp-server`, permission requests to the client, the publish and path rules, the `restricted` tier; the unreviewed-child-work floor. | AC17–AC19, AC32, AC39. |
 | P4 | `grok-build`: registry entry, codec, adapter. | AC20, AC21. |
 | P5 | Idle wake; Desktop: tree, Subagents tab, message box, stop, older entries, approvals with the child's name. | AC12, AC25, R21 judged. |
 | P6 | End-to-end evidence run of the PRD, wiki page. | PRD release criteria. |
