@@ -56,6 +56,30 @@ export function hubApprovalAnswerable(
     !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
 }
 
+/**
+ * Whether an ask is one of the two kinds Hub may answer: a patch shown as its whole text, or a shell
+ * command shown as the exact command. The floors no remote answer may satisfy exclude it. One rule
+ * for every surface that shares approvals; `hubApprovalAnswerable` then vets the summary itself.
+ */
+export function hubApprovalKindEligible(
+  kind: "patch" | "shell",
+  flags: {
+    destructive?: boolean | undefined;
+    credentials?: boolean | undefined;
+    publishLease?: boolean | undefined;
+    /** Shell only: a command of the human-confirmation floor. */
+    humanConfirmation?: boolean | undefined;
+    /** Shell only: the command starts an agent this session has not granted. */
+    hcLaunch?: boolean | undefined;
+    /** Shell only: a subagent's command in a linked project. */
+    foreignRoot?: boolean | undefined;
+  },
+): boolean {
+  if (flags.destructive === true || flags.credentials === true || flags.publishLease === true) return false;
+  return kind === "patch" ||
+    (flags.humanConfirmation !== true && flags.hcLaunch !== true && flags.foreignRoot !== true);
+}
+
 type Registration = {
   url: string;
   headers: Record<string, string>;
@@ -200,16 +224,25 @@ export class LiveShellShare {
   #lastFailure: string | undefined;
   #state: LiveShellShareState = "connecting";
 
+  readonly #pollMs: number;
+
   constructor(
     private readonly host: LiveShellHost,
     private readonly registration: Registration,
+    options: { pollMs?: number | undefined } = {},
   ) {
     this.#sessionId = host.sessionId();
+    this.#pollMs = options.pollMs ?? pollMs;
   }
 
-  static open(cwd: string, host: LiveShellHost, options: { configDir?: string } = {}): LiveShellShare {
+  /** `pollMs` is a test seam: production keeps the default interval. */
+  static open(
+    cwd: string,
+    host: LiveShellHost,
+    options: { configDir?: string | undefined; pollMs?: number | undefined } = {},
+  ): LiveShellShare {
     const id = randomUUID();
-    return new LiveShellShare(host, registrationFor(cwd, id, options.configDir ?? keryxConfigDir()));
+    return new LiveShellShare(host, registrationFor(cwd, id, options.configDir ?? keryxConfigDir()), { pollMs: options.pollMs });
   }
 
   get active(): boolean { return this.#active && this.host.sessionId() === this.#sessionId; }
@@ -243,7 +276,7 @@ export class LiveShellShare {
       this.#timer = setTimeout(() => {
         this.#timer = undefined;
         this.start();
-      }, streaming ? streamPollMs : pollMs);
+      }, streaming ? Math.min(streamPollMs, this.#pollMs) : this.#pollMs);
       this.#timer.unref?.();
     });
   }

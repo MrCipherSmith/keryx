@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { raceTelegramApproval } from "./telegram-approval";
+import { raceProjectedApproval, raceTelegramApproval } from "./telegram-approval";
+import type { LiveShellDecision } from "../remote-control/live-shell";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import type { PressedApproval } from "../remote/client";
 
@@ -62,4 +63,94 @@ test("deadline expires the shared decision and refuses later callbacks", async (
   expect(await result).toBeUndefined();
   expect(claim({ decision: "allow", fromId: 42 })).toBe(false);
   expect(closed).toBe(1);
+});
+
+// A third source: a shared Hub session. The desktop is offered more options than a remote answer can reach.
+const desktopChoices = [{ optionId: "always", name: "Always allow", kind: "allow_always" as const }, ...choices, { optionId: "never", name: "Never", kind: "reject_always" as const }];
+function hubSetup(withTelegram = false, options: readonly (typeof desktopChoices)[number][] = desktopChoices) {
+  let resolveDesktop!: (outcome: AcpClientRequestOutcome) => void;
+  const desktop = new Promise<AcpClientRequestOutcome>((resolve) => { resolveDesktop = resolve; });
+  let hubClaim!: (decision: LiveShellDecision) => boolean;
+  let hubSignal!: AbortSignal;
+  let telegramClaim: ((answer: PressedApproval) => boolean) | undefined;
+  let telegramSignal: AbortSignal | undefined;
+  let cancelled = 0;
+  const turn = new AbortController();
+  const sources: string[] = [];
+  const result = raceProjectedApproval({ desktop: () => desktop, cancelDesktop: () => { cancelled++; },
+    ...(withTelegram ? { project: (signal: AbortSignal, accept: (answer: PressedApproval) => boolean) => { telegramSignal = signal; telegramClaim = accept; return true; }, timeoutMs: 1000 } : {}),
+    projectHub: (signal, accept) => { hubSignal = signal; hubClaim = accept; },
+    current: (source) => { sources.push(source); return true; }, choices: options, turnSignal: turn.signal });
+  return { result, resolveDesktop, hubClaim: (decision: LiveShellDecision) => hubClaim(decision), hubSignal: () => hubSignal,
+    telegramClaim: (answer: PressedApproval) => telegramClaim?.(answer), telegramSignal: () => telegramSignal, cancelled: () => cancelled, turn, sources };
+}
+
+test("Hub allow selects exactly allow-once, closes Desktop, and no second answer wins", async () => {
+  const s = hubSetup();
+  expect(s.hubClaim("always" as LiveShellDecision)).toBe(false);
+  expect(s.hubClaim("allow")).toBe(true);
+  expect(s.hubClaim("deny")).toBe(false);
+  s.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "always" } } });
+  expect(await s.result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+  expect(s.cancelled()).toBe(1);
+  expect(s.hubSignal().aborted).toBe(true);
+  expect(s.sources).toEqual(["hub"]);
+});
+
+test("Hub deny selects exactly reject-once", async () => {
+  const s = hubSetup();
+  expect(s.hubClaim("deny")).toBe(true);
+  expect(await s.result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+});
+
+test("a Hub answer cannot settle a request that offers no one-time option", async () => {
+  const s = hubSetup(false, desktopChoices.filter((choice) => choice.kind === "allow_always" || choice.kind === "reject_always"));
+  expect(s.hubClaim("allow")).toBe(false);
+  expect(s.hubClaim("deny")).toBe(false);
+  s.turn.abort();
+  expect(await s.result).toBeUndefined();
+});
+
+test("Desktop winner keeps its own option, closes the Hub projection, and a later Hub answer fails", async () => {
+  const s = hubSetup();
+  s.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "always" } } });
+  expect(await s.result).toEqual({ outcome: { outcome: "selected", optionId: "always" } });
+  expect(s.hubSignal().aborted).toBe(true);
+  expect(s.hubClaim("allow")).toBe(false);
+  expect(s.cancelled()).toBe(0);
+});
+
+test("turn cancellation closes Desktop and the Hub projection and denies", async () => {
+  const s = hubSetup();
+  s.turn.abort();
+  expect(await s.result).toBeUndefined();
+  expect(s.cancelled()).toBe(1);
+  expect(s.hubSignal().aborted).toBe(true);
+  expect(s.hubClaim("allow")).toBe(false);
+});
+
+test("three sources race on one decision: the Hub winner closes Telegram and Desktop", async () => {
+  const s = hubSetup(true);
+  expect(s.hubClaim("allow")).toBe(true);
+  expect(s.telegramClaim({ decision: "deny", fromId: 42 })).toBe(false);
+  expect(await s.result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+  expect(s.telegramSignal()?.aborted).toBe(true);
+  expect(s.cancelled()).toBe(1);
+  const telegramFirst = hubSetup(true);
+  expect(telegramFirst.telegramClaim({ decision: "deny", fromId: 42 })).toBe(true);
+  expect(telegramFirst.hubClaim("allow")).toBe(false);
+  expect(await telegramFirst.result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  expect(telegramFirst.hubSignal().aborted).toBe(true);
+});
+
+test("a Hub-only race has no deadline of its own", async () => {
+  let now = 100;
+  let hubClaim!: (decision: LiveShellDecision) => boolean;
+  const result = raceProjectedApproval({ desktop: () => new Promise(() => {}), cancelDesktop: () => {},
+    projectHub: (_signal, accept) => { hubClaim = accept; }, current: () => true,
+    choices, turnSignal: new AbortController().signal, now: () => now });
+  now += 10 * 60 * 60 * 1000;
+  expect(hubClaim("allow")).toBe(true);
+  expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+  expect(raceTelegramApproval).toBe(raceProjectedApproval);
 });

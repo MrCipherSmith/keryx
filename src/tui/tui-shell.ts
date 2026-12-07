@@ -119,6 +119,7 @@ import {
 import {
   isRemoteControlCommand,
   commandEchoText,
+  hubShareMessages,
   hubShareUsage,
   labelTelegramLine,
   mountRemotePanel,
@@ -4620,6 +4621,7 @@ export async function launchTuiAgentShell(opts: {
   let hubShare: LiveShellShare | undefined;
   // Set once the lazily loaded Hub transport is in; no share can exist before it.
   let hubApprovalRule: typeof import("../lib/hub-machine/live-shell-share").hubApprovalAnswerable | undefined;
+  let hubApprovalKindRule: typeof import("../lib/hub-machine/live-shell-share").hubApprovalKindEligible | undefined;
   let startingHubShare: AbortController | undefined;
   const closeHubShare = () => {
     startingHubShare?.abort();
@@ -6454,7 +6456,7 @@ export async function launchTuiAgentShell(opts: {
         const before = pendingApprovalCall;
         pendingApprovalCall = describePendingCall(tool, inputJson);
         const localApproval: HubApproval = {
-          id: crypto.randomUUID(), tool, summary: "The terminal is waiting for an approval.",
+          id: crypto.randomUUID(), tool, summary: hubShareMessages("terminal").localApproval,
           reason: approvalCauseLine(causeOfMeta(tool, meta)), canAnswer: false,
         };
         terminalApprovals.add(localApproval);
@@ -6682,7 +6684,9 @@ export async function launchTuiAgentShell(opts: {
         chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
         setMainAgent("blocked", "approval", { kind: "permission", text: "apply_patch: review the diff" });
         addCauseLine(tool, meta);
-        const hub = hubControls(patch, "allow", meta !== undefined && !meta.destructive && !meta.credentials && !meta.publishLease);
+        const hub = hubControls(patch, "allow", meta !== undefined && hubApprovalKindRule?.("patch", {
+          destructive: meta.destructive, credentials: meta.credentials, publishLease: meta.publishLease,
+        }) === true);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
             registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
@@ -6952,8 +6956,10 @@ export async function launchTuiAgentShell(opts: {
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
       addCauseLine(tool, meta);
       const hub = hubControls(cmd, "once", SHELL_TOOL_NAMES.has(tool) && meta !== undefined &&
-        !destructive && !ev.credentials && !ev.sacReviewConfirmation && !ev.publishLease &&
-        ev.hcLaunch === undefined && ev.foreignRoot === undefined);
+        hubApprovalKindRule?.("shell", {
+          destructive, credentials: ev.credentials, publishLease: ev.publishLease, humanConfirmation: ev.sacReviewConfirmation,
+          hcLaunch: ev.hcLaunch !== undefined, foreignRoot: ev.foreignRoot !== undefined,
+        }) === true);
       const choice = await chrome.withOverlay(() =>
         pickShellApproval(
           otui,
@@ -11827,19 +11833,20 @@ export async function launchTuiAgentShell(opts: {
     };
     const handleHubShare = async (action: HubShareAction): Promise<void> => {
       const notice = (message: string): void => { if (!destroyed) io.onSystem?.(`${message}\n`); };
+      const hubText = hubShareMessages("terminal");
       if (action === "usage") { notice(hubShareUsage); return; }
       if (action === "off") {
         void closeHubShare();
-        notice("◇ Hub sharing is off. This shell is still running.");
+        notice(hubText.turnedOff);
         return;
       }
       const connecting = startingHubShare !== undefined || hubShare?.active === true;
       if (action === "status" || connecting) {
-        notice(hubShare?.connected === true ? "◇ Hub sharing is on." : connecting ? "◇ Connecting to Team Hub…" : "◇ Hub sharing is off.");
+        notice(hubShare?.connected === true ? hubText.on : connecting ? hubText.connecting : hubText.off);
         return;
       }
       if (!sessionLease.canPersist()) {
-        notice("◇ This shell no longer owns the session. Reopen it before sharing with Team Hub.");
+        notice(hubText.leaseLost);
         return;
       }
       const pending = new AbortController();
@@ -11847,6 +11854,7 @@ export async function launchTuiAgentShell(opts: {
       try {
         const transport = await import("../lib/hub-machine/live-shell-share");
         hubApprovalRule = transport.hubApprovalAnswerable;
+        hubApprovalKindRule = transport.hubApprovalKindEligible;
         if (pending.signal.aborted || destroyed || !sessionLease.canPersist()) return;
         hubModels = undefined;
         const share = transport.LiveShellShare.open(sessionCwd, {
@@ -11910,9 +11918,9 @@ export async function launchTuiAgentShell(opts: {
         });
         hubShare = share;
         share.start();
-        notice("◇ Connecting to Team Hub and sharing this shell's recent messages…");
+        notice(hubText.starting);
       } catch {
-        if (!pending.signal.aborted) notice("◇ Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.");
+        if (!pending.signal.aborted) notice(hubText.notEnrolled);
       } finally {
         if (startingHubShare === pending) startingHubShare = undefined;
       }

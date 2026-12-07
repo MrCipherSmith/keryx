@@ -28,6 +28,8 @@ export interface AcpPermissionRequest {
   readonly options: readonly AcpPermissionOption[];
   /** Trusted host classification, never sent to the ACP client. */
   readonly telegramPrompt?: string;
+  /** The gate's own view of the call, for a host-side projection of the ask. Never sent to the ACP client. */
+  readonly approval?: { readonly tool: string; readonly input: string; readonly meta?: ApprovalMeta };
 }
 
 /**
@@ -327,6 +329,7 @@ export function createAcpAgentIo(
       Object.keys(parsedInput).every((key) => key === "path") && ((parsedInput as Record<string, unknown>).path === "." || (parsedInput as Record<string, unknown>).path === undefined);
     const response = await askPermission({
       ...(routineRootListing ? { telegramPrompt: "Allow listing the project root directory once?" } : {}),
+      approval: { tool, input, ...(meta !== undefined ? { meta } : {}) },
       toolCall: {
         toolCallId,
         title: tool,
