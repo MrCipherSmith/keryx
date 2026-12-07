@@ -475,3 +475,20 @@ export function applySavedApiKeys(dir?: string): string[] {
   noteSavedCredentialEnv(applied);
   return applied;
 }
+
+/**
+ * Overlay the per-provider endpoints `keryx shell` saved (`baseUrls` in
+ * `auth.json` — written by the TUI endpoint picker and by logins that carry a
+ * plan-specific endpoint, e.g. github-copilot's `apiBaseUrl`) onto detected
+ * providers. Here, beside the saved config it reads, so `keryx shell`, `keryx acp` and the
+ * routing catalogue loader apply one rule without importing the shell command (and the TUI behind it).
+ */
+export function withSavedBaseUrls<T extends { name: string; baseUrl?: string }>(
+  detected: readonly T[],
+  savedCfg: { readonly baseUrls?: Readonly<Record<string, string>> | undefined },
+): T[] {
+  return detected.map((provider) => {
+    const savedBaseUrl = savedCfg.baseUrls?.[provider.name];
+    return typeof savedBaseUrl === "string" && savedBaseUrl.length > 0 ? { ...provider, baseUrl: savedBaseUrl } : provider;
+  });
+}

@@ -17,11 +17,11 @@ import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnS
 import { loadRoutingProviders } from "./routing-providers";
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
-import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
 import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
 import { detectProviders, type DetectedProvider } from "./select";
-import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup, withSavedBaseUrls } from "./shell";
+import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup } from "./shell";
 import packageJson from "../../package.json" with { type: "json" };
 
 export interface ParsedAcpArgs {

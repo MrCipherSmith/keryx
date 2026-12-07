@@ -8,9 +8,8 @@
 import { catalogToFlatPickerProviders, loadOrRefreshProviderCatalogLive, CATALOG_FETCH_TIMEOUT_MS } from "../harness/provider-catalog";
 import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
 import type { FlatPickerProvider } from "../harness/routing/table";
-import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { detectProviders } from "./select";
-import { withSavedBaseUrls } from "./shell";
 
 /** The catalogue rows routing reads: connected providers with their models, status rows included. */
 export async function loadRoutingProviders(force: boolean, options: { readonly baseUrl?: string | undefined } = {}): Promise<FlatPickerProvider[]> {

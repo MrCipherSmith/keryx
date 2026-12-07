@@ -160,7 +160,7 @@ import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
 import { reviewSourceTool } from "../harness/tool/builtin/read-review-source";
 import { makeDeskReviewProvider } from "./review-desk-provider";
-import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig } from "../lib/shell-config";
+import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { formatReasoningOneLiner, resolveThinkDisplayMode } from "../tui/reasoning-display";
 import { parseShellExecCommand, shellPermissionsFingerprint } from "../lib/shell-permissions";
 import { extractPatchText } from "../lib/patch-risk";
@@ -3516,23 +3516,6 @@ export async function resolveTuiStartup(opts: {
     detected: withSavedBaseUrls(detected, savedCfg),
     appliedKeys,
   };
-}
-
-/**
- * Overlay the per-provider endpoints `keryx shell` saved (`baseUrls` in
- * `auth.json` — written by the TUI endpoint picker and by logins that carry a
- * plan-specific endpoint, e.g. github-copilot's `apiBaseUrl`) onto detected
- * providers. Exported so `keryx acp`'s model list builds each provider against
- * the endpoint the shell would use (flow 288), rather than a copy of this rule.
- */
-export function withSavedBaseUrls<T extends { name: string; baseUrl?: string }>(
-  detected: readonly T[],
-  savedCfg: { readonly baseUrls?: Readonly<Record<string, string>> | undefined },
-): T[] {
-  return detected.map((provider) => {
-    const savedBaseUrl = savedCfg.baseUrls?.[provider.name];
-    return typeof savedBaseUrl === "string" && savedBaseUrl.length > 0 ? { ...provider, baseUrl: savedBaseUrl } : provider;
-  });
 }
 
 /** Parsed flags for the interactive shell entrypoint. */
