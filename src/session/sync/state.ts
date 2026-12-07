@@ -4,7 +4,12 @@
 //
 //   per-session sync state   `<sessionDir>/sync-state.json` — which server
 //                            session this local session maps to and how much of
-//                            its archive the server has acknowledged.
+//                            its archive the server has acknowledged, and, once
+//                            syncing stopped for good, the `stopped` record
+//                            (session deleted on the server, or a size limit).
+//                            An unreadable `stopped` reads as stopped, never as
+//                            absent, so a stopped session cannot upload again
+//                            until a person clears it.
 //   installation identifier  `<dataDir>/sync/installation.json` — created once,
 //                            names the origin installation.
 //
@@ -27,6 +32,15 @@ import {
 export const SESSION_SYNC_STATE_FILE = "sync-state.json";
 export const SESSION_SYNC_STATE_VERSION = 1;
 
+export type SessionSyncStopCode = "session-deleted" | "sync-limit-exceeded";
+
+/** Why syncing this session stopped for good, until a person retries it explicitly. */
+export interface SessionSyncStop {
+  code: SessionSyncStopCode;
+  message: string;
+  at: string;
+}
+
 export interface SessionSyncState {
   schemaVersion: 1;
   hubUrl: string;
@@ -39,6 +53,8 @@ export interface SessionSyncState {
   contextVersion: number;
   prefixDigest: string;
   contextDigest?: string;
+  /** Present once syncing was stopped; no upload may start while it is. */
+  stopped?: SessionSyncStop;
   updatedAt: string;
 }
 
@@ -66,6 +82,16 @@ function stateProblem(raw: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
+function isStopRecord(value: unknown): value is SessionSyncStop {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    (record.code === "session-deleted" || record.code === "sync-limit-exceeded") &&
+    typeof record.message === "string" &&
+    isNonEmptyString(record.at)
+  );
+}
+
 function parseObject(text: string): Record<string, unknown> | undefined {
   let value: unknown;
   try {
@@ -86,6 +112,14 @@ export function readSessionSyncState(sessionDir: string): SessionSyncState | und
     const raw = parseObject(result.text);
     if (raw === undefined || raw.schemaVersion !== SESSION_SYNC_STATE_VERSION) return undefined;
     if (!isNonEmptyString(raw.updatedAt) || stateProblem(raw) !== undefined) return undefined;
+    // A stop record that is present but not valid must never read as "not stopped": that
+    // could let a stopped session upload again. It reads as stopped until a person retries.
+    const stopped: SessionSyncStop | undefined =
+      "stopped" in raw
+        ? isStopRecord(raw.stopped)
+          ? { code: raw.stopped.code, message: raw.stopped.message, at: raw.stopped.at }
+          : { code: "sync-limit-exceeded", message: "unreadable stop record", at: raw.updatedAt }
+        : undefined;
     return {
       schemaVersion: SESSION_SYNC_STATE_VERSION,
       hubUrl: raw.hubUrl as string,
@@ -96,6 +130,7 @@ export function readSessionSyncState(sessionDir: string): SessionSyncState | und
       contextVersion: raw.contextVersion as number,
       prefixDigest: raw.prefixDigest as string,
       ...(raw.contextDigest !== undefined ? { contextDigest: raw.contextDigest as string } : {}),
+      ...(stopped !== undefined ? { stopped } : {}),
       updatedAt: raw.updatedAt,
     };
   } catch {
@@ -116,6 +151,9 @@ export function writeSessionSyncState(
 ): SessionSyncState {
   const problem = stateProblem(state as unknown as Record<string, unknown>);
   if (problem !== undefined) throw new TypeError(`Invalid session sync state: ${problem}`);
+  if (state.stopped !== undefined && !isStopRecord(state.stopped)) {
+    throw new TypeError("Invalid session sync state: stopped must be a valid stop record when present");
+  }
   const updatedAt = now();
   if (!isNonEmptyString(updatedAt)) throw new TypeError("Invalid session sync state: updatedAt must be a non-empty string");
   const written: SessionSyncState = {
@@ -128,10 +166,71 @@ export function writeSessionSyncState(
     contextVersion: state.contextVersion,
     prefixDigest: state.prefixDigest,
     ...(state.contextDigest !== undefined ? { contextDigest: state.contextDigest } : {}),
+    ...(state.stopped !== undefined
+      ? { stopped: { code: state.stopped.code, message: state.stopped.message, at: state.stopped.at } }
+      : {}),
     updatedAt,
   };
   writeOwnerOnlyFileAtomic(path.join(sessionDir, SESSION_SYNC_STATE_FILE), `${JSON.stringify(written, null, 2)}\n`);
   return written;
+}
+
+/** The identifiers a state file needs when none exists yet. */
+export interface SessionSyncIdentifiers {
+  hubUrl: string;
+  hubProjectId: string;
+  hubSessionId: string;
+}
+
+// The digest of zero archive lines: the prefix a session that never uploaded has.
+const EMPTY_PREFIX_DIGEST = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/**
+ * Record that syncing this session stopped. Keeps the counters of an existing state
+ * file; when none exists (or it is unusable) the identifiers create one at zero.
+ * Throws `TypeError` when there is no state and no identifiers, without touching disk.
+ */
+export function writeSessionSyncStop(
+  sessionDir: string,
+  stop: { code: SessionSyncStopCode; message: string },
+  identifiers?: SessionSyncIdentifiers,
+  now: () => string = () => new Date().toISOString(),
+): SessionSyncState {
+  const existing = readSessionSyncState(sessionDir);
+  const stopped: SessionSyncStop = { code: stop.code, message: stop.message, at: now() };
+  if (existing !== undefined) {
+    const { schemaVersion: _version, updatedAt: _updatedAt, ...input } = existing;
+    return writeSessionSyncState(sessionDir, { ...input, stopped }, now);
+  }
+  if (identifiers === undefined) {
+    throw new TypeError("Invalid session sync stop: no sync state exists and no identifiers were given");
+  }
+  return writeSessionSyncState(
+    sessionDir,
+    {
+      hubUrl: identifiers.hubUrl,
+      hubProjectId: identifiers.hubProjectId,
+      hubSessionId: identifiers.hubSessionId,
+      generation: 0,
+      seq: 0,
+      contextVersion: 0,
+      prefixDigest: EMPTY_PREFIX_DIGEST,
+      stopped,
+    },
+    now,
+  );
+}
+
+/** Clear only the stop record, keeping every counter. Returns whether one was cleared. */
+export function clearSessionSyncStop(
+  sessionDir: string,
+  now: () => string = () => new Date().toISOString(),
+): boolean {
+  const existing = readSessionSyncState(sessionDir);
+  if (existing?.stopped === undefined) return false;
+  const { schemaVersion: _version, updatedAt: _updatedAt, stopped: _stopped, ...input } = existing;
+  writeSessionSyncState(sessionDir, input, now);
+  return true;
 }
 
 /** Remove a session's sync state. Returns whether a file was removed. */

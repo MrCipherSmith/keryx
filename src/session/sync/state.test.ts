@@ -11,7 +11,9 @@ import {
   readSessionSyncState,
   SESSION_SYNC_STATE_FILE,
   type SessionSyncStateInput,
+  clearSessionSyncStop,
   writeSessionSyncState,
+  writeSessionSyncStop,
 } from "./state";
 
 let base = "";
@@ -177,6 +179,102 @@ describe("session sync state", () => {
     expect(clearSessionSyncState(dir)).toBe(true);
     expect(readSessionSyncState(dir)).toBeUndefined();
     expect(clearSessionSyncState(dir)).toBe(false);
+  });
+});
+
+describe("session sync stop record", () => {
+  const IDS = { hubUrl: "https://hub.example.test", hubProjectId: "proj-1", hubSessionId: "sess-1" };
+  const STOP = { code: "session-deleted", message: "deleted on the server" } as const;
+  const T = () => "2026-12-07T01:00:00.000Z";
+
+  test("round-trips through write and read", () => {
+    const dir = newDir();
+    const stopped = { code: "sync-limit-exceeded", message: "line over 1000", at: "2026-12-07T00:00:00.000Z" } as const;
+    const written = writeSessionSyncState(dir, { ...INPUT, stopped });
+    expect(readSessionSyncState(dir)).toEqual(written);
+    expect(readSessionSyncState(dir)?.stopped).toEqual(stopped);
+  });
+
+  test("a file written without it still reads, as not stopped", () => {
+    const dir = newDir();
+    plant(dir, { schemaVersion: 1, ...INPUT, updatedAt: "t" });
+    const state = readSessionSyncState(dir);
+    expect(state).toBeDefined();
+    expect("stopped" in (state ?? {})).toBe(false);
+  });
+
+  test("a present stop record that is not valid reads as stopped, never as absent", () => {
+    const valid = { schemaVersion: 1, ...INPUT, updatedAt: "2026-12-07T02:00:00.000Z" };
+    const bad: unknown[] = [
+      null,
+      "deleted",
+      [],
+      {},
+      { code: "other", message: "m", at: "t" },
+      { code: "session-deleted", at: "t" },
+      { code: "session-deleted", message: 5, at: "t" },
+      { code: "session-deleted", message: "m" },
+      { code: "session-deleted", message: "m", at: "" },
+    ];
+    bad.forEach((stopped, index) => {
+      const dir = newDir(`bad-stop-${index}`);
+      plant(dir, { ...valid, stopped });
+      expect({ index, stopped: readSessionSyncState(dir)?.stopped }).toEqual({
+        index,
+        stopped: { code: "sync-limit-exceeded", message: "unreadable stop record", at: "2026-12-07T02:00:00.000Z" },
+      });
+    });
+  });
+
+  test("invalid stop input is refused on write", () => {
+    const dir = newDir();
+    expect(() =>
+      writeSessionSyncState(dir, { ...INPUT, stopped: { code: "nope", message: "m", at: "t" } } as unknown as SessionSyncStateInput),
+    ).toThrow(TypeError);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test("stopping keeps the counters of an existing state", () => {
+    const dir = newDir();
+    writeSessionSyncState(dir, INPUT);
+    const stopped = writeSessionSyncStop(dir, STOP, undefined, T);
+    expect(stopped).toEqual({ schemaVersion: 1, ...INPUT, stopped: { ...STOP, at: T() }, updatedAt: T() });
+    expect(readSessionSyncState(dir)).toEqual(stopped);
+  });
+
+  test("stopping with no state file creates one from the identifiers", () => {
+    const dir = newDir();
+    const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
+    expect(stopped).toMatchObject({ ...IDS, generation: 0, seq: 0, contextVersion: 0, stopped: { ...STOP, at: T() } });
+    expect(readSessionSyncState(dir)?.stopped).toEqual({ ...STOP, at: T() });
+  });
+
+  test("stopping with neither a state file nor identifiers is refused and writes nothing", () => {
+    const dir = newDir();
+    expect(() => writeSessionSyncStop(dir, STOP)).toThrow(TypeError);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test("clearing removes only the stop record", () => {
+    const dir = newDir();
+    expect(clearSessionSyncStop(dir)).toBe(false);
+    writeSessionSyncState(dir, INPUT);
+    expect(clearSessionSyncStop(dir)).toBe(false);
+    writeSessionSyncStop(dir, STOP, undefined, T);
+    expect(clearSessionSyncStop(dir, T)).toBe(true);
+    const state = readSessionSyncState(dir);
+    expect(state).toMatchObject(INPUT);
+    expect("stopped" in (state ?? {})).toBe(false);
+    expect(clearSessionSyncStop(dir)).toBe(false);
+  });
+
+  test("clearing also clears an unreadable stop record, keeping the counters", () => {
+    const dir = newDir();
+    plant(dir, { schemaVersion: 1, ...INPUT, updatedAt: "t", stopped: 7 });
+    expect(clearSessionSyncStop(dir)).toBe(true);
+    const state = readSessionSyncState(dir);
+    expect(state).toMatchObject(INPUT);
+    expect("stopped" in (state ?? {})).toBe(false);
   });
 });
 

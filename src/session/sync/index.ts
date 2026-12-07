@@ -4,6 +4,7 @@
 
 export * from "./canonical";
 export * from "./git-state";
+export * from "./outbox";
 export * from "./signal";
 export * from "./state";
 export * from "./upload-serializer";
