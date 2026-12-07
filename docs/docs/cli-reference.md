@@ -1273,7 +1273,7 @@ session state and still see recent context about the busy main turn.
     too, so the same per-level figure is added to `max_tokens` as room
     (4096 when no level is set, since they think by default). That room
     never raises `max_tokens` above 24192 and is not added to a budget
-    under 1024; an output budget already above 24192 is sent as set. Anthropic
+    of 1024 or less; an output budget already above 24192 is sent as set. Anthropic
     has no `minimal` level (clamps to `low`), and Opus/Sonnet 4.6 have no
     `xhigh` (clamps to `high`).
   - **OpenAI (Responses API)** — passed as `reasoning.effort`, with a
@@ -1301,8 +1301,10 @@ session state and still see recent context about the busy main turn.
   output maximum is rejected by the provider. On Anthropic the reply is
   told apart from a finished one when it stops at this budget: a reply
   cut off before any tool call prints `[output limit]` and the model is
-  asked to carry on in smaller steps, at most twice per turn; after that
-  a `[warning]` says the reply was not completed. A configured `temperature` (same
+  asked to carry on in smaller steps, at most twice in a row (a reply
+  that ends on its own starts the count again); after that a `[warning]`
+  says the reply was not completed. At the round limit the usual
+  extension is offered first. A configured `temperature` (same
   wizard, any finite number) is sent on every request to that provider once
   one is set — absent, no `temperature` is sent at all, unchanged from
   before this setting existed.

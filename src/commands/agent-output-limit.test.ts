@@ -111,6 +111,20 @@ test("a reply cut at the output limit after earlier tool calls is nudged, and th
   expect(r.requests).toBe(4);
 });
 
+test("the nudges bound one stall, not the turn: a cut after a recovered cut is nudged again", async () => {
+  // One nudge for the first stall, two for the second: more than one stall's worth in a single turn.
+  const r = await run([READ_CALL("c1"), CUT, READ_CALL("c2"), CUT, CUT, READ_CALL("c3"), DONE]);
+  expect(r.nudges).toHaveLength(MAX_OUTPUT_LIMIT_NUDGES + 1);
+  expect(r.probes).toBe(3);
+  expect(warnings(r)).toEqual([]);
+});
+
+test("a reply cut while still thinking, with no text at all, is nudged like any other cut", async () => {
+  const r = await run([READ_CALL("c1"), [{ kind: "model_end", outputLimitReached: true }], READ_CALL("c2"), DONE]);
+  expect(r.nudges).toHaveLength(1);
+  expect(r.probes).toBe(2);
+});
+
 test("the nudge is bounded: a model that keeps hitting the limit ends the turn after the last nudge", async () => {
   const r = await run([READ_CALL("c1")], CUT);
   expect(r.nudges).toHaveLength(MAX_OUTPUT_LIMIT_NUDGES);

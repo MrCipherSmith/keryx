@@ -1748,9 +1748,10 @@ export function buildToollessReprompt(attempt: number, nonce: string): string {
 }
 
 /**
- * How many times one turn asks the model to carry on after a reply that the
- * provider cut at the output-token ceiling. A model that cannot fit its step in
- * the budget after being told to split it twice is not going to on a third try.
+ * How many times in a row a turn asks the model to carry on after a reply that
+ * the provider cut at the output-token ceiling. A model that cannot fit its step
+ * in the budget after being told to split it twice is not going to on a third
+ * try. A reply that ends on its own starts the count again.
  */
 export const MAX_OUTPUT_LIMIT_NUDGES = 2;
 
@@ -3706,7 +3707,6 @@ async function runAgentTurnCore(
   // how many times this turn has already asked the model to carry on after one.
   let roundOutputLimitReached: boolean;
   let outputLimitNudges = 0;
-  let outputLimitWarned = false;
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
   let reviewGateContinues = 0;
@@ -4270,24 +4270,42 @@ async function runAgentTurnCore(
       // Not a finished answer: the provider stopped the reply at the output-token ceiling, usually
       // just before a large tool call. Ending the turn here leaves the operator with "writing the
       // files now" and no files. Ask the model to carry on in smaller steps, a bounded number of times.
-      if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
+      const warnOutputLimit = (): void =>
+        system(
+          `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
+            `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
+            `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
+        );
+      let nudge = outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES;
+      if (nudge && roundState.round >= roundState.maxRounds) {
+        // The nudge is one more model request. At the round limit an operator is offered the same
+        // extension the toolless reprompt offers; a subagent's own budget path owns its limit, so
+        // its cut reply is left as it is.
+        if (subagentBudget !== undefined) {
+          nudge = false;
+        } else if ((await stopAtRoundLimit()) === "stop") {
+          warnOutputLimit();
+          return { finishReason: "budget" };
+        } else if (isAborted()) {
+          return { finishReason: "interrupted" };
+        }
+      }
+      if (nudge) {
         outputLimitNudges += 1;
         system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
         history.push({ role: "user", content: buildOutputLimitNudge(controlNonce), provenance: "harness", ts: now() });
         io.onHistoryChange?.("tool");
         continue;
       }
-      // Said once per turn. The reply is left as it is: the toolless reprompt below is for a
-      // model that narrated a step, not one that ran out of budget, so it does not fire on a cut
-      // reply (`shouldReprompt`); asking again would only spend another full budget.
-      if (!outputLimitWarned) {
-        outputLimitWarned = true;
-        system(
-          `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
-            `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
-            `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
-        );
-      }
+      // Said for every cut reply the turn stops nudging on. The reply is left as it is: the
+      // toolless reprompt below is for a model that narrated a step, not one that ran out of
+      // budget, so it does not fire on a cut reply (`shouldReprompt`); asking again would only
+      // spend another full budget.
+      warnOutputLimit();
+    } else if (!roundOutputLimitReached) {
+      // The nudges bound one stall, not the turn: a reply that ended on its own means the last
+      // cut was recovered from, so a later one gets its own nudges.
+      outputLimitNudges = 0;
     }
     if (calls.length === 0) {
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {

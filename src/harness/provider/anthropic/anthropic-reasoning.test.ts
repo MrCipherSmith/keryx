@@ -49,7 +49,7 @@ function buildRequest(
     modelId,
     systemInstruction: "fixture system instruction",
     messages,
-    budget: { maxOutputTokens: 1024, runReservation: 1024 },
+    budget: { maxOutputTokens: 2048, runReservation: 2048 },
     stream: true,
     ...(reasoning !== undefined ? { options: { reasoning } } : {}),
     requestId: "req-reasoning-fixture",
@@ -126,15 +126,15 @@ describe("AC8 — request body: thinking params per model family and effort", ()
     expect(body.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(body.output_config).toEqual({ effort: "high" });
     // Adaptive thinking is charged to max_tokens: the same room the budget family gets (8192 for "high")
-    // is added on top of the request's maxOutputTokens (1024), so the reply still has its budget.
-    expect(body.max_tokens).toBe(8192 + 1024);
+    // is added on top of the request's maxOutputTokens (2048), so the reply still has its budget.
+    expect(body.max_tokens).toBe(8192 + 2048);
     expect((body.thinking as Record<string, unknown>).budget_tokens).toBeUndefined();
   });
 
   test("adaptive model: the thinking room follows the effort actually sent (xhigh on 4.6 is sent as high)", async () => {
-    expect((await requestBodyFor("claude-opus-5-20260101", "low")).max_tokens).toBe(2048 + 1024);
-    expect((await requestBodyFor("claude-opus-5-20260101", "xhigh")).max_tokens).toBe(16000 + 1024);
-    expect((await requestBodyFor("claude-opus-4-6-20260101", "xhigh")).max_tokens).toBe(8192 + 1024);
+    expect((await requestBodyFor("claude-opus-5-20260101", "low")).max_tokens).toBe(2048 + 2048);
+    expect((await requestBodyFor("claude-opus-5-20260101", "xhigh")).max_tokens).toBe(16000 + 2048);
+    expect((await requestBodyFor("claude-opus-4-6-20260101", "xhigh")).max_tokens).toBe(8192 + 2048);
   });
 
   test("Opus 4.6 / Sonnet 4.6 have no xhigh: effort xhigh maps to high", async () => {
@@ -151,8 +151,8 @@ describe("AC8 — request body: thinking params per model family and effort", ()
     const body = await requestBodyFor("claude-haiku-4-5-20250929", "high");
     expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 8192 });
     expect(body.output_config).toBeUndefined();
-    // max_tokens raised to budget_tokens (8192) + the request's maxOutputTokens (1024).
-    expect(body.max_tokens).toBe(8192 + 1024);
+    // max_tokens raised to budget_tokens (8192) + the request's maxOutputTokens (2048).
+    expect(body.max_tokens).toBe(8192 + 2048);
   });
 
   test("budget family effort levels map to the documented budget_tokens", async () => {
@@ -184,8 +184,8 @@ describe("AC8 — request body: thinking params per model family and effort", ()
     const body = await requestBodyFor("claude-opus-5-20260101", undefined);
     expect(body.thinking).toBeUndefined();
     expect(body.output_config).toBeUndefined();
-    expect(body.max_tokens).toBe(4096 + 1024);
-    expect((await requestBodyFor("claude-opus-5-20260101", "off")).max_tokens).toBe(4096 + 1024);
+    expect(body.max_tokens).toBe(4096 + 2048);
+    expect((await requestBodyFor("claude-opus-5-20260101", "off")).max_tokens).toBe(4096 + 2048);
   });
 
   test("adaptive thinking room is bounded: never above 24192, never added to a budget already there, never to a short-reply cap", () => {
@@ -199,17 +199,18 @@ describe("AC8 — request body: thinking params per model family and effort", ()
     // A caller bounding a short reply (a 16-token classifier) gets exactly what it asked for.
     expect(adaptiveMaxTokens(16, 4096)).toBe(16);
     expect(adaptiveMaxTokens(1023, 16000)).toBe(1023);
-    expect(adaptiveMaxTokens(1024, 2048)).toBe(3072);
+    expect(adaptiveMaxTokens(1024, 16000)).toBe(1024); // a probe's cap: its spend reservation prices exactly this
+    expect(adaptiveMaxTokens(1025, 2048)).toBe(3073);
   });
 
   test("an unrecognized effort on an adaptive model gets the default room", async () => {
-    expect((await requestBodyFor("claude-opus-5-20260101", "ludicrous")).max_tokens).toBe(4096 + 1024);
+    expect((await requestBodyFor("claude-opus-5-20260101", "ludicrous")).max_tokens).toBe(4096 + 2048);
   });
 
   test('no thinking param when effort is "off"; a budget-family model does not think unasked, so max_tokens is unchanged', async () => {
     const body = await requestBodyFor("claude-haiku-4-5-20250929", "off");
     expect(body.thinking).toBeUndefined();
-    expect(body.max_tokens).toBe(1024);
+    expect(body.max_tokens).toBe(2048);
   });
 });
 
