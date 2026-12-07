@@ -172,6 +172,13 @@ export type JsonSchema = {
   maxLength?: number;
   oneOf?: JsonSchema[];
   uniqueItems?: boolean;
+  /**
+   * Asserted for `date-time` only (RFC 3339, the one format the contracts use
+   * on a value keryx itself reads back); any other format stays an annotation,
+   * as JSON Schema 2020-12 allows. Added with the managed-child contracts
+   * (keryx-external-child-channel D-23), whose envelope carries `timestamp_utc`.
+   */
+  format?: string;
   pattern?: string;
   // Conditional application. Added for the `class_scope` rule on
   // `review-finding`, where a requirement depends on `severity`.
@@ -687,6 +694,13 @@ async function validateValue(
       });
     }
 
+    if (schema.format === "date-time" && !isRfc3339DateTime(value)) {
+      errors.push({
+        path: valuePath,
+        message: "Expected an RFC 3339 date-time",
+      });
+    }
+
     if (schema.pattern && !new RegExp(schema.pattern).test(value)) {
       errors.push({
         path: valuePath,
@@ -809,6 +823,18 @@ async function resolveRef(
 function schemaRoots(): string[] {
   const root = packageAssetRoot();
   return [path.join(root, "src/gdskills/contracts"), path.join(root, "src/gdskills/bundled/skills/review/review-orchestrator")];
+}
+
+const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-](\d{2}):(\d{2}))$/;
+
+/** An RFC 3339 `date-time`: the shape, and fields in range (a leap second's 60 allowed). */
+function isRfc3339DateTime(value: string): boolean {
+  const m = RFC3339_DATE_TIME.exec(value);
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const offsetOk = m[9] === undefined || (Number(m[9]) <= 23 && Number(m[10]) <= 59);
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth && hour <= 23 && minute <= 59 && second <= 60 && offsetOk;
 }
 
 function matchesType(value: unknown, type: string | string[]): boolean {

@@ -100,6 +100,25 @@ export function keryxContinueMessage(inReplyToTurn: number): ChildMessage {
 }
 
 /**
+ * keryx's `continue` after a turn ended by a denied action (D-22, AC41): it
+ * names the action and says it is not available to this child, so the child
+ * can finish another way. The action is cut so the body fits the schema.
+ */
+export function keryxDeniedActionContinueMessage(inReplyToTurn: number, deniedAction: string): ChildMessage {
+  const action = deniedAction.trim().length > 0 ? deniedAction.trim() : "an action";
+  const shown = action.length > 1000 ? `${action.slice(0, 1000)} …[cut]` : action;
+  return {
+    contract_version: CHILD_CONTRACT_VERSION,
+    kind: "continue",
+    body:
+      `Your last turn ended because this action was denied: ${shown}\n` +
+      "It is not available to you in this task, and asking again will be denied again. Continue with your plan without it; if the task cannot be finished without it, end the turn with status BLOCKED and say why in `blockers`.",
+    in_reply_to_turn: inReplyToTurn,
+    origin: "keryx",
+  };
+}
+
+/**
  * keryx's request to re-emit a report that did not validate (§5.7), carrying
  * the validation errors. The body is cut to fit the schema's limit.
  */

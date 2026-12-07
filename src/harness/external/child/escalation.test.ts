@@ -6,6 +6,8 @@
 // AC36 (rule half): a queued message replaces keryx's continue; every_turn
 //       escalates every turn; a brief cannot switch a rule off.
 // AC38 (rule half): a refused turn commit escalates with commit_refused.
+// AC41: a turn ended by a denied action is continued by keryx naming the
+//       action; the blockedTurns-th such turn in a row escalates as blocked.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -16,6 +18,9 @@ import type { ChildEnvelope, ChildReport, EnvelopeEscalation, EscalationReason }
 import { ESCALATION_REASONS } from "./contract";
 import { finalizeEnvelope, validateEnvelope, type EnvelopeDraft } from "./envelope";
 import { decideEscalation, effectiveMaxAutoTurns, type EscalationInput } from "./escalation";
+import { validateChildMessage } from "./message";
+
+const validateChildMessageAsKeryx = (message: unknown) => validateChildMessage(message, { origin: "keryx" });
 
 const FIXTURES = path.join(import.meta.dir, "..", "..", "..", "gdskills", "contracts", "fixtures");
 const report = (file: string): ChildReport => JSON.parse(readFileSync(path.join(FIXTURES, "child-report", file), "utf8")) as ChildReport;
@@ -164,6 +169,54 @@ describe("AC34: each rule alone escalates with exactly its reason, and the child
       overrides: { every_turn: true },
     });
     expect(decision.escalation.reasons).toEqual(["final", "repeated_report", "out_of_scope", "every_turn"]);
+  });
+});
+
+describe("AC41: a turn ended by a denied action", () => {
+  const blockedDraft = (turn: number): EnvelopeDraft =>
+    draft(
+      { kind: "blocked", report_valid: false, report: null, report_errors: ["the turn ended because an action was denied: Bash(rm -rf build)"] },
+      turn,
+    );
+  const blockedContinued = (turn: number): ChildEnvelope =>
+    finalizeEnvelope(blockedDraft(turn), { escalated: false, reasons: [], auto_continued_turns: turn - 1 });
+
+  test("the first is continued by keryx, with a continue of origin keryx that names the action", async () => {
+    const decision = decide({ envelope: blockedDraft(1), deniedAction: "Bash(rm -rf build)" });
+    expect(decision.escalation).toEqual({ escalated: false, reasons: [], auto_continued_turns: 0 });
+    expect(decision.next.action).toBe("continue");
+    if (decision.next.action === "continue") {
+      expect(decision.next.message).toMatchObject({ kind: "continue", origin: "keryx", in_reply_to_turn: 1 });
+      expect(decision.next.message.body).toContain("this action was denied: Bash(rm -rf build)");
+      expect((await validateChildMessageAsKeryx(decision.next.message)).ok).toBe(true);
+    }
+  });
+
+  test("the blockedTurns-th in a row is escalated with blocked, and the child waits", () => {
+    const decision = decide({ envelope: blockedDraft(2), previous: [blockedContinued(1)], deniedAction: "Bash(rm -rf build)" });
+    expect(decision.escalation.reasons).toEqual(["blocked"]);
+    expect(decision.next).toEqual({ action: "wait" });
+  });
+
+  test("a turn in between that was not blocked, or an escalation, starts the count again", () => {
+    expect(decide({ envelope: blockedDraft(3), previous: [blockedContinued(1), continued(2)] }).escalation.escalated).toBe(false);
+    const escalatedBlocked = finalizeEnvelope(blockedDraft(2), { escalated: true, reasons: ["blocked"], auto_continued_turns: 1 });
+    expect(decide({ envelope: blockedDraft(3), previous: [blockedContinued(1), escalatedBlocked] }).escalation.escalated).toBe(false);
+  });
+
+  test("blockedTurns: 1 escalates the first; 3 continues two", () => {
+    expect(decide({ envelope: blockedDraft(1), thresholds: { ...THRESHOLDS, blockedTurns: 1 } }).escalation.reasons).toEqual(["blocked"]);
+    const three = { ...THRESHOLDS, blockedTurns: 3 };
+    expect(decide({ envelope: blockedDraft(2), previous: [blockedContinued(1)], thresholds: three }).escalation.escalated).toBe(false);
+    expect(decide({ envelope: blockedDraft(3), previous: [blockedContinued(1), blockedContinued(2)], thresholds: three }).escalation.reasons).toEqual(["blocked"]);
+  });
+
+  test("a queued message replaces keryx's continue after a denial too", () => {
+    expect(decide({ envelope: blockedDraft(1), queued: true }).next).toEqual({ action: "send_queued" });
+  });
+
+  test("a report with status BLOCKED escalates at once, whatever the count", () => {
+    expect(decide({ envelope: draft({ report: report("valid-blocked.json") }) }).escalation.reasons).toEqual(["blocked"]);
   });
 });
 

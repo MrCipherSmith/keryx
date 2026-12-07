@@ -230,7 +230,7 @@ describe("report fields of the envelope", () => {
     expect(buildEnvelope(input({ outcome: { kind: "timeout" } }))).toMatchObject({ kind: "timeout", report_errors: ["the turn was killed at its time limit"] });
     expect(buildEnvelope(input({ outcome: { kind: "blocked", detail: "Bash(bun test)" } }))).toMatchObject({
       kind: "blocked",
-      report_errors: ["the turn needed a permission this child cannot get: Bash(bun test)"],
+      report_errors: ["the turn ended because an action was denied: Bash(bun test)"],
     });
     const undelivered = buildEnvelope(input({ outcome: { kind: "undelivered", count: 2 } }));
     expect(undelivered).toMatchObject({ kind: "undelivered", measured: { undelivered: 2 } });

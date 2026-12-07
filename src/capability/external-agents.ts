@@ -145,8 +145,10 @@ export interface ExternalAgentsConfig {
 export interface ManagedEscalationConfig {
   /** Turns keryx continues by itself before a progress check goes to the parent. */
   readonly maxAutoTurns: number;
-  /** Turns in a row with no commit and no changed file that escalate. */
+  /** Turns in a row with no changed file that escalate. */
   readonly noChangeTurns: number;
+  /** Turns in a row ended by a denied action that escalate as `blocked` (D-22). */
+  readonly blockedTurns: number;
   /** Denied permission requests in one turn that escalate. */
   readonly permissionDenials: number;
   /** Times keryx asks a child to re-emit a report that did not validate. */
@@ -165,7 +167,23 @@ export interface ManagedChildrenConfig {
   readonly maxQueuedPerChild: number;
   /** How long a child's permission request waits for a human. */
   readonly approvalTimeoutMs: number;
+  /**
+   * The `prepare` steps of the worktree mechanism run for every child (D-24):
+   * a step of `src/worktree/prepare.ts` (`env`, `deps`, `ports`, `indexes`), or
+   * `indexes:<name>` for one index. A start can add steps.
+   */
+  readonly prepare: readonly string[];
   readonly escalation: ManagedEscalationConfig;
+}
+
+/** The worktree mechanism's step names (`PREPARE_STEPS` of `src/worktree/prepare.ts`; a test keeps the two equal). */
+export const MANAGED_PREPARE_STEPS: readonly string[] = ["env", "deps", "ports", "indexes"];
+
+/** Whether `step` names a worktree prepare step: a step name, or `indexes:<name>`. */
+export function isManagedPrepareStep(step: unknown): step is string {
+  if (typeof step !== "string") return false;
+  if (MANAGED_PREPARE_STEPS.includes(step)) return true;
+  return /^indexes:[a-z][a-z0-9-]*$/.test(step);
 }
 
 export const MANAGED_CHILDREN_DEFAULTS: ManagedChildrenConfig = {
@@ -174,7 +192,8 @@ export const MANAGED_CHILDREN_DEFAULTS: ManagedChildrenConfig = {
   maxChildren: 10,
   maxQueuedPerChild: 3,
   approvalTimeoutMs: 600_000,
-  escalation: { maxAutoTurns: 10, noChangeTurns: 2, permissionDenials: 3, repairAttempts: 1 },
+  prepare: ["env", "indexes:memory"],
+  escalation: { maxAutoTurns: 10, noChangeTurns: 2, blockedTurns: 2, permissionDenials: 3, repairAttempts: 1 },
 };
 
 /**
@@ -190,6 +209,7 @@ export const MANAGED_CHILDREN_RANGES = {
   approvalTimeoutMs: { min: 1_000, max: 24 * 60 * 60 * 1_000 },
   maxAutoTurns: { min: 1, max: 100 },
   noChangeTurns: { min: 1, max: 100 },
+  blockedTurns: { min: 1, max: 100 },
   permissionDenials: { min: 1, max: 100 },
   repairAttempts: { min: 0, max: 5 },
 } as const;
@@ -218,9 +238,11 @@ export function parseManagedChildrenConfig(raw: unknown): ManagedChildrenConfig 
     maxChildren: inRange(raw.maxChildren, r.maxChildren) ?? d.maxChildren,
     maxQueuedPerChild: inRange(raw.maxQueuedPerChild, r.maxQueuedPerChild) ?? d.maxQueuedPerChild,
     approvalTimeoutMs: inRange(raw.approvalTimeoutMs, r.approvalTimeoutMs) ?? d.approvalTimeoutMs,
+    prepare: parsePrepare(raw.prepare) ?? d.prepare,
     escalation: {
       maxAutoTurns: inRange(esc.maxAutoTurns, r.maxAutoTurns) ?? d.escalation.maxAutoTurns,
       noChangeTurns: inRange(esc.noChangeTurns, r.noChangeTurns) ?? d.escalation.noChangeTurns,
+      blockedTurns: inRange(esc.blockedTurns, r.blockedTurns) ?? d.escalation.blockedTurns,
       permissionDenials: inRange(esc.permissionDenials, r.permissionDenials) ?? d.escalation.permissionDenials,
       repairAttempts: inRange(esc.repairAttempts, r.repairAttempts) ?? d.escalation.repairAttempts,
     },
@@ -235,7 +257,7 @@ export function managedChildrenConfigProblems(raw: unknown): string[] {
   if (raw === undefined) return [];
   if (!isPlainObject(raw)) return ["externalAgents.managed: expected an object; the defaults apply"];
   const problems: string[] = [];
-  const known = new Set(["enabled", "isolation", "maxChildren", "maxQueuedPerChild", "approvalTimeoutMs", "escalation"]);
+  const known = new Set(["enabled", "isolation", "maxChildren", "maxQueuedPerChild", "approvalTimeoutMs", "prepare", "escalation"]);
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) problems.push(`externalAgents.managed.${key}: unknown key; ignored`);
   }
@@ -255,17 +277,23 @@ export function managedChildrenConfigProblems(raw: unknown): string[] {
   numeric("externalAgents.managed.maxChildren", raw.maxChildren, r.maxChildren, d.maxChildren);
   numeric("externalAgents.managed.maxQueuedPerChild", raw.maxQueuedPerChild, r.maxQueuedPerChild, d.maxQueuedPerChild);
   numeric("externalAgents.managed.approvalTimeoutMs", raw.approvalTimeoutMs, r.approvalTimeoutMs, d.approvalTimeoutMs);
+  if (raw.prepare !== undefined && parsePrepare(raw.prepare) === undefined) {
+    problems.push(
+      `externalAgents.managed.prepare: expected a list of steps (${MANAGED_PREPARE_STEPS.join(", ")}, or indexes:<name>); the default (${d.prepare.join(", ")}) applies`,
+    );
+  }
   if (raw.escalation !== undefined) {
     if (!isPlainObject(raw.escalation)) {
       problems.push("externalAgents.managed.escalation: expected an object; the defaults apply");
     } else {
       const esc = raw.escalation;
-      const escKnown = new Set(["maxAutoTurns", "noChangeTurns", "permissionDenials", "repairAttempts"]);
+      const escKnown = new Set(["maxAutoTurns", "noChangeTurns", "blockedTurns", "permissionDenials", "repairAttempts"]);
       for (const key of Object.keys(esc)) {
         if (!escKnown.has(key)) problems.push(`externalAgents.managed.escalation.${key}: unknown key; ignored`);
       }
       numeric("externalAgents.managed.escalation.maxAutoTurns", esc.maxAutoTurns, r.maxAutoTurns, d.escalation.maxAutoTurns);
       numeric("externalAgents.managed.escalation.noChangeTurns", esc.noChangeTurns, r.noChangeTurns, d.escalation.noChangeTurns);
+      numeric("externalAgents.managed.escalation.blockedTurns", esc.blockedTurns, r.blockedTurns, d.escalation.blockedTurns);
       numeric(
         "externalAgents.managed.escalation.permissionDenials",
         esc.permissionDenials,
@@ -281,6 +309,15 @@ export function managedChildrenConfigProblems(raw: unknown): string[] {
     }
   }
   return problems;
+}
+
+/**
+ * A list of prepare steps, each named once, in the order written; undefined
+ * for anything else. An empty list is valid: no step runs.
+ */
+function parsePrepare(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value) || !value.every(isManagedPrepareStep)) return undefined;
+  return [...new Set(value)];
 }
 
 /** An integer inside `[min, max]` (zero allowed when `min` is 0), else undefined. */

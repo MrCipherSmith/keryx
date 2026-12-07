@@ -88,7 +88,7 @@ export type TurnOutcome =
   | { readonly kind: "turn"; readonly report: ReportResult }
   /** Ended without an answer: the adapter's failure class and the partial text. */
   | { readonly kind: "failed"; readonly failureClass: string; readonly partialText?: string }
-  /** A `restricted` child needed a permission it cannot get. A report, when the turn still produced one. */
+  /** The turn ended because an action was denied (D-22). A report, when the turn still produced one. */
   | { readonly kind: "blocked"; readonly detail: string; readonly report?: ReportResult }
   /** Killed at its time limit. */
   | { readonly kind: "timeout"; readonly partialText?: string }
@@ -192,7 +192,7 @@ function describeOutcome(outcome: TurnOutcome): {
     case "blocked":
       return {
         reportResult: outcome.report,
-        kindErrors: outcome.report === undefined ? [`the turn needed a permission this child cannot get: ${outcome.detail}`] : [],
+        kindErrors: outcome.report === undefined ? [`the turn ended because an action was denied: ${outcome.detail}`] : [],
         partial: undefined,
       };
     case "timeout":

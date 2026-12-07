@@ -9,8 +9,11 @@ import {
   managedChildrenConfigProblems,
   parseExternalAgentsConfig,
   parseManagedChildrenConfig,
+  isManagedPrepareStep,
+  MANAGED_PREPARE_STEPS,
   type ManagedChildrenConfig,
 } from "./external-agents";
+import { PREPARE_STEPS } from "../worktree/prepare";
 
 describe("defaults", () => {
   test("are the values of specification §4", () => {
@@ -20,7 +23,8 @@ describe("defaults", () => {
       maxChildren: 10,
       maxQueuedPerChild: 3,
       approvalTimeoutMs: 600_000,
-      escalation: { maxAutoTurns: 10, noChangeTurns: 2, permissionDenials: 3, repairAttempts: 1 },
+      prepare: ["env", "indexes:memory"],
+      escalation: { maxAutoTurns: 10, noChangeTurns: 2, blockedTurns: 2, permissionDenials: 3, repairAttempts: 1 },
     });
   });
 
@@ -44,7 +48,8 @@ describe("parsing", () => {
       maxChildren: 4,
       maxQueuedPerChild: 0,
       approvalTimeoutMs: 30_000,
-      escalation: { maxAutoTurns: 25, noChangeTurns: 5, permissionDenials: 1, repairAttempts: 0 },
+      prepare: ["env", "deps", "indexes:memory", "indexes:gdgraph"],
+      escalation: { maxAutoTurns: 25, noChangeTurns: 5, blockedTurns: 4, permissionDenials: 1, repairAttempts: 0 },
     };
     expect(parseExternalAgentsConfig({ managed: raw }).managed).toEqual(raw);
     expect(managedChildrenConfigProblems(raw)).toEqual([]);
@@ -66,7 +71,8 @@ describe("parsing", () => {
       maxChildren: 0,
       maxQueuedPerChild: 2.5,
       approvalTimeoutMs: 10,
-      escalation: { maxAutoTurns: 0, noChangeTurns: -1, permissionDenials: "3", repairAttempts: 9 },
+      prepare: ["env", "install-everything"],
+      escalation: { maxAutoTurns: 0, noChangeTurns: -1, blockedTurns: 0, permissionDenials: "3", repairAttempts: 9 },
     });
     expect(parsed).toEqual(MANAGED_CHILDREN_DEFAULTS);
     expect(parseManagedChildrenConfig({ maxChildren: 0, maxQueuedPerChild: 7 }).maxQueuedPerChild).toBe(7);
@@ -78,6 +84,29 @@ describe("parsing", () => {
   });
 });
 
+describe("prepare", () => {
+  test("names the worktree mechanism's own steps", () => {
+    expect([...MANAGED_PREPARE_STEPS]).toEqual([...PREPARE_STEPS]);
+  });
+
+  test("a step, or indexes:<name>; anything else is not a step", () => {
+    for (const ok of ["env", "deps", "ports", "indexes", "indexes:memory", "indexes:code-graph"]) expect(isManagedPrepareStep(ok)).toBe(true);
+    for (const bad of ["", "ENV", "env:x", "indexes:", "indexes:Memory", "npm install", 3]) expect(isManagedPrepareStep(bad)).toBe(false);
+  });
+
+  test("an empty list is valid and runs no step; a repeated step is kept once", () => {
+    expect(parseManagedChildrenConfig({ prepare: [] }).prepare).toEqual([]);
+    expect(parseManagedChildrenConfig({ prepare: ["env", "deps", "env"] }).prepare).toEqual(["env", "deps"]);
+  });
+
+  test("one bad entry rejects the list and is named", () => {
+    expect(parseManagedChildrenConfig({ prepare: ["env", "rm -rf"] }).prepare).toEqual(MANAGED_CHILDREN_DEFAULTS.prepare);
+    expect(managedChildrenConfigProblems({ prepare: "env" })).toEqual([
+      "externalAgents.managed.prepare: expected a list of steps (env, deps, ports, indexes, or indexes:<name>); the default (env, indexes:memory) applies",
+    ]);
+  });
+});
+
 describe("validation", () => {
   test("names every key that was not taken as written", () => {
     expect(
@@ -86,7 +115,7 @@ describe("validation", () => {
         isolation: "none",
         maxChildren: 0,
         colour: "blue",
-        escalation: { noChangeTurns: 0, repairAttempts: 6, everyTurn: true },
+        escalation: { noChangeTurns: 0, blockedTurns: 0, repairAttempts: 6, everyTurn: true },
       }),
     ).toEqual([
       "externalAgents.managed.colour: unknown key; ignored",
@@ -95,6 +124,7 @@ describe("validation", () => {
       "externalAgents.managed.maxChildren: expected an integer in 1..50; the default (10) applies",
       "externalAgents.managed.escalation.everyTurn: unknown key; ignored",
       "externalAgents.managed.escalation.noChangeTurns: expected an integer in 1..100; the default (2) applies",
+      "externalAgents.managed.escalation.blockedTurns: expected an integer in 1..100; the default (2) applies",
       "externalAgents.managed.escalation.repairAttempts: expected an integer in 0..5; the default (1) applies",
     ]);
   });

@@ -17,7 +17,7 @@ import {
   type SinceLastEscalation,
 } from "./contract";
 import type { EnvelopeDraft } from "./envelope";
-import { keryxContinueMessage, keryxRepairMessage } from "./message";
+import { keryxContinueMessage, keryxDeniedActionContinueMessage, keryxRepairMessage } from "./message";
 
 export interface EscalationInput {
   /** The envelope of the turn that just ended, before its decision. */
@@ -37,6 +37,11 @@ export interface EscalationInput {
    * channel passes `commitRefused(facts)` from `envelope.ts`.
    */
   readonly commitRefused: boolean;
+  /**
+   * For a turn of kind `blocked` (ended by a denied action): the action that
+   * was denied, as the adapter names it. keryx's `continue` names it (AC41).
+   */
+  readonly deniedAction?: string;
 }
 
 /** What starts the child's next turn. */
@@ -45,7 +50,10 @@ export type NextStep =
   | { readonly action: "wait" }
   /** The queued message of the parent or operator starts the next turn (escalated or not). */
   | { readonly action: "send_queued" }
-  /** Nothing fired: keryx continues the child itself, with no message to the parent. */
+  /**
+   * Nothing fired: keryx continues the child itself, with no message to the
+   * parent. After a turn ended by a denied action the message names the action.
+   */
   | { readonly action: "continue"; readonly message: ChildMessage }
   /** The report did not validate and repairs remain: keryx asks the child to re-emit it. */
   | { readonly action: "repair"; readonly message: ChildMessage };
@@ -87,7 +95,9 @@ export function decideEscalation(input: EscalationInput): EscalationDecision {
       fired.add("turn_timeout");
       break;
     case "blocked":
-      fired.add("blocked");
+      // D-22: a turn ended by a denial is continued once by keryx, naming the
+      // action; `blockedTurns` such turns in a row escalate as `blocked`.
+      if (blockedStreak(previous) + 1 >= thresholds.blockedTurns) fired.add("blocked");
       break;
     case "undelivered":
       fired.add("undelivered");
@@ -136,7 +146,9 @@ export function decideEscalation(input: EscalationInput): EscalationDecision {
   if (repairing) next = { action: "repair", message: keryxRepairMessage(envelope.turn, envelope.report_errors ?? []) };
   else if (input.queued) next = { action: "send_queued" };
   else if (escalated) next = { action: "wait" };
-  else next = { action: "continue", message: keryxContinueMessage(envelope.turn) };
+  else if (envelope.kind === "blocked") {
+    next = { action: "continue", message: keryxDeniedActionContinueMessage(envelope.turn, input.deniedAction ?? "") };
+  } else next = { action: "continue", message: keryxContinueMessage(envelope.turn) };
 
   return { escalation, next };
 }
@@ -160,6 +172,17 @@ export function trailingAutoContinued(previous: readonly ChildEnvelope[]): Child
     out.unshift(e);
   }
   return out;
+}
+
+/** Turns in a row, just before this one, ended by a denied action and continued by keryx. */
+function blockedStreak(previous: readonly ChildEnvelope[]): number {
+  let n = 0;
+  for (let i = previous.length - 1; i >= 0; i -= 1) {
+    const e = previous[i]!;
+    if (e.escalation.escalated || e.kind !== "blocked") break;
+    n += 1;
+  }
+  return n;
 }
 
 /** Turns in a row, just before this one, whose report did not validate and that keryx answered itself. */
