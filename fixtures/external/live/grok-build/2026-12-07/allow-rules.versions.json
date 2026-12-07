@@ -1,0 +1,21 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "-s",
+    "<uuid>",
+    "--allow",
+    "Edit",
+    "--allow",
+    "Bash(ls)"
+  ],
+  "prompt": "Create a file named note.txt containing the single line hi. Then run the shell command: ls. Report what happened in one sentence.",
+  "notes": "Static allow rules: the edit and `ls` run; `pwd && ls -la` runs with no rule (read-only commands are approved by grok itself); a compound command no rule covers ends the run with no result line, exit 0."
+}

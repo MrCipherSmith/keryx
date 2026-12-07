@@ -67,14 +67,17 @@ Investigation, read-only on source. Owns
 - [ ] What the review process stores and how a review can be matched to a commit range (OQ-11).
 - [ ] Which `prepare` steps a child's worktree needs and how long they take here (OQ-8).
 
-### 1D — Grok Build evidence and adapter — blocked
+### 1D — Grok Build evidence and adapter
 
-`grok` is not installed on this machine. The adapter is written from a
-recorded transcript, not from the vendor's documents, so it cannot start.
+`grok` 1.0.104 is installed and signed in. The adapter is written from
+recorded transcripts, not from the vendor's documents:
+[evidence/grok-build.md](evidence/grok-build.md).
 
-- [ ] Install and sign in to Grok Build (owner).
-- [ ] Headless turn, resumed turn, flags, event shapes, permission path (OQ-5).
+- [x] Install and sign in to Grok Build (owner).
+- [x] Headless turn, resumed turn, flags, event shapes, permission path (OQ-5).
 - [ ] Registry entry, alias and codec (AC21); adapter contract suite (AC20).
+  The entry, alias, codec and its argv and parsing tests are written; AC20
+  needs the adapter contract of 2A, which does not exist yet.
 
 ## Wave 2 — two lanes in parallel
 

@@ -1,0 +1,17 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "say ok",
+    "--output-format",
+    "stream-json",
+    "-m",
+    "no-such-model-xyz"
+  ],
+  "prompt": "say ok",
+  "notes": "A failing run: exit 1, an init line (grok assigned the session id itself), no result line, the error on stderr."
+}
