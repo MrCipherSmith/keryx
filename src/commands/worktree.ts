@@ -26,7 +26,7 @@ import {
   type WorktreeStatus,
 } from "../worktree";
 
-const CREATE_FLAGS = ["--base", "--branch", "--path", "--json"] as const;
+const CREATE_FLAGS = ["--base", "--branch", "--path", "--detach", "--json"] as const;
 const PREPARE_FLAGS = ["--only", "--json", "--force"] as const;
 const PROMOTE_FLAGS = ["--store", "--dry-run", "--entry", "--json"] as const;
 const STATUS_FLAGS = ["--json"] as const;
@@ -68,6 +68,11 @@ function csv(args: readonly string[], flag: string): string[] | undefined {
 
 function printReport(report: PrepareReport): void {
   console.log(`prepared ${report.worktree} (checkout ${report.checkoutId})`);
+  if (report.metaproject !== undefined) {
+    const bound = report.metaproject;
+    console.log(bound.state === "copied" ? `metaproject: copied from ${bound.source} (${bound.entries.length} entries)`
+      : bound.state === "own" ? "metaproject: the checkout's own (tracked)" : "metaproject: none installed in this project");
+  }
   if (report.env !== undefined) {
     console.log(`env: copied ${report.env.copied.join(", ") || "none"}`);
     for (const skipped of report.env.skipped) console.log(`env: skipped ${skipped.file} (${skipped.reason})`);
@@ -88,7 +93,7 @@ function printReport(report: PrepareReport): void {
 
 async function runCreate(args: string[]): Promise<void> {
   rejectUnknownFlags(args, CREATE_FLAGS, "worktree create", { valueFlags: ["--base", "--branch", "--path"] });
-  const name = exactlyOne(args, ["--base", "--branch", "--path"], "keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--json]");
+  const name = exactlyOne(args, ["--base", "--branch", "--path"], "keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--detach] [--json]");
   const base = optionValue(args, "--base");
   const branch = optionValue(args, "--branch");
   const target = optionValue(args, "--path");
@@ -98,11 +103,12 @@ async function runCreate(args: string[]): Promise<void> {
     ...(base !== undefined && { base }),
     ...(branch !== undefined && { branch }),
     ...(target !== undefined && { path: target }),
+    ...(args.includes("--detach") && { detach: true }),
   });
   if (args.includes("--json")) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`created ${result.path} on branch ${result.branch} (from ${result.base})`);
+    console.log(result.detached === true ? `created ${result.path} detached at ${result.base}` : `created ${result.path} on branch ${result.branch} (from ${result.base})`);
     printReport(result.prepare);
   }
   if (!result.prepare.ok) {
@@ -113,7 +119,7 @@ async function runCreate(args: string[]): Promise<void> {
 
 async function runPrepare(args: string[]): Promise<void> {
   rejectUnknownFlags(args, PREPARE_FLAGS, "worktree prepare", { valueFlags: ["--only"] });
-  noPositionals(args, ["--only"], "keryx worktree prepare [--only env,deps,ports,indexes] [--json] [--force]");
+  noPositionals(args, ["--only"], "keryx worktree prepare [--only metaproject,env,deps,ports,indexes] [--json] [--force]");
   const only = csv(args, "--only");
   if (only !== undefined) {
     const unknown = only.filter((step) => !(PREPARE_STEPS as readonly string[]).includes(step));
@@ -256,13 +262,19 @@ Get a linked git worktree ready to work in, and carry its findings out before
 it is removed. Never runs git stash, add, commit or push.
 
 Usage:
-  keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--json]
-  keryx worktree prepare [--only env,deps,ports,indexes] [--json] [--force]
+  keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--detach] [--json]
+  keryx worktree prepare [--only metaproject,env,deps,ports,indexes] [--json] [--force]
   keryx worktree promote [--store memory,learning] [--dry-run] [--entry <id-or-path>]... [--json]
   keryx worktree env
   keryx worktree exec -- <command> [args...]
   keryx worktree status [--json]
   keryx worktree remove <name> [--keep-branch] [--force]
+
+Every worktree works by the project's Metaproject. A project that tracks
+.metaproject gives a worktree its own at checkout; one that ignores it gets a
+copy of the main checkout's on create and on every prepare (review packages,
+derived data and runtime state are left out). --detach checks out --base
+itself with no branch: a worktree to read or test one commit in.
 
 Settings: .metaproject/worktree.config.json (optional).
 `);
