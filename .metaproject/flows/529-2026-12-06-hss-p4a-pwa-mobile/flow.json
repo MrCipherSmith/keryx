@@ -11,7 +11,7 @@
   "title": "Hub session sync P4a: installable Hub web app and mobile layouts for live remote sessions",
   "status": "in-progress",
   "createdAt": "2026-12-06T23:32:13.793Z",
-  "updatedAt": "2026-12-07T00:13:49.876Z",
+  "updatedAt": "2026-12-07T01:11:19.021Z",
   "source": {
     "type": "description",
     "ref": null
@@ -176,7 +176,7 @@
       "id": "T9",
       "title": "Desktop regression: check:hub-web and desktop browser journeys against the baseline (AC7)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T7"
       ],
@@ -186,7 +186,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -277,6 +278,11 @@
       "at": "2026-12-07T00:13:49.876Z",
       "event": "task-done",
       "detail": "T8: Mutation check of the service worker criteria (AC2 AC3)"
+    },
+    {
+      "at": "2026-12-07T01:11:19.021Z",
+      "event": "task-done",
+      "detail": "T9: Desktop regression: check:hub-web and desktop browser journeys against the baseline (AC7)"
     }
   ],
   "acKinds": {
