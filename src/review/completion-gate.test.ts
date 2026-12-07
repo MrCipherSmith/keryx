@@ -203,6 +203,40 @@ test("a draft newer than the closed package keeps the gate on", async () => {
   expect((await findReviewGateState(root, 0, { reviewIds: ["done", "live"] }))?.reviewId).toBe("live");
 });
 
+test("once this session closed the package it named, a newer open package it never named (a concurrent session's) is not its next review", async () => {
+  const since = Date.now() - 60_000;
+  await writePackage("mine", { mode: "review-flow", status: "closed" });
+  const theirs = await writePackage("theirs", { mode: "review-flow", status: "draft" });
+  const t0 = new Date(Date.now() - 30_000);
+  const t1 = new Date(Date.now() - 10_000);
+  await utimes(path.join(root, ".metaproject", "reviews", "mine", "manifest.json"), t0, t0);
+  await utimes(path.join(theirs, "manifest.json"), t1, t1);
+  expect(await findReviewGateState(root, since, { reviewIds: ["mine"] })).toBeNull();
+  // A session that named nothing still falls back to the newest open package.
+  expect((await findReviewGateState(root, since))?.reviewId).toBe("theirs");
+  // Named by this session, the open package is its own again.
+  expect((await findReviewGateState(root, since, { reviewIds: ["mine", "theirs"] }))?.reviewId).toBe("theirs");
+});
+
+test("a package named through a shell variable of the same line, or by an operator card, is named by this session", () => {
+  const pkg = path.join(root, ".metaproject", "reviews", "pr-9517");
+  const viaVariable = sessionReviewNames([
+    reviewCall("c1", 'P=.metaproject/reviews/pr-9517; keryx review readiness "$P" && keryx review tier --scope "${P}/scope.json"'),
+  ], root);
+  expect(viaVariable.packageDirs).toEqual([pkg]);
+  const viaPwd = sessionReviewNames([reviewCall("c1", 'P="$PWD/.metaproject/reviews/pr-9517"; keryx review verdict "$P"')], root);
+  expect(viaPwd.packageDirs).toEqual([pkg]);
+  const viaCard = sessionReviewNames([
+    { role: "assistant", toolCalls: [{ id: "c1", name: "review_complete", arguments: JSON.stringify({ package: ".metaproject/reviews/pr-9517" }) }] },
+  ], root);
+  expect(viaCard.packageDirs).toEqual([pkg]);
+  // A variable the line never assigned stays as written and names nothing; another tool's `package` argument does not count.
+  expect(sessionReviewNames([reviewCall("c1", 'keryx review readiness "$P"')], root).packageDirs).toEqual([]);
+  expect(sessionReviewNames([
+    { role: "assistant", toolCalls: [{ id: "c1", name: "write_file", arguments: JSON.stringify({ package: ".metaproject/reviews/pr-9517" }) }] },
+  ], root).packageDirs).toEqual([]);
+});
+
 test("the signature changes when a working file appears under data/review", async () => {
   await writePackage("live", { mode: "review-flow", status: "draft" });
   const before = await findReviewGateState(root, 0);

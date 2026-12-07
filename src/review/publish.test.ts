@@ -441,14 +441,24 @@ describe("publishReview: the publication guard shared with Desktop", () => {
     await expect(completeHeadGate({ manifest: { target: { kind: "pr", ref: PR, head: REVIEWED } } as never, report, lookup: at(NEWER) })).resolves.toEqual({ warnings: [] });
   });
 
-  test("a merged or closed pull request takes no review", async () => {
-    for (const state of ["MERGED", "CLOSED"]) {
+  test("a closed pull request takes no review; a merged one takes a Comment only", async () => {
+    withHead();
+    const closed = posting();
+    await expect(publishReview(pkg, { partial: true, post: closed.post, confirm: async () => true, readiness: { prLookup: at({ state: "CLOSED" }) } }))
+      .rejects.toThrow(/is closed/);
+    expect(closed.posts).toEqual([]);
+    for (const event of ["APPROVE", "REQUEST_CHANGES"] as const) {
       withHead();
-      const io = posting();
-      await expect(publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at({ state }) } }))
-        .rejects.toThrow(new RegExp(`is ${state.toLowerCase()}`));
-      expect(io.posts).toEqual([]);
+      const decided = posting();
+      await expect(publishReview(pkg, { event, partial: true, post: decided.post, confirm: async () => true, readiness: { prLookup: at({ state: "MERGED" }) } }))
+        .rejects.toThrow(/is merged; a review can be published to it only as a Comment/);
+      expect(decided.posts).toEqual([]);
     }
+    // A round that finished after the merge still reaches the author, as a Comment pinned to the reviewed commit.
+    withHead();
+    const merged = posting();
+    await publishReview(pkg, { partial: true, post: merged.post, confirm: async () => true, readiness: { prLookup: at({ state: "MERGED" }) } });
+    expect(merged.posts.map(({ event, commitId }) => ({ event, commitId }))).toEqual([{ event: "COMMENT", commitId: REVIEWED }]);
   });
 
   test("a push while the operator reads makes the confirmed body stale: nothing is posted and no receipt is left", async () => {

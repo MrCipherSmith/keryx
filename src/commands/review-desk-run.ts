@@ -1,7 +1,9 @@
 import { readDeskOptionsJson } from "../review/desk-run-options";
 import { parseArgs } from "node:util";
 import { requestDeskRun, runDeskWorker, type DeskAction } from "../review/desk-run-service";
-import { DESK_REVIEW_ACTIONS, type DeskReviewAction } from "../review/desk-run-types";
+import { DESK_REVIEW_ACTIONS, type DeskReviewAction, type DeskRunKey, type DeskRunSnapshot } from "../review/desk-run-types";
+import { listReviewStates } from "../review/review-state";
+import { recordMatches, withSessionRounds } from "../review/review-state-rows";
 import { isAutonomousEnv } from "../review/run-profile";
 import { findSession, resolveProjectRoot } from "../session";
 import { interruptedReviewSession } from "./review-session-lease";
@@ -113,7 +115,23 @@ export async function runReviewDesk(args: string[]) {
     },
     sessionId => interruptedReviewSession(cwd, sessionId),
   );
+  const shown = { ...snapshot, runs: await withReviewState(snapshot.runs, { repo: v.repo, repositoryId, viewer: v.viewer, number }) };
   await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(snapshot) + "\n", (error) => (error ? reject(error) : resolve())),
+    process.stdout.write(JSON.stringify(shown) + "\n", (error) => (error ? reject(error) : resolve())),
   );
+}
+
+/**
+ * The attempts with the verdict and tokens a session review recorded in review.json (`keryx review state round`). An
+ * unreadable review.json store leaves the attempts as the run store holds them: the status is still shown.
+ */
+async function withReviewState(runs: DeskRunSnapshot["runs"], key: DeskRunKey): Promise<DeskRunSnapshot["runs"]> {
+  if (!runs.some(run => run.source === "session")) return runs;
+  try {
+    const listing = await listReviewStates(resolveProjectRoot(process.cwd()));
+    const records = listing.reviews.filter(record => record.pr.number === key.number && recordMatches(record, key.repo, key.repositoryId, key.viewer));
+    return withSessionRounds(runs, records);
+  } catch {
+    return runs;
+  }
 }
