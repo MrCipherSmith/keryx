@@ -483,6 +483,18 @@ function nextAttemptMs(entry: OutboxEntry, nowMs: number): number | undefined {
  */
 export const HUB_UNREACHABLE_AFTER = 2;
 
+/**
+ * What one outcome says about the Hub, for the count of transport failures in a row: `unanswered` adds one, `answered`
+ * ends the row, and `nothing` leaves it as it is. A refusal, a summary that cannot be read and a session another
+ * process is uploading are decided on this machine, so they say nothing about the Hub.
+ */
+export function hubSignal(outcome: SessionSyncOutcome): "unanswered" | "answered" | "nothing" {
+  if (outcome.kind === "refused" || outcome.kind === "unreadable") return "nothing";
+  if (outcome.kind !== "failed") return "answered";
+  if (outcome.code === "transport") return "unanswered";
+  return outcome.code === "busy" ? "nothing" : "answered";
+}
+
 const isDue = (entry: OutboxEntry, nowMs: number): boolean => (nextAttemptMs(entry, nowMs) ?? nowMs) <= nowMs;
 
 type ResolvedBinding = SessionSyncBinding | "none" | "unreadable";
@@ -740,12 +752,12 @@ class Sender implements SessionSyncSender {
       }
       if (attempt.requeued) this.requeued = true;
       if (attempt.outcome.kind === "failed" && attempt.outcome.code === "busy") this.busy = true;
-      if (attempt.outcome.kind === "failed" && attempt.outcome.code === "transport") {
+      const signal = hubSignal(attempt.outcome);
+      if (signal === "unanswered") {
         const count = (unanswered.get(hub) ?? 0) + 1;
         unanswered.set(hub, count);
         if (count >= HUB_UNREACHABLE_AFTER) unreachable.add(hub);
-      } else if (attempt.outcome.kind !== "failed" || attempt.outcome.code !== "busy") {
-        // Any answer of the Hub, a refusal included; `busy` is another process's lock and says nothing about the Hub.
+      } else if (signal === "answered") {
         unanswered.delete(hub);
       }
       this.report(session, attempt.outcome);

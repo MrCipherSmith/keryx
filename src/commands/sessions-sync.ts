@@ -18,6 +18,7 @@ import { listOutboxEntries, readOutboxEntry } from "../session/sync/outbox";
 import {
   HUB_UNREACHABLE_AFTER,
   hubBindingResolver,
+  hubSignal,
   sessionSyncUploadDeps,
   syncSession,
   type SessionSyncBinding,
@@ -65,8 +66,6 @@ const CHECKOUT_WIDE_BLOCKS: ReadonlySet<UploadBlockedReason> = new Set<UploadBlo
 function holdsForEverySession(outcome: SessionSyncOutcome): boolean {
   return outcome.kind === "blocked" && CHECKOUT_WIDE_BLOCKS.has(outcome.reason);
 }
-
-const isTransportFailure = (outcome: SessionSyncOutcome): boolean => outcome.kind === "failed" && outcome.code === "transport";
 
 function outcomeWords({ target, outcome, queued }: SessionResult, tokenEnv: string): string {
   switch (outcome.kind) {
@@ -215,14 +214,20 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
   }
 
   const results: SessionResult[] = [];
-  /** Transport failures in a row: one can be the session's own, a second one in a row is taken as the Hub's. */
+  /**
+   * Transport failures in a row: one can be the session's own, a second one in a row is taken as the Hub's. An
+   * outcome decided on this machine (a refusal, an unreadable summary, a session another process is uploading)
+   * neither adds to the row nor ends it.
+   */
   let unanswered = 0;
   // One after another: each upload takes the session's lock and the Hub's answer decides the next request.
   for (const target of targets) {
     const { outcome } = await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {});
     results.push({ target, outcome, queued: readOutboxEntry(target.sessionDir, upload.dataDir) !== undefined });
     // The rest of the queue would wait on the same Hub or meet the same block, and each failure would count against its entry.
-    unanswered = isTransportFailure(outcome) ? unanswered + 1 : 0;
+    const signal = hubSignal(outcome);
+    if (signal === "unanswered") unanswered += 1;
+    else if (signal === "answered") unanswered = 0;
     if (holdsForEverySession(outcome) || unanswered >= HUB_UNREACHABLE_AFTER) break;
   }
   return finish(binding.mode, results, undefined, undefined, targets.length - results.length);

@@ -11,6 +11,7 @@ import {
   SESSION_SYNC_SWITCH_ENV,
   SessionSyncBindingUnreadableError,
   hubBindingResolver,
+  hubSignal,
   sessionSyncUploadDeps,
   startSessionSyncSender,
   storedSessionRunKind,
@@ -1133,6 +1134,19 @@ describe("what a session and a binding on disk are read as", () => {
   });
 });
 
+
+describe("what an outcome says about the Hub", () => {
+  test("a transport failure counts, an answer ends the row, and an outcome decided on this machine does neither", () => {
+    const failed = (code: string): UploadOutcome => ({ kind: "failed", code, message: "m", retryable: true } as UploadOutcome);
+    expect(hubSignal(failed("transport"))).toBe("unanswered");
+    expect(hubSignal(failed("busy"))).toBe("nothing");
+    expect(hubSignal(failed("server-error"))).toBe("answered");
+    expect(hubSignal({ kind: "refused", runKind: "unconfirmed", message: "m" })).toBe("nothing");
+    expect(hubSignal({ kind: "unreadable", message: "m" })).toBe("nothing");
+    expect(hubSignal({ kind: "blocked", reason: "token-rejected", message: "m" } as UploadOutcome)).toBe("answered");
+    expect(hubSignal({ kind: "stopped", code: "session-deleted", message: "m" } as UploadOutcome)).toBe("answered");
+  });
+});
 
 describe("an entry that keeps failing does not hold back the entries behind it", () => {
   let w: SyncWorld;
