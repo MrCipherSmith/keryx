@@ -216,6 +216,44 @@ leaves the shell running. Use `/remote-control hub status` to check sharing and
 `/remote-control hub off` to remove the shell and its shared history from the
 Hub. Exiting the shell or switching its conversation also ends sharing.
 
+## Share a Desktop session
+
+A session in Keryx Desktop can be shared with the Hub the same way. Sharing is
+off by default and is per session. Use the **Hub share** switch in the session
+header, or type `/remote-control hub on` in the session. `/remote-control hub
+off` stops it and `/remote-control hub status` reports it. Sharing also ends
+when the session is released or the app's agent process stops.
+
+The requirements are the same as for the terminal: `keryx serve` set up, the
+machine enrolled, and the session's folder allowed as exactly one enrolled
+checkout with valid machine credentials.
+
+Desktop shows one of four states: off, connecting, shared or connection lost. A
+lost connection never blocks or fails a turn, and the share reconnects by
+itself.
+
+In the Hub web UI you can:
+
+- read the transcript as it streams;
+- send a message. It is plain text and never a slash command. The turn runs
+  under the session's current permission mode, as in the terminal;
+- stop the running turn;
+- answer an approval with **Allow once** or **Deny**.
+
+Only two kinds of approval can be answered from the Hub, as in the terminal: a
+shell command and a patch. The whole unchanged action must fit on the card and
+contain no secret, and the call must not be destructive or touch credentials.
+Every other approval, and every question, is answered in Desktop, and the Hub
+shows that the session is waiting. Whichever side answers first wins; the other
+card closes.
+
+Model selection and command invocation from the Hub are available only for
+terminal shares, not for Desktop sessions.
+
+Privacy is the same as for the terminal share: reasoning text is never sent,
+shared text passes the same redaction and size limits, and the Hub keeps a
+bounded temporary copy and never runs the agent.
+
 ## 3. Start a session from the web
 
 1. Open **Sessions** and click **New session**.

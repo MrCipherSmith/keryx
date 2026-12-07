@@ -49,6 +49,17 @@ the local service and connects a bot. Share individual sessions from the
 [illustrated setup guide](guides/desktop-telegram.md) and
 [Desktop Telegram module](desktop-telegram-module.md).
 
+## Share a session with Team Hub
+
+A switch in the session header shares the session live with your self-hosted
+Team Hub. It is off by default and sends `/remote-control hub on` or `off`.
+The header shows one of four states: **off**, **connecting**, **shared** or
+**connection lost**. A lost connection never blocks a turn, and the share
+reconnects by itself. Sharing ends when the session is released or the app
+stops its agent. The folder must be one enrolled working copy. See
+[Share a Desktop session](guides/team-hub-remote-sessions.md#share-a-desktop-session)
+for what the Hub can do and the limits.
+
 ## Configure model routing
 
 In **Sessions**, run `/routing` to open the model routing dialog. Use **Add

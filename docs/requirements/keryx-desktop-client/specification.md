@@ -983,6 +983,20 @@ compaction and the run-id check below all use.
     window's live runs that can still change (§4.4, session reload);
     otherwise a delivered run's card comes from its stored note.
 
+#### 3.9.5c Hub share — `_keryx/hub_share`
+
+The extension `_keryx/hub_share` lets a client read and switch the live share of
+a `shell`-profile session to the Team Hub. It is off by default; turning it on
+is the same as `/remote-control hub on`. Two session updates report it:
+
+- `_keryx/hub_share` with `{ hubShare: { state } }`, where `state` is `off`,
+  `connecting`, `shared` or `lost`;
+- `_keryx/hub_share/turn` with `{ phase: "started" | "finished", turnId }`,
+  sent around a turn that a Hub message started.
+
+A lost Hub connection never fails a turn. The user guide is
+[Share a Desktop session](../../docs/guides/team-hub-remote-sessions.md#share-a-desktop-session).
+
 #### 3.9.6 Advertising
 
 All new methods join `KERYX_ACP_EXTENSION_METHODS` and appear in
