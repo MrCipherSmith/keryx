@@ -6,7 +6,7 @@
 // checkout (its report, findings and evidence are files of the package), so closing the round removes it, through the
 // shared worktree mechanism, which also frees what keryx recorded for the checkout.
 
-import { realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { runGit } from "../worktree/git";
 import { removeWorktree } from "../worktree/remove";
@@ -42,6 +42,90 @@ export async function removePackageCheckouts(projectRoot: string, packageDir: st
       result.removed.push(relative);
     } catch (error) {
       result.failed.push({ path: relative, reason: error instanceof Error ? error.message.split("\n")[0]! : String(error) });
+    }
+  }
+  return result;
+}
+
+/** A scratch checkout a review round left behind, found by {@link findLeftoverCheckouts}. */
+export type LeftoverCheckout =
+  /** A linked worktree of the project inside one of its review packages; `closed` says whether that round is closed. */
+  | { kind: "package"; path: string; package: string; closed: boolean }
+  /** A copy of such a checkout inside a Desktop attempt: a plain directory, never a registered worktree. */
+  | { kind: "attempt"; path: string; attempt: string };
+
+async function packageClosed(packageDir: string): Promise<boolean> {
+  try {
+    return (JSON.parse(await readFile(path.join(packageDir, "manifest.json"), "utf8")) as { status?: unknown }).status === "closed";
+  } catch {
+    // No manifest, or one that does not parse: the round is not known to be closed.
+    return false;
+  }
+}
+
+/**
+ * The checkouts earlier rounds left on this machine. Closing a round removes its own (above) and an attempt no longer
+ * copies one; this finds what was left before either held, and what a round that was never closed still keeps:
+ * - linked worktrees of the project inside `<project>/.metaproject/reviews/<package>/`;
+ * - directories holding a `.git` entry at the top of `<attempts>/<id>/package/`, when `attemptsRoot` is given.
+ * Reads only; never throws.
+ */
+export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: string): Promise<LeftoverCheckout[]> {
+  const found: LeftoverCheckout[] = [];
+  const reviews = await canonical(path.join(projectRoot, ".metaproject", "reviews"));
+  const listed = await runGit(projectRoot, ["worktree", "list", "--porcelain"]).catch(() => undefined);
+  if (listed !== undefined && listed.code === 0) {
+    const paths = listed.stdout.split("\n").filter(line => line.startsWith("worktree ")).map(line => line.slice("worktree ".length));
+    for (const candidate of paths.slice(1)) {
+      const real = await canonical(candidate);
+      const relative = path.relative(reviews, real);
+      if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+      const [name, ...inside] = relative.split(path.sep);
+      // The package directory itself is never a checkout to remove; only what lies inside it.
+      if (name === undefined || inside.length === 0) continue;
+      found.push({ kind: "package", path: real, package: name, closed: await packageClosed(path.join(reviews, name)) });
+    }
+  }
+  if (attemptsRoot !== undefined) {
+    const attempts = await readdir(attemptsRoot).catch(() => [] as string[]);
+    for (const attempt of attempts.sort()) {
+      const pkg = path.join(attemptsRoot, attempt, "package");
+      for (const entry of (await readdir(pkg).catch(() => [] as string[])).sort()) {
+        const candidate = path.join(pkg, entry);
+        const stats = await lstat(candidate).catch(() => undefined);
+        if (stats === undefined || !stats.isDirectory()) continue;
+        if (await lstat(path.join(candidate, ".git")).then(() => true, () => false)) found.push({ kind: "attempt", path: candidate, attempt });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Remove the checkouts {@link findLeftoverCheckouts} found. A package checkout goes through the shared worktree
+ * mechanism, so git forgets it too; an attempt copy is a plain directory and is deleted, only when it really lies
+ * inside `attemptsRoot`. A checkout of a round that is not closed is left unless `includeOpen`: that round may still
+ * be reading it. Never throws.
+ */
+export async function removeLeftoverCheckouts(
+  projectRoot: string, checkouts: readonly LeftoverCheckout[], options: { attemptsRoot?: string | undefined; includeOpen?: boolean } = {},
+): Promise<{ removed: LeftoverCheckout[]; kept: LeftoverCheckout[]; failed: Array<{ checkout: LeftoverCheckout; reason: string }> }> {
+  const result = { removed: [] as LeftoverCheckout[], kept: [] as LeftoverCheckout[], failed: [] as Array<{ checkout: LeftoverCheckout; reason: string }> };
+  const attempts = options.attemptsRoot === undefined ? undefined : await canonical(options.attemptsRoot);
+  for (const checkout of checkouts) {
+    try {
+      if (checkout.kind === "package") {
+        if (!checkout.closed && options.includeOpen !== true) { result.kept.push(checkout); continue; }
+        await removeWorktree({ cwd: projectRoot, name: checkout.path, force: true });
+      } else {
+        const relative = attempts === undefined ? ".." : path.relative(attempts, await canonical(checkout.path));
+        const [, holder, ...rest] = relative.split(path.sep);
+        if (relative.startsWith("..") || path.isAbsolute(relative) || holder !== "package" || rest.length !== 1) throw new Error("not a directory of an attempt's package");
+        await rm(checkout.path, { recursive: true, force: true });
+      }
+      result.removed.push(checkout);
+    } catch (error) {
+      result.failed.push({ checkout, reason: error instanceof Error ? error.message.split("\n")[0]! : String(error) });
     }
   }
   return result;

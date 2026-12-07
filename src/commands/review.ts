@@ -85,6 +85,7 @@ import { defaultBundledReviewRoot, renderSkillDrift, reviewSkillDrift } from "..
 import { buildRunProfile, unattendedStartRefusal, writeRunProfile } from "../review/run-profile";
 import { completeReviewGated } from "../review/complete-gated";
 import { OPERATOR_COMMANDS, printOperatorCommandHelp, runOperatorCommand, type OperatorCommand } from "./review-operator";
+import { CHECKOUTS_FLAGS, CHECKOUTS_HELP, runReviewCheckouts } from "./review-checkouts";
 import { printChunksHelp, printCoverageHelp, runChunks, runCoverage } from "./review-chunks";
 import { ensurePackageLayers, printLayersHelp, resolvePackageDir, runLayers } from "./review-layers";
 import { PackageGraphError, loadPackageGraph, readLayers } from "../review/layers";
@@ -906,6 +907,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "tier") {
       await runTier(args.slice(1), seams?.tierCatalog);
+      return;
+    }
+    if (command === "checkouts") {
+      rejectReviewFlags(args.slice(1), CHECKOUTS_FLAGS, "checkouts");
+      const code = await runReviewCheckouts(args.slice(1));
+      if (code !== 0) process.exitCode = code;
       return;
     }
     if (command === "comments") {
@@ -5554,6 +5561,7 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["chunks", printChunksHelp],
   ["coverage", printCoverageHelp],
   ["tier", printTierHelp],
+  ["checkouts", () => console.log(CHECKOUTS_HELP)],
   ["comments", printCommentsHelp],
   ["learn", printLearnHelp],
   ["import", printImportHelp],
@@ -5726,6 +5734,7 @@ Usage:
   keryx review decide-premise --package <dir> --finding <id> --answer uphold|dismiss --reason "<why>"
                                                                      (terminal; card review_decide_premise)
   keryx review verify-run --package <dir> --finding <id> -- <command…>
+  keryx review checkouts [--remove] [--include-open] [--json]
   keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>]
                       [--research <ledger.json>] [--review-id <id>] [--automatic]
                       [--verifications <file|->] [--premises <file|->]... [--verification-mode ${VERIFICATION_MODES.join("|")}]
