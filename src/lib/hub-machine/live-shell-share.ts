@@ -271,7 +271,9 @@ export class LiveShellShare {
       this.#lastFailure = code;
     }).finally(() => {
       this.#inFlight = undefined;
-      if (!this.active) return;
+      // The host no longer owns the session and the poll failed: retire the share here, as a poll that
+      // succeeds does, or nothing would ever report `off` or tell the Hub.
+      if (!this.active) { if (this.#active) void this.close(); return; }
       const streaming = this.#supportsStream && this.host.turnId() !== undefined && this.host.preview?.();
       this.#timer = setTimeout(() => {
         this.#timer = undefined;

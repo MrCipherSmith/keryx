@@ -125,7 +125,12 @@ const replyTo = (id: number) => (frame: Frame): boolean => frame.id === id && fr
 
 /** Turns the share on and answers the one shell the project's live list then holds. */
 async function shareOn(s: Joined): Promise<LiveShellSummary> {
-  expect((await s.command("hub on")).result?.["text"]).toBe(`${text.starting}\n`);
+  const reply = await s.command("hub on");
+  expect(reply.result?.["text"]).toBe(`${text.starting}\n`);
+  // The client reads the state it holds when the answer arrives: `connecting` is sent before the answer.
+  const connecting = s.h.frames.findIndex(stateIs("connecting"));
+  expect(connecting).toBeGreaterThanOrEqual(0);
+  expect(connecting).toBeLessThan(s.h.frames.indexOf(reply));
   await s.h.waitFor(stateIs("shared"));
   const shells = await s.live();
   expect(shells).toHaveLength(1);

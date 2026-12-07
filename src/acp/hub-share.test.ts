@@ -2,18 +2,21 @@
 // records every request and answers the machine poll. The real-Hub integration is a separate suite.
 
 import { describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { ApprovalMeta } from "../commands/agent";
+import type { PermissionMode } from "../commands/permission-mode";
 import type { NormalizedEvent, ProviderPort } from "../harness/provider/types";
 import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
+import { LINKED_PROJECTS_PATH } from "../lib/linked-projects";
 import { liveShellContextHeader, liveShellStreamHeader, type LiveShellCommand, type LiveShellUpdate } from "../remote-control/live-shell";
 import { hubShareMessages, hubShareUsage } from "../tui/remote-control-text";
-import { AcpHubShares } from "./hub-share";
+import { AcpHubShares, trackHubPreview, type AcpHubShareTurn } from "./hub-share";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
-import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, KERYX_HUB_SHARE_TURN_UPDATE, KERYX_HUB_SHARE_UPDATE } from "./protocol";
+import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, KERYX_HUB_SHARE_TURN_UPDATE, KERYX_HUB_SHARE_UPDATE, type AcpPermissionOption } from "./protocol";
 import type { Frame } from "./server-harness.test-helpers";
 import { isUpdate, shellHarness, textRound, toolRound, updateOf, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
@@ -30,7 +33,8 @@ function fakeHub() {
   const posts: Post[] = [];
   const queue: LiveShellCommand[] = [];
   const waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
-  const state = { deletes: 0, failing: false, requests: 0 };
+  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false };
+  const stopped = Promise.withResolvers<void>();
   const settle = (): void => {
     for (const waiter of [...waiters]) {
       if (!waiter.done()) continue;
@@ -38,14 +42,16 @@ function fakeHub() {
       waiter.resolve();
     }
   };
-  const server = Bun.serve({
+  const serve = (port: number) => Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port,
     async fetch(request) {
       state.requests += 1;
       if (request.method === "DELETE") {
         state.deletes += 1;
         settle();
+        // A Hub that takes the removal and never answers it.
+        if (state.holdDeletes) await stopped.promise;
         return new Response(null, { status: 204 });
       }
       const raw = await request.text();
@@ -56,17 +62,27 @@ function fakeHub() {
       return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1" } });
     },
   });
+  let server = serve(0);
+  const { port } = server;
+  const origin = server.url.origin;
   const until = (done: () => boolean): Promise<void> =>
     done() ? Promise.resolve() : new Promise((resolve) => waiters.push({ done, resolve }));
   return {
-    origin: server.url.origin,
+    origin,
     posts,
     state,
     until,
     /** The next poll delivers `command`. */
     send: (command: LiveShellCommand): void => { queue.push(command); },
     last: (): LiveShellUpdate | undefined => posts.at(-1)?.update,
-    stop: (): Promise<void> => server.stop(true),
+    /** Nothing listens any more: every request is refused or reset, none is answered. */
+    unreachable: (): Promise<void> => server.stop(true),
+    /** Listens again at the same address. */
+    reachable: (): void => { server = serve(port ?? 0); },
+    stop: (): Promise<void> => {
+      stopped.resolve();
+      return server.stop(true);
+    },
   };
 }
 
@@ -82,14 +98,16 @@ interface Shared {
 }
 
 /** A shell-profile connection whose project is enrolled with the fake Hub, with one new session. */
-async function sharedSession(options: { rounds?: readonly Round[]; provider?: ProviderPort; enroll?: boolean; profile?: "editor" | "shell" } = {}): Promise<Shared> {
+async function sharedSession(options: { rounds?: readonly Round[]; provider?: ProviderPort; enroll?: boolean; profile?: "editor" | "shell"; storedMode?: PermissionMode; trashHome?: string } = {}): Promise<Shared> {
   const hub = fakeHub();
   const configDir = path.join(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-share-")), "config");
   mkdirSync(configDir, { mode: 0o700 });
   const h = shellHarness({
     ...(options.rounds !== undefined ? { rounds: options.rounds } : {}),
     ...(options.profile !== undefined ? { profile: options.profile } : {}),
+    ...(options.storedMode !== undefined ? { storedMode: options.storedMode } : {}),
     serverOptions: {
+      ...(options.trashHome !== undefined ? { trash: { home: options.trashHome, platform: "darwin" as const } } : {}),
       shellConfigDir: configDir,
       hubSharePollMsTestOnly: POLL_MS,
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
@@ -124,6 +142,10 @@ const stateIs = (wanted: string) => (frame: Frame): boolean =>
 async function shareOn(s: Shared): Promise<void> {
   const reply = await s.command("hub on");
   expect(reply.result?.["text"]).toBe(`${text.starting}\n`);
+  // The client reads the state it holds when the answer arrives: `connecting` is sent before the answer.
+  const connecting = s.h.frames.findIndex(stateIs("connecting"));
+  expect(connecting).toBeGreaterThanOrEqual(0);
+  expect(connecting).toBeLessThan(s.h.frames.indexOf(reply));
   await s.h.waitFor(stateIs("shared"));
 }
 
@@ -187,6 +209,29 @@ describe("AC2 — nothing is shared before the opt-in, and the share ends with i
     }
   }, TIMEOUT_MS);
 
+  test("releasing the shared session ends its share while the connection stays open", async () => {
+    const trashHome = mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-trash-"));
+    const s = await sharedSession({ rounds: [textRound("first answer")], trashHome });
+    try {
+      const promptId = s.h.prompt(s.sessionId, "hello");
+      await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      await shareOn(s);
+      // Moving a held session to the trash releases it first; the connection and its other work go on.
+      const trashId = s.h.request(KERYX_ACP_EXTENSION_METHODS.sessionTrash, { sessionId: s.sessionId, cwd: s.h.projectDir });
+      const trashed = await s.h.waitFor((f) => f.id === trashId && f.method === undefined);
+      expect(trashed.error).toBeUndefined();
+      expect(s.hub.state.deletes).toBe(1);
+      expect(s.states()).toEqual(["connecting", "shared", "off"]);
+      const sent = s.hub.state.requests;
+      // Nothing can announce "no further poll": several poll intervals pass, and the count must not move.
+      await Bun.sleep(POLL_MS * 6);
+      expect(s.hub.state.requests).toBe(sent);
+    } finally {
+      await s.close();
+      rmSync(trashHome, { recursive: true, force: true });
+    }
+  }, TIMEOUT_MS);
+
   test("a folder that is not enrolled answers the terminal's sentence and stays off", async () => {
     const s = await sharedSession({ enroll: false });
     try {
@@ -216,56 +261,281 @@ describe("AC2 — nothing is shared before the opt-in, and the share ends with i
   }, TIMEOUT_MS);
 });
 
-describe("lease loss", () => {
-  test("a session this connection no longer owns stops being shared at the next poll, and cannot be shared again", async () => {
-    const hub = fakeHub();
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-lease-")));
-    const configDir = path.join(root, "config");
-    const checkout = path.join(root, "checkout");
-    mkdirSync(configDir, { mode: 0o700 });
-    mkdirSync(checkout);
-    expect(Bun.spawnSync(["git", "-C", checkout, "init", "-q"]).exitCode).toBe(0);
-    saveEnrollment(configDir, { hubUrl: hub.origin, machineId: "machine-1", secret: "s".repeat(43) });
-    allowCheckout(configDir, { projectId: "project-1", checkoutId: "checkout-1", cwd: checkout, profileId: "profile-1" });
-    const lease = {};
-    let owned = true;
-    const seen: string[] = [];
-    const off = Promise.withResolvers<void>();
-    const submitted: string[] = [];
-    const shares = new AcpHubShares({
-      configDir,
-      pollMs: POLL_MS,
-      session: () => ({ cwd: checkout, history: [], lease }),
-      owns: (_sessionId, held) => owned && held === lease,
-      turn: () => undefined,
-      opening: () => false,
-      stopping: () => false,
-      submit: async (_sessionId, line) => { submitted.push(line); },
-      stop: () => undefined,
-      sendState: (_sessionId, state) => {
-        seen.push(state);
-        if (state === "off") off.resolve();
-      },
-      logError: () => undefined,
-    });
-    try {
-      expect(await shares.on("session-1")).toBe(text.starting);
-      await hub.until(() => hub.posts.length >= 2);
-      owned = false;
-      // A message that arrives with the lease gone is not delivered either.
-      hub.send({ id: operationId(), kind: "message", text: "too late" });
-      await off.promise;
-      await hub.until(() => hub.state.deletes === 1);
-      expect(seen).toEqual(["connecting", "shared", "off"]);
-      expect(submitted).toEqual([]);
-      expect(shares.state("session-1")).toBe("off");
-      expect(await shares.on("session-1")).toBe(text.leaseLost);
-      expect(seen).toEqual(["connecting", "shared", "off"]);
-    } finally {
+const SESSION = "session-1";
+
+/** What a standalone share's deps answer; a test changes it while the share runs. */
+interface World {
+  owned: boolean;
+  turn: AcpHubShareTurn | undefined;
+  opening: boolean;
+  stopping: boolean;
+  /** Runs when the host's `submit` reads `stopping`: after the transport's own busy probe, before the host's. */
+  atSubmit?: () => void;
+}
+
+/** `AcpHubShares` by itself over the fake Hub, in an enrolled checkout: its deps are the test's to change. */
+function standalone() {
+  const hub = fakeHub();
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-lease-")));
+  const configDir = path.join(root, "config");
+  const checkout = path.join(root, "checkout");
+  mkdirSync(configDir, { mode: 0o700 });
+  mkdirSync(checkout);
+  expect(Bun.spawnSync(["git", "-C", checkout, "init", "-q"]).exitCode).toBe(0);
+  saveEnrollment(configDir, { hubUrl: hub.origin, machineId: "machine-1", secret: "s".repeat(43) });
+  allowCheckout(configDir, { projectId: "project-1", checkoutId: "checkout-1", cwd: checkout, profileId: "profile-1" });
+  const lease = {};
+  const world: World = { owned: true, turn: undefined, opening: false, stopping: false };
+  const seen: string[] = [];
+  const submitted: string[] = [];
+  const waiters: Array<{ state: string; resolve: () => void }> = [];
+  const shares = new AcpHubShares({
+    configDir,
+    pollMs: POLL_MS,
+    session: () => ({ cwd: checkout, history: [], lease }),
+    owns: (_sessionId, held) => world.owned && held === lease,
+    turn: () => world.turn,
+    opening: () => world.opening,
+    stopping: () => {
+      world.atSubmit?.();
+      return world.stopping;
+    },
+    submit: async (_sessionId, line) => { submitted.push(line); },
+    stop: () => undefined,
+    sendState: (_sessionId, state) => {
+      seen.push(state);
+      for (const waiter of [...waiters]) {
+        if (waiter.state !== state) continue;
+        waiters.splice(waiters.indexOf(waiter), 1);
+        waiter.resolve();
+      }
+    },
+    logError: () => undefined,
+  });
+  return {
+    hub, shares, world, seen, submitted,
+    /** Settles when the share next reports `state`. */
+    next: (state: string): Promise<void> => new Promise((resolve) => waiters.push({ state, resolve })),
+    /** Turns the share on and waits until the Hub answered its first poll. */
+    share: async (): Promise<void> => {
+      const shared = seen.includes("shared") ? Promise.resolve() : new Promise<void>((resolve) => waiters.push({ state: "shared", resolve }));
+      expect(await shares.on(SESSION)).toBe(text.starting);
+      await shared;
+    },
+    close: async (): Promise<void> => {
       await shares.closeAll();
       await hub.stop();
+    },
+  };
+}
+
+describe("lease loss", () => {
+  test("a session this connection no longer owns stops being shared at the next poll, and cannot be shared again", async () => {
+    const d = standalone();
+    try {
+      await d.share();
+      await d.hub.until(() => d.hub.posts.length >= 2);
+      const off = d.next("off");
+      d.world.owned = false;
+      // The transport retires the share before it delivers a message that arrives with the lease gone.
+      d.hub.send({ id: operationId(), kind: "message", text: "too late" });
+      await off;
+      await d.hub.until(() => d.hub.state.deletes === 1);
+      expect(d.seen).toEqual(["connecting", "shared", "off"]);
+      expect(d.submitted).toEqual([]);
+      expect(d.shares.state(SESSION)).toBe("off");
+      expect(await d.shares.on(SESSION)).toBe(text.leaseLost);
+      expect(d.seen).toEqual(["connecting", "shared", "off"]);
+    } finally {
+      await d.close();
     }
   }, TIMEOUT_MS);
+
+  test("the lease lost while the Hub is failing still ends the share: off is reported and hub on answers the lease", async () => {
+    const d = standalone();
+    try {
+      await d.share();
+      const lost = d.next("lost");
+      d.hub.state.failing = true;
+      await lost;
+      const off = d.next("off");
+      d.world.owned = false;
+      await off;
+      await d.hub.until(() => d.hub.state.deletes === 1);
+      expect(d.seen).toEqual(["connecting", "shared", "lost", "off"]);
+      expect(d.shares.state(SESSION)).toBe("off");
+      expect(d.shares.status(SESSION)).toBe(text.off);
+      expect(await d.shares.on(SESSION)).toBe(text.leaseLost);
+    } finally {
+      await d.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("the switch", () => {
+  test("on, off, on inside the first transport load: the last command wins and the session is shared", async () => {
+    const d = standalone();
+    try {
+      // All three before the load of the transport, which the first `on` awaits, can settle.
+      const first = d.shares.on(SESSION);
+      expect(d.shares.off(SESSION)).toBe(text.turnedOff);
+      expect(d.shares.status(SESSION)).toBe(text.off);
+      const shared = d.next("shared");
+      const last = d.shares.on(SESSION);
+      expect(d.shares.status(SESSION)).toBe(text.connecting);
+      expect(await first).toBe(text.off);
+      expect(await last).toBe(text.starting);
+      await shared;
+      expect(d.seen).toEqual(["connecting", "shared"]);
+      expect(d.shares.status(SESSION)).toBe(text.on);
+    } finally {
+      await d.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("a release waits two seconds for a Hub that never answers the removal, and no longer", async () => {
+    const d = standalone();
+    try {
+      await d.share();
+      d.hub.state.holdDeletes = true;
+      const started = performance.now();
+      const released = d.shares.release(SESSION);
+      // Off at once; only the wait for the Hub is bounded.
+      expect(d.shares.state(SESSION)).toBe("off");
+      await released;
+      const waited = performance.now() - started;
+      expect(d.hub.state.deletes).toBe(1);
+      expect(waited).toBeGreaterThanOrEqual(1900);
+      // Below the transport's own four-second request timeout, which is what an unbounded release waits for.
+      expect(waited).toBeLessThan(3500);
+    } finally {
+      await d.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("a Hub message at the host's own gate", () => {
+  // The transport asks the host `isBusy` and then calls its `submit`. Each case changes the session between
+  // those two calls, so the transport's probe passes and the refusal is the host's.
+  const cases: ReadonlyArray<readonly [string, (world: World) => void]> = [
+    ["a turn that took the slot", (world) => { world.turn = { hubTurnId: randomUUID(), cancelled: false, permissionRequestIds: new Set() }; }],
+    ["a session that began to open", (world) => { world.opening = true; }],
+    ["a server that began to stop", (world) => { world.stopping = true; }],
+  ];
+  for (const [name, arrange] of cases) {
+    test(`${name} refuses the message and nothing is submitted`, async () => {
+      const d = standalone();
+      try {
+        await d.share();
+        d.world.atSubmit = () => arrange(d.world);
+        const id = operationId();
+        d.hub.send({ id, kind: "message", text: "second" });
+        await d.hub.until(() => ackOf(d.hub, id) !== undefined);
+        expect(ackOf(d.hub, id)?.status).toBe("rejected");
+        expect(d.submitted).toEqual([]);
+      } finally {
+        await d.close();
+      }
+    }, TIMEOUT_MS);
+  }
+
+  test("with nothing in the way the same message is submitted once", async () => {
+    const d = standalone();
+    try {
+      await d.share();
+      let asked = 0;
+      d.world.atSubmit = () => { asked += 1; };
+      const id = operationId();
+      d.hub.send({ id, kind: "message", text: "second" });
+      await d.hub.until(() => ackOf(d.hub, id) !== undefined);
+      expect(ackOf(d.hub, id)?.status).toBe("applied");
+      expect(d.submitted).toEqual(["second"]);
+      // The gate the cases above rely on was the one consulted.
+      expect(asked).toBe(1);
+    } finally {
+      await d.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("AC3 — which asks the Hub may answer", () => {
+  test("a plain shell command or patch of the turn is answerable; every other ask is shown as local-only", async () => {
+    const d = standalone();
+    const turn: AcpHubShareTurn = { hubTurnId: randomUUID(), cancelled: false, permissionRequestIds: new Set() };
+    const options: AcpPermissionOption[] = [
+      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+      { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+    ];
+    const command = "echo one";
+    const patch = "*** Begin Patch\n*** Add File: a.txt\n+one\n*** End Patch";
+    const shell = JSON.stringify({ command });
+    const patchInput = JSON.stringify({ patch });
+    const plain: ApprovalMeta = { fingerprint: "f", destructive: false };
+    const rows: ReadonlyArray<readonly [string, string, string, ApprovalMeta | undefined, string | undefined]> = [
+      ["a plain shell command", "shell_exec", shell, plain, command],
+      ["a plain patch", "apply_patch", patchInput, plain, patch],
+      ["a destructive patch", "apply_patch", patchInput, { ...plain, destructive: true }, undefined],
+      ["a patch of credential files", "apply_patch", patchInput, { ...plain, credentials: true }, undefined],
+      ["a patch under a publish lease", "apply_patch", patchInput, { ...plain, publishLease: true }, undefined],
+      ["a subagent's shell command", "shell_exec", shell, { ...plain, subagent: true }, undefined],
+      ["a subagent's patch", "apply_patch", patchInput, { ...plain, subagent: true }, undefined],
+      ["an always-ask call", "shell_exec", shell, { ...plain, alwaysAsk: true }, undefined],
+      ["a call after untrusted content", "shell_exec", shell, { ...plain, untrustedOrigin: true }, undefined],
+      ["an ask a hook raised", "shell_exec", shell, { ...plain, hookAsk: true }, undefined],
+      ["a patch a hook asked about", "apply_patch", patchInput, { ...plain, hookAsk: true }, undefined],
+      ["a command that starts an ungranted agent", "shell_exec", shell, { ...plain, hcLaunch: "worker" }, undefined],
+      ["a command in a linked project", "shell_exec", shell, { ...plain, foreignRoot: "/elsewhere" }, undefined],
+      ["a tool that is neither", "write_file", JSON.stringify({ path: "a.txt", content: "one" }), plain, undefined],
+      ["an ask with no approval facts", "shell_exec", shell, undefined, undefined],
+    ];
+    try {
+      d.world.turn = turn;
+      await d.share();
+      for (const [name, tool, input, meta, exact] of rows) {
+        const before = d.hub.posts.length;
+        const shown = d.shares.present(SESSION, turn, { tool, input, meta, options });
+        expect({ name, answerable: shown?.answerable }).toEqual({ name, answerable: exact !== undefined });
+        // The second request from here was built after the ask was presented.
+        await d.hub.until(() => d.hub.posts.length >= before + 2);
+        expect({ name, ...approvalOf(d.hub) }).toMatchObject({ name, tool, canAnswer: exact !== undefined, summary: exact ?? text.localApproval });
+        shown?.close();
+      }
+    } finally {
+      await d.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("the preview text of a turn", () => {
+  const preview = (): AcpHubShareTurn => ({ hubTurnId: randomUUID(), cancelled: false, permissionRequestIds: new Set() });
+
+  test("is kept only while the session is shared, and restarts at each tool call", () => {
+    const turn = preview();
+    trackHubPreview(turn, false, { text: "before the opt-in " });
+    expect(turn.hubPreview).toBeUndefined();
+    // The message began unshared: the rest of it is not shown as if it were the whole.
+    trackHubPreview(turn, true, { text: "and its tail" });
+    expect(turn.hubPreview).toBeUndefined();
+    trackHubPreview(turn, true, { boundary: true });
+    trackHubPreview(turn, true, { text: "after the call, " });
+    trackHubPreview(turn, true, { text: "all of it" });
+    expect(turn.hubPreview).toBe("after the call, all of it");
+    trackHubPreview(turn, false, { text: " once unshared" });
+    expect(turn.hubPreview).toBeUndefined();
+    trackHubPreview(turn, false, { boundary: true });
+    expect(turn.hubPreview).toBeUndefined();
+  });
+
+  test("starts with a shared turn's first text and stops growing past the limit", () => {
+    const turn = preview();
+    trackHubPreview(turn, true, { text: "first words" });
+    expect(turn.hubPreview).toBe("first words");
+    trackHubPreview(turn, true, { text: "x".repeat(200_000) });
+    const kept = turn.hubPreview?.length ?? 0;
+    expect(kept).toBeGreaterThan("first words".length);
+    trackHubPreview(turn, true, { text: "more" });
+    expect(turn.hubPreview?.length).toBe(kept);
+  });
 });
 
 describe("AC3 — one decision between the desktop and the Hub", () => {
@@ -407,6 +677,165 @@ describe("a message from the Hub", () => {
   }, TIMEOUT_MS);
 });
 
+/** Every file under `dir`, read as text. */
+function storedText(dir: string): string {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => readFileSync(path.join(entry.parentPath, entry.name), "utf8"))
+    .join("\n");
+}
+
+describe("a turn the Hub started", () => {
+  test("asks for its tool call in a session the desktop put in a permissive mode", async () => {
+    const s = await sharedSession({
+      storedMode: "trust",
+      rounds: [
+        toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("first done"),
+        toolRound("c2", "shell_exec", { command: COUNTED_COMMAND }), textRound("second done"),
+      ],
+    });
+    try {
+      await shareOn(s);
+      // The desktop's own prompt: the mode answers for it and nothing is asked.
+      const promptId = s.h.prompt(s.sessionId, "go");
+      expect((await s.h.waitFor((f) => f.id === promptId && f.method === undefined)).result).toEqual({ stopReason: "end_turn" });
+      expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
+      expect(s.h.frames.filter(isAsk)).toEqual([]);
+
+      // The same command in a turn the Hub started is asked, on both surfaces, before it runs.
+      s.hub.send({ id: operationId(), kind: "message", text: "again, from the Hub" });
+      const ask = await s.h.waitFor(isAsk);
+      await s.hub.until(() => approvalOf(s.hub) !== undefined);
+      expect(approvalOf(s.hub)).toMatchObject({ tool: "shell_exec", summary: COUNTED_COMMAND, canAnswer: true });
+      expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
+      s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.allowOnce));
+      await s.h.waitFor((f) => isUpdate(KERYX_HUB_SHARE_TURN_UPDATE)(f) && updateOf(f)["phase"] === "finished");
+      expect(readFileSync(runLog(s), "utf8")).toBe("ran\nran\n");
+    } finally {
+      await s.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("is persisted when the connection ends under it", async () => {
+    const message = "Message from the Hub before the window closed";
+    const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")] });
+    try {
+      await shareOn(s);
+      s.hub.send({ id: operationId(), kind: "message", text: message });
+      // The turn is running, parked on its ask, when the client goes away.
+      await s.h.waitFor(isAsk);
+      expect(storedText(path.join(s.h.projectDir, "data"))).not.toContain(message);
+      await s.h.end();
+      expect(storedText(path.join(s.h.projectDir, "data"))).toContain(message);
+      expect(s.h.stderr.filter((line) => line.includes("a turn started from Team Hub failed"))).toEqual([]);
+      expect(existsSync(runLog(s))).toBe(false);
+    } finally {
+      await s.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+/**
+ * Parks the next turn of the project where it reads the linked-projects list: the list is a FIFO that
+ * holds nothing yet. `release` writes it. While parked, a turn is exactly between being admitted and running.
+ */
+function parkTurnStart(projectDir: string): { readonly release: () => void } {
+  const file = path.join(projectDir, LINKED_PROJECTS_PATH);
+  mkdirSync(path.dirname(file), { recursive: true });
+  expect(Bun.spawnSync(["mkfifo", file]).exitCode).toBe(0);
+  // Held open for writing from the start, so a reader opens it at once and waits in its read, where a
+  // write cannot be missed.
+  const held = openSync(file, constants.O_RDWR | constants.O_NONBLOCK);
+  let released = false;
+  return {
+    release: () => {
+      if (released) return;
+      released = true;
+      writeSync(held, JSON.stringify({ projects: [] }));
+      // Gone before the end of the file is signalled, so the turn after this one finds no list and does not wait.
+      rmSync(file, { force: true });
+      closeSync(held);
+    },
+  };
+}
+
+/**
+ * Settles once every request sent before it was taken up: requests are dispatched in wire order, and a
+ * method keryx does not serve is answered without touching any session.
+ */
+async function takenUp(s: Shared): Promise<void> {
+  const id = s.h.request("_keryx/test/not_served", {});
+  const reply = await s.h.waitFor((f) => f.id === id && f.method === undefined);
+  expect(reply.error).toBeDefined();
+}
+
+// A FIFO is how the turn is held; there is none on Windows.
+describe.skipIf(process.platform === "win32")("one turn per session, whoever starts it", () => {
+  test("a Hub message that arrives while a desktop prompt is starting is refused, and one turn runs", async () => {
+    const s = await sharedSession({ rounds: [textRound("the only answer"), textRound("a second turn ran")] });
+    await shareOn(s);
+    const parked = parkTurnStart(s.h.projectDir);
+    try {
+      const promptId = s.h.prompt(s.sessionId, "from the desktop");
+      await takenUp(s);
+      const id = operationId();
+      s.hub.send({ id, kind: "message", text: "from the Hub" });
+      await s.hub.until(() => ackOf(s.hub, id) !== undefined);
+      expect(ackOf(s.hub, id)?.status).toBe("rejected");
+      parked.release();
+      expect((await s.h.waitFor((f) => f.id === promptId && f.method === undefined)).result).toEqual({ stopReason: "end_turn" });
+      expect(updates(s.h.frames, KERYX_HUB_SHARE_TURN_UPDATE)).toEqual([]);
+      expect(updates(s.h.frames, "agent_message_chunk").map((update) => update.content?.text)).toEqual(["the only answer"]);
+    } finally {
+      parked.release();
+      await s.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("a desktop prompt that arrives while a Hub message is starting is refused as busy, and one turn runs", async () => {
+    const s = await sharedSession({ rounds: [textRound("the only answer"), textRound("a second turn ran")] });
+    await shareOn(s);
+    const parked = parkTurnStart(s.h.projectDir);
+    try {
+      const id = operationId();
+      s.hub.send({ id, kind: "message", text: "from the Hub" });
+      await s.hub.until(() => ackOf(s.hub, id) !== undefined);
+      expect(ackOf(s.hub, id)?.status).toBe("applied");
+      const promptId = s.h.prompt(s.sessionId, "from the desktop");
+      await takenUp(s);
+      parked.release();
+      const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      expect(reply.error?.data?.["condition"]).toBe("session-busy");
+      await s.h.waitFor((f) => isUpdate(KERYX_HUB_SHARE_TURN_UPDATE)(f) && updateOf(f)["phase"] === "finished");
+      expect(updates(s.h.frames, KERYX_HUB_SHARE_TURN_UPDATE).map((update) => update["phase"])).toEqual(["started", "finished"]);
+      expect(updates(s.h.frames, "user_message_chunk").map((update) => update.content?.text)).toEqual(["from the Hub"]);
+      expect(updates(s.h.frames, "agent_message_chunk").map((update) => update.content?.text)).toEqual(["the only answer"]);
+    } finally {
+      parked.release();
+      await s.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("a Hub message that arrives while a desktop turn runs is refused and starts nothing", async () => {
+    const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done"), textRound("a second turn ran")] });
+    try {
+      await shareOn(s);
+      const promptId = s.h.prompt(s.sessionId, "go");
+      const ask = await s.h.waitFor(isAsk);
+      const id = operationId();
+      s.hub.send({ id, kind: "message", text: "from the Hub" });
+      await s.hub.until(() => ackOf(s.hub, id) !== undefined);
+      expect(ackOf(s.hub, id)?.status).toBe("rejected");
+      s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.rejectOnce));
+      expect((await s.h.waitFor((f) => f.id === promptId && f.method === undefined)).result).toEqual({ stopReason: "end_turn" });
+      expect(updates(s.h.frames, KERYX_HUB_SHARE_TURN_UPDATE)).toEqual([]);
+      expect(updates(s.h.frames, "user_message_chunk")).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  }, TIMEOUT_MS);
+});
+
 describe("AC4 — a failing Hub never touches the turn", () => {
   test("the turn completes while the Hub fails, the client sees lost, and shared returns with no new opt-in", async () => {
     const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")] });
@@ -427,6 +856,34 @@ describe("AC4 — a failing Hub never touches the turn", () => {
       await s.h.waitFor((f) => stateIs("shared")(f) && s.h.frames.indexOf(f) > lostAt);
       expect(s.states()).toEqual(["connecting", "shared", "lost", "shared"]);
       // The history the Hub missed arrives once it answers again.
+      await s.hub.until(() => s.hub.last()?.messages?.some((message) => message.text === "done") === true);
+    } finally {
+      await s.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("AC4 — an unreachable Hub never touches the turn", () => {
+  test("the turn completes while every request is refused, the client sees lost, and shared returns with no new opt-in", async () => {
+    const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")] });
+    try {
+      await shareOn(s);
+      const promptId = s.h.prompt(s.sessionId, "go");
+      const ask = await s.h.waitFor(isAsk);
+      const answered = s.hub.state.requests;
+      await s.hub.unreachable();
+      await s.h.waitFor(stateIs("lost"));
+      s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.allowOnce));
+      const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      expect(reply.result).toEqual({ stopReason: "end_turn" });
+      expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
+      // Nothing the Hub answered while it was away: the state came from requests that were never answered.
+      expect(s.hub.state.requests).toBe(answered);
+
+      const lostAt = s.h.frames.findIndex(stateIs("lost"));
+      s.hub.reachable();
+      await s.h.waitFor((f) => stateIs("shared")(f) && s.h.frames.indexOf(f) > lostAt);
+      expect(s.states()).toEqual(["connecting", "shared", "lost", "shared"]);
       await s.hub.until(() => s.hub.last()?.messages?.some((message) => message.text === "done") === true);
     } finally {
       await s.close();

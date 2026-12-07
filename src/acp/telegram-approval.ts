@@ -77,6 +77,3 @@ export async function raceProjectedApproval(options: {
   options.turnSignal.removeEventListener("abort", abort);
   return result.kind === "answered" ? result.value : undefined;
 }
-
-/** The race under its first name; Telegram-only callers keep it. */
-export const raceTelegramApproval = raceProjectedApproval;

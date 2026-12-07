@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { allowCheckout, saveEnrollment } from "./config";
-import { hubApprovalAnswerable, liveShellHistory, LiveShellShare, type LiveShellHost, type LiveShellShareState } from "./live-shell-share";
+import { hubApprovalAnswerable, hubApprovalKindEligible, liveShellHistory, LiveShellShare, type LiveShellHost, type LiveShellShareState } from "./live-shell-share";
 
 const previous: NormalizedMessage[] = [
   { role: "user", content: "Original terminal question" },
@@ -225,6 +225,62 @@ test("approval eligibility accepts one exact plain summary and refuses every oth
   expect(hubApprovalAnswerable("echo one", { alwaysAsk: true })).toBe(false);
   expect(hubApprovalAnswerable("echo one", { untrustedOrigin: true })).toBe(false);
 });
+
+test("approval kinds: a floor refuses both, the shell-only floors refuse a shell command and not a patch", () => {
+  expect(hubApprovalKindEligible("patch", {})).toBe(true);
+  expect(hubApprovalKindEligible("shell", {})).toBe(true);
+  const none = { destructive: false, credentials: false, publishLease: false, humanConfirmation: false, hcLaunch: false, foreignRoot: false };
+  expect(hubApprovalKindEligible("patch", none)).toBe(true);
+  expect(hubApprovalKindEligible("shell", none)).toBe(true);
+  for (const floor of ["destructive", "credentials", "publishLease"] as const) {
+    expect({ floor, patch: hubApprovalKindEligible("patch", { ...none, [floor]: true }) }).toEqual({ floor, patch: false });
+    expect({ floor, shell: hubApprovalKindEligible("shell", { ...none, [floor]: true }) }).toEqual({ floor, shell: false });
+  }
+  for (const floor of ["humanConfirmation", "hcLaunch", "foreignRoot"] as const) {
+    expect({ floor, patch: hubApprovalKindEligible("patch", { ...none, [floor]: true }) }).toEqual({ floor, patch: true });
+    expect({ floor, shell: hubApprovalKindEligible("shell", { ...none, [floor]: true }) }).toEqual({ floor, shell: false });
+  }
+});
+
+test("a poll that fails after the host stopped owning the session closes the share: off is reported and the Hub is told", async () => {
+  const states: LiveShellShareState[] = [];
+  const ended = Promise.withResolvers<void>();
+  const detached = Promise.withResolvers<void>();
+  let session = "0123456789abcdef";
+  let polls = 0;
+  let deletes = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      if (request.method === "DELETE") {
+        deletes += 1;
+        detached.resolve();
+        return new Response(null, { status: 204 });
+      }
+      await request.json();
+      if (polls++ === 0) return Response.json({ command: null });
+      // The session moves to another owner while this request is in flight, and the request fails.
+      session = "";
+      return new Response(null, { status: 503 });
+    },
+  });
+  const share = new LiveShellShare(baseHost({
+    sessionId: () => session,
+    onState: (state) => { states.push(state); if (state === "off") ended.resolve(); },
+  }), { url: server.url.href, headers: {}, projectId: "project", checkoutId: "checkout" }, { pollMs: 20 });
+  try {
+    share.start();
+    await ended.promise;
+    await detached.promise;
+    expect(states).toEqual(["shared", "off"]);
+    expect(share.state).toBe("off");
+    expect(deletes).toBe(1);
+    expect(polls).toBe(2);
+  } finally {
+    await share.close();
+    await server.stop(true);
+  }
+}, 8_000);
 
 test("reports connecting, shared, lost, shared and off once per change; a throwing observer does not stop polling", async () => {
   const states: LiveShellShareState[] = [];

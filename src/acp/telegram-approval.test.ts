@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { raceProjectedApproval, raceTelegramApproval } from "./telegram-approval";
+import { raceProjectedApproval } from "./telegram-approval";
 import type { LiveShellDecision } from "../remote-control/live-shell";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import type { PressedApproval } from "../remote/client";
@@ -13,7 +13,7 @@ function setup() {
   let cancelled = 0;
   const turn = new AbortController();
   let current = true;
-  const result = raceTelegramApproval({ desktop: () => desktop, cancelDesktop: () => { cancelled++; },
+  const result = raceProjectedApproval({ desktop: () => desktop, cancelDesktop: () => { cancelled++; },
     project: (signal, accept) => { projectionSignal = signal; claim = accept; return true; },
     current: () => current, choices, turnSignal: turn.signal, timeoutMs: 1000 });
   return { result, resolveDesktop, claim: (answer: PressedApproval) => claim(answer), projectionSignal: () => projectionSignal, cancelled: () => cancelled, turn, stale: () => { current = false; } };
@@ -55,7 +55,7 @@ test("deadline expires the shared decision and refuses later callbacks", async (
   let claim!: (answer: PressedApproval) => boolean;
   let closed = 0;
   let now = 100;
-  const result = raceTelegramApproval({ desktop: () => new Promise(() => {}), cancelDesktop: () => { closed++; },
+  const result = raceProjectedApproval({ desktop: () => new Promise(() => {}), cancelDesktop: () => { closed++; },
     project: (_signal, accept) => { claim = accept; return true; }, current: () => true,
     choices, turnSignal: new AbortController().signal, timeoutMs: 1000, now: () => now });
   now += 1000;
@@ -152,5 +152,5 @@ test("a Hub-only race has no deadline of its own", async () => {
   now += 10 * 60 * 60 * 1000;
   expect(hubClaim("allow")).toBe(true);
   expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
-  expect(raceTelegramApproval).toBe(raceProjectedApproval);
+  expect(raceProjectedApproval).toBe(raceProjectedApproval);
 });

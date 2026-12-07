@@ -17,7 +17,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
-import { AcpHubShares, appendHubPreview } from "./hub-share";
+import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
@@ -593,7 +593,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     | { source: "telegram"; sessionId: string; generation: string; actorId: number; updateId: number; text: string }
     | { source: "hub"; text: string };
 
-  // Shell profile, per session, off until `/remote-control hub on`: nothing is built or sent before that.
+  // Shell profile, per session, off until `/remote-control hub on`: nothing is sent and no preview text is kept
+  // before that. A model turn's `hubTurnId` is minted either way, so a share opened mid-turn can name the turn.
   const hubShares = new AcpHubShares({
     configDir: options.shellConfigDir,
     pollMs: options.hubSharePollMsTestOnly,
@@ -604,8 +605,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     owns: (sessionId, lease) => registry.get(sessionId)?.lease === lease && registry.canPersist(sessionId),
     turn: (sessionId) => activeTurns.get(sessionId),
     opening: (sessionId) => opening.has(sessionId),
-    stopping: () => stopping,
-    submit: (sessionId, text) => handleSessionPrompt({ sessionId, prompt: [{ type: "text", text }] }, { source: "hub", text }),
+    stopping: () => stopping || inputEnded,
+    submit: (sessionId, text) => {
+      // Tracked like a client's own prompt: the end of the connection waits for it, so it persists before its session is released.
+      const task = handleSessionPrompt({ sessionId, prompt: [{ type: "text", text }] }, { source: "hub", text });
+      inflight.add(task);
+      void task.finally(() => inflight.delete(task)).catch(() => undefined);
+      return task;
+    },
     stop: (sessionId, turn) => {
       const active = activeTurns.get(sessionId);
       if (active === turn) cancelTurn(active);
@@ -1413,6 +1420,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * Session work is refused from here on instead.
    */
   let stopping = false;
+  /** The read loop is over (end of input or shutdown): the drain below must not be handed a new Hub turn to wait for. */
+  let inputEnded = false;
   function refuseIfStopping(method: string): void {
     if (stopping) {
       refuse({
@@ -2712,10 +2721,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       );
     }
     // Before anything mutates `state.history` (see `refuseIfBusy`). Safe to
-    // check synchronously here: `dispatch` starts every handler in wire order
-    // and this whole prologue — including the `activeTurns.set` below — runs
-    // before the first `await`, so no second prompt can slip between the check
-    // and the registration.
+    // check synchronously here: every entrant (the client's `session/prompt` in
+    // wire order, a Hub message, a Telegram line) calls this function, and this
+    // whole prologue — including the `activeTurns.set` below — runs before the
+    // first `await`, so no second turn can slip between the check and the
+    // registration. Anything that must be awaited to build the turn is awaited
+    // inside the turn's `try`, where the slot is held and its `finally` frees it.
     refuseIfOpening(ACP_AGENT_METHODS.sessionPrompt, sessionId);
     refuseIfBusy(ACP_AGENT_METHODS.sessionPrompt, sessionId);
     refuseIfStopping(ACP_AGENT_METHODS.sessionPrompt);
@@ -2801,7 +2812,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const { provider, providerId, modelId, turnSettings } = model.binding;
     const reasoningEffort = reasoningFor(sessionId, model);
     const shellHooks = shellHooksBySession.get(sessionId);
-    const deps: AgentDeps = {
+    const depsWith = (linkedProjects: string): AgentDeps => ({
       ...turnSettings,
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       provider,
@@ -2812,7 +2823,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         providerId,
         modelId,
         toolNames,
-        linkedProjects: await loadLinkedProjectsPromptBlock(state.resolvedRoot),
+        linkedProjects,
         // Flow 523: the desktop's Run button and the result note that comes back from it — for a client
         // that returns Run results, and never on a Telegram turn, whose operator has no Run button.
         ...(shellProfile && telegram === undefined && clientTakesTerminalResults(state.clientCapabilities) ? { clientReturnsRunResults: true } : {}),
@@ -2838,7 +2849,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // stay unset for that to mean anything — the two undo each other exactly
       // as F-4 warned, since `unattended` intercepts the very questions this
       // wire exists to carry.
-    };
+    });
 
     // AC4 / F-5, F-12, F-14 (context.md): one `AbortController` per in-flight
     // turn, keyed by session id, so `session/cancel` — a NOTIFICATION that can
@@ -2858,7 +2869,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(managedReview && { managedReview }),
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
       hubTurnId,
-      hubPreview: "",
     };
     activeTurns.set(sessionId, turn);
     let timedOut = false;
@@ -2887,6 +2897,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // first turn would search an empty catalog. Awaited only AFTER the slot
       // is taken, so the busy guard above still holds while this waits.
       await sessionMcp.get(sessionId)?.mcp.ready;
+      // Read here and not in the prologue: an await between the busy check and the slot would admit a second turn.
+      const deps = depsWith(await loadLinkedProjectsPromptBlock(state.resolvedRoot));
       if (telegram !== undefined && !telegramBindings.isCurrent(sessionId, telegram.generation)) throw new Error("Telegram attachment is no longer active");
       if (launchId !== undefined || resumePreparation) {
         const missing = ["ask_user", "spawn_subagent", "shell_exec", "apply_patch"].filter(name => !toolNames.includes(name));
@@ -2920,8 +2932,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const turnUpdates = (id: string, update: AcpSessionUpdate): void => {
         sendUpdate(id, update);
         // Assistant message text only: a thought chunk and keryx's own notes never reach the Hub preview.
-        if (update.sessionUpdate === "tool_call") turn.hubPreview = "";
-        else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) appendHubPreview(turn, update.content.text);
+        if (update.sessionUpdate === "tool_call") trackHubPreview(turn, hubShares.state(id) !== "off", { boundary: true });
+        else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) trackHubPreview(turn, hubShares.state(id) !== "off", { text: update.content.text });
         if (outputGeneration === undefined) return;
         if (update.sessionUpdate === "tool_call") {
           finalText = "";
@@ -2937,7 +2949,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // The shell's own gate semantics (`resolveApprovalDecision`, read fresh
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
-        shellProfile ? { permissionMode: () => telegram === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
+        // A turn a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
+        shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
       );
       if (shellProfile) {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
@@ -3815,6 +3828,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let endReason = "connection-closed";
   try {
     const ended = await Promise.race([readLoop().then(() => "eof" as const), shutdownRequested]);
+    inputEnded = true;
 
     // Input has ended (or the process is being stopped): no answer can arrive
     // any more. Every question still open settles as a denial NOW rather than

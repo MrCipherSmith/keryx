@@ -1,6 +1,6 @@
 // The shell profile's opt-in live share of one session to the Team Hub: the same transport the terminal
 // uses (`LiveShellShare`), with a host built from the agent server's own session and turn state.
-// Nothing here runs until `/remote-control hub on` is entered for a session.
+// Nothing here is built, kept or sent until `/remote-control hub on` is entered for a session.
 
 import { randomUUID } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
@@ -99,12 +99,13 @@ export class AcpHubShares {
   status(sessionId: string): string {
     const state = this.state(sessionId);
     if (state === "shared") return this.#text.on;
-    return state === "off" && !this.#opening.has(sessionId) ? this.#text.off : this.#text.connecting;
+    return state === "off" && this.#opening.get(sessionId)?.aborted !== false ? this.#text.off : this.#text.connecting;
   }
 
   /** `/remote-control hub on`: the answer text. The state stays `off` when the folder cannot be shared. */
   async on(sessionId: string): Promise<string> {
-    if (this.#entries.has(sessionId) || this.#opening.has(sessionId)) return this.status(sessionId);
+    // An open that `off` or a release already aborted is not one to wait for: the last command wins.
+    if (this.#entries.has(sessionId) || this.#opening.get(sessionId)?.aborted === false) return this.status(sessionId);
     const session = this.deps.session(sessionId);
     if (session === undefined || !this.deps.owns(sessionId, session.lease)) return this.#text.leaseLost;
     const pending = { aborted: false };
@@ -133,7 +134,8 @@ export class AcpHubShares {
       share.start();
       return this.#text.starting;
     } finally {
-      this.#opening.delete(sessionId);
+      // Only its own marker: a later `on` may have replaced an aborted one.
+      if (this.#opening.get(sessionId) === pending) this.#opening.delete(sessionId);
     }
   }
 
@@ -270,19 +272,40 @@ export class AcpHubShares {
   }
 }
 
-/** Appends streamed assistant text to a turn's preview, keeping lookahead for redaction at the byte limit. */
-export function appendHubPreview(turn: AcpHubShareTurn, text: string): void {
-  if (turn.hubPreview === undefined) return;
-  const remaining = liveShellLimits.messageBytes + 512 - turn.hubPreview.length;
-  if (remaining > 0) turn.hubPreview += text.slice(0, remaining);
+/** Turns whose current message began while the session was not shared: it gets no preview, not a partial one. */
+const previewWithheld = new WeakSet<AcpHubShareTurn>();
+
+/**
+ * Keeps a turn's preview: the assistant text streamed since the last tool call (`boundary`), with lookahead
+ * for redaction at the byte limit. While the session is not `shared` no text is kept, and a message that
+ * began then is not previewed after an opt-in either; the preview starts again at the next boundary.
+ */
+export function trackHubPreview(turn: AcpHubShareTurn, shared: boolean, update: { readonly boundary: true } | { readonly text: string }): void {
+  if ("boundary" in update) {
+    previewWithheld.delete(turn);
+    if (shared) turn.hubPreview = "";
+    else delete turn.hubPreview;
+    return;
+  }
+  if (!shared) {
+    previewWithheld.add(turn);
+    delete turn.hubPreview;
+    return;
+  }
+  if (previewWithheld.has(turn)) return;
+  const kept = turn.hubPreview ?? "";
+  const remaining = liveShellLimits.messageBytes + 512 - kept.length;
+  turn.hubPreview = remaining > 0 ? kept + update.text.slice(0, remaining) : kept;
 }
 
 /**
  * The exact action text the Hub may show and answer for an ask, by the rule the terminal shares approvals
- * with: a patch as its whole text or a shell command as the exact command, never a subagent's call.
+ * with: a patch as its whole text or a shell command as the exact command, never a subagent's call. The agent
+ * server also keeps an ask a hook raised to itself.
  */
 function exactSummary(transport: Transport, tool: string, input: string, meta: ApprovalMeta | undefined): string | undefined {
-  if (meta === undefined || meta.subagent === true) return undefined;
+  // A hook's ask is the machine operator's own policy: like a subagent's call, it is answered at the desktop only.
+  if (meta === undefined || meta.subagent === true || meta.hookAsk === true) return undefined;
   const floors = { destructive: meta.destructive, credentials: meta.credentials, publishLease: meta.publishLease };
   let summary: string;
   if (tool === "apply_patch") {
