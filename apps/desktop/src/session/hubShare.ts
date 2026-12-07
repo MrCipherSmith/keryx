@@ -18,6 +18,8 @@ export interface HubShareView {
   state: HubShareState;
   /** A `hub on` / `hub off` command has no answer yet. */
   pending: boolean;
+  /** Which way the command in flight turns the share; set with `pending`, absent when nothing is in flight. */
+  command?: "on" | "off";
   /** The last command's answer when it did not do what was asked (the folder is not enrolled, a refusal, a failure). */
   note: string | null;
 }
@@ -32,15 +34,19 @@ export const HUB_SHARE_LABEL: Readonly<Record<HubShareState, string>> = {
 };
 
 /**
- * What the label says while a `hub on` / `hub off` command has no answer yet: a share that is off is being turned
- * on, anything else is being turned off. It names the request, not an outcome; the state still comes from keryx.
+ * What the label says while a `hub on` / `hub off` command has no answer yet. keryx sends its state update before it
+ * answers, so the word comes from the command's direction, never from the state: a turn-on shows "Connecting…" until
+ * keryx reports something else (then that state), a turn-off shows "Stopping…" whatever it has reported.
  */
 const PENDING_LABEL = { on: "Connecting…", off: "Stopping…" } as const;
 
 /** The label for one session's share: its state, or the command in flight. */
 export function hubShareLabel(share: HubShareView): string {
   if (!share.pending) return HUB_SHARE_LABEL[share.state];
-  return share.state === "off" ? PENDING_LABEL.on : PENDING_LABEL.off;
+  // A pending view without a direction (none recorded) is read from the state, as before.
+  const command = share.command ?? (share.state === "off" ? "on" : "off");
+  if (command === "off") return PENDING_LABEL.off;
+  return share.state === "off" ? PENDING_LABEL.on : HUB_SHARE_LABEL[share.state];
 }
 
 /**

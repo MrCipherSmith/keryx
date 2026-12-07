@@ -533,12 +533,28 @@ describe("Team Hub share", () => {
   });
 
   test("the label says the command in flight in words: turning a share on is Connecting, turning one off is Stopping", () => {
-    const view = (state: "off" | "connecting" | "shared" | "lost", pending: boolean) => hubShareLabel({ state, pending, note: null });
+    const view = (state: "off" | "connecting" | "shared" | "lost", pending: boolean, command?: "on" | "off") =>
+      hubShareLabel({ state, pending, note: null, ...(command ? { command } : {}) });
     expect(view("off", false)).toBe("Off");
     expect(view("shared", false)).toBe("Shared");
     expect(view("lost", false)).toBe("Connection lost");
     expect(view("off", true)).toBe("Connecting…");
     for (const state of ["connecting", "shared", "lost"] as const) expect(view(state, true)).toBe("Stopping…");
+  });
+
+  test("the pending word follows the command's direction, not the state keryx reported before its answer", () => {
+    const view = (state: "off" | "connecting" | "shared" | "lost", command: "on" | "off") => hubShareLabel({ state, pending: true, note: null, command });
+    // `hub on`: Connecting until keryx reports something else, then that state.
+    expect(view("off", "on")).toBe("Connecting…");
+    expect(view("connecting", "on")).toBe("Connecting…");
+    expect(view("shared", "on")).toBe("Shared");
+    expect(view("lost", "on")).toBe("Connection lost");
+    // `hub off`: Stopping, whatever has been reported, "off" included.
+    for (const state of ["off", "connecting", "shared", "lost"] as const) expect(view(state, "off")).toBe("Stopping…");
+    // The direction rides with the pending flag and goes with it.
+    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true, command: "off" });
+    expect(shareOf(asked, "s1")).toEqual({ state: "off", pending: true, command: "off", note: null });
+    expect(shareOf(run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false }), "s1")?.command).toBeUndefined();
   });
 
   test("a released session and a new connection share nothing, and a released session takes no command", () => {

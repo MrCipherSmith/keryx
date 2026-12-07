@@ -722,7 +722,7 @@ export type Action =
    * A `hub on` / `hub off` command went out (`pending`), or was answered: `note` is its answer when it did not
    * do what was asked, null otherwise. The share's state itself only ever comes from keryx's updates.
    */
-  | { t: "hubShareCommand"; sessionId: string; pending: boolean; note?: string | null }
+  | { t: "hubShareCommand"; sessionId: string; pending: boolean; command?: "on" | "off"; note?: string | null }
   | { t: "hubShareNoteDismissed"; sessionId: string }
   /** A command card; with `replaceId` it takes the place of that card (a view acting on itself). */
   /** `_keryx/delegate_result`: a terminal run's turn answer, shown in the session it was delegated from. */
@@ -986,7 +986,10 @@ export function reducer(state: WindowState, a: Action): WindowState {
         if (!c.held) return c;
         const share = c.hubShare ?? HUB_SHARE_IDLE;
         const note = a.note ?? null;
-        return share.pending === a.pending && share.note === note ? c : { ...c, hubShare: { ...share, pending: a.pending, note } };
+        const command = a.pending ? a.command : undefined;
+        if (share.pending === a.pending && share.note === note && share.command === command) return c;
+        const { command: _previous, ...rest } = share;
+        return { ...c, hubShare: { ...rest, pending: a.pending, note, ...(command ? { command } : {}) } };
       });
     case "hubShareNoteDismissed":
       return withConv(state, a.sessionId, (c) => (c.hubShare?.note ? { ...c, hubShare: { ...c.hubShare, note: null } } : c));

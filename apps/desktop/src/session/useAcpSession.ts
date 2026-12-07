@@ -410,6 +410,24 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     hubShareHolds.current.delete(sessionId);
     if (live.current.client === hold.client) dispatch({ t: "hubShareCommand", sessionId, pending: false, note: keepNote ? hold.note : null });
   }, [dispatch]);
+  /** Sessions whose `hub on` / `hub off` has no answer yet: one command at a time per session. */
+  const hubShareCommands = useRef(new Set<string>());
+  /** Sessions that got a share state update while their command had no answer yet: keryx has already said the outcome. */
+  const hubShareUpdated = useRef(new Set<string>());
+  /**
+   * End the holds of one session (a release) or of all (a new connection) at once. The reducer drops the pending flag
+   * with the release or the reset, so nothing is dispatched here: only the timers and the marks go.
+   */
+  const dropHubShareHolds = useCallback((sessionId?: string) => {
+    const holds = hubShareHolds.current;
+    for (const [id, hold] of holds) {
+      if (sessionId !== undefined && id !== sessionId) continue;
+      clearTimeout(hold.timer);
+      holds.delete(id);
+    }
+    if (sessionId === undefined) hubShareUpdated.current.clear();
+    else hubShareUpdated.current.delete(sessionId);
+  }, []);
   useEffect(() => {
     const holds = hubShareHolds.current;
     return () => { for (const hold of holds.values()) clearTimeout(hold.timer); holds.clear(); };
@@ -432,6 +450,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const hubShare = readHubShareState(u.update);
       if (hubShare) {
         reg.hubShares.set(u.sessionId, hubShare);
+        if (hubShareCommands.current.has(u.sessionId)) hubShareUpdated.current.add(u.sessionId);
         endHubShareHold(u.sessionId, false);
       }
       if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
@@ -462,11 +481,12 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     (params: unknown) => {
       const sid = (params as { sessionId?: unknown } | null)?.sessionId;
       if (typeof sid !== "string" || !live.current.reg.release(sid)) return;
+      dropHubShareHolds(sid);
       dialogs.dropSession(sid);
       setReviewDrafts(previous => previous.filter(draft => draft.sessionId !== sid));
       dispatch({ t: "released", sessionId: sid });
     },
-    [dialogs, dispatch],
+    [dialogs, dispatch, dropHubShareHolds],
   );
 
   /**
@@ -841,6 +861,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       setExtensions([]);
       setCanPrepareIssue(false);
       l.reg.reset();
+      dropHubShareHolds();
       setReviewDrafts([]);
       setFatal(null);
       setFatalHidden(false);
@@ -922,6 +943,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             l.initialized = false;
             l.usable = false;
             l.reg.reset();
+            dropHubShareHolds();
             setReviewDrafts([]);
             dispatch({ t: "connectionReset" });
             const usageError =
@@ -1287,8 +1309,6 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       });
     }
   }, [dispatch, extensions, shown.phase, shown.held, shown.sessionId, telegramSession]);
-  /** Sessions whose `hub on` / `hub off` has no answer yet: one command at a time per session. */
-  const hubShareCommands = useRef(new Set<string>());
   /**
    * Turn a held session's Team Hub share on or off (`/remote-control hub on|off`), allowed while its turn runs.
    * The state shown comes only from keryx's `_keryx/hub_share` updates; this reports the command's answer
@@ -1303,7 +1323,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     const inFlight = hubShareCommands.current;
     if (!client || !l.reg.held.has(sessionId) || !supportsHubShare(l.extensions) || inFlight.has(sessionId) || hubShareHeld(sessionId)) return;
     inFlight.add(sessionId);
-    dispatch({ t: "hubShareCommand", sessionId, pending: true });
+    hubShareUpdated.current.delete(sessionId);
+    const command = on ? "on" : "off";
+    dispatch({ t: "hubShareCommand", sessionId, pending: true, command });
     let note: string | null = null;
     let timedOut = false;
     try {
@@ -1320,14 +1342,17 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     }
     // A connection that is gone took the share with it; its sessions are read-only until reopened.
     if (l.client !== client) return;
-    if (!timedOut) {
-      dispatch({ t: "hubShareCommand", sessionId, pending: false, note });
+    // keryx reports the state before it answers: a state that landed while the command waited is the outcome, so a
+    // lost answer leaves nothing to wait for and no note to show.
+    const reported = hubShareUpdated.current.delete(sessionId);
+    if (!timedOut || reported) {
+      dispatch({ t: "hubShareCommand", sessionId, pending: false, note: timedOut ? null : note });
       return;
     }
     // The command was written and keryx may still apply it: keep the switch pending until its state update settles it.
     const timer = setTimeout(() => endHubShareHold(sessionId, true), hubShareTimeouts.holdMs);
     hubShareHolds.current.set(sessionId, { client, note: note ?? "", timer });
-    dispatch({ t: "hubShareCommand", sessionId, pending: true, note });
+    dispatch({ t: "hubShareCommand", sessionId, pending: true, command, note });
   }, [dispatch, endHubShareHold, hubShareHeld]);
   const dismissHubShareNote = useCallback((sessionId: string) => {
     dispatch({ t: "hubShareNoteDismissed", sessionId });
@@ -1408,6 +1433,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       }
       if (l.client !== client) return true;
       l.reg.release(sessionId);
+      dropHubShareHolds(sessionId);
       dialogs.dropSession(sessionId);
       setReviewDrafts(previous => previous.filter(draft => draft.sessionId !== sessionId));
       const wasShown = l.reg.shown === sessionId;

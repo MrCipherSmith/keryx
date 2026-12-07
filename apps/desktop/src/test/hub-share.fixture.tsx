@@ -5,7 +5,8 @@
 //                 Hub starts (busy, its message, an approval the Hub answers), a released session and a restart;
 //   no-extension  a keryx that does not list `_keryx/hub_share`: nothing is drawn;
 //   timeout       a command keryx never answers: the switch stays pending and takes no second command until keryx's
-//                 state update, the hold's end or a new connection frees it.
+//                 state update, the hold's end, a release or a new connection frees it; a state that came before the
+//                 lost answer holds nothing.
 // Nothing waits on the wall clock but the timeout scenario's own shortened timeouts: `settle` yields to the event
 // loop with no delay and every other wait is for a state.
 import assert from "node:assert/strict";
@@ -133,6 +134,9 @@ async function share(): Promise<void> {
   noCommand();
   // keryx sends the state, then the answer.
   await shareState("s1", "connecting");
+  // Between the state and the answer the command is still a turn-on: the label is not "Stopping…".
+  assert.equal(pending(), true);
+  assert.equal(label(), "Connecting…");
   await reply(on.id, { text: STARTING });
   await waitFor(() => label() === "Connecting…" && !pending(), "connecting");
   assert.equal(pressed(), "true");
@@ -184,12 +188,15 @@ async function share(): Promise<void> {
   assert.deepEqual(off.params, { sessionId: "s1", name: "remote-control", args: "hub off" });
   assert.equal(pending(), true);
   assert.equal(label(), "Stopping…");
+  // keryx sends the state, then the answer: between them the command is still a turn-off, not "Connecting…".
+  await shareState("s1", "off");
+  await waitFor(() => session.state.hubShare?.state === "off", "off reported");
+  assert.equal(pending(), true);
+  assert.equal(label(), "Stopping…");
   await reply(off.id, { text: TURNED_OFF });
   await waitFor(() => !pending(), "hub off answered");
-  assert.equal(label(), "Shared");
+  assert.equal(label(), "Off");
   assert.equal(notice(), null);
-  await shareState("s1", "off");
-  await waitFor(() => label() === "Off", "off");
   assert.equal(pressed(), "false");
 
   // A `finished` with no `started` leaves the session idle.
@@ -300,6 +307,26 @@ async function unanswered(): Promise<void> {
   await reply(off.id, { text: TURNED_OFF });
   await waitFor(() => label() === "Off" && !pending(), "off");
 
+  // A state update that lands while the command waits is the outcome: when the answer is then lost, nothing is held
+  // and no note is shown. A longer command timeout leaves room for the update to come first.
+  hubShareTimeouts.commandMs = 200;
+  await click(toggle());
+  await nextCommand("hub on whose answer is lost after keryx's state");
+  await shareState("s1", "connecting");
+  assert.equal(label(), "Connecting…");
+  await waitFor(() => !pending(), "freed at the timeout, not held");
+  assert.equal(notice(), null);
+  assert.equal(label(), "Connecting…");
+  assert.equal(pressed(), "true");
+  await click(toggle());
+  await nextCommand("hub off at once, no hold");
+  await shareState("s1", "off");
+  assert.equal(label(), "Stopping…");
+  await waitFor(() => !pending(), "hub off freed at the timeout, not held");
+  assert.equal(notice(), null);
+  assert.equal(label(), "Off");
+  hubShareTimeouts.commandMs = 40;
+
   // With no update at all, the hold ends by itself: the switch is never left disabled for good, and says why it was.
   await click(toggle());
   await nextCommand("hub on, again never answered");
@@ -316,6 +343,17 @@ async function unanswered(): Promise<void> {
 
   // A new connection frees it too: the old command went with the old keryx.
   await waitFor(() => notice() !== null && pending(), "the third timeout");
+
+  // A release ends the hold: the session loaded again on the same connection is not held, its switch works, and the
+  // old hold's timer leaves no note behind.
+  await inbound({ method: "_keryx/session_released", params: { sessionId: "s1" } });
+  await waitFor(() => !session.state.held, "s1 released");
+  await show("s1");
+  assert.equal(pending(), false);
+  assert.equal(notice(), null);
+  await click(toggle());
+  await nextCommand("hub on after the session was released and loaded again");
+  await waitFor(() => notice() !== null && pending(), "the fourth timeout");
   await React.act(async () => session.restart());
   await waitFor(() => session.state.phase === "ready" && session.state.held && session.state.sessionId === "s1", "s1 on the new keryx");
   assert.equal(pending(), false);

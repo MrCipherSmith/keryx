@@ -152,5 +152,4 @@ test("a Hub-only race has no deadline of its own", async () => {
   now += 10 * 60 * 60 * 1000;
   expect(hubClaim("allow")).toBe(true);
   expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
-  expect(raceProjectedApproval).toBe(raceProjectedApproval);
 });

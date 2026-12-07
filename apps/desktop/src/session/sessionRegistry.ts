@@ -112,7 +112,6 @@ export class SessionRegistry<Turn = unknown> {
     this.loading.delete(sessionId);
     this.loadIntents.delete(sessionId);
     // A state keryx sent for a session that never became held is not one to judge a later answer by.
-    // A state keryx sent for a session that never became held is not one to judge a later answer by.
     this.hubShares.delete(sessionId);
   }
 
