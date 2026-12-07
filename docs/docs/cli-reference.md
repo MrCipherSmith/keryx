@@ -1303,9 +1303,8 @@ session state and still see recent context about the busy main turn.
   cut off before any tool call prints `[output limit]` and the model is
   asked to carry on in smaller steps, at most twice in a row (a reply
   that ends on its own starts the count again); after that a `[warning]`
-  says the reply was not completed. At the round limit an
-  interactive session is offered the usual extension first; without one
-  the reply is left as it is. A configured `temperature` (same
+  says the reply was not completed. At the round limit there is
+  no nudge. A configured `temperature` (same
   wizard, any finite number) is sent on every request to that provider once
   one is set — absent, no `temperature` is sent at all, unchanged from
   before this setting existed.

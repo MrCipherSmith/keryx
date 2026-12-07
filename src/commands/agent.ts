@@ -4276,22 +4276,9 @@ async function runAgentTurnCore(
             `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
             `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
         );
-      let nudge = outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES;
-      if (nudge && roundState.round >= roundState.maxRounds) {
-        // The nudge is one more model request. At the round limit an operator is offered the same
-        // extension the toolless reprompt offers, and only an extension earns the nudge: without
-        // one the cut reply ends the turn the way it did before, not as a budget stop. A subagent's
-        // own budget path owns its limit, and an unattended run has nobody to ask (asking would
-        // record it as budget-exhausted), so their cut reply is left as it is.
-        if (subagentBudget !== undefined || deps.unattended === true) {
-          nudge = false;
-        } else if ((await stopAtRoundLimit()) === "stop") {
-          nudge = false;
-        } else if (isAborted()) {
-          return { finishReason: "interrupted" };
-        }
-      }
-      if (nudge) {
+      // The nudge is one more model request, so there is none at the round limit: the cut reply
+      // ends the turn there with the warning.
+      if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
         outputLimitNudges += 1;
         system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
         history.push({ role: "user", content: buildOutputLimitNudge(controlNonce), provenance: "harness", ts: now() });
