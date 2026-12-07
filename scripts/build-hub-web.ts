@@ -12,23 +12,37 @@ const digest=(value:string|Buffer)=>createHash('sha256').update(value).digest('h
 async function files(directory:string):Promise<string[]>{const result:string[]=[];for(const entry of await readdir(directory,{withFileTypes:true})){const path=join(directory,entry.name);if(entry.isSymbolicLink())throw new Error('Symlinks are not allowed in frontend build inputs');if(entry.isDirectory())result.push(...await files(path));else if(entry.isFile())result.push(path);}return result;}
 // The digest must not depend on the platform: POSIX-style relative paths, and text inputs hashed with LF line endings (a Windows checkout may hold CRLF).
 const posix=(path:string)=>relative(root,path).split(sep).join('/');
-const textInput=/\.(?:tsx?|jsx?|css|html|json|lock|svg|md|txt)$/;
+const textInput=/\.(?:tsx?|jsx?|css|html|json|lock|svg|md|txt|webmanifest)$/;
 const inputs=[...await files(join(application,'src')),...await files(join(application,'public')),...['package.json','bun.lock','index.html','tsconfig.json','vite.config.ts'].map(name=>join(application,name)),join(root,'scripts/build-hub-web.ts'),join(root,'src/remote-control/owned-controls.ts'),join(root,'src/hub/review-guide.ts'),join(root,'src/hub/review-guide-resolution.ts')].sort((a,b)=>posix(a)<posix(b)?-1:posix(a)>posix(b)?1:0);
 const hash=createHash('sha256');for(const path of inputs){hash.update(posix(path)+'\0');let bytes=await readFile(path);if(textInput.test(path)&&bytes.includes(13))bytes=Buffer.from(bytes.toString('latin1').replaceAll('\r\n','\n'),'latin1');hash.update(String(bytes.length)+'\0');hash.update(bytes);}
 const inputDigest=hash.digest('hex');
 if(check){
- try{const generated=await import(pathToFileURL(output).href) as {webInputDigest:string;webAssetDigests:Record<string,string>;webAssets:Record<string,{body:string;contentType:string}>};if(generated.webInputDigest!==inputDigest)throw new Error('Frontend assets are stale');for(const[path,asset]of Object.entries(generated.webAssets))if(digest(asset.body)!==generated.webAssetDigests[path])throw new Error('Frontend asset digest mismatch');if(!generated.webAssets['/'])throw new Error('Frontend index missing');console.log('Hub frontend freshness verified: '+inputDigest);}
+ try{const generated=await import(pathToFileURL(output).href) as {webInputDigest:string;webAssetDigests:Record<string,string>;webAssets:Record<string,{body:string;contentType:string;encoding?:'base64'}>};if(generated.webInputDigest!==inputDigest)throw new Error('Frontend assets are stale');for(const[path,asset]of Object.entries(generated.webAssets))if(digest(asset.body)!==generated.webAssetDigests[path])throw new Error('Frontend asset digest mismatch');if(!generated.webAssets['/'])throw new Error('Frontend index missing');console.log('Hub frontend freshness verified: '+inputDigest);}
  catch(error){throw new Error('Hub frontend missing or stale. Run bun run build:hub-web from the complete checkout. '+(error instanceof Error?error.message:'Invalid artifact'), {cause:error});}
 }else{
  const child=Bun.spawn([process.execPath,'run','--cwd',application,'build'],{cwd:root,stdout:'inherit',stderr:'inherit'});if(await child.exited!==0)throw new Error('Frontend build failed');
- const dist=join(application,'dist');const assets:Record<string,{contentType:string;body:string}>={};const assetDigests:Record<string,string>={};
+ const dist=join(application,'dist');const assets:Record<string,{contentType:string;body:string;encoding?:'base64'}>={};const assetDigests:Record<string,string>={};const servedDigests:Record<string,string>={};
+ // Paths the worker never answers (NEVER in apps/hub-web/public/sw.js): an asset there could never be a shell path, so the build refuses it.
+ const privatePrefixes=['/hub/','/api','/mcp','/healthz'];const isPrivate=(key:string)=>privatePrefixes.some(prefix=>key===prefix||key.startsWith(prefix.endsWith('/')?prefix:prefix+'/'));
+ const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'};
  for(const path of (await files(dist)).sort()){
   const name=relative(dist,path).replaceAll('\\','/');if(name.startsWith('/')||name.split('/').some(part=>!part||part==='..'||part==='.')||name.endsWith('.map'))throw new Error('Unsafe frontend asset');
+  // The worker is generated below from its template, after every other asset is known; the copy Vite made of the template is never embedded.
+  if(name==='sw.js')continue;
   const meta=await lstat(path);if(meta.size>5*1024*1024)throw new Error('Frontend asset too large');
-  const type=name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.svg')?'image/svg+xml':undefined;if(!type)throw new Error('Unsupported frontend asset type: '+name);
-  const key=name==='index.html'?'/':'/'+name;const body=await readFile(path,'utf8');assets[key]={contentType:type,body};assetDigests[key]=digest(body);
+  const type=types[name.slice(name.lastIndexOf('.'))];if(!type)throw new Error('Unsupported frontend asset type: '+name);
+  const key=name==='index.html'?'/':'/'+name;if(isPrivate(key))throw new Error('Frontend asset under a private path prefix: '+key);
+  // Text assets keep the plain string; a binary asset is stored base64 and says so, and its digest is the digest of the stored string.
+  // The served digest is taken over the bytes the Hub answers with (the decoded bytes of a base64 asset): the worker compares it at install.
+  const binary=type==='image/png';const bytes=await readFile(path);const body=binary?bytes.toString('base64'):bytes.toString('utf8');assets[key]=binary?{contentType:type,body,encoding:'base64'}:{contentType:type,body};assetDigests[key]=digest(body);servedDigests[key]=digest(binary?bytes:Buffer.from(body,'utf8'));
  }
- const source='// Generated by scripts/build-hub-web.ts. Do not edit.\nexport const webInputDigest = '+JSON.stringify(inputDigest)+';\nexport const webAssetDigests: Record<string,string> = '+JSON.stringify(assetDigests)+';\nexport const webAssets: Record<string,{contentType:string;body:string}> = '+JSON.stringify(assets)+';\n';
+ // Service worker: the shell is every other embedded path with the digest of its served bytes; the cache name carries a digest of those pairs, so a changed path or content changes the script bytes and the name.
+ const shell=Object.keys(assets).sort().map(key=>[key,servedDigests[key]!]);const cacheName='keryx-hub-shell-'+digest(JSON.stringify(shell)).slice(0,16);
+ let worker=await readFile(join(application,'public/sw.js'),'utf8');
+ const replacements:Array<[string,string]>=[['"__CACHE_NAME__"',JSON.stringify(cacheName)],['"__SHELL_ASSETS__"',JSON.stringify(shell)]];
+ for(const[token,value]of replacements){if(worker.split(token).length!==2)throw new Error('Service worker template must hold exactly one '+token);worker=worker.replace(token,()=>value);}
+ assets['/sw.js']={contentType:types['.js']!,body:worker};assetDigests['/sw.js']=digest(worker);
+ const source='// Generated by scripts/build-hub-web.ts. Do not edit.\nexport const webInputDigest = '+JSON.stringify(inputDigest)+';\nexport const webAssetDigests: Record<string,string> = '+JSON.stringify(assetDigests)+';\nexport const webAssets: Record<string,{contentType:string;body:string;encoding?:"base64"}> = '+JSON.stringify(assets)+';\n';
  let current='';try{current=await readFile(output,'utf8');}catch{/* First build. */}if(source!==current)await writeFile(output,source);
  console.log('Embedded '+Object.keys(assets).length+' Hub frontend assets; input '+inputDigest);
 }

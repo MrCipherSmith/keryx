@@ -20,7 +20,7 @@ describe('embedded React distribution and authenticated HTTP boundary',()=>{
  });
  test('Bun serves generated and query-parameter entry points with CSP and exact MIME, not arbitrary routes',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'hub-react-assets-'));const app=createHubApplication({dataDir:dir,operatorToken:randomBytes(32).toString('hex'),agentToken:randomBytes(32).toString('hex')});
-  try{for(const[path,asset]of Object.entries(webAssets)){const result=await app.fetch(new Request('https://hub.example'+path));expect(result.status).toBe(200);expect(result.headers.get('content-type')).toBe(asset.contentType);expect(await result.text()).toBe(asset.body);expect(result.headers.get('content-security-policy')).not.toContain('unsafe-inline');expect(result.headers.get('content-security-policy')).not.toContain('unsafe-eval');}
+  try{for(const[path,asset]of Object.entries(webAssets)){const result=await app.fetch(new Request('https://hub.example'+path));expect(result.status).toBe(200);expect(result.headers.get('content-type')).toBe(asset.contentType);expect(Buffer.from(await result.arrayBuffer()).equals('encoding' in asset&&asset.encoding==='base64'?Buffer.from(asset.body,'base64'):Buffer.from(asset.body,'utf8'))).toBe(true);expect(result.headers.get('content-security-policy')).not.toContain('unsafe-inline');expect(result.headers.get('content-security-policy')).not.toContain('unsafe-eval');}
    expect((await app.fetch(new Request('https://hub.example/?project=p&view=flows&flow=f'))).status).toBe(200);expect((await app.fetch(new Request('https://hub.example/arbitrary/file'))).status).toBe(404);
   }finally{app.close();rmSync(dir,{recursive:true,force:true});}
  });

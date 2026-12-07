@@ -44,6 +44,7 @@ import {
 import { useRemoteEvents } from "../api/remote-hooks";
 import { useDraftStore } from "../state/drafts";
 import { HubContext, isPerPersonSignIn } from "./hub-context";
+import { DataAccessStatement } from "./data-access";
 import {
   navigate,
   resetNavigation,
@@ -543,17 +544,20 @@ function Shell({
               <Menu size={18} />
             </button>
             <div className="workspace-breadcrumb">
-              <FolderKanban size={16} aria-hidden="true" />
+              <FolderKanban className="workspace-breadcrumb-lead" size={16} aria-hidden="true" />
+              {/* Below 400 px a selected project needs the room: the label gives way to the icon, the control stays. */}
               <button
                 type="button"
-                className="shrink-0 whitespace-nowrap"
+                className={"shrink-0 whitespace-nowrap" + (active ? " workspace-breadcrumb-root" : "")}
+                aria-label={t("projects")}
                 onClick={() => navigate({ projectId: null, tab: "overview" })}
               >
-                {t("projects")}
+                {active && <FolderKanban className="workspace-breadcrumb-root-icon" size={16} aria-hidden="true" />}
+                <span className="workspace-breadcrumb-root-label">{t("projects")}</span>
               </button>
               {active && (
                 <>
-                  <span>/</span>
+                  <span className="workspace-breadcrumb-separator">/</span>
                   <span className="min-w-0 truncate" title={active.name}>
                     {active.name}
                   </span>
@@ -578,6 +582,7 @@ function Shell({
                   </option>
                 ))}
               </Select>
+              <DataAccessStatement />
               <InterfacePreferences>{close => <PersonalSettings key={principal.id} principal={principal} closeMenu={close} />}</InterfacePreferences>
               <Button
                 variant="secondary"
