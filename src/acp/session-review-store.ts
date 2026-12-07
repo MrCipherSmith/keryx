@@ -9,7 +9,16 @@
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseDeskReviewOptions, type DeskReviewOptions } from "../review/desk-run-options";
+import { parseDeskReviewOptions, type DeskReviewOptions } from "../review/session/service";
+
+/**
+ * The launch settings a Desktop host sends with a review's turn (`session/prompt` `_meta.keryx.reviewOptions`).
+ * `undefined` when the turn carries none; throws on a malformed value, so a host never believes settings were applied
+ * that were not. This is the only way the settings reach routing: `review.json` holds a copy the agent wrote.
+ */
+export function reviewLaunchOptions(value: unknown): DeskReviewOptions | undefined {
+  return value === undefined ? undefined : parseDeskReviewOptions(value);
+}
 
 /** The review a session runs, as its host started it: `options` when the host sent launch settings with it. */
 export interface HostedSessionReview { readonly options?: DeskReviewOptions }
