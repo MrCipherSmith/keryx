@@ -28,6 +28,7 @@ import {
   writeOwnerOnlyFile,
   writeOwnerOnlyFileAtomic,
 } from "../../lib/config-dir";
+import { EMPTY_PREFIX_DIGEST } from "./canonical";
 
 export const SESSION_SYNC_STATE_FILE = "sync-state.json";
 export const SESSION_SYNC_STATE_VERSION = 1;
@@ -181,9 +182,6 @@ export interface SessionSyncIdentifiers {
   hubProjectId: string;
   hubSessionId: string;
 }
-
-// The digest of zero archive lines: the prefix a session that never uploaded has.
-const EMPTY_PREFIX_DIGEST = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /**
  * Record that syncing this session stopped. Keeps the counters of an existing state

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createSession } from "../store";
+import { EMPTY_PREFIX_DIGEST, prefixDigestAt } from "./canonical";
 import {
   clearSessionSyncState,
   ensureInstallationId,
@@ -247,6 +248,14 @@ describe("session sync stop record", () => {
     const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
     expect(stopped).toMatchObject({ ...IDS, generation: 0, seq: 0, contextVersion: 0, stopped: { ...STOP, at: T() } });
     expect(readSessionSyncState(dir)?.stopped).toEqual({ ...STOP, at: T() });
+  });
+
+  test("a stop written with no state carries the digest of an empty archive prefix", () => {
+    const dir = newDir();
+    const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
+    expect(stopped.prefixDigest).toBe(EMPTY_PREFIX_DIGEST);
+    expect(readSessionSyncState(dir)?.prefixDigest).toBe(EMPTY_PREFIX_DIGEST);
+    expect(prefixDigestAt([], 0)).toBe(EMPTY_PREFIX_DIGEST);
   });
 
   test("stopping with neither a state file nor identifiers is refused and writes nothing", () => {
