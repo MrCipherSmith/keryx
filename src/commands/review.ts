@@ -1745,6 +1745,8 @@ async function resolveReviewRouting(
   category: "review" | "subagents" = "review",
   /** The class the plan already assigned this dispatch; with it nothing is classified here. */
   planned?: ModelClass,
+  /** `catalog` is the session host's own: a provider it lists is one the host can reach, as the dispatcher reads it. */
+  hostCatalogue = false,
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
   const env = envWithSavedApiKeys();
@@ -1778,7 +1780,8 @@ async function resolveReviewRouting(
     target.modelId,
     { fetch, env },
   ).describe());
-  const credentialsAvailable = (target: ModelRef): boolean => hasCredential(target.providerId, env);
+  const listed = new Set(catalog.map(provider => provider.name));
+  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env);
   const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
   const parentAllowed = (_target: ModelRef): boolean => true;
   const policyRevision = routingPolicyRevision(targets, (target) => ({
@@ -1866,9 +1869,10 @@ async function applyReviewRoutingCategory(
   adaptiveFallback = false,
   category: "review" | "subagents" = "review",
   planned?: ModelClass,
+  hostCatalogue = false,
 ): Promise<ReviewRoutingResult> {
   const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
-    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned,
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue,
   );
   let receipt = await resolve(pool[0]);
   for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
@@ -1963,6 +1967,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     launch?.adaptive === true,
     category,
     plannedClass,
+    discover === tierCatalog && readsHostCatalogue(args),
   );
   // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
   // same one: without it the dispatcher classifies the task text on its own and may pick another model.
@@ -2142,6 +2147,16 @@ export function sessionModelFromArgs(
  * anchor whatever the catalogue contains, so a round that cannot use the answer
  * should not pay for the probe.
  */
+/**
+ * True when this command plans dispatches for a `keryx acp` session and so reads that session's catalogue: the server
+ * routes the session's reviewers from the shared provider catalogue, and a plan built from another one can name a
+ * model the dispatcher will not select. A caller-supplied `--catalog` and a detached Desktop worker keep their own.
+ */
+function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+  return optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot(env) === undefined
+    && (env.KERYX_REVIEW_SESSION_ID ?? "") !== "";
+}
+
 async function tierCatalog(args: string[], session: SessionModelContext): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
   if (file !== undefined) {
@@ -2188,6 +2203,12 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
   }
   if (session.providerId === "" || session.modelId === "") {
     return [];
+  }
+  if (readsHostCatalogue(args)) {
+    // Loaded on demand: the loader pulls in the shell's endpoint rule, which this command otherwise never needs.
+    const { loadRoutingProviders, sessionRoutingCatalogue } = await import("./routing-providers");
+    return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
+      .map(row => ({ ...row, models: [...(row.models ?? [])] }));
   }
   const env = envWithSavedApiKeys();
   const detected = await detectProviders({ fetch, env });
