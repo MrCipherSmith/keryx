@@ -22,9 +22,25 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
   ],
 };
 
+const CD_SEGMENT = /^cd\s+([\w./@-]+)$/;
+const CWD_FLAG = /(?:^|\s)--cwd[=\s]([\w./@-]+)(?=\s|$)/;
+
+/** The test files a verify command names, each resolved against the directory its own part of the command runs in. */
 function namedTestFiles(command: string): string[] {
-  const cwd = command.match(WORKING_DIRECTORY)?.[1] ?? ".";
-  return [...command.matchAll(TEST_FILE)].map((m) => path.join(cwd, m[1]!));
+  // A leading `cd <dir> && ` and a later `cd <dir>` part move every part after them; `--cwd <dir>` moves only its own part.
+  let cwd = command.match(WORKING_DIRECTORY)?.[1] ?? ".";
+  const files: string[] = [];
+  for (const [index, raw] of command.split("&&").entries()) {
+    const part = raw.trim();
+    const moved = part.match(CD_SEGMENT)?.[1];
+    if (moved !== undefined) {
+      if (index > 0) cwd = path.join(cwd, moved);
+      continue;
+    }
+    const partCwd = path.join(cwd, part.match(CWD_FLAG)?.[1] ?? ".");
+    for (const m of part.matchAll(TEST_FILE)) files.push(path.join(partCwd, m[1]!));
+  }
+  return files;
 }
 
 function missingByFlow(): Map<string, Set<string>> {
