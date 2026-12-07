@@ -9,7 +9,7 @@ import { createHubApplication } from "./server";
 import { webAssets } from "./web";
 
 type Handler = (event: Record<string, unknown>) => void;
-interface StubResponse { ok: boolean; redirected: boolean; type: string; headers: { get(name: string): string | null }; tag: string }
+interface StubResponse { ok: boolean; redirected: boolean; type: string; headers: { get(name: string): string | null }; tag: string; clone(): { arrayBuffer(): Promise<ArrayBuffer> } }
 interface StubRequest { method: string; url: string; mode: string; headers: { get(name: string): string | null }; tag?: string }
 
 const ORIGIN = "https://hub.example";
@@ -23,6 +23,7 @@ function build(shell: string[], cacheName: string): string {
 const response = (path: string, overrides: Partial<StubResponse> = {}): StubResponse => ({
   ok: true, redirected: false, type: "basic", tag: "network:" + path,
   headers: { get: (name) => (name.toLowerCase() === "content-type" ? (CONTENT_TYPES[path] ?? "text/plain") : null) },
+  clone: () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
   ...overrides,
 });
 const request = (path: string, init: { method?: string; mode?: string; upgrade?: string; origin?: string } = {}): StubRequest => ({
@@ -31,7 +32,7 @@ const request = (path: string, init: { method?: string; mode?: string; upgrade?:
 });
 
 /** Evaluates a worker script in a simulated scope and returns its listeners plus every recorded side effect. */
-function scope(script: string, options: { network?: (path: string) => StubResponse | Error; existing?: Record<string, Map<string, StubResponse>> } = {}) {
+function scope(script: string, options: { network?: (path: string) => StubResponse | Error; existing?: Record<string, Map<string, StubResponse>>; connection?: () => Promise<void> } = {}) {
   const listeners: Record<string, Handler> = {};
   const stores = new Map<string, Map<string, StubResponse>>(Object.entries(options.existing ?? {}));
   const writes: Array<{ cache: string; key: string }> = [];
@@ -56,6 +57,7 @@ function scope(script: string, options: { network?: (path: string) => StubRespon
     const url = typeof input === "string" ? input : input.url;
     const path = url.startsWith(ORIGIN) ? url.slice(ORIGIN.length) : url;
     fetched.push(path);
+    await options.connection?.();
     const answer = (options.network ?? ((p: string) => response(p)))(path);
     if (answer instanceof Error) throw answer;
     return answer;
@@ -135,6 +137,18 @@ describe("shipped service worker: install and policy (AC2)", () => {
     expect(worker.fetched.slice().sort()).toEqual(SHELL.slice().sort());
     expect(worker.writes.map((write) => write.key).sort()).toEqual(SHELL.slice().sort());
     expect(new Set(worker.writes.map((write) => write.cache))).toEqual(new Set(["keryx-hub-test"]));
+  });
+  test("install completes when the browser has fewer connections than shell assets and a connection is held until its body is read", async () => {
+    // A browser opens a few connections per origin, and an unread response body keeps its connection.
+    let free = 2;
+    const queue: Array<() => void> = [];
+    const acquire = () => new Promise<void>((granted) => { if (free > 0) { free--; granted(); } else queue.push(granted); });
+    const release = () => { const next = queue.shift(); if (next) next(); else free++; };
+    const worker = scope(build(SHELL, "keryx-hub-test"), { connection: acquire, network: (path) => response(path, { clone: () => ({ arrayBuffer: async () => { release(); return new ArrayBuffer(0); } }) }) });
+    // The timer is only the verdict on an install that never settles; a passing run does not wait for it.
+    const outcome = await Promise.race([worker.run("install").then(() => "installed"), new Promise<string>((resolve) => setTimeout(() => resolve("stalled"), 500))]);
+    expect(outcome).toBe("installed");
+    expect(worker.writes.map((write) => write.key).sort()).toEqual(SHELL.slice().sort());
   });
   test("a redirected response is not stored and the install fails", async () => {
     const worker = scope(build(SHELL, "c"), { network: (path) => response(path, path === "/" ? { redirected: true } : {}) });

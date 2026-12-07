@@ -718,6 +718,9 @@
     .data-access { position: static; }
     .data-access-panel { position: fixed; inset-block-start: 64px; inset-inline: 12px; width: auto; }
     .workspace-header .mobile-menu { min-width: 44px; min-height: 44px; justify-content: center; }
+    /* A finger needs 44 by 44 CSS pixels; a pointer keeps the denser controls above this width. */
+    .hub-button, .workspace-tools .hub-button { min-width: 44px; min-height: 44px; }
+    .nav-item { min-height: 44px; }
   }
 }
 

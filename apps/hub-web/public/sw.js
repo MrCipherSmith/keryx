@@ -28,6 +28,10 @@ self.addEventListener("install", (event) => {
         SHELL.map(async (path) => {
           const response = await fetch(path, { cache: "no-store" });
           if (!storable(path, response)) throw new Error("Shell asset is not storable: " + path);
+          // Read the body through a copy before waiting for the others: an unread body keeps its
+          // connection, a browser opens only a few per origin, and nothing is stored until every
+          // response has arrived, so unread bodies would stall the install for good.
+          await response.clone().arrayBuffer();
           return [path, response];
         }),
       );

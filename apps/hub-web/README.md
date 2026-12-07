@@ -27,6 +27,20 @@ The build embeds exact generated HTML, hashed JavaScript/CSS chunks, favicon, we
 
 `--check` verifies a deterministic source/configuration/lockfile digest and asset content digests. Root build and source packaging refuse stale assets. Runtime assets use exact allowlisted paths; query parameters implement reloadable navigation without a server catch-all route. Production builds contain no source maps or data-URL assets and retain the existing CSP.
 
+## Browser test of the installable application at phone width
+
+`tests/mobile-pwa.e2e.mjs` drives a real browser against the embedded build and the deterministic two-process serve fixture (a Hub and a machine started as their own process). It is a Bun script, not a Vitest case, and `check:hub-web` does not run it.
+
+```sh
+bun run build:hub-web
+KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs
+KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-desktop
+```
+
+It needs a browser automation library that is not a dependency of this repository: set `KERYX_PLAYWRIGHT_MODULE` to the directory of an installed copy, or leave it unset for the default path named in `tests/browser-support.mjs`. `KERYX_PLAYWRIGHT_CHANNEL` picks an installed browser instead of a bundled one. The test reads the embedded assets, so build after every source change. Nothing else is needed: the fixture uses a deterministic provider and no account.
+
+Cells are `en-375` (375x812, touch, the default) and `en-desktop` (1366x900); `--cells=en-375,en-desktop` runs both. Each cell checks installability, the session list, the transcript, sending, stopping a running turn, allowing and denying an approval, the data access statement, the cache contents and an offline reload, each against Hub records, files and processes of the fixture machine. Every screen is probed for sideways scroll, for controls outside the viewport and for clipped button text; in the 375 cell every operated control must measure at least 44 by 44 CSS pixels. The script prints one JSON line per cell and exits non-zero on any failed assertion. `--out=<dir>` receives `mobile-pwa-evidence.json` and `--shots=<dir>` the screenshots (a temporary directory by default); neither contains a token, cookie or Authorization header.
+
 ## State and authentication
 
 - TanStack Query owns server payloads. Keys include authenticated session scope and project/entity identifiers.
