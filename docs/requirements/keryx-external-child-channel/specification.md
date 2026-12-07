@@ -1,8 +1,9 @@
 # Specification: Keryx External Child Channel
-Version: 0.4.0
+Version: 0.4.1
 
 Status: **draft — not implemented**. Every name below is proposed unless the
-text says it exists today and cites the file.
+text says it exists today and cites the file. Code facts were re-checked on
+`main` at `ba4a0285a`: [evidence/code-facts.md](evidence/code-facts.md).
 
 ## 1. Identity
 
@@ -11,7 +12,7 @@ text says it exists today and cites the file.
 | Package | `keryx-external-child-channel` |
 | Kind | module |
 | Owner area | `src/acp/` (shell profile), `src/harness/external/`, `apps/desktop/src/session/` |
-| Depends on | `src/harness/external/` (registry, codecs, `supervise.ts`, `supervise-mcp.ts`), `src/commands/external-agent-gates.ts`, `src/commands/permission-mode.ts`, `src/worktree/`, `src/commands/agent.ts`, `src/harness/child/quarantine.ts`, `src/security/service.ts` |
+| Depends on | `src/harness/external/` (registry, codecs, `supervise.ts`, `supervise-mcp.ts`, `dispatch.ts`, `env.ts`), `src/capability/external-agents.ts` (gates and the `externalAgents` config; `src/commands/external-agent-gates.ts` re-exports its gates), `src/commands/permission-mode.ts`, `src/lib/command-risk.ts` (`isPublishCommand`), `src/worktree/`, `src/commands/agent.ts`, `src/gdskills/contracts.ts` (validator), `src/harness/child/quarantine.ts`, `src/security/service.ts` |
 | Not a dependency | `src/bus/**` (D-01) |
 
 ## 2. Model
@@ -78,14 +79,21 @@ Rules of the gate for a `gated` child:
 - Each request is classified and decided by `resolveApprovalDecision`
   (`src/commands/permission-mode.ts`) with the **session's** current
   permission mode, as a command of the parent would be.
+- The risk passed to the gate is the request's own (read, write, command), not
+  one fixed value. `superviseCodexMcpRun` today passes `risk: "write"`
+  for every elicitation (`supervise-mcp.ts:264-276`); the adapter replaces
+  that.
 - A decision that needs a human is sent to the client as
   `session/request_permission`, titled with the child's name. The child is in
   `approval` until it is answered. No answer within `approvalTimeoutMs` is a
-  denial.
+  denial. This replaces the fixed 45 s wait of `superviseCodexMcpRun`
+  (`supervise-mcp.ts:91`).
 - The hard floors of the gate apply in every mode.
-- **A child never publishes.** A request that `isPublishCommand` matches
-  (`git push`, tag and push, `gh release`, `gh pr merge`, `npm publish`,
-  `bun publish`) is denied for a child in every mode, without a prompt (D-08).
+- **A child never publishes.** A request that `isPublishCommand`
+  (`src/lib/command-risk.ts:672`) matches is denied for a child in every mode,
+  without a prompt (D-08). It matches a `git … push`, `gh … release`,
+  `gh … pr … merge`, `npm … publish` or `bun … publish` segment; a tag and
+  push matches through its `git push` segment, and `git tag` alone does not.
 - A request for a path outside the child's worktree is denied.
 - A denial goes back to the vendor CLI as a denial; the turn continues.
 
@@ -98,10 +106,15 @@ Every managed child runs in its own git worktree (D-12).
 
 - **One mechanism.** The worktree is created and prepared by `createWorktree`
   and removed by `removeWorktree` of `src/worktree/`, the module behind
-  `keryx worktree`. This package adds no `git worktree add` of its own.
+  `keryx worktree`. This package adds no `git worktree add` of its own. (Two
+  other mechanisms exist today and are not used: the throwaway port of
+  `runExternalChild`, `src/harness/child/git-worktree-port.ts`, and the probe
+  harness's `src/harness/probe/git-port.ts`.)
 - **Base.** The commit the session's checkout has checked out when the child is
-  started. Uncommitted changes of the parent are not in the child's worktree;
-  the start result says so.
+  started, passed to `createWorktree` as `base` as a full SHA. Its default,
+  `origin/main` (`src/worktree/create.ts:12`), is never used for a child.
+  Uncommitted changes of the parent are not in the child's worktree; the start
+  result says so.
 - **Name and branch.** Worktree `child-<session short id>-<name>`, branch
   `keryx/child/<session short id>/<name>`, at the default location of the
   mechanism.
@@ -109,7 +122,18 @@ Every managed child runs in its own git worktree (D-12).
   its working directory.
 - **Preparation.** The project's own `prepare` steps of the mechanism run
   first. A failed step is reported in the start result and does not stop the
-  child; a failed creation refuses the start.
+  child; a failed creation refuses the start (`createWorktree` throws only
+  before the worktree exists and returns a failed step in `prepare`). In this
+  repository, with no `.metaproject/worktree.config.json`, the default steps
+  are `env` (copies gitignored top-level `.env*`), `deps` (`node_modules` by
+  copy-on-write clone, or `bun install --frozen-lockfile`, about 334 MB, up to
+  600 s), `ports` (none) and `indexes` (memory only). Which of them a child
+  runs by default is OQ-8.
+- **What the worktree lacks.** Only what git tracks is checked out. A
+  Metaproject that git does not track is absent, and nothing in `prepare`
+  brings it in (OQ-4). In this repository `.metaproject` is tracked, but the
+  code-graph store is gitignored and `prepare` does not rebuild `gdgraph` or
+  `wiki`, so a child's worktree has no code graph.
 - **What the parent learns.** Each child message carries the child's branch,
   how many commits it is ahead of its base, and whether its worktree has
   uncommitted changes. The parent merges the work into the session's branch
@@ -118,8 +142,13 @@ Every managed child runs in its own git worktree (D-12).
   (§2.6, D-13).
 - **End of a child.** A worktree that is clean and has no commit ahead of its
   base is removed, with its branch. Any other worktree is kept and named in
-  `child_list`. keryx never removes one with `force`; the operator removes a
-  kept one with `keryx worktree remove`.
+  `child_list`. keryx calls `removeWorktree` without `force: true`: it then
+  refuses a dirty worktree and one holding memory entries not promoted
+  elsewhere, and deletes the branch with `git branch -d` only, keeping an
+  unmerged one (`src/worktree/remove.ts:129-175`). A refusal keeps the
+  worktree. (`removeWorktree` runs `git worktree remove --force` once its own
+  checks pass; that is the mechanism's business, not a forced removal.) The
+  operator removes a kept one with `keryx worktree remove`.
 - **No fallback.** If the project is not a git checkout, or creation fails, a
   managed start is refused. `managed.isolation: "shared"` is the explicit
   choice to run children in the session's own directory.
@@ -135,10 +164,25 @@ The parent merges; the merged work is still reviewed (D-13).
   work**, with the range of commits.
 - While that record stands, a publish command of the parent (`isPublishCommand`)
   needs approval in every permission mode, `auto` included. It is the same
-  kind of floor a `git-publish` pause lease puts on a shell: it can turn a
-  silent approval into a prompt and never denies by itself.
+  kind of floor a `git-publish` pause lease puts on a terminal shell: the
+  record sets the `publishLease` input of `resolveApprovalDecision` (or a
+  sibling flag), which yields `ask` in every mode and never denies by itself
+  (`permission-mode.ts:142-144`). Under ACP the lease itself is never set
+  today: the turn has no `busLeases` (`agent.ts:6112`), so this record is the
+  only publish floor of a shell-profile session.
 - The record is cleared when a review of the project's review process covers
-  the merged range. Which stored review counts is OQ-11.
+  the merged range. Stored reviews are pull-request reviews: a `DeskRun` in
+  the user-global `<keryxDataDir>/desktop-review/runs.sqlite` and per-PR state
+  under `.metaproject/reviews/pr/`, each with a full `baseSha` and `headSha`
+  and `result.reviewed`; the store matches only an exact range
+  (`desk-run-store.ts:777-785`). A review covers the merged work when its
+  reviewed `headSha` is the last merged child commit or a descendant of it,
+  and its `baseSha` is an ancestor of the merge base; the ancestor checks are
+  new code. Before a pull request has been reviewed, nothing clears the
+  record. A session reads its reviews through `readVisibleSessionReviews`
+  (`src/review/session/service.ts:107`), which keryx can call whether or not
+  the client declares `prepareReview` (that capability gates only the
+  `session_reviews` tool).
 - The parent's final answer names every merged child branch and says whether
   the merged range was reviewed.
 
@@ -162,7 +206,12 @@ Per session, under the session's own directory:
 
 ## 4. Config
 
-Under the existing `externalAgents` block of the keryx user config:
+Under the existing `externalAgents` block of the keryx shell config, whose shape
+is `ExternalAgentsConfig` and whose parser is `parseExternalAgentsConfig`
+(`src/capability/external-agents.ts:114-253`, loaded from
+`loadShellConfig().externalAgents`). `managed` is added to that type and
+parser. Note that `externalAgents.enabled` itself defaults to `false`, so no
+child starts until the operator turns external agents on.
 
 ```json
 {
@@ -225,8 +274,14 @@ to a native subagent, a side worker or a child.
   brief is refused with `invalid-brief` and the validation errors.
 
 - Checks, in order: permission mode is not `ask` (D-11), known agent, the
-  capability and vendor gates, `managed.enabled`, the agent has a headless
+  capability gate, the per-agent switch and the vendor gates
+  (`resolveExternalAgentsCapability`, `agentConfig`,
+  `checkExternalAgentVendorGates`), `managed.enabled`, the agent has a headless
   adapter that can resume (§5.6), `maxChildren`.
+- A managed start does not depend on the client's `_meta.keryx.terminal`
+  capability. Today's model-started run is wired only for such a client
+  (`server.ts:2158`); the managed path is wired for a client that declares
+  `managedChildren` (§7.1).
 - Creates and prepares the worktree (§2.5), then starts the first turn.
 - Returns without waiting for the turn, once the worktree exists:
   `{ status: "Completed", output: "started @claude-1 (gated) on branch keryx/child/…; its answers arrive as child messages" }`.
@@ -297,16 +352,27 @@ Planned adapters and what each rests on:
 | Agent | Turn | Session | Tier | Rests on |
 |---|---|---|---|---|
 | `claude-cli` | One process per turn through its codec. | keryx assigns `--session-id`; later turns use `buildClaudeResumeArgv`. | `gated` if OQ-1 confirms a way to hand permission requests to keryx; else `restricted`. | Codec, resume and write roster exist (`codec/claude-cli.ts`). |
-| `codex-cli` | A call to the `codex mcp-server` child. | The thread id the server reports. | `gated`: each elicitation is decided by the gate. | `superviseCodexMcpRun` exists and already runs `resolveApprovalDecision`; it is not wired into any dispatch, and a second turn in one thread is OQ-2. Write admission keeps the registry's version rule. |
-| `antigravity-cli` | One `agy -p` process per turn. | `conversation_id` read from the first turn; later turns use `buildAntigravityResumeArgv`. | `restricted`. | Codec and resume exist (`codec/antigravity-cli.ts`). A tool call that needs approval is already classified as blocked-on-approval. |
+| `codex-cli` | A call to the `codex mcp-server` child. | The thread id the server reports. | `gated`: each elicitation is decided by the gate. | `superviseCodexMcpRun` exists and already runs `resolveApprovalDecision`, with `risk: "write"` for every elicitation and a fixed 45 s wait on `ask`; it makes one `callTool` per run, handles no thread id, and is not wired into any dispatch. A second turn in one thread is OQ-2. Write admission keeps `CODEC_WRITE_VERIFIED_VERSIONS` of `dispatch.ts`. |
+| `antigravity-cli` | One `agy -p` process per turn. | `conversation_id` read from the first turn; later turns use `buildAntigravityResumeArgv`. | `restricted`. | Codec and resume exist (`codec/antigravity-cli.ts`). A tool call that needs approval yields the failure cause `(blocked on approval)`, which `runtime.ts` maps to `Denied`; there is no event kind for it. The registry says `streamingInput: true`, but the codec does not implement streaming input. |
 | `grok-build` | One `grok -p` process per turn, streaming JSON output. | Resume by session id. | `restricted`, with static allow and deny rules, unless a request path is found. | **Nothing exists.** A new registry entry and a new codec. The flag names in the vendor's own documents disagree with each other (OQ-5). |
 
 An agent can be a managed child when its registry entry is `resumable` and it
 has an adapter. `gemini-acp` is not resumable and is out.
 
 The channel does not go through `runExternalChild` (`runtime.ts`): that entry
-point makes a disposable worktree, removes it when the run ends, and requires
-a structured result. The channel reuses what is under it.
+point takes no working directory, makes a disposable worktree, removes it when
+the run ends, and requires a `subagent-result`. A line-stream adapter calls
+`superviseExternalRun` (`supervise.ts:329`) once per turn with the child's
+worktree as `cwd`. That function applies no gate, so the channel applies,
+once per start or per turn, what `runExternalChild` and its callers apply
+today: the capability gate, per-agent switch and vendor gates; the nesting
+depth (`canNestExternalChild`); the runtime-block and codex write-version
+checks (`dispatch.ts`); the child env (`buildExternalChildEnv`); the codec's
+argv with its schema flag; the prompt bound (`maxPromptBytes`); the timeout
+and stdin mode; failure classification (`codec.classifyFailure` and the
+`Denied` markers); validation of the report against its own schema;
+redaction and quarantine of the output. These are extracted from
+`runtime.ts` and shared, not copied.
 
 ### 5.7 Contracts
 
@@ -335,6 +401,13 @@ Rules:
   CLI can be given an output schema, it is: `claude --json-schema` (inline)
   and `codex --output-schema` (a file) exist in the codecs today. For an agent
   without one, the contract is in the prompt only (OQ-12).
+- **One validator.** The schemas are validated with `validateJson` of
+  `src/gdskills/contracts.ts`, the validator of the five existing contracts
+  (`agent-event`, `orchestrator-state`, `review-finding`,
+  `subagent-dispatch`, `subagent-result`). It is hand-written and today
+  ignores `maxLength`, `oneOf`, `uniqueItems` and `format`, which these
+  schemas use. It is extended to enforce the first three, and `format` is
+  dropped from the schemas or enforced too; AC33 has fixtures for each.
 - **keryx validates.** The final text of each turn is parsed and validated
   against the report schema. A report that does not validate is not passed on
   as a report. keryx first asks the child to re-emit it (`repair`, up to
@@ -366,9 +439,20 @@ An envelope is built for every ended turn and written to the child's record.
 Only an **escalated** one (§6.2) is a message to the parent.
 
 Each such message goes into the session's **child inbox**. The inbox is drained into
-the parent's history at the three points `runAgentTurn` already drains task
-notifications and bus messages (`src/commands/agent.ts`): turn start, round
-boundary, and after a plain-text answer. `child_wait` is a fourth consumer.
+the parent's history at the three points where `runAgentTurn`
+(`src/commands/agent.ts`) drains task notifications and bus messages in the
+terminal shell: turn start, round boundary (`:4967-4982`), and after a
+plain-text answer (`:4316-4333`). `child_wait` is a fourth consumer.
+
+- Under ACP those drains receive nothing today: an ACP turn is given no
+  `jobRegistry`, `busInbox` or `busAck` (`src/acp/server.ts:2733-2770`). The
+  child inbox is the first inbox wired into ACP turn deps.
+- The turn-start drain is per wake origin (`agent.ts:3242-3260`), not run for
+  an `operator` turn. `child-message` gets its own branch there; an operator
+  turn delivers the inbox at its first round boundary.
+- No external result is quarantined today: `startForModel` redacts and labels
+  its output only, and `runExternalChild` leaves quarantine to its callers
+  (`runtime.ts:787-795`). The channel adds it.
 
 One drain pushes one history message, `role: "user"`, `provenance: "tool"`:
 
@@ -435,21 +519,41 @@ The operator can send a message to a child and stop it from the client
 
 ### 6.3 Waking an idle parent
 
-An ACP turn is started by the client. So keryx does not start one:
+The client starts the wake turn (D-10):
 
 1. A message enters the inbox while the session has no running turn and no
    `child_wait`.
-2. keryx checks the automatic-wake counter the task and bus wakes share in the
-   terminal shell. Below the cap, it sends `_keryx/child_wake { sessionId, pending }`.
+2. keryx checks a per-session automatic-wake counter. Below the cap, it sends
+   `_keryx/child_wake { sessionId, pending }` and counts the wake.
 3. The client starts a normal `session/prompt` with an empty prompt and
-   `_meta.keryx.origin: "child-message"`. keryx runs it as a turn of that
-   origin: the drain at turn start delivers the inbox, and a turn whose drain
-   is empty ends without a model call.
+   `_meta.keryx.origin: "child-message"`. `handleSessionPrompt` reads that key
+   and passes it to `runAgentTurn` as `origin`; the drain at turn start
+   delivers the inbox, and a turn whose drain is empty ends without a model
+   call.
 4. At the cap, keryx sends no wake. The message waits for the next turn and
    the client shows a notice.
 
-An operator prompt resets the counter. Whether the ACP server keeps such a
-counter today, and how it starts a turn by itself, is OQ-3.
+An operator prompt resets the counter. The counter follows the terminal
+shell's rule: `consecutiveAutoWakes` (`src/tui/tui-shell.ts:9736`) against
+`resolveMaxAutoWake()` (`src/commands/agent.ts:1539`), default 5, overridden
+by the environment variable `KERYX_SHELL_MAX_AUTO_WAKE` (`0` turns wakes off),
+reset by an operator line that is not agent-shaped.
+
+What exists today (OQ-3, closed):
+
+- The ACP server keeps no wake counter and never wakes on a task or bus event:
+  a task completion only settles session reviews (`server.ts:667-670`), and
+  the server does not join the bus.
+- `session/prompt` reads `_meta.keryx` keys `terminalResults`,
+  `managedReview`, `reviewDeadline`, `issueLaunchId`, `resumeIssueQuestions`
+  and `resumeIssuePreparation` (`server.ts:2619-2682`); `origin` is new. An
+  empty prompt is accepted today and runs as an `operator` turn that calls
+  the model; the `child-message` origin is what makes an empty wake free.
+- keryx already starts a turn without a client prompt in one case: a Telegram
+  line runs `handleSessionPrompt` inside the server (`server.ts:436-441`) and
+  is announced with `_keryx/telegram/turn`. A server-started wake turn,
+  announced the same way, is the alternative to steps 2–3 if D-10 is
+  reversed.
 
 ### 6.4 Lifecycle
 
@@ -475,9 +579,9 @@ and permission requests nobody can see must not run.
 
 | Method | Change |
 |---|---|
-| `_keryx/subagent` upsert | New optional `name`, `managed`, `tier`, `parent`, `branch`, `ahead`, `dirty`, `turns`, `queued`, `cost`. New status values `approval` and, for a managed child, `idle`. |
+| `_keryx/subagent` upsert | New optional `name`, `managed`, `tier`, `parent`, `branch`, `ahead`, `dirty`, `turns`, `queued`, `cost`. New status value `approval`. `idle` already exists for `/delegate` terminal runs (`DelegateFleetEvent`, `shell-delegate.ts:78-80`) and is now also sent for a managed child; today's `running`, `done` and `failed` are unchanged (`SpawnSubagentFleetEvent`, `spawn-subagent-tool.ts:123-137`). |
 | `_keryx/subagent` log | Unchanged: the entries a headless `/delegate` run already sends (`logEntryFor` in `src/acp/shell-delegate.ts`), now also for each later turn. |
-| `session/request_permission` | For a child's request: `toolCall.title` starts with the child's name, and `rawInput` carries `child`, `agent` and the request. |
+| `session/request_permission` | For a child's request: `toolCall.title` starts with the child's name, and `rawInput` carries `child`, `agent` and the request. The options are `allow_once` and `reject_once`, as for a `/delegate` approval today (`shell-delegate.ts:162-165`); no "always" option is offered for a child. |
 
 ### 7.3 New messages
 
@@ -497,8 +601,8 @@ and no new screen (D-05).
 | Place | Today | Change |
 |---|---|---|
 | Session tree (`SessionSidebar.tsx`) | A session's subagents under it, with status and an `external` badge. | The child's name, tier and branch state. The `parent` field is carried and not yet drawn. |
-| Subagents tab (`ActivityPanel.tsx`, `SubagentDetail`) | Status, model, task, and the log of entries; read-only. | The brief; the last report as a table of acceptance criteria with their status; keryx's signals; tier, branch, commits ahead, uncommitted flag, turns and cost. A message box and a stop button. Older entries loaded on request. |
-| Feed model (`activity.ts`) | At most 200 entries of 2000 characters per subagent. | Unchanged as the live view; the full record is `events.jsonl`. |
+| Subagents tab (`ActivityPanel.tsx`, `SubagentDetail`) | Status, model, task, and the log of entries; no control but an "Open terminal" button for an external run whose tab is open. | The brief; the last report as a table of acceptance criteria with their status; keryx's signals; tier, branch, commits ahead, uncommitted flag, turns and cost. A message box and a stop button. Older entries loaded on request. |
+| Feed model (`activity.ts`) | At most 200 entries of 2000 characters per subagent; a `result` entry up to 9000. | Unchanged as the live view; the full record is `events.jsonl`. |
 | Approvals (`Approvals.tsx`) | The session's permission requests. | A child's request is shown with the child's name. |
 | `useAcpSession.ts` | Handles `_keryx/subagent`. | Declares `managedChildren`; handles `_keryx/child_wake`; sends the three client requests. |
 | "Open terminal" | For a terminal `/delegate` run. | Not shown for a managed child. A stopped child offers "Continue in terminal": the resume command, opened in a terminal tab at the operator's choice. |
@@ -510,7 +614,7 @@ interface: the vendor's slash commands and dialogs do not exist there.
 
 | Refusal | From | When |
 |---|---|---|
-| `external-runtime-not-authorized` | managed start | Existing: the permission mode is `ask`. |
+| `external-runtime-not-authorized` | managed start | Existing: the permission mode is `ask` (`startForModel`, `src/acp/shell-delegate.ts:452`). |
 | `client-cannot-show-children` | managed start | The client did not declare `managedChildren`. |
 | `managed-disabled` | managed start | `externalAgents.managed.enabled` is `false`. |
 | `agent-not-resumable` | managed start | The agent has no adapter, or its entry is not `resumable`. |
@@ -539,9 +643,9 @@ from the refused tool result itself.
 | D-07 | **A child's permission requests go to keryx's gate.** A headless child has no dialog a human can answer, so the policy must be keryx's. An agent with no way to hand requests over is `restricted` to reading and editing. Decided by the owner on 2026-12-07. |
 | D-08 | **A child never publishes.** Publishing is the parent's act, under the parent's gate. A child hands over a branch. |
 | D-09 | **The operator steers a child through the same queue as the parent.** One path, one record, and the operator is never locked out. |
-| D-10 | **The client starts the wake turn.** It keeps the ACP rule that a prompt turn is client-initiated, and the client owns the busy state of a session. |
+| D-10 | **The client starts the wake turn.** The client owns the busy state of a session, and a wake it starts is a normal prompt it can show and cancel. keryx can start a turn itself (Telegram does), so this is a choice, not a limit of the server. |
 | D-11 | **Same rule for who may start.** Model-started external runs are allowed only in `trust` or `auto` today; managed children inherit that. |
-| D-12 | **A worktree per child, from the one shared mechanism** (`src/worktree/`), so every worktree in the project is made and bound to the Metaproject the same way. Decided by the owner on 2026-12-07. |
+| D-12 | **A worktree per child, from the one shared mechanism** (`src/worktree/`), so every worktree in the project is made and bound to the Metaproject the same way. Decided by the owner on 2026-12-07. Today `runExternalChild` and the probe harness still use their own; moving them is outside this package. |
 | D-13 | **The parent merges, and the merge is still reviewed.** The parent merges a child's branch into the session's branch itself, with explicit git commands under its own gate; keryx merges nothing automatically. Merged child work is marked unreviewed until the project's review covers it, and until then publishing needs approval in every mode. Decided by the owner on 2026-12-07. |
 | D-14 | **Four agents, one contract.** `claude-cli`, `codex-cli`, `antigravity-cli` and `grok-build` are driven through the adapter contract of §5.6. What an agent can do comes from its registry entry and adapter, so an agent is added without touching the channel. |
 | D-15 | **Formal schemas for everything that crosses the channel.** A brief, a follow-up message, a report for every turn and an envelope, each with a JSON Schema, so that every agent is asked the same way and every result is judged by the same fields. The existing `subagent-result` contract is not reused as is: it requires orchestrator ids and artifact records a vendor CLI cannot know. Its status values are kept. Decided by the owner on 2026-12-07. |
@@ -551,15 +655,15 @@ from the refused tool result itself.
 |---|---|---|
 | OQ-1 | Can a headless `claude` hand each permission request to an outside program and wait for the answer? If not, `claude-cli` is `restricted`. | P0, on the real CLI. |
 | OQ-2 | Can `codex mcp-server` take a second turn in the same thread, run with the worktree as its directory, and under which codex versions may it write? | P0, on the real CLI. |
-| OQ-3 | How does the ACP server start a turn by itself today, if at all, and does it keep the wake counter? | P0, by reading `src/acp/server.ts`. |
-| OQ-4 | Does a worktree made by `createWorktree` have the project's Metaproject when `.metaproject` is not tracked by git? If it is missing, the mechanism is fixed, not this package. | P0. |
+| OQ-3 | **Closed** (evidence/code-facts.md Q2): the ACP server starts a turn by itself only for Telegram, keeps no wake counter, and reads no `origin`; §6.3 states the change. | P0, by reading `src/acp/server.ts`. |
+| OQ-4 | **Answered: no** (code-facts Q3). Only tracked files are checked out and nothing copies the Metaproject. The mechanism needs an opt-in step, before `indexes`, that brings the main checkout's `.metaproject` (and `.claude/`) into the worktree by copy-on-write clone or link, with a rule for shared and per-checkout parts. That is a change to `src/worktree/`, not this package. In this repository `.metaproject` is tracked; the code graph is still absent. | P0. |
 | OQ-5 | Grok Build's real headless contract: the flags for print mode, output format, resume and session id, the allow and deny rules, the event shapes, and whether it can hand over permission requests. The vendor's documents disagree on flag names. | P0, on the installed CLI, with a recorded transcript. |
 | OQ-6 | What can `agy` do in print mode without an approval: does it edit files, and does a resumed conversation keep working in the worktree? | P0. |
 | OQ-7 | Can a child's commands be run inside keryx's OS sandbox, limited to its worktree? It needs keryx, not the vendor CLI, to execute them. | Before the gate allows commands in `auto`. |
-| OQ-8 | Which `prepare` steps a child's worktree needs by default, and how long they take. | P1, measured on this repository. |
+| OQ-8 | Which `prepare` steps a child's worktree needs by default, and how long they take. The steps and their costs from code and config are in code-facts Q5 (`deps` dominates); the time is not measured, and whether a child skips `deps` when its brief runs no build or test is open. | P1, measured on this repository. |
 | OQ-9 | Should input into a running turn be offered where the adapter supports it (`claude` streaming input)? | After P3. |
 | OQ-10 | Is the shared wake cap right when ten children report every turn? One wake drains the whole inbox, so the count is of parent turns, not of messages; whether child wakes need their own cap is open. | P5, measured on a real run. |
-| OQ-11 | Which stored review clears the unreviewed-child-work record: what the review process writes, and how its range is matched to the merged commits. | P3, by reading the review registry. |
+| OQ-11 | What the review process writes is settled (code-facts Q4; §2.6): pull-request reviews with an exact `baseSha..headSha`. Open: whether the descendant-and-ancestor rule of §2.6 is the right one, and whether a local review without a pull request should be able to clear the record. | P3. |
 | OQ-12 | For each agent: can the report schema be enforced by the CLI (for `codex` through `codex mcp-server`, for `agy`, for Grok Build), and how often does a prompt-only contract yield a valid report? | P0, counted on recorded runs. |
 
 ## 11. Acceptance criteria
@@ -624,15 +728,17 @@ R21 and R22 are judged: R21 on the recorded Desktop run, R22 in P0.
 |---|---|---|
 | Registry (`src/harness/external/registry.ts`) | `codex-cli`, `claude-cli`, `antigravity-cli`, `gemini-acp`; `resumable` and `streamingInput` per entry. | A `grok-build` entry and alias. |
 | Codecs (`src/harness/external/codec/`) | `claude-cli`, `codex-cli`, `antigravity-cli`, each with a resume argv. | A `grok-build` codec. |
-| `superviseExternalRun` (`supervise.ts`) | Runs one line-stream process and parses its events. | Called once per turn by the line-stream adapters. |
-| `superviseCodexMcpRun` (`supervise-mcp.ts`) | Drives `codex mcp-server`, decides each elicitation with `resolveApprovalDecision`; not wired into a dispatch. | Becomes the `codex-cli` adapter; gains a second turn if OQ-2 allows. |
-| `runExternalChild` (`runtime.ts`) | One run in a disposable worktree with a structured result. | Not used by the channel; unchanged. |
-| Contracts (`src/gdskills/contracts/`) | `subagent-dispatch`, `subagent-result`, `agent-event`, `review-finding`. | Four sibling schemas of this package; the status values of `subagent-result` are shared. |
-| Review process | Reviews are stored per project and visible to a session (`readVisibleSessionReviews` in `src/acp/server.ts`). | Read to clear the unreviewed-child-work record (OQ-11). |
-| Publish floor (`src/commands/permission-mode.ts`, `publishLease`) | Escalates a publish command to a prompt under a `git-publish` pause lease. | The same kind of floor for unreviewed child work. |
-| Gates (`src/commands/external-agent-gates.ts`) | Capability, per-agent switch, vendor gates. | Called at every managed start; unchanged. |
-| Worktree mechanism (`src/worktree/`) | `createWorktree`, `prepareWorktree`, `removeWorktree`, behind `keryx worktree`. | Called for every child; changed only if OQ-4 finds the Metaproject missing. |
-| `SessionExternalRuns` (`src/acp/shell-delegate.ts`) | `/delegate` and the one-answer model run. | Unchanged; the channel is a sibling module of the session. |
-| `runAgentTurn` drains (`src/commands/agent.ts`) | Task notifications and bus messages at three points; origins `operator`, `task-notification`, `bus-message`, `agent-message`. | A third inbox at the same points; origin `child-message`. |
+| `superviseExternalRun` (`supervise.ts`) | Runs one line-stream process in a caller-given `cwd` and parses its events; applies no gate. | Called once per turn by the line-stream adapters (§5.6). |
+| `superviseCodexMcpRun` (`supervise-mcp.ts`) | Drives `codex mcp-server` for one `callTool`; decides each elicitation with `resolveApprovalDecision` as `risk: "write"`, 45 s wait; not wired into a dispatch. | Becomes the `codex-cli` adapter; real risk classification, `approvalTimeoutMs`; gains a second turn if OQ-2 allows. |
+| `runExternalChild` (`runtime.ts`) | One run in a disposable worktree with a structured result; takes no working directory. | Not used by the channel; unchanged. Its checks are extracted and shared (§5.6). |
+| `startForModel` (`src/acp/shell-delegate.ts`) | A model-started run: headless, read-only, through `runExternalChild`; refused in `ask` mode; wired only for a client with `_meta.keryx.terminal`. | Unchanged; a start without `managed` keeps it. |
+| Contracts (`src/gdskills/contracts/`, validator `src/gdskills/contracts.ts`) | `agent-event`, `orchestrator-state`, `review-finding`, `subagent-dispatch`, `subagent-result`; hand-written validator without `maxLength`, `oneOf`, `uniqueItems`, `format`. | Four sibling schemas of this package; the status values of `subagent-result` are shared; the validator gains the missing keywords (§5.7). |
+| Review process | Pull-request reviews in `<keryxDataDir>/desktop-review/runs.sqlite` and `.metaproject/reviews/pr/`, with exact `baseSha` and `headSha`; read for a session by `readVisibleSessionReviews` (`src/review/session/service.ts`), exposed as `session_reviews` to a client with `prepareReview`. | Read to clear the unreviewed-child-work record (§2.6). |
+| Publish floor (`resolveApprovalDecision` in `src/commands/permission-mode.ts`; `isPublishCommand` in `src/lib/command-risk.ts`) | `publishLease` yields `ask` in every mode; set from the `git-publish` bus lease (`agent.ts:6112`), which ACP turns never have. | The unreviewed-child-work record sets it in ACP. |
+| Gates (`src/capability/external-agents.ts`, re-exported by `src/commands/external-agent-gates.ts`) | Capability, per-agent switch, vendor gates; applied by the callers of `runExternalChild`, not by it. | Called at every managed start; unchanged. |
+| Worktree mechanism (`src/worktree/`) | `createWorktree` (default base `origin/main`), `prepareWorktree` (`env`, `deps`, `ports`, `indexes`), `removeWorktree` (refuses dirty, `git branch -d`), behind `keryx worktree`. Copies no untracked Metaproject. | Called for every child with an explicit base; the Metaproject step is a separate change to the mechanism (OQ-4). |
+| `SessionExternalRuns` (`src/acp/shell-delegate.ts`) | `/delegate` and the model run. | Unchanged; the channel is a sibling module of the session. |
+| `runAgentTurn` drains (`src/commands/agent.ts`) | Task notifications and bus messages at three points, fed only in the terminal shells; the turn-start drain is per wake origin. Origins `operator`, `task-notification`, `bus-message`, `agent-message`, `terminal-results`. | The child inbox, the first one wired into ACP turns; origin `child-message` with its own turn-start branch. |
+| ACP prompt and wake (`src/acp/server.ts`) | No wake counter; no `_meta.keryx.origin`; an empty prompt calls the model. | Per-session wake counter, `_keryx/child_wake`, `origin` read from `_meta` (§6.3). |
 | Fleet events (`_keryx/subagent`) | Upsert and log entries, already sent for headless `/delegate`. | More fields; sent for every turn of a child. |
 | Desktop subagents (`activity.ts`, `ActivityPanel.tsx`, `SessionSidebar.tsx`) | Tree and tab with a read-only log. | §8. |
