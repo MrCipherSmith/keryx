@@ -11,6 +11,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AnthropicProvider,
+  adaptiveMaxTokens,
   anthropicModelFamily,
   toAnthropicMessages,
   type AnthropicCapabilityGrant,
@@ -185,6 +186,24 @@ describe("AC8 — request body: thinking params per model family and effort", ()
     expect(body.output_config).toBeUndefined();
     expect(body.max_tokens).toBe(4096 + 1024);
     expect((await requestBodyFor("claude-opus-5-20260101", "off")).max_tokens).toBe(4096 + 1024);
+  });
+
+  test("adaptive thinking room is bounded: never above 24192, never added to a budget already there, never to a short-reply cap", () => {
+    // An operator's maxOutputTokens has no upper bound and may sit at the model's own maximum:
+    // adding room on top would send a max_tokens the API rejects on every request.
+    expect(adaptiveMaxTokens(64000, 16000)).toBe(64000);
+    expect(adaptiveMaxTokens(24192, 4096)).toBe(24192);
+    expect(adaptiveMaxTokens(20000, 16000)).toBe(24192); // the room fills the gap up to the ceiling only
+    expect(adaptiveMaxTokens(8192, 16000)).toBe(24192);
+    expect(adaptiveMaxTokens(8192, 4096)).toBe(12288);
+    // A caller bounding a short reply (a 16-token classifier) gets exactly what it asked for.
+    expect(adaptiveMaxTokens(16, 4096)).toBe(16);
+    expect(adaptiveMaxTokens(1023, 16000)).toBe(1023);
+    expect(adaptiveMaxTokens(1024, 2048)).toBe(3072);
+  });
+
+  test("an unrecognized effort on an adaptive model gets the default room", async () => {
+    expect((await requestBodyFor("claude-opus-5-20260101", "ludicrous")).max_tokens).toBe(4096 + 1024);
   });
 
   test('no thinking param when effort is "off"; a budget-family model does not think unasked, so max_tokens is unchanged', async () => {

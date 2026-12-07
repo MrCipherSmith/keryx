@@ -146,7 +146,12 @@ export function anthropicModelFamily(modelId: string): AnthropicModelFamily {
   return "adaptive";
 }
 
-/** `budget_tokens` for each reasoning effort level on a "budget"-family model. */
+/**
+ * Thinking tokens per reasoning effort level. On a "budget"-family model this is the
+ * `budget_tokens` sent; on an "adaptive"-family model, which takes no budget, it is the
+ * room added to `max_tokens` so the thinking does not eat the reply's own budget
+ * ({@link adaptiveMaxTokens}). Retuning a figure changes both families.
+ */
 const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
   low: 2048,
   medium: 4096,
@@ -155,8 +160,38 @@ const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
   max: 16000,
 };
 
-/** Fallback `budget_tokens` for an effort string outside the documented set. */
+/**
+ * The figure for an effort string outside the documented set, and the room an
+ * adaptive-family model gets when no effort was requested (it thinks by default).
+ */
 const DEFAULT_BUDGET_TOKENS = BUDGET_TOKENS_BY_EFFORT.medium!;
+
+/**
+ * Below this a caller is bounding a short reply (a classifier asking for 16 tokens, a
+ * title, a probe), not running a turn: its `max_tokens` is sent as asked, with no
+ * thinking room added, exactly as before the room existed.
+ */
+const ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS = 1024;
+
+/**
+ * The most `max_tokens` the thinking room may raise a request to: the default output
+ * budget (8192) plus the largest room (16000). An operator's `maxOutputTokens` has no
+ * upper bound and may already sit at the model's own output maximum; adding room on
+ * top of that would send a value the API rejects on every request. So the room only
+ * ever fills the gap up to this ceiling, and a budget already at or above it is sent
+ * unchanged.
+ */
+const ADAPTIVE_ROOM_CEILING_TOKENS = 8192 + 16000;
+
+/**
+ * `max_tokens` for an adaptive-family request: the requested output budget plus `room`
+ * for thinking, never above {@link ADAPTIVE_ROOM_CEILING_TOKENS} and never below the
+ * requested budget. Exported for tests.
+ */
+export function adaptiveMaxTokens(maxOutputTokens: number, room: number): number {
+  if (maxOutputTokens < ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS) return maxOutputTokens;
+  return Math.max(maxOutputTokens, Math.min(maxOutputTokens + room, ADAPTIVE_ROOM_CEILING_TOKENS));
+}
 
 /** The request-body fields a reasoning effort setting contributes (`thinking` shape and `max_tokens`). */
 interface ThinkingRequestParams {
@@ -181,9 +216,10 @@ function clampAnthropicEffort(effort: string): string {
 /**
  * Resolve the `thinking`/`output_config`/`max_tokens` request fields for a
  * given model + reasoning effort. `effort` absent or `"off"` means the user
- * did not ask for reasoning: no `thinking` param is sent at all (an
- * "adaptive"-family model may still think by default — that is fine, it is
- * captured and replayed regardless of whether it was requested).
+ * did not ask for reasoning: no `thinking` param is sent at all. An
+ * "adaptive"-family model still thinks by default; that thinking is captured
+ * and replayed regardless, and because it is charged to `max_tokens` the
+ * request gets room for it ({@link adaptiveMaxTokens}) in both cases.
  */
 function buildThinkingParams(
   modelId: string,
@@ -195,7 +231,7 @@ function buildThinkingParams(
     // An adaptive-family model thinks even when nobody asked it to, and that thinking is
     // charged to `max_tokens`. Without room for it a long step (a multi-file patch) is cut
     // off before its tool call. The budget family does not think unasked: no room needed.
-    return { maxTokens: family === "adaptive" ? maxOutputTokens + DEFAULT_BUDGET_TOKENS : maxOutputTokens };
+    return { maxTokens: family === "adaptive" ? adaptiveMaxTokens(maxOutputTokens, DEFAULT_BUDGET_TOKENS) : maxOutputTokens };
   }
   const clampedEffort = clampAnthropicEffort(effort);
   if (family === "adaptive") {
@@ -209,8 +245,9 @@ function buildThinkingParams(
       outputConfig: { effort: resolvedEffort },
       // Adaptive thinking has no budget of its own: it is charged to `max_tokens`. Reserve
       // the same room the budget family gets for this effort, so the requested output
-      // budget is still there for the reply once the thinking is done.
-      maxTokens: maxOutputTokens + (BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS),
+      // budget is still there for the reply once the thinking is done. Bounded: see
+      // `adaptiveMaxTokens`.
+      maxTokens: adaptiveMaxTokens(maxOutputTokens, BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS),
     };
   }
   const budgetTokens = BUDGET_TOKENS_BY_EFFORT[clampedEffort] ?? DEFAULT_BUDGET_TOKENS;

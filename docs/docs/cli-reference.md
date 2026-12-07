@@ -1268,7 +1268,12 @@ session state and still see recent context about the busy main turn.
     and Opus 4.5) and any Claude 3.x/2.x model use budget-based thinking
     instead (`thinking: { type: "enabled", budget_tokens }`), with
     `budget_tokens` fixed per level (2048 low, 4096 medium, 8192 high,
-    16000 xhigh/max) and `max_tokens` raised to make room for it. Anthropic
+    16000 xhigh/max) and `max_tokens` raised to make room for it. Adaptive
+    models take no budget, but their thinking is charged to `max_tokens`
+    too, so the same per-level figure is added to `max_tokens` as room
+    (4096 when no level is set, since they think by default). That room
+    never raises `max_tokens` above 24192 and is not added to a budget
+    under 1024; an output budget already above 24192 is sent as set. Anthropic
     has no `minimal` level (clamps to `low`), and Opus/Sonnet 4.6 have no
     `xhigh` (clamps to `high`).
   - **OpenAI (Responses API)** — passed as `reasoning.effort`, with a
@@ -1292,7 +1297,12 @@ session state and still see recent context about the busy main turn.
   own `maxOutputTokens` in `llm-providers.json` (set via the "add custom
   provider" wizard, or by hand — a positive integer), the operator's global
   `maxOutputTokens` shell-config setting, then the 8192 default. No upper
-  ceiling is enforced on an override. A configured `temperature` (same
+  ceiling is enforced on an override, so a value above the model's own
+  output maximum is rejected by the provider. On Anthropic the reply is
+  told apart from a finished one when it stops at this budget: a reply
+  cut off before any tool call prints `[output limit]` and the model is
+  asked to carry on in smaller steps, at most twice per turn; after that
+  a `[warning]` says the reply was not completed. A configured `temperature` (same
   wizard, any finite number) is sent on every request to that provider once
   one is set — absent, no `temperature` is sent at all, unchanged from
   before this setting existed.

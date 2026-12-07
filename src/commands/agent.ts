@@ -1215,7 +1215,9 @@ export const DEFAULT_MAX_SUBAGENT_CONCURRENCY = DEFAULT_REVIEW_PARALLEL;
  * currently supported provider family: Anthropic (`max_tokens`), Gemini
  * (`maxOutputTokens`), the OpenAI-compatible adapter (`max_tokens`), and
  * OpenAI Responses (`max_output_tokens`) all enforce the budget as a HARD
- * ceiling on the reply, and DeepSeek's OpenAI-compatible endpoint caps
+ * ceiling on the reply (the Anthropic adapter sends a larger `max_tokens`
+ * when the model thinks, so that the thinking does not come out of this
+ * budget: `buildThinkingParams`), and DeepSeek's OpenAI-compatible endpoint caps
  * `max_tokens` at 8192 — the tightest limit among them, hence the default.
  * The prior hardcoded 1024 truncated long code edits and large tool-call
  * JSON, and starved reasoning models (MiniMax-M3, DeepSeek) that spend the
@@ -1255,8 +1257,9 @@ export const ENV_AGENT_MAX_OUTPUT_TOKENS = "KERYX_MAX_OUTPUT_TOKENS";
  * `NormalizedBudget.runReservation`'s doc comment), so there is nothing yet
  * for a distinct value to change.
  *
- * A later reasoning task can raise this further when reasoning effort is
- * enabled for the resolved model — this signature is the seam for that.
+ * Room for a model's thinking is not added here: the Anthropic adapter adds it
+ * to the `max_tokens` it sends (`buildThinkingParams`), since only the adapter
+ * knows the model family. This value stays the budget for the reply itself.
  */
 export function resolveAgentMaxOutputTokens(
   options: {
@@ -1761,8 +1764,9 @@ export const MAX_OUTPUT_LIMIT_NUDGES = 2;
 export function buildOutputLimitNudge(nonce: string): string {
   return wrapHarnessNudge(
     "Your last reply was cut off at the output-token limit before it finished: nothing after the cut was received " +
-      "and no tool call ran. Carry on from where it stopped with a tool call now. If the step is large, split it into " +
-      "smaller calls (one file per call) so each fits.",
+      "and no tool call ran. Carry on from where it stopped. If you were about to call a tool, call it now, and split " +
+      "a large step into smaller calls (one file per call) so each fits. If you were writing an answer, finish it " +
+      "from the cut, more briefly.",
     nonce,
   );
 }
@@ -3702,6 +3706,7 @@ async function runAgentTurnCore(
   // how many times this turn has already asked the model to carry on after one.
   let roundOutputLimitReached: boolean;
   let outputLimitNudges = 0;
+  let outputLimitWarned = false;
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
   let reviewGateContinues = 0;
@@ -4272,10 +4277,17 @@ async function runAgentTurnCore(
         io.onHistoryChange?.("tool");
         continue;
       }
-      system(
-        `\n[warning] The model's reply was cut off at the output-token limit and the turn ends unfinished. ` +
-          `Raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the maxOutputTokens setting, or ask for the step in smaller parts.\n`,
-      );
+      // Said once per turn. The reply is left as it is: the toolless reprompt below is for a
+      // model that narrated a step, not one that ran out of budget, so it does not fire on a cut
+      // reply (`shouldReprompt`); asking again would only spend another full budget.
+      if (!outputLimitWarned) {
+        outputLimitWarned = true;
+        system(
+          `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
+            `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
+            `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
+        );
+      }
     }
     if (calls.length === 0) {
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
@@ -4296,6 +4308,7 @@ async function runAgentTurnCore(
         isCompleteStructuredAnswer(assistantText) && !assistantText.trim().endsWith(":");
       const shouldReprompt =
         actionRequest &&
+        !roundOutputLimitReached &&
         !turnExecutedToolCall &&
         !looksLikeFinishedAnswer &&
         (assistantText.length === 0 || modelClaimedAction(assistantText));
