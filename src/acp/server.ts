@@ -163,6 +163,7 @@ import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review"
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, reviewLaunchOptions, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/desk-run-options";
+import { readHostedSessionReview, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
@@ -649,7 +650,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * `keryx review tier` take the operator's model pools from here and from nowhere else: the copy in `review.json` is
    * written by the agent, and a model or a wave the agent names selects nothing by itself.
    */
-  const sessionReviews = new Map<string, { readonly options?: DeskReviewOptions }>();
+  const sessionReviews = new Map<string, HostedSessionReview | null>();
+  /**
+   * The review the session runs. What the host said is also recorded beside the session's transcript, so a session held
+   * again after keryx restarted, or after the idle cap released it, still has it: the turn that continues a review
+   * names neither the review nor its settings. Read from the record once per hold; `null` remembers there is none.
+   */
+  const sessionReviewOf = (sessionId: string): HostedSessionReview | undefined => {
+    const held = sessionReviews.get(sessionId);
+    if (held !== undefined) return held ?? undefined;
+    const dir = registry.get(sessionId)?.handle.dir;
+    if (dir === undefined) return undefined;
+    const stored = readHostedSessionReview(dir);
+    sessionReviews.set(sessionId, stored ?? null);
+    return stored;
+  };
   const jobsFor = (sessionId: string, root: string): JobRegistry => {
     let jobs = sessionJobs.get(sessionId);
     if (jobs === undefined) {
@@ -664,7 +679,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
           KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
           ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options),
-          ...(sessionReviews.get(sessionId)?.options && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviews.get(sessionId)?.options) }) }),
+          ...(sessionReviewOf(sessionId)?.options && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviewOf(sessionId)?.options) }) }),
         ...(shellProfile
           ? {
               onEvent: taskEventSink(
@@ -2113,7 +2128,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
     return {
       getParentModel: parent,
-      getSessionReview: () => sessionReviews.get(sessionId),
+      getSessionReview: () => sessionReviewOf(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
         if (options.makeProvider !== undefined) return options.makeProvider(providerId, modelId, baseUrl);
         const { binding } = sessionModel(sessionId, method);
@@ -2677,7 +2692,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     touch(sessionId);
     // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
     // so an earlier review's model pools never route a later review's reviewers.
-    if (managedReview) sessionReviews.set(sessionId, reviewOptions ? { options: reviewOptions } : {});
+    if (managedReview) {
+      const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
+      sessionReviews.set(sessionId, hosted);
+      if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
+    }
     // Review R2-HL-002: a result is stored at most once per run id and kind (R3-LG-006: a final result
     // after a stored running snapshot is new). The desktop re-sends results whose prompt was lost with its
     // connection, so an entry the session already stored is skipped. A prompt holding nothing else stores
