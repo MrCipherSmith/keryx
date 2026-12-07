@@ -1,0 +1,225 @@
+# Session sync to the Team Hub
+
+Session sync copies the history of your interactive Keryx sessions to a Team
+Hub, so that a copy of each conversation exists off your machine. It is off
+until you turn it on for a checkout, and it never slows a turn: the history is
+sent in the background, or when you ask.
+
+## What it does, and what it does not
+
+It does:
+
+- copy the history of a session to the Hub after each completed turn (`auto`),
+  or when you run a command (`manual`);
+- keep the Hub copy in step with the local session: new lines are appended, and
+  if the local history is rewound or rewritten the Hub copy is replaced;
+- show you the state of every session in `keryx sessions list`.
+
+It does not:
+
+- run anything. The Hub stores copies. It never runs a session, and it does not
+  become the owner of one: your local session store stays the only place a
+  session is written.
+- let you open a session from the Hub on another machine. Restoring a Hub copy
+  as a new local session is a later phase and is **not available yet**.
+- send your uncommitted file changes, your rewind snapshots, or any reasoning.
+- upload a session of an unattended run, a scheduled run or an external agent.
+
+## Before you start
+
+- **A Hub that has per-person sign-in and a release with session sync.** A
+  Hub where everyone signs in with the shared operator token has no individual
+  accounts, so it cannot issue personal tokens and cannot be used for session
+  sync. [Self-hosting the Team Hub](../team-hub-deployment.md) describes which
+  install modes have per-person sign-in.
+- **A personal token.** Sign in to the Hub web application with your own
+  account, open **Personal tokens**, type a name (for example the machine it is
+  for) and create the token. The value is shown once; copy it then. It carries no
+  more access than you have, and it works until you revoke it on the same page.
+- **The token in an environment variable, not in a file.** The Hub binding of a
+  checkout names the variable (`KERYX_HUB_TOKEN` unless `keryx hub connect` was
+  given another name). Export it in the shell that runs Keryx:
+
+  ```sh
+  export KERYX_HUB_TOKEN='<your personal token>'
+  ```
+
+  Keryx reads the variable when it sends and never stores or prints the value.
+  Do not paste the token into a file in your repository.
+- **A connected checkout.** From the top level of the checkout run
+  `keryx hub connect --url https://hub.example.com --project <id>`. Run it at the
+  git top level: the binding is looked up for that directory, and a connection
+  made from a subdirectory is not found.
+
+## Turn it on
+
+```sh
+keryx hub session-sync manual
+keryx hub session-sync auto
+keryx hub session-sync off
+```
+
+- `off` is the default. Nothing is recorded or sent.
+- `manual` records which sessions have unsent history and sends only when you run
+  `keryx sessions sync`.
+- `auto` records the same and also sends in the background after each completed
+  turn and when the shell or the agent server exits.
+
+`keryx hub session-sync` with no argument prints the current mode. The mode is
+stored in the checkout's Hub binding, and connecting the checkout again to the
+same Hub and project keeps it. The command needs no network and no token, and it
+refuses a checkout that is not connected. When you choose `manual` or `auto` it
+repeats the privacy statement in the next section.
+
+## What is uploaded, and what never is
+
+Uploaded:
+
+- every line of the session's history, and the context window the model works
+  from, after the same redaction that is applied before history is written to
+  disk. The reasoning of each line is removed, and so is the path of a spilled tool
+  output; such a line is marked as having withheld output;
+- from the session summary only: the title, the created and updated times, the
+  provider, the model, the message counts, the compaction count and the parent
+  session id;
+- from the checkout: the repository remote reduced to host and path (no scheme,
+  no credentials, no `.git`), the branch, the `HEAD` commit and whether the
+  working copy has uncommitted changes;
+- the absolute path of the project, as text to display, and the name of the
+  machine (its host name).
+
+Never uploaded: reasoning text, the provider's reasoning replay data, the slate
+and its archive, the rewind snapshots, preservation data, the session lease,
+spilled tool-output files, the delegate and remote-turn logs, the project key
+and the Telegram remote-control record.
+
+Redaction removes credentials Keryx recognises. A secret in a form it does not
+recognise would not be removed, so keep secrets out of conversations.
+
+## Who can read it
+
+- A synced session is **private to you** by default: other people on the
+  project cannot list or read it. There is no command or screen to share one
+  yet.
+- Synced history is stored on the Hub **without application-level encryption**,
+  and **the Hub operator can read it**. Sync only to a Hub whose operator you
+  trust with that history.
+
+## The states you will see
+
+`keryx sessions list` has a `SYNC` column, and in `--json` every row has a
+`sync` field. A session that is `failing`, `blocked` or `stopped` also has a
+`! sync <state>: <reason>: <last error>` line under its row. The shell where a
+session is open also prints one line, starting `Session sync:`, when that
+session turns `failing`, `blocked` or `stopped`, with the reason, the last error
+and what to do, and one line when it is sent again after such a problem; it says
+nothing for `pending` and `retrying`. The desktop app shows the state of a
+session as a label.
+
+| State | Meaning | What to do |
+|---|---|---|
+| blank | The session has never been synced: sync was off, or no turn has completed since you turned it on. | Nothing. |
+| `pending` | History is waiting to be sent. | With `auto` it is sent shortly after the turn; with `manual`, run `keryx sessions sync`. |
+| `synced` | The Hub holds everything the last completed turn produced. | Nothing. |
+| `retrying` | A send failed in a way that may pass (the Hub was unreachable or busy, a server error). | Nothing: it is tried again, after 5 seconds at first, then after longer delays up to 15 minutes. |
+| `failing` | Five send attempts failed, or the failure is one that retrying cannot fix. | Read the last error on the line under the row, fix the cause, then run `keryx sessions sync`. In `auto` mode it is still tried about every 15 minutes. |
+| `blocked` | Nothing can be sent until you or the Hub administrator change something. The session itself is intact and the history stays queued. | See the reasons below. |
+| `stopped` | Sync of this session has ended. | See the reasons below. |
+
+A blocked session is tried again by `keryx sessions sync` and, in `auto` mode,
+by the background client at the longest retry delay.
+
+### Reasons a session is blocked
+
+| Reason | What it means and what to do |
+|---|---|
+| `token-missing` | The environment variable is not set. Set it to your personal token. |
+| `token-rejected` | The Hub does not know the token or it was revoked. Create a new personal token and set the variable. |
+| `personal-identity-required` | The token is a shared or agent credential. Create a personal token while signed in under your own account. |
+| `project-scope-denied` | The token does not cover this Hub project. Use a personal token that does. |
+| `access-denied` | Your account has no role on this Hub. Ask the Hub operator. |
+| `sync-disabled-hub`, `sync-disabled-project`, `sync-disabled` | The Hub administrator has disabled session sync for the whole Hub, for this project, or for one of the two (the Hub did not say which). Nothing was sent. Ask the administrator. |
+| `not-origin-installation` | The Hub copy was created from another Keryx installation, and only that installation writes it. |
+| `not-owner` | The Hub copy belongs to another person. |
+| `binding-changed` | The session was synced to another Hub or Hub project than the one this checkout is bound to now. It is never sent to a Hub it was not created on. |
+
+### Reasons a session is stopped
+
+| Reason | What it means and what to do |
+|---|---|
+| `session-deleted` | The Hub copy was deleted, by its owner or by the Hub's retention. The session is never synced again and the Hub copy is never created again. |
+| `sync-limit-exceeded` | The session is over a Hub size limit (see below). Nothing was shortened and nothing of the refused upload was sent. Ask the Hub administrator about the limits, then run `keryx sessions sync <id>`: that is the only thing that tries a stopped-by-limit session again. |
+
+## Send now: `keryx sessions sync`
+
+```sh
+keryx sessions sync
+keryx sessions sync <id>
+```
+
+Without an id it sends every session of this project that has unsent history,
+without waiting for a retry delay. With an id it sends that session whether or
+not anything is queued for it, and it tries again a session that stopped at a size
+limit. It prints one result per session (lines appended, history replaced, up to
+date, blocked, stopped or failed, with the reason and what to do) and exits with
+a non-zero code when sync is off for the checkout, the session is unknown, or any
+session was not sent. The options and the JSON output are in the
+[CLI reference](../cli-reference.md#sessions).
+
+## Limits
+
+The Hub administrator sets size limits. Unless the administrator changed them,
+a request may be at most 8 MiB, a single history line at most 1 MiB, a session
+at most 100,000 history lines, and everything one person has stored on the Hub
+at most 2 GiB. Keryx checks your session against the limits before it sends the
+history. A session over a limit stops with a message that names the limit, the
+maximum and the actual value, and it is never truncated or partly sent. A
+session that has never been synced and breaks a limit can leave an empty copy
+on the Hub: its metadata, no history.
+
+## Deleting a Hub copy
+
+The Hub deletes a copy when its owner deletes it or when the administrator has
+set a retention period and the copy has not been synced for that many days. When
+a copy is deleted, Keryx stops syncing that session (`stopped`) and does not
+create it again. There is no command and no Hub screen for you to delete a copy
+yet; both are later phases.
+
+## Sessions that never sync
+
+In every mode, a session of an unattended run, of a scheduled run, or of an
+external agent is not synced, and neither is a `keryx shell` run that is not
+interactive (input that is not a terminal, or a one-shot prompt). A checkout
+that is not connected to a Hub, or whose mode is `off`, syncs nothing. Only the
+Keryx installation that created a Hub copy writes to it.
+
+## When the Hub is offline
+
+A turn never waits for the upload. If the Hub cannot be reached, the history
+stays on disk and the session is `retrying`, then `failing` after repeated
+failures; it is tried again at growing delays, and when the Hub is reachable
+again the missed history is sent. A repeated request does not create duplicate
+lines on the Hub.
+
+## Turn it off for one process
+
+Setting `KERYX_SESSION_SYNC=off` in the environment of a `keryx shell` or
+`keryx acp` process turns the background client off for that process, whatever
+the checkout's mode: nothing is recorded and nothing is sent. `keryx sessions
+sync` is a command you run yourself and is not affected.
+
+## Known limits
+
+- The binding is looked up at the checkout root. A connection made from a
+  subdirectory is not found.
+- There is no restore yet: a Hub copy cannot be opened as a local session on
+  this or another machine, and there is no command to list or share the copies.
+- The desktop app shows the sync state of a session but has no control for it;
+  set the mode with `keryx hub session-sync`.
+- Sessions are copied, not shared: a Hub copy is private to you and written only
+  by the installation that created it.
+
+The design and the wire protocol are in
+[`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)
+on GitHub. The commands are listed in the [CLI reference](../cli-reference.md#sessions)
+and [`hub`](../cli-reference.md#hub).

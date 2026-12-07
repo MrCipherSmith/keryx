@@ -1,5 +1,5 @@
 # Hub session sync protocol
-Version: 0.3.1
+Version: 0.3.2
 
 Status: the Hub side is implemented by phase P1; the client phases consume it. This document describes the contract as the Hub implements it.
 
@@ -224,6 +224,8 @@ A repeated request returns the receipt of the first acceptance, with the counter
 
 The 409 body is `{ error: { code: "stale-expectation", message, current } }` with `current` = `{ generation, nextSeq, prefixDigest, contextVersion, contextDigest, uploadComplete }` as the Hub holds them. A client uploading from its local archive compares `current` with its own state, appends the missing suffix when the Hub holds a prefix of it, and replaces when they diverge.
 
+Client note: limits are checked before expectations (Order of checks, steps 6 and 7), so a client whose counters are behind can be answered 413 `sync-limit-exceeded` with `limit.kind` `archive-lines` or `owner-bytes` where a current client would have been answered `stale-expectation`: an append is counted on top of lines the Hub already holds. The client therefore re-reads the session before it treats such an answer as a real limit, adopts the Hub's counters when they differ from the ones it used and builds the request again, and it stops syncing the session only when the Hub's counters are the ones the refused request was built on. The other two kinds, `line-bytes` and `request-bytes`, do not depend on the counters and are final at once.
+
 ### Chunked uploads: `more` and `uploadComplete`
 
 `more: true` on append or replace says further lines of the same upload follow. The Hub then stores `uploadComplete: false`; any append or replace without `more: true` stores `true`. The flag is on the session and in every receipt. The Hub does not block reads or uploads while it is false; a reader that wants a whole upload waits until it is true. A client splits a large upload into one replace (or append) with `more: true`, then appends with expectations taken from the previous receipt, the last one without `more`. Each request is checked against the limits on its own.
@@ -261,6 +263,8 @@ All digests are lowercase SHA-256 hex of the UTF-8 bytes of a string. Lines are 
 | prefix digest of a generation | `EMPTY_ARCHIVE_DIGEST` folded over the lines of the generation in `seq` order with `extendPrefixDigest`. |
 | `EMPTY_CONTEXT_DIGEST` | SHA-256 of the text `keryx-synced-session-context-v1`, which is `79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79`. |
 | `contextDigest(lines)` | The same fold over the context lines, starting from `EMPTY_CONTEXT_DIGEST`. The digest of an empty context is `EMPTY_CONTEXT_DIGEST`. |
+
+The client implements the same definitions separately, in `src/session/sync/canonical.ts`. `src/hub/session-sync/digest-vectors.fixture.json` is the vector set both sides share: a test on the Hub side and a test on the client side each read it, so a change to either implementation that moves a digest fails one of them.
 
 The Hub rejects a line that is not an object, or that has a top-level `reasoning` or `spillPath` key (also inside `context.lines`), with 400 `forbidden-field`. A line nested deeper than 64 levels is 400 `invalid-request`. An own key named `__proto__` is an ordinary key: it is kept and sorted like any other. The client removes these fields before upload; the Hub check is a second guard, not the redaction.
 

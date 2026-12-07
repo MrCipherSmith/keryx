@@ -1,7 +1,8 @@
 # Hub session sync, shared metaproject and phone client
-Version: 0.3.0
+Version: 0.3.1
 
 Status: spec ready — all owner decisions settled 2026-12-07; implementation started, nothing merged yet. Each phase is its own Flow.
+Phase P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch; it is not merged and not released.
 
 ## Purpose
 
