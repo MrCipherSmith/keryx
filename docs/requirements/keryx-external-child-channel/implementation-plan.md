@@ -50,11 +50,11 @@ Pure code, no process, no ACP. Owns new files only:
 Investigation. Owns `docs/requirements/keryx-external-child-channel/evidence/`
 and recorded transcripts under the codecs' fixture directories.
 
-- [ ] `claude`: headless turn, resumed turn in the same directory, output schema enforced; can a permission request be handed to an outside program (OQ-1).
-- [ ] `codex`: `codex mcp-server` first turn, second turn in the same thread, worktree as directory, elicitation shape, write versions (OQ-2).
-- [ ] `agy`: print-mode turn, resumed conversation, what it does without an approval (OQ-6).
-- [ ] For each: the share of valid reports under the report schema, by CLI enforcement and by prompt only (OQ-12).
-- [ ] The permission tier of each agent stated, with the transcript that shows it.
+- [x] `claude`: headless turn, resumed turn in the same directory, output schema enforced; can a permission request be handed to an outside program (OQ-1). *Yes, through `--permission-prompt-tool stdio`; the schema is enforced only without its top-level `allOf` ([evidence](evidence/claude-cli.md)).*
+- [x] `codex`: `codex mcp-server` first turn, second turn in the same thread, worktree as directory, elicitation shape, write versions (OQ-2). *`codex mcp-server` does not exist on 0.169.0; answered on `codex app-server`; 0.169.0 is outside the write range ([evidence](evidence/codex-cli.md)).*
+- [x] `agy`: print-mode turn, resumed conversation, what it does without an approval (OQ-6). *Auto mode: edits and commands run unasked; `--mode accept-edits` restricts ([evidence](evidence/antigravity-cli.md)).*
+- [x] For each: the share of valid reports under the report schema, by CLI enforcement and by prompt only (OQ-12). *[evidence/README.md](evidence/README.md).*
+- [x] The permission tier of each agent stated, with the transcript that shows it. *claude `gated`, codex `gated` (app-server), agy `restricted` ([evidence/README.md](evidence/README.md)).*
 
 ### 1C — Code facts on `main`
 
