@@ -167,9 +167,10 @@ const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
 const DEFAULT_BUDGET_TOKENS = BUDGET_TOKENS_BY_EFFORT.medium!;
 
 /**
- * Below this a caller is bounding a short reply (a classifier asking for 16 tokens, a
- * title, a probe), not running a turn: its `max_tokens` is sent as asked, with no
- * thinking room added, exactly as before the room existed.
+ * At or below this a caller is bounding a short reply (a classifier asking for 16 tokens,
+ * a title, a probe asking for exactly this figure and reserving spend for it), not running
+ * a turn: its `max_tokens` is sent as asked, with no thinking room added, exactly as before
+ * the room existed.
  */
 const ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS = 1024;
 
@@ -189,7 +190,7 @@ const ADAPTIVE_ROOM_CEILING_TOKENS = 8192 + 16000;
  * requested budget. Exported for tests.
  */
 export function adaptiveMaxTokens(maxOutputTokens: number, room: number): number {
-  if (maxOutputTokens < ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS) return maxOutputTokens;
+  if (maxOutputTokens <= ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS) return maxOutputTokens;
   return Math.max(maxOutputTokens, Math.min(maxOutputTokens + room, ADAPTIVE_ROOM_CEILING_TOKENS));
 }
 
