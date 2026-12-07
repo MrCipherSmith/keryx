@@ -1,0 +1,27 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "slices": ["slice-01"],
+  "summary": "Read slice-01 in full: the flow records as requirements, and the desktop tests (HubShareControl.dom.test.tsx, reducer.test.ts 'Team Hub share', test/hub-share.fixture.tsx). The tests drive the real hook over Tauri IPC mocks in a child process, wait for states rather than the clock, and cover the state x event matrix well: each state, per-session isolation, pending then answer, not-enrolled note, failed request, release, restart, Hub turn busy/idle, approval closed by the Hub, mismatched finished, a Hub turn and a Telegram turn not ending each other. One gap: the 15 s command timeout branch of setHubShare has no test. MobX parts of the contract did not apply (React, hooks, reducer and TypeScript only).",
+  "findings": [
+    {
+      "id": "FE-W1-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/test/hub-share.fixture.tsx",
+      "line": 168,
+      "quote": "// A request that fails says so and leaves the state alone; the next command clears it.",
+      "problem": "The fixture covers a rejected request (error response) but not the case the hook adds a dedicated constant for: a command keryx never answers within HUB_SHARE_COMMAND_TIMEOUT_MS (15 s). Nothing checks that the pending flag clears, the 'Could not turn Team Hub sharing on: keryx did not answer _keryx/command in time' note appears, the in-flight slot is released, or that a late state update clears the note.",
+      "impact": "The timeout branch is the one that frees the switch when keryx stalls; a regression there (a switch stuck in aria-disabled for good) would pass the suite.",
+      "suggested_fix": "Make the timeout injectable (a parameter of the hook or a module-level setter used only by tests) and add a fixture step that never replies to a command, then asserts the note, pending cleared and a second command allowed. Alternatively test with a fake timer if the harness has one.",
+      "evidence": "useAcpSession.ts: HUB_SHARE_COMMAND_TIMEOUT_MS = 15_000 passed as the third argument of client.request; no test mentions it (the fixture states 'Nothing waits on the wall clock').",
+      "confidence": "high",
+      "reviewer": "review-frontend",
+      "criterion": "tdd-workflow: every changed branch has a test that can fail",
+      "dedupe_key": "fe:hub-share:timeout-untested"
+    }
+  ],
+  "checks_not_run": ["no test, build or render was run (exec_budget_s: 0)"]
+}

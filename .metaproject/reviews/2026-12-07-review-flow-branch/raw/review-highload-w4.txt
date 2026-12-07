@@ -1,0 +1,66 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "Wave 4 (slice-04: src/lib/hub-machine/live-shell-share.ts, src/tui/*). The terminal side is a behaviour-preserving move of the approval rule into two transport functions read through lazily set references; no shared state, timer or ordering changes there. The transport gains an observable state. One major: the new state never reaches `off` when a poll fails while the host no longer owns the session, because both early returns in `start()` leave the share with no timer and no close. Not verified: nothing was executed (exec budget 0); the tail of the slice, the JSON-pointer digest list of output/hub-remote-sessions/native-command-coverage.json after slice line 1042, was not read.",
+  "slices": [
+    { "id": "slice-04", "coverage": "All source sections read in full (live-shell-share.ts, remote-control-surface.ts, remote-control-text.ts, tui-shell.ts) and the whole of live-shell-share.ts at the head. Not read: the sha256/receipt digest pairs of native-command-coverage.json after slice line 1042." }
+  ],
+  "findings": [
+    {
+      "id": "HL-W4-001",
+      "severity": "major",
+      "file": "src/lib/hub-machine/live-shell-share.ts",
+      "line": 272,
+      "quote": "}).finally(() => {\n      this.#inFlight = undefined;\n      if (!this.active) return;",
+      "pattern": "Part 0 — background task outliving its session / missing state transition",
+      "problem": "`active` is `#active && host.sessionId() === #sessionId`. When the host stops owning the session while a poll is in flight and that poll fails (network error, timeout, or any non-OK status: the 401/403/404/410 branch is also gated on `this.active`), the `catch` returns at `if (!this.active) return;` and the `finally` returns at the quoted line. No timer is armed and `close()` is not called, so `#active` stays true and `#state` keeps its last value. Every other inactive path closes: the top of `start()`, and the success path of `#poll`. Before this change the gap only skipped the DELETE, which the Hub's heartbeat timeout covers; this change adds `state`/`onState` and a host that keys its bookkeeping on them.",
+      "impact": "Trigger: a shared desktop session loses its lease (another keryx process takes the session, so `owns` turns false and `sessionId()` answers \"\") while the Hub is failing or unreachable; with the Hub down every poll fails, so the next poll after the lease loss is enough. Outcome: `onState(\"off\")` never fires, so `AcpHubShares` keeps the entry and the client keeps showing `lost` (or `shared`) for a session nobody polls; `/remote-control hub status` answers connecting or on; `hub on` returns that status and opens nothing, also after the session is loaded again under a new lease. Only `hub off` or the session's teardown clears it. The terminal host reads `share.active`, so it shows off and is not affected.",
+      "suggested_fix": "Make inactivity terminal on the failure path as it is on the others: in `start()`, replace the `finally`'s `if (!this.active) return;` with `if (!this.active) { if (this.#active) void this.close(); return; }` (`close()` already guards re-entry through `#closing`, and `#detach` awaits `#inFlight`, which is cleared just above). Add a transport test: host turns inactive during a poll the fake Hub answers 500, expect `onState` to end at `off` and one DELETE.",
+      "evidence": "live-shell-share.ts:262-282 (`start()`): catch `if (!this.active) return;`, finally `if (!this.active) return;`; :334 `if ([401, 403, 404, 410].includes(response.status) && this.active)`; :346-349 the success path does `void this.close()`. Host side: src/acp/hub-share.ts `state()` returns `share.state`, `on()` returns `status()` when `#entries.has(sessionId)`, and the entry is deleted only in `onState(\"off\")`. The existing lease-loss test (src/acp/hub-share.test.ts, `lease loss`) covers a Hub that answers 200 only. Read, not executed.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "location_class": "in-diff",
+      "dedupe_key": "live-shell-share-inactive-poll-failure-no-close",
+      "class_scope": {
+        "sites": [
+          "src/lib/hub-machine/live-shell-share.ts:266 (catch: returns when inactive, no close)",
+          "src/lib/hub-machine/live-shell-share.ts:274 (finally: returns when inactive, no timer, no close)",
+          "src/lib/hub-machine/live-shell-share.ts:264 (start: inactive closes, correct)",
+          "src/lib/hub-machine/live-shell-share.ts:334 (terminal HTTP status: gated on active, falls through to throw)",
+          "src/lib/hub-machine/live-shell-share.ts:346 (poll success: inactive closes, correct)"
+        ],
+        "enumeration_method": "Read every use of `this.active` in LiveShellShare (the getter, start(), #poll) at the head and followed each inactive branch to whether it reaches close(); the two that do not are the first two sites."
+      }
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+## High-Load Review — wave 4
+
+Scope: branch `feat-/hss-p6a-desktop-share-38935a`, base `b3842000`, head `284766ac7`, diff mode, slice-04 (`src/lib/hub-machine/live-shell-share.ts`, `src/tui/*`). Load profile: not provided; triggers used are one share per shared session polling every 1.5 s, a Hub that fails, and a lease taken by another process.
+
+Summary: the terminal changes move code without changing behaviour. The transport's new state machine misses one transition. Stats: blocker 0 | major 1 | minor 0 | info 0.
+
+Findings
+- CLI / Multi-Session: [HL-W4-001] major — a share whose poll fails while the host is inactive is never closed and never reports `off`.
+- Concurrency & Races: None detected.
+- Resources: None detected.
+- Caching: None detected.
+- Lock Contention: None detected.
+- Async / Queues: None detected.
+- Retry / Timeout / Circuit Breaker: None detected.
+- Idempotency & Distributed Invariants: None detected.
+
+Clean areas (reviewed, no finding)
+- Close racing an in-flight poll: `close()` clears the timer and `#detach` awaits `#inFlight` before the DELETE; a poll that returns after close applies no command; a failed poll after close does not emit `lost` after `off`.
+- `#setState` deduplicates and swallows an observer's throw, so a throwing host cannot stop polling.
+- `#seen` (10 000 per opt-in, never evicted) and the fixed-interval poll while the Hub is down are unchanged by this diff; the new test-seam interval only lowers the stream interval when set below it.
+- tui-shell.ts: `hubApprovalRule`/`hubApprovalKindRule` are undefined until the transport loads, which yields `canAnswer` falsy; no share can exist before that load, so no ask is wrongly answerable or wrongly refused.
+
+Routing audit: graph_used: no (not-relevant: the dispatch named the slices and files); wiki_used: no (not-relevant); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

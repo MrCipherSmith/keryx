@@ -1,0 +1,19 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "slices": ["slice-02"],
+  "summary": "Wave 2 (desktop client session/*, docs). The ordering points were traced and hold: (1) keryx sends the state before the command's answer (src/acp/hub-share.ts on(): sendState then start; off releases at once), and acceptUpdate writes reg.hubShares synchronously in message order, so the `stillOff` read in setHubShare sees the state; (2) a second press is blocked by the per-session inFlight set and aria-disabled, and the dismiss path refuses while in flight; (3) the 15 s timeout rejects and removes the pending request in AcpClient (a late answer is dropped), keryx answers the command at once and does not serialise it behind a turn, so the timeout cannot leave an overlapping command in practice; (4) updates for a released session are dropped by SessionRegistry.route and release/connectionReset clear remoteTurns, hubShares and the conv's share; (5) a reload of a held session gets keryx's resend (server loadHeldSession -> hubShares.resend after the reply) and the loading conv takes it; (6) a Hub turn registers in the same remoteTurns slot as a Telegram turn, so the queue arbiter, terminal results and raiseMode all treat it as a running turn, and a local prompt racing a Hub turn start ends in keryx's busy refusal, handled as before. No finding.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## High-Load Review (wave 2)
+Scope: diff, base b3842000, head 284766ac, slice-02 (apps/desktop/src/session/*, styles.css, docs); load profile not provided; triggers used: switch pressed twice, 15 s timeout vs late answer, update after release, Hub turn vs queued local prompt.
+Summary: None detected. Stats: blocker 0 | major 0 | minor 0 | info 0.
+Not verified: the native app was not run; a Hub turn in flight across a /compact reload loses the window's remoteTurn on loadDone while the registry keeps it (same as the Telegram turn before this change, not introduced here).
+Clean Areas: Part 0, A, E, F, G for the client code.

@@ -1,0 +1,4 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{"reviewer":"review-frontend","status":"DONE","slices":["slice-03"],"findings":[],"notes":"Lens limited to the client-consumed contract. Server: KERYX_HUB_SHARE_UPDATE '_keryx/hub_share' {hubShare:{state: off|connecting|shared|lost}} and KERYX_HUB_SHARE_TURN_UPDATE '_keryx/hub_share/turn' {phase: started|finished, turnId}, advertised in shell-profile extensions; 'remote-control hub on|off|status' returns {text} via _keryx/command. Client (apps/desktop/src/session/hubShare.ts, remoteTurn.ts, useAcpSession.ts) parses the same names, the same four states, string turnId, and detects a failed 'on' by the state staying off after the reply (state update is sent before the command reply). No mismatch. Not applicable: React/MobX component, store, observer, TypeScript-in-frontend and Storybook checks (no frontend files in this slice)."}

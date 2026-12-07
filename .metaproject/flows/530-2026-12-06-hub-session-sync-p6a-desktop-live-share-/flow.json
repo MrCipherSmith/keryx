@@ -11,7 +11,7 @@
   "title": "Hub session sync P6a: desktop live share to the Hub",
   "status": "in-progress",
   "createdAt": "2026-12-06T23:32:41.364Z",
-  "updatedAt": "2026-12-07T00:33:18.818Z",
+  "updatedAt": "2026-12-07T01:22:41.666Z",
   "source": {
     "type": "description",
     "ref": null
@@ -79,7 +79,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -87,7 +87,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
@@ -334,6 +335,11 @@
       "at": "2026-12-07T00:33:18.818Z",
       "event": "task-done",
       "detail": "T10: Typecheck, lint, targeted and V11 regression suites, native coverage inventory, import-policy ratchet"
+    },
+    {
+      "at": "2026-12-07T01:22:41.666Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {

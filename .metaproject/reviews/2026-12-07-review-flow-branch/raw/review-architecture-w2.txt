@@ -1,0 +1,38 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Placement is sound. The wire parsing (hubShare.ts, remoteTurn.ts) is pure with no React or I/O; the durable per-session view is in ConvState and reaches the window through shownView, like telegram; the synchronous copy that protocol code needs is in SessionRegistry (hubShares, remoteTurns), reset on release and on a new connection, as for the Telegram turn slot; the view (HubShareControl.tsx) depends on a narrow HubShareSource interface and holds no logic. The Telegram-only turn abstraction became one RemoteTurn slot used by reducer, registry and hook without a dependency cycle. The server re-sends the share state after a session/load reply (hubShares.resend) and the loading conversation starts held:true, so a reload does not lose the state. Two small non-blocking observations remain.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "apps/desktop/src/session/reducer.ts",
+      "line": null,
+      "quote": "?.keryx?.source === \"telegram\" ? \"telegram\" : undefined",
+      "problem": "The remote-turn abstraction is generalised for the live path (RemoteTurn.source is telegram | hub), but the replay path still recognises only Telegram: a replayed user message takes its source from _meta.keryx.source === telegram, and the session store persists a user message's source only when it is telegram (src/session/store.ts, m.source === telegram). A Hub-origin message shows 'Via Team Hub' while its turn runs and loses the mark after a reload, where a Telegram message keeps it. UserMessage.tsx also maps the union with a two-way ternary, so a future source would be labelled 'Via Team Hub' without a compile error.",
+      "impact": "The two remote sources are treated alike in one path and differently in the other, and the half-generalised union invites the same gap for a third source. Cosmetic today (a label), no data or permission effect.",
+      "suggested_fix": "Either record the Hub origin in the stored message and read it back here, or say in the code that the Hub label is live-only; replace the ternary in UserMessage.tsx with a Record<MessageSource, string> so a new source fails to compile.",
+      "evidence": "reducer.ts user_message_chunk derives source from d.remoteTurn?.source else from the telegram meta only; src/session/store.ts lines 478 and 610 keep source only for telegram; UserMessage.tsx uses source === telegram ? Via Telegram : Via Team Hub.",
+      "confidence": "medium",
+      "reviewer": "review-architecture"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": null,
+      "quote": "if (!hubShareCommands.current.has(sessionId)) dispatch({ t: \"hubShareCommand\", sessionId, pending: false, note: null });",
+      "problem": "'A command is in flight' has two owners: the hook's hubShareCommands ref (guard in setHubShare and dismissHubShareNote) and HubShareView.pending in the reducer (guard in HubShareControl's onClick and the switch's aria state). Dismissing a note also goes through the hubShareCommand action with pending:false, so a command-answer action doubles as a dismiss action and needs the ref check so it does not clear a pending flag it does not own. The neighbouring Telegram control keeps a single owner (the dialog's request state plus one telegramStatus action).",
+      "impact": "Maintainability only: the two copies agree today because setHubShare is the only writer, but a later writer of either can desynchronise the switch from the guard.",
+      "suggested_fix": "Give the note its own action (for example hubShareNoteDismissed) that touches only note, and let the hook's guard read pending from the reducer state it already reads through winRef; or document the ref as the synchronous mirror of pending, as the registry is for turns.",
+      "evidence": "setHubShare adds to hubShareCommands before dispatching pending:true and removes it in finally; the reducer's hubShareCommand case sets pending and note together; dismissHubShareNote reuses that action.",
+      "confidence": "medium",
+      "reviewer": "review-architecture"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 },
+  "slices": ["slice-02"]
+}

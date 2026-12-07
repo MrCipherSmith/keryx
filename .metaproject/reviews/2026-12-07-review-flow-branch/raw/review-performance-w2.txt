@@ -1,0 +1,32 @@
+STATUS: DONE
+
+## Performance Review (wave 2, slice-02)
+
+### Summary
+- blocker: 0 | major: 0 | minor: 0 | info: 0
+
+### Points checked
+- Re-renders of the session view: `hubShare` is a separate field on the conversation. A `HUB_SHARE` update
+  (reducer `applyUpdate`) and a `hubShareCommand` happen a handful of times per share (on, connecting,
+  shared, lost, off) and change no `items` object, so memoised transcript rows (`UserMessage` is `memo`)
+  do not re-render. `applyUpdates` copies the `items` array once per batch whenever any update reports a
+  change; that is the existing batch design (the Telegram attachment update behaves the same) and the event
+  is rare, so it is not a finding. `hubShareCommand` goes through `withConv` and keeps `items` as is.
+  `HubShareControl` and `HubShareNotice` are tiny and render with `s`; no work beyond a few elements.
+- Reducer per-update path: the new `readRemoteTurn` / `readHubShareState` calls in `acceptUpdate` run for
+  every streamed update of a held session, but each is one `sessionUpdate` string comparison that returns
+  null for chunks (no allocation, no parsing). The reducer branch for `TELEGRAM_TURN` / `HUB_SHARE_TURN` /
+  `HUB_SHARE` is only entered for those updates. Nothing added to the chunk path.
+- Timers: `HUB_SHARE_COMMAND_TIMEOUT_MS` is passed to `client.request`, whose timer is cleared when the
+  request settles (`apps/desktop/src/acp/client.ts` lines 54-59). No interval, no polling, no listener added.
+- Collections: `reg.hubShares` is keyed by session id, deleted in `release`, cleared in `reset`;
+  `hubShareCommands` holds a session id only while its command is in flight (`finally` deletes it).
+  Bounded by the number of sessions.
+
+### Clean Areas
+CLI/TUI hot paths, re-renders, expensive computation in the reducer, memory leaks and timers, bundle
+imports, sync blocking, redundant API calls (the share is not polled or fetched on selection; state comes
+from keryx updates).
+
+REVIEW_RESULT
+{"reviewer":"review-performance","status":"DONE","slices":["slice-02"],"findings":[]}
