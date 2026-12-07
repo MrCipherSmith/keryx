@@ -19,10 +19,15 @@ import type { TaskInfo } from "../acp/providers";
 import { applySubagentEvent, isActiveSubagent, mergeArchivedSubagents, replaySpawn, MAX_SUBAGENT_RESULT_CHARS, runningSubagents, type Subagent } from "./activity";
 import { isLegacySystemText, isSystemMeta, parseSystemNote } from "./systemNote";
 import { keryxPlanStatus } from "./planStaleness";
-import { readTelegramAttachment, readTelegramTurn, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment, type TelegramTurn } from "./telegramSession";
+import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
+import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareView } from "./hubShare";
+import { readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
+
+/** Where a user message was typed when not in this window. */
+export type MessageSource = RemoteTurn["source"];
 
 export type Item =
-  | { kind: "user"; id: number; text: string; messageId?: string | null; context?: import("./userPrompt").UserPromptContext; failed?: boolean; sendId?: number; source?: "telegram" | undefined }
+  | { kind: "user"; id: number; text: string; messageId?: string | null; context?: import("./userPrompt").UserPromptContext; failed?: boolean; sendId?: number; source?: MessageSource | undefined }
   | { kind: "agent"; id: number; text: string; messageId?: string | null }
   | { kind: "thought"; id: number; text: string; messageId?: string | null }
   | {
@@ -216,7 +221,10 @@ export interface ConvState {
   nextId: number;
   busy: boolean;
   telegram?: TelegramAttachment | null;
-  telegramTurn?: TelegramTurn | null;
+  /** The turn keryx runs for a message from Telegram or the Team Hub: the session is busy until it ends. */
+  remoteTurn?: RemoteTurn | null;
+  /** The session's Team Hub share; absent while it is off and nothing was asked. */
+  hubShare?: HubShareView;
   /** Its session/load replay is running. */
   replaying: boolean;
   commands: AvailableCommand[];
@@ -332,7 +340,7 @@ export function streamEndOf(items: readonly Item[], streaming: boolean): number 
 
 /** Where the running turn's next streamed item goes. */
 function streamEnd(d: ConvState): number {
-  return streamEndOf(d.items, d.busy || !!d.telegramTurn);
+  return streamEndOf(d.items, d.busy || !!d.remoteTurn);
 }
 
 /**
@@ -344,7 +352,7 @@ function appendChunk(
   kind: "user" | "agent" | "thought",
   text: string,
   messageId: string | null | undefined,
-  source?: "telegram",
+  source?: MessageSource,
 ): boolean {
   if (text === "") return false;
   const items = d.items;
@@ -531,21 +539,33 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       d.telegram = attachment;
       return true;
     }
-    case TELEGRAM_TURN: {
-      const turn = readTelegramTurn(u);
-      if (!d.held || !turn) return false;
-      if (turn.phase === "started") {
-        if (d.telegramTurn) return false;
-        d.telegramTurn = { generation: turn.generation, updateId: turn.updateId };
+    case TELEGRAM_TURN:
+    case HUB_SHARE_TURN: {
+      const event = readRemoteTurn(u);
+      if (!d.held || !event) return false;
+      if (event.phase === "started") {
+        if (d.remoteTurn) return false;
+        d.remoteTurn = event.turn;
         d.turnStartedAt = at;
         return true;
       }
-      if (d.telegramTurn?.generation !== turn.generation || d.telegramTurn.updateId !== turn.updateId) return false;
-      d.telegramTurn = null;
+      // A `finished` with no turn of its own (its `started` never came, or named another turn) changes nothing.
+      if (!d.remoteTurn || !sameRemoteTurn(d.remoteTurn, event.turn)) return false;
+      d.remoteTurn = null;
+      return true;
+    }
+    case HUB_SHARE: {
+      const state = readHubShareState(u);
+      if (!d.held || !state) return false;
+      const share = d.hubShare ?? HUB_SHARE_IDLE;
+      // A share that started answers the last command: what it said about a failure no longer holds.
+      const note = state === "off" ? share.note : null;
+      if (share.state === state && share.note === note) return false;
+      d.hubShare = { ...share, state, note };
       return true;
     }
     case "user_message_chunk": {
-      if (!d.replaying && !d.telegramTurn) return false; // Desktop user text is added locally on send
+      if (!d.replaying && !d.remoteTurn) return false; // Desktop user text is added locally on send
       const c = u as ChunkUpdate;
       const note = delegateNoteOf((u as { _meta?: unknown })._meta);
       const terminal = terminalNoteOf(c._meta);
@@ -561,8 +581,8 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       // The turn it starts is counted above; the line itself is keryx's, not the operator's: no bubble.
       if (isTerminalContinuation(c._meta)) return true;
       if (MEDIA_BLOCKS.has(c.content?.type)) return pushBlock(d, "user", c.content);
-      const source = d.telegramTurn || (c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source === "telegram" ? "telegram" : undefined;
-      const messageId = c.messageId ?? (d.telegramTurn ? `telegram:${d.telegramTurn.generation}:${d.telegramTurn.updateId}` : undefined);
+      const source = d.remoteTurn?.source ?? ((c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source === "telegram" ? "telegram" : undefined);
+      const messageId = c.messageId ?? (d.remoteTurn ? remoteTurnMessageId(d.remoteTurn) : undefined);
       return appendChunk(d, "user", blockText(c.content), messageId, source);
     }
     case "agent_message_chunk": {
@@ -644,7 +664,7 @@ export function applyUpdates(conv: ConvState, updates: readonly QueuedUpdate[]):
  * One per call: sending it makes the session busy again, so the next waits for that turn to end.
  */
 export function pendingQueueSend(conv: ConvState, turnRunning: boolean): QueuedPrompt | null {
-  if (conv.queuePaused || conv.busy || conv.telegramTurn || turnRunning || !conv.held || conv.replaying) return null;
+  if (conv.queuePaused || conv.busy || conv.remoteTurn || turnRunning || !conv.held || conv.replaying) return null;
   const first = conv.queue[0];
   return first && first.editDraft === undefined ? first : null;
 }
@@ -698,6 +718,11 @@ export type Action =
   | { t: "notice"; sessionId: string; level: "info" | "warn" | "error"; text: string }
   | { t: "busy"; sessionId: string; busy: boolean; /** When the turn started (ms); stamps `turnStartedAt`. */ at?: number }
   | { t: "telegramStatus"; sessionId: string; previous: TelegramAttachment | null; value: TelegramAttachment }
+  /**
+   * A `hub on` / `hub off` command went out (`pending`), or was answered: `note` is its answer when it did not
+   * do what was asked, null otherwise. The share's state itself only ever comes from keryx's updates.
+   */
+  | { t: "hubShareCommand"; sessionId: string; pending: boolean; note?: string | null }
   /** A command card; with `replaceId` it takes the place of that card (a view acting on itself). */
   /** `_keryx/delegate_result`: a terminal run's turn answer, shown in the session it was delegated from. */
   | { t: "delegateResult"; sessionId: string; runId: string; agentId: string; turn: number; text: string }
@@ -817,7 +842,8 @@ function keepLiveRuns(loaded: ConvState, previous: readonly Item[]): ConvState {
 /** Detached children have no verified live runtime in this connection. */
 function releaseConversation(c: ConvState, reason: LostReason): ConvState {
   if (!c.held && !c.busy) return c;
-  return { ...c, held: false, busy: false, telegram: null, telegramTurn: null, lostReason: c.held ? reason : c.lostReason,
+  // Nothing of a share outlives the hold: keryx ends it with the session, and a new connection shares nothing.
+  return { ...c, held: false, busy: false, telegram: null, remoteTurn: null, hubShare: undefined, lostReason: c.held ? reason : c.lostReason,
     interrupted: c.interrupted || (reason === "connection" && c.busy),
     subagents: c.subagents.map(row => isActiveSubagent(row) ? { ...row, status: "unknown" } : row) };
 }
@@ -954,6 +980,13 @@ export function reducer(state: WindowState, a: Action): WindowState {
         : { ...c, busy: a.busy, ...(a.busy && { interrupted: false }), ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
     case "telegramStatus":
       return withConv(state, a.sessionId, (c) => c.held && (c.telegram ?? null) === a.previous ? { ...c, telegram: a.value } : c);
+    case "hubShareCommand":
+      return withConv(state, a.sessionId, (c) => {
+        if (!c.held) return c;
+        const share = c.hubShare ?? HUB_SHARE_IDLE;
+        const note = a.pending ? null : a.note ?? null;
+        return share.pending === a.pending && share.note === note ? c : { ...c, hubShare: { ...share, pending: a.pending, note } };
+      });
     case "config":
       return withConv(state, a.sessionId, (c) => ({ ...c, configOptions: a.configOptions }));
     case "creating":
@@ -1090,6 +1123,8 @@ export interface SessionState {
   items: Item[];
   busy: boolean;
   telegram?: TelegramAttachment | null;
+  /** The shown session's Team Hub share; absent while it is off and nothing was asked. */
+  hubShare?: HubShareView;
   replaying: boolean;
   /** The shown session is still held by keryx; false means read-only until it is reopened. */
   held: boolean;
@@ -1135,8 +1170,9 @@ export function shownView(w: WindowState): SessionState {
     banners: w.banners,
     sessionId: c?.sessionId ?? null,
     items: c?.items ?? NO_ITEMS,
-    busy: (c?.busy ?? false) || !!c?.telegramTurn,
+    busy: (c?.busy ?? false) || !!c?.remoteTurn,
     ...(c?.telegram ? { telegram: c.telegram } : {}),
+    ...(c?.hubShare ? { hubShare: c.hubShare } : {}),
     replaying: c?.replaying ?? false,
     held: c?.held ?? false,
     lostReason: c?.lostReason ?? null,
@@ -1172,7 +1208,7 @@ export function sessionMarks(w: WindowState, waiting: ReadonlyMap<string, Waitin
   for (const [sid, c] of Object.entries(w.convs)) {
     const waitingFor = waiting.get(sid);
     out[sid] = {
-      busy: c.busy || !!c.telegramTurn, waiting: !!waitingFor, waitingFor, held: c.held,
+      busy: c.busy || !!c.remoteTurn, waiting: !!waitingFor, waitingFor, held: c.held,
       lostReason: c.lostReason, title: c.title, running: activityCount(c), subagents: c.held ? c.subagents : NO_SUBAGENTS,
     };
   }

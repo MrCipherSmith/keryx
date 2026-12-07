@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
 import { AcpClient, RpcError } from "../acp/client";
 import { refusalReason, writeSessionFlags, type SessionFlagsChange } from "./sessionFlagsWrite";
-import { hasCommandExtension } from "../acp/commands";
+import { COMMAND_METHOD, hasCommandExtension } from "../acp/commands";
 import {
   extensionsOf,
   PROVIDERS_LOGIN_CHALLENGE,
@@ -37,6 +37,7 @@ import {
   sessionInfoEffort,
   SESSION_TRASH,
   type CommandEffect,
+  type CommandResult,
   type AskUserResult,
   type ConfigOption,
   type InitializeResult,
@@ -57,7 +58,9 @@ import { SessionRegistry } from "./sessionRegistry";
 import { answerAgentRequest } from "./agentRequests";
 import { retentionDays } from "../lib/retention";
 import { idleSessions, pickStartSession } from "./startup";
-import { readTelegramAttachment, readTelegramTurn, TELEGRAM_SESSION, TELEGRAM_TURN } from "./telegramSession";
+import { readTelegramAttachment, TELEGRAM_SESSION } from "./telegramSession";
+import { hubShareAnswer, hubShareArgs, readHubShareState, supportsHubShare } from "./hubShare";
+import { readRemoteTurn, sameRemoteTurn } from "./remoteTurn";
 import { PendingSubjects } from "./subjectBinding";
 
 export type { PendingAsk, PendingPermission } from "./dialogQueue";
@@ -111,6 +114,9 @@ function waitsForHold(e: unknown, stillHeld: boolean): boolean {
   if (e.code === UNKNOWN_SESSION) return !stillHeld;
   return (e.data as { condition?: unknown } | undefined)?.condition === "shutting-down";
 }
+
+/** How long the switch waits for keryx's answer to `hub on` / `hub off` before it says the command failed. */
+const HUB_SHARE_COMMAND_TIMEOUT_MS = 15_000;
 
 /** The prompt that resumes keryx's saved issue questions. */
 const RESUME_ISSUE_QUESTIONS = "Resume the pending issue questions.";
@@ -354,7 +360,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const client = l.client;
       if (!client || !l.usable || !l.extensions.includes(SESSION_FLAGS)) return;
-      const keep = new Set<string>([...(l.reg.shown ? [l.reg.shown] : []), ...l.reg.turns.keys(), ...l.reg.telegramTurns.keys()]);
+      const keep = new Set<string>([...(l.reg.shown ? [l.reg.shown] : []), ...l.reg.turns.keys(), ...l.reg.remoteTurns.keys()]);
       const ids = idleSessions(sessions, Date.now(), retentionDays(), keep);
       for (const sessionId of ids) {
         try {
@@ -387,16 +393,19 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const acceptUpdate = useCallback(
     (u: RoutedUpdate) => {
       const reg = live.current.reg;
-      if (u.update.sessionUpdate === TELEGRAM_TURN && reg.held.has(u.sessionId)) {
-        const turn = readTelegramTurn(u.update);
-        const current = reg.telegramTurns.get(u.sessionId);
-        if (turn?.phase === "started" && !current) reg.telegramTurns.set(u.sessionId, turn);
-        if (turn?.phase === "finished" && current?.generation === turn.generation && current.updateId === turn.updateId) {
-          reg.telegramTurns.delete(u.sessionId);
+      // A turn keryx started for a message from Telegram or the Team Hub: the same slot, whoever sent it.
+      const remoteTurn = reg.held.has(u.sessionId) ? readRemoteTurn(u.update) : null;
+      if (remoteTurn) {
+        const current = reg.remoteTurns.get(u.sessionId);
+        if (remoteTurn.phase === "started" && !current) reg.remoteTurns.set(u.sessionId, remoteTurn.turn);
+        if (remoteTurn.phase === "finished" && current && sameRemoteTurn(current, remoteTurn.turn)) {
+          reg.remoteTurns.delete(u.sessionId);
           notifyWorktreeChanged(cwd);
           dialogs.dropSession(u.sessionId);
         }
       }
+      const hubShare = readHubShareState(u.update);
+      if (hubShare) reg.hubShares.set(u.sessionId, hubShare);
       if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
         typeof u.update.requestId === "string") dialogs.dropRequest(u.sessionId, u.update.requestId);
       if (u.update.sessionUpdate === "_keryx/telegram/delivery" && u.update.status === "unconfirmed") {
@@ -494,7 +503,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const client = l.client;
       const sessionId = target ?? l.reg.shown;
       if (!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.turns.has(sessionId) ||
-        l.reg.telegramTurns.has(sessionId) || (!text.trim() && extra.length === 0)) return false;
+        l.reg.remoteTurns.has(sessionId) || (!text.trim() && extra.length === 0)) return false;
       const restoringQuestions = !!issue && "resumeIssueQuestions" in issue;
       const resumingPreparation = !!issue && "resumeIssuePreparation" in issue;
       const sendId = ++sendSequence.current;
@@ -527,7 +536,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const client = l.client;
       if (!client || !l.initialized || !l.reg.held.has(sessionId) || l.reg.turns.has(sessionId) ||
-        l.reg.telegramTurns.has(sessionId) || l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;
+        l.reg.remoteTurns.has(sessionId) || l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;
       let outcome: DeliveryOutcome = { kind: "done" };
       const params = { prompt: [{ type: "text", text: terminalResultsLine(results) }], _meta: { keryx: { terminalResults: results } } };
       return runTurn(client, sessionId, params, (e) => {
@@ -587,7 +596,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const resumeIssueQuestions = useCallback((sessionId: string): boolean => {
     if (sendPrompt(RESUME_ISSUE_QUESTIONS, sessionId, undefined, false, undefined, { resumeIssueQuestions: true })) return true;
     const reg = live.current.reg;
-    if (!reg.held.has(sessionId) || (!reg.turns.has(sessionId) && !reg.telegramTurns.has(sessionId))) return false;
+    if (!reg.held.has(sessionId) || (!reg.turns.has(sessionId) && !reg.remoteTurns.has(sessionId))) return false;
     dispatch({ t: "queueAdd", sessionId, text: RESUME_ISSUE_QUESTIONS, resumeIssueQuestions: true });
     return true;
   }, [dispatch, sendPrompt]);
@@ -607,7 +616,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const arbitrate = useCallback(
     (convs: WindowState["convs"], only?: string) => {
       const l = live.current;
-      const turnRunning = (c: { sessionId: string }) => l.reg.turns.has(c.sessionId) || l.reg.telegramTurns.has(c.sessionId);
+      const turnRunning = (c: { sessionId: string }) => l.reg.turns.has(c.sessionId) || l.reg.remoteTurns.has(c.sessionId);
       const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only) && !l.reg.heldForCaller.has(c.sessionId));
       for (const c of free) {
         const front = pendingQueueSend(c, turnRunning(c));
@@ -1156,7 +1165,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (!client || !l.reg.held.has(sessionId)) return false;
       // A session running a turn gets no review turn (the send is refused as busy), so its mode is left alone and the
       // caller is not held behind a mode change while that turn runs.
-      if (l.reg.turns.has(sessionId) || l.reg.telegramTurns.has(sessionId)) return false;
+      if (l.reg.turns.has(sessionId) || l.reg.remoteTurns.has(sessionId)) return false;
       const current = winRef.current.convs[sessionId]?.modes?.currentModeId;
       if (current !== undefined && modeRank(current) >= modeRank(modeId)) return true;
       try {
@@ -1250,6 +1259,37 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       });
     }
   }, [dispatch, extensions, shown.phase, shown.held, shown.sessionId, telegramSession]);
+  /** Sessions whose `hub on` / `hub off` has no answer yet: one command at a time per session. */
+  const hubShareCommands = useRef(new Set<string>());
+  /**
+   * Turn a held session's Team Hub share on or off (`/remote-control hub on|off`), allowed while its turn runs.
+   * The state shown comes only from keryx's `_keryx/hub_share` updates; this reports the command's answer
+   * when it did not do what was asked: a refusal, a failed request, or an `on` that left the share off
+   * (the folder is not enrolled). keryx sends the state before the answer, so it is read here.
+   */
+  const setHubShare = useCallback(async (sessionId: string, on: boolean): Promise<void> => {
+    const l = live.current;
+    const client = l.client;
+    const inFlight = hubShareCommands.current;
+    if (!client || !l.reg.held.has(sessionId) || !supportsHubShare(l.extensions) || inFlight.has(sessionId)) return;
+    inFlight.add(sessionId);
+    dispatch({ t: "hubShareCommand", sessionId, pending: true });
+    let note: string | null = null;
+    try {
+      const r = await client.request<CommandResult>(COMMAND_METHOD, { sessionId, name: "remote-control", args: hubShareArgs(on) }, HUB_SHARE_COMMAND_TIMEOUT_MS);
+      const stillOff = (l.reg.hubShares.get(sessionId) ?? "off") === "off";
+      if (r?._meta?.keryx?.refused === true || (on && stillOff)) note = hubShareAnswer(r?.text) || "Team Hub sharing did not start.";
+    } catch (e) {
+      note = `Could not turn Team Hub sharing ${on ? "on" : "off"}: ${errMessage(e)}`;
+    } finally {
+      inFlight.delete(sessionId);
+    }
+    // A connection that is gone took the share with it; its sessions are read-only until reopened.
+    if (l.client === client) dispatch({ t: "hubShareCommand", sessionId, pending: false, note });
+  }, [dispatch]);
+  const dismissHubShareNote = useCallback((sessionId: string) => {
+    if (!hubShareCommands.current.has(sessionId)) dispatch({ t: "hubShareCommand", sessionId, pending: false, note: null });
+  }, [dispatch]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {
     challengeListeners.current.add(f);
     return () => void challengeListeners.current.delete(f);
@@ -1266,7 +1306,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         {
           client: l.client,
           sessionId: sid,
-          busy: (conv?.busy ?? false) || !!conv?.telegramTurn,
+          busy: (conv?.busy ?? false) || !!conv?.remoteTurn,
           commands: conv?.commands ?? [],
           hasCommandMethod: l.commandMethod,
           queue: conv?.queue ?? [],
@@ -1417,7 +1457,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const resumed = alreadyHeld && pendingQuestions && !l.reg.turns.has(sessionId) ? resumeIssueQuestions(sessionId) : loadResumed;
       if (!resumed) throw new Error("Reopen the linked session and resume Flow preparation.");
       if (initialTurn && !sendPrompt(initialTurn.text, sessionId, undefined, false, undefined, { issueLaunchId: initialTurn.launchId })) {
-        if (!l.reg.turns.has(sessionId) && !l.reg.telegramTurns.has(sessionId)) throw new Error("Reopen the linked session and resume Flow preparation.");
+        if (!l.reg.turns.has(sessionId) && !l.reg.remoteTurns.has(sessionId)) throw new Error("Reopen the linked session and resume Flow preparation.");
         dispatch({ t: "queueAdd", sessionId, text: initialTurn.text, issueLaunchId: initialTurn.launchId });
       }
       void refreshSessions();
@@ -1427,6 +1467,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     focusDelegateTerminal: (runId: string): boolean => delegates.focus(runId),
     rpc,
     telegramSession,
+    setHubShare,
+    dismissHubShareNote,
     extensions,
     keryxPath,
     onLoginChallenge,
@@ -1451,7 +1493,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const conv = winRef.current.convs[sessionId];
       if (!conv?.queue[index]) return;
       dispatch({ t: "queueFront", sessionId, index });
-      if (conv.busy || conv.telegramTurn) interruptShown(false);
+      if (conv.busy || conv.remoteTurn) interruptShown(false);
     },
     resumeQueue: () => {
       const sessionId = live.current.reg.shown;

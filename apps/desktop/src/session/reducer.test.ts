@@ -474,3 +474,111 @@ test("a live reasoning update preserves the model picker and other sessions", ()
   expect(changed?.options).toBe(model.options);
   expect(changed?.currentValue).toBe(model.currentValue);
 });
+
+describe("Team Hub share", () => {
+  const share = (state: string) => u({ sessionUpdate: "_keryx/hub_share", hubShare: { state } });
+  const hubTurn = (phase: string, turnId: string) => u({ sessionUpdate: "_keryx/hub_share/turn", phase, turnId });
+  const shareOf = (s: WindowState, sessionId: string) => s.convs[sessionId]?.hubShare;
+  const said = (s: WindowState, sessionId: string, ...states: string[]) =>
+    run(s, { t: "updates", updates: states.map((state) => routed(sessionId, share(state))) });
+
+  test("a session shares nothing until keryx says so, and each state keryx reports is the one shown", () => {
+    expect(shownView(twoHeld).hubShare).toBeUndefined();
+    for (const state of ["connecting", "shared", "lost", "off"] as const) {
+      expect(shownView(said(twoHeld, "s1", "shared", state)).hubShare?.state).toBe(state);
+    }
+    // lost + a poll that succeeds again → shared.
+    expect(shownView(said(twoHeld, "s1", "connecting", "shared", "lost", "shared")).hubShare?.state).toBe("shared");
+  });
+
+  test("an unknown state, a malformed update and an unchanged state change nothing", () => {
+    const shared = said(twoHeld, "s1", "shared");
+    expect(said(shared, "s1", "shared")).toBe(shared);
+    expect(said(shared, "s1", "paused")).toBe(shared);
+    expect(run(shared, { t: "updates", updates: [routed("s1", u({ sessionUpdate: "_keryx/hub_share" }))] })).toBe(shared);
+  });
+
+  test("the state is per session: the shown one never shows another session's share", () => {
+    const s = said(twoHeld, "s2", "shared");
+    expect(shownView(s).hubShare).toBeUndefined();
+    expect(shareOf(s, "s2")?.state).toBe("shared");
+    expect(shownView(run(s, { t: "show", sessionId: "s2" })).hubShare?.state).toBe("shared");
+    expect(shownView(run(s, { t: "show", sessionId: "s2" }, { t: "show", sessionId: "s1" })).hubShare).toBeUndefined();
+  });
+
+  test("a command is pending until answered and never moves the state; its answer is kept only as a failure note", () => {
+    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true });
+    expect(shareOf(asked, "s1")).toEqual({ state: "off", pending: true, note: null });
+    const refused = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false, note: "Not enrolled." });
+    expect(shareOf(refused, "s1")).toEqual({ state: "off", pending: false, note: "Not enrolled." });
+    expect(shareOf(refused, "s2")).toBeUndefined();
+    // The next command clears the note; a share that starts clears it too.
+    expect(shareOf(run(refused, { t: "hubShareCommand", sessionId: "s1", pending: true }), "s1")?.note).toBeNull();
+    expect(shareOf(said(refused, "s1", "connecting"), "s1")).toEqual({ state: "connecting", pending: false, note: null });
+    // An `off` from keryx leaves what the command said.
+    expect(shareOf(said(refused, "s1", "off"), "s1")?.note).toBe("Not enrolled.");
+    const answered = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false });
+    expect(shareOf(answered, "s1")).toEqual({ state: "off", pending: false, note: null });
+  });
+
+  test("a released session and a new connection share nothing, and a released session takes no command", () => {
+    const shared = run(said(said(twoHeld, "s1", "shared"), "s2", "lost"), { t: "hubShareCommand", sessionId: "s2", pending: true });
+    const released = run(shared, { t: "released", sessionId: "s1" });
+    expect(shareOf(released, "s1")).toBeUndefined();
+    expect(shareOf(released, "s2")?.state).toBe("lost");
+    expect(run(released, { t: "hubShareCommand", sessionId: "s1", pending: true })).toBe(released);
+    expect(said(released, "s1", "shared")).toBe(released);
+    const reset = run(shared, { t: "connectionReset" });
+    expect(shareOf(reset, "s1")).toBeUndefined();
+    expect(shareOf(reset, "s2")).toBeUndefined();
+    // Loaded again on the new connection: off until keryx says otherwise.
+    const reloaded = run(reset, { t: "loadStart", sessionId: "s1" }, { t: "loadDone", sessionId: "s1", show: true });
+    expect(shownView(reloaded).hubShare).toBeUndefined();
+  });
+
+  test("keryx's re-send during a session/load is the loaded session's state", () => {
+    const loading = run(twoHeld, { t: "released", sessionId: "s1" }, { t: "loadStart", sessionId: "s1" });
+    const done = run(said(loading, "s1", "shared"), { t: "loadDone", sessionId: "s1", show: true });
+    expect(shownView(done).hubShare?.state).toBe("shared");
+  });
+
+  test("a turn started from the Hub: its message is accepted and marked, the session is busy, then idle", () => {
+    const idle = run(twoHeld, { t: "updates", updates: [routed("s1", chunk("typed elsewhere", "user_message_chunk"))] });
+    expect(idle).toBe(twoHeld);
+    const started = run(twoHeld, { t: "updates", updates: [
+      routed("s1", hubTurn("started", "t1"), 5), routed("s1", chunk("From the Hub", "user_message_chunk")), routed("s1", chunk("Reply")),
+    ] });
+    expect(shownView(started).busy).toBe(true);
+    expect(sessionMarks(started, new Map()).s1?.busy).toBe(true);
+    expect(sessionMarks(started, new Map()).s2?.busy).toBe(false);
+    expect(started.convs.s1?.turnStartedAt).toBe(5);
+    expect(started.convs.s1?.items.map((i) => [i.kind, "text" in i ? i.text : "", "source" in i ? i.source : undefined]))
+      .toEqual([["user", "From the Hub", "hub"], ["agent", "Reply", undefined]]);
+    expect(pendingQueueSend(run(started, { t: "queueAdd", sessionId: "s1", text: "next" }).convs.s1!, false)).toBeNull();
+    // Another turn's end is not this one's.
+    expect(run(started, { t: "updates", updates: [routed("s1", hubTurn("finished", "t0"))] })).toBe(started);
+    const finished = run(started, { t: "updates", updates: [routed("s1", hubTurn("finished", "t1"))] });
+    expect(shownView(finished).busy).toBe(false);
+    // Idle again: text for the user is the window's own, as before the turn.
+    expect(run(finished, { t: "updates", updates: [routed("s1", chunk("late", "user_message_chunk"))] })).toBe(finished);
+  });
+
+  test("a finished with no started leaves the session idle, and a later turn still runs", () => {
+    const orphan = run(twoHeld, { t: "updates", updates: [routed("s1", hubTurn("finished", "t1"))] });
+    expect(orphan).toBe(twoHeld);
+    expect(run(twoHeld, { t: "updates", updates: [routed("s1", hubTurn("started", ""))] })).toBe(twoHeld);
+    const next = run(orphan, { t: "updates", updates: [routed("s1", hubTurn("started", "t2")), routed("s1", hubTurn("finished", "t2"))] });
+    expect(shownView(next).busy).toBe(false);
+    expect(next.convs.s1?.remoteTurn).toBeNull();
+  });
+
+  test("a Hub turn and a Telegram turn do not end each other, and a lost connection ends both", () => {
+    const telegram = (phase: string) => u({ sessionUpdate: "_keryx/telegram/turn", source: "telegram", phase, updateId: 1, generation: "g" });
+    const hub = run(twoHeld, { t: "updates", updates: [routed("s1", hubTurn("started", "t1")), routed("s1", telegram("finished"))] });
+    expect(shownView(hub).busy).toBe(true);
+    const tg = run(twoHeld, { t: "updates", updates: [routed("s1", telegram("started")), routed("s1", hubTurn("started", "t1")), routed("s1", hubTurn("finished", "t1"))] });
+    expect(tg.convs.s1?.remoteTurn?.source).toBe("telegram");
+    expect(shownView(run(hub, { t: "connectionReset" })).busy).toBe(false);
+    expect(shownView(run(hub, { t: "released", sessionId: "s1" })).busy).toBe(false);
+  });
+});

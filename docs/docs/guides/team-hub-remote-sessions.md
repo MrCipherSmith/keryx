@@ -219,7 +219,7 @@ Hub. Exiting the shell or switching its conversation also ends sharing.
 ## Share a Desktop session
 
 A session in Keryx Desktop can be shared with the Hub the same way. Sharing is
-off by default and is per session. Use the **Hub share** switch in the session
+off by default and is per session. Use the **Share session to Team Hub** switch in the session
 header, or type `/remote-control hub on` in the session. `/remote-control hub
 off` stops it and `/remote-control hub status` reports it. Sharing also ends
 when the session is released or the app's agent process stops.
