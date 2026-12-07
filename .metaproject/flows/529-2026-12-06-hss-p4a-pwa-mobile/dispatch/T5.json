@@ -1,0 +1,92 @@
+{
+ "contract_version": "1.0.0",
+ "run_id": "529",
+ "dispatch_id": "529-T5",
+ "orchestrator": "flow-orchestrator",
+ "target_skill": "task-implementer",
+ "task": {
+  "title": "Static install assets: manifest, icons, service worker, build embedding, static route, registration, unit tests",
+  "description": "Make the Hub web application installable. Follow slice 1 of plan.md exactly, including the service worker policy (allowlist of shell paths, cache writes only at install, navigation network-first with cache fallback only on a network failure, old caches deleted on activate) and the state × event matrix. Done means AC1, AC2, AC3, AC8 and AC9 hold and their verify commands pass. Write the tests first and watch them fail. The service worker tests (new file src/hub/web-pwa.test.ts, bun:test) evaluate the SHIPPED script — webAssets['/sw.js'].body — inside a simulated worker scope with stub caches, fetch and clients, and also the template with a second shell list to prove a different build yields a different script and cache name. Cover every request class AC2 names, one test each. Icons: render PNG files from the existing apps/hub-web/public/favicon.svg mark with the locally installed browser (Playwright library at /opt/homebrew/lib/node_modules/@playwright/mcp/node_modules/playwright, launch with channel 'chrome'; write the throwaway render script outside the repository, in /private/tmp/claude-502/s/946329288288/scratchpad) at 192, 512, a maskable 512 with a safe zone, and 180 for the touch icon; commit only the PNG files. The registration lives in its own small module called from apps/hub-web/src/main.tsx, runs only in a production build, and has a Vitest case in apps/hub-web/tests for AC8 (no serviceWorker in navigator; register rejects). Update apps/hub-web/README.md where it lists what the build embeds.",
+  "intent": "implement"
+ },
+ "acceptance_criteria": [
+  "- AC1: The Hub serves, as exact static GET routes with the existing security headers, a web manifest (name, start URL, standalone display, 192 px and 512 px icons), the icons with their exact bytes and image content type, and a service worker script; the application page links the manifest; an unknown path is still refused with 404 and no non-GET method reaches a static asset. [verify: exec `bun test src/hub/web.sso.test.ts src/hub/web-pwa.test.ts`]",
+  "- AC2: The shipped service worker writes to a cache only at install and only the application shell paths it was built with: for a request under `/hub/`, `/api`, `/mcp` or `/healthz`, for a WebSocket upgrade request, for any non-GET request, for a cross-origin request and for any path outside the shell list it never answers and never writes a cache entry; a redirected, non-OK or wrong-type response is not stored at install. · sensitive: mutation [verify: exec `bun test src/hub/web-pwa.test.ts`]",
+  "- AC3: A new deployment replaces the cached shell: a build whose shell differs produces a different service worker script and cache name, activation of the new worker deletes every cache of an earlier build, and an online page load takes the page from the network rather than from the cache. · sensitive: mutation [verify: exec `bun test src/hub/web-pwa.test.ts`]",
+  "- AC8: When the browser has no service worker support, or registration fails, the application loads and works as before and reports no error to the person using it. [verify: exec `bun run --cwd apps/hub-web test`]",
+  "- AC9: The embedded web assets are regenerated from the sources of this change and the source package still builds with the new static files. [verify: exec `bun scripts/build-hub-web.ts --check && bun test scripts/build-hub-web.test.ts scripts/package-team-hub.test.ts`]"
+ ],
+ "context_refs": [
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/context.md",
+   "kind": "context",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/plan.md",
+   "kind": "plan",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/acceptance-criteria.md",
+   "kind": "custom",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/resolved/T5.implement.json",
+   "kind": "custom",
+   "exists": true
+  }
+ ],
+ "files_to_read": [
+  "scripts/build-hub-web.ts",
+  "scripts/build-hub-web.test.ts",
+  "scripts/package-team-hub.ts",
+  "scripts/package-team-hub.test.ts",
+  "src/hub/server.ts (only the static asset branch near line 172)",
+  "src/hub/web.ts",
+  "src/hub/web.sso.test.ts",
+  "apps/hub-web/index.html",
+  "apps/hub-web/src/main.tsx",
+  "apps/hub-web/vite.config.ts",
+  "apps/hub-web/vitest.config.ts",
+  "apps/hub-web/tests/setup.ts",
+  "apps/hub-web/README.md",
+  "apps/hub-web/public/favicon.svg"
+ ],
+ "constraints": [
+  "Never edit flow.json.",
+  "Never edit frozen acceptance criteria.",
+  "resolved_context_file: .metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+  "Return a subagent-result; first line must be STATUS:.",
+  "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+  "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+  "Root: /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4a-pwa-mobile-57a4af. Before the first write run `cd /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4a-pwa-mobile-57a4af && pwd && git branch --show-current`; run every git command as `git -C /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4a-pwa-mobile-57a4af`.",
+  "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+  "Public repository: no secrets, no personal data, and never name an external product, vendor or project in code, comments, docs or test names.",
+  "Code search goes through `keryx ctx rg`; a shell hook refuses bare grep, rg, cat, head, tail, sed, find and heredocs that start with cat. Read files with your file-read tool and write files with your file-write tool.",
+  "Add no dependency. Use the runtime's and the browser's own capabilities.",
+  "Another worker is editing other files of apps/hub-web in this same checkout at the same time. Touch only the files of your task.",
+  "src/hub/server.ts: change only the existing static-asset branch (decode a base64 body); no new route, no header change, no other edit. Do not touch src/hub/contracts.ts or src/session/sync/. src/hub must not import from src/security.",
+  "Your files: scripts/build-hub-web.ts and its test, src/hub/server.ts (that branch), src/hub/web.sso.test.ts, src/hub/web-pwa.test.ts, src/hub/web-assets.generated.ts (via `bun run build:hub-web`), apps/hub-web/index.html, apps/hub-web/public/*, apps/hub-web/src/main.tsx plus one new registration module, one new Vitest case, apps/hub-web/README.md, and scripts/package-team-hub.ts only if AC9 requires it. Do not edit apps/hub-web/src/app/App.tsx, the i18n catalogs or any feature CSS.",
+  "You are the only worker allowed to run `bun run build:hub-web`. Run it last, then `bun scripts/build-hub-web.ts --check`.",
+  "The service worker file is plain JavaScript with no imports and no build step of its own; keep it small and readable. It must never call cache.put, cache.add or cache.addAll outside the install handler."
+ ],
+ "allowed_actions": [
+  "read",
+  "write",
+  "run-command",
+  "git"
+ ],
+ "output_contract": {
+  "schema": "subagent-result",
+  "artifact_path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/journal.md"
+ },
+ "budget": {
+  "max_output_tokens": null
+ },
+ "provenance": {
+  "created_at": "2026-12-06T23:37:29.287Z",
+  "created_by": "flow-orchestrator"
+ }
+}
