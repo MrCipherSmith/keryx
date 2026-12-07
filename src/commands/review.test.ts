@@ -1165,6 +1165,43 @@ test("in a keryx session, `review tier` prints the model of the category the dis
   }
 });
 
+test("`review tier` resolves an auto category from the class the plan assigned and names the class for the dispatcher", async () => {
+  const expert = { providerId: "ollama", modelId: "llama3.2" };
+  await configureUserRouting({
+    schemaVersion: 2,
+    classes: { expert: { candidates: [{ target: expert, enabled: true, priority: 1 }], selection: "priority", fallbackClasses: [] } },
+    categories: { review: { mode: "auto" } },
+  });
+  // The plan's class goes in as given: nothing is classified a second time from the tier's own signals.
+  await tierRouted("--model-class", "expert", "--json");
+  expect(process.exitCode).toBe(0);
+  const parsed = JSON.parse(logs.join("\n")) as {
+    model: Record<string, unknown>; model_class?: string;
+    routing: { decision: { recommendationSource: string; requestedClass?: string } };
+  };
+  expect(parsed.model).toMatchObject({ provider: expert.providerId, model: expert.modelId });
+  expect(parsed.routing.decision).toMatchObject({ recommendationSource: "task-signals", requestedClass: "expert" });
+  // The same class on the reviewer's spawn_subagent call makes the dispatcher resolve the same model.
+  expect(parsed.model_class).toBe("expert");
+
+  logs.length = 0;
+  errors.length = 0;
+  await tierRouted("--model-class", "deep", "--json");
+  expect(process.exitCode).toBe(1);
+  expect(errors.join("\n")).toContain("Invalid --model-class: deep");
+});
+
+test("a category that names its model prints no class: there is none for the dispatcher to repeat", async () => {
+  await configureUserRouting({
+    schemaVersion: 2,
+    categories: { review: { mode: "model", target: { providerId: "ollama", modelId: "llama3.2" } } },
+  });
+  await tierRouted("--model-class", "expert", "--json");
+  const parsed = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; model_class?: string };
+  expect(parsed.model).toMatchObject({ provider: "ollama", model: "llama3.2" });
+  expect(parsed.model_class).toBeUndefined();
+});
+
 test("the routing review category is the canonical selection, not the relative tier", async () => {
   await configureUserRouting({
     schemaVersion: 2,

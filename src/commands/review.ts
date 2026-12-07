@@ -163,7 +163,7 @@ import { contextUnknownLines } from "../harness/routing/context-guidance";
 import { resolveRoutingForRuntime, type RoutingDecisionReceipt } from "../harness/routing/routing-runtime";
 import { buildCatalogRoutingSnapshot, catalogRoutingRevision, estimateModelCostUsd } from "../harness/routing/snapshot-adapter";
 import type { RoutingRequest, RoutingRequirements } from "../harness/routing/routing-request";
-import { modelRefKey, type ModelRef } from "../harness/routing/model-class";
+import { MODEL_CLASSES, isModelClass, modelRefKey, type ModelClass, type ModelRef } from "../harness/routing/model-class";
 import { inspectProviderRoutingFacts, routingPolicyRevision } from "../harness/routing/provider-facts";
 import { RoutingBudgetLedger, type RoutingBudgetReservation } from "../harness/routing/routing-budget";
 import { appendRoutingJournal } from "../harness/routing/routing-journal";
@@ -601,6 +601,7 @@ const BLAST_RADIUS_FLAGS = [
 
 const TIER_FLAGS = [
   "--desk-tier",
+  "--model-class",
   "--help",
   "-h",
   "--scope",
@@ -1742,6 +1743,8 @@ async function resolveReviewRouting(
   sharedBudget?: RoutingBudgetLedger,
   override?: DeskReviewModel,
   category: "review" | "subagents" = "review",
+  /** The class the plan already assigned this dispatch; with it nothing is classified here. */
+  planned?: ModelClass,
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
   const env = envWithSavedApiKeys();
@@ -1792,8 +1795,9 @@ async function resolveReviewRouting(
     baseline,
     requirements,
     ...(override ? { userOverride: { mode: "model" as const, target: { providerId: override.provider, modelId: override.model } } } : {}),
+    ...(planned ? { recommendation: { modelClass: planned, source: "task-signals" as const } } : {}),
   };
-  if (!override && routingConfig.categories[category].mode === "auto") {
+  if (!override && !planned && routingConfig.categories[category].mode === "auto") {
     const budget = sharedBudget ?? new RoutingBudgetLedger({
       configUsd: routingConfig.execution.maxEstimatedCostUsd,
       unknownCost: routingConfig.execution.unknownCost,
@@ -1861,9 +1865,10 @@ async function applyReviewRoutingCategory(
   pool: readonly DeskReviewModel[] = [],
   adaptiveFallback = false,
   category: "review" | "subagents" = "review",
+  planned?: ModelClass,
 ): Promise<ReviewRoutingResult> {
   const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
-    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category,
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned,
   );
   let receipt = await resolve(pool[0]);
   for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
@@ -1924,6 +1929,13 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   if (requestedTier !== undefined && (!options || !["deep", "standard", "light"].includes(requestedTier))) {
     throw new Error("--desk-tier requires an active Desktop launch and a registered tier.");
   }
+  // In `auto` the category's model follows a model class. The dispatcher takes that class from the caller
+  // (`spawn_subagent` `model_class`), so a class the plan already assigned (`review next --json` `modelClass`) is
+  // resolved here as given instead of being classified a second time from other inputs.
+  const plannedClass = optionValue(args, "--model-class");
+  if (plannedClass !== undefined && !isModelClass(plannedClass)) {
+    throw new Error(`Invalid --model-class: ${plannedClass}. Expected one of ${MODEL_CLASSES.join(", ")}.`);
+  }
   const tierDecision = decideDispatchModel(session, signals, []);
   const deskTier = requestedTier === "deep" || requestedTier === "standard" || requestedTier === "light" ? requestedTier : undefined;
   // A review that runs as a turn in a live session: its host bound the operator's launch settings to this command, and
@@ -1950,7 +1962,11 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     pool,
     launch?.adaptive === true,
     category,
+    plannedClass,
   );
+  // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
+  // same one: without it the dispatcher classifies the task text on its own and may pick another model.
+  const modelClass = routed && routing.decision.recommendationSource !== "none" ? routing.decision.requestedClass : undefined;
   const notices = [...settings.notices, ...routeNotices,
     // Said only when it changes the answer: the operator set Review apart from Subagents and this review does not use it.
     ...(category === "subagents" && JSON.stringify(routingConfig.categories.review) !== JSON.stringify(routingConfig.categories.subagents)
@@ -1974,6 +1990,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify({
       model: block,
+      ...(modelClass !== undefined ? { model_class: modelClass } : {}),
       routing,
       ...(notices.length > 0 ? { notices } : {}),
     }, null, 2));
@@ -1997,6 +2014,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     console.log(`provider: ${decision.provider}`);
     console.log(`model: ${decision.model}`);
     console.log(`routed: true (routing decision ${routing.decision.decisionId})`);
+    if (modelClass !== undefined) console.log(`model_class: ${modelClass} (pass it as \`model_class\` on this reviewer's spawn_subagent call)`);
     console.log(`routing_assignment: ${routing.decision.assignmentSource}`);
     console.log(`routing_recommendation: ${routing.decision.recommendationSource}`);
   } else if (routingRefused === true) {
@@ -5346,7 +5364,7 @@ function printTierHelp(): void {
 
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
                     [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
-                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise]
+                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise] [--model-class <class>]
                     [--session-provider <id>] [--session-model <id>]
                     [--from-shell-config] [--catalog <file|->] [--json]
 
@@ -5816,7 +5834,7 @@ Usage:
                       [--reviewers a,b] [--parallel <n>] [--outstanding <n>] [--full]
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
                     [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
-                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise]
+                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise] [--model-class <class>]
                     [--session-provider <id>] [--session-model <id>]
                     [--catalog <file|->] [--json]
 ${COMMENTS_USAGE}
