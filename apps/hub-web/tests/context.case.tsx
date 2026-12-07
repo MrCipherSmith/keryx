@@ -130,6 +130,89 @@ it('keeps specification search and returns focus to the same card after reading 
   }
 });
 
+const kindDocuments = (kinds: string[]) => kinds.map(kind => ({ ...document, id: kind, path: `shared/${kind}-page.md`, kind }));
+const kindFilters = async () => within(await screen.findByRole('group', { name: en.kind })).getAllByRole('button').map(button => button.textContent);
+
+it('offers one filter per kind the loaded documents hold and narrows the list to the chosen kind', async () => {
+  mocks.location.documentId = undefined;
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: kindDocuments(['decision', 'skill', 'rule', 'memory', 'wiki', 'spec']) } : project,
+  ));
+  await mount(<DocumentsView />);
+  await screen.findByRole('button', { name: /shared\/rule-page/ });
+  expect(await kindFilters()).toEqual([en.all, en.specifications, en.wiki, en.memory, en.rules, en.skills, en.decisions]);
+  fireEvent.click(screen.getByRole('button', { name: en.rules }));
+  expect(screen.getByRole('button', { name: en.rules })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getAllByRole('button', { name: /shared\/.+-page/ }).map(row => within(row).getByText(/^shared\//).textContent)).toEqual(['shared/rule-page.md']);
+});
+
+it('shows only the earlier filters for a Hub that holds specifications and wiki alone', async () => {
+  mocks.location.documentId = undefined;
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: kindDocuments(['wiki', 'spec']) } : project,
+  ));
+  await mount(<DocumentsView />);
+  await screen.findByRole('button', { name: /shared\/wiki-page/ });
+  expect(await kindFilters()).toEqual([en.all, en.specifications, en.wiki]);
+});
+
+it('keeps the pressed filter of a selected kind after its last document disappears', async () => {
+  mocks.location.documentId = undefined;
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: kindDocuments(['wiki', 'rule']) } : project,
+  ));
+  const { client } = await mount(<DocumentsView />);
+  fireEvent.click(await screen.findByRole('button', { name: en.rules }));
+  client.setQueryData([1, 'p', 'documents'], { documents: kindDocuments(['wiki']) });
+  expect(await screen.findByText(en.documentNoMatches)).toBeVisible();
+  expect(await kindFilters()).toEqual([en.all, en.wiki, en.rules]);
+  expect(screen.getByRole('button', { name: en.rules })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('shows a document of a kind this bundle does not know under its raw kind instead of failing the view', async () => {
+  mocks.location.documentId = undefined;
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: kindDocuments(['wiki', 'runbook', 'toString']) } : project,
+  ));
+  function TestRoute() {
+    const [documentId, setDocumentId] = useState<string>();
+    mocks.location.documentId = documentId;
+    mocks.navigate.mockImplementation((patch: { documentId?: string }) => setDocumentId(patch.documentId));
+    return <DocumentsView />;
+  }
+  await mount(<TestRoute />);
+  expect(await screen.findByRole('button', { name: /shared\/runbook-page/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /shared\/toString-page/ })).toBeVisible();
+  // The filter row offers the kinds the bundle can name; the unknown ones stay reachable under All and by search.
+  expect(await kindFilters()).toEqual([en.all, en.wiki]);
+  fireEvent.change(screen.getByLabelText(en.searchDocuments), { target: { value: 'runbook' } });
+  expect(screen.getAllByRole('button', { name: /shared\/.+-page/ }).map(row => within(row).getByText(/^shared\//).textContent)).toEqual(['shared/runbook-page.md']);
+  fireEvent.click(screen.getByRole('button', { name: /shared\/runbook-page/ }));
+  expect(await within(await screen.findByRole('article')).findByText(`runbook · ${en.version} 4`)).toBeVisible();
+});
+
+it.each([
+  ['spec', en.specification], ['wiki', en.wiki], ['memory', en.memory], ['rule', en.rule], ['skill', en.skill], ['decision', en.decision],
+])('labels an open %s document with its own kind', async (kind, label) => {
+  mocks.location.documentId = kind;
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: kindDocuments(['spec', 'wiki', 'memory', 'rule', 'skill', 'decision']) } : project,
+  ));
+  await mount(<DocumentsView />);
+  expect(await within(await screen.findByRole('article')).findByText(`${label} · ${en.version} 4`)).toBeVisible();
+});
+
+it('finds a document by the translated name of its kind', async () => {
+  mocks.location.documentId = undefined;
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: kindDocuments(['wiki', 'memory', 'skill']) } : project,
+  ));
+  const { i18n } = await mount(<DocumentsView />);
+  await i18n.changeLanguage('ru');
+  fireEvent.change(await screen.findByLabelText(ru.searchDocuments), { target: { value: ru.skill } });
+  expect(screen.getAllByRole('button', { name: /shared\/.+-page/ }).map(row => within(row).getByText(/^shared\//).textContent)).toEqual(['shared/skill-page.md']);
+});
+
 it('renders highlighted, numbered source safely and copies the complete revision text', async () => {
   const source = '\uFEFFconst text = "<img src=x onerror=alert(1)>";\r\n// ' + 'x'.repeat(128_000);
   const file = {

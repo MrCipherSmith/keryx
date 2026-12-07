@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-logic",
+  "wave": 2,
+  "waves": 2,
+  "slices": [
+    "slice-02"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-02",
+      "path": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p7-metaproject-kinds-0fe1cf/.metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/slices/slice-02.diff",
+      "bytes": 127517
+    }
+  ],
+  "result": "raw/review-logic-w2.txt",
+  "tier": "strong",
+  "tierReason": "Broad assigned source changes require deeper analysis.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+}

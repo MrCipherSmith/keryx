@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubConnector } from "./connector";
+import { HubSyncError, mergeContext } from "./context-sync";
 import type { ContextResponse, HubDocument } from "./contracts";
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -95,6 +96,29 @@ for (const [name, mutate] of invalidResponses) test(`invalid context: ${name} pr
     });
 });
 
+// The client cache validates kinds through the same closed list the Hub imports by.
+const kindDocument = (kind: string): HubDocument => ({ ...document(kind, `# ${kind} page`), path: `shared/${kind}.md`, kind: kind as HubDocument["kind"] });
+test("mergeContext accepts a response whose manifest and documents carry every shared kind", () => {
+    const documents = ["wiki", "spec", "memory", "rule", "skill", "decision"].map(kindDocument);
+    const merged = mergeContext(snapshot(1, documents), undefined, "p");
+    expect(merged.manifest.map(entry => entry.kind)).toEqual(["wiki", "spec", "memory", "rule", "skill", "decision"]);
+    expect(merged.documents).toEqual(documents);
+    const revised = { ...kindDocument("decision"), content: "# decision revised", contentDigest: hash("# decision revised"), version: 2 };
+    const next = mergeContext({ ...snapshot(2, [revised], false), manifest: snapshot(2, documents.map(doc => doc.id === revised.id ? revised : doc)).manifest }, merged, "p");
+    expect(next.revision).toBe(2);
+    expect(next.documents.map(doc => [doc.kind, doc.version])).toEqual([["wiki", 1], ["spec", 1], ["memory", 1], ["rule", 1], ["skill", 1], ["decision", 2]]);
+});
+for (const [name, mutate] of [
+    ["document", (r: ContextResponse) => ({ ...r, documents: [{ ...r.documents[0], kind: "code" }] })],
+    ["manifest entry", (r: ContextResponse) => ({ ...r, manifest: [{ ...r.manifest[0], kind: "code" }] })],
+    ["document and manifest entry", (r: ContextResponse) => ({ ...r, documents: [{ ...r.documents[0], kind: "note" }], manifest: [{ ...r.manifest[0], kind: "note" }] })],
+] as const) test(`mergeContext rejects an unknown kind on a ${name} as invalid-context`, () => {
+    let thrown: unknown;
+    try { mergeContext(mutate(snapshot(1, [kindDocument("memory")])), undefined, "p"); } catch (error) { thrown = error; }
+    expect(thrown).toBeInstanceOf(HubSyncError);
+    expect(thrown).toMatchObject({ code: "invalid-context" });
+});
+
 test("a delta without prior cache fails instead of creating a partial snapshot", async () => {
     await fixture(async ({ connector, cachePath, respond }) => {
         respond(() => Response.json(snapshot(1, [document()], false)));
@@ -143,6 +167,25 @@ test("watch immediately syncs, waits after completed cycles, and stops without a
         expect(sleeps).toEqual([15, 15]);
         expect(requests.length).toBe(2);
         expect(events.map(e => e.state)).toEqual(["updated", "unchanged", "stopped"]);
+    });
+});
+
+// AC5: the watch loop is the same transaction as a one-shot sync, so a new kind reaches the cache in one cycle.
+test("one watch cycle merges a document of a new kind into the cache and reports the higher revision", async () => {
+    const watch = await watcher();
+    await fixture(async ({ connector, cachePath, requests, respond }) => {
+        expect((await connector.sync()).revision).toBe(1);
+        const rule = kindDocument("rule");
+        respond(() => Response.json({ ...snapshot(2, [document(), rule], false), documents: [rule] }));
+        const controller = new AbortController();
+        const events: { state: string; revision?: number }[] = [];
+        await watch({ connector, signal: controller.signal, onEvent: event => events.push(event), sleep: async () => { controller.abort(); } });
+        expect(events).toEqual([{ state: "updated", revision: 2 }, { state: "stopped", revision: 2 }]);
+        expect(requests.map(request => request.searchParams.get("after"))).toEqual([null, "1"]);
+        const cached = JSON.parse(await readFile(cachePath, "utf8")) as { revision: number; documents: HubDocument[] };
+        expect(cached.revision).toBe(2);
+        expect(cached.documents).toEqual([document(), rule]);
+        expect(cached.documents.map(entry => entry.kind)).toEqual(["wiki", "rule"]);
     });
 });
 

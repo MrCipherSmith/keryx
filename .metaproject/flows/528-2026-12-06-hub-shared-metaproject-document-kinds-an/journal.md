@@ -1,0 +1,39 @@
+# Flow Journal
+
+- 2026-12-06T22:02:02.945Z - flow created
+- 2026-12-06T22:04:11.297Z - task-done: T1: Collect remaining context
+- 2026-12-06T22:04:11.642Z - task-done: T2: Implement per plan
+- 2026-12-06T22:04:12.006Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-06T22:04:12.353Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-06T22:04:12.684Z - task-added: T5: Shared document kinds, Hub validation, cache validation, MCP text
+- 2026-12-06T22:04:13.014Z - task-added: T6: Connector import roots, injected secret scan, CLI wiring
+- 2026-12-06T22:04:13.352Z - task-added: T7: Two-checkout sync proof, index pointer, Hub web kind labels
+- 2026-12-06T22:04:13.697Z - task-added: T8: Specification section 8, CLI reference and connector docs
+- 2026-12-06T22:04:14.040Z - task-added: T9: Targeted tests, typecheck and web bundle check
+- 2026-12-06T22:04:14.366Z - task-added: T10: Review-orchestrator round and fixes
+- 2026-12-06T22:04:15.017Z - frozen: 10 criteria; checksum recorded
+- 2026-12-06T22:04:15.348Z - started
+- 2026-12-06T22:04:22.101Z - task-attempt: T5: started (attempt 1) — 528-T5
+- 2026-12-06T22:10:26.879Z - task-done: T5: Shared document kinds, Hub validation, cache validation, MCP text
+- 2026-12-06T22:10:27.483Z - task-attempt: T6: started (attempt 1) — 528-T6
+- 2026-12-06T22:20:20.079Z - task-done: T6: Connector import roots, injected secret scan, CLI wiring
+- 2026-12-06T22:20:20.686Z - task-attempt: T7: started (attempt 1) — 528-T7
+- 2026-12-06T22:21:10.517Z - task-attempt: T8: started (attempt 1) — 528-T8
+- 2026-12-06 - orchestrator: pre-answered questions come from the dispatching session: execution metrics no; first-green gate takes the standard review; completion is a pull request opened against docs/hub-session-sync, not merged, no flow complete.
+- 2026-12-06 - T5 DONE. Choices accepted: importKindForPath returns { kind, accepted } or undefined; a root matches only strictly below it; extensions are case-sensitive; wiki to decision keep-kind exception is one-directional. openapi.json regenerated from workOpenApi (no generator script exists).
+- 2026-12-06 - T6 DONE_WITH_CONCERNS. (1) entropy backend not forced on: decided to force the secrets policy and the rules backend, and leave entropy to the project configuration; follow-up sent with T7. (2) docs still describe the old import: covered by T8. (3) client-command test written after the code: accepted, it pins the wiring. Sanity scan of this repository: 353 documents, 7 memory documents would be withheld by secrets.high-entropy; not inspected. Symlink anywhere under a walked root still aborts the whole import (existing guarantee, now over larger trees).
+- 2026-12-06T22:28:21.520Z - task-done: T7: Two-checkout sync proof, index pointer, Hub web kind labels
+- 2026-12-06T22:28:36.584Z - task-done: T8: Specification section 8, CLI reference and connector docs
+- 2026-12-06T22:28:42.538Z - task-attempt: T9: started (attempt 1) — orchestrator verification
+- 2026-12-06T22:32:14.587Z - task-done: T9: Targeted tests, typecheck and web bundle check
+- 2026-12-06T22:32:14.916Z - task-attempt: T10: started (attempt 1) — review round 1
+- 2026-12-06T22:42:02.709Z - task-done: T10: Review-orchestrator round and fixes
+- 2026-12-06T22:42:03.010Z - task-added: T11: Fix round 1 review findings: two majors and cheap minors
+- 2026-12-06T22:42:03.339Z - task-added: T12: Docs for the round 1 fixes
+- 2026-12-06 - T7 DONE_WITH_CONCERNS. (1) forcing backends.rules.enabled gates nothing: no code reads the flag; removed in T11. (2) typecheck inside apps/hub-web fails on src/review/board-badges.ts, a file this branch does not touch; the root typecheck passes. T8 DONE: the Hub web context view was left out of specification 8.6; added in T12.
+- 2026-12-07 - T10 review round 1 (package .metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync): ten reviewers, 28 findings: blocker 0, major 2, minor 13, info 13. Majors, both checked against the source by the orchestrator: (a) regression: MachineContextSync.read caps the whole manifest at 32 KiB, which the new kinds exceed; (b) logic: an updated client importing into a Hub on the previous build is refused whole with a bare invalid-kind. Not run: layout as a separate reviewer, verifier and premise waves, mutation pass, any rendered measurement of the web view.
+- 2026-12-07 - decisions for T11/T12: (a) fix inside src/lib/hub-machine/context.ts only (compact manifest, then truncated with a flag and total); a filter or paging parameter on hub_context belongs to the session lane and is a follow-up. (b) no fallback upload: the Hub is updated first, the client error says so. Symlinks: never followed; a symlink no kind would import is skipped, a symlink at an importable path or a symlinked directory still stops the import. The wiki to decision exception is limited to .metaproject/wiki/decisions/. Unreviewed rule and skill documents stay served in context; any future installer must require approval accepted.
+- 2026-12-06T22:43:19.882Z - task-attempt: T11: started (attempt 1) — fix worker dispatched
+- 2026-12-06T22:43:20.204Z - task-attempt: T12: started (attempt 1) — docs worker dispatched
+- 2026-12-06T22:59:19.543Z - task-done: T11: Fix round 1 review findings: two majors and cheap minors
+- 2026-12-06T22:59:19.933Z - task-done: T12: Docs for the round 1 fixes

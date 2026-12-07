@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat as statFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, relative } from "node:path";
 import { revisionOperand } from "../lib/git-revision";
 import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
-import type { CodeRevision, Delivery, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
+import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
+import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
 import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
 export type HubBinding = {
     url: string;
@@ -15,6 +16,24 @@ export type HubBinding = {
     lastRevisionId?: string;
     lastAppliedRevisionId?: string;
 };
+type ImportDocument = { path: string; kind: HubDocumentKind; content: string };
+/**
+ * Secret scan of one document about to be uploaded: the policy ids it matched, empty when clean. Injected, because the Team Hub
+ * package ships `src/hub` alone and holds no security module.
+ */
+export type HubDocumentScanner = (document: ImportDocument) => Promise<{ policies: string[] }>;
+/** A document an import did not upload. Carries the path and policy ids only, never content or a matched value. */
+export type HubWithheldDocument = { path: string; kind: HubDocumentKind; reason: "secret-finding" | "scan-failed"; policies: string[] };
+export type HubImportResult = { imported: number; proposals: number; withheld: HubWithheldDocument[] };
+/** A Hub answer outside 2xx: its HTTP status and the error code of its body, when it sent one. */
+export class HubRequestError extends Error {
+    constructor(readonly status: number, readonly code: string | undefined, message: string) {
+        super(message);
+        this.name = "HubRequestError";
+    }
+}
+/** Roots no other root contains: walking each once reaches every nested root's files exactly once. */
+const OUTERMOST_IMPORT_ROOTS = HUB_IMPORT_ROOTS.map(entry => entry.root).filter(root => !HUB_IMPORT_ROOTS.some(other => root.startsWith(`${other.root}/`)));
 type HubConnectionStatus =
     | { ok: true; connection: Pick<HubBinding, "url" | "projectId" | "checkoutId"> | null }
     | { ok: false; error: "unreadable-binding" | "invalid-binding" };
@@ -30,6 +49,8 @@ type Options = {
     checkoutIndex?: boolean;
     /** Extra headers on the context read only (an edge service token); held in memory, never written to the binding or cache. */
     accessHeaders?: Readonly<Record<string, string>>;
+    /** Required by `importDocuments`: without it no document leaves the checkout. */
+    scanDocument?: HubDocumentScanner;
 };
 const digest = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 async function atomic(path: string, value: unknown) {
@@ -141,11 +162,12 @@ export class HubConnector {
         });
         const result = await response.json() as T & {
             error?: {
+                code?: unknown;
                 message: string;
             };
         };
         if (!response.ok)
-            throw Error(`Hub ${response.status}: ${result.error?.message ?? "request failed"}`);
+            throw new HubRequestError(response.status, typeof result.error?.code === "string" ? result.error.code : undefined, `Hub ${response.status}: ${result.error?.message ?? "request failed"}`);
         return result;
     }
     async connect(url: string, projectId: string): Promise<HubBinding> {
@@ -183,42 +205,30 @@ export class HubConnector {
     private cache(binding: HubBinding) {
         return join(this.options.cacheRoot ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "keryx", "hub"), digest(`${binding.url}/${binding.projectId}`));
     }
-    async importDocuments(): Promise<{
-        imported: number;
-        proposals: number;
-    }> {
+    /** Uploads the documents below the import roots that pass the secret scan; `imported` counts uploaded documents only. */
+    async importDocuments(): Promise<HubImportResult> {
+        const scanDocument = this.options.scanDocument;
+        if (!scanDocument)
+            throw Error("Hub import needs the secret scan of the full Keryx installation; no document was read or sent");
         const binding = await this.binding();
-        const documents: {
-            path: string;
-            kind: "wiki" | "spec";
-            content: string;
-        }[] = [];
-        for (const root of ["openspec/specs", "openspec/changes", ".metaproject/wiki"]) {
-            const walk = async (path: string): Promise<void> => {
-                const stat = await exists(join(this.cwd, path));
-                if (!stat)
-                    return;
-                if (stat.isSymbolicLink())
-                    throw Error("Import symlinks are unsupported");
-                const canonical = await realpath(join(this.cwd, path));
-                if (relative(await realpath(this.cwd), canonical).startsWith(".."))
-                    throw Error("Import root escapes checkout");
-                if (stat.isDirectory()) {
-                    for (const name of (await readdir(join(this.cwd, path))).sort())
-                        await walk(`${path}/${name}`);
-                }
-                else if (stat.isFile() && path.endsWith(".md")) {
-                    safeHubPath(path);
-                    if (stat.size > 1024 * 1024)
-                        throw Error("Document exceeds 1 MiB");
-                    if (documents.length >= 10000)
-                        throw Error("Import exceeds 10000 documents");
-                    documents.push({
-                        path, kind: root.startsWith("openspec") ? "spec" : "wiki", content: await readFile(join(this.cwd, path), "utf8")
-                    });
-                }
-            };
-            await walk(root);
+        const collected = await this.collectImportDocuments();
+        const documents: ImportDocument[] = [];
+        const withheld: HubWithheldDocument[] = [];
+        // Every document is scanned before the first request, one at a time: the scan is CPU work, not I/O to fan out.
+        for (const document of collected) {
+            let policies: string[];
+            try {
+                policies = [...(await scanDocument(document)).policies];
+            }
+            catch {
+                // An unscanned document is never uploaded; the failure is reported per document, without the scanner's own text.
+                withheld.push({ path: document.path, kind: document.kind, reason: "scan-failed", policies: [] });
+                continue;
+            }
+            if (policies.length)
+                withheld.push({ path: document.path, kind: document.kind, reason: "secret-finding", policies });
+            else
+                documents.push(document);
         }
         let project = await this.request<Project>(`/projects/${binding.projectId}`);
         let proposals = 0;
@@ -243,11 +253,58 @@ export class HubConnector {
             }
             const response = await this.request<ImportResponse>(`/projects/${binding.projectId}/import`, {
                 expectedVersion: project.version, sourceRevision, documents: batch
+            }).catch((error: unknown) => {
+                // A Hub on an earlier build knows fewer kinds. Mixed versions are not supported: no fallback upload, the Hub is updated first.
+                if (error instanceof HubRequestError && error.code === "invalid-kind")
+                    throw Error(`The Hub does not accept this client's document kinds (${HUB_DOCUMENT_KINDS.join(", ")}); update the Hub before importing`, { cause: error });
+                throw error;
             });
             project = response.project;
             proposals += response.proposals.length;
         }
-        return { imported: documents.length, proposals };
+        return { imported: documents.length, proposals, withheld };
+    }
+    private async collectImportDocuments(): Promise<ImportDocument[]> {
+        const documents: ImportDocument[] = [];
+        // Resolved once per import: the checkout does not move while it is walked.
+        const checkout = await realpath(this.cwd);
+        const assertContained = async (file: string) => {
+            if (relative(checkout, await realpath(file)).startsWith(".."))
+                throw Error("Import root escapes checkout");
+        };
+        const walk = async (path: string): Promise<void> => {
+            const file = join(this.cwd, path);
+            const stat = await exists(file);
+            if (!stat)
+                return;
+            if (stat.isSymbolicLink()) {
+                // A link is never followed or read. One that no kind would import (a helper file beside a skill) is passed over;
+                // one whose path would be imported, and any link to a directory, would silently drop documents, so it is refused.
+                if (!importKindForPath(path)?.accepted && !(await statFile(file).then(linked => linked.isDirectory(), () => false)))
+                    return;
+                throw Error(`Import symlinks are unsupported: ${path}`);
+            }
+            if (stat.isDirectory()) {
+                await assertContained(file);
+                for (const name of (await readdir(file)).sort())
+                    await walk(`${path}/${name}`);
+                return;
+            }
+            // Kind and extension first: most files below a root are not documents and need no further I/O.
+            const target = stat.isFile() ? importKindForPath(path) : undefined;
+            if (!target?.accepted)
+                return;
+            await assertContained(file);
+            safeHubPath(path);
+            if (stat.size > 1024 * 1024)
+                throw Error("Document exceeds 1 MiB");
+            if (documents.length >= 10000)
+                throw Error("Import exceeds 10000 documents");
+            documents.push({ path, kind: target.kind, content: await readFile(file, "utf8") });
+        };
+        for (const root of OUTERMOST_IMPORT_ROOTS)
+            await walk(root);
+        return documents;
     }
     private async validateMetaIndex(): Promise<void> {
         const meta = await exists(dirname(this.bindingPath));
@@ -316,7 +373,8 @@ export class HubConnector {
         const before = (await exists(index)) ? await readFile(index, "utf8") : "# Metaproject Index\n";
         const begin = "<!-- keryx:hub:begin -->";
         const end = "<!-- keryx:hub:end -->";
-        const block = `${begin}\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nHub context is canonical; imported pages are unreviewed until human approval.\n${end}`;
+        // The kinds line follows the closed list; a block written before it existed differs in text and is replaced in place below.
+        const block = `${begin}\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nThe cache holds shared documents of these kinds: ${HUB_DOCUMENT_KINDS.join(", ")}.\nHub context is canonical; imported pages are unreviewed until human approval.\n${end}`;
         let text: string;
         if (before.includes(begin)) {
             const first = before.indexOf(begin), last = before.indexOf(end, first);
