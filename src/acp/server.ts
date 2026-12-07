@@ -2086,10 +2086,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (routingRefresh) return routingRefresh;
     const now = Date.now();
     const retryAge = routingRefreshFailedAt === undefined ? Infinity : now - routingRefreshFailedAt;
-    if (!routingRefreshNeeded && (
-      (retryAge >= 0 && retryAge < 10_000) ||
-      (routingProviders && routingProviders.length > 0 && routingProviders.every(provider => freshRoutingProvider(provider, now)))
-    )) return Promise.resolve();
+    // Only a recent failure skips the load. Rows held here that are still within the availability window do not: the
+    // catalogue is a cache shared with other keryx processes, and one of them (a forced refresh, a command this
+    // session ran) may have written a newer one since. The loader serves a fresh cache from disk without a network
+    // call, so a route is decided on the catalogue as it is now, the same one `keryx review tier` reads when it plans.
+    if (!routingRefreshNeeded && retryAge >= 0 && retryAge < 10_000) return Promise.resolve();
     const force = routingRefreshNeeded || routingForceRetry;
     routingRefreshNeeded = false;
     return routingRefresh = Promise.resolve().then(() => load(force)).then(providers => {
