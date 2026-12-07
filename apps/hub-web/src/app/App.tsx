@@ -522,7 +522,7 @@ function Shell({
               <Menu size={18} />
             </button>
             <div className="workspace-breadcrumb">
-              <FolderKanban size={16} aria-hidden="true" />
+              <FolderKanban className="workspace-breadcrumb-lead" size={16} aria-hidden="true" />
               {/* Below 400 px a selected project needs the room: the label gives way to the icon, the control stays. */}
               <button
                 type="button"

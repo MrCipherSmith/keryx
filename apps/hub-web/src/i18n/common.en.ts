@@ -8,11 +8,11 @@ export default {
   statements: {
    stored: "For each session listed under “Sessions” the Hub stores, in its own database, the session record, the message history, run events and approvals.",
    queued: "The Hub also stores messages that wait in the queue, and the records of operations and of commands sent to the machine; these records contain the text of messages.",
-   shells: "A running shell shared with a project is held in the memory of the Hub server while it is shared, not in its database. The same people can read its messages.",
+   shells: "A running shell shared with a project is held in the memory of the Hub server while it is shared, not in its database.",
    readers: "Anyone signed in to this Hub as a person, with the operator or reviewer role, can read the sessions and the shared running shells of the projects they can open.",
    shared: "A shared access token is one identity for everyone who holds it: the Hub cannot tell those people apart, and each of them can read what any signed-in person can read.",
    machines: "The credential of an enrolled machine can read the session record and the operation receipts of the sessions that machine hosts. It cannot read their message history from the Hub, nor the sessions of other machines.",
-   agents: "An agent credential cannot read these sessions: the Hub answers session reads only to a signed-in person.",
+   agents: "An agent credential cannot read these sessions or shared running shells.",
    host: "Whoever runs the Hub server, the person or organisation that can reach its database and backups, can read everything it stores, with or without a Hub account.",
   },
  },

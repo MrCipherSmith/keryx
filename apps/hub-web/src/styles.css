@@ -219,17 +219,20 @@
   }
   /* A 320 px header leaves the project name about 26 px beside the "Projects /" prefix. Below 400 px the prefix
      becomes its icon: the name gets the room, and the control, the only way to the list of projects at this width,
-     stays. Its padding is taken back by the margin, so the touch area grows and the layout does not. */
+     stays. Its padding is taken back by the margin, so the touch area is 44 by 44 and the layout does not grow; the area
+     extends over the hidden separator and the start of the name, which is not a control. The plain folder icon in front
+     of it would repeat the icon inside the control, so it is not shown here. */
   @media (max-width: 399px) {
     .workspace-breadcrumb-root {
-      padding: 14px 4px;
-      margin: -14px -4px;
+      padding: 14px 24px 14px 4px;
+      margin: -14px -24px -14px -4px;
     }
     .workspace-breadcrumb-root .workspace-breadcrumb-root-icon {
       display: block;
     }
     .workspace-breadcrumb-root .workspace-breadcrumb-root-label,
-    .workspace-breadcrumb-separator {
+    .workspace-breadcrumb-separator,
+    .workspace-breadcrumb-lead:has(+ .workspace-breadcrumb-root) {
       display: none;
     }
   }

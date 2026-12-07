@@ -4,8 +4,9 @@ import { ShieldQuestion, X } from "lucide-react";
 import { Button } from "../components/ui";
 
 /** Keys under `dataAccess.statements`, in reading order; a later phase appends its own.
- * The facts behind the sentences are pinned by src/hub/data-access-statement.test.ts. */
-export const dataAccessStatements = ["stored", "queued", "shells", "readers", "shared", "machines", "agents", "host"] as const;
+ * src/hub/data-access-statement.test.ts pins the roles, the shared identities and that an agent credential and a bare
+ * token get no session read; the other sentences were checked by reading the Hub code and have no test. */
+export const dataAccessStatements = ["stored", "queued", "readers", "shells", "shared", "machines", "agents", "host"] as const;
 
 export function DataAccessStatement() {
   const { t } = useTranslation("common");
@@ -33,9 +34,16 @@ export function DataAccessStatement() {
       setOpen(false);
       trigger.current?.focus();
     };
+    // Focus that arrives outside the panel closes it, also when it came from the page and not from inside the panel.
+    const closeOnFocusElsewhere = (event: FocusEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target))
+        setOpen(false);
+    };
     document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
+    document.addEventListener("focusin", closeOnFocusElsewhere);
     return () => {
+      document.removeEventListener("focusin", closeOnFocusElsewhere);
       document.removeEventListener("pointerdown", closeOutside);
       document.removeEventListener("keydown", closeOnEscape);
     };

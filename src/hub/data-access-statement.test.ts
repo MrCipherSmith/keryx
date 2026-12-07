@@ -1,5 +1,8 @@
 /** Tripwire for the "who can read session data" statement of the Hub web application. The statement is prose in two
- * catalogs and cannot follow the code by itself, so the facts it relies on are pinned here against the running Hub. */
+ * catalogs and cannot follow the code by itself, so some of the facts it relies on are pinned
+ * here against the running Hub: the roles of people, the identity behind a shared token, and that an agent credential or a
+ * bare token gets no session read. What is stored, what a machine credential reads and where a shared shell is held were
+ * checked by reading the code and are not pinned. */
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -53,7 +56,7 @@ describe("facts behind the data access statement", () => {
       }
     })));
 
-  test("session reads are answered only to a signed-in person: not to an agent credential and not to a bare token", () =>
+  test("a session list is read by a signed-in person, not by an agent credential and not by a bare token", () =>
     withHub((hub) => pinned("Reading sessions requires the browser session of a person; an agent credential cannot sign in.", async () => {
       const refused = await hub.fetch(signIn(hub.tokens.agent));
       expect(refused.status).toBe(403);

@@ -120,7 +120,7 @@ test("below 400 px the Projects crumb of a selected project gives its label up f
   expect(crumb.parentElement!.querySelector(".workspace-breadcrumb-separator")).toHaveTextContent("/");
   const narrow = css.filter((rule) => rule.media.some((media) => media.replace(/\s/g, "") === "@media(max-width:399px)"));
   const hidden = narrow.filter((rule) => rule.decls.get("display") === "none").flatMap((rule) => selectorAlternatives(rule.selector));
-  expect(hidden.sort()).toEqual([".workspace-breadcrumb-root .workspace-breadcrumb-root-label", ".workspace-breadcrumb-separator"]);
+  expect(hidden.sort()).toEqual([".workspace-breadcrumb-lead:has(+ .workspace-breadcrumb-root)", ".workspace-breadcrumb-root .workspace-breadcrumb-root-label", ".workspace-breadcrumb-separator"]);
   expect(narrow.find((rule) => rule.selector === ".workspace-breadcrumb-root .workspace-breadcrumb-root-icon")?.decls.get("display")).toBe("block");
   // Above that width the icon inside the control is not shown.
   expect(css.find((rule) => rule.selector === ".workspace-breadcrumb-root-icon" && rule.media.length === 0)?.decls.get("display")).toBe("none");

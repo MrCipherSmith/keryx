@@ -301,7 +301,7 @@ async function runCell(id) {
       const projectsCrumb = page.locator(".workspace-breadcrumb").getByRole("button", { name: C.projects, exact: true });
       const crumbBox = (await projectsCrumb.isVisible()) ? await projectsCrumb.boundingBox() : null;
       cell.measured.projectsCrumb = crumbBox && { width: Math.round(crumbBox.width * 100) / 100, height: Math.round(crumbBox.height * 100) / 100 };
-      expect("the header keeps a visible control named for the list of projects", !!crumbBox && crumbBox.width >= 16 && crumbBox.height >= 16, cell.measured.projectsCrumb);
+      expect(`the header keeps a visible control named for the list of projects, at least ${MIN_TARGET} by ${MIN_TARGET} CSS pixels`, !!crumbBox && crumbBox.width >= MIN_TARGET && crumbBox.height >= MIN_TARGET, cell.measured.projectsCrumb);
       const sectionButtons = page.locator(".project-section-header .hub-button");
       const sectionHeights = await sectionButtons.evaluateAll((buttons) => buttons.filter((button) => button.getClientRects().length).map((button) => Math.round(button.getBoundingClientRect().height * 100) / 100));
       cell.measured.sectionHeaderButtons = { count: sectionHeights.length, smallestHeight: sectionHeights.length ? Math.min(...sectionHeights) : null, minimum: MIN_TARGET };

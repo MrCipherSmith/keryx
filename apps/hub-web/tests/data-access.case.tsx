@@ -107,6 +107,19 @@ describe('data access statement in the signed-in shell', () => {
     expect(elsewhere).toHaveFocus();
   });
 
+  test('closes when focus first went to the page and then arrives at another control', async () => {
+    render(<App />);
+    const { dialog } = await openStatement();
+    // A click on a sentence leaves no focused element: the panel stays, and nothing inside it holds the focus any more.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    expect(dialog).toBeInTheDocument();
+    const elsewhere = screen.getByRole('button', { name: commonEn.refresh });
+    act(() => elsewhere.focus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(elsewhere).toHaveFocus();
+  });
+
   test('stays open while focus moves between its own controls', async () => {
     render(<App />);
     const { dialog } = await openStatement();
