@@ -249,19 +249,72 @@ export function sessionSyncStatusLine(change: SessionSyncStatusChange, options: 
 /** The states a shell interrupts a person for; `retrying` and `pending` pass in silence. */
 const NOTICE_STATES: ReadonlySet<SessionSyncStatusState> = new Set<SessionSyncStatusState>(["failing", "blocked", "stopped"]);
 
+/** A shell's subscription to the sync notices of the session it has open. */
+export interface SessionSyncNotices {
+  /** Ends the subscription: nothing more is printed. */
+  stop(): void;
+  /**
+   * Reads the sync status of the session the shell has open and prints its
+   * problem line when the session is `failing`, `blocked` or `stopped` and this
+   * subscription has not printed that state and reason for it. A shell calls it
+   * after it switched to another session. Does nothing once stopped.
+   */
+  refresh(): void;
+}
+
 /**
  * A shell's notices about the session it has open: one line when that session
  * turns `failing`, `blocked` or `stopped`, and one when it is `synced` again
- * after one of those. `sessionDir` is asked at each change, so a shell that
- * switched sessions hears about the one it shows now. Returns the unsubscribe.
+ * after one of those. `sessionDir` is asked each time, so a shell that switched
+ * sessions hears about the one it shows now.
+ *
+ * The feed tells a change once per process, whoever listened. A problem that
+ * was told before this subscription existed, or while another session was open,
+ * is therefore read from the session's records instead: once here, and on each
+ * `refresh()`. What a subscription printed for a session is remembered, so the
+ * feed repeating that state and reason prints nothing.
  */
-export function subscribeSessionSyncNotices(sessionDir: () => string | undefined, print: (line: string) => void): () => void {
-  return subscribeSessionSyncStatus((change) => {
-    if (change.sessionDir !== sessionDir()) return;
+export function subscribeSessionSyncNotices(
+  sessionDir: () => string | undefined,
+  print: (line: string) => void,
+  options: { dataDir?: string } = {},
+): SessionSyncNotices {
+  /** Per session directory: the problem this subscription printed and the session has not left. */
+  const printed = new Map<string, string>();
+  const keyOf = (status: SessionSyncStatus): string => `${status.state}\u0000${status.reason ?? ""}`;
+  const printProblem = (dir: string, status: SessionSyncStatus): void => {
+    const key = keyOf(status);
+    if (printed.get(dir) === key) return;
+    const line = sessionSyncStatusText(status);
+    if (line === undefined) return;
+    printed.set(dir, key);
+    print(line);
+  };
+  let stopped = false;
+  const refresh = (): void => {
+    const dir = stopped ? undefined : sessionDir();
+    if (dir === undefined) return;
+    const status = sessionSyncStatus(dir, options);
+    if (NOTICE_STATES.has(status.state)) printProblem(dir, status);
+  };
+  const unsubscribe = subscribeSessionSyncStatus((change) => {
     const { state } = change.status;
+    // A session that left its problem state can be told about the same problem again, open or not.
+    if (!NOTICE_STATES.has(state)) printed.delete(change.sessionDir);
+    if (change.sessionDir !== sessionDir()) return;
+    if (NOTICE_STATES.has(state)) {
+      printProblem(change.sessionDir, change.status);
+      return;
+    }
     const recovered = state === "synced" && change.before.problem !== undefined && NOTICE_STATES.has(change.before.problem);
-    if (!NOTICE_STATES.has(state) && !recovered) return;
-    const line = sessionSyncStatusLine(change);
-    if (line !== undefined) print(line);
+    if (recovered) print(SESSION_SYNC_SENT_LINE);
   });
+  refresh();
+  return {
+    stop: () => {
+      stopped = true;
+      unsubscribe();
+    },
+    refresh,
+  };
 }

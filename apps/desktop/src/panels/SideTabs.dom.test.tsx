@@ -298,11 +298,14 @@ test("the session sync state is drawn in the title bar beside the Team Hub switc
   const SYNC = [...HUB, "_keryx/session_sync"];
   await mount({ extensions: SYNC, sessionSync });
   const status = document.querySelector<HTMLElement>(".session-sync-state");
-  expect(status?.textContent).toBe("Sync failing");
+  expect(status?.textContent).toBe("Hub sync failing");
   expect(status?.getAttribute("role")).toBe("status");
-  expect(status?.title).toBe(sessionSync.message);
+  expect(status?.title).toBe("failing (not-found): The Hub does not know this session.");
+  expect(status?.tabIndex).toBe(0);
   // Beside the share control: the same parent, right after it.
-  expect(status?.previousElementSibling).toBe(document.querySelector(".hub-share"));
+  const share = document.querySelector(".hub-share");
+  expect(share).not.toBeNull();
+  expect(status?.previousElementSibling).toBe(share);
   await mount({ extensions: SYNC });
   expect(document.querySelector(".session-sync-state")).toBeNull();
   await mount({ extensions: SYNC, sessionSync, host: "ssh-box" });

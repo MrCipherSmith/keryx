@@ -27,10 +27,11 @@ import {
 
 const roots: string[] = [];
 
-function fixture(): { dataDir: string; dir: string; ref: { sessionId: string; sessionDir: string; projectPath: string } } {
+/** A session in a checkout of its own; under the data directory of `beside` when given, else under its own. */
+function fixture(beside?: { dataDir: string }): { dataDir: string; dir: string; ref: { sessionId: string; sessionDir: string; projectPath: string } } {
   const root = mkdtempSync(path.join(tmpdir(), "keryx-sync-status-"));
   roots.push(root);
-  const dataDir = path.join(root, "data");
+  const dataDir = beside?.dataDir ?? path.join(root, "data");
   const cwd = path.join(root, "checkout");
   mkdirSync(cwd, { recursive: true });
   const handle = createSession({ cwd, dataDir, provider: "fixture-provider", model: "fixture-model" });
@@ -357,10 +358,10 @@ describe("the status change feed", () => {
 
   test("a shell's notices: failing, blocked and stopped print, retrying and pending do not, and synced prints only as a recovery", () => {
     const w = world();
-    const other = fixture();
+    const other = fixture(w);
     const printed: string[] = [];
     let open: string | undefined = w.dir;
-    const stop = subscribeSessionSyncNotices(() => open, (line) => { printed.push(line); });
+    const notices = subscribeSessionSyncNotices(() => open, (line) => { printed.push(line); }, { dataDir: w.dataDir });
     // A first upload that simply works is not news in a shell.
     w.synced();
     w.note();
@@ -394,13 +395,106 @@ describe("the status change feed", () => {
     noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
     expect(printed).toHaveLength(4);
     open = other.dir;
+    // The same state and reason again: the feed told it once, to nobody, and tells it no second time.
+    recordOutboxFailure(other.dir, "failing", { code: "transport", message: "the Hub did not answer", nextAttemptAt: later }, other.dataDir);
+    noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
+    expect(printed).toHaveLength(4);
+    // The shell says it switched: the problem of the session it shows now is read and printed, once.
+    notices.refresh();
+    notices.refresh();
+    expect(printed.slice(4)).toEqual(["Session sync: failing (transport): the Hub did not answer It is tried again at a longer interval; `keryx sessions sync` tries again now."]);
+    // A new reason in the same state is a change.
     recordOutboxFailure(other.dir, "failing", { code: "not-found", message: "gone", nextAttemptAt: later }, other.dataDir);
     noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
-    expect(printed).toHaveLength(5);
+    expect(printed.slice(5).map((line) => line.slice(0, 35))).toEqual(["Session sync: failing (not-found): "]);
     // After the shell finalized, nothing more is printed.
-    stop();
+    notices.stop();
     recordOutboxFailure(other.dir, "failing", { code: "transport", message: "again", nextAttemptAt: later }, other.dataDir);
     noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
-    expect(printed).toHaveLength(5);
+    notices.refresh();
+    expect(printed).toHaveLength(6);
+  });
+
+  /** A shell's notices over one data directory, with the session it has open in the test's hands. */
+  function shell(dataDir: string, first: string | undefined) {
+    const printed: string[] = [];
+    const state = { open: first };
+    return { printed, state, start: () => subscribeSessionSyncNotices(() => state.open, (line) => { printed.push(line); }, { dataDir }) };
+  }
+  const BLOCKED_LINE = "Session sync: blocked (token-missing): No personal Hub token is set. Set the environment variable KERYX_HUB_TOKEN (or the variable this checkout's Hub binding names) to your personal Hub token. Then `keryx sessions sync` tries again now.";
+
+  test("a problem recorded before the shell subscribed is printed once at subscribe, and not again when the feed repeats it", () => {
+    const w = world();
+    // The start drain of the process: the outcome is noted while no shell listens yet.
+    w.queue();
+    w.block("token-missing", "No personal Hub token is set.");
+    w.note();
+    const sh = shell(w.dataDir, w.dir);
+    expect(sh.printed).toEqual([]);
+
+    const notices = sh.start();
+    expect(sh.printed).toEqual([BLOCKED_LINE]);
+    // Every later attempt ends the same way; neither the feed nor a refresh repeats the line.
+    w.block("token-missing", "No personal Hub token is set.");
+    w.note();
+    notices.refresh();
+    notices.refresh();
+    expect(sh.printed).toHaveLength(1);
+    // The token is set: the recovery is said, and the same block after it is news again.
+    w.synced();
+    w.note();
+    expect(sh.printed.slice(1)).toEqual([SESSION_SYNC_SENT_LINE]);
+    w.queue();
+    w.block("token-missing", "No personal Hub token is set.");
+    w.note();
+    expect(sh.printed.slice(2)).toEqual([BLOCKED_LINE]);
+    notices.stop();
+    notices.refresh();
+    expect(sh.printed).toHaveLength(3);
+  });
+
+  test("a problem recorded while another session was open is printed on refresh after the switch, and not again when the feed reports it", () => {
+    const w = world();
+    const other = fixture(w);
+    const sh = shell(w.dataDir, other.dir);
+    const notices = sh.start();
+    // Nothing is wrong with the session that is open.
+    expect(sh.printed).toEqual([]);
+
+    // The drain blocks the session the shell does NOT show.
+    w.queue();
+    w.block("token-missing", "No personal Hub token is set.");
+    w.note();
+    notices.refresh();
+    expect(sh.printed).toEqual([]);
+
+    // The person resumes that session; the shell says so.
+    sh.state.open = w.dir;
+    notices.refresh();
+    notices.refresh();
+    expect(sh.printed).toEqual([BLOCKED_LINE]);
+
+    // A problem another process recorded: this process's feed has not told it yet. The refresh prints it,
+    // and the feed's first report of the same state and reason then prints nothing.
+    enqueueOutboxEntry(other.ref, other.dataDir);
+    recordOutboxFailure(other.dir, "failing", { code: "transport", message: "the Hub did not answer", nextAttemptAt: later }, other.dataDir);
+    sh.state.open = other.dir;
+    notices.refresh();
+    expect(sh.printed.slice(1)).toEqual(["Session sync: failing (transport): the Hub did not answer It is tried again at a longer interval; `keryx sessions sync` tries again now."]);
+    noteSessionSyncOutcome(other.dir, { dataDir: other.dataDir });
+    expect(w.changes.at(-1)).toMatchObject({ sessionDir: other.dir, status: { state: "failing", reason: "transport" } });
+    expect(sh.printed).toHaveLength(2);
+
+    // A stop is read the same way; a session with no record and a shell with no session print nothing.
+    writeSessionSyncState(other.dir, SYNCED);
+    writeSessionSyncStop(other.dir, { code: "session-deleted", message: "deleted on the Hub" });
+    notices.refresh();
+    expect(sh.printed.slice(2)).toEqual(["Session sync: stopped (session-deleted): deleted on the Hub"]);
+    sh.state.open = undefined;
+    notices.refresh();
+    sh.state.open = fixture(w).dir;
+    notices.refresh();
+    expect(sh.printed).toHaveLength(3);
+    notices.stop();
   });
 });

@@ -232,6 +232,23 @@ describe("keryx sessions list — SYNC", () => {
     }
   });
 
+  test("no listed session has a sync state: the table has no SYNC column and the title starts where it does without sync", async () => {
+    const id = seedSession("never synced");
+
+    await runSessions(["list"]);
+
+    const header = logged.find((line) => line.startsWith("ID")) as string;
+    expect(header).toBe(`${"ID".padEnd(10)}${"UPDATED".padEnd(22)}${"MSGS".padEnd(6)}${"LIVE".padEnd(7)}${"MODEL".padEnd(24)}TITLE`);
+    const row = logged.find((line) => line.startsWith(shortSessionId(id))) as string;
+    expect(row.slice(header.indexOf("TITLE"))).toBe("never synced");
+
+    // One session with a state brings the column back for every row.
+    queue(id);
+    logged = [];
+    await runSessions(["list"]);
+    expect(logged.find((line) => line.startsWith("ID"))).toContain("SYNC");
+  });
+
   test("failing, blocked and stopped have a second line with the reason and the last error; the other states have none", async () => {
     const ids = seedEveryState();
 

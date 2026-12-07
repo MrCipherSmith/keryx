@@ -1,4 +1,4 @@
-import { sessionSyncLabel, sessionSyncTitle, supportsSessionSync, type SessionSyncView } from "./sessionSync";
+import { sessionSyncLabel, sessionSyncNeedsAttention, sessionSyncTitle, supportsSessionSync, type SessionSyncView } from "./sessionSync";
 
 /** The part of the session hook the sync status reads. */
 export interface SessionSyncSource {
@@ -13,7 +13,13 @@ export interface SessionSyncSource {
 export function SessionSyncStatus({ s }: { s: SessionSyncSource }) {
   const sync = s.state.sessionSync;
   if (!s.state.sessionId || !sync || sync.state === "none" || !supportsSessionSync(s.extensions)) return null;
+  const label = sessionSyncLabel(sync);
+  const title = sessionSyncTitle(sync);
+  // A problem's reason and remedy must be reachable without hover: the element takes keyboard focus and
+  // its accessible name carries the explanation, as a quiet state needs no more than its word.
+  const problem = sessionSyncNeedsAttention(sync.state);
   return (
-    <span className={`session-sync-state is-${sync.state}`} role="status" title={sessionSyncTitle(sync)}>{sessionSyncLabel(sync)}</span>
+    <span className={`session-sync-state is-${sync.state}`} role="status" title={title}
+      tabIndex={problem ? 0 : undefined} aria-label={problem && title !== label ? `${label}: ${title}` : undefined}>{label}</span>
   );
 }

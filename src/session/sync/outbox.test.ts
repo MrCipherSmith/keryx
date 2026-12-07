@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -7,13 +7,17 @@ import {
   listOutboxEntries,
   OUTBOX_BACKOFF_CAP_MS,
   OUTBOX_MAX_ATTEMPTS,
+  OUTBOX_LOCK_STALE_MS,
+  OUTBOX_LOCK_WAIT_MS,
   OUTBOX_MAX_ERROR_MESSAGE_CHARS,
   outboxBackoffDelayMs,
+  outboxLockPath,
   readOutboxEntry,
   recordOutboxBlocked,
   recordOutboxFailure,
   removeOutboxEntry,
   removeOutboxEntryIfUnchanged,
+  setOutboxLockWaitForTests,
 } from "./outbox";
 
 let dataDir = "";
@@ -230,6 +234,90 @@ describe("removal", () => {
     enqueueOutboxEntry(input(), dataDir);
     expect(removeOutboxEntry(DIR_A, dataDir)).toBe(true);
     expect(removeOutboxEntry(DIR_A, dataDir)).toBe(false);
+  });
+});
+
+describe("several processes on one entry", () => {
+  afterEach(() => setOutboxLockWaitForTests());
+
+  const entryFile = (): string => path.join(outboxDir(), path.basename(outboxLockPath(DIR_A, dataDir)).replace(/\.lock$/, ".json"));
+
+  /** Runs `during` while another process is inside its own step on the entry: it holds the entry's lock. */
+  function whileAnotherProcessHoldsTheLock(during: () => void): void {
+    const lock = outboxLockPath(DIR_A, dataDir);
+    writeFileSync(lock, "another-process", { flag: "wx" });
+    setOutboxLockWaitForTests(60);
+    try {
+      during();
+      // The other process's lock was neither taken over nor removed.
+      expect(readFileSync(lock, "utf8")).toBe("another-process");
+    } finally {
+      rmSync(lock, { force: true });
+    }
+  }
+
+  test("an uploader that read the entry cannot remove it while another process is queueing a turn; the turn that process then writes stays", () => {
+    const uploaded = enqueueOutboxEntry(input(), dataDir, () => at(1));
+    const before = readFileSync(entryFile(), "utf8");
+    let queued: ReturnType<typeof enqueueOutboxEntry> | undefined;
+    whileAnotherProcessHoldsTheLock(() => {
+      // The uploader finished and removes the entry it read; the other process is between its read and its write.
+      expect(removeOutboxEntryIfUnchanged(DIR_A, uploaded.revision, dataDir)).toBe(false);
+      expect(removeOutboxEntry(DIR_A, dataDir)).toBe(false);
+      expect(readFileSync(entryFile(), "utf8")).toBe(before);
+      // The other process writes its turn (it holds the lock, so its write is the entry's next state).
+      queued = { ...uploaded, enqueuedAt: at(3), revision: "revision-of-the-newer-turn" };
+      writeFileSync(entryFile(), `${JSON.stringify(queued, null, 2)}\n`);
+    });
+    // With the lock free the uploader's removal sees the moved revision and keeps the newer turn.
+    expect(removeOutboxEntryIfUnchanged(DIR_A, uploaded.revision, dataDir)).toBe(false);
+    expect(readOutboxEntry(DIR_A, dataDir)).toMatchObject({ revision: "revision-of-the-newer-turn", enqueuedAt: at(3), status: "pending", attempts: 0 });
+    expect(readdirSync(outboxDir())).toEqual([path.basename(entryFile())]);
+  });
+
+  test("a failure or a block is not written over an entry another process is changing", () => {
+    enqueueOutboxEntry(input(), dataDir, () => at(1));
+    const before = readFileSync(entryFile(), "utf8");
+    whileAnotherProcessHoldsTheLock(() => {
+      expect(recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down", nextAttemptAt: at(9) }, dataDir)).toBeUndefined();
+      expect(recordOutboxBlocked(DIR_A, { code: "auth", message: "refused", nextAttemptAt: at(9) }, dataDir)).toBeUndefined();
+      expect(readFileSync(entryFile(), "utf8")).toBe(before);
+    });
+    // Once the lock is free the same call records the attempt.
+    expect(recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down" }, dataDir)).toMatchObject({ attempts: 1, status: "retrying" });
+  });
+
+  test("a turn is recorded even when the entry's lock never comes free", () => {
+    const first = enqueueOutboxEntry(input(), dataDir, () => at(1));
+    whileAnotherProcessHoldsTheLock(() => {
+      const second = enqueueOutboxEntry(input(), dataDir, () => at(2));
+      expect(second.revision).not.toBe(first.revision);
+      expect(readOutboxEntry(DIR_A, dataDir)).toEqual(second);
+    });
+  });
+
+  test("a lock left by a process that died is taken over, and no lock file outlives a call", () => {
+    const entry = enqueueOutboxEntry(input(), dataDir);
+    const lock = outboxLockPath(DIR_A, dataDir);
+    expect(path.dirname(lock)).toBe(outboxDir());
+    expect(lock.endsWith(".json")).toBe(false);
+    writeFileSync(lock, "a-process-that-died");
+    const longAgo = new Date(Date.now() - 10 * OUTBOX_LOCK_STALE_MS);
+    utimesSync(lock, longAgo, longAgo);
+    // A held lock is not an entry: the listing counts neither an entry nor a skipped file for it.
+    expect(listOutboxEntries(dataDir)).toMatchObject({ entries: [{ revision: entry.revision }], skipped: 0 });
+    expect(removeOutboxEntryIfUnchanged(DIR_A, entry.revision, dataDir)).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+    expect(readdirSync(outboxDir())).toEqual([]);
+    // The wait outlasts the age at which a lock counts as left behind, so a waiter takes it over instead of giving up.
+    expect(OUTBOX_LOCK_WAIT_MS).toBeGreaterThan(OUTBOX_LOCK_STALE_MS);
+  });
+
+  test("a removal or a record for a session that was never queued creates nothing", () => {
+    expect(removeOutboxEntry(DIR_A, dataDir)).toBe(false);
+    expect(removeOutboxEntryIfUnchanged(DIR_A, "any", dataDir)).toBe(false);
+    expect(recordOutboxBlocked(DIR_A, { code: "c", message: "m" }, dataDir)).toBeUndefined();
+    expect(existsSync(path.join(dataDir, "sync"))).toBe(false);
   });
 });
 

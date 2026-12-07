@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
 import { resolveProjectRoot, sessionDir } from "../session";
 import { enqueueOutboxEntry, recordOutboxBlocked, recordOutboxFailure, removeOutboxEntry } from "../session/sync/outbox";
-import { sessionSyncUploadDeps, syncSession } from "../session/sync/sender";
+import { SESSION_SYNC_SWITCH_ENV, sessionSyncUploadDeps, startSessionSyncSender, syncSession } from "../session/sync/sender";
 import { writeSessionSyncState } from "../session/sync/state";
 import { SESSION_SYNC_SENT_LINE, resetSessionSyncStatusFeed, sessionSyncOutcomeObserver, sessionSyncStatusListenerCount } from "../session/sync/status";
 import { ACP_AGENT_METHODS, KERYX_SESSION_SYNC_UPDATE } from "./protocol";
@@ -41,12 +41,15 @@ interface World {
   sent(): { sessionId: string | undefined; sessionSync: unknown }[];
 }
 
-async function world(options: { profile?: "editor" | "shell"; turns?: number; dataDir?: string } = {}): Promise<World> {
+async function world(options: { profile?: "editor" | "shell"; turns?: number; dataDir?: string; shutdown?: AbortSignal } = {}): Promise<World> {
   const rounds = Array.from({ length: options.turns ?? 2 }, (_, index) => textRound(`answer ${index}`));
   const h = shellHarness({
     rounds,
     ...(options.profile !== undefined ? { profile: options.profile } : {}),
-    ...(options.dataDir !== undefined ? { serverOptions: { dataDir: options.dataDir } } : {}),
+    serverOptions: {
+      ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+      ...(options.shutdown !== undefined ? { shutdown: options.shutdown } : {}),
+    },
   });
   const dataDir = options.dataDir ?? path.join(h.projectDir, "data");
   await h.initialize();
@@ -142,6 +145,34 @@ describe("AC16 — the shell profile tells the client how a session's sync stand
     }
   }, TIMEOUT_MS);
 
+  test("a turn completed in a `manual` checkout reaches the client as pending through the sender itself: the turn signal, the outbox record, the update", async () => {
+    const w = await world();
+    const note = sessionSyncOutcomeObserver(w.dataDir);
+    let requests = 0;
+    // The sender as `keryx acp` starts it, with a binding in `manual` mode and a transport that counts what it is asked.
+    const sender = startSessionSyncSender({
+      dataDir: w.dataDir,
+      env: { [SESSION_SYNC_SWITCH_ENV]: "on" },
+      resolveBinding: async () => ({ url: "https://hub.example", projectId: "project-1", tokenEnv: TOKEN_ENV, mode: "manual" }),
+      fetch: async () => { requests += 1; throw new TypeError("a manual checkout sends nothing by itself"); },
+      collectGitState: async () => undefined,
+      machineLabel: "fixture-machine",
+      onOutcome: note,
+      onRecorded: note,
+    });
+    try {
+      // The prompt's completed turn is the only thing that happens: nothing here calls the observer.
+      const held = await w.session();
+      const update = await w.h.waitFor(isUpdate(KERYX_SESSION_SYNC_UPDATE));
+      expect(update.params?.sessionId).toBe(held.sessionId);
+      expect(w.sent()).toEqual([{ sessionId: held.sessionId, sessionSync: { state: "pending" } }]);
+      expect(requests).toBe(0);
+    } finally {
+      sender.stop();
+      await w.h.end();
+    }
+  }, TIMEOUT_MS);
+
   test("a load of a held session is told the state again, after its reply; a session never queued is told nothing", async () => {
     const w = await world();
     try {
@@ -223,6 +254,24 @@ describe("AC16 — the shell profile tells the client how a session's sync stand
     failing(w, held, "not-found", "The Hub does not know this session.");
     w.note(held);
     expect(w.h.frames.length).toBe(frames);
+  }, TIMEOUT_MS);
+
+  test("once the server was told to shut down no update is sent, though the connection still listens to the feed while its turns unwind", async () => {
+    const shutdown = new AbortController();
+    const w = await world({ shutdown: shutdown.signal });
+    const held = await w.session();
+    let listening = 0;
+    // Registered after the server's own abort listener, so it runs right after the server began to stop.
+    shutdown.signal.addEventListener("abort", () => {
+      listening = sessionSyncStatusListenerCount();
+      failing(w, held, "not-found", "The Hub does not know this session.");
+      w.note(held);
+    });
+    shutdown.abort();
+    await w.h.end();
+    // The subscription was still there when the outcome was noted: only the stop held the update back.
+    expect(listening).toBe(1);
+    expect(w.sent()).toEqual([]);
   }, TIMEOUT_MS);
 
   test("an upload the Hub refuses for its token becomes a blocked update that names the variable's default and never the token", async () => {

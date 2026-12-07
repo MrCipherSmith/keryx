@@ -37,12 +37,12 @@ export function readSessionSyncState(update: SessionUpdate): SessionSyncView | n
 
 export const SESSION_SYNC_LABEL: Readonly<Record<SessionSyncState, string>> = {
   none: "",
-  pending: "Sync pending",
-  synced: "Synced",
-  retrying: "Sync retrying",
-  failing: "Sync failing",
-  blocked: "Sync blocked",
-  stopped: "Sync stopped",
+  pending: "Hub sync pending",
+  synced: "Hub synced",
+  retrying: "Hub sync retrying",
+  failing: "Hub sync failing",
+  blocked: "Hub sync blocked",
+  stopped: "Hub sync stopped",
 };
 
 const PROBLEMS: ReadonlySet<SessionSyncState> = new Set<SessionSyncState>(["retrying", "failing", "blocked", "stopped"]);
@@ -57,9 +57,12 @@ export function sessionSyncLabel(sync: SessionSyncView): string {
   return SESSION_SYNC_LABEL[sync.state];
 }
 
-/** The tooltip: for a problem state keryx's line, else its reason code; a quiet state explains itself. */
+/** keryx's terminal line as the window shows it: without the "Session sync: " lead the label already says, and without the backticks that mark a command. */
+const plainLine = (line: string): string => line.replace(/^Session sync:\s*/, "").replaceAll("`", "");
+
+/** The explanation: for a problem state keryx's line, else its reason code; a quiet state explains itself. */
 export function sessionSyncTitle(sync: SessionSyncView): string {
-  if (sessionSyncNeedsAttention(sync.state)) return sync.message ?? sync.reason ?? SESSION_SYNC_LABEL[sync.state];
+  if (sessionSyncNeedsAttention(sync.state)) return plainLine(sync.message ?? sync.reason ?? SESSION_SYNC_LABEL[sync.state]);
   if (sync.state === "synced") return "This session's history is copied to the Team Hub.";
   return sync.state === "pending" ? "This session's history is waiting to be copied to the Team Hub." : "";
 }

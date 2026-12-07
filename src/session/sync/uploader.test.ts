@@ -26,7 +26,7 @@ import { buildSyncFixtureSession } from "./fixture.test-support";
 import { HubSyncClient, HubSyncRequestError, type HubSyncFetch } from "./hub-client";
 import { SESSION_SYNC_STATE_FILE, clearSessionSyncState, readSessionSyncState, writeSessionSyncState } from "./state";
 import { serializeSessionForUpload } from "./upload-serializer";
-import { sessionSyncLockPath, uploadSession, type UploadOutcome, type UploadSessionInput } from "./uploader";
+import { UPLOAD_LOCK_HEARTBEAT_MS, UPLOAD_LOCK_STALE_MS, sessionSyncLockPath, uploadSession, type UploadOutcome, type UploadSessionInput } from "./uploader";
 
 /**
  * `uploadSession` against the real Hub application in this process. No Hub
@@ -684,7 +684,7 @@ describe("upload of one session", () => {
     local.write(turns(2));
     const lock = plantableLock(local.dir);
     writeFileSync(lock, "crashed-holder");
-    const longAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const longAgo = new Date(Date.now() - 2 * UPLOAD_LOCK_STALE_MS);
     utimesSync(lock, longAgo, longAgo);
     expect(await upload(w, wire(w.h), local)).toMatchObject({ kind: "synced", linesSent: 2 });
     expect(existsSync(lock)).toBe(false);
@@ -694,14 +694,14 @@ describe("upload of one session", () => {
     const local = localSession();
     local.write(turns(2));
     const lock = plantableLock(local.dir);
-    const longAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const longAgo = new Date(Date.now() - 2 * UPLOAD_LOCK_STALE_MS);
     const seen: number[] = [];
     const on = wire(w.h);
     on.hooks.push(async (exchange) => {
       if (exchange.route !== "append") return;
       // Mid-upload: the lock looks old, then the holder's refresh interval passes.
       utimesSync(lock, longAgo, longAgo);
-      jest.advanceTimersByTime(10_000);
+      jest.advanceTimersByTime(UPLOAD_LOCK_HEARTBEAT_MS + 1);
       seen.push(statSync(lock).mtimeMs);
     });
     jest.useFakeTimers();
@@ -711,7 +711,7 @@ describe("upload of one session", () => {
       jest.useRealTimers();
     }
     expect(seen).toHaveLength(1);
-    expect(seen[0]!).toBeGreaterThan(longAgo.getTime() + 60_000);
+    expect(seen[0]!).toBeGreaterThan(longAgo.getTime() + UPLOAD_LOCK_STALE_MS);
   });
 
   // ── Sessions that cannot be read, and bindings that changed ───────────────

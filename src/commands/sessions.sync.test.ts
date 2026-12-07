@@ -71,6 +71,14 @@ async function run(w: SyncWorld, ws: Workspace, mode: SessionSyncBinding["mode"]
   return { code, out, err, text: out.join("\n"), wire };
 }
 
+/**
+ * Marks the session as one a person drove, the way its summary says it after an interactive turn. A session named
+ * by id is sent only with that, an outbox entry or a sync state; call it after the last `write` before the first send.
+ */
+const driven = (local: LocalSession): LocalSession => {
+  patchSummary(local.dir, { runMode: "interactive" });
+  return local;
+};
 const refOf = (local: LocalSession) => ({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
 const queue = (ws: Workspace, local: LocalSession) => enqueueOutboxEntry(refOf(local), ws.dataDir);
 const entryOf = (ws: Workspace, local: LocalSession) => readOutboxEntry(local.dir, ws.dataDir);
@@ -176,7 +184,7 @@ describe("keryx sessions sync: when it refuses to start", () => {
     const local = ws.session();
     local.write(turns(2));
     queue(ws, local);
-    expect(run(w, ws, "auto", ["--force"])).rejects.toThrow(/--force/);
+    await expect(run(w, ws, "auto", ["--force"])).rejects.toThrow(/--force/);
     for (const args of [[local.id, "another"], ["-j"]]) {
       const result = await run(w, ws, "auto", args);
       expect(result.code).toBe(1);
@@ -283,6 +291,7 @@ describe("keryx sessions sync: what it sends", () => {
     const local = ws.session();
     const archive = turns(6);
     local.write(archive, archive.slice(4));
+    driven(local);
     expect(queued(ws)).toEqual([]);
 
     // The full id, with no outbox entry.
@@ -346,7 +355,7 @@ describe("keryx sessions sync: what it sends", () => {
     const ws = space();
     const local = ws.session({ title: "evil \u001b[2J\u202etitle" });
     local.write(turns(2));
-    const line = lineOf(await run(w, ws, "manual", [local.id]), local);
+    const line = lineOf(await run(w, ws, "manual", [driven(local).id]), local);
     // eslint-disable-next-line no-control-regex -- the point is that no control character reaches the terminal
     expect(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e]/.test(line)).toBe(false);
     expect(line).toContain("evil ");
@@ -362,6 +371,14 @@ describe("keryx sessions sync: what it sends", () => {
     external.write(turns(2));
     const interactive = ws.session();
     interactive.write(turns(2));
+
+    // A session nothing shows to be interactive (no stated run mode, never queued, never synced) is refused by id as well.
+    const unrecorded = ws.session();
+    unrecorded.write(turns(2));
+    const unconfirmed = await run(w, ws, "manual", [unrecorded.id]);
+    expect(unconfirmed.code).toBe(1);
+    expect(lineOf(unconfirmed, unrecorded)).toContain("not sent (unconfirmed)");
+    expect(unconfirmed.wire.log).toEqual([]);
 
     for (const mode of ["manual", "auto"] as const) {
       for (const [local, runKind] of [[unattended, "unattended"], [external, "external-agent"]] as const) {
@@ -421,7 +438,9 @@ describe("keryx sessions sync: when a session is not sent", () => {
     // A session that was not queued is blocked the same way and is not put in the outbox by the failure.
     const direct = ws.session();
     direct.write(turns(2));
-    expect((await run(w, ws, "manual", [direct.id], { env: {} })).code).toBe(1);
+    const blockedDirect = await run(w, ws, "manual", [driven(direct).id], { env: {} });
+    expect(blockedDirect.code).toBe(1);
+    expect(lineOf(blockedDirect, direct)).toContain("blocked (token-missing)");
     expect(entryOf(ws, direct)).toBeUndefined();
 
     // With the token set the same command sends it.
@@ -435,7 +454,7 @@ describe("keryx sessions sync: when a session is not sent", () => {
     const ws = space();
     const local = ws.session();
     local.write(turns(2));
-    const result = await run(w, ws, "auto", [local.id], { env: { [FIXTURE_TOKEN_ENV]: w.h.config.operatorToken } });
+    const result = await run(w, ws, "auto", [driven(local).id], { env: { [FIXTURE_TOKEN_ENV]: w.h.config.operatorToken } });
     expect(result.code).toBe(1);
     const line = lineOf(result, local);
     expect(line).toContain("blocked (personal-identity-required)");
@@ -449,7 +468,7 @@ describe("keryx sessions sync: when a session is not sent", () => {
     const ws = space();
     const local = ws.session();
     local.write(turns(2));
-    expect((await run(w, ws, "manual", [local.id])).code).toBe(0);
+    expect((await run(w, ws, "manual", [driven(local).id])).code).toBe(0);
     local.write(turns(3));
 
     await setHub(false);
@@ -523,11 +542,63 @@ describe("keryx sessions sync: when a session is not sent", () => {
     await expectHubEqualsLocal(w, local);
   });
 
+  test("an outcome that holds for the whole checkout ends the walk: one session is tried, the rest are counted and their entries untouched", async () => {
+    const ws = space();
+    const locals = [ws.session(), ws.session(), ws.session()];
+    for (const local of locals) {
+      local.write(turns(2));
+      queue(ws, local);
+    }
+    const untouched = (tried: Run): LocalSession[] => locals.filter((local) => !tried.out.some((line) => line.startsWith(shortSessionId(local.id))));
+
+    // No token: the same block for every session.
+    const blocked = await run(w, ws, "manual", [], { env: {} });
+    expect(blocked.code).toBe(1);
+    expect(blocked.out).toHaveLength(2);
+    expect(blocked.out[0]).toContain("blocked (token-missing)");
+    expect(blocked.out[1]).toBe("2 more sessions were not tried: the same would happen to each. They stay queued; run `keryx sessions sync` again.");
+    expect(untouched(blocked)).toHaveLength(2);
+    for (const local of untouched(blocked)) expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
+    const blockedJson = jsonOf(await run(w, ws, "manual", ["--json"], { env: {} })) as Json & { notAttempted?: number };
+    expect(blockedJson.results).toHaveLength(1);
+    expect(blockedJson.notAttempted).toBe(2);
+
+    // The Hub does not answer: one request's worth of waiting, and one entry counts a failed attempt.
+    let requests = 0;
+    const down = await run(w, ws, "manual", [], { fetch: async () => { requests += 1; throw new TypeError("connection refused"); } });
+    expect(down.code).toBe(1);
+    expect(down.out).toHaveLength(2);
+    expect(down.out[0]).toContain("failed (transport)");
+    expect(down.out[1]).toContain("2 more sessions were not tried");
+    expect(requests).toBeGreaterThan(0);
+    expect(locals.filter((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)).toHaveLength(1);
+
+    // With the token and the Hub back, the same command sends all three.
+    const sent = await run(w, ws, "manual", []);
+    expect(sent.code).toBe(0);
+    expect(sent.out).toHaveLength(3);
+    expect(queued(ws)).toEqual([]);
+  });
+
+  test("a session named by id that has no outbox entry and fails: the line says to run the command again, not that it is tried again later", async () => {
+    const ws = space();
+    const local = ws.session();
+    local.write(turns(2));
+    const result = await run(w, ws, "manual", [driven(local).id], { fetch: async () => { throw new TypeError("connection refused"); } });
+    expect(result.code).toBe(1);
+    const line = lineOf(result, local);
+    expect(line).toContain("failed (transport)");
+    expect(line).not.toContain("tried again later");
+    expect(line).toContain(`Nothing retries it by itself: run \`keryx sessions sync ${shortSessionId(local.id)}\` again.`);
+    // Nothing queued it, so no drain and no bare run would take it up.
+    expect(entryOf(ws, local)).toBeUndefined();
+  });
+
   test("deleted on the Hub: stopped with the reason, exit 1, and no later run creates it again (AC7)", async () => {
     const ws = space();
     const local = ws.session();
     local.write(turns(2));
-    expect((await run(w, ws, "auto", [local.id])).code).toBe(0);
+    expect((await run(w, ws, "auto", [driven(local).id])).code).toBe(0);
     const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
     expect((await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "DELETE", bearer(w.token.value))).status).toBe(200);
     const listed = await hubSessionIds(w);

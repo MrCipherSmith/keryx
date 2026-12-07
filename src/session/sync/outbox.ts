@@ -19,20 +19,29 @@
 // `lib/config-dir.ts`, so the two config-dir source guards need no exemption.
 // Removing a file uses `unlinkSync`, as `state.ts` does.
 //
-// Read-modify-write on one entry is not locked: the single background sender and
-// the turn hook are the only writers, and the `revision` check in
-// `removeOutboxEntryIfUnchanged` is what keeps a turn queued while the sender was
-// working from being lost.
+// Writers are every process that runs a sender (each interactive shell and the
+// agent server has one, and each drains the outbox) and `keryx sessions sync`.
+// So every read-modify-write and every removal of an entry runs under a file
+// lock of its own, `<hash>.lock` beside the entry (the listing takes only
+// `*.json`), and two processes cannot interleave on one entry. Inside the lock
+// the `revision` check of `removeOutboxEntryIfUnchanged` keeps a turn that was
+// queued while an upload ran from being removed with it.
+//
+// A lock is held for a few file operations. When it cannot be taken in
+// `OUTBOX_LOCK_WAIT_MS`, an enqueue writes without it (a turn is never dropped),
+// and a failure record or a removal does nothing, so the entry stays as it was
+// and is tried again.
 
 import { createHash, randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { Glob } from "bun";
 import path from "node:path";
 import { ensureKeryxSubdir, keryxDataDir, readConfigFile, writeOwnerOnlyFileAtomic } from "../../lib/config-dir";
+import { withFileLock } from "../../lib/file-lock";
 
 export const OUTBOX_SCHEMA_VERSION = 1;
 
-/** After this many failed attempts a caller marks the entry `failing` and stops retrying. */
+/** After this many failed attempts a caller marks the entry `failing`; it is then retried only at the capped interval. */
 export const OUTBOX_MAX_ATTEMPTS = 5;
 
 /** The longest `lastError.message` that is stored. */
@@ -40,6 +49,20 @@ export const OUTBOX_MAX_ERROR_MESSAGE_CHARS = 500;
 
 export const OUTBOX_BACKOFF_BASE_MS = 5_000;
 export const OUTBOX_BACKOFF_CAP_MS = 15 * 60_000;
+
+/** How long a writer waits for the lock of one entry. It blocks the thread, so it is short. */
+export const OUTBOX_LOCK_WAIT_MS = 1_500;
+let lockWaitMs = OUTBOX_LOCK_WAIT_MS;
+
+/** For tests: wait this long for an entry's lock, so a test that holds one does not sleep through the real wait. No argument restores it. */
+export function setOutboxLockWaitForTests(milliseconds: number = OUTBOX_LOCK_WAIT_MS): void {
+  lockWaitMs = milliseconds;
+}
+/**
+ * A lock this old was left by a process that died while holding it. Shorter than
+ * the wait, so a waiter takes such a lock over instead of giving up.
+ */
+export const OUTBOX_LOCK_STALE_MS = 1_000;
 
 export type OutboxStatus = "pending" | "retrying" | "failing" | "blocked";
 
@@ -121,6 +144,40 @@ function entryFile(sessionDir: string, dataDir?: string): string {
   return path.join(outboxDir(dataDir), fileNameFor(sessionDir));
 }
 
+/** The lock of one entry: beside it, named from the same hash, and not a `*.json` file. */
+export function outboxLockPath(sessionDir: string, dataDir?: string): string {
+  return path.join(outboxDir(dataDir), `${createHash("sha256").update(sessionDir).digest("hex")}.lock`);
+}
+
+const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+
+type Locked<T> = { held: true; value: T } | { held: false };
+
+/**
+ * Runs `work` while this process holds the lock of the session's entry. Not
+ * held when the outbox directory does not exist (then there is no entry either;
+ * the directory is never created for a lock) or the lock was not free in time.
+ * What `work` throws is thrown on.
+ */
+function withEntryLock<T>(sessionDir: string, dataDir: string | undefined, work: () => T): Locked<T> {
+  let entered = false;
+  let result: { value: T } | null;
+  try {
+    result = withFileLock(
+      outboxLockPath(sessionDir, dataDir),
+      () => {
+        entered = true;
+        return { value: work() };
+      },
+      { createDir: false, timeoutMs: lockWaitMs, staleMs: OUTBOX_LOCK_STALE_MS },
+    );
+  } catch (error) {
+    if (!entered && isMissing(error)) return { held: false };
+    throw error;
+  }
+  return result === null ? { held: false } : { held: true, value: result.value };
+}
+
 function parseEntry(text: string): OutboxEntry | undefined {
   let value: unknown;
   try {
@@ -195,26 +252,36 @@ export function readOutboxEntry(sessionDir: string, dataDir?: string): OutboxEnt
  * Queue a session. Creates the entry, or refreshes `enqueuedAt` and `revision` of an
  * existing one while KEEPING its attempts, `nextAttemptAt`, status and `lastError`:
  * a new turn must not reset the backoff.
+ *
+ * Runs under the entry's lock. When the lock is not free in time the entry is
+ * written all the same: a turn that is not recorded is lost, while a write
+ * beside a stuck lock can at worst be overwritten by that lock's holder.
  */
 export function enqueueOutboxEntry(input: OutboxEnqueueInput, dataDir?: string, now: Now = isoNow): OutboxEntry {
   for (const key of ["sessionId", "sessionDir", "projectPath"] as const) {
     if (!isNonEmptyString(input[key])) throw new TypeError(`Invalid outbox entry: ${key} must be a non-empty string`);
   }
-  const existing = readOutboxEntry(input.sessionDir, dataDir);
-  return writeEntry(
-    {
-      schemaVersion: OUTBOX_SCHEMA_VERSION,
-      attempts: 0,
-      status: "pending",
-      ...existing,
-      sessionId: input.sessionId,
-      sessionDir: input.sessionDir,
-      projectPath: input.projectPath,
-      enqueuedAt: now(),
-      revision: randomUUID(),
-    },
-    dataDir,
-  );
+  const write = (): OutboxEntry => {
+    const existing = readOutboxEntry(input.sessionDir, dataDir);
+    return writeEntry(
+      {
+        schemaVersion: OUTBOX_SCHEMA_VERSION,
+        attempts: 0,
+        status: "pending",
+        ...existing,
+        sessionId: input.sessionId,
+        sessionDir: input.sessionDir,
+        projectPath: input.projectPath,
+        enqueuedAt: now(),
+        revision: randomUUID(),
+      },
+      dataDir,
+    );
+  };
+  // The lock lives in the outbox directory, so that is made first.
+  ensureKeryxSubdir(["sync", "outbox"], keryxDataDir(dataDir));
+  const locked = withEntryLock(input.sessionDir, dataDir, write);
+  return locked.held ? locked.value : write();
 }
 
 /** Every usable entry, oldest first. Unusable files are counted in `skipped`, never thrown. */
@@ -253,7 +320,8 @@ export function listOutboxEntries(dataDir?: string): OutboxListing {
 /**
  * Record one failed attempt: attempts + 1, the given status, the error and the next
  * attempt time. The revision is kept. Returns the updated entry, or `undefined` when
- * the session has no entry.
+ * the session has no entry. Also `undefined`, with nothing written, when the
+ * entry's lock was not free in time: the entry stays as it was and is tried again.
  */
 export function recordOutboxFailure(
   sessionDir: string,
@@ -262,24 +330,28 @@ export function recordOutboxFailure(
   dataDir?: string,
   now: Now = isoNow,
 ): OutboxEntry | undefined {
-  const entry = readOutboxEntry(sessionDir, dataDir);
-  if (entry === undefined) return undefined;
-  const { nextAttemptAt: _previous, ...rest } = entry;
-  return writeEntry(
-    {
-      ...rest,
-      attempts: entry.attempts + 1,
-      status,
-      ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
-      lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
-    },
-    dataDir,
-  );
+  const locked = withEntryLock(sessionDir, dataDir, () => {
+    const entry = readOutboxEntry(sessionDir, dataDir);
+    if (entry === undefined) return undefined;
+    const { nextAttemptAt: _previous, ...rest } = entry;
+    return writeEntry(
+      {
+        ...rest,
+        attempts: entry.attempts + 1,
+        status,
+        ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
+        lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
+      },
+      dataDir,
+    );
+  });
+  return locked.held ? locked.value : undefined;
 }
 
 /**
  * Record a blocked result (for example a refusal that needs a person): status
  * `blocked`, the error and the next attempt time; attempts are unchanged.
+ * `undefined` as for {@link recordOutboxFailure}.
  */
 export function recordOutboxBlocked(
   sessionDir: string,
@@ -287,18 +359,21 @@ export function recordOutboxBlocked(
   dataDir?: string,
   now: Now = isoNow,
 ): OutboxEntry | undefined {
-  const entry = readOutboxEntry(sessionDir, dataDir);
-  if (entry === undefined) return undefined;
-  const { nextAttemptAt: _previous, ...rest } = entry;
-  return writeEntry(
-    {
-      ...rest,
-      status: "blocked",
-      ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
-      lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
-    },
-    dataDir,
-  );
+  const locked = withEntryLock(sessionDir, dataDir, () => {
+    const entry = readOutboxEntry(sessionDir, dataDir);
+    if (entry === undefined) return undefined;
+    const { nextAttemptAt: _previous, ...rest } = entry;
+    return writeEntry(
+      {
+        ...rest,
+        status: "blocked",
+        ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
+        lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
+      },
+      dataDir,
+    );
+  });
+  return locked.held ? locked.value : undefined;
 }
 
 function unlinkIfPresent(file: string): boolean {
@@ -306,7 +381,7 @@ function unlinkIfPresent(file: string): boolean {
     unlinkSync(file);
     return true;
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return false;
+    if (isMissing(error)) return false;
     throw error;
   }
 }
@@ -316,17 +391,28 @@ function unlinkIfPresent(file: string): boolean {
  * Returns whether it removed. When the revision moved (a turn was queued while the
  * caller worked), nothing is removed and the entry is reset to a clean `pending`
  * state (attempts 0, no backoff time, no error) so the newer turn is sent.
+ *
+ * The comparison and the removal are one step under the entry's lock, so a turn
+ * another process queues is either seen here or written after the removal. When
+ * the lock was not free in time nothing is removed and nothing is reset.
  */
 export function removeOutboxEntryIfUnchanged(sessionDir: string, revision: string, dataDir?: string): boolean {
-  const entry = readOutboxEntry(sessionDir, dataDir);
-  if (entry === undefined) return false;
-  if (entry.revision === revision) return unlinkIfPresent(entryFile(sessionDir, dataDir));
-  const { nextAttemptAt: _next, lastError: _error, ...rest } = entry;
-  writeEntry({ ...rest, attempts: 0, status: "pending" }, dataDir);
-  return false;
+  const locked = withEntryLock(sessionDir, dataDir, () => {
+    const entry = readOutboxEntry(sessionDir, dataDir);
+    if (entry === undefined) return false;
+    if (entry.revision === revision) return unlinkIfPresent(entryFile(sessionDir, dataDir));
+    const { nextAttemptAt: _next, lastError: _error, ...rest } = entry;
+    writeEntry({ ...rest, attempts: 0, status: "pending" }, dataDir);
+    return false;
+  });
+  return locked.held && locked.value;
 }
 
-/** Remove the entry regardless of its revision. Returns whether a file was removed. */
+/**
+ * Remove the entry regardless of its revision. Returns whether a file was removed;
+ * `false`, with the entry left in place, when its lock was not free in time.
+ */
 export function removeOutboxEntry(sessionDir: string, dataDir?: string): boolean {
-  return unlinkIfPresent(entryFile(sessionDir, dataDir));
+  const locked = withEntryLock(sessionDir, dataDir, () => unlinkIfPresent(entryFile(sessionDir, dataDir)));
+  return locked.held && locked.value;
 }

@@ -11,6 +11,7 @@ import {
   materialOf,
   metaOf,
   nextStep,
+  StepPlanner,
   type Acknowledged,
   type SendStep,
   type Step,
@@ -370,5 +371,63 @@ describe("nextStep", () => {
     expect(rest).toEqual(m.upload.archive.lines);
     // The context went with the replace and is not sent a second time.
     expect(ack).toMatchObject({ generation: 2, seq: 12, contextVersion: 2, uploadComplete: true });
+  });
+
+  test("an upload in many requests hashes each archive line once: the planner folds the prefix digest forward", () => {
+    const COUNT = 60;
+    /** The material with every read of a canonical line counted: one read is one line hashed. */
+    const counted = (): { m: UploadMaterial; plain: readonly string[]; hashed: () => number } => {
+      const base = material(lines(COUNT, 200), lines(2), { maxRequestBytes: 1600 });
+      const plain = base.upload.archive.canonical;
+      let reads = 0;
+      const canonical = new Proxy([...plain], {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      return { m: { ...base, upload: { ...base.upload, archive: { ...base.upload.archive, canonical } } }, plain, hashed: () => reads };
+    };
+    /** Sends what the planner names until nothing is left; returns the kinds of the requests. */
+    const run = (planner: StepPlanner, from: Acknowledged, plain: readonly string[]): string[] => {
+      const kinds: string[] = [];
+      let ack = from;
+      for (let guard = 0; guard < 200; guard += 1) {
+        const step = planner.next(ack);
+        if (step.kind === "done") return kinds;
+        const send = sendOf(step);
+        kinds.push(send.kind);
+        ack = acknowledge(ack, send);
+        // Folded forward or not, the digest a request states is the digest of the local prefix.
+        expect(ack.prefixDigest).toBe(prefixDigestAt(plain, ack.seq));
+      }
+      throw new Error("the plan did not finish");
+    };
+
+    // A first upload: every line is hashed for the request that carries it, and for nothing else.
+    const first = counted();
+    const appends = run(new StepPlanner(first.m, INSTALLATION), fresh(), first.plain);
+    expect(appends.length).toBeGreaterThan(8);
+    expect(first.hashed()).toBe(COUNT);
+
+    // A resumed upload: the acknowledged prefix is compared once, then the rest is folded forward from it.
+    const resumed = counted();
+    run(new StepPlanner(resumed.m, INSTALLATION), fresh({ seq: 30, prefixDigest: prefixDigestAt(resumed.plain, 30) }), resumed.plain);
+    expect(resumed.hashed()).toBe(COUNT);
+
+    // A replace in chunks: one comparison of the prefix that no longer matches, then each line once.
+    const replaced = counted();
+    const kinds = run(new StepPlanner(replaced.m, INSTALLATION), fresh({ generation: 1, seq: 20, prefixDigest: "digest-of-other-lines", uploadComplete: true }), replaced.plain);
+    expect(kinds[0]).toBe("replace");
+    expect(kinds.length).toBeGreaterThan(8);
+    expect(replaced.hashed()).toBe(20 + COUNT);
+
+    // Counters the Hub holds behind what was planned last: the planner compares from the start again and stays right.
+    const behind = counted();
+    const planner = new StepPlanner(behind.m, INSTALLATION);
+    const opening = appendOf(planner.next(fresh()));
+    const step = appendOf(planner.next(fresh({ seq: 2, prefixDigest: prefixDigestAt(behind.plain, 2) })));
+    expect(opening.lines.length).toBeGreaterThan(2);
+    expect(step).toMatchObject({ expectedNextSeq: 2, resultPrefixDigest: prefixDigestAt(behind.plain, 2 + step.lines.length) });
   });
 });

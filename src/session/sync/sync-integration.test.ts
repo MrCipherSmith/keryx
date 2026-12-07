@@ -134,6 +134,7 @@ function install(
     startSessionSyncSender({
       dataDir, env, fetch: wire.fetch, timers, now,
       random: () => 0,
+      projectPaths: [cwd],
       resolveBinding: async (projectPath) => bindings.get(projectPath),
       collectGitState: async () => undefined,
       machineLabel: label,

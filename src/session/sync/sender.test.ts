@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { projectSessionSyncSettingsPath, syncedSessionPath } from "../../hub/session-sync/contract";
 import { bearer, origin } from "../../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
-import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, readOutboxEntry } from "./outbox";
+import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, outboxLockPath, readOutboxEntry, recordOutboxFailure } from "./outbox";
 import {
+  SESSION_SYNC_EXIT_FLUSH_MS,
   SESSION_SYNC_SWITCH_ENV,
   SessionSyncBindingUnreadableError,
   hubBindingResolver,
@@ -37,7 +38,7 @@ import {
   type Workspace,
 } from "./sender.test-support";
 import { emitSessionSyncSignal, type SessionSyncSignalType } from "./signal";
-import { readSessionSyncState, writeSessionSyncState } from "./state";
+import { readSessionSyncState, writeSessionSyncState, writeSessionSyncStop } from "./state";
 import { sessionSyncStatus } from "./status";
 import { sessionSyncLockPath, type UploadOutcome } from "./uploader";
 
@@ -55,6 +56,8 @@ type Rig = {
   sender: SessionSyncSender;
   timers: FakeTimers;
   wire: Wire;
+  /** The address of every request, in order. */
+  urls: string[];
   outcomes: { session: SessionSyncRef; outcome: UploadOutcome }[];
   /** The binding of each project path; a project that is absent is not connected. */
   bindings: Map<string, SessionSyncBinding>;
@@ -70,28 +73,33 @@ function space(): Workspace {
   return ws;
 }
 
-/** A sender on `ws`, with every project of `ws.cwd` bound in `mode`. */
+/** A sender of a process that works in `ws.cwd`, with that checkout bound in `mode`. */
 function rig(w: SyncWorld, ws: Workspace, mode: SessionSyncBinding["mode"] | undefined, overrides: SessionSyncSenderOptions = {}): Rig {
   const timers = new FakeTimers();
   const wire = syncWire(w.h);
   const outcomes: Rig["outcomes"] = [];
+  const urls: string[] = [];
   const bindings = new Map<string, SessionSyncBinding>();
   if (mode !== undefined) bindings.set(ws.cwd, w.binding(mode));
   const env = w.env();
   const sender = startSessionSyncSender({
     dataDir: ws.dataDir,
     env,
-    fetch: wire.fetch,
+    fetch: (input, init) => {
+      urls.push(input);
+      return wire.fetch(input, init);
+    },
     now: () => new Date(w.h.now()),
     random: () => 0,
     timers,
+    projectPaths: [ws.cwd],
     resolveBinding: async (projectPath) => bindings.get(projectPath),
     collectGitState: async () => undefined,
     machineLabel: "fixture-laptop",
     onOutcome: (session, outcome) => { outcomes.push({ session, outcome }); },
     ...overrides,
   });
-  const made: Rig = { sender, timers, wire, outcomes, bindings, env };
+  const made: Rig = { sender, timers, wire, urls, outcomes, bindings, env };
   rigs.push(made);
   return made;
 }
@@ -116,6 +124,12 @@ async function idle(turnCount = 50): Promise<void> {
 const entryOf = (ws: Workspace, local: LocalSession) => readOutboxEntry(local.dir, ws.dataDir);
 const queued = (ws: Workspace): string[] => listOutboxEntries(ws.dataDir).entries.map((entry) => entry.sessionId);
 const isoAfter = (w: SyncWorld, delayMs: number): string => new Date(w.h.now() + delayMs).toISOString();
+const refOf = (local: LocalSession): SessionSyncRef => ({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
+/** The file of a session's outbox entry: beside its lock, under the same name. */
+const entryFileOf = (ws: Workspace, local: LocalSession): string => outboxLockPath(local.dir, ws.dataDir).replace(/\.lock$/, ".json");
+/** What `keryx sessions sync` passes to `syncSession`. */
+const commandDeps = (w: SyncWorld, ws: Workspace, r: Rig) =>
+  sessionSyncUploadDeps({ dataDir: ws.dataDir, env: r.env, fetch: r.wire.fetch, now: () => new Date(w.h.now()), random: () => 0, collectGitState: async () => undefined });
 
 /** The trusted binding copies, where `keryx hub connect` writes them: one file per connected directory. */
 function bindingStore(ws: Workspace, w: SyncWorld): { cacheRoot: string; bind(cwd: string, sessionSync: unknown): void; write(cwd: string, text: string): void } {
@@ -234,8 +248,7 @@ describe("which signals are recorded and sent", () => {
     expect(readSessionSyncState(local.dir)).toBeUndefined();
 
     // What `keryx sessions sync` calls.
-    const deps = sessionSyncUploadDeps({ dataDir: ws.dataDir, env: r.env, fetch: r.wire.fetch, now: () => new Date(w.h.now()), collectGitState: async () => undefined });
-    const attempt = await syncSession(deps, w.binding("manual"), { sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
+    const attempt = await syncSession(commandDeps(w, ws, r), w.binding("manual"), refOf(local));
     expect(attempt).toMatchObject({ outcome: { kind: "synced", linesSent: 3 }, requeued: false });
     expect(entryOf(ws, local)).toBeUndefined();
     await expectHubEqualsLocal(w, local);
@@ -267,6 +280,104 @@ describe("which signals are recorded and sent", () => {
     expect(queued(ws)).toEqual([]);
     expect(r.wire.log).toEqual([]);
     expect(r.outcomes).toEqual([]);
+  });
+
+  test("a session nothing shows to be interactive is refused by id and nothing is requested; after an interactive turn it is sent (AC10)", async () => {
+    const ws = space();
+    const r = rig(w, ws, "manual");
+    const deps = commandDeps(w, ws, r);
+    // A one-shot or piped run leaves exactly this: a summary that states no run mode, no entry, no sync state.
+    const local = ws.session();
+    local.write(turns(3));
+    expect(storedSessionRunKind(local.dir)).toBe("interactive");
+    emit(local, "turn-completed", false);
+    emit(local, "session-finalized", false);
+    await drain(r);
+
+    for (const mode of ["manual", "auto"] as const) {
+      const attempt = await syncSession(deps, w.binding(mode), refOf(local), { retryStopped: true });
+      expect(attempt).toEqual({
+        outcome: {
+          kind: "refused",
+          runKind: "unconfirmed",
+          message:
+            "This session has no interactive turn on record. Only a session with an interactive turn recorded while this checkout's sync mode " +
+            "was `manual` or `auto` is sent; completing a turn in it in `keryx shell` records one.",
+        },
+        requeued: false,
+      });
+    }
+    expect(r.wire.log).toEqual([]);
+    expect(queued(ws)).toEqual([]);
+    expect(readSessionSyncState(local.dir)).toBeUndefined();
+    expect(await hubSessionIds(w)).not.toContain(local.id);
+
+    // A person completes a turn in it: the signal's entry is the evidence, and the same call sends it.
+    emit(local);
+    await drain(r);
+    expect(entryOf(ws, local)).toMatchObject({ status: "pending" });
+    expect(r.wire.log).toEqual([]);
+    expect(await syncSession(deps, w.binding("manual"), refOf(local))).toMatchObject({ outcome: { kind: "synced", linesSent: 3 }, requeued: false });
+    await expectHubEqualsLocal(w, local);
+
+    // Sent once, it has a sync state: a later call by id needs no new entry.
+    expect(entryOf(ws, local)).toBeUndefined();
+    local.write(turns(5));
+    expect(await syncSession(deps, w.binding("manual"), refOf(local))).toMatchObject({ outcome: { kind: "synced", linesSent: 2 } });
+    await expectHubEqualsLocal(w, local);
+
+    // A summary that states the run mode is evidence by itself.
+    const stated = ws.session();
+    stated.write(turns(2));
+    patchSummary(stated.dir, { runMode: "interactive" });
+    expect(await syncSession(deps, w.binding("manual"), refOf(stated))).toMatchObject({ outcome: { kind: "synced", linesSent: 2 } });
+  });
+
+  test("a queued turn and a dropped entry are told to the record observer, in manual mode too, before any upload", async () => {
+    const ws = space();
+    const recorded: { id: string; state: string; requests: number }[] = [];
+    const r: Rig = rig(w, ws, "manual", {
+      onRecorded: (session) => {
+        recorded.push({ id: session.sessionId, state: sessionSyncStatus(session.sessionDir, { dataDir: ws.dataDir }).state, requests: r.wire.log.length });
+        throw new Error("an observer that fails");
+      },
+    });
+    const local = ws.session();
+    local.write(turns(2));
+
+    // Manual: nothing is sent, and the observer still hears that the session is pending.
+    emit(local);
+    await drain(r);
+    expect(recorded).toEqual([{ id: local.id, state: "pending", requests: 0 }]);
+    expect(r.wire.log).toEqual([]);
+    expect(r.outcomes).toEqual([]);
+
+    // Auto: told when the turn is queued, before the upload; the upload's own outcome follows on the other observer.
+    r.bindings.set(ws.cwd, w.binding("auto"));
+    emit(local);
+    await drain(r);
+    expect(recorded.slice(1)).toEqual([{ id: local.id, state: "pending", requests: 0 }]);
+    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["synced"]);
+
+    // Off records nothing, so there is nothing to tell.
+    r.bindings.set(ws.cwd, w.binding("off"));
+    local.write(turns(4));
+    emit(local);
+    await drain(r);
+    expect(recorded).toHaveLength(2);
+
+    // An entry left from before the checkout was turned off, and one of a checkout that is not connected any more:
+    // the drain drops each and says so, and the session no longer shows as pending.
+    enqueueOutboxEntry(refOf(local), ws.dataDir);
+    await drain(r);
+    expect(recorded.slice(2)).toEqual([{ id: local.id, state: "synced", requests: r.wire.log.length }]);
+    r.bindings.delete(ws.cwd);
+    const never = ws.session();
+    never.write(turns(2));
+    enqueueOutboxEntry(refOf(never), ws.dataDir);
+    await drain(r);
+    expect(recorded.slice(3)).toEqual([{ id: never.id, state: "none", requests: r.wire.log.length }]);
+    expect(queued(ws)).toEqual([]);
   });
 
   test("an emit returns at once while a request never answers, and a failing listener task does not escape", async () => {
@@ -308,8 +419,17 @@ describe("which signals are recorded and sent", () => {
     // A data directory that cannot be written, and a resolver that throws: the emit still returns and the flush still resolves.
     const blocker = path.join(ws.root, "not-a-directory");
     writeFileSync(blocker, "");
-    const broken = rig(w, ws, "auto", { dataDir: blocker });
-    const throwing = rig(w, ws, "auto", { resolveBinding: () => { throw new Error("the binding store is on fire"); } });
+    const asked = { broken: 0, throwing: 0 };
+    const queuedBy: string[] = [];
+    const broken = rig(w, ws, "auto", {
+      dataDir: blocker,
+      resolveBinding: async () => { asked.broken += 1; return w.binding("auto"); },
+      onRecorded: () => { queuedBy.push("broken"); },
+    });
+    const throwing = rig(w, ws, "auto", {
+      resolveBinding: () => { asked.throwing += 1; throw new Error("the binding store is on fire"); },
+      onRecorded: () => { queuedBy.push("throwing"); },
+    });
     const escaped: unknown[] = [];
     const onRejection = (reason: unknown): void => { escaped.push(reason); };
     process.on("unhandledRejection", onRejection);
@@ -324,6 +444,12 @@ describe("which signals are recorded and sent", () => {
     }
     await broken.sender.flush(FLUSH_MS);
     await throwing.sender.flush(FLUSH_MS);
+    // Both senders heard both signals and got as far as the step that fails: the binding was asked for each,
+    // and neither reached the point after a written entry.
+    expect(asked.broken).toBeGreaterThanOrEqual(2);
+    expect(asked.throwing).toBeGreaterThanOrEqual(2);
+    expect(queuedBy).toEqual([]);
+    expect(readFileSync(blocker, "utf8")).toBe("");
     expect(broken.wire.log).toEqual([]);
     expect(throwing.wire.log).toEqual([]);
   });
@@ -617,12 +743,13 @@ describe("the drain", () => {
     expect(deadline).toHaveLength(1);
     expect(deadline[0]!.unrefs).toBe(1);
 
-    // The deadline: the flush returns. The request is not abandoned and nothing is recorded as failed.
+    // The deadline: the flush returns. The request is not abandoned; the silence is counted as one failed attempt.
     r.timers.fire((timer) => timer.delayMs === 3_000);
     await flushed;
     expect(r.wire.log).toHaveLength(1);
     expect(r.wire.log[0]!.signal?.aborted).toBe(false);
-    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
+    const counted = entryOf(ws, local)!;
+    expect(counted).toMatchObject({ status: "retrying", attempts: 1, nextAttemptAt: isoAfter(w, 5_000), lastError: { code: "transport" } });
     expect(r.outcomes).toEqual([]);
 
     // A second flush while the Hub is still silent returns at its own deadline too.
@@ -631,6 +758,8 @@ describe("the drain", () => {
     r.timers.fire((timer) => timer.delayMs === 3_000);
     await again;
     expect(r.wire.log).toHaveLength(1);
+    // The same unanswered upload is one attempt, however many flushes waited for it.
+    expect(entryOf(ws, local)).toEqual(counted);
 
     // The Hub answers: the upload that was in flight ends, and the sender goes on working.
     release();
@@ -667,7 +796,8 @@ describe("the drain", () => {
     store.bind(checkouts.manual, "manual");
     store.bind(checkouts.auto, "auto");
 
-    const r = rig(w, ws, undefined, { resolveBinding: hubBindingResolver({ cacheRoot: store.cacheRoot }) });
+    // The process works in all five.
+    const r = rig(w, ws, undefined, { projectPaths: Object.values(checkouts), resolveBinding: hubBindingResolver({ cacheRoot: store.cacheRoot }) });
     await drain(r);
 
     expect(queued(ws).sort()).toEqual([sessions.broken.id, sessions.manual.id].sort());
@@ -698,7 +828,7 @@ describe("the drain", () => {
     enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
     const before = entryOf(ws, local);
     const options: SessionSyncSenderOptions = {
-      dataDir: ws.dataDir, fetch: wire.fetch, timers, now: () => new Date(w.h.now()),
+      dataDir: ws.dataDir, fetch: wire.fetch, timers, now: () => new Date(w.h.now()), projectPaths: [ws.cwd],
       resolveBinding: async () => { resolved += 1; return w.binding("auto"); },
     };
 
@@ -722,8 +852,232 @@ describe("the drain", () => {
     } finally {
       on.stop();
     }
-    // The test run itself has the switch set by the preload, which is why no other suite drains a real outbox.
-    expect(process.env[SESSION_SYNC_SWITCH_ENV]).toBe("off");
+  });
+
+  test("the exit flush counts an upload the Hub did not answer as one attempt, stop does not count it again, and the next process finds the entry not due", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    r.wire.faults.push({ when: () => true, kind: "hold", times: 100 });
+    const local = ws.session();
+    local.write(turns(2));
+
+    emit(local, "session-finalized");
+    const flushed = r.sender.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    await until(() => r.wire.log.length === 1, "the flush to start the upload");
+    expect(entryOf(ws, local)).toMatchObject({ status: "pending", attempts: 0 });
+    r.timers.fire((timer) => timer.delayMs === SESSION_SYNC_EXIT_FLUSH_MS);
+    await flushed;
+    const counted = entryOf(ws, local)!;
+    expect(counted).toMatchObject({
+      status: "retrying", attempts: 1, nextAttemptAt: isoAfter(w, 5_000),
+      lastError: { code: "transport", message: "The process ended before the Hub answered." },
+    });
+
+    // The process exits: the request it abandons is the one already counted.
+    r.sender.stop();
+    await until(() => !existsSync(sessionSyncLockPath(local.dir, ws.dataDir)), "the abandoned upload to end");
+    await idle();
+    expect(entryOf(ws, local)).toEqual(counted);
+    expect(r.outcomes).toEqual([]);
+
+    // The next process: the entry is not due, so its start drain makes no request and waits for the backoff.
+    const next = rig(w, ws, "auto");
+    await drain(next);
+    expect(next.wire.log).toEqual([]);
+    expect(next.timers.pending().map((timer) => timer.delayMs)).toEqual([5_000]);
+    w.h.advance(5_000);
+    await drain(next);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("a session another process is uploading is not a failed attempt: the entry is untouched and looked at again soon", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(2));
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    const before = readFileSync(entryFileOf(ws, local), "utf8");
+    // Another process holds the session's upload lock.
+    const lock = sessionSyncLockPath(local.dir, ws.dataDir);
+    mkdirSync(path.dirname(lock), { recursive: true });
+    writeFileSync(lock, "another-process");
+
+    for (let pass = 0; pass < OUTBOX_MAX_ATTEMPTS + 1; pass += 1) await drain(r);
+    expect(readFileSync(entryFileOf(ws, local), "utf8")).toBe(before);
+    expect(r.wire.log).toEqual([]);
+    expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "failed", code: "busy" });
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([15_000]);
+
+    // The other process is done: the next look sends what is left.
+    rmSync(lock);
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("a Hub that gives no answer is tried for one session in a pass, not once per queued session", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const sessions = [ws.session(), ws.session(), ws.session()];
+    for (const local of sessions) {
+      local.write(turns(2));
+      emit(local);
+    }
+    await until(() => queued(ws).length === 3, "the turns to be recorded");
+    r.wire.faults.push({ when: () => true, kind: "before", times: 3 });
+
+    // One pass over the outbox.
+    await r.sender.flush(FLUSH_MS);
+    // One session's three sends; the others were not tried and are not counted as failed.
+    expect(r.wire.log).toHaveLength(3);
+    const entries = sessions.map((local) => entryOf(ws, local)!);
+    expect(entries.map((entry) => entry.status).sort()).toEqual(["pending", "pending", "retrying"]);
+    expect(entries.map((entry) => entry.attempts).sort()).toEqual([0, 0, 1]);
+    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["failed"]);
+
+    // The Hub answers at the next pass: everything is sent.
+    w.h.advance(5_000);
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    for (const local of sessions) await expectHubEqualsLocal(w, local);
+  });
+
+  test("a next attempt time further ahead than the longest backoff was written by a wrong clock: the entry is due", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const skewed = ws.session();
+    const waiting = ws.session();
+    for (const local of [skewed, waiting]) {
+      local.write(turns(2));
+      enqueueOutboxEntry(refOf(local), ws.dataDir);
+    }
+    recordOutboxFailure(skewed.dir, "retrying", { code: "transport", message: "down", nextAttemptAt: isoAfter(w, 40 * 24 * 60 * 60_000) }, ws.dataDir);
+    // The longest backoff itself is honoured.
+    recordOutboxFailure(waiting.dir, "failing", { code: "transport", message: "down", nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS) }, ws.dataDir);
+
+    await drain(r);
+    expect(queued(ws)).toEqual([waiting.id]);
+    await expectHubEqualsLocal(w, skewed);
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([OUTBOX_BACKOFF_CAP_MS]);
+  });
+});
+
+describe("one outbox, several checkouts and Hubs", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-checkouts-"); });
+  afterAll(() => w?.h.close());
+
+  const OTHER_HUB = "https://other-hub.example";
+
+  test("a token is sent only to the Hub it was set for: entries of a checkout on another Hub are left untouched, those of a checkout on the same Hub are drained", async () => {
+    const ws = space();
+    const checkouts = {
+      a: ws.cwd,
+      otherHub: ws.checkout("other-hub"),
+      otherHubWaiting: ws.checkout("other-hub-waiting"),
+      otherVariable: ws.checkout("other-variable"),
+      unbound: ws.checkout("unbound"),
+      sameHub: ws.checkout("same-hub"),
+    };
+    const r = rig(w, ws, "auto");
+    // Two Hubs whose bindings name the same token variable, as `keryx hub connect` writes it by default.
+    r.bindings.set(checkouts.otherHub, { ...w.binding("auto"), url: OTHER_HUB });
+    r.bindings.set(checkouts.otherHubWaiting, { ...w.binding("auto"), url: OTHER_HUB });
+    // The same Hub under another variable: the token of this environment is not the one that binding names.
+    r.bindings.set(checkouts.otherVariable, { ...w.binding("auto"), tokenEnv: "KERYX_FIXTURE_OTHER_TOKEN" });
+    r.env.KERYX_FIXTURE_OTHER_TOKEN = w.token.value;
+    r.bindings.set(checkouts.sameHub, { ...w.binding("auto"), url: `${w.binding("auto").url}/` });
+    const sessions = Object.fromEntries(Object.entries(checkouts).map(([name, cwd]) => {
+      const local = ws.session({ cwd });
+      local.write(turns(2));
+      enqueueOutboxEntry(refOf(local), ws.dataDir);
+      return [name, local];
+    })) as Record<keyof typeof checkouts, LocalSession>;
+    // One foreign entry is in a backoff: its time must not wake this sender either.
+    recordOutboxFailure(sessions.otherHubWaiting.dir, "retrying", { code: "transport", message: "down", nextAttemptAt: isoAfter(w, 7_000) }, ws.dataDir);
+    const foreign = ["otherHub", "otherHubWaiting", "otherVariable", "unbound"] as const;
+    const before = foreign.map((name) => readFileSync(entryFileOf(ws, sessions[name]), "utf8"));
+
+    await drain(r);
+    w.h.advance(7_000);
+    await drain(r);
+
+    // No request went anywhere but to this process's Hub, and the foreign entries are byte for byte what they were.
+    expect(r.urls.length).toBeGreaterThan(0);
+    expect(r.urls.filter((url) => !url.startsWith(`${w.binding("auto").url}/`))).toEqual([]);
+    expect(foreign.map((name) => readFileSync(entryFileOf(ws, sessions[name]), "utf8"))).toEqual(before);
+    expect(r.timers.pending()).toEqual([]);
+    for (const name of foreign) expect(readSessionSyncState(sessions[name].dir)).toBeUndefined();
+    // Its own checkout and the other checkout of the same Hub and variable were drained.
+    expect(queued(ws).sort()).toEqual(foreign.map((name) => sessions[name].id).sort());
+    await expectHubEqualsLocal(w, sessions.a);
+    await expectHubEqualsLocal(w, sessions.sameHub);
+    expect(r.wire.sent("synced-sessions").map((exchange) => exchange.body!.localSessionId).sort()).toEqual([sessions.a.id, sessions.sameHub.id].sort());
+
+    // An interactive turn in one of those checkouts makes it this process's own: its entry is handled like any own entry.
+    r.bindings.delete(checkouts.unbound);
+    emit(sessions.unbound);
+    await drain(r);
+    expect(entryOf(ws, sessions.unbound)).toBeUndefined();
+    expect(sessionSyncStatus(sessions.unbound.dir, { dataDir: ws.dataDir })).toEqual({ state: "none" });
+    expect(r.urls.filter((url) => url.startsWith(OTHER_HUB))).toEqual([]);
+  });
+
+  test("a sender that knows no checkout of its own sends nothing until an interactive turn names one", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto", { projectPaths: [] });
+    const left = ws.session();
+    left.write(turns(2));
+    enqueueOutboxEntry(refOf(left), ws.dataDir);
+    const before = readFileSync(entryFileOf(ws, left), "utf8");
+
+    await drain(r);
+    await r.sender.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    expect(r.wire.log).toEqual([]);
+    expect(readFileSync(entryFileOf(ws, left), "utf8")).toBe(before);
+
+    // A turn of a session a person drives in that checkout: the checkout is the process's own from then on.
+    const local = ws.session();
+    local.write(turns(3));
+    emit(local);
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    await expectHubEqualsLocal(w, local);
+    await expectHubEqualsLocal(w, left);
+  });
+});
+
+describe("syncSession never throws", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-never-throws-"); });
+  afterAll(() => w?.h.close());
+
+  test("an outbox entry that cannot be removed leaves the refusal and the upload's own outcome as the answer", async () => {
+    const ws = space();
+    const r = rig(w, ws, "manual");
+    const deps = commandDeps(w, ws, r);
+    /** Puts a directory with a file in it where the session's entry file belongs: it reads as absent and cannot be unlinked. */
+    const obstruct = (local: LocalSession): void => {
+      mkdirSync(entryFileOf(ws, local), { recursive: true });
+      writeFileSync(path.join(entryFileOf(ws, local), "in-the-way"), "");
+    };
+
+    const unattended = ws.session();
+    unattended.write(turns(2));
+    patchSummary(unattended.dir, { runMode: "unattended" });
+    obstruct(unattended);
+    expect(await syncSession(deps, w.binding("manual"), refOf(unattended))).toMatchObject({ outcome: { kind: "refused", runKind: "unattended" }, requeued: false });
+
+    const stopped = ws.session();
+    stopped.write(turns(2));
+    writeSessionSyncState(stopped.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId: randomUUID(), generation: 0, seq: 0, contextVersion: 0, prefixDigest: "e".repeat(64) });
+    writeSessionSyncStop(stopped.dir, { code: "session-deleted", message: "deleted on the Hub" });
+    obstruct(stopped);
+    expect(await syncSession(deps, w.binding("manual"), refOf(stopped))).toMatchObject({ outcome: { kind: "stopped", code: "session-deleted" }, requeued: false });
+    expect(r.wire.log).toEqual([]);
+    expect(existsSync(path.join(entryFileOf(ws, stopped), "in-the-way"))).toBe(true);
   });
 });
 

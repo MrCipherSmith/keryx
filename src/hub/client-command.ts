@@ -1,4 +1,6 @@
-import { HubConnector } from "../hub/connector";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { DEFAULT_HUB_TOKEN_ENV, HubConnector } from "../hub/connector";
 import type { HubDocumentScanner, SessionSyncMode } from "../hub/connector";
 import { validateWatchInterval, watchHubContext } from "../hub/context-watch";
 export const HUB_HELP = `keryx hub — Team Hub prototype
@@ -20,10 +22,33 @@ export const HUB_HELP = `keryx hub — Team Hub prototype
 Credentials: KERYX_HUB_TOKEN by default; binding never stores tokens.
 Run checkout commands from the intended checkout; mcp needs no checkout. Pull leaves Git HEAD/index unchanged; commit or inspect normally.
 `;
+/** The help of the standalone client: the same text without the commands that need the full installation. */
+export const STANDALONE_HUB_HELP = HUB_HELP.replace(/^ {2}serve.*\n/m, "").replace(/^ {2}import.*\n(?: {8,}.*\n)?/m, "");
 const SESSION_SYNC_USAGE = "Usage: keryx hub session-sync [off|manual|auto]";
 const SESSION_SYNC_MODES: readonly SessionSyncMode[] = ["off", "manual", "auto"];
+/**
+ * The checkout root session sync is scoped to: the nearest ancestor holding a `.git` entry (directory or file), else the directory
+ * itself. Mirrors `resolveProjectRoot` in `src/session/paths.ts`, which the session sender uses; `src/hub` imports nothing from there.
+ */
+function checkoutRoot(cwd: string): string {
+    const start = resolve(cwd);
+    for (let dir = start; ; dir = dirname(dir)) {
+        if (existsSync(join(dir, ".git")))
+            return dir;
+        if (dirname(dir) === dir)
+            return start;
+    }
+}
 async function sessionSyncCommand(args: string[], options: { cwd: string }): Promise<void> {
-    const connector = new HubConnector(options);
+    const root = checkoutRoot(options.cwd);
+    const connector = new HubConnector({ ...options, cwd: root });
+    if (root !== resolve(options.cwd)) {
+        // A binding made in a subdirectory is not the one session sync reads; say where to connect instead of reporting a mode nothing uses.
+        const here = await new HubConnector(options).status();
+        const atRoot = await connector.status();
+        if (here.ok && here.connection && atRoot.ok && !atRoot.connection)
+            throw Error(`Session sync reads the binding of the checkout root, ${root}, which is not connected to Team Hub; run keryx hub connect there.`);
+    }
     if (!args.length) {
         console.log(`Session sync: ${await connector.sessionSyncMode()}`);
         return;
@@ -34,7 +59,7 @@ async function sessionSyncCommand(args: string[], options: { cwd: string }): Pro
     const binding = await connector.setSessionSyncMode(mode);
     console.log(`Session sync: ${mode}`);
     if (mode !== "off")
-        console.log(`Synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator. Syncing needs a personal token in the environment variable ${binding.tokenEnv}.`);
+        console.log(`Synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator. Syncing needs a personal token in the environment variable ${binding.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV}.`);
 }
 export function printHubHelp(help = HUB_HELP): void {
     console.log(help);

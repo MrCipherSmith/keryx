@@ -204,7 +204,7 @@ export function workspace(prefix: string): Workspace {
 export const turns = (count: number, label = "turn"): NormalizedMessage[] =>
   Array.from({ length: count }, (_, index) => ({ role: index % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `${label} ${index}` }));
 
-/** Rewrites a session's summary with extra fields, as an unattended run's writer leaves it. */
+/** Rewrites a session's summary with extra fields. The summary format has `runMode`; a test sets it here to read it back. */
 export function patchSummary(sessionDir: string, patch: Record<string, unknown>): void {
   const file = path.join(sessionDir, "summary.json");
   writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), ...patch }));

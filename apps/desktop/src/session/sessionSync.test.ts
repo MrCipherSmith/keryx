@@ -23,6 +23,7 @@ const said = (s: WindowState, sessionId: string, ...states: unknown[]) =>
 const view = (state: SessionSyncState, reason: string | null = null, message: string | null = null): SessionSyncView => ({ state, reason, message });
 
 const STATES: readonly SessionSyncState[] = ["none", "pending", "synced", "retrying", "failing", "blocked", "stopped"];
+const FAILING_PLAIN = "failing (not-found): The Hub does not know this session.";
 const FAILING_LINE = "Session sync: failing (not-found): The Hub does not know this session.";
 
 /** A window holding s1 (shown) and s2. */
@@ -64,14 +65,20 @@ describe("reading a _keryx/session_sync update", () => {
 
 describe("the label and its tooltip", () => {
   test("nothing for none, a quiet word for pending and synced, the state for a problem", () => {
-    expect(STATES.map((state) => sessionSyncLabel(view(state)))).toEqual(["", "Sync pending", "Synced", "Sync retrying", "Sync failing", "Sync blocked", "Sync stopped"]);
+    expect(STATES.map((state) => sessionSyncLabel(view(state)))).toEqual(["", "Hub sync pending", "Hub synced", "Hub sync retrying", "Hub sync failing", "Hub sync blocked", "Hub sync stopped"]);
+  });
+
+  test("the lead the label already says and the backticks around a command are not shown", () => {
+    expect(sessionSyncTitle(view("blocked", "token-missing", "Session sync: blocked (token-missing): run `keryx sessions sync` again."))).toBe(
+      "blocked (token-missing): run keryx sessions sync again.",
+    );
   });
 
   test("a problem's tooltip is keryx's line, else its reason code, else the label; a quiet state explains itself", () => {
-    expect(sessionSyncTitle(view("failing", "not-found", FAILING_LINE))).toBe(FAILING_LINE);
+    expect(sessionSyncTitle(view("failing", "not-found", FAILING_LINE))).toBe(FAILING_PLAIN);
     expect(sessionSyncTitle(view("blocked", "token-missing"))).toBe("token-missing");
-    expect(sessionSyncTitle(view("stopped"))).toBe("Sync stopped");
-    expect(sessionSyncTitle(view("retrying", "transport", "Session sync: retrying (transport)"))).toBe("Session sync: retrying (transport)");
+    expect(sessionSyncTitle(view("stopped"))).toBe("Hub sync stopped");
+    expect(sessionSyncTitle(view("retrying", "transport", "Session sync: retrying (transport)"))).toBe("retrying (transport)");
     expect(sessionSyncTitle(view("synced"))).toBe("This session's history is copied to the Team Hub.");
     expect(sessionSyncTitle(view("pending"))).toBe("This session's history is waiting to be copied to the Team Hub.");
     // A quiet state never shows a stale reason.
@@ -93,6 +100,10 @@ describe("the reducer", () => {
     expect(said(blocked, "s1", { state: "paused" })).toBe(blocked);
     expect(run(blocked, { t: "updates", updates: [routed("s1", u({ sessionUpdate: SESSION_SYNC }))] })).toBe(blocked);
     expect(shownView(said(blocked, "s1", { state: "blocked", reason: "token-rejected" })).sessionSync?.reason).toBe("token-rejected");
+    // The same state and reason with another message is a change too.
+    const reworded = said(blocked, "s1", { state: "blocked", reason: "token-missing", message: "new" });
+    expect(reworded).not.toBe(blocked);
+    expect(shownView(reworded).sessionSync?.message).toBe("new");
   });
 
   test("the state is per session: the shown one never shows another session's", () => {
@@ -136,23 +147,25 @@ describe("the title-bar element", () => {
 
   test("a quiet word for pending and synced", () => {
     expect(html(view("pending"))).toBe(
-      '<span class="session-sync-state is-pending" role="status" title="This session&#x27;s history is waiting to be copied to the Team Hub.">Sync pending</span>',
+      '<span class="session-sync-state is-pending" role="status" title="This session&#x27;s history is waiting to be copied to the Team Hub.">Hub sync pending</span>',
     );
-    expect(html(view("synced"))).toContain(">Synced</span>");
+    expect(html(view("synced"))).toContain(">Hub synced</span>");
   });
 
   test("a problem shows its state, with the reason as the tooltip", () => {
     expect(html(view("failing", "not-found", FAILING_LINE))).toBe(
-      `<span class="session-sync-state is-failing" role="status" title="${FAILING_LINE}">Sync failing</span>`,
+      `<span class="session-sync-state is-failing" role="status" title="${FAILING_PLAIN}" tabindex="0" aria-label="Hub sync failing: ${FAILING_PLAIN}">Hub sync failing</span>`,
     );
-    expect(html(view("blocked", "token-missing"))).toBe('<span class="session-sync-state is-blocked" role="status" title="token-missing">Sync blocked</span>');
+    expect(html(view("blocked", "token-missing"))).toBe('<span class="session-sync-state is-blocked" role="status" title="token-missing" tabindex="0" aria-label="Hub sync blocked: token-missing">Hub sync blocked</span>');
     expect(html(view("retrying", "transport"))).toContain('class="session-sync-state is-retrying"');
-    expect(html(view("stopped", "session-deleted"))).toContain(">Sync stopped</span>");
+    expect(html(view("stopped", "session-deleted"))).toContain(">Hub sync stopped</span>");
   });
 
   test("it is a status and no control: one span, no button", () => {
     const markup = STATES.map((state) => html(view(state, "code"))).join("");
     expect(markup).not.toContain("<button");
+    // Only a problem takes focus.
+    expect(html(view("synced"))).not.toContain("tabindex");
     expect(markup.match(/role="status"/g)).toHaveLength(STATES.length - 1);
   });
 

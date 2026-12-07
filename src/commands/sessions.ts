@@ -45,8 +45,10 @@ export async function sessionsCommand(args: string[]): Promise<void> {
     console.log(`Project: ${resolveProjectRoot(cwd)}`);
     console.log(`Store:   ${projectSessionsDir(cwd)}`);
     console.log("");
+    // The SYNC column is there only when a listed session has a sync state: a checkout that never synced keeps its table.
+    const showSync = listed.some(({ sync }) => sync.state !== "none");
     console.log(
-      pad("ID", 10) + pad("UPDATED", 22) + pad("MSGS", 6) + pad("LIVE", 7) + pad("MODEL", 24) + pad("SYNC", 10) + "TITLE",
+      pad("ID", 10) + pad("UPDATED", 22) + pad("MSGS", 6) + pad("LIVE", 7) + pad("MODEL", 24) + (showSync ? pad("SYNC", 10) : "") + "TITLE",
     );
     // Forks under the session they came from, one level deeper per generation.
     for (const { item: { summary: s, lease, sync }, depth, parentMissing } of sessionTree(listed, (row) => row.summary.id, (row) => row.summary.parentSessionId)) {
@@ -60,7 +62,7 @@ export async function sessionsCommand(args: string[]): Promise<void> {
           pad(String(s.messageCount), 6) +
           pad(lease ?? "", 7) +
           pad(clip(model, 22), 24) +
-          pad(sync.state === "none" ? "" : sync.state, 10) +
+          (showSync ? pad(sync.state === "none" ? "" : sync.state, 10) : "") +
           // A fork is marked in the listing rather than only in `--json`: the
           // ancestry is the whole point of the verb, and a row that looks
           // identical to an unrelated session hides it.
@@ -235,7 +237,8 @@ Usage:
   keryx sessions export <id>       Export transcript as Markdown
   keryx sessions path              Print the on-disk sessions directory
 
-List columns: ID, UPDATED, MSGS, LIVE, MODEL, SYNC, TITLE. LIVE is "live" when a
+List columns: ID, UPDATED, MSGS, LIVE, MODEL, TITLE, and SYNC before TITLE when
+a listed session has a sync state. LIVE is "live" when a
 shell has the session open, "stale" when its holder stopped heartbeating, and
 blank when no shell holds it. In --json every row carries "live": "live" |
 "stale" | null.

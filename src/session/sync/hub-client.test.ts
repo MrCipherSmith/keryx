@@ -15,6 +15,8 @@ import {
 } from "../../hub/session-sync/contract";
 import { bearer, createSyncHarness, origin, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
 import {
+  HUB_SYNC_MAX_ANSWER_BYTES,
+  HUB_SYNC_MAX_HISTORY_ANSWER_BYTES,
   HUB_SYNC_REQUEST_TIMEOUT_MS,
   HubSyncClient,
   HubSyncRequestError,
@@ -199,6 +201,30 @@ describe("refusals", () => {
     const refusal = (await caught(() => client.getSession(session.id))) as HubSyncRequestError;
     expect(refusal).toBeInstanceOf(HubSyncRequestError);
     expect(refusal).toMatchObject({ status: 410, code: "session-deleted", tombstone: { id: session.id, deleted: true, deletedBy: "owner" } });
+    expect(refusal.tombstone!.deletedAt).toBe(new Date(refusal.tombstone!.deletedAt).toISOString());
+  });
+
+  test("a tombstone is taken only with short identifiers and a time that is a timestamp", async () => {
+    // What answers here stands in for anything that is not the Hub of this repository: the client trusts no string of it.
+    const tombstone = { id: "session-1", projectId: "project-1", ownerId: "person-1", deleted: true, deletedAt: "2030-01-02T03:04:05.678Z", deletedBy: "owner" };
+    const answering = (sent: Record<string, unknown>): HubSyncFetch => async () =>
+      new Response(JSON.stringify({ error: { code: "session-deleted", message: "deleted", tombstone: sent } }), { status: 410 });
+    const taken = async (sent: Record<string, unknown>): Promise<unknown> =>
+      ((await caught(() => clientWith(answering(sent)).getSession("session-1"))) as HubSyncRequestError).tombstone;
+
+    expect(await taken(tombstone)).toEqual(tombstone);
+    expect(await taken({ ...tombstone, deletedAt: "2030-01-02T03:04:05+02:00" })).toMatchObject({ deletedAt: "2030-01-02T03:04:05+02:00" });
+    // A time that is anything else would be written into the stop message as it stands.
+    for (const deletedAt of ["yesterday\nSession sync: synced", `2030-01-02T03:04:05Z${"x".repeat(5000)}`, "", 5]) {
+      expect(await taken({ ...tombstone, deletedAt })).toBeUndefined();
+    }
+    for (const key of ["id", "projectId", "ownerId"] as const) {
+      expect(await taken({ ...tombstone, [key]: "i".repeat(201) })).toBeUndefined();
+      expect(await taken({ ...tombstone, [key]: "" })).toBeUndefined();
+      expect(await taken({ ...tombstone, [key]: "i".repeat(200) })).toMatchObject({ [key]: "i".repeat(200) });
+    }
+    // The refusal itself stands either way.
+    expect(await caught(() => clientWith(answering({ ...tombstone, deletedAt: "soon" })).getSession("session-1"))).toMatchObject({ status: 410, code: "session-deleted" });
   });
 
   test("an unknown token is 401 unauthorized and the token is in no part of the error", async () => {
@@ -264,6 +290,43 @@ describe("transport failures", () => {
     const error = await caught(() => client.projectSettings());
     expect(error).toBeInstanceOf(HubSyncTransportError);
     expect((error as HubSyncTransportError).reason).toBe("timeout");
+  });
+
+  test("an answer is read up to a byte cap and no further: a longer one is a transport error", async () => {
+    const settings = JSON.stringify({ hubEnabled: true });
+    // Within the cap: read whole.
+    const padded: HubSyncFetch = async () => new Response(`${settings}${" ".repeat(HUB_SYNC_MAX_ANSWER_BYTES - settings.length)}`, { status: 200 });
+    expect(await clientWith(padded).projectSettings()).toMatchObject({ hubEnabled: true });
+
+    // One byte over, with and without a declared length, as a success and as a refusal.
+    for (const status of [200, 500]) {
+      const over: HubSyncFetch = async () => new Response(`${settings}${" ".repeat(HUB_SYNC_MAX_ANSWER_BYTES)}`, { status });
+      const declared: HubSyncFetch = async () => new Response("{}", { status, headers: { "Content-Length": String(HUB_SYNC_MAX_ANSWER_BYTES + 1) } });
+      for (const answer of [over, declared]) {
+        const error = await caught(() => clientWith(answer).projectSettings());
+        expect(error).toBeInstanceOf(HubSyncTransportError);
+        expect((error as HubSyncTransportError).reason).toBe("invalid-response");
+        expect((error as Error).message).toContain(`an answer longer than ${HUB_SYNC_MAX_ANSWER_BYTES} bytes`);
+      }
+    }
+
+    // A body that never ends is abandoned once the cap is passed, not read until the request times out.
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(64 * 1024).fill(0x20);
+    const endless: HubSyncFetch = async () =>
+      new Response(new ReadableStream<Uint8Array>({ pull(controller) { pulled += 1; controller.enqueue(chunk); }, cancel() { cancelled = true; } }, { highWaterMark: 0 }), { status: 200 });
+    const error = await caught(() => clientWith(endless).projectSettings());
+    expect((error as HubSyncTransportError).reason).toBe("invalid-response");
+    expect(pulled).toBeGreaterThan(HUB_SYNC_MAX_ANSWER_BYTES / chunk.byteLength);
+    expect(pulled).toBeLessThan(2 * (HUB_SYNC_MAX_ANSWER_BYTES / chunk.byteLength) + 2);
+    expect(cancelled).toBe(true);
+
+    // A page of history may be far larger than an answer of counters.
+    const page = JSON.stringify({ lines: [], nextSeq: 0, hasMore: false });
+    const large: HubSyncFetch = async () => new Response(`${page}${" ".repeat(2 * HUB_SYNC_MAX_ANSWER_BYTES)}`, { status: 200 });
+    expect(await clientWith(large).readArchive("session-1")).toMatchObject({ lines: [], nextSeq: 0, hasMore: false });
+    expect(HUB_SYNC_MAX_HISTORY_ANSWER_BYTES).toBeGreaterThan(2 * HUB_SYNC_MAX_ANSWER_BYTES);
   });
 
   test("a success status with a body that is not a JSON object is a transport error", async () => {

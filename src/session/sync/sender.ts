@@ -11,6 +11,14 @@
 //                             checkout's mode is `auto`, drains the outbox in the
 //                             background.
 //
+// The outbox is one per installation and holds the entries of every checkout,
+// while the token is read from the environment of THIS process. A sender
+// therefore acts only on entries of its own checkouts (the ones it was started
+// for and the ones whose interactive turns it was signalled) and of checkouts
+// bound to the same Hub under the same token variable. Any other entry is left
+// untouched for a process of its own checkout: a token is never sent to a Hub
+// it was not set for.
+//
 // A listener of the turn signal must return at once and never throw. Reading the
 // binding is asynchronous, so the listener only starts a task and returns; `flush`
 // waits for those tasks first, so a turn signalled just before the process exits
@@ -22,11 +30,13 @@
 
 import { hostname } from "node:os";
 import path from "node:path";
-import { HubConnector, readSessionSyncMode, type SessionSyncMode } from "../../hub/connector";
+import { DEFAULT_HUB_TOKEN_ENV, HubConnector, isEnvName, readSessionSyncMode, type SessionSyncMode } from "../../hub/connector";
 import { readConfigFile } from "../../lib/config-dir";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import {
+  OUTBOX_BACKOFF_BASE_MS,
+  OUTBOX_BACKOFF_CAP_MS,
   OUTBOX_MAX_ATTEMPTS,
   enqueueOutboxEntry,
   listOutboxEntries,
@@ -40,7 +50,7 @@ import {
 } from "./outbox";
 import { resolveSessionRunKind, subscribeSessionSync, type SessionRunKind, type SessionSyncSignal } from "./signal";
 import { InstallationIdUnreadableError, ensureInstallationId, readSessionSyncState } from "./state";
-import { uploadSession, type UploadMode, type UploadOutcome } from "./uploader";
+import { MODE_RANK, uploadSession, type UploadOutcome } from "./uploader";
 
 // ── The binding of a checkout ───────────────────────────────────────────────
 
@@ -70,8 +80,6 @@ export class SessionSyncBindingUnreadableError extends Error {
 }
 
 /** The variable `keryx hub connect` names when it is given none. */
-const DEFAULT_TOKEN_ENV = "KERYX_HUB_TOKEN";
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
  * Reads the trusted copy of the binding `keryx hub connect` wrote for exactly
@@ -91,8 +99,8 @@ export function hubBindingResolver(options: { cacheRoot?: string } = {}): Sessio
       if (status.connection === null) return undefined;
       // `binding()` parses without validating; the two fields read here are checked below.
       const stored: { tokenEnv?: unknown; sessionSync?: unknown } = await connector.binding();
-      const tokenEnv = stored.tokenEnv === undefined ? DEFAULT_TOKEN_ENV : stored.tokenEnv;
-      if (typeof tokenEnv !== "string" || !ENV_NAME.test(tokenEnv)) throw new SessionSyncBindingUnreadableError();
+      const tokenEnv = stored.tokenEnv === undefined ? DEFAULT_HUB_TOKEN_ENV : stored.tokenEnv;
+      if (!isEnvName(tokenEnv)) throw new SessionSyncBindingUnreadableError();
       return { url: status.connection.url, projectId: status.connection.projectId, tokenEnv, mode: readSessionSyncMode(stored.sessionSync) };
     } catch {
       // Whatever went wrong, its text may hold a path or file content: one fixed error stands for all of it.
@@ -106,25 +114,41 @@ export function hubBindingResolver(options: { cacheRoot?: string } = {}): Sessio
 /** A session's run kind as its summary on disk states it; `unreadable` when the summary cannot be used. */
 export type StoredSessionRunKind = SessionRunKind | "unreadable";
 
+interface StoredRun {
+  kind: StoredSessionRunKind;
+  /** The summary itself says `runMode: "interactive"`. */
+  statedInteractive: boolean;
+}
+
+function readStoredRun(sessionDir: string): StoredRun {
+  const unreadable: StoredRun = { kind: "unreadable", statedInteractive: false };
+  let value: unknown;
+  try {
+    const read = readConfigFile(path.join(sessionDir, "summary.json"));
+    if (!read.ok) return unreadable;
+    value = JSON.parse(read.text);
+  } catch {
+    return unreadable;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return unreadable;
+  const { provider, runMode } = value as { provider?: unknown; runMode?: unknown };
+  if (provider !== undefined && typeof provider !== "string") return unreadable;
+  const stated = runMode === undefined || runMode === "interactive" ? runMode : "unattended";
+  const kind = resolveSessionRunKind({ ...(provider !== undefined ? { provider } : {}), ...(stated !== undefined ? { runMode: stated } : {}) }, true);
+  return { kind, statedInteractive: kind === "interactive" && runMode === "interactive" };
+}
+
 /**
  * The run kind from `summary.json`, read again at send time: an outbox entry is
  * only an identifier, and what it names may be an unattended or external-agent
  * session. Anything but an absent or `interactive` run mode reads as unattended.
+ *
+ * `interactive` here means only that the summary does not say otherwise: a
+ * summary need not state its run mode. {@link syncSession} asks for more before
+ * it sends such a session.
  */
 export function storedSessionRunKind(sessionDir: string): StoredSessionRunKind {
-  let value: unknown;
-  try {
-    const read = readConfigFile(path.join(sessionDir, "summary.json"));
-    if (!read.ok) return "unreadable";
-    value = JSON.parse(read.text);
-  } catch {
-    return "unreadable";
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "unreadable";
-  const { provider, runMode } = value as { provider?: unknown; runMode?: unknown };
-  if (provider !== undefined && typeof provider !== "string") return "unreadable";
-  const stated = runMode === undefined || runMode === "interactive" ? runMode : "unattended";
-  return resolveSessionRunKind({ ...(provider !== undefined ? { provider } : {}), ...(stated !== undefined ? { runMode: stated } : {}) }, true);
+  return readStoredRun(sessionDir).kind;
 }
 
 // ── One session ─────────────────────────────────────────────────────────────
@@ -166,10 +190,14 @@ export function sessionSyncUploadDeps(overrides: SessionSyncUploadOverrides = {}
   };
 }
 
-/** A session that is never synced, in any mode: its summary marks an unattended run or an external agent's run. */
+/**
+ * A session that is not sent, in any mode. `unattended` and `external-agent`:
+ * its summary marks an unattended run or an external agent's run. `unconfirmed`:
+ * nothing on record shows that a person drove it.
+ */
 export interface SessionSyncRefusal {
   kind: "refused";
-  runKind: "unattended" | "external-agent";
+  runKind: "unattended" | "external-agent" | "unconfirmed";
   message: string;
 }
 
@@ -196,7 +224,13 @@ const CAPPED_ATTEMPT = 1_000;
 const REFUSAL_MESSAGES: Record<SessionSyncRefusal["runKind"], string> = {
   unattended: "This session belongs to an unattended run. Only interactive sessions are synced.",
   "external-agent": "This session is the record of an external agent's run. Only interactive sessions are synced.",
+  unconfirmed:
+    "This session has no interactive turn on record. Only a session with an interactive turn recorded while this checkout's sync mode " +
+    "was `manual` or `auto` is sent; completing a turn in it in `keryx shell` records one.",
 };
+
+/** What the outbox keeps of an upload the process stopped waiting for. */
+const UNANSWERED_MESSAGE = "The process ended before the Hub answered.";
 
 const UNREADABLE_SUMMARY: UploadOutcome = { kind: "unreadable", message: "The session's summary could not be read, so nothing was sent." };
 const UNEXPECTED_FAILURE: UploadOutcome = {
@@ -205,8 +239,6 @@ const UNEXPECTED_FAILURE: UploadOutcome = {
   message: "The upload stopped on an unexpected error; nothing more was sent.",
   retryable: false,
 };
-
-const MODE_RANK: Record<UploadMode, number> = { none: 0, append: 1, replace: 2 };
 
 /** What several rounds of one call sent together; a round that did not sync replaces what came before. */
 function combined(earlier: UploadOutcome | undefined, later: UploadOutcome): UploadOutcome {
@@ -245,6 +277,20 @@ async function uploadOnce(deps: SessionSyncUploadDeps, binding: SessionSyncBindi
 }
 
 /**
+ * Counts one failed attempt that is worth repeating: the entry is `retrying`
+ * with the next attempt after the backoff, and `failing` at the capped interval
+ * once the attempts reach the bound.
+ */
+function recordRetryableFailure(deps: SessionSyncUploadDeps, sessionDir: string, code: string, message: string): void {
+  const { dataDir } = deps;
+  const attempts = (readOutboxEntry(sessionDir, dataDir)?.attempts ?? 0) + 1;
+  const failing = attempts >= OUTBOX_MAX_ATTEMPTS;
+  const delayMs = outboxBackoffDelayMs(failing ? CAPPED_ATTEMPT : attempts, deps.random());
+  const nextAttemptAt = new Date(deps.now().getTime() + delayMs).toISOString();
+  recordOutboxFailure(sessionDir, failing ? "failing" : "retrying", { code, message, nextAttemptAt }, dataDir, () => deps.now().toISOString());
+}
+
+/**
  * Writes what an outcome means into the outbox (plan.md, state × event matrix).
  * Returns whether the session still has an entry that was queued during the upload.
  */
@@ -266,17 +312,12 @@ function recordOutcome(deps: SessionSyncUploadDeps, sessionDir: string, before: 
       // D-c: not a permanent stop. The entry stays and is tried again at the capped interval and by the command.
       recordOutboxBlocked(sessionDir, { code: outcome.reason, message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
       return false;
-    case "failed": {
-      if (!outcome.retryable) {
-        recordOutboxFailure(sessionDir, "failing", { code: outcome.code, message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
-        return false;
-      }
-      const attempts = (readOutboxEntry(sessionDir, dataDir)?.attempts ?? 0) + 1;
-      const failing = attempts >= OUTBOX_MAX_ATTEMPTS;
-      const delayMs = failing ? cappedDelayMs() : outboxBackoffDelayMs(attempts, deps.random());
-      recordOutboxFailure(sessionDir, failing ? "failing" : "retrying", { code: outcome.code, message: outcome.message, nextAttemptAt: after(delayMs) }, dataDir, nowIso);
+    case "failed":
+      // Another process is uploading this session: that is not a failed attempt. The entry stays as it is.
+      if (outcome.code === "busy") return false;
+      if (outcome.retryable) recordRetryableFailure(deps, sessionDir, outcome.code, outcome.message);
+      else recordOutboxFailure(sessionDir, "failing", { code: outcome.code, message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
       return false;
-    }
     case "unreadable":
       recordOutboxFailure(sessionDir, "failing", { code: "unreadable", message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
       return false;
@@ -284,12 +325,33 @@ function recordOutcome(deps: SessionSyncUploadDeps, sessionDir: string, before: 
 }
 
 /**
+ * Whether something on record shows that a person drove this session: an outbox
+ * entry (only the turn signal of an interactive session writes one) or a sync
+ * state (it was uploaded before, under this same rule). A record that cannot be
+ * read shows nothing.
+ */
+function hasInteractiveRecord(deps: SessionSyncUploadDeps, sessionDir: string): boolean {
+  try {
+    return readOutboxEntry(sessionDir, deps.dataDir) !== undefined || readSessionSyncState(sessionDir) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Upload one session to the Hub its checkout is bound to and keep the outbox in
- * step with the outcome. Works with and without an outbox entry: the command
- * sends a session by id whether or not a turn queued it.
+ * step with the outcome.
+ *
+ * Fail closed on what the session is. A summary that marks an unattended run or
+ * an external agent's run is refused. So is a session nothing shows to be
+ * interactive: it is sent only when its summary says `runMode: "interactive"`,
+ * or an outbox entry names it, or it has a sync state. A summary need not state
+ * its run mode, so without one of the three a one-shot or piped run would pass
+ * for a session a person drove.
  *
  * Never throws: an unexpected error of the upload is a `failed` outcome with a
- * fixed message, so no text of the error can reach an outbox file.
+ * fixed message, so no text of the error can reach an outbox file, and an
+ * outbox that cannot be written leaves the upload's own outcome as the answer.
  */
 export async function syncSession(
   deps: SessionSyncUploadDeps,
@@ -297,26 +359,42 @@ export async function syncSession(
   ref: SessionSyncRef,
   options: SyncSessionOptions = {},
 ): Promise<SessionSyncAttempt> {
-  const runKind = storedSessionRunKind(ref.sessionDir);
-  if (runKind === "unattended" || runKind === "external-agent") {
+  const refused = (runKind: SessionSyncRefusal["runKind"]): SessionSyncAttempt => ({
+    outcome: { kind: "refused", runKind, message: REFUSAL_MESSAGES[runKind] },
+    requeued: false,
+  });
+  const run = readStoredRun(ref.sessionDir);
+  if (run.kind === "unattended" || run.kind === "external-agent") {
     // Fail closed: such a session is never sent, and an entry naming it is dropped.
-    removeOutboxEntry(ref.sessionDir, deps.dataDir);
-    return { outcome: { kind: "refused", runKind, message: REFUSAL_MESSAGES[runKind] }, requeued: false };
+    try {
+      removeOutboxEntry(ref.sessionDir, deps.dataDir);
+    } catch {
+      // The entry could not be removed; it names a session that is refused again each time.
+    }
+    return refused(run.kind);
   }
+  if (run.kind === "interactive" && !run.statedInteractive && !hasInteractiveRecord(deps, ref.sessionDir)) return refused("unconfirmed");
   let total: UploadOutcome | undefined;
   for (let round = 0; round < MAX_UPLOAD_ROUNDS; round += 1) {
     const before = readOutboxEntry(ref.sessionDir, deps.dataDir);
     let outcome: UploadOutcome;
     try {
       // A summary that cannot be read proves nothing about the run kind, so the session is not sent.
-      outcome = runKind === "unreadable" ? UNREADABLE_SUMMARY : await uploadOnce(deps, binding, ref, options.retryStopped === true);
+      outcome = run.kind === "unreadable" ? UNREADABLE_SUMMARY : await uploadOnce(deps, binding, ref, options.retryStopped === true);
     } catch {
       // A defect, not an expected condition. Its text may hold anything, so the outbox gets a fixed message.
       outcome = UNEXPECTED_FAILURE;
     }
     total = combined(total, outcome);
     if (outcome.kind === "failed" && options.discardFailure?.() === true) return { outcome: total, requeued: false };
-    if (!recordOutcome(deps, ref.sessionDir, before, outcome)) return { outcome: total, requeued: false };
+    let queuedMeanwhile: boolean;
+    try {
+      queuedMeanwhile = recordOutcome(deps, ref.sessionDir, before, outcome);
+    } catch {
+      // The outbox could not be written. What the upload did stands; the entry is as it was and is tried again.
+      return { outcome: total, requeued: false };
+    }
+    if (!queuedMeanwhile) return { outcome: total, requeued: false };
   }
   return { outcome: total ?? UNEXPECTED_FAILURE, requeued: true };
 }
@@ -344,8 +422,20 @@ export interface SessionSyncSenderOptions extends SessionSyncUploadOverrides {
   timers?: SessionSyncTimers;
   /** Maps a project path to its binding; by default the trusted binding of that directory. */
   resolveBinding?: SessionSyncBindingResolver;
+  /**
+   * The checkout roots this process works in, as a session's summary names its
+   * project path. The turn signal of an interactive session adds its own.
+   */
+  projectPaths?: readonly string[];
   /** Told the outcome of every upload the sender made. What it throws is dropped. */
   onOutcome?: (session: SessionSyncRef, outcome: UploadOutcome) => void;
+  /**
+   * Told when a session's outbox record changed without an upload: a turn was
+   * queued (in every mode that records one), or its entry was dropped because
+   * the checkout's mode is `off` or it is no longer connected. What it throws
+   * is dropped.
+   */
+  onRecorded?: (session: SessionSyncRef) => void;
   /** How long after a queued turn the drain starts, so a turn and the finalizer after it are one upload. */
   drainDelayMs?: number;
   /** How long after start the entries of an earlier process are drained. */
@@ -357,27 +447,90 @@ export interface SessionSyncSender {
    * Wait for the turns signalled so far to be recorded, then for one drain, at
    * most `deadlineMs`. Never rejects. When the deadline passes first it stops
    * waiting and returns; the sender keeps working, so call `stop` before the
-   * process exits.
+   * process exits. An upload the Hub has not answered by then is counted as a
+   * failed attempt first, with the backoff that goes with it, so the next
+   * process does not start by waiting for the same silence.
    */
   flush(deadlineMs: number): Promise<void>;
   /** Unsubscribe, clear the timers and abandon requests in flight. */
   stop(): void;
 }
 
+/** How long a process that is about to exit waits for its sender's flush. The one home of that deadline. */
+export const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;
+
 const DEFAULT_DRAIN_DELAY_MS = 500;
 const DEFAULT_START_DELAY_MS = 1_500;
+/** How long after a session was found being uploaded by another process it is looked at again. */
+const BUSY_RETRY_MS = 3 * OUTBOX_BACKOFF_BASE_MS;
 
-const isDue = (entry: OutboxEntry, nowMs: number): boolean => {
-  if (entry.nextAttemptAt === undefined) return true;
+/**
+ * The stored time of the next attempt, never further ahead than the longest
+ * backoff: a time beyond that was written by a clock that has since moved back,
+ * and waiting for it would park the entry for as long as the clock was wrong.
+ */
+function nextAttemptMs(entry: OutboxEntry, nowMs: number): number | undefined {
+  if (entry.nextAttemptAt === undefined) return undefined;
   const at = Date.parse(entry.nextAttemptAt);
-  return Number.isNaN(at) || at <= nowMs;
-};
+  if (Number.isNaN(at)) return undefined;
+  return at > nowMs + OUTBOX_BACKOFF_CAP_MS ? nowMs : at;
+}
+
+const isDue = (entry: OutboxEntry, nowMs: number): boolean => (nextAttemptMs(entry, nowMs) ?? nowMs) <= nowMs;
+
+type ResolvedBinding = SessionSyncBinding | "none" | "unreadable";
+
+const withoutTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
+
+/** The token one binding names was set for the Hub of the other: the same Hub address and the same variable. */
+const sameHubAndToken = (a: SessionSyncBinding, b: SessionSyncBinding): boolean =>
+  withoutTrailingSlash(a.url) === withoutTrailingSlash(b.url) && a.tokenEnv === b.tokenEnv;
+
+/** The checkouts as one drain sees them: each binding is read once. */
+class Checkouts {
+  private readonly bindings = new Map<string, Promise<ResolvedBinding>>();
+
+  constructor(
+    /** The sender's own checkouts: resolved path to the path as it was given. */
+    private readonly own: ReadonlyMap<string, string>,
+    private readonly resolve: (projectPath: string) => Promise<ResolvedBinding>,
+  ) {}
+
+  bindingOf(projectPath: string): Promise<ResolvedBinding> {
+    let binding = this.bindings.get(projectPath);
+    if (binding === undefined) {
+      binding = this.resolve(projectPath);
+      this.bindings.set(projectPath, binding);
+    }
+    return binding;
+  }
+
+  /**
+   * Whether this process acts on the entries of the checkout at `projectPath`:
+   * one of its own, or one bound to the Hub and the token variable of one of
+   * its own. For any other checkout the token in this environment was not set,
+   * so its entries are neither sent nor removed nor waited for.
+   */
+  async handles(projectPath: string): Promise<boolean> {
+    if (this.own.has(path.resolve(projectPath))) return true;
+    const binding = await this.bindingOf(projectPath);
+    if (typeof binding === "string") return false;
+    for (const ownPath of this.own.values()) {
+      const mine = await this.bindingOf(ownPath);
+      if (typeof mine !== "string" && sameHubAndToken(mine, binding)) return true;
+    }
+    return false;
+  }
+}
 
 class Sender implements SessionSyncSender {
   private readonly deps: SessionSyncUploadDeps;
   private readonly timers: SessionSyncTimers;
   private readonly resolveBinding: SessionSyncBindingResolver;
   private readonly onOutcome: SessionSyncSenderOptions["onOutcome"];
+  private readonly onRecorded: SessionSyncSenderOptions["onRecorded"];
+  /** The checkouts this process works in: resolved path to the path as it was given. */
+  private readonly ownPaths = new Map<string, string>();
   private readonly drainDelayMs: number;
   private readonly startDelayMs: number;
   /** Aborted when the sender gives up: every request in flight ends, so none keeps the process alive. */
@@ -390,6 +543,10 @@ class Sender implements SessionSyncSender {
   private draining: Promise<void> | undefined;
   private drainAgain = false;
   private requeued = false;
+  /** The last drain met a session another process was uploading. */
+  private busy = false;
+  /** The upload on the wire, and whether a flush already counted it as unanswered. */
+  private uploading: { session: SessionSyncRef; unanswered: boolean } | undefined;
   private halted = false;
 
   constructor(options: SessionSyncSenderOptions) {
@@ -402,13 +559,15 @@ class Sender implements SessionSyncSender {
     this.timers = options.timers ?? REAL_TIMERS;
     this.resolveBinding = options.resolveBinding ?? hubBindingResolver();
     this.onOutcome = options.onOutcome;
+    this.onRecorded = options.onRecorded;
+    for (const projectPath of options.projectPaths ?? []) this.ownPaths.set(path.resolve(projectPath), projectPath);
     this.drainDelayMs = options.drainDelayMs ?? DEFAULT_DRAIN_DELAY_MS;
     this.startDelayMs = options.startDelayMs ?? DEFAULT_START_DELAY_MS;
   }
 
   start(): void {
     this.unsubscribe = subscribeSessionSync(this.onSignal);
-    // Entries an earlier process left behind.
+    // Entries an earlier process left behind for this process's checkouts.
     this.scheduleDrain(this.startDelayMs);
   }
 
@@ -421,7 +580,8 @@ class Sender implements SessionSyncSender {
         deadline.unref();
       });
       // Past the deadline the drain goes on in the background; only `stop` halts the sender.
-      await Promise.race([this.settle(), expired]);
+      const first = await Promise.race([this.settle().then(() => "settled" as const), expired]);
+      if (first === "expired") this.countUnanswered();
     } catch {
       // A flush runs while the process exits: nothing it meets may become the exit's error.
     } finally {
@@ -435,10 +595,25 @@ class Sender implements SessionSyncSender {
     this.abandon();
   }
 
+  /**
+   * The upload on the wire got no answer within a flush: one failed attempt,
+   * written while the process can still write. Counted once per upload: the
+   * failure of that same request, abandoned by `stop` or ended by its own
+   * timeout, is not recorded again.
+   */
+  private countUnanswered(): void {
+    const upload = this.uploading;
+    if (upload === undefined || upload.unanswered) return;
+    upload.unanswered = true;
+    recordRetryableFailure(this.deps, upload.session.sessionDir, "transport", UNANSWERED_MESSAGE);
+  }
+
   /** Returns at once and never throws (the signal's subscriber contract); the work is a task `flush` waits for. */
   private readonly onSignal = (signal: SessionSyncSignal): void => {
     // Unattended runs and external agents' runs are never synced, in any mode.
     if (signal.runKind !== "interactive") return;
+    // A person drives a session of this checkout in this process: the checkout is one of its own.
+    this.ownPaths.set(path.resolve(signal.projectPath), signal.projectPath);
     const task: Promise<void> = this.record(signal)
       // A turn that could not be recorded is not the turn's failure; the next turn of the session records it again.
       .catch(() => {})
@@ -452,16 +627,22 @@ class Sender implements SessionSyncSender {
     if (binding === "none" || binding === "unreadable" || binding.mode === "off") return;
     // A stopped session (deleted on the Hub, or over a limit) writes no entry and sends nothing.
     if (readSessionSyncState(signal.sessionDir)?.stopped !== undefined) return;
-    enqueueOutboxEntry(
-      { sessionId: signal.sessionId, sessionDir: signal.sessionDir, projectPath: signal.projectPath },
-      this.deps.dataDir,
-      () => this.deps.now().toISOString(),
-    );
+    const session: SessionSyncRef = { sessionId: signal.sessionId, sessionDir: signal.sessionDir, projectPath: signal.projectPath };
+    enqueueOutboxEntry(session, this.deps.dataDir, () => this.deps.now().toISOString());
+    this.recorded(session);
     // D-a: `manual` records the turn and sends nothing; the command sends it.
     if (binding.mode === "auto") this.scheduleDrain(this.drainDelayMs);
   }
 
-  private async bindingOf(projectPath: string): Promise<SessionSyncBinding | "none" | "unreadable"> {
+  private recorded(session: SessionSyncRef): void {
+    try {
+      this.onRecorded?.(session);
+    } catch {
+      // An observer's failure is its own.
+    }
+  }
+
+  private async bindingOf(projectPath: string): Promise<ResolvedBinding> {
     try {
       return (await this.resolveBinding(projectPath)) ?? "none";
     } catch {
@@ -487,44 +668,64 @@ class Sender implements SessionSyncSender {
   }
 
   private async drainUntilQuiet(): Promise<void> {
+    let checkouts = this.checkouts();
     try {
       do {
         this.drainAgain = false;
-        await this.drainOnce();
+        checkouts = this.checkouts();
+        await this.drainOnce(checkouts);
       } while (this.drainAgain && !this.halted);
     } catch {
       // The outbox could not be listed or written. Its entries are untouched and the next drain reads them again.
     } finally {
       // Cleared before this promise settles, so a request arriving now starts a drain instead of joining a finished one.
       this.draining = undefined;
-      this.scheduleNext();
+      await this.scheduleNext(checkouts).catch(() => {
+        // Nothing to wait for can be read; the next queued turn schedules a drain.
+      });
     }
   }
 
+  private checkouts(): Checkouts {
+    return new Checkouts(this.ownPaths, (projectPath) => this.bindingOf(projectPath));
+  }
+
   /** Sessions are uploaded one after another. */
-  private async drainOnce(): Promise<void> {
+  private async drainOnce(checkouts: Checkouts): Promise<void> {
     this.requeued = false;
-    const bindings = new Map<string, SessionSyncBinding | "none" | "unreadable">();
+    this.busy = false;
+    /** Hubs that gave no usable answer in this pass: their other entries wait for the next one. */
+    const unreachable = new Set<string>();
     for (const entry of listOutboxEntries(this.deps.dataDir).entries) {
       if (this.halted) return;
       if (!isDue(entry, this.deps.now().getTime())) continue;
-      let binding = bindings.get(entry.projectPath);
-      if (binding === undefined) {
-        binding = await this.bindingOf(entry.projectPath);
-        bindings.set(entry.projectPath, binding);
-      }
+      // Another checkout's entry, for a Hub or a token variable that is not this process's: left exactly as it is.
+      if (!(await checkouts.handles(entry.projectPath))) continue;
+      const binding = await checkouts.bindingOf(entry.projectPath);
       // A binding that cannot be read proves nothing about the mode: the entry is left as it is.
       if (binding === "unreadable") continue;
+      const session: SessionSyncRef = { sessionId: entry.sessionId, sessionDir: entry.sessionDir, projectPath: entry.projectPath };
       if (binding === "none" || binding.mode === "off") {
         // Off, or not connected any more: nothing is pending for this checkout, so nothing is shown as pending.
-        removeOutboxEntry(entry.sessionDir, this.deps.dataDir);
+        if (removeOutboxEntry(entry.sessionDir, this.deps.dataDir)) this.recorded(session);
         continue;
       }
       // Entries of a `manual` project wait for the command.
       if (binding.mode !== "auto") continue;
-      const session: SessionSyncRef = { sessionId: entry.sessionId, sessionDir: entry.sessionDir, projectPath: entry.projectPath };
-      const attempt = await syncSession(this.deps, binding, session, { discardFailure: () => this.halted });
+      const hub = withoutTrailingSlash(binding.url);
+      if (unreachable.has(hub)) continue;
+      const upload = { session, unanswered: false };
+      this.uploading = upload;
+      let attempt: SessionSyncAttempt;
+      try {
+        // A failure is left out of the outbox when the sender abandoned the request itself, or a flush already counted it.
+        attempt = await syncSession(this.deps, binding, session, { discardFailure: () => this.halted || upload.unanswered });
+      } finally {
+        this.uploading = undefined;
+      }
       if (attempt.requeued) this.requeued = true;
+      if (attempt.outcome.kind === "failed" && attempt.outcome.code === "busy") this.busy = true;
+      if (attempt.outcome.kind === "failed" && attempt.outcome.code === "transport") unreachable.add(hub);
       this.report(session, attempt.outcome);
     }
   }
@@ -539,22 +740,24 @@ class Sender implements SessionSyncSender {
     }
   }
 
-  /** After a drain: again soon when a session was queued meanwhile, else at the earliest retry time still ahead. */
-  private scheduleNext(): void {
+  /**
+   * After a drain: again soon when a session was queued meanwhile, else at the
+   * earliest retry time still ahead among the entries this process acts on, and
+   * no later than a look at a session another process was uploading.
+   */
+  private async scheduleNext(checkouts: Checkouts): Promise<void> {
     if (this.halted) return;
     if (this.requeued) {
       this.scheduleDrain(this.drainDelayMs);
       return;
     }
+    if (this.busy) this.scheduleDrain(BUSY_RETRY_MS);
     const nowMs = this.deps.now().getTime();
     let earliest: number | undefined;
-    try {
-      for (const entry of listOutboxEntries(this.deps.dataDir).entries) {
-        const at = entry.nextAttemptAt === undefined ? Number.NaN : Date.parse(entry.nextAttemptAt);
-        if (at > nowMs && (earliest === undefined || at < earliest)) earliest = at;
-      }
-    } catch {
-      return; // nothing to wait for can be read; the next queued turn schedules a drain
+    for (const entry of listOutboxEntries(this.deps.dataDir).entries) {
+      const at = nextAttemptMs(entry, nowMs);
+      if (at === undefined || at <= nowMs || (earliest !== undefined && at >= earliest)) continue;
+      if (await checkouts.handles(entry.projectPath)) earliest = at;
     }
     if (earliest !== undefined) this.scheduleDrain(earliest - nowMs);
   }
@@ -568,7 +771,7 @@ class Sender implements SessionSyncSender {
     const timer = this.timers.schedule(() => {
       if (this.timer === timer) this.timer = undefined;
       void this.requestDrain();
-    }, Math.max(0, delayMs));
+    }, Math.min(Math.max(0, delayMs), OUTBOX_BACKOFF_CAP_MS));
     timer.unref();
     this.timer = timer;
     this.timerAtMs = atMs;
@@ -595,7 +798,9 @@ const INERT_SENDER: SessionSyncSender = { flush: () => Promise.resolve(), stop: 
 /**
  * Start the process's session sync sender: it records the turns of interactive
  * sessions in the outbox and, for checkouts in `auto` mode, uploads them in the
- * background. Start it once per process and call `flush` before the process exits.
+ * background. Start it once per process, with the checkout the process works in
+ * as `projectPaths`, and call `flush` before the process exits. A sender that
+ * knows no checkout of its own sends nothing until an interactive turn names one.
  */
 export function startSessionSyncSender(options: SessionSyncSenderOptions = {}): SessionSyncSender {
   // The switch is read from the same environment the token is read from, so a test that injects its own is not affected by the process's.

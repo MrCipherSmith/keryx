@@ -14,9 +14,14 @@
 //
 // The bearer token and the request body never enter an error: a message is built
 // from the method, the path, the status and the Hub's own message, and the token
-// is cut out of any text that did not originate here. The cause of a transport
-// failure is kept as its name and scrubbed message, not as the object, so
-// nothing reachable from an error holds the request.
+// is cut out of any message text that did not originate here. The cause of a
+// transport failure is kept as its name and scrubbed message, not as the
+// object, so nothing reachable from an error holds the request.
+//
+// What an answer may put into a file or onto a terminal is bounded here: a
+// message is cut to a fixed length, a tombstone is taken only with short
+// identifiers and a timestamp-shaped time, and an answer is read up to a byte
+// cap and no further.
 
 import {
   SESSION_SYNC_ERROR_CODES,
@@ -49,6 +54,15 @@ export const HUB_SYNC_REQUEST_TIMEOUT_MS = 30_000;
 
 /** Longest text taken from a Hub answer or a thrown error into a message. */
 const MAX_DETAIL_CHARS = 300;
+/** Longest identifier taken from a Hub answer; the protocol's own bound for one. */
+const MAX_IDENTIFIER_CHARS = 200;
+/** An ISO 8601 date and time with a zone, as the Hub writes its times. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The most bytes read of an answer that carries counters, settings or an error: a few hundred bytes when the Hub wrote it. */
+export const HUB_SYNC_MAX_ANSWER_BYTES = 1024 * 1024;
+/** The most bytes read of an answer that carries history lines: a page of the archive, or the context window. */
+export const HUB_SYNC_MAX_HISTORY_ANSWER_BYTES = 64 * 1024 * 1024;
 const TOKEN_MASK = "[token]";
 
 const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set(SESSION_SYNC_ERROR_CODES);
@@ -144,10 +158,20 @@ function toLimit(value: unknown): SyncLimitDetail | undefined {
   return { kind: value.kind as SyncLimitDetail["kind"], max: value.max, actual: value.actual };
 }
 
+function isIdentifier(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_IDENTIFIER_CHARS;
+}
+
+/**
+ * The tombstone of a deleted session, or nothing when it is not one. Its strings
+ * end up in the session's sync state and in a message a person reads, so each is
+ * taken only in the shape the Hub writes: short identifiers and an ISO time.
+ */
 function toTombstone(value: unknown): SessionTombstone | undefined {
   if (!isRecord(value) || value.deleted !== true) return undefined;
   const { id, projectId, ownerId, deletedAt, deletedBy } = value;
-  if (typeof id !== "string" || typeof projectId !== "string" || typeof ownerId !== "string" || typeof deletedAt !== "string") return undefined;
+  if (!isIdentifier(id) || !isIdentifier(projectId) || !isIdentifier(ownerId)) return undefined;
+  if (typeof deletedAt !== "string" || !ISO_TIME.test(deletedAt)) return undefined;
   if (deletedBy !== "owner" && deletedBy !== "retention") return undefined;
   return { id, projectId, ownerId, deleted: true, deletedAt, deletedBy };
 }
@@ -184,6 +208,31 @@ function transportReason(error: unknown): HubSyncTransportReason {
 function transportDetail(error: unknown, token: string): string {
   if (!(error instanceof Error)) return "";
   return scrubDetail(error.message.length === 0 ? error.name : `${error.name}: ${error.message}`, token);
+}
+
+/** An answer longer than the caller reads. */
+class AnswerTooLargeError extends Error {}
+
+/** The body of `response` as text, read up to `maxBytes`; a longer body is abandoned unread. */
+async function readBounded(response: Response, maxBytes: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+  if (declared > maxBytes) throw new AnswerTooLargeError();
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      // Told to stop sending; whether the other side does is its own matter.
+      await reader.cancel().catch(() => {});
+      throw new AnswerTooLargeError();
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /** One HTTP client for one Hub project. Holds no state between calls. */
@@ -233,19 +282,19 @@ export class HubSyncClient {
 
   /** One page of the archive of the current generation. */
   readArchive(sessionId: string, query: ArchiveQuery = {}): Promise<ArchiveResponse> {
-    return this.request<ArchiveResponse>("GET", syncedSessionArchivePath(this.projectId, sessionId, query));
+    return this.request<ArchiveResponse>("GET", syncedSessionArchivePath(this.projectId, sessionId, query), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
   }
 
   readContext(sessionId: string): Promise<ContextResponse> {
-    return this.request<ContextResponse>("GET", syncedSessionContextPath(this.projectId, sessionId));
+    return this.request<ContextResponse>("GET", syncedSessionContextPath(this.projectId, sessionId), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: "GET" | "POST", path: string, body?: unknown, maxAnswerBytes: number = HUB_SYNC_MAX_ANSWER_BYTES): Promise<T> {
     const token = this.token();
     if (token === undefined || token.length === 0) throw new HubSyncTokenMissingError();
     // The path only: a query string or a host adds nothing a person needs to act on.
     const label = `${method} ${path.split("?")[0] ?? path}`;
-    const { status, ok, text } = await this.exchange(label, token, method, path, body);
+    const { status, ok, text } = await this.exchange(label, token, method, path, body, maxAnswerBytes);
     if (!ok) throw new HubSyncRequestError(label, status, parseErrorBody(text, token));
     let parsed: unknown;
     try {
@@ -258,8 +307,15 @@ export class HubSyncClient {
     return parsed as T;
   }
 
-  /** Sends the request and reads the whole answer; every failure to do so is a transport error. */
-  private async exchange(label: string, token: string, method: string, path: string, body: unknown): Promise<{ status: number; ok: boolean; text: string }> {
+  /** Sends the request and reads the answer up to `maxAnswerBytes`; every failure to do so is a transport error. */
+  private async exchange(
+    label: string,
+    token: string,
+    method: string,
+    path: string,
+    body: unknown,
+    maxAnswerBytes: number,
+  ): Promise<{ status: number; ok: boolean; text: string }> {
     try {
       const response = await this.fetchImpl(`${this.base}${path}`, {
         method,
@@ -268,8 +324,11 @@ export class HubSyncClient {
         redirect: "error",
         signal: this.timeoutSignal(HUB_SYNC_REQUEST_TIMEOUT_MS),
       });
-      return { status: response.status, ok: response.ok, text: await response.text() };
+      return { status: response.status, ok: response.ok, text: await readBounded(response, maxAnswerBytes) };
     } catch (error) {
+      if (error instanceof AnswerTooLargeError) {
+        throw new HubSyncTransportError(label, "invalid-response", `an answer longer than ${maxAnswerBytes} bytes`);
+      }
       // The original error is not attached as `cause`: a fetch implementation may keep the
       // request, and with it the token and the body, reachable from what it throws.
       throw new HubSyncTransportError(label, transportReason(error), transportDetail(error, token));

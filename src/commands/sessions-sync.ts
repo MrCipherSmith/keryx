@@ -14,7 +14,7 @@
 import { rejectUnknownFlags } from "../lib/args";
 import { terminalSafe } from "../lib/terminal-safe";
 import { findSession, listSessions, resolveProjectRoot, sessionDir, shortSessionId } from "../session";
-import { listOutboxEntries } from "../session/sync/outbox";
+import { listOutboxEntries, readOutboxEntry } from "../session/sync/outbox";
 import {
   hubBindingResolver,
   sessionSyncUploadDeps,
@@ -26,6 +26,7 @@ import {
   type SessionSyncUploadOverrides,
 } from "../session/sync/sender";
 import { blockedAction } from "../session/sync/status";
+import type { UploadBlockedReason } from "../session/sync/uploader";
 
 export interface SessionsSyncDeps extends SessionSyncUploadOverrides {
   cwd?: string;
@@ -49,9 +50,23 @@ interface Target extends SessionSyncRef {
 interface SessionResult {
   target: Target;
   outcome: SessionSyncOutcome;
+  /** The session has an outbox entry after the attempt: a later drain or a bare `keryx sessions sync` takes it up again. */
+  queued: boolean;
 }
 
-function outcomeWords(outcome: SessionSyncOutcome, tokenEnv: string): string {
+/** The blocks that hold for every session of one checkout: the token, the identity behind it, the project's scope, the switch on the Hub. */
+const CHECKOUT_WIDE_BLOCKS: ReadonlySet<UploadBlockedReason> = new Set<UploadBlockedReason>([
+  "token-missing", "token-rejected", "personal-identity-required", "project-scope-denied",
+  "sync-disabled-hub", "sync-disabled-project", "sync-disabled",
+]);
+
+/** Whether the next session of the same checkout would meet the same outcome: a checkout-wide block, or a Hub that did not answer. */
+function holdsForEverySession(outcome: SessionSyncOutcome): boolean {
+  if (outcome.kind === "blocked") return CHECKOUT_WIDE_BLOCKS.has(outcome.reason);
+  return outcome.kind === "failed" && outcome.code === "transport";
+}
+
+function outcomeWords({ target, outcome, queued }: SessionResult, tokenEnv: string): string {
   switch (outcome.kind) {
     case "synced": {
       const lines = `${outcome.linesSent} ${outcome.linesSent === 1 ? "line" : "lines"}`;
@@ -65,8 +80,12 @@ function outcomeWords(outcome: SessionSyncOutcome, tokenEnv: string): string {
       const action = blockedAction(outcome.reason, tokenEnv);
       return `blocked (${outcome.reason}): ${outcome.message}${action.length > 0 ? ` ${action}` : ""}`;
     }
-    case "failed":
-      return `failed (${outcome.code}): ${outcome.message}${outcome.retryable ? " It is tried again later." : ""}`;
+    case "failed": {
+      if (!outcome.retryable) return `failed (${outcome.code}): ${outcome.message}`;
+      // A session sent by id without a queued turn has no outbox entry, so nothing takes it up again by itself.
+      const next = queued ? "It is tried again later." : `Nothing retries it by itself: run \`keryx sessions sync ${shortSessionId(target.sessionId)}\` again.`;
+      return `failed (${outcome.code}): ${outcome.message} ${next}`;
+    }
     case "unreadable":
       return `failed (unreadable): ${outcome.message}`;
     case "refused":
@@ -75,7 +94,7 @@ function outcomeWords(outcome: SessionSyncOutcome, tokenEnv: string): string {
 }
 
 /** The JSON form of one result: the same information as the line, in a fixed key order. */
-function resultJson({ target, outcome }: SessionResult, tokenEnv: string): Record<string, unknown> {
+function resultJson({ target, outcome }: Pick<SessionResult, "target" | "outcome">, tokenEnv: string): Record<string, unknown> {
   const head = { sessionId: target.sessionId, shortId: shortSessionId(target.sessionId), title: target.title, outcome: outcome.kind };
   switch (outcome.kind) {
     case "synced":
@@ -133,21 +152,28 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
     bindingUnreadable = true;
   }
 
-  const finish = (mode: SessionSyncBinding["mode"], results: SessionResult[], refusal?: Refusal, note?: string): number => {
+  /** `notAttempted`: queued sessions the run did not try, because the outcome before them holds for every session of the checkout. */
+  const finish = (mode: SessionSyncBinding["mode"], results: SessionResult[], refusal?: Refusal, note?: string, notAttempted = 0): number => {
     const tokenEnv = binding?.tokenEnv ?? "";
     if (asJson) {
       write(JSON.stringify({
         schemaVersion: 1, project, mode, results: results.map((result) => resultJson(result, tokenEnv)),
+        ...(notAttempted > 0 ? { notAttempted } : {}),
         ...(refusal !== undefined ? { refusal } : {}),
       }, null, 2));
     } else {
       if (refusal !== undefined) write(refusal.message);
-      for (const { target, outcome } of results) {
-        write(terminalSafe(`${shortSessionId(target.sessionId)}  ${target.title.length > 0 ? `${target.title}  ` : ""}${outcomeWords(outcome, tokenEnv)}`).text);
+      for (const result of results) {
+        const { target } = result;
+        write(terminalSafe(`${shortSessionId(target.sessionId)}  ${target.title.length > 0 ? `${target.title}  ` : ""}${outcomeWords(result, tokenEnv)}`).text);
+      }
+      if (notAttempted > 0) {
+        const [were, would, stay] = notAttempted === 1 ? ["session was", "it", "It stays"] : ["sessions were", "each", "They stay"];
+        write(`${notAttempted} more ${were} not tried: the same would happen to ${would}. ${stay} queued; run \`keryx sessions sync\` again.`);
       }
       if (note !== undefined) write(note);
     }
-    return refusal !== undefined || results.some(({ outcome }) => outcome.kind !== "synced") ? 1 : 0;
+    return refusal !== undefined || notAttempted > 0 || results.some(({ outcome }) => outcome.kind !== "synced") ? 1 : 0;
   };
 
   if (bindingUnreadable) {
@@ -182,7 +208,9 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
   // One after another: each upload takes the session's lock and the Hub's answer decides the next request.
   for (const target of targets) {
     const { outcome } = await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {});
-    results.push({ target, outcome });
+    results.push({ target, outcome, queued: readOutboxEntry(target.sessionDir, upload.dataDir) !== undefined });
+    // The rest of the queue would wait on the same Hub or meet the same block, and each failure would count against its entry.
+    if (holdsForEverySession(outcome)) break;
   }
-  return finish(binding.mode, results);
+  return finish(binding.mode, results, undefined, undefined, targets.length - results.length);
 }

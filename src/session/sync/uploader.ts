@@ -22,17 +22,17 @@
 //   4. Check every line and the totals against the Hub's limits. A violation
 //      stops syncing with a record in the sync state; nothing is shortened or
 //      partly sent.
-//   5. Converge. `nextStep` looks at the acknowledged counters and names the one
-//      request that brings the Hub closer to the local history: a replace, an
-//      append, a context upload, a read of the Hub's counters, or nothing. The
-//      (`upload-plan.ts`). The loop performs it, writes the receipt into the sync state and asks again,
-//      so a chunked upload, a resumed upload and a recovery from a stale
+//   5. Converge. The step planner (`upload-plan.ts`) looks at the acknowledged
+//      counters and names the one request that brings the Hub closer to the
+//      local history: a replace, an append, a context upload, a read of the
+//      Hub's counters, or nothing. The loop performs it, writes the receipt
+//      into the sync state and asks again, so a chunked upload, a resumed upload and a recovery from a stale
 //      expectation are the same loop. A Hub refusal for the archive length or
 //      the storage budget is checked against the Hub's counters first: the Hub
 //      tests those limits before the expectations, so counters that are behind
 //      can look like a limit.
 //
-// The pure part (request sizes, limit checks, `nextStep`) is `upload-plan.ts`;
+// The pure part (request sizes, limit checks, the step planner) is `upload-plan.ts`;
 // this file does the I/O and maps answers to outcomes.
 //
 // The lock: `<dataDir>/sync/locks/<sha256 of the session directory>.lock`, so
@@ -40,8 +40,8 @@
 // taken with the shared file lock (exclusive create, a nonce, stale takeover).
 // That lock calls a holder abandoned by the age of the lock file, and an upload
 // can run for minutes, so the holder refreshes the file's time every
-// `LOCK_HEARTBEAT_MS` while it still holds it, and a lock is stale after
-// `LOCK_STALE_MS` without a refresh. A second process does not wait for an
+// `UPLOAD_LOCK_HEARTBEAT_MS` while it still holds it, and a lock is stale after
+// `UPLOAD_LOCK_STALE_MS` without a refresh. A second process does not wait for an
 // upload: it reports `busy`.
 
 import { createHash } from "node:crypto";
@@ -72,7 +72,7 @@ import {
   limitMessage,
   localLimitViolation,
   materialOf,
-  nextStep,
+  StepPlanner,
   type Acknowledged,
   type SendStep,
   type UploadMaterial,
@@ -144,8 +144,9 @@ export type UploadOutcome =
 // ── Constants ───────────────────────────────────────────────────────────────
 
 /** A lock whose holder has not refreshed it for this long is abandoned. */
-const LOCK_STALE_MS = 60_000;
-const LOCK_HEARTBEAT_MS = 10_000;
+export const UPLOAD_LOCK_STALE_MS = 60_000;
+/** How often the holder of an upload lock refreshes it. */
+export const UPLOAD_LOCK_HEARTBEAT_MS = 10_000;
 /** A second uploader does not queue behind the first; long enough to take over a stale lock. */
 const LOCK_WAIT_MS = 250;
 
@@ -391,7 +392,8 @@ async function acknowledgedState(env: RunEnvironment, material: UploadMaterial):
 
 // ── Converging ──────────────────────────────────────────────────────────────
 
-const MODE_RANK: Record<UploadMode, number> = { none: 0, append: 1, replace: 2 };
+/** Which of two requests of one upload is the stronger: a replace over an append over neither. */
+export const MODE_RANK: Record<UploadMode, number> = { none: 0, append: 1, replace: 2 };
 
 function sendStep(client: HubSyncClient, hubSessionId: string, step: SendStep): Promise<SyncReceipt> {
   if (step.kind === "replace") return client.replace(hubSessionId, step.body);
@@ -417,18 +419,21 @@ class UploadRun {
   private linesSent = 0;
   private contextSent = false;
   private staleRounds = 0;
+  private readonly planner: StepPlanner;
 
   constructor(
     private readonly env: RunEnvironment,
     private readonly material: UploadMaterial,
     private ack: Acknowledged,
-  ) {}
+  ) {
+    this.planner = new StepPlanner(material, env.installationId);
+  }
 
   /** Performs steps until none is left. A refusal the Hub's counters explain adopts them and goes on. */
   async converge(): Promise<UploadOutcome> {
     const maxSteps = this.material.archiveBytes.length + STEP_SLACK;
     for (let steps = 0; steps < maxSteps; steps += 1) {
-      const step = nextStep(this.material, this.ack, this.env.installationId);
+      const step = this.planner.next(this.ack);
       if (step.kind === "done") return this.synced();
       try {
         await this.perform(step);
@@ -566,7 +571,7 @@ async function withLockHeartbeat<T>(lockPath: string, work: () => Promise<T>): P
       // The lock file went away between the read and the refresh: there is nothing to keep fresh,
       // and the upload's own requests are still guarded by the Hub's expectations.
     }
-  }, LOCK_HEARTBEAT_MS);
+  }, UPLOAD_LOCK_HEARTBEAT_MS);
   timer.unref();
   try {
     return await work();
@@ -590,7 +595,7 @@ export async function uploadSession(input: UploadSessionInput): Promise<UploadOu
   const outcome = await withFileLockAsync(
     lockPath,
     () => withLockHeartbeat(lockPath, () => uploadWhileLocked(env, input.retryStopped === true)),
-    { createDir: false, staleMs: LOCK_STALE_MS, timeoutMs: LOCK_WAIT_MS },
+    { createDir: false, staleMs: UPLOAD_LOCK_STALE_MS, timeoutMs: LOCK_WAIT_MS },
   );
   return outcome ?? failed("busy", "Another process is uploading this session; it is retried later.", true);
 }

@@ -81,6 +81,23 @@ export function extendPrefixDigest(prefix: string, canonical: string): string {
 }
 
 /**
+ * The prefix digest of the first `to` lines, folded forward from `digest`, the
+ * prefix digest of the first `from` lines: only the lines `[from, to)` are
+ * hashed. Throws a `RangeError` unless `0 <= from <= to <= lines`.
+ */
+export function foldPrefixDigest(digest: string, canonicalLines: readonly string[], from: number, to: number): string {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from > to || to > canonicalLines.length) {
+    throw new RangeError(`prefix digest of lines ${from} to ${to} requested from ${canonicalLines.length} lines`);
+  }
+  let folded = digest;
+  for (let index = from; index < to; index += 1) {
+    // Proven by the bound check above: every index below `to` is in range.
+    folded = extendPrefixDigest(folded, canonicalLines[index]!);
+  }
+  return folded;
+}
+
+/**
  * The prefix digest of the first `count` lines. Throws a `RangeError` when
  * `count` is not an integer between 0 and the number of lines: a digest of
  * lines that are not there would compare equal to nothing real.
@@ -89,12 +106,7 @@ export function prefixDigestAt(canonicalLines: readonly string[], count: number)
   if (!Number.isInteger(count) || count < 0 || count > canonicalLines.length) {
     throw new RangeError(`prefix digest of ${count} lines requested from ${canonicalLines.length} lines`);
   }
-  let digest = EMPTY_PREFIX_DIGEST;
-  for (let index = 0; index < count; index += 1) {
-    // Proven by the bound check above: every index below `count` is in range.
-    digest = extendPrefixDigest(digest, canonicalLines[index]!);
-  }
-  return digest;
+  return foldPrefixDigest(EMPTY_PREFIX_DIGEST, canonicalLines, 0, count);
 }
 
 /** The prefix digest of all the lines. */
@@ -137,10 +149,15 @@ export type ArchiveUploadDecision =
  * a prefix, so it is answered with `replace` rather than trusted.
  *
  * `canonicalLines` are canonical forms of the UPLOADED lines (see the header).
+ *
+ * `known` is a prefix digest of these same lines the caller computed before.
+ * When it covers no more lines than were acknowledged, the comparison folds
+ * forward from it and hashes only the lines after it, with the same answer.
  */
 export function decideArchiveUpload(
   canonicalLines: readonly string[],
   acknowledged: AcknowledgedArchive | undefined,
+  known?: AcknowledgedArchive,
 ): ArchiveUploadDecision {
   if (acknowledged === undefined) {
     return { mode: "append", fromSeq: 0 };
@@ -149,7 +166,9 @@ export function decideArchiveUpload(
   if (!Number.isInteger(seq) || seq < 0 || seq > canonicalLines.length) {
     return { mode: "replace" };
   }
-  if (prefixDigestAt(canonicalLines, seq) !== acknowledged.prefixDigest) {
+  const usable = known !== undefined && Number.isInteger(known.seq) && known.seq >= 0 && known.seq <= seq;
+  const local = usable ? foldPrefixDigest(known.prefixDigest, canonicalLines, known.seq, seq) : prefixDigestAt(canonicalLines, seq);
+  if (local !== acknowledged.prefixDigest) {
     return { mode: "replace" };
   }
   return seq === canonicalLines.length ? { mode: "none" } : { mode: "append", fromSeq: seq };

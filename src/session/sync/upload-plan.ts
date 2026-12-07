@@ -4,9 +4,11 @@
 // "Chunked uploads", "Limits"). No I/O and no clock: `uploader.ts` performs the
 // requests this module names and maps the answers to outcomes.
 //
-// `nextStep` looks at the acknowledged counters only, so a first upload, a
+// A step is planned from the acknowledged counters only, so a first upload, a
 // chunk after a receipt, a resumed upload and a recovery from a stale
-// expectation are planned by the same function.
+// expectation are planned by the same function. `StepPlanner` plans the steps
+// of one upload and remembers the archive prefix digest it computed last, so
+// each archive line is hashed once however many requests the upload takes.
 
 import { randomUUID } from "node:crypto";
 import type {
@@ -21,7 +23,7 @@ import type {
   SyncLimitDetail,
   SyncLimitKind,
 } from "../../hub/session-sync/contract";
-import { decideArchiveUpload, prefixDigestAt } from "./canonical";
+import { EMPTY_PREFIX_DIGEST, decideArchiveUpload, foldPrefixDigest, type AcknowledgedArchive } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 import type { SessionUpload } from "./upload-serializer";
 
@@ -147,8 +149,9 @@ function lineBudget(envelope: unknown, limits: SessionSyncLimits): number {
 export function fitCount(sizes: readonly number[], from: number, budget: number): number {
   let used = 0;
   let count = 0;
-  for (const size of sizes.slice(from)) {
-    const cost = size + (count === 0 ? 0 : 1);
+  for (let index = Math.max(0, from); index < sizes.length; index += 1) {
+    // Proven by the loop bound: the index is in range.
+    const cost = sizes[index]! + (count === 0 ? 0 : 1);
     if (used + cost > budget) break;
     used += cost;
     count += 1;
@@ -191,13 +194,29 @@ function replaceEnvelope(material: UploadMaterial, ack: Acknowledged, installati
   };
 }
 
-/** The lines `[from, from + count)` and the prefix digest after them, put into a request. */
-function withLines<T extends { lines: SessionLine[]; resultPrefixDigest?: string }>(body: T, material: UploadMaterial, from: number, count: number): T {
+/** A request with its lines, and the prefix digest of the local archive up to the last of them. */
+interface Planned {
+  step: SendStep;
+  prefix: AcknowledgedArchive;
+}
+
+/**
+ * The lines `[known.seq, known.seq + count)` and the prefix digest after them,
+ * put into a request. `known` is the prefix digest of the lines before them, so
+ * only the lines of this request are hashed.
+ */
+function withLines<T extends { lines: SessionLine[]; resultPrefixDigest?: string }>(
+  body: T,
+  material: UploadMaterial,
+  known: AcknowledgedArchive,
+  count: number,
+): { body: T; prefix: AcknowledgedArchive } {
   const { archive } = material.upload;
+  const end = known.seq + count;
+  const prefixDigest = foldPrefixDigest(known.prefixDigest, archive.canonical, known.seq, end);
   return {
-    ...body,
-    lines: archive.lines.slice(from, from + count) as SessionLine[],
-    resultPrefixDigest: prefixDigestAt(archive.canonical, from + count),
+    body: { ...body, lines: archive.lines.slice(known.seq, end) as SessionLine[], resultPrefixDigest: prefixDigest },
+    prefix: { seq: end, prefixDigest },
   };
 }
 
@@ -262,7 +281,9 @@ export type Step = SendStep | { kind: "refresh" } | { kind: "done" };
  * and carries them; otherwise a chunk of lines with `more: true`. With no line
  * left it is the empty closing append that completes an interrupted upload.
  */
-function appendStep(material: UploadMaterial, ack: Acknowledged, installationId: string): SendStep {
+function appendStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Planned {
+  // The caller compared the acknowledged prefix with the local lines: its digest is theirs.
+  const known: AcknowledgedArchive = { seq: ack.seq, prefixDigest: ack.prefixDigest };
   const { more: _more, ...base } = partialAppendEnvelope(ack, installationId);
   const closing: AppendRequest = {
     ...base,
@@ -271,26 +292,29 @@ function appendStep(material: UploadMaterial, ack: Acknowledged, installationId:
   };
   const remaining = material.archiveBytes.length - ack.seq;
   if (fitCount(material.archiveBytes, ack.seq, lineBudget(closing, material.limits)) === remaining) {
-    return { kind: "append", body: withLines(closing, material, ack.seq, remaining) };
+    const { body, prefix } = withLines(closing, material, known, remaining);
+    return { step: { kind: "append", body }, prefix };
   }
   const partial: AppendRequest = { ...base, more: true };
   const count = fitCount(material.archiveBytes, ack.seq, lineBudget(partial, material.limits));
-  return { kind: "append", body: withLines(partial, material, ack.seq, count) };
+  const { body, prefix } = withLines(partial, material, known, count);
+  return { step: { kind: "append", body }, prefix };
 }
 
 /** A replace opening the next generation with as many lines as fit beside the context and the metadata. */
-function replaceStep(material: UploadMaterial, ack: Acknowledged, installationId: string): SendStep {
+function replaceStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Planned {
   const envelope = replaceEnvelope(material, ack, installationId);
   const total = material.archiveBytes.length;
   const count = fitCount(material.archiveBytes, 0, lineBudget(envelope, material.limits));
   const { more: _more, ...closing } = envelope;
-  return { kind: "replace", body: withLines(count === total ? closing : envelope, material, 0, count) };
+  const { body, prefix } = withLines<ReplaceRequest>(count === total ? closing : envelope, material, { seq: 0, prefixDigest: EMPTY_PREFIX_DIGEST }, count);
+  return { step: { kind: "replace", body }, prefix };
 }
 
 /** With the archive equal on both sides: what is still missing, if anything. */
 function settledArchiveStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Step {
   // The Hub holds every line but was told more would follow: the closing append says none does.
-  if (ack.uploadComplete === false) return appendStep(material, ack, installationId);
+  if (ack.uploadComplete === false) return appendStep(material, ack, installationId).step;
   if (contextChanged(material, ack)) {
     return {
       kind: "context",
@@ -301,10 +325,40 @@ function settledArchiveStep(material: UploadMaterial, ack: Acknowledged, install
   return ack.uploadComplete === undefined ? { kind: "refresh" } : { kind: "done" };
 }
 
-/** The one request that brings the Hub closer to the local history, from the acknowledged counters alone. */
+/**
+ * Plans the requests of one upload of one serialized session, one at a time.
+ *
+ * It keeps the prefix digest of the local archive it computed last: the one it
+ * compared with an acknowledgement, or the one a planned request results in. The
+ * next plan folds forward from there, so a receipt that confirms the digest the
+ * request carried costs no hashing, and an upload sent in many requests hashes
+ * each archive line once instead of once per request. What it keeps is always a
+ * digest of the LOCAL lines, never a value taken from the Hub on trust.
+ */
+export class StepPlanner {
+  private known: AcknowledgedArchive | undefined;
+
+  constructor(
+    private readonly material: UploadMaterial,
+    private readonly installationId: string,
+  ) {}
+
+  /** The one request that brings the Hub closer to the local history, from the acknowledged counters alone. */
+  next(ack: Acknowledged): Step {
+    const { material, installationId } = this;
+    const acknowledged: AcknowledgedArchive = { seq: ack.seq, prefixDigest: ack.prefixDigest };
+    const decision = decideArchiveUpload(material.upload.archive.canonical, acknowledged, this.known);
+    if (decision.mode === "none") {
+      this.known = acknowledged;
+      return settledArchiveStep(material, ack, installationId);
+    }
+    const planned = decision.mode === "replace" ? replaceStep(material, ack, installationId) : appendStep(material, ack, installationId);
+    this.known = planned.prefix;
+    return planned.step;
+  }
+}
+
+/** One step planned on its own; an upload of several requests keeps one {@link StepPlanner} instead. */
 export function nextStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Step {
-  const decision = decideArchiveUpload(material.upload.archive.canonical, { seq: ack.seq, prefixDigest: ack.prefixDigest });
-  if (decision.mode === "replace") return replaceStep(material, ack, installationId);
-  if (decision.mode === "append") return appendStep(material, ack, installationId);
-  return settledArchiveStep(material, ack, installationId);
+  return new StepPlanner(material, installationId).next(ack);
 }

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HubConnector, readSessionSyncMode } from "./connector";
+import { DEFAULT_HUB_TOKEN_ENV, HubConnector, isEnvName, readSessionSyncMode } from "./connector";
 import type { HubBinding } from "./connector";
-import { hubCommand, HUB_HELP } from "./client-command";
+import { hubCommand, HUB_HELP, STANDALONE_HUB_HELP } from "./client-command";
 
 const HUMAN = "human-token-at-least-32-characters-long";
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -177,8 +177,137 @@ test("hub status output is unchanged by the mode", async () => {
 
 test("the help lists the subcommand, also after the standalone client rewrites it", () => {
     expect(HUB_HELP).toContain("session-sync [off|manual|auto]");
-    const standalone = HUB_HELP.replace(/^ {2}serve.*\n/m, "").replace(/^ {2}import.*\n(?: {8,}.*\n)?/m, "");
-    expect(standalone).toContain("session-sync [off|manual|auto]");
-    expect(standalone).not.toContain("  serve ");
-    expect(standalone).toContain("  sync [--watch");
+    expect(STANDALONE_HUB_HELP).toContain("session-sync [off|manual|auto]");
+    expect(STANDALONE_HUB_HELP).not.toContain("  serve ");
+    expect(STANDALONE_HUB_HELP).not.toContain("  import ");
+    expect(STANDALONE_HUB_HELP).toContain("  sync [--watch");
+});
+
+/** Runs git in a directory with an identity of its own; the checkout gets one commit so a snapshot has a base. */
+async function git(cwd: string, ...args: string[]): Promise<void> {
+    const run = Bun.spawn(["git", "-c", "user.name=sync-test", "-c", "user.email=sync-test@sync.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "ignore", stderr: "ignore" });
+    expect(await run.exited).toBe(0);
+}
+async function gitCheckout(f: Fixture, name: string): Promise<{ root: string; sub: string; connector: HubConnector }> {
+    const root = join(f.root, name);
+    const sub = join(root, "packages", "app");
+    await mkdir(sub, { recursive: true });
+    await writeFile(join(root, "file.txt"), "one");
+    await git(root, "init", "--template=");
+    await git(root, "add", "file.txt");
+    await git(root, "commit", "-m", "first");
+    return { root, sub, connector: new HubConnector({ ...f.options, cwd: root }) };
+}
+
+test("from a subdirectory the mode of the checkout root is shown and set", async () => {
+    const f = await open();
+    const c = await gitCheckout(f, "repo");
+    await c.connector.connect(f.url, f.projectId);
+    process.chdir(c.sub);
+    await hubCommand(["session-sync", "auto"]);
+    expect(await c.connector.sessionSyncMode()).toBe("auto");
+    printed = [];
+    await hubCommand(["session-sync"]);
+    expect(printed).toEqual(["Session sync: auto"]);
+    await hubCommand(["session-sync", "off"]);
+    expect(await c.connector.sessionSyncMode()).toBe("off");
+    expect(await new HubConnector({ ...f.options, cwd: c.sub }).status()).toEqual({ ok: true, connection: null });
+});
+
+test("a binding made in a subdirectory is refused with the checkout root named, and nothing is set", async () => {
+    const f = await open();
+    const c = await gitCheckout(f, "repo");
+    const inSub = new HubConnector({ ...f.options, cwd: c.sub });
+    await inSub.connect(f.url, f.projectId);
+    process.chdir(c.sub);
+    for (const args of [["session-sync", "auto"], ["session-sync"]])
+        await expect(hubCommand(args)).rejects.toThrow(`checkout root, ${c.root}`);
+    await expect(hubCommand(["session-sync", "auto"])).rejects.toThrow("keryx hub connect");
+    expect(await inSub.sessionSyncMode()).toBe("off");
+    expect(await c.connector.status()).toEqual({ ok: true, connection: null });
+});
+
+test("a directory outside any git checkout uses its own binding", async () => {
+    const f = await open();
+    process.chdir(f.cwd);
+    await hubCommand(["session-sync", "manual"]);
+    expect(await f.connector.sessionSyncMode()).toBe("manual");
+});
+
+/** Runs `during` once, when the first request matching `match` is made, then lets that request through. */
+function interceptFetch(match: (url: string, init?: RequestInit) => boolean, during: () => Promise<unknown>): () => void {
+    const original = globalThis.fetch;
+    let fired = false;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (!fired && match(String(input), init)) {
+            fired = true;
+            await during();
+        }
+        return original(input, init);
+    }) as typeof fetch;
+    return () => { globalThis.fetch = original; };
+}
+
+test("a mode change made while submit is in flight survives its save", async () => {
+    const f = await open();
+    const c = await gitCheckout(f, "repo");
+    await c.connector.connect(f.url, f.projectId);
+    await c.connector.setSessionSyncMode("auto");
+    const restore = interceptFetch((url, init) => url.endsWith("/revisions") && init?.method === "POST", () => c.connector.setSessionSyncMode("off"));
+    try {
+        const revision = await c.connector.submit("one");
+        const stored = await c.connector.binding();
+        expect(stored.sessionSync).toBe("off");
+        expect(stored.lastRevisionId).toBe(revision.id);
+    } finally { restore(); }
+});
+
+test("a mode change made while connect is in flight survives its save", async () => {
+    const f = await open();
+    await f.connector.setSessionSyncMode("auto");
+    const restore = interceptFetch(url => url.endsWith(`/projects/${f.projectId}`), () => f.connector.setSessionSyncMode("off"));
+    try {
+        await new HubConnector(f.options).connect(f.url, f.projectId);
+        expect(await f.connector.sessionSyncMode()).toBe("off");
+        const [trusted, mirror] = await f.copies();
+        expect(mirror).toEqual(trusted);
+    } finally { restore(); }
+});
+
+test("a mode change made while pull --apply is in flight survives its save", async () => {
+    const f = await open();
+    const c = await gitCheckout(f, "repo");
+    await c.connector.connect(f.url, f.projectId);
+    const revision = await c.connector.submit("one");
+    await writeFile(join(c.root, "file.txt"), "two");
+    await git(c.root, "commit", "-am", "second");
+    await c.connector.setSessionSyncMode("auto");
+    const restore = interceptFetch(url => url.endsWith(`/revisions/${revision.id}`), () => c.connector.setSessionSyncMode("off"));
+    try {
+        await c.connector.pull(revision.id, true);
+        const stored = await c.connector.binding();
+        expect(stored.sessionSync).toBe("off");
+        expect(stored.lastAppliedRevisionId).toBe(revision.id);
+    } finally { restore(); }
+});
+
+test("a stored token variable name that is not a name refuses manual and auto and sets nothing", async () => {
+    const f = await open();
+    const bad = { ...await f.connector.binding(), tokenEnv: "BAD NAME\u001b[31m" };
+    const dir = join(f.xdg, "keryx", "hub", "bindings");
+    const { readdir } = await import("node:fs/promises");
+    const [file] = await readdir(dir);
+    await writeFile(join(dir, file!), JSON.stringify(bad));
+    for (const mode of ["manual", "auto"])
+        await expect(hubCommand(["session-sync", mode])).rejects.toThrow("Invalid Hub connection binding.");
+    expect(printed).toEqual([]);
+    expect((await f.connector.binding()).sessionSync).toBeUndefined();
+    await hubCommand(["session-sync", "off"]);
+    expect(printed).toEqual(["Session sync: off"]);
+});
+
+test("the token variable helpers accept names only", () => {
+    expect(DEFAULT_HUB_TOKEN_ENV).toBe("KERYX_HUB_TOKEN");
+    for (const ok of ["KERYX_HUB_TOKEN", "_a1", "a"]) expect(isEnvName(ok)).toBe(true);
+    for (const bad of ["", "1A", "A-B", "A B", "A\n", undefined, 3, null]) expect(isEnvName(bad)).toBe(false);
 });

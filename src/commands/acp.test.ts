@@ -14,10 +14,15 @@ import { FakeProvider } from "../harness/provider/fake-provider";
 import { acpModelChoice } from "../acp/models";
 import { OllamaProvider } from "../harness/provider/ollama/ollama-provider";
 import type { ProviderPort } from "../harness/provider/types";
+import { createSession } from "../session/store";
+import { enqueueOutboxEntry, recordOutboxFailure } from "../session/sync/outbox";
+import type { SessionSyncSenderOptions, startSessionSyncSender } from "../session/sync/sender";
+import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
 import {
   parseAcpArgs,
   rememberAcpModel,
   resolveAcpProvider,
+  serveWithSessionSync,
   shellGrantRefresh,
   shellModelSource,
   type ResolveAcpProviderDeps,
@@ -407,5 +412,60 @@ describe("a model chosen over ACP is keryx shell's saved selection", () => {
     expect(saved["apiKeys"]).toEqual({ K: "v" });
     rememberAcpModel(acpModelChoice("custom", "m", "http://gw"), dir);
     expect(JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8"))["baseUrl"]).toBe("http://gw");
+  });
+});
+
+describe("session sync of the agent server process", () => {
+  /** A sender that only records, in `order`, what the command asked of it, and keeps the options it was started with. */
+  function recordingSender(order: string[]): { start: typeof startSessionSyncSender; options: () => SessionSyncSenderOptions | undefined } {
+    let started: SessionSyncSenderOptions | undefined;
+    return {
+      options: () => started,
+      start: (options) => {
+        order.push("start");
+        started = options;
+        return { flush: async (deadlineMs) => { order.push(`flush:${deadlineMs}`); }, stop: () => { order.push("stop"); } };
+      },
+    };
+  }
+
+  afterEach(() => {
+    resetSessionSyncStatusFeed();
+  });
+
+  test("shell profile: one sender on the server's data directory, started before the server runs, flushed for three seconds and stopped after it settled", async () => {
+    const dataDir = configDir();
+    const order: string[] = [];
+    const { start, options } = recordingSender(order);
+    await serveWithSessionSync({ profile: "shell", dataDir }, async () => { order.push("served"); }, start);
+    expect(order).toEqual(["start", "served", "flush:3000", "stop"]);
+    expect(options()?.dataDir).toBe(dataDir);
+    // The process knows no checkout at start: each recorded turn names its own.
+    expect(options()?.projectPaths).toBeUndefined();
+
+    // Both observers feed the status feed the server sends its updates from, on that data directory.
+    const handle = createSession({ cwd: configDir(), dataDir, provider: "fake", model: "fake-echo" });
+    const ref = { sessionId: handle.summary.id, sessionDir: handle.dir, projectPath: handle.summary.projectPath };
+    const heard: string[] = [];
+    subscribeSessionSyncStatus((change) => { heard.push(`${change.status.state}:${change.status.reason}`); });
+    enqueueOutboxEntry(ref, dataDir);
+    options()?.onRecorded?.(ref);
+    recordOutboxFailure(handle.dir, "failing", { code: "not-found", message: "The Hub does not know this session.", nextAttemptAt: "2030-01-01T00:20:00.000Z" }, dataDir);
+    options()?.onOutcome?.(ref, { kind: "failed", code: "not-found", message: "The Hub does not know this session.", retryable: false });
+    expect(heard).toEqual(["pending:undefined", "failing:not-found"]);
+  });
+
+  test("shell profile: a server that fails is an exit too, and its failure is still the caller's to see", async () => {
+    const order: string[] = [];
+    const { start } = recordingSender(order);
+    await expect(serveWithSessionSync({ profile: "shell", dataDir: undefined }, async () => { throw new Error("the server failed"); }, start)).rejects.toThrow("the server failed");
+    expect(order).toEqual(["start", "flush:3000", "stop"]);
+  });
+
+  test("editor profile: its turns are not recorded, so no sender is started and the exit waits on nothing", async () => {
+    const order: string[] = [];
+    const { start } = recordingSender(order);
+    await serveWithSessionSync({ profile: "editor", dataDir: configDir() }, async () => { order.push("served"); }, start);
+    expect(order).toEqual(["served"]);
   });
 });
