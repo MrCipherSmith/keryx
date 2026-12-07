@@ -148,6 +148,29 @@ test("a round's card is compact by default: round, verdict and findings, with de
   expect(reports).toEqual([["run-1", false]]);
 });
 
+test("the newest round stays pinned while it needs the user: a pending publication, a paused session review, a round to continue", async () => {
+  const { reviewCardPinned, compactSummary } = await import("./SessionReviewActivity");
+  const result = { reviewed: link.revision, verdict: "comment", coverage: "complete" as const, findingsKnown: true,
+    findings: { blocker: 0, major: 0, minor: 2, info: 5 }, report: "# Report" };
+  const finished: DeskRun = { ...partial, source: "session", state: "completed", result, publication: "pending" };
+  expect(reviewCardPinned(finished, true, true)).toBe(true);
+  // Published or skipped, the round is history; so is an earlier round that was never published.
+  expect(reviewCardPinned({ ...finished, publication: "published" }, true, true)).toBe(false);
+  expect(reviewCardPinned({ ...finished, publication: "skipped" }, true, true)).toBe(false);
+  expect(reviewCardPinned(finished, false, true)).toBe(false);
+  // A session review whose turn ended before ingest is settled as partial with no result: the session resumes it.
+  const draft: DeskRun = { ...partial, source: "session", phase: "Session review paused", result: null };
+  expect(reviewCardPinned(draft, true, false)).toBe(true);
+  expect(reviewCardPinned(draft, false, false)).toBe(false);
+  expect(reviewCardPinned({ ...draft, decision: { action: "close", reason: "Abandoned", at: "2026-11-20T00:20:00Z" } } as DeskRun, true, false)).toBe(false);
+  // A stopped worker attempt pins only where Continue is offered.
+  expect(reviewCardPinned(partial, true, true)).toBe(true);
+  expect(reviewCardPinned(partial, true, false)).toBe(false);
+  // The compact line carries the tokens the round reported.
+  const withUsage: DeskRun = { ...finished, usage: { total: { totalTokens: 1204112 }, coordinator: {}, reviewers: [], partial: true } };
+  expect(compactSummary(withUsage)).toBe("Round 1 · verdict comment · 2 minor, 5 info · 1,204,112 tokens");
+});
+
 test("a running round reports itself active, so the caller pins its card above the composer", async () => {
   await act(() => root.render(null));
   const reports: Array<[string, boolean]> = [];

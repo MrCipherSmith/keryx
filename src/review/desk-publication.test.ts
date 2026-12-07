@@ -586,6 +586,33 @@ test("T14 B6: an attempt superseded by a newer round of its Review is not offere
 const answeredComment = { inline: false, general: true, keryxTemplate: true, overlay: true, verdict: "comment" as const,
   verdictOverride: "comment" as const, answers: { "fixture#F-002": "dismiss" as const } };
 
+test("a pull request merged at the reviewed commit publishes as a Comment only", async () => {
+  setPull({ state: "MERGED" });
+  // The saved verdict is ignored: Approve decides nothing on merged code.
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, refresh: true,
+    settings: { ...answeredComment, verdict: "approve", verdictOverride: "approve" } });
+  expect(preview.blockedReason).toBeUndefined();
+  expect(preview.canSubmit).toBe(true);
+  expect(preview.merged).toBe(true);
+  expect(preview.settings).toMatchObject({ verdict: "comment", verdictOverride: "comment" });
+  const published = await requestDeskPublication(project, key,
+    { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
+  expect(published.publishedUrl).toContain("#pullrequestreview-");
+  const sent = posted();
+  expect(sent).toMatchObject({ event: "COMMENT", commit_id: revision.headSha });
+  expect(sent.body.split("\n")[0]).toBe(
+    `Reviewed commit \`${revision.headSha}\`. The pull request was merged at this commit before the review was published; this is a post-merge comment.`);
+});
+
+test("a pull request merged at another commit, or closed without a merge, stays unpublished", async () => {
+  for (const pull of [{ state: "MERGED", headRefOid: movedHead }, { state: "CLOSED" }]) {
+    setPull(pull);
+    const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
+    expect(preview.merged).toBeUndefined();
+    expect(preview.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
+  }
+});
+
 /** Round 2 of the same Review on `movedHead`, left in `state` (queued when only requested). */
 function newerRound(state: "queued" | "failed" | "cancelled"): string {
   const store = new DeskRunStore();

@@ -43,7 +43,24 @@ export function compactSummary(run: DeskRun): string {
       .map(level => `${findings[level]} ${level}`);
     parts.push(counts.length ? counts.join(", ") : "no findings");
   }
+  const tokens = run.usage?.total.totalTokens;
+  if (tokens !== undefined) parts.push(`${tokens.toLocaleString("en-US")} tokens`);
   return parts.join(" · ");
+}
+
+/**
+ * Whether a round's card belongs pinned above the composer: its round runs or waits on an answer, or it is the session's
+ * newest round and still needs the user (a paused round to continue, a finished one to publish or skip). A session
+ * review whose turn ended before ingest is such a paused round: the store settles it as `partial` with no result, and
+ * the next message in the session resumes it. An earlier round that was never published stays in the timeline with its
+ * badge, so old rounds do not pile up above the composer; a round the user decided on (closed, archived) is history.
+ */
+export function reviewCardPinned(run: DeskRun, newest: boolean, continuable: boolean): boolean {
+  if (runActive(run) || pendingManualQuestions(run).length > 0) return true;
+  if (!newest) return false;
+  const decided = !!run.decision && run.decision.action !== "restore";
+  const sessionDraft = run.source === "session" && run.state === "partial" && !run.result && !decided;
+  return run.publication === "pending" || sessionDraft || (continuable && canContinueDeskRun(run));
 }
 
 /**
@@ -101,13 +118,16 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   return <section className={`session-review-activity${pinned ? " session-review-pinned" : ""}`}
     aria-label={pinned ? "Review in progress" : "Review activity"}>
     {links.map(link => <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
-      canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
+      canContinue={continuableLink(allLinks, link)} newest={allLinks[0]?.id === link.id && allLinks[0]?.sessionId === link.sessionId}
+      onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
       memory={memory} reviewRun={runCommand} />).reverse()}
   </section>;
 }
 
-function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onActiveChange, memory, reviewRun }: {
+function FollowedReview({ cwd, link, visible, canContinue, newest, onContinueTurn, onActiveChange, memory, reviewRun }: {
   cwd: string; link: SessionReviewLink; visible: boolean; canContinue: boolean;
+  /** The session's newest round: the only one a pending publication or a paused round keeps pinned. */
+  newest: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   memory?: ReviewCardMemory | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
@@ -157,9 +177,10 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
     } finally { inFlight.current = false; }
   }, [cwd, link, reviewRun]);
   const pending = !run || runActive(run);
-  // Placement follows the round's state once it is known: running, or waiting on the user's answer, pins the card;
-  // anything else (finished, paused, stopped) is history. A run that vanished or can no longer be read unpins it.
-  const active = run ? runActive(run) || pendingManualQuestions(run).length > 0 : error ? false : undefined;
+  // Placement follows the round's state once it is known: running, waiting on the user's answer, or (the newest round)
+  // waiting on the user to continue or to decide on publication pins the card; anything else is history. A run that
+  // vanished or can no longer be read unpins it.
+  const active = run ? reviewCardPinned(run, newest, canContinue) : error ? false : undefined;
   useEffect(() => {
     if (active !== undefined) onActiveChange?.(link.id, active);
   }, [active, link.id, onActiveChange]);
@@ -313,6 +334,10 @@ function FollowedReview({ cwd, link, visible, canContinue, onContinueTurn, onAct
       </div>}
       {error && <div className="session-review-message" role="alert">{prefix} {error} <button className="btn btn-sm" onClick={() => void refresh()}>Retry status</button></div>}
       {awaitAnswer && <p className="session-review-message">{questions.length} {questions.length === 1 ? "question is" : "questions are"} waiting for a reply.</p>}
+      {run && needsPublication && <div className="review-publish-actions">
+        <span>Choose whether to publish on GitHub.</span>
+        <button className="btn btn-sm" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Review publication</button>
+      </div>}
       {expanded && link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
       {run && expanded && <>
         <ReviewPlanSummary data={{

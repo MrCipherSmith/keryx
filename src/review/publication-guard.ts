@@ -24,6 +24,12 @@ export function headMovedLine(moved: { reviewedHead: string; currentHead: string
     "this review does not cover the newer commits.";
 }
 
+/** The first body line of a review published after the pull request was merged at the reviewed commit. */
+export function mergedLine(reviewedHead: string): string {
+  return `Reviewed commit \`${reviewedHead}\`. The pull request was merged at this commit before the review was published; ` +
+    "this is a post-merge comment.";
+}
+
 /** `{}`: a POST was started and its result is unknown. `url` or `posted`: GitHub accepted it. */
 export type PublicationReceipt = { url?: string; posted?: true };
 

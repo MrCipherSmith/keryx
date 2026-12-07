@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { summarizeReview, type ReviewAttemptSummary, type ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound } from "./review-state";
-import { mergeReviewStateRows, recordMatches, roundAttempts } from "./review-state-rows";
+import type { DeskRun } from "./desk-run-types";
+import { mergeReviewStateRows, recordMatches, roundAttempts, withSessionRounds } from "./review-state-rows";
 
 const sha = (c: string) => c.repeat(40);
 
@@ -76,6 +77,54 @@ describe("review.json rounds join the Reviews list", () => {
     expect(recordMatches(record([round()]), "org/repo", "other", "me")).toBe(false);
     expect(recordMatches(record([round()]), "org/repo", "gid", "someone")).toBe(false);
     expect(recordMatches(record([round()], { pr: { repo: "Org/Repo", number: 12, url: "u" } }), "org/repo", "gid", "me")).toBe(true);
+  });
+
+  test("a round whose package is registered as a session attempt is one attempt, with the report's coverage and review.json's verdict and tokens", () => {
+    const stored = v2Attempt({ id: "attempt-1", source: "session", state: "completed", coverage: "complete", tokens: null, publication: "pending",
+      findings: { blocker: 0, major: 0, minor: 2, info: 5 }, sessionId: "session-1", createdAt: "2026-11-26T09:20:00.000Z", finishedAt: "2026-11-26T09:25:00.000Z" });
+    const ready = round({ state: "ready", verdict: "comment", usage: { tokens: 1204112, costUsd: null }, updatedAt: "2026-11-26T09:30:00.000Z" });
+    const [row] = mergeReviewStateRows([v2Row([stored])], [record([ready])], "gid", "me");
+    expect(row!.attempts).toHaveLength(1);
+    expect(row!.attempts[0]).toMatchObject({ id: "attempt-1", state: "completed", coverage: "complete", verdict: "comment", tokens: 1204112, publication: "pending" });
+    // A publication recorded in review.json reaches the joined attempt.
+    const published = record([ready], { publications: [{ round: 1, headSha: sha("b"), verdict: "comment", at: "2026-11-26T10:00:00.000Z" }] });
+    expect(mergeReviewStateRows([v2Row([stored])], [published], "gid", "me")[0]!.attempts[0]!.publication).toBe("published");
+  });
+
+  test("a settled session attempt reads running again only when the session resumed its round afterwards", () => {
+    const settled = v2Attempt({ id: "attempt-1", source: "session", state: "partial", finishedAt: "2026-11-26T09:10:00.000Z" });
+    const stale = round({ state: "dispatching", updatedAt: "2026-11-26T09:05:00.000Z" });
+    expect(mergeReviewStateRows([v2Row([settled])], [record([stale])], "gid", "me")[0]!.attempts.map(attempt => attempt.state)).toEqual(["partial"]);
+    const resumed = round({ state: "dispatching", updatedAt: "2026-11-26T09:15:00.000Z" });
+    expect(mergeReviewStateRows([v2Row([settled])], [record([resumed])], "gid", "me")[0]!.attempts.map(attempt => attempt.state)).toEqual(["running"]);
+  });
+
+  test("a retry of the same range joins one session attempt per round, oldest first", () => {
+    const first = v2Attempt({ id: "attempt-1", source: "session", state: "completed", createdAt: "2026-11-26T09:20:00.000Z" });
+    const rounds = [round({ state: "ready", verdict: "comment" }), round({ number: 2, state: "planning", previousRound: 1, openedAt: "2026-11-26T10:00:00.000Z" })];
+    const [row] = mergeReviewStateRows([v2Row([first])], [record(rounds)], "gid", "me");
+    expect(row!.attempts.map(attempt => attempt.id)).toEqual(["attempt-1", "org-repo-12-me#2"]);
+    expect(row!.attempts[0]!.verdict).toBe("comment");
+  });
+
+  test("desk-run status shows a session attempt with the verdict and tokens its round recorded", () => {
+    const run = {
+      id: "attempt-1", source: "session", sessionId: "session-1", scope: "review-autonomous/fixed-pr/v2", baseSha: sha("a"), headSha: sha("b"),
+      state: "completed", phase: "Session review", reason: "Reviewed in an agent session.", createdAt: "2026-11-26T09:20:00.000Z",
+      startedAt: "2026-11-26T09:20:00.000Z", finishedAt: "2026-11-26T09:25:00.000Z",
+      result: { reviewed: { baseSha: sha("a"), headSha: sha("b") }, verdict: null, coverage: "complete", findingsKnown: true,
+        findings: { blocker: 0, major: 0, minor: 2, info: 5 }, report: "# Review" },
+    } as unknown as DeskRun;
+    const other = round({ sessionId: "session-2", state: "ready", verdict: "approve", updatedAt: "2026-11-26T11:00:00.000Z" });
+    const own = round({ state: "ready", verdict: "comment", usage: { tokens: 1204112, costUsd: 3.5 }, updatedAt: "2026-11-26T09:30:00.000Z" });
+    const [shown] = withSessionRounds([run], [record([own]), record([other], { id: "org-repo-12-other" })]);
+    // The round of the attempt's own session wins over a later round of another session on the same range.
+    expect(shown!.result?.verdict).toBe("comment");
+    expect(shown!.usage).toEqual({ total: { totalTokens: 1204112, cost: { amount: 3.5, currency: "USD" } }, coordinator: {}, reviewers: [], partial: true });
+    // Another range, another source, or no record: the attempt is left as stored.
+    expect(withSessionRounds([run], [record([round({ headSha: sha("c"), verdict: "comment" })])])).toEqual([run]);
+    expect(withSessionRounds([{ ...run, source: "manual" } as DeskRun], [record([own])])[0]!.result?.verdict).toBeNull();
+    expect(withSessionRounds([run], [])).toEqual([run]);
   });
 
   test("a closed record closes a Review that has no other close", () => {
