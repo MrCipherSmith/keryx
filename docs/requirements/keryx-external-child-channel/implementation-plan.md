@@ -61,11 +61,13 @@ and recorded transcripts under the codecs' fixture directories.
 Investigation, read-only on source. Owns
 `docs/requirements/keryx-external-child-channel/evidence/code-facts.md`.
 
-- [ ] Every code fact the specification cites, re-checked on `origin/main`; each difference listed.
-- [ ] How the ACP server starts a turn by itself and whether it keeps a wake counter (OQ-3).
-- [ ] Whether a worktree from `createWorktree` has the Metaproject when `.metaproject` is not tracked (OQ-4).
-- [ ] What the review process stores and how a review can be matched to a commit range (OQ-11).
-- [ ] Which `prepare` steps a child's worktree needs and how long they take here (OQ-8).
+- [x] Every code fact the specification cites, re-checked on `origin/main`; each difference listed.
+- [x] How the ACP server starts a turn by itself and whether it keeps a wake counter (OQ-3).
+- [x] Whether a worktree from `createWorktree` has the Metaproject when `.metaproject` is not tracked (OQ-4).
+- [x] What the review process stores and how a review can be matched to a commit range (OQ-11).
+- [x] Which `prepare` steps a child's worktree needs and how long they take here (OQ-8; from code and config, not timed).
+
+Result: [evidence/code-facts.md](evidence/code-facts.md).
 
 ### 1D — Grok Build evidence and adapter — blocked
 
