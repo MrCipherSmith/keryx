@@ -1,5 +1,5 @@
 import { Icon } from "../components/Icon";
-import { HUB_SHARE_IDLE, HUB_SHARE_LABEL, supportsHubShare, type HubShareView } from "./hubShare";
+import { HUB_SHARE_IDLE, hubShareLabel, supportsHubShare, type HubShareView } from "./hubShare";
 
 /** The part of the session hook the share's switch and notice read. */
 export interface HubShareSource {
@@ -30,7 +30,7 @@ export function HubShareControl({ s }: { s: HubShareSource }) {
         onClick={() => { if (!share.pending) void s.setHubShare(sessionId, !on); }}>
         <Icon name="external" size={15} />
       </button>
-      <span className="hub-share-state" role="status" title={ABOUT}>{HUB_SHARE_LABEL[share.state]}</span>
+      <span className="hub-share-state" role="status" title={ABOUT}>{hubShareLabel(share)}</span>
     </span>
   );
 }

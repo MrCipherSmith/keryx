@@ -32,6 +32,17 @@ export function sameRemoteTurn(a: RemoteTurn, b: RemoteTurn): boolean {
   return b.source === "hub" && a.turnId === b.turnId;
 }
 
+/** One mark per source: a new source is a compile error here until it has its own wording. */
+const SOURCE_MARK: Readonly<Record<RemoteTurn["source"], string>> = {
+  telegram: "Via Telegram",
+  hub: "Via Team Hub",
+};
+
+/** The mark of a message another side sent; none for no source or one this window does not know. */
+export function sourceMark(source: string | undefined): string | null {
+  return source !== undefined && Object.hasOwn(SOURCE_MARK, source) ? SOURCE_MARK[source as RemoteTurn["source"]] : null;
+}
+
 /** The message id of the text that started the turn, when keryx sent none. */
 export function remoteTurnMessageId(turn: RemoteTurn): string {
   return turn.source === "telegram" ? `telegram:${turn.generation}:${turn.updateId}` : `hub:${turn.turnId}`;

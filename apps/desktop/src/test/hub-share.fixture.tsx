@@ -3,8 +3,11 @@
 //   (none)        the switch and the four states keryx reports, `hub on` / `hub off` through `_keryx/command`,
 //                 the not-enrolled answer, a failed request, two sessions that keep their own state, a turn the
 //                 Hub starts (busy, its message, an approval the Hub answers), a released session and a restart;
-//   no-extension  a keryx that does not list `_keryx/hub_share`: nothing is drawn.
-// Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a state.
+//   no-extension  a keryx that does not list `_keryx/hub_share`: nothing is drawn;
+//   timeout       a command keryx never answers: the switch stays pending and takes no second command until keryx's
+//                 state update, the hold's end or a new connection frees it.
+// Nothing waits on the wall clock but the timeout scenario's own shortened timeouts: `settle` yields to the event
+// loop with no delay and every other wait is for a state.
 import assert from "node:assert/strict";
 import { registerDom, unregisterDom } from "./dom";
 
@@ -15,7 +18,7 @@ const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 
 type Json = Record<string, unknown>;
-const SCENARIOS = ["share", "no-extension"] as const;
+const SCENARIOS = ["share", "no-extension", "timeout"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const requested = process.argv[2];
 const scenario: Scenario = requested === undefined ? "share" : (SCENARIOS.find((s) => s === requested) ?? assert.fail(`unknown scenario ${requested}`));
@@ -58,7 +61,7 @@ mockIPC(
     const answer =
       method === "initialize"
         ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true,
-            extensions: scenario === "share" ? ["_keryx/command", "_keryx/hub_share"] : ["_keryx/command"] } } }
+            extensions: scenario === "no-extension" ? ["_keryx/command"] : ["_keryx/command", "_keryx/hub_share"] } } }
         : method === "session/list" ? { sessions: [] }
         : method === "session/new" ? { sessionId: `s${nextSession++}` }
         : {};
@@ -70,6 +73,7 @@ mockIPC(
 
 const { useAcpSession } = await import("../session/useAcpSession");
 const { HubShareControl, HubShareNotice } = await import("../session/HubShareControl");
+const { hubShareTimeouts } = await import("../session/hubShare");
 
 let session!: ReturnType<typeof useAcpSession>;
 function Workspace() {
@@ -122,7 +126,7 @@ async function share(): Promise<void> {
   const on = await nextCommand("hub on");
   assert.deepEqual(on.params, { sessionId: "s1", name: "remote-control", args: "hub on" });
   assert.equal(pending(), true);
-  assert.equal(label(), "Off");
+  assert.equal(label(), "Connecting…"); // the request in flight, in words; the switch is still not shown as on
   assert.equal(pressed(), "false");
   await click(toggle());
   await settle();
@@ -178,7 +182,8 @@ async function share(): Promise<void> {
   await click(toggle());
   const off = await nextCommand("hub off");
   assert.deepEqual(off.params, { sessionId: "s1", name: "remote-control", args: "hub off" });
-  assert.equal(label(), "Shared");
+  assert.equal(pending(), true);
+  assert.equal(label(), "Stopping…");
   await reply(off.id, { text: TURNED_OFF });
   await waitFor(() => !pending(), "hub off answered");
   assert.equal(label(), "Shared");
@@ -261,10 +266,69 @@ async function noExtension(): Promise<void> {
   assert.equal(commands.length, 0);
 }
 
+async function unanswered(): Promise<void> {
+  // The timeouts are shortened for this process only; the hook reads them at each command.
+  hubShareTimeouts.commandMs = 40;
+  hubShareTimeouts.holdMs = 600;
+  const TIMED_OUT = /keryx did not answer in time, so Team Hub sharing may still be turning on/;
+  assert.equal(label(), "Off");
+
+  // A command keryx never answers: the answer is said to be missing, not that the command failed, and the switch
+  // stays pending (in words) and takes no second, contradictory command.
+  await click(toggle());
+  const first = await nextCommand("hub on that is never answered");
+  assert.deepEqual(first.params, { sessionId: "s1", name: "remote-control", args: "hub on" });
+  await waitFor(() => notice() !== null, "the timeout note");
+  assert.match(notice()!, TIMED_OUT);
+  assert.doesNotMatch(notice()!, /Could not/);
+  assert.equal(pending(), true);
+  assert.equal(label(), "Connecting…");
+  assert.equal(pressed(), "false");
+  await click(toggle());
+  // The switch ignores the click while pending; the hook refuses the opposite command too (a caller other than the switch).
+  await React.act(async () => { await session.setHubShare("s1", false); });
+  noCommand();
+
+  // keryx's own state update settles it: the switch is free, the note is gone, the state is keryx's.
+  await shareState("s1", "connecting");
+  await waitFor(() => !pending() && notice() === null, "settled by keryx's state update");
+  assert.equal(pressed(), "true");
+  await click(toggle());
+  const off = await nextCommand("hub off after the update");
+  assert.deepEqual(off.params, { sessionId: "s1", name: "remote-control", args: "hub off" });
+  await shareState("s1", "off");
+  await reply(off.id, { text: TURNED_OFF });
+  await waitFor(() => label() === "Off" && !pending(), "off");
+
+  // With no update at all, the hold ends by itself: the switch is never left disabled for good, and says why it was.
+  await click(toggle());
+  await nextCommand("hub on, again never answered");
+  await waitFor(() => notice() !== null && pending(), "the second timeout");
+  await click(toggle());
+  await React.act(async () => { await session.setHubShare("s1", false); });
+  noCommand();
+  // The hold is the one thing here that is the clock: sleep past it, then wait for the state.
+  await React.act(async () => { await new Promise<void>((r) => setTimeout(r, hubShareTimeouts.holdMs + 200)); });
+  await waitFor(() => !pending(), "the hold's end");
+  assert.match(notice()!, TIMED_OUT);
+  await click(toggle());
+  await nextCommand("hub on once the hold ended");
+
+  // A new connection frees it too: the old command went with the old keryx.
+  await waitFor(() => notice() !== null && pending(), "the third timeout");
+  await React.act(async () => session.restart());
+  await waitFor(() => session.state.phase === "ready" && session.state.held && session.state.sessionId === "s1", "s1 on the new keryx");
+  assert.equal(pending(), false);
+  assert.equal(notice(), null);
+  await click(toggle());
+  await nextCommand("hub on on the new keryx");
+}
+
 try {
   await React.act(async () => root.render(<Workspace />));
   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
   if (scenario === "share") await share();
+  else if (scenario === "timeout") await unanswered();
   else await noExtension();
 } finally {
   await React.act(async () => root.unmount());

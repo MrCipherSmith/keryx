@@ -723,6 +723,7 @@ export type Action =
    * do what was asked, null otherwise. The share's state itself only ever comes from keryx's updates.
    */
   | { t: "hubShareCommand"; sessionId: string; pending: boolean; note?: string | null }
+  | { t: "hubShareNoteDismissed"; sessionId: string }
   /** A command card; with `replaceId` it takes the place of that card (a view acting on itself). */
   /** `_keryx/delegate_result`: a terminal run's turn answer, shown in the session it was delegated from. */
   | { t: "delegateResult"; sessionId: string; runId: string; agentId: string; turn: number; text: string }
@@ -984,9 +985,11 @@ export function reducer(state: WindowState, a: Action): WindowState {
       return withConv(state, a.sessionId, (c) => {
         if (!c.held) return c;
         const share = c.hubShare ?? HUB_SHARE_IDLE;
-        const note = a.pending ? null : a.note ?? null;
+        const note = a.note ?? null;
         return share.pending === a.pending && share.note === note ? c : { ...c, hubShare: { ...share, pending: a.pending, note } };
       });
+    case "hubShareNoteDismissed":
+      return withConv(state, a.sessionId, (c) => (c.hubShare?.note ? { ...c, hubShare: { ...c.hubShare, note: null } } : c));
     case "config":
       return withConv(state, a.sessionId, (c) => ({ ...c, configOptions: a.configOptions }));
     case "creating":

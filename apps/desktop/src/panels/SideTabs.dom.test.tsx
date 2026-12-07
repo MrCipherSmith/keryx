@@ -99,10 +99,11 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[] } = {}) {
-  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [] };
+async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string } = {}) {
+  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
+    ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}) };
   const s = new Proxy(
-    { state, permissions: [], asks: [], extensions: [] as string[], rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
+    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
   );
   await act(() =>
@@ -116,7 +117,7 @@ async function mount(over: { view?: "session" | "settings"; parentTurn?: number;
           onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
           onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {},
           children: React.createElement(SessionView, {
-            s: s as never, cwd: "/p", projectName: "p", sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
+            s: s as never, cwd: "/p", projectName: "p", ...(over.host ? { host: over.host } : {}), sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
           }),
         }),
       ),
@@ -269,4 +270,24 @@ test("Settings hides the side panel without replacing its session portals", asyn
     await mount();
     expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
   }
+});
+
+const HUB = ["_keryx/command", "_keryx/hub_share"];
+const hubSwitch = () => document.querySelector('.titlebar-right [aria-label="Share session to Team Hub"], [aria-label="Share session to Team Hub"]');
+
+test("the Team Hub switch and its notice are drawn for a local conversation, and not for one running on a remote host", async () => {
+  await mount({ extensions: HUB, note: "Not enrolled" });
+  expect(hubSwitch()).not.toBeNull();
+  expect(document.querySelector(".hub-share-state")?.textContent).toBe("Off");
+  expect(document.body.textContent).toContain("Not enrolled");
+  await mount({ extensions: HUB, note: "Not enrolled", host: "ssh-box" });
+  expect(document.querySelector('[aria-label="Remote conversation"]')).not.toBeNull();
+  expect(hubSwitch()).toBeNull();
+  expect(document.querySelector(".hub-share")).toBeNull();
+  expect(document.body.textContent).not.toContain("Not enrolled");
+});
+
+test("the Team Hub switch is not drawn for a keryx without the extension", async () => {
+  await mount({ extensions: ["_keryx/command"] });
+  expect(hubSwitch()).toBeNull();
 });

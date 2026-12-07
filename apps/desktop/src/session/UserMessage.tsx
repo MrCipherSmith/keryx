@@ -6,6 +6,7 @@ import { ReviewLaunchReceipt } from "../review/ReviewTranscript";
 import { reviewLaunchReceipt } from "../review/reviewTurn";
 import { AttachmentImage } from "./AttachmentImage";
 import type { MessageSource } from "./reducer";
+import { sourceMark } from "./remoteTurn";
 import { replayHasFlattenedContext, type UserPromptContext } from "./userPrompt";
 
 const NO_IMAGES: readonly string[] = [];
@@ -46,7 +47,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
   return (
     <div ref={row} tabIndex={-1} className="turn-user with-actions">
       <div className="user-msg">
-        {source && <div className="sent-image-label">{source === "telegram" ? "Via Telegram" : "Via Team Hub"}</div>}
+        {sourceMark(source) && <div className="sent-image-label">{sourceMark(source)}</div>}
         {paths.length ? <div className="sent-images">{paths.map((path, i) => <AttachmentImage key={`${i}:${path}`} path={path} alt="Attached image" />)}</div> : null}
         {context?.local.map((item) => <div className="sent-image-label" key={item.path} title={item.path}>{item.kind === "folder" ? "Folder" : "File"}: {item.label}</div>)}
         {pickedLabel ? <div className="sent-image-label">{pickedLabel}</div> : null}

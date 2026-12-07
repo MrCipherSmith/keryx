@@ -15,6 +15,10 @@ test("a keryx that does not list _keryx/hub_share gets no switch and no command"
   expect(typeof run("no-extension")).toBe("string");
 });
 
+test("a command keryx never answers leaves the switch pending without a second command, until keryx's state update, the hold's end or a new connection frees it", () => {
+  expect(typeof run("timeout")).toBe("string");
+});
+
 test("a scenario name the fixture does not know fails instead of running the share scenario", () => {
   let failure: unknown = null;
   try {

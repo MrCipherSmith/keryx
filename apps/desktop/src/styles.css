@@ -206,6 +206,9 @@ button { font: inherit; }
 .hub-share.is-shared .hub-share-state { color: var(--accent-text); }
 .hub-share.is-lost .hub-share-state { color: var(--warn); }
 .hub-share .icon-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+/* A command in flight: the shared hover and press look is for a button that takes a click, and this one ignores it. */
+.hub-share .icon-btn[aria-disabled="true"]:hover, .hub-share .icon-btn[aria-disabled="true"]:active { background: transparent; color: var(--fg-subtle); }
+.hub-share .icon-btn.is-on[aria-disabled="true"]:hover, .hub-share .icon-btn.is-on[aria-disabled="true"]:active { background: var(--bg-selected); color: var(--accent-text); }
 .info-panel { display: flex; flex-direction: column; width: 280px; min-height: 0; background: var(--bg-canvas); border-left: 1px solid var(--border); }
 .info-body { overflow-y: auto; padding: 0 var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-3); align-content: start; }
 .info-section { display: grid; min-width: 0; gap: 6px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }

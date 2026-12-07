@@ -92,6 +92,16 @@ describe("switching", () => {
     expect(r.planSwitch("c")).toBe("load");
   });
 
+  test("a failed load forgets the Team Hub share state keryx sent for it, so a later answer is judged on its own", () => {
+    const r = holding();
+    r.beginLoad("c");
+    r.hubShares.set("c", "shared");
+    r.hubShares.set("a", "shared");
+    r.loadFailed("c");
+    expect(r.hubShares.has("c")).toBeFalse();
+    expect(r.hubShares.get("a")).toBe("shared"); // a held session's state stays
+  });
+
   test("a reset forgets what keryx held but keeps the shown session for a restart", () => {
     const r = holding();
     r.turns.set("a", "turn");

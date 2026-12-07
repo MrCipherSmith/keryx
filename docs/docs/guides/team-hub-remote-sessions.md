@@ -222,7 +222,10 @@ A session in Keryx Desktop can be shared with the Hub the same way. Sharing is
 off by default and is per session. Use the **Share session to Team Hub** switch in the session
 header, or type `/remote-control hub on` in the session. `/remote-control hub
 off` stops it and `/remote-control hub status` reports it. Sharing also ends
-when the session is released or the app's agent process stops.
+when the session is released or the app's agent process stops. The Hub can end
+a share too: the machine is unenrolled, access is removed, or another process
+takes the lease. The switch then returns to Off, with no reason shown, and you
+must turn it on again.
 
 The requirements are the same as for the terminal: `keryx serve` set up, the
 machine enrolled, and the session's folder allowed as exactly one enrolled
@@ -230,13 +233,19 @@ checkout with valid machine credentials.
 
 Desktop shows one of four states: off, connecting, shared or connection lost. A
 lost connection never blocks or fails a turn, and the share reconnects by
-itself.
+itself. That holds only for a lost connection: when the Hub ends the share
+(see above), it does not come back until you turn the switch on again. While a
+switch command waits for keryx, the label reads Connecting or Stopping. If keryx
+does not answer in 15 seconds the switch stays pending and takes no second
+command until keryx reports the state, or for up to a minute.
 
 In the Hub web UI you can:
 
 - read the transcript as it streams;
-- send a message. It is plain text and never a slash command. The turn runs
-  under the session's current permission mode, as in the terminal;
+- send a message. It is plain text and never a slash command. The turn always
+  runs with approvals required, whatever permission mode the Desktop session is
+  in. While the turn is live, Desktop marks the message **Via Team Hub**; the
+  mark is not kept when the session is reloaded;
 - stop the running turn;
 - answer an approval with **Allow once** or **Deny**.
 

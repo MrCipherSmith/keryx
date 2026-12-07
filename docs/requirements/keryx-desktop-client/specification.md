@@ -985,9 +985,12 @@ compaction and the run-id check below all use.
 
 #### 3.9.5c Hub share — `_keryx/hub_share`
 
-The extension `_keryx/hub_share` lets a client read and switch the live share of
-a `shell`-profile session to the Team Hub. It is off by default; turning it on
-is the same as `/remote-control hub on`. Two session updates report it:
+The extension `_keryx/hub_share` lets a client read the live share of a
+`shell`-profile session to the Team Hub. It is off by default. The switch is not
+part of the extension: a client turns the share on or off with the command
+`remote-control hub on|off` (and reads it with `hub status`) through
+`_keryx/command`, the same as typing `/remote-control hub on`. A client that
+offers the switch needs both extensions. Two session updates report the state:
 
 - `_keryx/hub_share` with `{ hubShare: { state } }`, where `state` is `off`,
   `connecting`, `shared` or `lost`;

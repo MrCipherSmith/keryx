@@ -1,7 +1,7 @@
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
-import { AcpClient, RpcError } from "../acp/client";
+import { AcpClient, AcpRequestTimeout, RpcError } from "../acp/client";
 import { refusalReason, writeSessionFlags, type SessionFlagsChange } from "./sessionFlagsWrite";
 import { COMMAND_METHOD, hasCommandExtension } from "../acp/commands";
 import {
@@ -59,7 +59,7 @@ import { answerAgentRequest } from "./agentRequests";
 import { retentionDays } from "../lib/retention";
 import { idleSessions, pickStartSession } from "./startup";
 import { readTelegramAttachment, TELEGRAM_SESSION } from "./telegramSession";
-import { hubShareAnswer, hubShareArgs, readHubShareState, supportsHubShare } from "./hubShare";
+import { hubShareAnswer, hubShareArgs, hubShareTimeouts, readHubShareState, supportsHubShare } from "./hubShare";
 import { readRemoteTurn, sameRemoteTurn } from "./remoteTurn";
 import { PendingSubjects } from "./subjectBinding";
 
@@ -114,9 +114,6 @@ function waitsForHold(e: unknown, stillHeld: boolean): boolean {
   if (e.code === UNKNOWN_SESSION) return !stillHeld;
   return (e.data as { condition?: unknown } | undefined)?.condition === "shutting-down";
 }
-
-/** How long the switch waits for keryx's answer to `hub on` / `hub off` before it says the command failed. */
-const HUB_SHARE_COMMAND_TIMEOUT_MS = 15_000;
 
 /** The prompt that resumes keryx's saved issue questions. */
 const RESUME_ISSUE_QUESTIONS = "Resume the pending issue questions.";
@@ -390,6 +387,34 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     [dispatch],
   );
 
+  /**
+   * Sessions whose command timed out. keryx may still be applying it and its late answer is dropped, so the session
+   * takes no second command until a state update of its share settles the first or `holdMs` pass. A hold belongs to
+   * one connection and one held session: a restart or a release ends it (see `hubShareHeld`).
+   */
+  const hubShareHolds = useRef(new Map<string, { client: AcpClient; note: string; timer: ReturnType<typeof setTimeout> }>());
+  const hubShareHeld = useCallback((sessionId: string): boolean => {
+    const l = live.current;
+    const hold = hubShareHolds.current.get(sessionId);
+    if (!hold) return false;
+    if (hold.client === l.client && l.reg.held.has(sessionId)) return true;
+    clearTimeout(hold.timer);
+    hubShareHolds.current.delete(sessionId);
+    return false;
+  }, []);
+  /** The hold ends and the switch is free: the timed-out command's note stays only when `keepNote` (nothing settled it), else keryx's update has spoken. */
+  const endHubShareHold = useCallback((sessionId: string, keepNote: boolean) => {
+    const hold = hubShareHolds.current.get(sessionId);
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hubShareHolds.current.delete(sessionId);
+    if (live.current.client === hold.client) dispatch({ t: "hubShareCommand", sessionId, pending: false, note: keepNote ? hold.note : null });
+  }, [dispatch]);
+  useEffect(() => {
+    const holds = hubShareHolds.current;
+    return () => { for (const hold of holds.values()) clearTimeout(hold.timer); holds.clear(); };
+  }, []);
+
   const acceptUpdate = useCallback(
     (u: RoutedUpdate) => {
       const reg = live.current.reg;
@@ -405,7 +430,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         }
       }
       const hubShare = readHubShareState(u.update);
-      if (hubShare) reg.hubShares.set(u.sessionId, hubShare);
+      if (hubShare) {
+        reg.hubShares.set(u.sessionId, hubShare);
+        endHubShareHold(u.sessionId, false);
+      }
       if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
         typeof u.update.requestId === "string") dialogs.dropRequest(u.sessionId, u.update.requestId);
       if (u.update.sessionUpdate === "_keryx/telegram/delivery" && u.update.status === "unconfirmed") {
@@ -415,7 +443,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (u.update.sessionUpdate === "session_info_update" &&
         (u.update.title !== undefined || u.update.updatedAt !== undefined || !sessionInfoEffort(u.update))) void refreshSessions();
     },
-    [cwd, dialogs, dispatch, enqueueUpdate, refreshSessions],
+    [cwd, dialogs, dispatch, endHubShareHold, enqueueUpdate, refreshSessions],
   );
 
   /** Every session/update goes to the session it names, shown or not. */
@@ -1265,30 +1293,44 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * Turn a held session's Team Hub share on or off (`/remote-control hub on|off`), allowed while its turn runs.
    * The state shown comes only from keryx's `_keryx/hub_share` updates; this reports the command's answer
    * when it did not do what was asked: a refusal, a failed request, or an `on` that left the share off
-   * (the folder is not enrolled). keryx sends the state before the answer, so it is read here.
+   * (the folder is not enrolled). keryx sends the state before the answer, so it is read here. A command that
+   * got no answer in time has an unknown outcome: the note says so and the switch stays pending until keryx's
+   * next state update for the session or the hold's end.
    */
   const setHubShare = useCallback(async (sessionId: string, on: boolean): Promise<void> => {
     const l = live.current;
     const client = l.client;
     const inFlight = hubShareCommands.current;
-    if (!client || !l.reg.held.has(sessionId) || !supportsHubShare(l.extensions) || inFlight.has(sessionId)) return;
+    if (!client || !l.reg.held.has(sessionId) || !supportsHubShare(l.extensions) || inFlight.has(sessionId) || hubShareHeld(sessionId)) return;
     inFlight.add(sessionId);
     dispatch({ t: "hubShareCommand", sessionId, pending: true });
     let note: string | null = null;
+    let timedOut = false;
     try {
-      const r = await client.request<CommandResult>(COMMAND_METHOD, { sessionId, name: "remote-control", args: hubShareArgs(on) }, HUB_SHARE_COMMAND_TIMEOUT_MS);
+      const r = await client.request<CommandResult>(COMMAND_METHOD, { sessionId, name: "remote-control", args: hubShareArgs(on) }, hubShareTimeouts.commandMs);
       const stillOff = (l.reg.hubShares.get(sessionId) ?? "off") === "off";
       if (r?._meta?.keryx?.refused === true || (on && stillOff)) note = hubShareAnswer(r?.text) || "Team Hub sharing did not start.";
     } catch (e) {
-      note = `Could not turn Team Hub sharing ${on ? "on" : "off"}: ${errMessage(e)}`;
+      timedOut = e instanceof AcpRequestTimeout;
+      note = timedOut
+        ? `keryx did not answer in time, so Team Hub sharing may still be turning ${on ? "on" : "off"}. The state shown is keryx's last report.`
+        : `Could not turn Team Hub sharing ${on ? "on" : "off"}: ${errMessage(e)}`;
     } finally {
       inFlight.delete(sessionId);
     }
     // A connection that is gone took the share with it; its sessions are read-only until reopened.
-    if (l.client === client) dispatch({ t: "hubShareCommand", sessionId, pending: false, note });
-  }, [dispatch]);
+    if (l.client !== client) return;
+    if (!timedOut) {
+      dispatch({ t: "hubShareCommand", sessionId, pending: false, note });
+      return;
+    }
+    // The command was written and keryx may still apply it: keep the switch pending until its state update settles it.
+    const timer = setTimeout(() => endHubShareHold(sessionId, true), hubShareTimeouts.holdMs);
+    hubShareHolds.current.set(sessionId, { client, note: note ?? "", timer });
+    dispatch({ t: "hubShareCommand", sessionId, pending: true, note });
+  }, [dispatch, endHubShareHold, hubShareHeld]);
   const dismissHubShareNote = useCallback((sessionId: string) => {
-    if (!hubShareCommands.current.has(sessionId)) dispatch({ t: "hubShareCommand", sessionId, pending: false, note: null });
+    dispatch({ t: "hubShareNoteDismissed", sessionId });
   }, [dispatch]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {
     challengeListeners.current.add(f);

@@ -16,6 +16,7 @@ import {
   type RoutedUpdate,
   type WindowState,
 } from "./reducer";
+import { hubShareLabel } from "./hubShare";
 
 const u = (x: Record<string, unknown>) => x as unknown as SessionUpdate;
 const chunk = (text: string, kind = "agent_message_chunk") => u({ sessionUpdate: kind, content: { type: "text", text } });
@@ -519,6 +520,25 @@ describe("Team Hub share", () => {
     expect(shareOf(said(refused, "s1", "off"), "s1")?.note).toBe("Not enrolled.");
     const answered = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: false });
     expect(shareOf(answered, "s1")).toEqual({ state: "off", pending: false, note: null });
+  });
+
+  test("a command that timed out stays pending with its note, and dismissing the note leaves it pending", () => {
+    const asked = run(twoHeld, { t: "hubShareCommand", sessionId: "s1", pending: true });
+    const timedOut = run(asked, { t: "hubShareCommand", sessionId: "s1", pending: true, note: "No answer in time." });
+    expect(shareOf(timedOut, "s1")).toEqual({ state: "off", pending: true, note: "No answer in time." });
+    const dismissed = run(timedOut, { t: "hubShareNoteDismissed", sessionId: "s1" });
+    expect(shareOf(dismissed, "s1")).toEqual({ state: "off", pending: true, note: null });
+    expect(run(dismissed, { t: "hubShareNoteDismissed", sessionId: "s1" })).toBe(dismissed);
+    expect(run(twoHeld, { t: "hubShareNoteDismissed", sessionId: "s2" })).toBe(twoHeld);
+  });
+
+  test("the label says the command in flight in words: turning a share on is Connecting, turning one off is Stopping", () => {
+    const view = (state: "off" | "connecting" | "shared" | "lost", pending: boolean) => hubShareLabel({ state, pending, note: null });
+    expect(view("off", false)).toBe("Off");
+    expect(view("shared", false)).toBe("Shared");
+    expect(view("lost", false)).toBe("Connection lost");
+    expect(view("off", true)).toBe("Connecting…");
+    for (const state of ["connecting", "shared", "lost"] as const) expect(view(state, true)).toBe("Stopping…");
   });
 
   test("a released session and a new connection share nothing, and a released session takes no command", () => {

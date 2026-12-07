@@ -31,6 +31,25 @@ export const HUB_SHARE_LABEL: Readonly<Record<HubShareState, string>> = {
   lost: "Connection lost",
 };
 
+/**
+ * What the label says while a `hub on` / `hub off` command has no answer yet: a share that is off is being turned
+ * on, anything else is being turned off. It names the request, not an outcome; the state still comes from keryx.
+ */
+const PENDING_LABEL = { on: "Connecting…", off: "Stopping…" } as const;
+
+/** The label for one session's share: its state, or the command in flight. */
+export function hubShareLabel(share: HubShareView): string {
+  if (!share.pending) return HUB_SHARE_LABEL[share.state];
+  return share.state === "off" ? PENDING_LABEL.on : PENDING_LABEL.off;
+}
+
+/**
+ * How long the switch waits for keryx's answer to a command before it says the answer did not come, and how long
+ * after that the session takes no second command while keryx may still be applying the first. Read at each use,
+ * so a test can shorten them.
+ */
+export const hubShareTimeouts = { commandMs: 15_000, holdMs: 60_000 };
+
 /** The switch goes through `_keryx/command`, so this keryx must serve both. */
 export function supportsHubShare(extensions: readonly string[]): boolean {
   return extensions.includes(HUB_SHARE) && extensions.includes(COMMAND_METHOD);
