@@ -190,11 +190,14 @@ function buildThinkingParams(
   effort: string | undefined,
   maxOutputTokens: number,
 ): ThinkingRequestParams {
+  const family = anthropicModelFamily(modelId);
   if (effort === undefined || effort === "off") {
-    return { maxTokens: maxOutputTokens };
+    // An adaptive-family model thinks even when nobody asked it to, and that thinking is
+    // charged to `max_tokens`. Without room for it a long step (a multi-file patch) is cut
+    // off before its tool call. The budget family does not think unasked: no room needed.
+    return { maxTokens: family === "adaptive" ? maxOutputTokens + DEFAULT_BUDGET_TOKENS : maxOutputTokens };
   }
   const clampedEffort = clampAnthropicEffort(effort);
-  const family = anthropicModelFamily(modelId);
   if (family === "adaptive") {
     const resolvedEffort =
       clampedEffort === "xhigh" && NO_XHIGH_PATTERN.test(modelId.toLowerCase()) ? "high" : clampedEffort;
@@ -204,7 +207,10 @@ function buildThinkingParams(
       // and replayed, but the user sees nothing).
       thinking: { type: "adaptive", display: "summarized" },
       outputConfig: { effort: resolvedEffort },
-      maxTokens: maxOutputTokens,
+      // Adaptive thinking has no budget of its own: it is charged to `max_tokens`. Reserve
+      // the same room the budget family gets for this effort, so the requested output
+      // budget is still there for the reply once the thinking is done.
+      maxTokens: maxOutputTokens + (BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS),
     };
   }
   const budgetTokens = BUDGET_TOKENS_BY_EFFORT[clampedEffort] ?? DEFAULT_BUDGET_TOKENS;
@@ -764,6 +770,7 @@ export class AnthropicProvider implements ProviderPort {
     let cacheWriteTokens: number | undefined;
     let sawStart = false;
     let sawStop = false;
+    let stopReason: string | undefined;
     let receivedAnyChunk = false;
     let malformed: NormalizedError | undefined;
     let terminalError: NormalizedError | undefined;
@@ -959,11 +966,15 @@ export class AnthropicProvider implements ProviderPort {
               kind: "usage_update",
               usage: mergeUsage(inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens),
             });
+            // The reply's stop reason arrives here, one event before `message_stop`.
+            stopReason = asString(asRecord(data.delta).stop_reason) ?? stopReason;
             break;
           }
           case "message_stop": {
             sawStop = true;
-            bodies.push({ kind: "model_end" });
+            // `max_tokens` is a reply cut at the request's ceiling, not one that ended on its own:
+            // say so, or the caller takes a half-written step for a finished answer.
+            bodies.push(stopReason === "max_tokens" ? { kind: "model_end", outputLimitReached: true } : { kind: "model_end" });
             break;
           }
           case "error": {

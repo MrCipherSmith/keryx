@@ -120,12 +120,20 @@ describe("anthropicModelFamily", () => {
 // --- Request body: thinking params per family ---------------------------
 
 describe("AC8 — request body: thinking params per model family and effort", () => {
-  test("adaptive model + effort: thinking adaptive + summarized display + output_config.effort, no budget_tokens, max_tokens unchanged", async () => {
+  test("adaptive model + effort: thinking adaptive + summarized display + output_config.effort, no budget_tokens, max_tokens raised by the effort's thinking room", async () => {
     const body = await requestBodyFor("claude-opus-5-20260101", "high");
     expect(body.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(body.output_config).toEqual({ effort: "high" });
-    expect(body.max_tokens).toBe(1024);
+    // Adaptive thinking is charged to max_tokens: the same room the budget family gets (8192 for "high")
+    // is added on top of the request's maxOutputTokens (1024), so the reply still has its budget.
+    expect(body.max_tokens).toBe(8192 + 1024);
     expect((body.thinking as Record<string, unknown>).budget_tokens).toBeUndefined();
+  });
+
+  test("adaptive model: the thinking room follows the effort actually sent (xhigh on 4.6 is sent as high)", async () => {
+    expect((await requestBodyFor("claude-opus-5-20260101", "low")).max_tokens).toBe(2048 + 1024);
+    expect((await requestBodyFor("claude-opus-5-20260101", "xhigh")).max_tokens).toBe(16000 + 1024);
+    expect((await requestBodyFor("claude-opus-4-6-20260101", "xhigh")).max_tokens).toBe(8192 + 1024);
   });
 
   test("Opus 4.6 / Sonnet 4.6 have no xhigh: effort xhigh maps to high", async () => {
@@ -171,17 +179,43 @@ describe("AC8 — request body: thinking params per model family and effort", ()
     expect((body.thinking as Record<string, unknown>).budget_tokens).toBe(2048);
   });
 
-  test("no thinking param when effort is absent (an adaptive model may still think by default — that's fine, untouched here)", async () => {
+  test("no thinking param when effort is absent; an adaptive model still thinks by default, so max_tokens leaves room for it", async () => {
     const body = await requestBodyFor("claude-opus-5-20260101", undefined);
     expect(body.thinking).toBeUndefined();
     expect(body.output_config).toBeUndefined();
-    expect(body.max_tokens).toBe(1024);
+    expect(body.max_tokens).toBe(4096 + 1024);
+    expect((await requestBodyFor("claude-opus-5-20260101", "off")).max_tokens).toBe(4096 + 1024);
   });
 
-  test('no thinking param when effort is "off"', async () => {
+  test('no thinking param when effort is "off"; a budget-family model does not think unasked, so max_tokens is unchanged', async () => {
     const body = await requestBodyFor("claude-haiku-4-5-20250929", "off");
     expect(body.thinking).toBeUndefined();
     expect(body.max_tokens).toBe(1024);
+  });
+});
+
+// --- Stop reason: a reply cut at the output-token ceiling ----------------
+
+describe("model_end reports a reply the provider cut at max_tokens", () => {
+  const sse = (stopReason: string): string =>
+    'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":1}}}\n\n' +
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' +
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Writing the files now"}}\n\n' +
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n' +
+    `event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"${stopReason}","stop_sequence":null},"usage":{"output_tokens":7}}\n\n` +
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+
+  test("stop_reason max_tokens marks model_end with outputLimitReached", async () => {
+    const end = (await collectEvents(sse("max_tokens"))).find((e) => e.kind === "model_end");
+    expect(end?.outputLimitReached).toBe(true);
+  });
+
+  test("a reply that ended on its own carries no such mark", async () => {
+    for (const reason of ["end_turn", "tool_use"]) {
+      const end = (await collectEvents(sse(reason))).find((e) => e.kind === "model_end");
+      expect(end).toBeDefined();
+      expect(end?.outputLimitReached).toBeUndefined();
+    }
   });
 });
 

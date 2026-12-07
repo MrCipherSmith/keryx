@@ -133,6 +133,13 @@ export interface NormalizedEvent {
   /** `provider_error` payload. */
   error?: NormalizedError;
   /**
+   * `model_end` only: the provider stopped the reply at the request's
+   * output-token ceiling, so the text or the tool call it was writing is cut
+   * short. Absent for a reply that ended on its own. Only the Anthropic adapter
+   * reports it today (`stop_reason: "max_tokens"`).
+   */
+  outputLimitReached?: boolean;
+  /**
    * Provider-specific fields with no neutral mapping, preserved as-is under a
    * namespaced key (e.g. `provider.trace_id`) with sensitive values redacted.
    */
