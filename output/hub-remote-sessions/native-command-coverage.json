@@ -768,7 +768,7 @@
         },
         {
           "path": "src/harness/tool/builtin/background-job-registry.ts",
-          "sha256": "8a10caa554dda618a423705225d423f952da6a2083bc1400e297c9f943dbd243",
+          "sha256": "09f83f50eeafd13b915d61f71b8d69f47151b1c09d06f0c5a084f208c4c8efea",
           "anchor": "line:1"
         },
         {
@@ -13411,7 +13411,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8e86990b496bb48f8de34bc8d0f84ca7f5e689eca311ce87122321a04357df22"
+      "receiptDigest": "0c7af1d2c5dddfa84aefb8911d1c3abd0f422097c41710deaca01f6878a7c014"
     },
     {
       "variantId": "setup.init",
@@ -13419,7 +13419,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2b3c6e3ace68f020eff3e469decc9309fbd3b629413aacdd29e13f0751954bdb"
+      "receiptDigest": "a773836f46bce75fa54e1ab30fa60fce7adf5fb5dc4c1c7facf889a4559065bd"
     },
     {
       "variantId": "setup.refresh",
@@ -13427,7 +13427,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c9d40e83f3438c12b4d798e9ebffdb655ffe894a41db15028a9f677dfba5721e"
+      "receiptDigest": "d2b3490f198806f683f5092cd2266142854cf053e539c34d9263015bade65762"
     },
     {
       "variantId": "setup.repair",
@@ -13435,7 +13435,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bec9a236596e6d1dd4f931490a072f6449e0089a934eeb7b183dbba76207b67d"
+      "receiptDigest": "555cbb1dc48961e74eed03e9add3db788802e5626629f74a9129f17a0451f354"
     },
     {
       "variantId": "ac.cached",
@@ -14763,7 +14763,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c7212266e8c81b4ad074e12fc807e4a9615070e134c4c9043aed7b32556a0db7"
+      "receiptDigest": "1b6c15693f0bf1fdabf1423093fbe74255936014d7c3c7865f422dcb07b375ae"
     },
     {
       "variantId": "bus.modal",
@@ -14771,7 +14771,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5f9b3e33efcb9426f2c137a28a656a05b1bea6e9f20acc805cab5ca5d1504eec"
+      "receiptDigest": "dbca8b20e70c1cb54e71cf0502e81344cab32c4740dc3249622bed4017592f28"
     },
     {
       "variantId": "bus.-name-text",
@@ -15259,7 +15259,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "9eb806eb37d30349696d771a5e5c6d0f60050ddbd5094e568c6c8fbd790d0835"
+      "receiptDigest": "51e65b1d243e1da781745a8c35ae0932debf34d7b51d032741f8f8cb02a0e751"
     },
     {
       "variantId": "add-ref.folder",
