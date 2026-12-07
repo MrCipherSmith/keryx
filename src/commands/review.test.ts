@@ -1132,6 +1132,39 @@ test("in a session review, `review tier` takes the model from the pool its host 
   }
 });
 
+test("in a keryx session, `review tier` prints the model of the category the dispatcher will resolve for the reviewer", async () => {
+  await configureUserRouting({
+    schemaVersion: 2,
+    categories: { review: { mode: "model", target: { providerId: "ollama", modelId: "llama3.2" } } },
+  });
+  // The session the host exported; `tierRouted` repeats it in flags.
+  const env: Record<string, string> = { KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "llama3.1:latest" };
+  const keys = [...Object.keys(env), "KERYX_REVIEW_SESSION_HOSTED"];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  try {
+    delete process.env.KERYX_REVIEW_SESSION_HOSTED;
+    Object.assign(process.env, env);
+    // A review the agent began on its own: its reviewers are ordinary children and resolve Subagents, which is unset
+    // here and so is the session's model. The operator's Review setting is named as not applied, never silently dropped.
+    await tierRouted("--json");
+    const own = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; notices?: string[] };
+    expect(own.model).toMatchObject({ provider: "ollama", model: "llama3.1:latest" });
+    expect((own.notices ?? []).join("\n")).toContain("resolve the Subagents category");
+    // A review the host started in this session: the dispatcher resolves Review, and so does the plan.
+    logs.length = 0;
+    process.env.KERYX_REVIEW_SESSION_HOSTED = "1";
+    await tierRouted("--json");
+    const hosted = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; notices?: string[] };
+    expect(hosted.model).toMatchObject({ provider: "ollama", model: "llama3.2" });
+    expect((hosted.notices ?? []).join("\n")).not.toContain("resolve the Subagents category");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("the routing review category is the canonical selection, not the relative tier", async () => {
   await configureUserRouting({
     schemaVersion: 2,

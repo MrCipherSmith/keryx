@@ -162,7 +162,7 @@ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, reviewLaunchOptions, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/desk-run-options";
+import { SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/desk-run-options";
 import { readHostedSessionReview, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
@@ -679,6 +679,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
           KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
           ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options),
+          ...(sessionReviewOf(sessionId) && { [SESSION_REVIEW_HOSTED_ENV]: "1" }),
           ...(sessionReviewOf(sessionId)?.options && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviewOf(sessionId)?.options) }) }),
         ...(shellProfile
           ? {

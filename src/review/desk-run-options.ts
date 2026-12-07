@@ -27,6 +27,8 @@ export const DESK_OPTIONS_ENV = "KERYX_DESK_REVIEW_OPTIONS";
  * loop behave.
  */
 export const SESSION_REVIEW_OPTIONS_ENV = "KERYX_REVIEW_SESSION_OPTIONS";
+/** Set to "1" for the commands of a session whose host started a review in it, with launch settings or without. */
+export const SESSION_REVIEW_HOSTED_ENV = "KERYX_REVIEW_SESSION_HOSTED";
 function invalid(field: string): never {
   throw new Error(`configuration: Invalid Review option ${field}.`);
 }

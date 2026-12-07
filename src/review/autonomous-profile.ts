@@ -4,7 +4,7 @@
 // --autonomous` and observed through its events file. Nothing here starts a process; the runner
 // (`autonomous-run`) and every surface (TUI, scheduler, docs) read the numbers from this module.
 
-import { DESK_OPTIONS_ENV, SESSION_REVIEW_OPTIONS_ENV, readDeskOptionsJson, type DeskReviewOptions } from "./desk-run-options";
+import { DESK_OPTIONS_ENV, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, readDeskOptionsJson, type DeskReviewOptions } from "./desk-run-options";
 import path from "node:path";
 import { DEFAULT_REVIEW_PARALLEL } from "./wave-limits";
 import { shellWord } from "../lib/shell-quote";
@@ -38,6 +38,17 @@ export function sessionReviewOptions(env: Readonly<Record<string, string | undef
   const json = env[SESSION_REVIEW_OPTIONS_ENV];
   if (!json) return undefined;
   try { return readDeskOptionsJson(json); } catch { return undefined; }
+}
+
+/**
+ * The routing category a reviewer this command plans for will resolve when it is dispatched. `spawn_subagent` resolves
+ * Review only for a review its host started (a detached Desktop worker, or a session the host sent a review's turn to);
+ * a reviewer of a review the agent began on its own is an ordinary child and resolves Subagents. A command run outside
+ * any keryx session (`hosted` false) has no dispatcher to agree with and keeps Review.
+ */
+export function reviewerDispatchCategory(hosted: boolean, env: NodeJS.ProcessEnv = process.env): "review" | "subagents" {
+  if (!hosted || deskReviewRoutingRoot(env) !== undefined) return "review";
+  return env[SESSION_REVIEW_HOSTED_ENV] === "1" || sessionReviewOptions(env) !== undefined ? "review" : "subagents";
 }
 
 export const AUTONOMOUS_PROFILE_ID = "review-autonomous";

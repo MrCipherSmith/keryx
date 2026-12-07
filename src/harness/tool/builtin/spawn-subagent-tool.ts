@@ -2036,7 +2036,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
             // "saved" for the operator to restore. Name the one step that makes the two agree.
             ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +
-              "run `keryx review tier` without --session-provider/--session-model and pass the provider and model it prints. This is not a routing fault to hand to the operator."
+              "run `keryx review tier` without --session-provider/--session-model and pass the provider and model it prints, or leave expected_model out. This is not a routing fault to hand to the operator."
             : ""}`,
           isError: true,
         };

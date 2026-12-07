@@ -1,5 +1,5 @@
 import type { DeskReviewModel } from "../review/desk-run-options";
-import { deskReviewRoutingRoot, deskReviewOptions, sessionReviewOptions } from "../review/autonomous-profile";
+import { deskReviewRoutingRoot, deskReviewOptions, reviewerDispatchCategory, sessionReviewOptions } from "../review/autonomous-profile";
 import { ACCOUNTS_USAGE, runReviewAccounts } from "./review-accounts";
 import { RULES_USAGE, runReviewRules } from "./review-rules";
 import { runReviewWatch, WATCH_USAGE } from "./review-watch";
@@ -1741,6 +1741,7 @@ async function resolveReviewRouting(
   requirements: RoutingRequirements = { capabilities: ["tools"], inputTokensRequired: 4_096, outputTokensReserved: 4_096 },
   sharedBudget?: RoutingBudgetLedger,
   override?: DeskReviewModel,
+  category: "review" | "subagents" = "review",
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
   const env = envWithSavedApiKeys();
@@ -1786,13 +1787,13 @@ async function resolveReviewRouting(
   const profiles = loadModelProfiles();
   let request: RoutingRequest = {
     requestId: `review:${randomUUID()}`,
-    category: "review",
-    origin: "review",
+    category,
+    origin: category === "review" ? "review" : "subagent",
     baseline,
     requirements,
     ...(override ? { userOverride: { mode: "model" as const, target: { providerId: override.provider, modelId: override.model } } } : {}),
   };
-  if (!override && routingConfig.categories.review.mode === "auto") {
+  if (!override && routingConfig.categories[category].mode === "auto") {
     const budget = sharedBudget ?? new RoutingBudgetLedger({
       configUsd: routingConfig.execution.maxEstimatedCostUsd,
       unknownCost: routingConfig.execution.unknownCost,
@@ -1859,9 +1860,10 @@ async function applyReviewRoutingCategory(
   routingRequirements: RoutingRequirements,
   pool: readonly DeskReviewModel[] = [],
   adaptiveFallback = false,
+  category: "review" | "subagents" = "review",
 ): Promise<ReviewRoutingResult> {
   const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
-    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate,
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category,
   );
   let receipt = await resolve(pool[0]);
   for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
@@ -1908,6 +1910,9 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   rejectReviewFlags(args, TIER_FLAGS, "tier");
   const signals = tierSignalsFromArgs(args);
   const { session, source } = sessionModelFromArgs(args);
+  // The model printed here is the one the reviewer is expected to run on, so it is resolved from the category the
+  // dispatcher will resolve for it. Flags that repeat the hosted session still come from that session.
+  const category = reviewerDispatchCategory(source === "env" || resolveCallerSession().source === "env");
   const catalog = await discover(args, session);
   const routingRoot = deskReviewRoutingRoot() ?? process.cwd();
   const settings = readRoutingSettings({ cwd: routingRoot });
@@ -1936,7 +1941,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     catalog,
     session,
     routingConfig,
-    JSON.stringify({ category: "review", signals }),
+    JSON.stringify({ category, signals }),
     {
       capabilities: ["tools"],
       inputTokensRequired: Math.max(2_048, parseNonNegativeInteger(optionValue(args, "--input-tokens"), "--input-tokens") ?? (signals.diffLines ?? 128) * 32),
@@ -1944,8 +1949,13 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     },
     pool,
     launch?.adaptive === true,
+    category,
   );
   const notices = [...settings.notices, ...routeNotices,
+    // Said only when it changes the answer: the operator set Review apart from Subagents and this review does not use it.
+    ...(category === "subagents" && JSON.stringify(routingConfig.categories.review) !== JSON.stringify(routingConfig.categories.subagents)
+      ? ["this session's reviewers resolve the Subagents category, so the model above is its model. The Review category's own setting applies to a review started from Keryx Desktop, not to one an agent begins in a session."]
+      : []),
     // Fixed launch settings: the operator asked for this pool and nothing else stands in for it.
     ...(routingRefused === true && pool.length && deskTier === undefined
       ? [`the review's ${poolName} pool (${pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use`
