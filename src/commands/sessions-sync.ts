@@ -25,7 +25,7 @@ import {
   type SessionSyncRef,
   type SessionSyncUploadOverrides,
 } from "../session/sync/sender";
-import type { UploadBlockedReason } from "../session/sync/uploader";
+import { blockedAction } from "../session/sync/status";
 
 export interface SessionsSyncDeps extends SessionSyncUploadOverrides {
   cwd?: string;
@@ -49,31 +49,6 @@ interface Target extends SessionSyncRef {
 interface SessionResult {
   target: Target;
   outcome: SessionSyncOutcome;
-}
-
-/** What the person does about a block, beyond the uploader's own sentence. */
-function blockedAction(reason: UploadBlockedReason, tokenEnv: string): string {
-  switch (reason) {
-    case "token-missing":
-      return `Set the environment variable ${tokenEnv} to your personal Hub token.`;
-    case "token-rejected":
-      return `Set ${tokenEnv} to a personal token the Hub still accepts.`;
-    case "personal-identity-required":
-      return `A personal token created in the Hub web application under your own sign-in is needed; set ${tokenEnv} to it.`;
-    case "project-scope-denied":
-      return `Set ${tokenEnv} to a personal token that covers this project.`;
-    case "sync-disabled-hub":
-      return "Ask the Hub administrator to enable session sync for the Hub.";
-    case "sync-disabled-project":
-      return "Ask the Hub administrator to enable session sync for this project.";
-    case "sync-disabled":
-      return "Ask the Hub administrator whether session sync is disabled for the Hub or for this project.";
-    case "access-denied":
-    case "not-origin-installation":
-    case "not-owner":
-    case "binding-changed":
-      return "";
-  }
 }
 
 function outcomeWords(outcome: SessionSyncOutcome, tokenEnv: string): string {

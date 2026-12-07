@@ -21,6 +21,7 @@ import { isLegacySystemText, isSystemMeta, parseSystemNote } from "./systemNote"
 import { keryxPlanStatus } from "./planStaleness";
 import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
 import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
+import { SESSION_SYNC, readSessionSyncState, sameSessionSync, type SessionSyncView } from "./sessionSync";
 import { readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
 
 /** Where a user message was typed when not in this window. */
@@ -225,6 +226,8 @@ export interface ConvState {
   remoteTurn?: RemoteTurn | null;
   /** The session's Team Hub share; absent while it is off and nothing was asked. */
   hubShare?: HubShareView;
+  /** How the copy of the session's history to the Team Hub stands; absent until keryx reports it. */
+  sessionSync?: SessionSyncView;
   /** Its session/load replay is running. */
   replaying: boolean;
   commands: AvailableCommand[];
@@ -565,6 +568,12 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       d.hubShare = { ...share, state, note };
       return true;
     }
+    case SESSION_SYNC: {
+      const sync = readSessionSyncState(u);
+      if (!d.held || !sync || sameSessionSync(d.sessionSync, sync)) return false;
+      d.sessionSync = sync;
+      return true;
+    }
     case "user_message_chunk": {
       if (!d.replaying && !d.remoteTurn) return false; // Desktop user text is added locally on send
       const c = u as ChunkUpdate;
@@ -848,7 +857,8 @@ function keepLiveRuns(loaded: ConvState, previous: readonly Item[]): ConvState {
 function releaseConversation(c: ConvState, reason: LostReason): ConvState {
   if (!c.held && !c.busy) return c;
   // Nothing of a share outlives the hold: keryx ends it with the session, and a new connection shares nothing.
-  return { ...c, held: false, busy: false, telegram: null, remoteTurn: null, hubShare: undefined, lostReason: c.held ? reason : c.lostReason,
+  // The sync state is keryx's report about a session it holds: a released session shows none until it is loaded again.
+  return { ...c, held: false, busy: false, telegram: null, remoteTurn: null, hubShare: undefined, sessionSync: undefined, lostReason: c.held ? reason : c.lostReason,
     interrupted: c.interrupted || (reason === "connection" && c.busy),
     subagents: c.subagents.map(row => isActiveSubagent(row) ? { ...row, status: "unknown" } : row) };
 }
@@ -1152,6 +1162,8 @@ export interface SessionState {
   telegram?: TelegramAttachment | null;
   /** The shown session's Team Hub share; absent while it is off and nothing was asked. */
   hubShare?: HubShareView;
+  /** How the copy of the shown session's history to the Team Hub stands; absent until keryx reports it. */
+  sessionSync?: SessionSyncView;
   replaying: boolean;
   /** The shown session is still held by keryx; false means read-only until it is reopened. */
   held: boolean;
@@ -1200,6 +1212,7 @@ export function shownView(w: WindowState): SessionState {
     busy: (c?.busy ?? false) || !!c?.remoteTurn,
     ...(c?.telegram ? { telegram: c.telegram } : {}),
     ...(c?.hubShare ? { hubShare: c.hubShare } : {}),
+    ...(c?.sessionSync ? { sessionSync: c.sessionSync } : {}),
     replaying: c?.replaying ?? false,
     held: c?.held ?? false,
     lostReason: c?.lostReason ?? null,

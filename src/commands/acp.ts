@@ -20,6 +20,7 @@ import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
 import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
 import { startSessionSyncSender } from "../session/sync/sender";
+import { sessionSyncOutcomeObserver } from "../session/sync/status";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
 import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
 import { detectProviders, type DetectedProvider } from "./select";
@@ -513,7 +514,11 @@ export async function acpCommand(args: string[]): Promise<void> {
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
   // Session sync (hub-session-sync 5.2): one sender per process, on the data directory the sessions are stored under.
-  const sessionSync = startSessionSyncSender(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {});
+  // Every upload outcome goes to the status feed the agent server sends `_keryx/session_sync` updates from.
+  const sessionSync = startSessionSyncSender({
+    ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),
+    onOutcome: sessionSyncOutcomeObserver(parsed.dataDir),
+  });
   try {
     await runAcpServer({
       shutdown: shutdown.signal,

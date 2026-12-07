@@ -18,6 +18,7 @@ import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
+import { acpSessionSyncUpdates } from "./session-sync-status";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
@@ -118,6 +119,7 @@ import {
   type AcpStopReason,
   KERYX_HUB_SHARE_TURN_UPDATE,
   KERYX_HUB_SHARE_UPDATE,
+  KERYX_SESSION_SYNC_UPDATE,
 } from "./protocol";
 import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
@@ -620,6 +622,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sendState: (sessionId, state) => sendUpdate(sessionId, { sessionUpdate: KERYX_HUB_SHARE_UPDATE, hubShare: { state } }),
     logError: options.logError,
   });
+
+  // Shell profile: the sync indicator of the sessions this connection holds, from the process's status feed.
+  const sessionSyncUpdates = shellProfile
+    ? acpSessionSyncUpdates({
+        dataDir: options.dataDir,
+        sessionIdOf: (dir) => registry.ids().find((sessionId) => registry.get(sessionId)?.handle.dir === dir),
+        sessionDirOf: (sessionId) => registry.get(sessionId)?.handle.dir,
+        send: (sessionId, sessionSync) => { if (!stopping) sendUpdate(sessionId, { sessionUpdate: KERYX_SESSION_SYNC_UPDATE, sessionSync }); },
+      })
+    : undefined;
 
   /**
    * Flow 306 (W6, T15): one `keryx shell` lifecycle hook runtime per ACP
@@ -3577,6 +3589,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // A session this connection ran before keeps its mode, across a release
         // and reload too; otherwise the project's default.
         const mode = shellProfile ? bindShellSession(loaded, requestId, true) : undefined;
+        onReplied(requestId, () => sessionSyncUpdates?.resend(sessionId));
         const configOptions = await configOptionsFor(sessionId, method);
         refuseIfStopping(method);
         const recovery = await recoveryMeta(loaded);
@@ -3618,6 +3631,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       bindShellSession(state, requestId, true);
       // A client that reloads a shared session shows the switch as it is.
       onReplied(requestId, () => hubShares.resend(sessionId));
+      onReplied(requestId, () => sessionSyncUpdates?.resend(sessionId));
       const configOptions = await configOptionsFor(sessionId, method);
       const recovery = await recoveryMeta(state);
       refuseIfStopping(method);
@@ -3885,6 +3899,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const teardowns = [...held].map((sessionId) => teardownSession(sessionId, endReason));
     teardowns.push(hubShares.closeAll());
     unsubscribePlans();
+    sessionSyncUpdates?.close();
     // Flow 287, AC3: every MCP server process this connection started is
     // stopped, and AWAITED — on a clean end of input, on a read loop that
     // throws, and on `shutdown`. Returning first would orphan the children.

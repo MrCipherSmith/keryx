@@ -8,6 +8,7 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
 import { emitSessionSyncSignal } from "../session/sync/signal";
+import { subscribeSessionSyncNotices } from "../session/sync/status";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -12137,7 +12138,9 @@ export async function launchTuiAgentShell(opts: {
       runLine(initialPrompt, "operator", undefined, true);
     }
 
-    await done;
+    // Session sync notices for the open session, printed the way the Hub live-share notices are.
+    const stopSessionSyncNotices = subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\n`); });
+    try { await done; } finally { stopSessionSyncNotices(); }
     return true;
   } catch {
     return false;

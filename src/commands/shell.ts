@@ -7,6 +7,7 @@ import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
 import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
 import { startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
+import { sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
 //
@@ -2681,6 +2682,7 @@ export async function runAgentRepl(
   };
   const preservationAbort = new AbortController();
   let finalizing = false;
+  let stopSessionSyncNotices: () => void = () => {};
   let activeAgentAbort: AbortController | undefined;
   let activeAgentFlight: Promise<unknown> | undefined;
 
@@ -2713,6 +2715,7 @@ export async function runAgentRepl(
       await deps.sweepBackgroundJobs?.();
     },
     release: () => {
+      stopSessionSyncNotices();
       signalSessionSync("session-finalized");
       detachSlateSession(slateSession);
       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
@@ -2725,6 +2728,9 @@ export async function runAgentRepl(
   });
   const finalizeForSignal = async (): Promise<void> => { await finalizeShell(); };
   if (sessionOpts?.finalizerBox !== undefined) sessionOpts.finalizerBox.current = finalizeForSignal;
+  // Session sync notices for the session this REPL has open: failing, blocked, stopped, and the recovery after one.
+  // Only where a person reads the output; `--print` and piped runs keep their output to the answer.
+  if (rich.interactive === true) stopSessionSyncNotices = subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\n`));
   if (live !== undefined && leaseWatch.canPersist()) {
     try {
       const replay = await replayProjectPreservationOutboxes({ cwd: sessionCwd, dir: live.dir, signal: preservationAbort.signal });
@@ -4137,7 +4143,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     ...(runtime.cacheDir !== undefined ? { cacheDir: runtime.cacheDir } : {}),
   })))();
   // Session sync (hub-session-sync 5.2): one sender per process. It ignores every run that is not interactive.
-  const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)();
+  // Every upload outcome goes to the status feed the shells and their notices read.
+  const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)({ onOutcome: sessionSyncOutcomeObserver() });
   const providerArg = flags.providerArg;
   const modelArg = flags.modelArg;
   let baseUrl = flags.baseUrl;
@@ -4565,6 +4572,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       ...(flags.name !== undefined ? { busName: flags.name } : {}),
     };
 
+    // False while the full-screen shell is the whole run: it returned, or it threw. True only on the way to the readline shell.
+    let fallsThroughToReadline = false;
     try {
     if (surface === "tui-chat") {
       // Chat: the SAME `runShell` the readline fallback below runs, rendered
@@ -4662,9 +4671,13 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       return;
     }
     // else: optional dep absent / init failed → fall through to the readline shell.
+    fallsThroughToReadline = true;
     } finally {
       // The full-screen shell finalized its session before it returned; bounded, and it never rejects.
       await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+      // Exiting: an upload still in flight past the flush deadline must not hold the process until its request
+      // times out. `stop` abandons it without counting a failed attempt. The readline shell stops its own.
+      if (!fallsThroughToReadline) sessionSync.stop();
       reviewAgentsSessionOpen = false;
       const reviewAgentsStop = await reviewAgentsHost?.close();
       if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");

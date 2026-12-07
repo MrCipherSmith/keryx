@@ -491,6 +491,7 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
           "_keryx/delegate_exited",
           "_keryx/delegate_terminal",
           "_keryx/hub_share",
+          "_keryx/session_sync",
         ],
         liveSessions: true,
         issuePreparation: true,
