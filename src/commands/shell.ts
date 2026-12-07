@@ -4216,8 +4216,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     // there (`keryx review tier`) reads the same list. Set by `makeAgentDeps`, which rebuilds on a model switch.
     const dispatchCatalogue: { read?: () => readonly CatalogueRow[] } = {};
     process.once("exit", () => removeCallerCatalogue());
-    const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob,
-      childEnv: () => callerCatalogueEnv(() => dispatchCatalogue.read?.()) });
+    const sessionCatalogueEnv = (): Record<string, string> => callerCatalogueEnv(() => dispatchCatalogue.read?.());
+    const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob, childEnv: sessionCatalogueEnv });
     // Flow 347 T17: ONE control-nudge nonce per session, outside
     // `makeAgentDeps` for the same reason as the registry above — a `/model`
     // rebuild must not change the marker nudges already in history carry.
@@ -4863,7 +4863,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       // As in the TUI: each command this session starts is handed the catalogue its dispatcher routes from.
       const readlineCatalogue: { read?: () => readonly CatalogueRow[] } = {};
       process.once("exit", () => removeCallerCatalogue());
-      const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: () => callerCatalogueEnv(() => readlineCatalogue.read?.()) });
+      const sessionCatalogueEnv = (): Record<string, string> => callerCatalogueEnv(() => readlineCatalogue.read?.());
+      const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });
       // AC7 (flow 352 audit): reachable from the SIGINT/SIGTERM handler
       // above, same reasoning as `readlineMcp = mcpRuntime;` just below.
       jobRegistryBox.current = jobRegistry;
