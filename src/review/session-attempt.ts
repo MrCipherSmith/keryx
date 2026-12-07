@@ -7,6 +7,7 @@
 // `desk-attempt.json`, which `keryx review publish` reads to use the Attempt's receipt and marker.
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
@@ -38,7 +39,20 @@ export function sessionAttemptId(key: DeskRunKey, reviewId: string, round: numbe
 
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Directories Desktop publication never reads; copying them made every registration move tens of megabytes. */
-const NOT_COPIED = new Set([SESSION_ATTEMPT_FILE, "publication.lock", "publication-receipt.json", "layers", "payloads"]);
+const NOT_COPIED = new Set([SESSION_ATTEMPT_FILE, "publication.lock", "publication-receipt.json", "layers", "payloads", "node_modules"]);
+
+/**
+ * Whether `source`, a path inside the session package `own`, goes into the Attempt's copy. Left out, beside
+ * {@link NOT_COPIED}: a checkout nested in the package (any directory holding a `.git` entry), at any depth. A round
+ * reads and tests the pull request's head in a worktree it keeps inside its package; with installed dependencies that is
+ * gigabytes, and copying it held `publication.lock` for minutes on every registration, so the next one timed out. It is
+ * the repository, not review evidence: publication reads the report, the findings and the records beside them.
+ */
+function copiedToAttempt(source: string, own: string): boolean {
+  if (source === own) return true;
+  if (NOT_COPIED.has(path.basename(source))) return false;
+  return !existsSync(path.join(source, ".git"));
+}
 
 /**
  * The Attempt a package was registered as, or undefined when it never was. The file sits in the package, so its id is
@@ -164,7 +178,7 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
     const target = path.join(directory, "package");
     await rm(target, { recursive: true, force: true });
     await cp(own, target, { recursive: true, dereference: false, verbatimSymlinks: true,
-      filter: (source) => source === own || !NOT_COPIED.has(path.basename(source)) });
+      filter: (source) => copiedToAttempt(source, own) });
     // Desktop accepts a package only for the range it was registered on: a base recorded as a branch name is pinned in
     // the copy to the commit the Attempt uses. The session's own package is left as it is.
     if (manifest.target.base !== base || manifest.target.head !== head) {

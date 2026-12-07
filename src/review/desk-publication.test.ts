@@ -974,6 +974,28 @@ test("flow 521 round 3: a decided session Attempt keeps its copy; layers and pay
   expect(readFileSync(path.join(attemptDir, "package", "report.md"), "utf8")).not.toContain("Rewritten after the decision.");
 });
 
+test("a checkout the round keeps inside its package, and installed dependencies, are not copied into the Attempt", async () => {
+  const pkg = symbolicSessionPackage("session-worktree");
+  // The head worktree of a round, under whatever name the session gave it: a directory with a `.git` entry.
+  const worktree = path.join(pkg, "head-worktree");
+  mkdirSync(path.join(worktree, "src"), { recursive: true });
+  writeFileSync(path.join(worktree, ".git"), "gitdir: /elsewhere/.git/worktrees/head-worktree\n");
+  writeFileSync(path.join(worktree, "src", "a.ts"), "export const a = 1;\n");
+  mkdirSync(path.join(pkg, "tools", "node_modules", "dep"), { recursive: true });
+  writeFileSync(path.join(pkg, "tools", "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+  mkdirSync(path.join(pkg, "research-evidence"), { recursive: true });
+  writeFileSync(path.join(pkg, "research-evidence", "tests-head.txt"), "ok\n");
+  const registered = await registerSessionPackage({ cwd: project, packageDir: pkg, resolveKey: async () => ({ ...key, baseRefOid: revision.baseSha }) });
+  if (!("record" in registered)) throw new Error(registered.skipped);
+  const copy = (() => { const store = new DeskRunStore(); try { return path.join(store.directory(registered.record.attemptId), "package"); } finally { store.close(); } })();
+  expect(existsSync(path.join(copy, "head-worktree"))).toBe(false);
+  expect(existsSync(path.join(copy, "tools", "node_modules"))).toBe(false);
+  // The evidence beside them is still copied, and the session's own package keeps its worktree.
+  expect(existsSync(path.join(copy, "report.md"))).toBe(true);
+  expect(existsSync(path.join(copy, "research-evidence", "tests-head.txt"))).toBe(true);
+  expect(existsSync(path.join(worktree, "src", "a.ts"))).toBe(true);
+});
+
 test("flow 521 round 3: a desk-attempt.json is trusted only with a UUID for the package's own pull request", async () => {
   const pkg = symbolicSessionPackage("session-record");
   const record = { attemptId: "0b0c1d2e-0000-4000-8000-000000000001", repositoryId: key.repositoryId, viewer: key.viewer, number: key.number };
