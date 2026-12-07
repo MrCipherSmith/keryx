@@ -99,7 +99,7 @@ export function hubBindingResolver(options: { cacheRoot?: string } = {}): Sessio
       if (status.connection === null) return undefined;
       // `binding()` parses without validating; the two fields read here are checked below.
       const stored: { tokenEnv?: unknown; sessionSync?: unknown } = await connector.binding();
-      const tokenEnv = stored.tokenEnv === undefined ? DEFAULT_HUB_TOKEN_ENV : stored.tokenEnv;
+      const tokenEnv = stored.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV;
       if (!isEnvName(tokenEnv)) throw new SessionSyncBindingUnreadableError();
       return { url: status.connection.url, projectId: status.connection.projectId, tokenEnv, mode: readSessionSyncMode(stored.sessionSync) };
     } catch {
@@ -696,7 +696,13 @@ class Sender implements SessionSyncSender {
     this.busy = false;
     /** Hubs that gave no usable answer in this pass: their other entries wait for the next one. */
     const unreachable = new Set<string>();
-    for (const entry of listOutboxEntries(this.deps.dataDir).entries) {
+    // Fewest failed attempts first, oldest first among those: an entry that keeps failing as `transport` cannot make
+    // every pass skip the entries queued behind it for the same Hub.
+    const entries = listOutboxEntries(this.deps.dataDir).entries
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => a.entry.attempts - b.entry.attempts || a.index - b.index)
+      .map(({ entry }) => entry);
+    for (const entry of entries) {
       if (this.halted) return;
       if (!isDue(entry, this.deps.now().getTime())) continue;
       // Another checkout's entry, for a Hub or a token variable that is not this process's: left exactly as it is.

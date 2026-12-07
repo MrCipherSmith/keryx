@@ -356,28 +356,37 @@ they do not change a requirement or an acceptance criterion in section 11.
   (the one the shell runs in, and each checkout a turn was signalled for) and of
   a checkout whose binding names the same Hub address and the same token
   variable. An entry of any other checkout is neither sent nor removed nor
-  waited for by that process, so the token in one environment is never sent to
-  a Hub it was not issued for.
+  waited for by that process, so the token in one environment is not sent to
+  the Hub of a checkout the process does not work in. For its own checkouts a
+  process sends the value of the variable each binding names: two checkouts
+  bound to different Hubs under the same variable name get the same value, and
+  keeping them apart is left to the binding (`--token-env`).
 - Sending by id. `keryx sessions sync <id>` uploads a session only with a
-  record that it is interactive: a summary that states an interactive run mode,
-  an outbox entry, or a sync state. A summary with no run mode and none of the
-  other two is refused as `unconfirmed`; a summary written before the run mode
-  was recorded gets one after the next interactive turn.
+  record that it is interactive: an outbox entry or a sync state (or a summary
+  that states an interactive run mode; nothing writes one yet). A session with
+  none of them is refused as `unconfirmed`; it gets an outbox entry at its next
+  interactive turn made in `manual` or `auto` mode.
 - Binding. `keryx hub session-sync` reads and writes the binding of the
-  checkout root wherever it is run, the one the sender reads. Every write of
-  the binding re-reads the stored file and changes one field, so a submit, a
-  pull or a reconnect that started earlier does not undo a mode change.
+  checkout root wherever it is run, the one the sender reads. A submit and a
+  pull re-read the stored binding before they write and change only their own
+  field, and a reconnect keeps the stored mode, so a command that started
+  earlier does not undo a mode change. The read and the write are not under a
+  lock: two commands that write in the same instant can still lose one field.
 - Outbox writes. Each change of an entry is made under a lock file beside it.
   When the lock is not free within 1.5 seconds an enqueue is written anyway,
   so that a turn is never lost, and a failure record or a removal is skipped.
-- Exit. A process that is not interactive (`keryx shell --print`, input that
-  is not a terminal, `keryx acp --profile editor`) starts no sender. When the
+- Exit. A process that is not interactive (`keryx shell --print`, the
+  line-mode shell with input that is not a terminal, `keryx acp --profile
+  editor`) runs no sender; a full-screen attempt that falls back to such a run
+  stops the one it started, without a flush. When the
   3 seconds of the exit flush pass with an upload unanswered, that attempt is
   recorded once as a transport failure with the normal backoff.
 - Stopping early. A bare `keryx sessions sync` stops at the first outcome that
   holds for the whole checkout (the token, the identity, the project scope, sync
   disabled on the Hub, a Hub that did not answer) and reports how many queued
   sessions it did not try; they keep their entries and their attempt counts.
+  The sessions with the fewest failed attempts are tried first, so a session
+  that keeps failing does not hold the others back on every run.
 
 ## 8. Shared metaproject kinds
 

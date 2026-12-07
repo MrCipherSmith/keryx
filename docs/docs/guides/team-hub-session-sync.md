@@ -166,16 +166,16 @@ Without an id it sends every session of this project that has unsent history,
 without waiting for a retry delay. With an id it sends that session whether or
 not anything is queued for it, and it tries again a session that stopped at a size
 limit. A session is sent by id only when Keryx has a record that it is an
-interactive one: it has been synced before, it has history queued, or its last
-turn was interactive. A session whose every turn ran while sync was off has no
-such record until one more turn completes in it with sync on; until then the
-command refuses it and says so. It prints one result per session (lines appended, history replaced, up to
+interactive one: it has been synced before or it has history queued. A session
+whose every turn ran while sync was off has no such record until one more turn
+completes in it with sync on; until then the command refuses it and says so. It prints one result per session (lines appended, history replaced, up to
 date, blocked, stopped or failed, with the reason and what to do) and exits with
 a non-zero code when sync is off for the checkout, the session is unknown, or any
 session was not sent. When one session meets something that holds for the whole
 checkout (a missing or rejected token, sync disabled on the Hub, a Hub that does
 not answer), the command stops there, says how many more sessions were not
-tried, and leaves them queued. A session sent by id that fails with nothing
+tried, and leaves them queued. Sessions that have failed least are tried first,
+so one session that keeps failing does not hold the others back on the next run. A session sent by id that fails with nothing
 queued for it is not retried by itself; the line says to run the command again. The options and the JSON output are in the
 [CLI reference](../cli-reference.md#sessions).
 
@@ -213,8 +213,11 @@ checkout, so a running shell also sends what another checkout left queued. It
 does that only for a checkout whose binding names the same Hub address and the
 same token variable as the checkout the shell runs in. History queued for a
 different Hub, or for a binding that names another variable, waits for a shell
-or a `keryx sessions sync` run in its own checkout: a token is never sent to a
-Hub it was not issued for.
+or a `keryx sessions sync` run in its own checkout, so the token in your
+environment is not sent to a Hub of a checkout you are not working in. A token
+is sent to the Hub of the checkout you work in under the variable its binding
+names: if two checkouts bound to different Hubs name the same variable, give one
+of them another name with `keryx hub connect --token-env`.
 
 ## When the Hub is offline
 

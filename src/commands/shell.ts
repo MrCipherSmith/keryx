@@ -235,6 +235,7 @@ import {
   exportSessionMarkdown,
   persistCompacted,
   persistHistory,
+  resolveProjectRoot as resolveSessionProjectRoot,
   shortSessionId,
   type SessionHandle,
 } from "../session";
@@ -4217,7 +4218,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
   const noteSessionSync = sessionSyncOutcomeObserver();
   let sessionSync: SessionSyncSender = surface !== "readline" || readlineIsInteractive
     ? (runtime.startSessionSync ?? startSessionSyncSender)({
-        projectPaths: [resolveProjectRoot(process.cwd())],
+        // The root a session records (the nearest `.git`), which is the one the outbox entries name.
+        projectPaths: [resolveSessionProjectRoot(process.cwd())],
         onOutcome: noteSessionSync,
         onRecorded: noteSessionSync,
       })

@@ -453,6 +453,24 @@ describe("the status change feed", () => {
     expect(sh.printed).toHaveLength(3);
   });
 
+  test("a problem an earlier process left, printed from the records at subscribe, gets its recovery line when this process sends the session", () => {
+    const w = world();
+    // An earlier process recorded the block; the feed of this process has told nothing.
+    w.queue();
+    w.block("token-missing", "No personal Hub token is set.");
+    const sh = shell(w.dataDir, w.dir);
+    const notices = sh.start();
+    expect(sh.printed).toEqual([BLOCKED_LINE]);
+    // The first upload of this process succeeds: its first change of the feed is `synced`.
+    w.synced();
+    w.note();
+    expect(sh.printed.slice(1)).toEqual([SESSION_SYNC_SENT_LINE]);
+    // A synced that follows says nothing.
+    w.note();
+    expect(sh.printed).toHaveLength(2);
+    notices.stop();
+  });
+
   test("a problem recorded while another session was open is printed on refresh after the switch, and not again when the feed reports it", () => {
     const w = world();
     const other = fixture(w);

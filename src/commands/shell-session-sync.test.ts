@@ -4,7 +4,7 @@
 // the `startSessionSync` seam, so each test fails when the shell stops calling
 // `flush` at that exit.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -184,6 +184,18 @@ test("full-screen shell that throws is an exit too: flush, then stop", async () 
   });
   await expect(run).rejects.toThrow("the renderer failed");
   expect(order).toEqual(["start", "ui-threw", "flush:3000", "stop"]);
+});
+
+test("a shell started in a subdirectory that has its own .metaproject names the git root to the sender: the root sessions record", async () => {
+  mkdirSync(path.join(root, ".git"));
+  const nested = path.join(root, "packages", "app");
+  mkdirSync(path.join(nested, ".metaproject"), { recursive: true });
+  process.chdir(nested);
+  const { start, options } = recordingSender([]);
+  await shellCommand(["--agent", "--provider", "fake", "--model", "fake-echo"], {
+    cacheDir: root, isTty: true, checkVersion: UP_TO_DATE, startSessionSync: start, launchAgent: async () => true,
+  });
+  expect(options()?.projectPaths).toEqual([root]);
 });
 
 test("the sender is started for the checkout the shell works in, with one observer for upload outcomes and for record changes: both reach a subscriber of the status feed", async () => {

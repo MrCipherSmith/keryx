@@ -1131,3 +1131,37 @@ describe("what a session and a binding on disk are read as", () => {
     expect(await resolve(ws.checkout("never-connected"))).toBeUndefined();
   });
 });
+
+
+describe("an entry that keeps failing does not hold back the entries behind it", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-order-"); });
+  afterAll(() => w?.h.close());
+
+  test("the older session's requests get no usable answer: the newer one is sent on the next pass, by the sender's own timers", async () => {
+    const ws = space();
+    const older = ws.session();
+    const newer = ws.session();
+    older.write(turns(2));
+    newer.write(turns(2));
+    enqueueOutboxEntry(refOf(older), ws.dataDir, () => new Date(w.h.now() - 2000).toISOString());
+    enqueueOutboxEntry(refOf(newer), ws.dataDir, () => new Date(w.h.now() - 1000).toISOString());
+    const r = rig(w, ws, "auto");
+    // Only the older session's own create request fails; the Hub is up for everything else.
+    r.wire.faults.push({ when: (x) => x.route === "synced-sessions" && x.body?.localSessionId === older.id, kind: "before", times: 10_000 });
+    for (let pass = 0; pass < 2; pass += 1) {
+      const pending = r.timers.pending();
+      expect(pending.length).toBe(1);
+      w.h.advance(pending[0]!.delayMs);
+      const before = r.outcomes.length;
+      r.timers.fire(() => true);
+      await until(() => r.outcomes.length > before, "a drain to end");
+      await idle();
+    }
+    // Pass one tried the older session first and skipped the rest of that Hub; pass two took the newer one first.
+    expect(readOutboxEntry(newer.dir, ws.dataDir)).toBeUndefined();
+    await expectHubEqualsLocal(w, newer);
+    expect(readOutboxEntry(older.dir, ws.dataDir)?.attempts).toBeGreaterThan(0);
+    r.sender.stop();
+  });
+});

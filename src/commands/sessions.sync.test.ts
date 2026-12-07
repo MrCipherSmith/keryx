@@ -573,6 +573,14 @@ describe("keryx sessions sync: when a session is not sent", () => {
     expect(requests).toBeGreaterThan(0);
     expect(locals.filter((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)).toHaveLength(1);
 
+    // A session that failed moves behind the ones that have not: the next run tries another one, so one session
+    // that always fails cannot keep the rest from ever being tried.
+    const triedFirst = locals.find((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)!;
+    const downAgain = await run(w, ws, "manual", [], { fetch: async () => { throw new TypeError("connection refused"); } });
+    expect(downAgain.out[0]).toContain("failed (transport)");
+    expect(downAgain.out[0]!.startsWith(shortSessionId(triedFirst.id))).toBe(false);
+    expect(locals.filter((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)).toHaveLength(2);
+
     // With the token and the Hub back, the same command sends all three.
     const sent = await run(w, ws, "manual", []);
     expect(sent.code).toBe(0);
@@ -592,6 +600,9 @@ describe("keryx sessions sync: when a session is not sent", () => {
     expect(line).toContain(`Nothing retries it by itself: run \`keryx sessions sync ${shortSessionId(local.id)}\` again.`);
     // Nothing queued it, so no drain and no bare run would take it up.
     expect(entryOf(ws, local)).toBeUndefined();
+    // The JSON form says the same: retryable, and not queued.
+    const json = jsonOf(await run(w, ws, "manual", [driven(local).id, "--json"], { fetch: async () => { throw new TypeError("connection refused"); } }));
+    expect((json.results as Json[])[0]).toMatchObject({ outcome: "failed", retryable: true, queued: false });
   });
 
   test("deleted on the Hub: stopped with the reason, exit 1, and no later run creates it again (AC7)", async () => {

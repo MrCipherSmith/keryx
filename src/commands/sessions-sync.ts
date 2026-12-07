@@ -94,7 +94,7 @@ function outcomeWords({ target, outcome, queued }: SessionResult, tokenEnv: stri
 }
 
 /** The JSON form of one result: the same information as the line, in a fixed key order. */
-function resultJson({ target, outcome }: Pick<SessionResult, "target" | "outcome">, tokenEnv: string): Record<string, unknown> {
+function resultJson({ target, outcome, queued }: SessionResult, tokenEnv: string): Record<string, unknown> {
   const head = { sessionId: target.sessionId, shortId: shortSessionId(target.sessionId), title: target.title, outcome: outcome.kind };
   switch (outcome.kind) {
     case "synced":
@@ -107,7 +107,8 @@ function resultJson({ target, outcome }: Pick<SessionResult, "target" | "outcome
     case "blocked":
       return { ...head, reason: outcome.reason, message: outcome.message, action: blockedAction(outcome.reason, tokenEnv), tokenEnv };
     case "failed":
-      return { ...head, code: outcome.code, message: outcome.message, retryable: outcome.retryable };
+      // `queued` false with `retryable` true: nothing takes the session up again by itself.
+      return { ...head, code: outcome.code, message: outcome.message, retryable: outcome.retryable, queued };
     case "unreadable":
       return { ...head, code: "unreadable", message: outcome.message };
     case "refused":
@@ -115,11 +116,18 @@ function resultJson({ target, outcome }: Pick<SessionResult, "target" | "outcome
   }
 }
 
-/** The sessions of this project a completed turn queued, oldest first, with the titles the store knows. */
+/**
+ * The sessions of this project a completed turn queued, with the titles the store knows: the ones with the fewest failed
+ * attempts first, oldest first among those. A session that keeps failing therefore moves behind the others, and the early
+ * stop of a run cannot hold the same sessions back on every run.
+ */
 function queuedTargets(project: string, cwd: string, dataDir: string | undefined): Target[] {
   const titles = new Map(listSessions(cwd, dataDir).map((summary) => [sessionDir(project, summary.id, dataDir), summary.title]));
   return listOutboxEntries(dataDir)
     .entries.filter((entry) => resolveProjectRoot(entry.projectPath) === project)
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => a.entry.attempts - b.entry.attempts || a.index - b.index)
+    .map(({ entry }) => entry)
     .map((entry) => ({ sessionId: entry.sessionId, sessionDir: entry.sessionDir, projectPath: entry.projectPath, title: titles.get(entry.sessionDir) ?? "" }));
 }
 

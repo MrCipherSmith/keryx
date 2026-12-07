@@ -299,6 +299,8 @@ export function subscribeSessionSyncNotices(
   };
   const unsubscribe = subscribeSessionSyncStatus((change) => {
     const { state } = change.status;
+    // A problem this subscription printed from the records was never a change of the feed in this process.
+    const printedProblem = printed.has(change.sessionDir);
     // A session that left its problem state can be told about the same problem again, open or not.
     if (!NOTICE_STATES.has(state)) printed.delete(change.sessionDir);
     if (change.sessionDir !== sessionDir()) return;
@@ -306,7 +308,8 @@ export function subscribeSessionSyncNotices(
       printProblem(change.sessionDir, change.status);
       return;
     }
-    const recovered = state === "synced" && change.before.problem !== undefined && NOTICE_STATES.has(change.before.problem);
+    const recovered = state === "synced"
+      && (printedProblem || (change.before.problem !== undefined && NOTICE_STATES.has(change.before.problem)));
     if (recovered) print(SESSION_SYNC_SENT_LINE);
   });
   refresh();

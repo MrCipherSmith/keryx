@@ -182,7 +182,8 @@ export class HubConnector {
     }
     /**
      * Re-reads the stored binding right before writing and changes only the fields `change` returns, so a field another command
-     * wrote while this one waited on the network (the session sync mode above all) is never rolled back to an older value.
+     * wrote while this one waited on the network (the session sync mode above all) is not rolled back to an older value.
+     * The read and the write are not under a lock: two commands that write within the same instant can still lose one field.
      */
     private async updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
         const current = await this.binding();
