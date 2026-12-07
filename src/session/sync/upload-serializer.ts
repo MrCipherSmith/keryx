@@ -52,7 +52,7 @@ import path from "node:path";
 import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
 import { redactSensitiveText } from "../../security/service";
 import { readPendingHistory } from "../preservation";
-import { canonicalLine, prefixDigest } from "./canonical";
+import { canonicalLine, contextDigest, prefixDigest } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 
 export const SESSION_UPLOAD_SCHEMA_VERSION = 1 as const;
@@ -132,7 +132,7 @@ export interface SessionUpload {
   };
   context: {
     lines: UploadLine[];
-    /** Prefix digest of the whole context window. */
+    /** Context digest of the whole context window (seeded apart from the archive). */
     digest: string;
   };
   /** Lines of either file the store's loader would also skip: not JSON, or without a known role and text. */
@@ -560,7 +560,7 @@ export function serializeSessionForUpload(sessionDir: string, options?: { git?: 
     summary: toUploadSummary(summary.fields, scrub),
     ...(options?.git !== undefined ? { git: options.git } : {}),
     archive: { lines: archive.lines, canonical, prefixDigest: prefixDigest(canonical) },
-    context: { lines: context.lines, digest: prefixDigest(context.lines.map(canonicalLine)) },
+    context: { lines: context.lines, digest: contextDigest(context.lines.map(canonicalLine)) },
     skippedLines: ownArchive.skipped + context.skipped,
     withheldLines: ownArchive.withheld + context.withheld,
   };

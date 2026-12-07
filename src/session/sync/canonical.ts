@@ -8,6 +8,13 @@
 // key order, and a digest of the archive prefix that an append can be checked
 // against. Pure: no I/O.
 //
+// The definition is the Hub's (`docs/requirements/hub-session-sync/protocol.md`,
+// section "Digests", implemented in `src/hub/session-sync/contract.ts`): the same
+// canonical text, line digest, archive prefix digest and context digest for any
+// line, so a digest computed here equals the one the Hub computes. This module
+// does not import the Hub; `digest-vectors.fixture.json` is read by a test on
+// each side to keep the two equal.
+//
 // The digest is computed over the UPLOADED form of a line, the output of
 // `upload-serializer.ts` (allowlisted fields, withheld paths, redacted text),
 // never over the on-disk bytes. Both sides of a comparison must hold that form.
@@ -21,7 +28,11 @@ function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** `value` with object keys in code-unit order at every depth; arrays keep their order. */
+/**
+ * `value` with object keys in code-unit order at every depth, properties whose
+ * value is `undefined` left out; arrays keep their order. The result objects
+ * have no prototype, so an own `__proto__` key stays an ordinary key.
+ */
 function sortKeysDeep(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sortKeysDeep);
@@ -30,9 +41,11 @@ function sortKeysDeep(value: unknown): unknown {
     return value;
   }
   const record = value as Record<string, unknown>;
-  const sorted: Record<string, unknown> = {};
+  const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const key of Object.keys(record).sort()) {
-    sorted[key] = sortKeysDeep(record[key]);
+    if (record[key] !== undefined) {
+      sorted[key] = sortKeysDeep(record[key]);
+    }
   }
   return sorted;
 }
@@ -52,8 +65,11 @@ export function lineDigest(canonical: string): string {
   return sha256Hex(canonical);
 }
 
-/** The prefix digest of an archive with no lines. */
-export const EMPTY_PREFIX_DIGEST: string = sha256Hex("");
+/** The prefix digest of an archive with no lines: sha256 of a fixed text, as the Hub seeds it. */
+export const EMPTY_PREFIX_DIGEST: string = sha256Hex("keryx-synced-session-archive-v1");
+
+/** The digest of a context with no lines: sha256 of a fixed text, apart from the archive's seed. */
+export const EMPTY_CONTEXT_DIGEST: string = sha256Hex("keryx-synced-session-context-v1");
 
 /**
  * The prefix digest after one more line:
@@ -84,6 +100,14 @@ export function prefixDigestAt(canonicalLines: readonly string[], count: number)
 /** The prefix digest of all the lines. */
 export function prefixDigest(canonicalLines: readonly string[]): string {
   return prefixDigestAt(canonicalLines, canonicalLines.length);
+}
+
+/**
+ * The digest of a context window: the same fold as the archive prefix digest,
+ * starting from `EMPTY_CONTEXT_DIGEST`. `canonicalLines` are canonical forms.
+ */
+export function contextDigest(canonicalLines: readonly string[]): string {
+  return canonicalLines.reduce(extendPrefixDigest, EMPTY_CONTEXT_DIGEST);
 }
 
 /** What a server confirmed: how many archive lines it holds and their prefix digest. */

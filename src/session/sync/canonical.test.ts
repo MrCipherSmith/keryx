@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
+  EMPTY_CONTEXT_DIGEST,
   EMPTY_PREFIX_DIGEST,
   canonicalLine,
+  contextDigest,
   decideArchiveUpload,
   extendPrefixDigest,
   lineDigest,
@@ -50,6 +52,11 @@ describe("canonicalLine", () => {
     expect(canonicalLine(base)).toContain('"ts":"inner-1"');
   });
 
+  test("properties whose value is undefined are left out and an own __proto__ key is kept", () => {
+    expect(canonicalLine({ b: undefined, a: 1, c: { d: undefined } })).toBe('{"a":1,"c":{}}');
+    expect(canonicalLine(JSON.parse('{"b":1,"__proto__":{"x":1}}') as Record<string, unknown>)).toBe('{"__proto__":{"x":1},"b":1}');
+  });
+
   test("an empty line has a canonical form and does not mutate its input", () => {
     const line = { ts: "t", b: 1, a: 2 };
 
@@ -64,10 +71,19 @@ describe("prefix digest", () => {
     const [one = "", two = ""] = canonicalOf(["one", "two"]);
 
     expect(lineDigest(one)).toBe(sha(one));
-    expect(EMPTY_PREFIX_DIGEST).toBe(sha(""));
+    expect(EMPTY_PREFIX_DIGEST).toBe(sha("keryx-synced-session-archive-v1"));
     expect(extendPrefixDigest(EMPTY_PREFIX_DIGEST, one)).toBe(sha(`${EMPTY_PREFIX_DIGEST}\n${sha(one)}`));
     expect(prefixDigest([one, two])).toBe(extendPrefixDigest(extendPrefixDigest(EMPTY_PREFIX_DIGEST, one), two));
     expect(prefixDigest([])).toBe(EMPTY_PREFIX_DIGEST);
+  });
+
+  test("the context digest has its own seed and the same fold", () => {
+    const [one = "", two = ""] = canonicalOf(["one", "two"]);
+
+    expect(EMPTY_CONTEXT_DIGEST).toBe(sha("keryx-synced-session-context-v1"));
+    expect(EMPTY_CONTEXT_DIGEST).not.toBe(EMPTY_PREFIX_DIGEST);
+    expect(contextDigest([])).toBe(EMPTY_CONTEXT_DIGEST);
+    expect(contextDigest([one, two])).toBe(extendPrefixDigest(extendPrefixDigest(EMPTY_CONTEXT_DIGEST, one), two));
   });
 
   test("chaining is order-sensitive", () => {
