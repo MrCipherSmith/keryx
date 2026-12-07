@@ -19,7 +19,7 @@ Phase 1: keryx job init --name <slug> --intent <intent> --project <path>
 Phase 2: Execute plan, bracketing every step with keryx job step:
      ↓
      ├─ [issue-analyzer sub-agent] → JSON analysis result
-     ├─ git worktree add → feature branch (NEVER git checkout -b)
+     ├─ keryx worktree create → feature branch (NEVER git checkout -b)
      ├─ FOR EACH wave → [tests-creator × tasks] then [task-implementer × tasks]
      ├─ [code-verifier sub-agent] → quality gate
      ├─ keryx review start → [review-orchestrator, inline] → keryx review ingest
@@ -123,11 +123,11 @@ For `analyze` intent: show result, ask "Implement? (yes/no)".
 
 ### Step: PREPARE — Create Feature Branch
 
-> **CRITICAL**: Use ONLY `git worktree add`. NEVER `git checkout -b`.
+> **CRITICAL**: Use ONLY `keryx worktree create` (a plain `git worktree add` leaves the worktree without the project's Metaproject). NEVER `git checkout -b`.
 
 ```bash
 git -C <project_dir> fetch origin <base_branch>
-git -C <project_dir> worktree add ../<branch-slug> -b feature/<branch-slug> origin/<base_branch>
+(cd <project_dir> && keryx worktree create <branch-slug> --branch feature/<branch-slug> --base origin/<base_branch> --path ../<branch-slug>)
 # then install with the DETECTED package manager — never hardcode npm
 ```
 

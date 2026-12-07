@@ -648,7 +648,7 @@ Task({
 
 Create git worktree for feature branch.
 
-> **CRITICAL**: Feature branches MUST be created via `git worktree add`.
+> **CRITICAL**: Feature branches MUST be created via `keryx worktree create`: it runs `git worktree add` and then gives the worktree the project's Metaproject, which a plain `git worktree add` does not.
 > **NEVER** use `git checkout -b` or `git switch -c` — this switches the main working directory.
 > The worktree is a **sibling directory** to the project directory.
 
@@ -665,11 +665,11 @@ Examples: feature/pipeline-validation, feature/mirror-step-source-column
 git -C <project_dir> fetch origin <base_branch>
 
 # Create worktree as SIBLING directory
-git -C <project_dir> worktree add ../<branch-slug> -b feature/<branch-slug> origin/<base_branch>
+(cd <project_dir> && keryx worktree create <branch-slug> --branch feature/<branch-slug> --base origin/<base_branch> --path ../<branch-slug>)
 
 # Example:
 # Project dir: /Users/user/projects/<PROJECT>
-# git -C ... worktree add ../pipeline-validation -b feature/pipeline-validation origin/develop-2
+# keryx worktree create pipeline-validation --branch feature/pipeline-validation --base origin/develop-2 --path ../pipeline-validation
 # Result worktree: /Users/user/projects/pipeline-validation
 # Result branch:   feature/pipeline-validation
 
@@ -2091,7 +2091,7 @@ wrong, cannot be undone by trying again.
 
 ### Unrecoverable if wrong
 
-- **Branch with `git worktree add`** — never `git checkout -b` or
+- **Branch with `keryx worktree create`** — never `git checkout -b` or
   `git switch -c`. Those switch the main working directory out from under the
   user's own session, mid-run.
 - **Run every later command in the worktree directory**, not the project root.
@@ -2116,7 +2116,7 @@ most often. These are the rest. Stop and re-read this skill if you are thinking:
 |---|---|
 | "The worker returned `STATUS: DONE`, so the task is verified." | `DONE` is the worker's report that it finished its own task, self-check included. The gate is step 2.8: `code-verifier` over the wave's whole diff. A task can be individually DONE and still break the build the moment it meets the other tasks in the wave. |
 | "The user is right here — I'll just ask which option they prefer." | Between Phase 0 and completion there are exactly two reasons to ask: a critical failure, and extending the plan from analyze to implement. Everything else was settled in Phase 0. A mid-run question turns an autonomous run into a session the user has to babysit. |
-| "`git checkout -b` is simpler than setting up a worktree for this one." | It switches the user's own working directory out from under their live session, mid-run. This is in the "unrecoverable if wrong" list: `git worktree add`, always, and every later command runs inside that worktree. |
+| "`git checkout -b` is simpler than setting up a worktree for this one." | It switches the user's own working directory out from under their live session, mid-run. This is in the "unrecoverable if wrong" list: `keryx worktree create`, always, and every later command runs inside that worktree. |
 | "I know this step completed — recording it through `keryx job` is bookkeeping." | The package IS the state. `keryx job` is the only writer of `state.json`, and a resumed session knows only what it reads there. A step held in this session's head did not happen as far as the next session is concerned. |
 | "The subagent will work better with the full analysis JSON, so I'll paste it in." | The minimality principle: each subagent type gets its scoped slice. Extra context does not add capability; it fills the window with material the worker must first decide is irrelevant, and raises the odds it invents something from it. |
 | "This step failed twice — one more attempt with a sharper prompt should do it." | The retry protocol is one retry with the EXACT same prompt plus the error list; a second failure escalates to the user. Re-deriving the prompt causes drift, and the drifted attempt no longer tests the same thing. |

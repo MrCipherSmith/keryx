@@ -8,4 +8,4 @@ export { listUnpromoted, promoteWorktree, PROMOTE_STORES, type PromoteOptions, t
 export { removeWorktree, WorktreeRemoveRefusal, type RemoveOptions, type RemoveResult } from "./remove";
 export { worktreeStatus, type WorktreeStatus } from "./status";
 export { execInWorktree, formatExports } from "./worktree-env";
-export { bindMetaproject, checkoutWithoutMetaproject, unboundCheckoutRefusal, hasMetaproject, readMetaprojectRecord, METAPROJECT_DIR, NOT_BOUND, type MetaprojectBinding, type MetaprojectRecord } from "./metaproject";
+export { bindMetaproject, bindWorktreeMetaproject, checkoutWithoutMetaproject, unboundCheckoutRefusal, hasMetaproject, readMetaprojectRecord, METAPROJECT_DIR, NOT_BOUND, type MetaprojectBinding, type MetaprojectRecord } from "./metaproject";

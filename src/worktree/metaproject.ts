@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { keryxDirIn } from "./checkout";
+import { resolveWorktreeContext } from "./context";
 import { runGit } from "./git";
 
 export const METAPROJECT_DIR = ".metaproject";
@@ -74,7 +75,8 @@ export function hasMetaproject(root: string): boolean {
 
 /** True when the checkout at `root` tracks its Metaproject index in git. */
 async function tracksMetaproject(root: string): Promise<boolean> {
-  const listed = await runGit(root, ["ls-files", "--error-unmatch", "--", INDEX.split(path.sep).join("/")]);
+  // No fsmonitor: the checkout may be one a caller made with the operator's hooks and monitors switched off.
+  const listed = await runGit(root, ["-c", "core.fsmonitor=false", "ls-files", "--error-unmatch", "--", ".metaproject/index.md"]);
   return listed.code === 0;
 }
 
@@ -144,4 +146,16 @@ export function unboundCheckoutRefusal(checkout: string): string {
   return `the checkout ${checkout} has no Metaproject (.metaproject/index.md), and this project works by one. ` +
     "Run `keryx worktree prepare --only metaproject` inside it, or make the worktree with " +
     "`keryx worktree create <name> --detach --base <commit>` (a plain `git worktree add` leaves a checkout without it)";
+}
+
+/**
+ * Bind the linked worktree at `worktreeRoot`, resolving its main checkout and git directory from git. For a caller that
+ * adds a worktree of its own shape (throwaway isolation for a child agent, a detached checkout under the OS temp
+ * directory) and still owes the agent it sends there the project's Metaproject: the `git worktree add` may differ, the
+ * binding does not. The main checkout is reported, never copied onto itself.
+ */
+export async function bindWorktreeMetaproject(worktreeRoot: string, opts: { now?: () => Date } = {}): Promise<MetaprojectBinding> {
+  const context = await resolveWorktreeContext(worktreeRoot);
+  if (context.isMain) return hasMetaproject(context.root) ? { state: "own" } : { state: "none" };
+  return bindMetaproject({ mainRoot: context.mainRoot, worktreeRoot: context.root, gitDir: context.gitDir, ...(opts.now !== undefined && { now: opts.now }) });
 }

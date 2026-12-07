@@ -85,7 +85,7 @@ export async function createWorktree(opts: CreateOptions): Promise<CreateResult>
   const added = await runGit(
     context.root,
     detach
-      ? ["worktree", "add", "--quiet", "--detach", "--", target, base]
+      ? ["worktree", "add", "--quiet", "--detach", "--end-of-options", target, base]
       : opts.existingBranch === true
         ? ["worktree", "add", "--quiet", "--", target, branch]
         : ["worktree", "add", "--no-track", "-b", branch, "--", target, base],
