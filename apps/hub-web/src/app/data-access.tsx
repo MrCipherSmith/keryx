@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 import { ShieldQuestion, X } from "lucide-react";
 import { Button } from "../components/ui";
 
-/** Keys under `dataAccess.statements`, in reading order; a later phase appends its own. */
-export const dataAccessStatements = ["stored", "readers", "shared", "operator"] as const;
+/** Keys under `dataAccess.statements`, in reading order; a later phase appends its own.
+ * The facts behind the sentences are pinned by src/hub/data-access-statement.test.ts. */
+export const dataAccessStatements = ["stored", "queued", "shells", "readers", "shared", "machines", "agents", "host"] as const;
 
 export function DataAccessStatement() {
   const { t } = useTranslation("common");
@@ -25,18 +26,28 @@ export function DataAccessStatement() {
       if (event.target instanceof Node && !root.current?.contains(event.target))
         setOpen(false);
     };
+    // Escape closes the panel wherever the focus is, also after a click on text moved it to the page.
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    };
     document.addEventListener("pointerdown", closeOutside);
-    return () => document.removeEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
   }, [open]);
   return (
     <div
       ref={root}
       className="data-access"
-      onKeyDown={(event) => {
-        if (open && event.key === "Escape") {
-          event.preventDefault();
-          close();
-        }
+      onBlur={(event) => {
+        // Focus that moves to another control closes the panel and stays where the person put it.
+        if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(false);
       }}
     >
       <Button

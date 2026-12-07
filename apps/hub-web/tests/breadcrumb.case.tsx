@@ -107,6 +107,32 @@ test("mobile navigation Escape returns focus to the opening button", async () =>
 
 const css = parseCssRules(readFileSync("src/styles.css", "utf8"));
 
+// The real 320 px browser cell measures the width of the project name; this pins what makes room for it and what must not go.
+test("below 400 px the Projects crumb of a selected project gives its label up for an icon and stays a named control", async () => {
+  await act(() => i18n.changeLanguage("en"));
+  navigate({ projectId: project.id, tab: "machines" }, true);
+  const view = render(<App />);
+  await screen.findAllByTitle(project.name);
+  const crumb = screen.getByRole("button", { name: "Projects" });
+  expect(crumb).toHaveClass("workspace-breadcrumb-root");
+  expect(crumb.querySelector("svg.workspace-breadcrumb-root-icon")).not.toBeNull();
+  expect(crumb.querySelector(".workspace-breadcrumb-root-label")).toHaveTextContent("Projects");
+  expect(crumb.parentElement!.querySelector(".workspace-breadcrumb-separator")).toHaveTextContent("/");
+  const narrow = css.filter((rule) => rule.media.some((media) => media.replace(/\s/g, "") === "@media(max-width:399px)"));
+  const hidden = narrow.filter((rule) => rule.decls.get("display") === "none").flatMap((rule) => selectorAlternatives(rule.selector));
+  expect(hidden.sort()).toEqual([".workspace-breadcrumb-root .workspace-breadcrumb-root-label", ".workspace-breadcrumb-separator"]);
+  expect(narrow.find((rule) => rule.selector === ".workspace-breadcrumb-root .workspace-breadcrumb-root-icon")?.decls.get("display")).toBe("block");
+  // Above that width the icon inside the control is not shown.
+  expect(css.find((rule) => rule.selector === ".workspace-breadcrumb-root-icon" && rule.media.length === 0)?.decls.get("display")).toBe("none");
+  // Without a project there is nothing to make room for: the label is the whole crumb at every width.
+  view.unmount();
+  navigate({ projectId: null, tab: "overview" }, true);
+  render(<App />);
+  const plain = await screen.findByRole("button", { name: "Projects" });
+  expect(plain).not.toHaveClass("workspace-breadcrumb-root");
+  expect(plain.querySelector("svg")).toBeNull();
+});
+
 test("the 60 px rail is available whenever desktop navigation is visible", () => {
   const toggle = css.find((rule) =>
     rule.selector === ".desktop-rail-toggle" && rule.decls.get("display") === "grid",

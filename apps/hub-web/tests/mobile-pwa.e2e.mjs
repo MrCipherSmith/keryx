@@ -2,12 +2,18 @@
  * Real-browser test of the installable application and of the live remote-session views at phone width, against the
  * embedded web build and the deterministic two-process serve fixture. Not a Vitest case; run it with Bun:
  *
- *   KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs [--cells=en-375,en-desktop] [--out=<dir>] [--shots=<dir>]
+ *   KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs [--cells=en-375,en-320,ru-375,en-desktop] [--out=<dir>] [--shots=<dir>]
  *
- * Cells: en-375 (375x812, the default) and en-desktop (1366x900). Each cell gets its own fixture and browser profile.
- * Every step is checked against Hub records, files and processes of the fixture machine, not only against the page.
- * The script prints one JSON line per cell and exits non-zero when any assertion fails. Evidence and screenshots go
- * to --out / --shots (a temporary directory by default); no token, cookie or Authorization header is written.
+ * Cells are <language>-<size>: en or ru, and 320 (320x568, touch), 375 (375x812, touch) or desktop (1366x900); the
+ * default is en-375. Each cell gets its own fixture and browser profile and runs the same ten steps; a control is
+ * found by the words of the cell's language. Every step is checked against Hub records, files and processes of the
+ * fixture machine, not only against the page. The script prints one JSON line per cell and exits non-zero when any
+ * assertion fails.
+ *
+ * Evidence and screenshots go to --out / --shots; without --out a new temporary directory is made and its path is
+ * printed. Nothing printed, and nothing in the evidence file or the screenshots, holds a token, a cookie or an
+ * Authorization header. The session cookie exists only in the temporary browser profile of a cell, and that profile
+ * is removed when the cell ends.
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +27,7 @@ import {
   loadBrowserLibrary,
   parseOptions,
   processesWith,
+  releaseEach,
   signIn,
   startFixture,
   supervisedMarker,
@@ -31,12 +38,24 @@ import {
 } from "./browser-support.mjs";
 
 const MIN_TARGET = 44;
+/** The least width at which the project name in the header still tells projects apart. */
+const MIN_PROJECT_NAME = 60;
 const PROFILE = "remote-restricted";
+/** The navigation toggle is labelled in the component, not in a catalog (apps/hub-web/src/app/App.tsx). */
+const OPEN_NAVIGATION = { en: "Open navigation", ru: "Открыть навигацию" };
+/** A document long enough to scroll its reader on every viewport of this script. */
+const LONG_DOCUMENT = {
+  path: "wiki/reader-layout.md",
+  title: "Reader layout document",
+  content: "# Reader layout document\n\n" + Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of a document that is long enough to scroll its reader on a phone.`).join("\n\n") + "\n",
+};
 const options = parseOptions(process.argv.slice(2));
-const outDir = path.resolve(options.get("--out") || path.join(tmpdir(), "keryx-mobile-pwa"));
+// A directory of this run alone: a fixed name in the shared temporary directory could be another user's, or a link.
+const outDir = options.get("--out") ? path.resolve(options.get("--out")) : mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-"));
 const shotsDir = path.resolve(options.get("--shots") || path.join(outDir, "shots"));
 const cellIds = (options.get("--cells") || "en-375").split(",").filter(Boolean);
 const library = loadBrowserLibrary();
+console.error(`evidence directory: ${outDir}`);
 
 const STEPS = [
   [1, "Installable: no installability error, a parsed manifest, the service worker activated at scope /"],
@@ -56,10 +75,10 @@ class StepFailure extends Error {}
 async function runCell(id) {
   const [lang, size] = id.split("-");
   const viewport = viewports[size];
-  if (lang !== "en" || !viewport) throw new Error(`unknown cell ${id}: expected en-375 or en-desktop`);
-  const narrow = size === "375";
+  if (!Object.hasOwn(OPEN_NAVIGATION, lang) || !viewport) throw new Error(`unknown cell ${id}: expected <en|ru>-<320|375|desktop>, for example en-375`);
+  const narrow = size !== "desktop";
   const { remote: L, common: C } = await dictionaries(lang);
-  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, consoleErrors: [], refusals: [] };
+  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: {}, consoleErrors: [], refusals: [], notReleased: [] };
   const steps = new Map(STEPS.map(([n, title]) => [n, { step: n, title, status: "not-run", assertions: [], screenshots: [] }]));
   cell.steps = [...steps.values()];
   let current = steps.get(1);
@@ -74,19 +93,23 @@ async function runCell(id) {
     current.assertions.push({ name, ok: !!ok, ...(detail === undefined ? {} : { detail }) });
   };
 
-  const fixture = await startFixture();
-  const profileDir = mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-profile-"));
-  // A persistent profile: the browser's installability check refuses a private (incognito) context outright.
-  const context = await library.chromium.launchPersistentContext(profileDir, {
-    ...library.launchOptions,
-    viewport,
-    ...(narrow ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
-  });
+  // Acquired inside the try, one after another: whatever was acquired when a later step throws is released below.
+  let fixture;
+  let profileDir;
+  let context;
   cell.browser = { version: null, channel: library.channel ?? null };
   try {
+    fixture = await startFixture();
+    profileDir = mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-profile-"));
+    // A persistent profile: the browser's installability check refuses a private (incognito) context outright.
+    context = await library.chromium.launchPersistentContext(profileDir, {
+      ...library.launchOptions,
+      viewport,
+      ...(narrow ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
+    });
     await signIn(context, fixture);
     // The interface language is the cell's precondition; the application reads it from its own preference key.
-    await context.addInitScript(() => window.localStorage.setItem("keryx.hub.locale", "en"));
+    await context.addInitScript((locale) => window.localStorage.setItem("keryx.hub.locale", locale), lang);
     const hub = hubRecords(context, fixture.origin);
     const [machine] = fixture.targets;
     const projectPath = `/hub/v2/projects/${fixture.projectId}`;
@@ -163,8 +186,8 @@ async function runCell(id) {
     // Page controls of the current views.
     const sidebar = page.locator("#hub-sidebar");
     const openMenu = async () => {
-      const toggle = page.getByRole("button", { name: "Open navigation", exact: true });
-      if (narrow && (await toggle.getAttribute("aria-expanded")) !== "true") await ui.click(toggle, "Open navigation");
+      const toggle = page.getByRole("button", { name: OPEN_NAVIGATION[lang], exact: true });
+      if (narrow && (await toggle.getAttribute("aria-expanded")) !== "true") await ui.click(toggle, OPEN_NAVIGATION[lang]);
     };
     const goTo = async (label) => {
       await openMenu();
@@ -258,12 +281,57 @@ async function runCell(id) {
     sessionId = created.sessionId;
     cell.sessionId = sessionId;
     await until(sessionRecord, (record) => record.state === "idle", 40000, "the machine opened the session");
-
-    // Step 2: the session list.
-    begin(2);
     const project = (await hub.read("/hub/v1/projects")).projects.find((entry) => entry.id === fixture.projectId);
+    // A long document for the reader measurement, imported through the Hub API like the session above.
+    if (narrow) await hub.write(`/hub/v1/projects/${fixture.projectId}/import`, { expectedVersion: project.version, sourceRevision: "mobile-pwa-reader-layout", documents: [{ path: LONG_DOCUMENT.path, kind: "wiki", content: LONG_DOCUMENT.content }] });
+
+    // Step 2: the session list. On the way there a phone cell measures the project screens it passes.
+    begin(2);
     await openMenu();
     await ui.click(sidebar.locator(".sidebar-projects").getByRole("button", { name: project.name, exact: true }), "project in the navigation");
+    if (narrow) {
+      // Project Overview: the name in the header, and the action of a section header.
+      await page.locator(".project-overview").waitFor({ timeout: 20000 });
+      const crumb = page.locator(".workspace-breadcrumb span.truncate");
+      await crumb.waitFor({ timeout: 10000 });
+      const nameBox = await crumb.boundingBox();
+      cell.measured.projectName = { width: Math.round(nameBox.width * 100) / 100, minimum: MIN_PROJECT_NAME };
+      expect(`the project name in the header is at least ${MIN_PROJECT_NAME} CSS pixels wide`, nameBox.width >= MIN_PROJECT_NAME, cell.measured.projectName);
+      // The room for the name must not cost the way back to the list of projects, which at this width is this control alone.
+      const projectsCrumb = page.locator(".workspace-breadcrumb").getByRole("button", { name: C.projects, exact: true });
+      const crumbBox = (await projectsCrumb.isVisible()) ? await projectsCrumb.boundingBox() : null;
+      cell.measured.projectsCrumb = crumbBox && { width: Math.round(crumbBox.width * 100) / 100, height: Math.round(crumbBox.height * 100) / 100 };
+      expect("the header keeps a visible control named for the list of projects", !!crumbBox && crumbBox.width >= 16 && crumbBox.height >= 16, cell.measured.projectsCrumb);
+      const sectionButtons = page.locator(".project-section-header .hub-button");
+      const sectionHeights = await sectionButtons.evaluateAll((buttons) => buttons.filter((button) => button.getClientRects().length).map((button) => Math.round(button.getBoundingClientRect().height * 100) / 100));
+      cell.measured.sectionHeaderButtons = { count: sectionHeights.length, smallestHeight: sectionHeights.length ? Math.min(...sectionHeights) : null, minimum: MIN_TARGET };
+      expect("the project Overview shows at least one section header action to measure", sectionHeights.length > 0, cell.measured.sectionHeaderButtons);
+      expect(`every section header action of the project Overview is at least ${MIN_TARGET} CSS pixels tall`, sectionHeights.every((height) => height >= MIN_TARGET), sectionHeights);
+      await screen("project-overview");
+
+      // Documents reader: after scrolling, the sticky toolbar stays below the sticky back bar.
+      await goTo(C.nav.documents);
+      await ui.click(page.locator(".document-rows > button").filter({ hasText: LONG_DOCUMENT.title }), "document in the list");
+      const toolbar = page.locator(".document-reader-toolbar");
+      await toolbar.waitFor({ timeout: 20000 });
+      const readerLayout = async () => page.evaluate(() => {
+        const round = (value) => Math.round(value * 100) / 100;
+        const bar = document.querySelector(".document-back-bar").getBoundingClientRect();
+        const tools = document.querySelector(".document-reader-toolbar");
+        const button = tools.querySelector("button");
+        const box = button.getBoundingClientRect();
+        // What a finger meets at the top edge and at the middle of the first toolbar button.
+        const hit = (y) => { const element = document.elementFromPoint(box.left + box.width / 2, y); return element === button || button.contains(element); };
+        return { scrollY: round(window.scrollY), backBarBottom: round(bar.bottom), toolbarTop: round(tools.getBoundingClientRect().top), buttonTop: round(box.top), buttonHeight: round(box.height), topEdgeIsTheButton: hit(box.top + 1), middleIsTheButton: hit(box.top + box.height / 2) };
+      });
+      const atRest = await readerLayout();
+      await page.evaluate(() => window.scrollBy(0, 700));
+      const scrolled = await until(readerLayout, (layout) => layout.scrollY > atRest.scrollY, 5000, "the reader scrolled");
+      cell.measured.readerToolbar = { atRest, scrolled, overlap: Math.max(0, Math.round((scrolled.backBarBottom - scrolled.buttonTop) * 100) / 100) };
+      expect("the reader scrolled far enough for the back bar and the toolbar to stick", scrolled.backBarBottom <= scrolled.toolbarTop + 1 && scrolled.toolbarTop < atRest.toolbarTop, cell.measured.readerToolbar);
+      expect("after scrolling, the first toolbar button of the reader is not covered by the back bar", scrolled.buttonTop >= scrolled.backBarBottom - 0.5 && scrolled.topEdgeIsTheButton && scrolled.middleIsTheButton, cell.measured.readerToolbar);
+      await screen("document-reader-scrolled");
+    }
     await goTo(L.sessions);
     await sessionCard.waitFor({ timeout: 20000 });
     const listed = (await hub.read(`${projectPath}/sessions`)).sessions.find((entry) => entry.sessionId === sessionId);
@@ -395,18 +463,23 @@ async function runCell(id) {
     begin(9);
     const needles = [...turns, TRIAL_REPLY, sessionTitle];
     const served = await (await context.request.get(fixture.origin + "/sw.js")).text();
-    const shellSource = /const SHELL = (\[[^\]]*\]);/.exec(served);
+    const shellSource = /^const SHELL = (\[.*\]);$/m.exec(served);
     check("the served /sw.js carries its shell list", !!shellSource);
-    const shell = JSON.parse(shellSource[1]);
-    check("the shell list names the page and its assets", shell.includes("/") && shell.length > 1 && shell.every((entry) => typeof entry === "string" && entry.startsWith("/")), shell.length);
+    const shellEntries = JSON.parse(shellSource[1]);
+    check("the shell list pairs each path with a content digest", shellEntries.length > 1 && shellEntries.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && entry[0].startsWith("/") && /^[0-9a-f]{64}$/.test(entry[1])), shellEntries.length);
+    const shell = shellEntries.map(([entryPath]) => entryPath);
+    const shellDigests = Object.fromEntries(shellEntries);
+    check("the shell list names the page and its assets", shell.includes("/") && new Set(shell).size === shell.length, shell.length);
     const readCaches = () => page.evaluate(async (texts) => {
       const entries = [];
       for (const name of await window.caches.keys()) {
         const cache = await window.caches.open(name);
         for (const request of await cache.keys()) {
           const url = new URL(request.url);
-          const body = await (await cache.match(request)).text();
-          entries.push({ cache: name, origin: url.origin === window.location.origin, path: url.pathname + url.search, found: texts.filter((text) => body.includes(text)).length });
+          const bytes = await (await cache.match(request)).arrayBuffer();
+          const body = new window.TextDecoder().decode(bytes);
+          const digest = Array.from(new Uint8Array(await window.crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+          entries.push({ cache: name, origin: url.origin === window.location.origin, path: url.pathname + url.search, digest, found: texts.filter((text) => body.includes(text)).length });
         }
       }
       return entries;
@@ -415,6 +488,7 @@ async function runCell(id) {
       const entries = await readCaches();
       check(`${when}: one cache holds the whole shell`, new Set(entries.map((entry) => entry.cache)).size === 1 && entries.length === shell.length, { caches: [...new Set(entries.map((entry) => entry.cache))].length, entries: entries.length, shell: shell.length });
       check(`${when}: every cache entry is a path of the shell list`, entries.every((entry) => entry.origin && shell.includes(entry.path)), entries.filter((entry) => !entry.origin || !shell.includes(entry.path)).map((entry) => entry.path));
+      check(`${when}: every cached body has the content digest the worker script names for its path`, entries.every((entry) => entry.digest === shellDigests[entry.path]), entries.filter((entry) => entry.digest !== shellDigests[entry.path]).map((entry) => entry.path));
       check(`${when}: no cache entry is under /hub/`, entries.every((entry) => !entry.path.startsWith("/hub/")));
       check(`${when}: no cached body contains a turn text, the assistant reply or the session title`, entries.every((entry) => entry.found === 0), entries.filter((entry) => entry.found).map((entry) => entry.path));
       return entries.length;
@@ -451,19 +525,27 @@ async function runCell(id) {
     try {
       mkdirSync(shotsDir, { recursive: true });
       const file = path.join(shotsDir, `${id}-step${String(current.step).padStart(2, "0")}-FAILED.png`);
-      await context.pages()[0]?.screenshot({ path: file, fullPage: true });
-      current.screenshots.push(file);
+      const page = context?.pages()[0];
+      if (page) {
+        await page.screenshot({ path: file, fullPage: true });
+        current.screenshots.push(file);
+      }
     } catch {
       /* The page is gone; the error above is the evidence. */
     }
   } finally {
-    await context.close();
-    await fixture.stop();
-    rmSync(profileDir, { recursive: true, force: true });
+    // Each on its own: a browser that fails to close must not leave the fixture running or the profile, which holds
+    // the session cookie, on disk.
+    cell.notReleased = await releaseEach([
+      ["the browser context", async () => { await context?.close(); }],
+      ["the fixture", async () => { await fixture?.stop(); }],
+      ["the browser profile", () => { if (profileDir) rmSync(profileDir, { recursive: true, force: true }); }],
+    ]);
+    for (const line of cell.notReleased) console.error(`[${id}] ${line}`);
     cell.endedAt = new Date().toISOString();
   }
   for (const step of cell.steps) if (step.status === "not-run") step.error = "not reached: an earlier step failed";
-  cell.passed = cell.steps.every((step) => step.status === "passed");
+  cell.passed = cell.steps.every((step) => step.status === "passed") && cell.notReleased.length === 0;
   return cell;
 }
 
@@ -476,7 +558,9 @@ for (const id of cellIds) {
     passed: cell.passed,
     steps: cell.steps.map((step) => [step.step, step.status, ...(step.status === "passed" ? [] : [step.error ?? step.assertions.filter((a) => !a.ok).map((a) => a.name).join("; ")])]),
     smallestTarget: cell.smallestTarget,
+    measured: cell.measured,
     cacheEntries: cell.cacheEntries ?? null,
+    notReleased: cell.notReleased,
   }));
 }
 run.endedAt = new Date().toISOString();

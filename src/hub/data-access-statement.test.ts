@@ -1,0 +1,76 @@
+/** Tripwire for the "who can read session data" statement of the Hub web application. The statement is prose in two
+ * catalogs and cannot follow the code by itself, so the facts it relies on are pinned here against the running Hub. */
+import { describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Principal } from "./contracts";
+import { createHubApplication } from "./server";
+
+const STATEMENT = "The data access statement of the web application relies on this fact. If the change is intended, correct `dataAccess.statements` in " +
+  "apps/hub-web/src/i18n/common.en.ts and apps/hub-web/src/i18n/common.ru.ts first, then this test.";
+/** Runs the assertions and, when one fails, says which texts depend on the fact. */
+async function pinned(fact: string, assertions: () => void | Promise<void>): Promise<void> {
+  try { await assertions(); } catch (cause) {
+    throw new Error(`${fact}\n${STATEMENT}\n${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
+
+const ORIGIN = "https://hub.example";
+// A compile-time pin of the same set: a new role does not type-check until it is sorted into people or agents here.
+const ROLES: Record<Principal["role"], Principal["kind"]> = { operator: "human", reviewer: "human", agent: "agent" };
+
+async function withHub(run: (hub: { fetch(request: Request): Response | Promise<Response>; tokens: { operator: string; reviewer: string; agent: string } }) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "hub-data-access-"));
+  const tokens = { operator: randomBytes(32).toString("hex"), reviewer: randomBytes(32).toString("hex"), agent: randomBytes(32).toString("hex") };
+  const app = createHubApplication({ dataDir: dir, operatorToken: tokens.operator, reviewerToken: tokens.reviewer, agentToken: tokens.agent });
+  try { await run({ fetch: (request) => app.fetch(request), tokens }); } finally { app.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+const signIn = (token: string) => new Request(ORIGIN + "/hub/v1/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+
+describe("facts behind the data access statement", () => {
+  test("people have exactly the operator and reviewer roles", () =>
+    pinned("The roles of a principal are operator, reviewer (people) and agent.", () => {
+      expect(Object.entries(ROLES).filter(([, kind]) => kind === "human").map(([role]) => role).sort()).toEqual(["operator", "reviewer"]);
+      // The union itself, read from its definition: the type above disappears at run time.
+      const contracts = readFileSync(resolve(import.meta.dir, "contracts.ts"), "utf8");
+      expect(contracts).toContain('kind: "human" | "agent"; role: "operator" | "reviewer" | "agent";');
+    }));
+
+  test("a shared operator or reviewer token is one fixed identity for everyone who signs in with it", () =>
+    withHub((hub) => pinned("Each shared human token maps to one fixed identity, whoever holds it.", async () => {
+      for (const [token, expected] of [[hub.tokens.operator, { id: "human:operator", kind: "human", role: "operator" }], [hub.tokens.reviewer, { id: "human:reviewer", kind: "human", role: "reviewer" }]] as const) {
+        const cookies = new Set<string>();
+        // Two sign-ins stand for two people holding the same token: two browser sessions, one principal.
+        for (let person = 0; person < 2; person++) {
+          const answer = await hub.fetch(signIn(token));
+          expect(answer.status).toBe(200);
+          expect(((await answer.json()) as { principal: Principal }).principal).toEqual(expected);
+          cookies.add(answer.headers.get("set-cookie")!.split(";")[0]!);
+        }
+        expect(cookies.size).toBe(2);
+      }
+    })));
+
+  test("session reads are answered only to a signed-in person: not to an agent credential and not to a bare token", () =>
+    withHub((hub) => pinned("Reading sessions requires the browser session of a person; an agent credential cannot sign in.", async () => {
+      const refused = await hub.fetch(signIn(hub.tokens.agent));
+      expect(refused.status).toBe(403);
+      expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("human-required");
+      const person = await hub.fetch(signIn(hub.tokens.reviewer));
+      const cookie = person.headers.get("set-cookie")!.split(";")[0]!;
+      const created = await hub.fetch(new Request(ORIGIN + "/hub/v1/projects", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + hub.tokens.operator, "Idempotency-Key": "data-access-statement-project" }, body: JSON.stringify({ name: "Statement" }) }));
+      expect(created.status).toBeLessThan(300);
+      const project = (await created.json()) as { id?: string; project?: { id: string } };
+      const sessions = ORIGIN + `/hub/v2/projects/${project.id ?? project.project!.id}/sessions`;
+      // A reviewer, signed in as a person, reads the session list of a project.
+      const read = await hub.fetch(new Request(sessions, { headers: { Cookie: cookie } }));
+      expect(read.status).toBe(200);
+      for (const token of [hub.tokens.agent, hub.tokens.operator, hub.tokens.reviewer]) {
+        const bare = await hub.fetch(new Request(sessions, { headers: { Authorization: "Bearer " + token } }));
+        expect(bare.status).toBe(403);
+        expect(((await bare.json()) as { error: { code: string } }).error.code).toBe("human-session-required");
+      }
+    })));
+});

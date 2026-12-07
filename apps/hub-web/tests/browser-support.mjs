@@ -1,7 +1,8 @@
 /**
  * Helpers for the real-browser scripts of this package: the browser library, the deterministic two-process serve
  * fixture (src/lib/hub-machine/trial.test-support.ts), a private operator sign-in, Hub record polling and the layout
- * probes. Nothing here prints or stores a token, a cookie or an Authorization header.
+ * probes. Nothing here prints a token, a cookie or an Authorization header, and none goes into what a script writes as
+ * evidence. The session cookie of a sign-in lives in the browser context it was made for and nowhere else.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -10,7 +11,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 export const root = path.resolve(import.meta.dirname, "../../..");
-export const viewports = { 375: { width: 375, height: 812 }, desktop: { width: 1366, height: 900 } };
+export const viewports = { 320: { width: 320, height: 568 }, 375: { width: 375, height: 812 }, desktop: { width: 1366, height: 900 } };
 /** The reply of the fixture's deterministic provider once a turn's tool has run. */
 export const TRIAL_REPLY = "Deterministic native trial completed. No vendor model was called.";
 /** The fixture's provider reads the ordinal from this prefix and picks the tool from the words after it. */
@@ -62,13 +63,23 @@ function killGroups(text) {
   }
 }
 
-/** Starts the fixture as its own process and resolves with what it printed when ready, its pid and a `stop`. */
-export async function startFixture() {
-  const child = spawn(bun, ["--no-env-file", "--config=/dev/null", path.join(root, "src/lib/hub-machine/trial.test-support.ts")], { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: gitEnv });
+/**
+ * Starts the fixture as its own process and resolves with what it printed when ready, its pid and a `stop`.
+ * A fixture that is not ready in time is ended before the rejection, so a failed start leaves no process behind.
+ * `command` and `readyMs` exist for the check of that path; a script calls it without arguments.
+ */
+export async function startFixture({ command = [bun, "--no-env-file", "--config=/dev/null", path.join(root, "src/lib/hub-machine/trial.test-support.ts")], readyMs = 90000 } = {}) {
+  const child = spawn(command[0], command.slice(1), { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: gitEnv });
   let buffer = "";
   child.stderr.resume();
   const ready = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("fixture-not-ready after 90 s")), 90000);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      // The fixture removes its own processes and files on SIGTERM; SIGKILL is for one that does not answer.
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 10000).unref();
+    }, readyMs);
     child.stdout.on("data", (chunk) => {
       buffer += chunk.toString();
       for (const line of buffer.split("\n")) {
@@ -86,7 +97,7 @@ export async function startFixture() {
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`fixture exited with code ${code} before it was ready`));
+      reject(new Error(late ? `fixture-not-ready after ${readyMs / 1000} s; its process was ended` : `fixture exited with code ${code} before it was ready`));
     });
   });
   const exited = new Promise((resolve) => child.on("exit", resolve));
@@ -94,14 +105,35 @@ export async function startFixture() {
     ...ready,
     pid: child.pid,
     async stop() {
-      for (const target of ready.targets) killGroups(supervisedMarker(child.pid, target.machine, ""));
-      child.kill("SIGTERM");
-      const forced = setTimeout(() => child.kill("SIGKILL"), 30000);
-      await exited;
-      clearTimeout(forced);
-      rmSync(ready.root, { recursive: true, force: true });
+      const failures = await releaseEach([
+        ["supervised children", () => { for (const target of ready.targets) killGroups(supervisedMarker(child.pid, target.machine, "")); }],
+        ["fixture process", async () => {
+          child.kill("SIGTERM");
+          const forced = setTimeout(() => child.kill("SIGKILL"), 30000);
+          await exited;
+          clearTimeout(forced);
+        }],
+        ["fixture files", () => rmSync(ready.root, { recursive: true, force: true })],
+      ]);
+      if (failures.length) throw new Error(failures.join("; "));
     },
   };
+}
+
+/**
+ * Runs every release in order, each on its own: one that throws does not keep the next from running.
+ * Resolves with one line per failure, empty when everything was released.
+ */
+export async function releaseEach(releases) {
+  const failures = [];
+  for (const [what, release] of releases) {
+    try {
+      await release();
+    } catch (error) {
+      failures.push(`${what} was not released: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`);
+    }
+  }
+  return failures;
 }
 
 /** Signs the browser context in as the fixture's operator through the login endpoint; the token never leaves this call. */

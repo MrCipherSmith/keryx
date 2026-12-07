@@ -16,7 +16,6 @@
   min-block-size: min(68dvh, 42rem);
 }
 @media (max-width: 767px) {
-  .session-chat-page .session-back { min-height: 44px; }
   .session-chat-page .session-conversation-column { min-block-size: min(62dvh, 42rem); }
 }
 .session-workbench-header {
@@ -442,8 +441,6 @@
   .session-workbench-header { flex-wrap:wrap; }
   .session-header-actions { flex-wrap:wrap; flex-shrink:1; min-width:0; }
   .session-composer :is(textarea, select) { font-size:16px; }
-  /* The whole consent line is the touch target of its checkbox. */
-  .composer-work-context label:has(> input[type="checkbox"]) { min-height:44px; align-items:center; }
 }
 
 .session-transcript {
@@ -704,4 +701,15 @@
   .chat-header-menu summary { min-height: 44px; }
   .chat-toolbar .hub-button, .chat-header-menu summary { min-width: 44px; }
   .chat-shell-actions { flex-wrap: wrap; }
+}
+
+/* Touch targets: 44 by 44 CSS pixels at phone width, and at any width with a coarse pointer, the one condition of the
+   global .hub-button rule in styles.css. The rules of this file are unlayered and win over that layer, so the controls
+   that get a smaller size above are named here, last. */
+@media (max-width: 767px), (pointer: coarse) {
+  .session-chat-page .session-back { min-height: 44px; }
+  .session-tabs button { min-width: 44px; min-height: 44px; }
+  /* The whole consent line is the touch target of its checkbox. */
+  .composer-work-context label:has(> input[type="checkbox"]) { min-height: 44px; align-items: center; }
+  .composer-command-actions .hub-button, .chat-header-menu summary { min-width: 44px; min-height: 44px; }
 }

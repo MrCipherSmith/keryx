@@ -214,6 +214,25 @@
   .workspace-breadcrumb button:hover {
     color: var(--hub-accent);
   }
+  .workspace-breadcrumb-root-icon {
+    display: none;
+  }
+  /* A 320 px header leaves the project name about 26 px beside the "Projects /" prefix. Below 400 px the prefix
+     becomes its icon: the name gets the room, and the control, the only way to the list of projects at this width,
+     stays. Its padding is taken back by the margin, so the touch area grows and the layout does not. */
+  @media (max-width: 399px) {
+    .workspace-breadcrumb-root {
+      padding: 14px 4px;
+      margin: -14px -4px;
+    }
+    .workspace-breadcrumb-root .workspace-breadcrumb-root-icon {
+      display: block;
+    }
+    .workspace-breadcrumb-root .workspace-breadcrumb-root-label,
+    .workspace-breadcrumb-separator {
+      display: none;
+    }
+  }
   .workspace-tools {
     display: flex;
     align-items: center;
@@ -697,7 +716,7 @@
     inset-block-start: calc(100% + 8px);
     inset-inline-end: 0;
     width: min(26rem, calc(100vw - 24px));
-    max-height: calc(100vh - 80px);
+    max-height: calc(100dvh - 80px);
     overflow-y: auto;
     padding: 12px 14px;
     border: 1px solid var(--hub-border);
@@ -717,8 +736,12 @@
   @media (max-width: 767px) {
     .data-access { position: static; }
     .data-access-panel { position: fixed; inset-block-start: 64px; inset-inline: 12px; width: auto; }
-    .workspace-header .mobile-menu { min-width: 44px; min-height: 44px; justify-content: center; }
-    /* A finger needs 44 by 44 CSS pixels; a pointer keeps the denser controls above this width. */
+  }
+  /* A finger needs 44 by 44 CSS pixels: at phone width, and at any width when the pointer is coarse. A fine pointer
+     on a wider window keeps the denser controls. Feature stylesheets are unlayered and win over this layer, so a
+     feature rule that sets a smaller size repeats this condition next to it (session-workspace.css, project-overview.css). */
+  @media (max-width: 767px), (pointer: coarse) {
+    .mobile-menu { min-width: 44px; min-height: 44px; }
     .hub-button, .workspace-tools .hub-button { min-width: 44px; min-height: 44px; }
     .nav-item { min-height: 44px; }
   }
@@ -747,6 +770,10 @@
   .document-reader summary { cursor: pointer; }
   .document-reader-toolbar { display: flex; gap: 6px; background: var(--hub-canvas); padding-block: 6px; position: sticky; inset-block-start: 44px; z-index: 1; }
   .document-back-bar { position: sticky; inset-block-start: 0; z-index: 2; background: var(--hub-canvas); padding-block: 4px; margin-block-end: 8px; min-height: 44px; }
+  @media (max-width: 767px), (pointer: coarse) {
+    /* The back bar is taller here (a 44 px button inside 4 px of padding on each side); the toolbar sticks below it. */
+    .document-reader-toolbar { inset-block-start: 52px; }
+  }
   .document-abstract { color: var(--hub-muted); font-size: 14px; }
   .document-import { position: relative; }
   .document-import summary { list-style: none; cursor: pointer; }

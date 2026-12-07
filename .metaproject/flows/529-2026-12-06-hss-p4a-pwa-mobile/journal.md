@@ -41,9 +41,38 @@
 - Browser test `apps/hub-web/tests/mobile-pwa.e2e.mjs` (helpers in `browser-support.mjs`), cells en-375 and en-desktop; worker run: both exit 0, ten steps each, 126 assertions at 375 px, 29 cache entries equal to the shell list, smallest operated target 44x44.
 - Real defect found by the browser run and fixed: the worker install never finished because 29 unread response bodies exhausted the per-origin connection pool; each body is now read through a clone before the rest is awaited. Regression case added to `src/hub/web-pwa.test.ts`.
 - Layout: only undersized touch targets were found at 375 px; fixed with CSS in the narrow-width queries of `styles.css` and `session-workspace.css`. No markup change.
-- Decision (dispatched run, no operator to ask): the 44 px minimum applies to every `.hub-button` below 768 px, not only on the session views. Kept: it is narrow-width only and the alternative needs a markup hook. Listed in the PR as an open point.
+- Decision (dispatched run, no operator to ask): the 44 px minimum is a global `.hub-button` rule, not one of the session views only. Corrected on 2026-12-07 after the review: as first written the rule sat in the `components` layer under `max-width: 767px`, so it did not apply to every `.hub-button` below 768 px. Unlayered feature rules that set a smaller size won over it (the section header actions of the project Overview stayed 24 px tall; two composer controls stayed 40 px wide between 481 and 767 px), and a touch device wider than 767 px got nothing. What is true now is in the review entry of 2026-12-07 below.
 - Decision: the test creates its session through the Hub API; the create-session form is not exercised at 375 px. Listed as not verified.
 - Denied approval: the Hub records decision `deny` with status `applied`; "no effect" is asserted by comparing the checkout files before and after.
 - Follow-ups outside this flow: sign-in screen buttons without a gap; the existing `auth.recovery` text names an external vendor.
 - 2026-12-07T00:12:57.110Z - task-done: T7: Mobile layouts of the live remote-session views and the 375 px browser test with installability and cache checks (AC4 AC5)
 - 2026-12-07T00:13:49.876Z - task-done: T8: Mutation check of the service worker criteria (AC2 AC3)
+
+## 2026-12-07 — review round 1: findings and fixes
+
+What the review found (17 reviewer reports, raw texts under `.metaproject/reviews/2026-12-07-review-flow-origin-docs-hub-session-sync/raw/`):
+
+- Behind an access proxy the browser fetched the manifest without credentials and would get the sign-in page of the proxy.
+- The worker decided what to store by content type, with a second copy of the type table; a wrong body of the right type would be stored. A shell path under a private prefix was only not answered, not refused. The offline navigation error replaced the error of the network.
+- The registration ran during the first load; its test waited a fixed 10 ms.
+- Several tests could not fail or did not observe what they named: the worker tests evaluated a script the test assembled, not the served one; `cache: "no-store"` and skipWaiting were not observed; one assertion compared two strings the test built; the "project screen" case rendered no project.
+- The statement panel stayed open when focus left it; Escape worked only with the focus inside; the wording did not use the words of the interface and left out the queue, operation and command records, machine credentials and agent credentials.
+- Browser script: a failed acquisition or release leaked the fixture, the browser or the profile; a fixed, shared output directory; only English and 375 px.
+- Touch targets: see the corrected sentence in the T7 entry above. The Documents reader toolbar slid under the taller back bar; the header left about 26 px for the project name at 320 px.
+
+What changed:
+
+- Manifest link carries `crossorigin="use-credentials"`.
+- Worker: the shell is a list of [path, SHA-256 of the served bytes]; install hashes each body and refuses the whole install on any mismatch, in addition to ok / not redirected / basic; it refuses a shell that names a private prefix before any request; the navigation fallback rethrows the network error. The build emits the pairs, derives the cache name from them, and fails for an asset under a private prefix. The type table is gone.
+- Registration after the window `load` event, at once when the page has already loaded.
+- Statement: closes when focus leaves it and on Escape from anywhere, with focus back on its control; eight sentences in both languages, each checked against the code; a tripwire test, `src/hub/data-access-statement.test.ts`, pins the roles, the fixed identity of the shared tokens and the person-only session reads.
+- Touch targets: one condition, `@media (max-width: 767px), (pointer: coarse)`. Under it every `.hub-button`, `.nav-item` and `.mobile-menu` is at least 44 px by the global rule (`components` layer), and the unlayered feature rules that set a smaller size repeat the condition next to them: the section header actions of the project Overview, the session back control, the session tabs, the consent line of the composer, the composer command actions and the chat header menu. Not covered: controls that are none of these, for example the Projects crumb of the header and links inside text. A fine pointer above 767 px renders as before.
+- The reader toolbar sticks 52 px from the top under that condition, below the back bar.
+- Decided differently from the suggestion of the review: below 400 px the "Projects /" prefix of a selected project is not removed but reduced to its icon. At phone width that crumb is the only control that leads to the list of projects (the project selector is hidden below 768 px), so removing it would leave no way back.
+- Browser script: cells `en-320` and `ru-375`, three measured checks in the phone cells, independent release of fixture, profile and browser, a fresh temporary output directory.
+
+Consequence to know: a deployment that rewrites served HTML, scripts or styles in transit (injected scripts, minification by a proxy) fails the content check, so the worker is not installed there. The application works without it; it is not installable or available offline on such a deployment.
+
+Measured in a real browser (Chrome channel, embedded build, fixture): project name in the header 68 px at 320 px and 123 px at 375 px in both languages (before the prefix gave way to the icon: 26 px at 320 px, 81 px en and 76 px ru at 375 px); section header actions 44 px tall in every phone cell; reader after scrolling: back bar bottom 52 px, first toolbar button top 58 px, no overlap.
+
+Not verified: a real access proxy in front of the Hub; a real phone or a browser other than Chrome; a screen reader; a coarse pointer on a window wider than 767 px (the rule is read, not rendered); what a machine holds locally of the sessions it hosts (the statement speaks only of what its credential can read from the Hub).

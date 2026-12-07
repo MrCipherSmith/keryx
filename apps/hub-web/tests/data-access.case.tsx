@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import i18n from '../src/i18n';
 import commonEn from '../src/i18n/common.en';
@@ -10,7 +10,18 @@ import { navigate } from '../src/app/navigation';
 import { useDraftStore } from '../src/state/drafts';
 
 const principal = { id: 'human:operator', kind: 'human', role: 'operator' };
-const reply = (value: unknown) => Response.json(value);
+const project = { id: 'p1', name: 'Statement project', description: '', version: 1, createdAt: '2026-10-29T00:00:00.000Z', updatedAt: '2026-10-29T00:00:00.000Z' };
+const reply = (value: unknown, status = 200) => Response.json(value, { status });
+/** The Hub as the page sees it: a signed-in operator and the given projects; every other read is refused as not found. */
+const serve = (projects: unknown[]) =>
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    String(input).endsWith('/session') ? reply({ principal }) : String(input).endsWith('/projects') ? reply({ projects }) : reply({ error: { code: 'not-found', message: 'Not stubbed' } }, 404),
+  );
+const openStatement = async () => {
+  const trigger = await screen.findByRole('button', { name: commonEn.dataAccess.open });
+  fireEvent.click(trigger);
+  return { trigger, dialog: screen.getByRole('dialog', { name: commonEn.dataAccess.title }) };
+};
 const catalogs = { en: commonEn.dataAccess, ru: commonRu.dataAccess } as const;
 
 beforeEach(async () => {
@@ -20,9 +31,8 @@ beforeEach(async () => {
   queryClient.clear();
   useDraftStore.getState().clearAll();
   navigate({ projectId: null, tab: 'overview' }, true);
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
-    String(input).endsWith('/session') ? reply({ principal }) : String(input).endsWith('/projects') ? reply({ projects: [] }) : reply({}),
-  );
+  serve([]);
+  await act(() => i18n.changeLanguage('en'));
 });
 
 describe('data access statement in the signed-in shell', () => {
@@ -50,23 +60,86 @@ describe('data access statement in the signed-in shell', () => {
     });
 
   test('states who can read, names the server operator, and follows a locale switch while open', async () => {
-    await act(() => i18n.changeLanguage('en'));
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Who can read session data' }));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('operator or reviewer role');
-    expect(dialog).toHaveTextContent('Whoever operates the Hub server');
+    expect(dialog).toHaveTextContent('Whoever runs the Hub server');
+    expect(dialog).toHaveTextContent('listed under “Sessions”');
     expect(dialog).toHaveTextContent('database and backups');
     await act(() => i18n.changeLanguage('ru'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Тот, кто эксплуатирует сервер Hub'));
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Тот, кто запускает сервер Hub'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('из раздела «Сессии»');
+    expect(screen.getByRole('dialog')).toHaveTextContent('подтверждения');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('одобрен');
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Кто может читать данные сессий');
     await act(() => i18n.changeLanguage('en'));
   });
 
-  test('is reachable from a project screen as well as the overview', async () => {
-    await act(() => i18n.changeLanguage('en'));
+  test('is reachable from the Hub-wide machines screen, with no project selected', async () => {
     navigate({ projectId: null, tab: 'machines' }, true);
     render(<App />);
-    expect(await screen.findByRole('button', { name: 'Who can read session data' })).toBeInTheDocument();
+    const { dialog } = await openStatement();
+    expect(dialog).toHaveTextContent(commonEn.dataAccess.statements.readers);
+    expect(screen.queryByTitle(project.name)).not.toBeInTheDocument();
+  });
+
+  test('is reachable from a screen of a project', async () => {
+    serve([project]);
+    navigate({ projectId: project.id, tab: 'documents' }, true);
+    render(<App />);
+    // The screen is the project's: its name is the header crumb, it is the current project of the navigation, and Documents is the current page.
+    const named = await screen.findAllByTitle(project.name);
+    expect(named.some((element) => element.closest('.workspace-breadcrumb'))).toBe(true);
+    expect(named.find((element) => element.closest('.sidebar-projects'))).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: commonEn.nav.documents })).toHaveAttribute('aria-current', 'page');
+    const { dialog } = await openStatement();
+    expect(dialog).toHaveTextContent(commonEn.dataAccess.statements.readers);
+  });
+
+  test('closes when focus moves to another control, and leaves the focus there', async () => {
+    render(<App />);
+    const { trigger } = await openStatement();
+    const elsewhere = screen.getByRole('button', { name: commonEn.refresh });
+    act(() => elsewhere.focus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(elsewhere).toHaveFocus();
+  });
+
+  test('stays open while focus moves between its own controls', async () => {
+    render(<App />);
+    const { dialog } = await openStatement();
+    act(() => screen.getByRole('button', { name: commonEn.dataAccess.close }).focus());
+    expect(dialog).toBeInTheDocument();
+  });
+
+  test('Escape closes it when focus is outside it, and returns focus to its control', async () => {
+    render(<App />);
+    const { trigger, dialog } = await openStatement();
+    // A click on plain text leaves the focus on the page itself: nothing in the panel has it, and the panel stays open.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    expect(dialog).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(dialog).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    // Closed, it no longer listens: Escape elsewhere does not pull the focus back.
+    const elsewhere = screen.getByRole('button', { name: commonEn.refresh });
+    act(() => elsewhere.focus());
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(elsewhere).toHaveFocus();
+  });
+
+  test('a press outside closes it and a press inside does not', async () => {
+    render(<App />);
+    const { trigger, dialog } = await openStatement();
+    fireEvent.pointerDown(within(dialog).getByText(commonEn.dataAccess.lead));
+    expect(dialog).toBeInTheDocument();
+    fireEvent.pointerDown(document.getElementById('main-content')!);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 });
