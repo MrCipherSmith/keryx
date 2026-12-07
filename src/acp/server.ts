@@ -1,5 +1,6 @@
 import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
+import { callerSessionEnv } from "../lib/caller-session";
 // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
 // + keryx session/turn handlers over one stdio connection.
 //
@@ -649,8 +650,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const created: { registry?: JobRegistry } = {};
       jobs = createJobRegistry({
         cwd: root,
-        childEnv: { KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
-          KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root },
+        // Read at each spawn, so a command the agent runs sees the model its session is on now. `keryx shell` publishes the
+        // same pair through its own process environment (`exportCallerSession`); this process serves several sessions, each
+        // on its own model, so the pair is bound per session here. Without it `keryx review tier` has no baseline.
+        childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
+          KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
+          ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options) }),
         ...(shellProfile
           ? {
               onEvent: taskEventSink(

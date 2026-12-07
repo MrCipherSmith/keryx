@@ -54,6 +54,22 @@ test("an ACP shell task receives its own session identity", async () => {
   } finally { await h.end(); }
 }, 15000);
 
+test("an ACP shell task is told the model its session runs on, so `keryx review tier` has its baseline", async () => {
+  const h = shellHarness({ storedMode: "trust", rounds: [
+    toolRound("shell-model", "shell_exec", { command: 'printf "model=%s/%s" "$KERYX_SESSION_PROVIDER" "$KERYX_SESSION_MODEL"' }),
+    textRound("Done."),
+  ] });
+  try {
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const id = h.prompt(sessionId, "Check the session model.");
+    await h.waitFor(frame => frame.id === id);
+    const output = callsOf(h.frames, "shell_exec").updates.map(update => String(update.rawOutput ?? "")).join("\n");
+    // Both halves are named: an empty provider or model would print `model=/`.
+    expect(output).toMatch(/model=[^/\s]+\/[^/\s]+/);
+  } finally { await h.end(); }
+}, 15000);
+
 test("a review deadline refuses an expired turn and cancels a live turn awaiting the operator", async () => {
   const h = shellHarness({ storedMode: "ask", rounds: [
     toolRound("wait", "shell_exec", { command: "touch deadline-test" }), textRound("next turn"),
