@@ -1,0 +1,4208 @@
+{
+  "schemaVersion": 1,
+  "scope": "blast-radius",
+  "depth": 2,
+  "maxFiles": 40,
+  "changedFiles": [
+    "apps/hub-web/src/features/context.tsx",
+    "apps/hub-web/src/i18n/context.en.ts",
+    "apps/hub-web/src/i18n/context.ru.ts",
+    "apps/hub-web/tests/context.case.tsx",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/hub-context-watch/usage.md",
+    "docs/requirements/hub-mcp/specification.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/requirements/hub-work-management/openapi.json",
+    "docs/requirements/team-hub-prototype/connector.md",
+    "docs/requirements/team-hub-prototype/specification.md",
+    "src/commands/hub-import-scan.test.ts",
+    "src/commands/hub-import-scan.ts",
+    "src/commands/hub.ts",
+    "src/hub/client-command.test.ts",
+    "src/hub/client-command.ts",
+    "src/hub/client-main.ts",
+    "src/hub/connector.test.ts",
+    "src/hub/connector.ts",
+    "src/hub/context-sync.ts",
+    "src/hub/context-watch.test.ts",
+    "src/hub/contracts.ts",
+    "src/hub/document-kinds.test.ts",
+    "src/hub/document-kinds.ts",
+    "src/hub/domain.ts",
+    "src/hub/mcp-tools.ts",
+    "src/hub/server.test.ts",
+    "src/hub/web-assets.generated.ts",
+    "src/hub/work/client.ts",
+    "src/hub/work/openapi.test.ts",
+    "src/hub/work/openapi.ts",
+    "src/standard/command-registry.coverage.test.ts"
+  ],
+  "files": [
+    {
+      "file": "src/hub/store.ts",
+      "hop": 1,
+      "fanIn": 56,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "src/hub/store.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/components/ui.tsx",
+      "hop": 1,
+      "fanIn": 47,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/components/ui.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/server.ts",
+      "hop": 1,
+      "fanIn": 32,
+      "via": "src/hub/domain.ts",
+      "path": [
+        "src/hub/server.ts",
+        "src/hub/domain.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/i18n/index.ts",
+      "hop": 1,
+      "fanIn": 31,
+      "via": "apps/hub-web/src/i18n/context.en.ts",
+      "path": [
+        "apps/hub-web/src/i18n/index.ts",
+        "apps/hub-web/src/i18n/context.en.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/shared.tsx",
+      "hop": 1,
+      "fanIn": 18,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/features/remote/shared.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/work/domain.ts",
+      "hop": 1,
+      "fanIn": 18,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "src/hub/work/domain.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/hub.ts",
+      "path": [
+        "src/cli-registry.ts",
+        "src/commands/hub.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/components/Markdown.tsx",
+      "hop": 1,
+      "fanIn": 6,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/components/Markdown.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/work/storage.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "src/hub/work/storage.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/work.tsx",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/remote/work.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/workflow.tsx",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/workflow.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/review-guide-resolution.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "src/hub/review-guide-resolution.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/lib/hub-machine/context.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/connector.ts",
+      "path": [
+        "src/lib/hub-machine/context.ts",
+        "src/hub/connector.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/tui/quick-start-command.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/connector.ts",
+      "path": [
+        "src/tui/quick-start-command.ts",
+        "src/hub/connector.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/app/App.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/global-flows.tsx",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/global-flows.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/sessions.tsx",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/remote/sessions.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/review-guide-validation.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "src/hub/review-guide-validation.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/work/git-observer-contract.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/work/openapi.ts",
+      "path": [
+        "src/hub/work/git-observer-contract.ts",
+        "src/hub/work/openapi.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/work/legacy.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "src/hub/work/legacy.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/work/validation.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/work/openapi.ts",
+      "path": [
+        "src/hub/work/validation.ts",
+        "src/hub/work/openapi.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/project-overview.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/project-overview.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/association.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/remote/association.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/live-shells.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/features/remote/live-shells.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/machines.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/remote/machines.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/runs.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/features/remote/runs.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/session-workspace.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/remote/session-workspace.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/theme.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "apps/hub-web/src/theme.tsx",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/mcp.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/mcp-tools.ts",
+      "path": [
+        "src/hub/mcp.ts",
+        "src/hub/mcp-tools.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/hub/work/cli.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/connector.ts",
+      "path": [
+        "src/hub/work/cli.ts",
+        "src/hub/connector.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/tui/quick-start-modal.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "src/tui/quick-start-modal.ts",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/acceptance/legacy-history.tsx",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/acceptance/legacy-history.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/project-deletion.tsx",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/project-deletion.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/hub-web/src/features/revision-code-viewer.tsx",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "path": [
+        "apps/hub-web/src/features/revision-code-viewer.tsx",
+        "apps/hub-web/src/api/types.ts",
+        "src/hub/contracts.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/scope.json",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/slices/slice-01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/slices/slice-01.diff",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "bench/rules-ab/suites/ui/diff/u01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "bench/rules-ab/suites/ui/diff/u01.diff",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "bench/rules-ab/suites/ui/diff/u02.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "bench/rules-ab/suites/ui/diff/u02.diff",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "bench/rules-ab/suites/ui/diff/u03.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "bench/rules-ab/suites/ui/diff/u03.diff",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "bench/rules-ab/suites/ui/diff/u04.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "path": [
+        "bench/rules-ab/suites/ui/diff/u04.diff",
+        "apps/hub-web/src/features/context.tsx"
+      ],
+      "source": "text-link",
+      "isTest": false
+    }
+  ],
+  "dropped": [
+    {
+      "file": "apps/hub-web/tests/legacy-decision.case.tsx",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {*} of apps/hub-web/src/api/types.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/localization.case.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/i18n/context.en.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {default} of apps/hub-web/src/i18n/context.en.ts (hop 1, from apps/hub-web/src/i18n/context.en.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/revision-pagination.case.tsx",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {*} of apps/hub-web/src/features/context.tsx (hop 1, from apps/hub-web/src/features/context.tsx): run it, it is not read"
+    },
+    {
+      "file": "src/commands/hub-machine.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {hubCommand} of src/commands/hub.ts (hop 1, from src/commands/hub.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/hub-update.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {hubCommand} of src/commands/hub.ts (hop 1, from src/commands/hub.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/agent-credentials.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubDocument} of src/hub/contracts.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/context-watch.process.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubConnector} of src/hub/connector.ts (hop 1, from src/hub/connector.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/delivery-queue.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {hubMutate} of src/hub/domain.ts (hop 1, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/legacy-artifacts.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {hubMutate} of src/hub/domain.ts (hop 1, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/legacy-review.http.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {ImportResponse} of src/hub/contracts.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/mcp.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {ImportResponse} of src/hub/contracts.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/review-bundle.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {hubMutate} of src/hub/domain.ts (hop 1, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/review-guide.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubDocument} of src/hub/contracts.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/client.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/work/client.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createWorkClient} of src/hub/work/client.ts (hop 1, from src/hub/work/client.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/http.contract.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/work/client.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createWorkClient} of src/hub/work/client.ts (hop 1, from src/hub/work/client.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/http.projections.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/work/client.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createWorkClient} of src/hub/work/client.ts (hop 1, from src/hub/work/client.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/http.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/work/openapi.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {matchesWorkSchema} of src/hub/work/openapi.ts (hop 1, from src/hub/work/openapi.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/legacy.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {hubMutate} of src/hub/domain.ts (hop 1, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/observer-http.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/work/openapi.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {matchesWorkSchema} of src/hub/work/openapi.ts (hop 1, from src/hub/work/openapi.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/review-guide.creation.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubDocument} of src/hub/contracts.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.network.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse} of src/hub/contracts.ts (hop 1, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/flow-acceptance.fixture.tsx",
+      "hop": 2,
+      "fanIn": 7,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {FlowsView, OverviewView} of apps/hub-web/src/features/workflow.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/auth.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {App, queryClient} of apps/hub-web/src/app/App.tsx (hop 2, from apps/hub-web/src/features/context.tsx): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/breadcrumb.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {App, queryClient} of apps/hub-web/src/app/App.tsx (hop 2, from apps/hub-web/src/features/context.tsx): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/global-flows.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {GlobalFlowsView} of apps/hub-web/src/features/global-flows.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/machine-cards.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {MachinesView} of apps/hub-web/src/features/remote/machines.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/managed-native-message.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {*} of apps/hub-web/src/features/remote/work.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/project-overview.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {ProjectOverview} of apps/hub-web/src/features/project-overview.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/remote-draft-renewal.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {*} of apps/hub-web/src/features/remote/work.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/remote.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {SessionsView} of apps/hub-web/src/features/remote.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/session-command-outcomes.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {*} of apps/hub-web/src/features/remote.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/session-message-delivery.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {SessionDetail} of apps/hub-web/src/features/remote/sessions.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/session-workspace.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {SessionSurface} of apps/hub-web/src/features/remote/sessions.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/work-server-contract.case.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/workflow-pagination.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {FlowsView} of apps/hub-web/src/features/workflow.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/workflow.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {FlowsView, OverviewView, ProjectsView} of apps/hub-web/src/features/workflow.tsx (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "scripts/hub-legacy-migration.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/admission-regression.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/legacy-flow-pins.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubState} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/legacy-review-migration.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/mutation-queue-http.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/mutation-queue.http.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/admission-limits.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubState, HubStore, openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/admission-state.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubState} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/auth-before-body.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/backup.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/control-expiry.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/delivery-expiry.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/frame-admission.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/message-delivery.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/migration-integrity.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/migration.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/outbox.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {startHub} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/overload.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/results.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/retention.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/remote-v2/transport.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {startHub} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/revision-summary.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication, startHub} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/server.security.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication, startHub} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/server.sso.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/store.incremental.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/store.projections.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/web.sso.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createHubApplication} of src/hub/server.ts (hop 2, from src/hub/domain.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/cli.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runWorkCommand} of src/hub/work/cli.ts (hop 2, from src/hub/connector.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/domain.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workCommand, workRead} of src/hub/work/domain.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/execution.reconciliation.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/quick-start.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workRead} of src/hub/work/domain.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/storage.fast-start.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workRepository} of src/hub/work/storage.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/storage.incidents.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workRead} of src/hub/work/domain.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/storage.incremental.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workRepository} of src/hub/work/storage.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/storage.lifecycle.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workCommand, workRead} of src/hub/work/domain.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/storage.scenarios.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {workRead} of src/hub/work/domain.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/storage.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {HubStore, openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/validation.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/work/openapi.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {validateWorkCommand, validateWorkRecord} of src/hub/work/validation.ts (hop 2, from src/hub/work/openapi.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/access.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {MachineContextSync} of src/lib/hub-machine/context.ts (hop 2, from src/hub/connector.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.lifecycle.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {openHubStore} of src/hub/store.ts (hop 2, from src/hub/contracts.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/context-native.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {MachineContextSync} of src/lib/hub-machine/context.ts (hop 2, from src/hub/connector.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/context.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {*} of src/lib/hub-machine/context.ts (hop 2, from src/hub/connector.ts): run it, it is not read"
+    },
+    {
+      "file": "apps/hub-web/tests/session-run-context.case.tsx",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "apps/hub-web/tests/context.case.tsx",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed apps/hub-web/tests/context.case.tsx: run it, it is not read"
+    },
+    {
+      "file": "src/hub/work/git-observer.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/hub/server.test.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/hub/server.test.ts: run it, it is not read"
+    },
+    {
+      "file": "scripts/smoke/team-hub.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 41 of 80 at hop 1, fan-in 0, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/fixture.test-support.ts",
+      "hop": 2,
+      "fanIn": 56,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 42 of 80 at hop 2, fan-in 56, reached via src/hub/domain.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "hop": 2,
+      "fanIn": 24,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 43 of 80 at hop 2, fan-in 24, reached via src/hub/connector.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/guards.ts",
+      "hop": 2,
+      "fanIn": 15,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 44 of 80 at hop 2, fan-in 15, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/cli.ts",
+      "hop": 2,
+      "fanIn": 12,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 45 of 80 at hop 2, fan-in 12, reached via src/commands/hub.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/storage.fixture.test-support.ts",
+      "hop": 2,
+      "fanIn": 10,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 46 of 80 at hop 2, fan-in 10, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/sessions.ts",
+      "hop": 2,
+      "fanIn": 9,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 47 of 80 at hop 2, fan-in 9, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.test-support.ts",
+      "hop": 2,
+      "fanIn": 8,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 48 of 80 at hop 2, fan-in 8, reached via src/hub/domain.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/shell-subcommands.ts",
+      "hop": 2,
+      "fanIn": 7,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 49 of 80 at hop 2, fan-in 7, reached via src/hub/connector.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/index.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 50 of 80 at hop 2, fan-in 6, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "apps/hub-web/src/features/remote/settings.tsx",
+      "hop": 2,
+      "fanIn": 5,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 51 of 80 at hop 2, fan-in 5, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/execution.ts",
+      "hop": 2,
+      "fanIn": 5,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 52 of 80 at hop 2, fan-in 5, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/quick-start.ts",
+      "hop": 2,
+      "fanIn": 5,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 53 of 80 at hop 2, fan-in 5, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.ts",
+      "hop": 2,
+      "fanIn": 5,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 54 of 80 at hop 2, fan-in 5, reached via src/hub/connector.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/recovery.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 55 of 80 at hop 2, fan-in 4, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/results.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 56 of 80 at hop 2, fan-in 4, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/git-observer.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/hub/work/openapi.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 57 of 80 at hop 2, fan-in 4, reached via src/hub/work/openapi.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/http.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/hub/work/openapi.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 58 of 80 at hop 2, fan-in 4, reached via src/hub/work/openapi.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/legacy-flow-pins.ts",
+      "hop": 2,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 59 of 80 at hop 2, fan-in 3, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/lib/hub-machine/trial.test-support.ts",
+      "hop": 2,
+      "fanIn": 3,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 60 of 80 at hop 2, fan-in 3, reached via src/hub/domain.ts. It was NOT reviewed."
+    },
+    {
+      "file": "apps/hub-web/src/features/acceptance/canonical.tsx",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 61 of 80 at hop 2, fan-in 2, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/verify-native-coverage.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 62 of 80 at hop 2, fan-in 2, reached via src/commands/hub.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/help.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 63 of 80 at hop 2, fan-in 2, reached via src/commands/hub.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/delivery-service.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 64 of 80 at hop 2, fan-in 2, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/admission-state.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 65 of 80 at hop 2, fan-in 2, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/lifecycle.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 66 of 80 at hop 2, fan-in 2, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/session-authority.test-support.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 67 of 80 at hop 2, fan-in 2, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "apps/hub-web/src/features/acceptance/legacy.tsx",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 68 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/legacy-artifacts.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 69 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/managed-execution.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 70 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/queue.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 71 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/read-model.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 72 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/remote-v2/session-operations.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 73 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/handlers-attempts.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 74 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/handlers-integrations.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 75 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/handlers-requirements.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 76 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/work/handlers-reviews.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 77 of 80 at hop 2, fan-in 1, reached via src/hub/contracts.ts. It was NOT reviewed."
+    },
+    {
+      "file": "apps/hub-web/src/main.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 78 of 80 at hop 2, fan-in 0, reached via apps/hub-web/src/features/context.tsx. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/smoke/team-hub-work.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 79 of 80 at hop 2, fan-in 0, reached via src/hub/domain.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/hub/main.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 80 of 80 at hop 2, fan-in 0, reached via src/hub/domain.ts. It was NOT reviewed."
+    },
+    {
+      "file": "apps/hub-web/src/app/hub-context.tsx",
+      "hop": 1,
+      "fanIn": 76,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Principal} from apps/hub-web/src/api/types.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/remote-v2/model.ts",
+      "hop": 1,
+      "fanIn": 31,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Principal} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/remote-v2/commands.ts",
+      "hop": 1,
+      "fanIn": 6,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/git-delivery.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {GitDeliveryAdapter, GitDeliveryResult} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/work/limits.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "apps/hub-web/src/features/context-model.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubEvent, RevisionChange} from apps/hub-web/src/api/types.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/mutation-queue.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubFailure, fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/remote-v2/config.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/remote-v2/controller-recovery.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "apps/hub-web/src/features/revisions-query.tsx",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {CodeRevisionSummary} from apps/hub-web/src/api/types.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/cloudflare-access.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/legacy-review-contract.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubFlow, LegacyCriterionRef, RequestLegacyChanges} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/remote-v2/events.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "apps/hub-web/src/features/acceptance/use-legacy-decision.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubFlow, LegacyCriterionRef} from apps/hub-web/src/api/types.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/agent-credentials.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubConfig, Principal} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/context-watch.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/context-sync.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubSyncCancelled, HubSyncError, SyncErrorCode} from src/hub/context-sync.ts; changed: {mergeContext, readContext}"
+    },
+    {
+      "file": "src/hub/delivery-jobs.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {GitDeliveryResult} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/remote-v2/closure.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/remote-v2/owned-control.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/legacy-review-storage.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {HubFlow, LegacyReviewDecision, LegacyReviewReceipt} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/remote-v2/live-shells.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail, sha256} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/remote-v2/projection.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/remote-v2/replay.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {fail} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/work/observation.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Principal} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": ".github/ISSUE_TEMPLATE/bug_report.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/dependency-audit-exceptions.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/desktop-check.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/desktop-release.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/docs.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/full-check-diagnostic.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".github/workflows/wiki-freshness.yml",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".gitignore",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/assets.lock.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/gdskills/contracts/agent-event.schema.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/gdskills/contracts/job-orchestrator-state.schema.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/gdskills/contracts/orchestrator-state.schema.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/gdskills/contracts/subagent-dispatch.schema.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/gdskills/contracts/subagent-result.schema.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/health/README.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/core/memory/README.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/gdgraph/artifacts/module-map.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/gdskills/reports/gdgraph-module-verification.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/gdskills/reports/metaproject-init-command-verification.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/memory/metrics/run-2026-08-10T12-13-22Z.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/canonical-findings.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/consolidated-report.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/dispositions.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/pr940.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/slices/slice-01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/slices/slice-02.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/slices/slice-03.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-418/slices/slice-07.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-427/pr975.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-427/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review-427/slices/slice-01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/pr939.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/slices/slice-01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/slices/slice-02.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/slices/slice-03.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/slices/slice-04.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/slices/slice-06.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/review/slices/slice-07.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/data/testing/context.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/002-2026-07-10-gdgraph-java-python-import-resolution/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/002-2026-07-10-gdgraph-java-python-import-resolution/flow.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/002-2026-07-10-gdgraph-java-python-import-resolution/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/002-2026-07-10-gdgraph-java-python-import-resolution/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/002-2026-07-10-gdgraph-java-python-import-resolution/tasks.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/003-2026-07-11-keryx-harness-w1-decisions/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/004-2026-07-11-keryx-harness-w2-taskmanager/acceptance-criteria.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "i18n-key \"version\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 5398 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/059-2026-07-20-opentui-shell-spike/report.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/068-2026-07-20-opentui-grok-layout/acceptance-criteria.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/068-2026-07-20-opentui-grok-layout/description.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/068-2026-07-20-opentui-grok-layout/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/068-2026-07-20-opentui-grok-layout/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/069-2026-07-20-opentui-fullscreen/acceptance-criteria.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/075-2026-07-20-opentui-layout-shrink/acceptance-criteria.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/075-2026-07-20-opentui-layout-shrink/description.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/075-2026-07-20-opentui-layout-shrink/flow.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/075-2026-07-20-opentui-layout-shrink/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/075-2026-07-20-opentui-layout-shrink/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/079-2026-07-20-opentui-toasts/acceptance-criteria.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/079-2026-07-20-opentui-toasts/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/109-2026-07-21-tui-transcript-blocks-toggle-collapsible/acceptance-criteria.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/109-2026-07-21-tui-transcript-blocks-toggle-collapsible/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/109-2026-07-21-tui-transcript-blocks-toggle-collapsible/flow.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/109-2026-07-21-tui-transcript-blocks-toggle-collapsible/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/109-2026-07-21-tui-transcript-blocks-toggle-collapsible/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/109-2026-07-21-tui-transcript-blocks-toggle-collapsible/tasks.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/112-2026-07-21-o-1-o-2-opentui-renderer-for-chat-mode-g/flow.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/112-2026-07-21-o-1-o-2-opentui-renderer-for-chat-mode-g/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/121-2026-07-21-tui-dim-collapsible-thought-blocks-fix-a/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/121-2026-07-21-tui-dim-collapsible-thought-blocks-fix-a/description.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/121-2026-07-21-tui-dim-collapsible-thought-blocks-fix-a/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/121-2026-07-21-tui-dim-collapsible-thought-blocks-fix-a/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/162-2026-08-16-tui-clickable-subagent-list-and-inspecto/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/170-2026-08-18-tui-queue-dock-move-queue-off-transcript/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/170-2026-08-18-tui-queue-dock-move-queue-off-transcript/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/173-2026-08-19-background-shell-jobs-run-in-background-/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/173-2026-08-19-background-shell-jobs-run-in-background-/journal.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/251-2026-09-11-k-012-a-refused-keryx-shell-start-never-/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/257-2026-09-11-skill-quality-gate/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/261-2026-09-12-pii-ssn-has-the-same-identifier-fragment/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/263-2026-09-15-background-task-execution-p0-every-shell/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/266-2026-09-16-tui-boot-animation-scrollable-sidebar-ve/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/266-2026-09-16-tui-boot-animation-scrollable-sidebar-ve/description.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/266-2026-09-16-tui-boot-animation-scrollable-sidebar-ve/plan.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/269-2026-09-18-opentui-shell-ux-and-layout-remediation-/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/270-2026-09-19-tui-provider-and-search-provider-wizards/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/271-2026-09-19-agent-bus-p0-session-lease-so-two-shells/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/276-2026-09-19-shell-split-p1-audit-inventory/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/277-2026-09-19-shell-split-p2-behavioural-audits/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/279-2026-09-20-agent-bus-p5-wiki-architecture-page-cli-/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/287-2026-09-22-acp-live-client-fixes-real-provider-by-d/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/289-2026-09-22-flow-owner-and-signed-completion/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/291-2026-09-22-governance-report-spend-confirmations-si/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/293-2026-09-22-flow-ac-update-amend-a-criterion-s-text-/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/294-2026-09-23-command-registry-descriptors-still-descr/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/295-2026-09-23-scheduled-agent-tasks-from-the-shell-and/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/flows/296-2026-09-23-keryx-shell-keep-saved-provider-keys-out/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 530 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/keryx-dashboard.html",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/canonical-findings.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/consolidated-findings.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/findings.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/raw/review-layout-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/raw/review-testing-practices-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/report.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/slices/slice-02.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r02/slices/slice-04.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r02/slices/slice-09.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r02/slices/slice-10.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r04/raw/review-layout-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r04/slices/slice-03.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r04/slices/slice-12.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch-r04/slices/slice-13.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch/slices/slice-05.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-branch/slices/slice-06.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-feat-desktop-review-v2-stage0/raw/review-frontend-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-feat-desktop-review-v2-stage0/raw/review-logic-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-feat-desktop-review-v2-stage0/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-feat-desktop-review-v2-stage0/slices/slice-01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/prior_findings.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-architecture-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-architecture-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-backend-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-backend-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-clean-code-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-clean-code-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-frontend-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-frontend-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-layout-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-layout-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-logic-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-logic-w5.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-pr-contract-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-regression-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-regression-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-security-code-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-security-code-w5.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-style-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-style-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-ui-ux-w1.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/raw/review-ui-ux-w2.txt",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/scope.json",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/slices/slice-01.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/slices/slice-02.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": ".metaproject/reviews/2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1294-r02/slices/slice-04.diff",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "apps/hub-web/src/features/context.tsx",
+      "source": "text-link",
+      "reason": "text-hub",
+      "detail": "css-class \"flex-wrap\" (changed in apps/hub-web/src/features/context.tsx) is mentioned by 132 files, over the 20-file hub limit; its consumers are not followed one by one"
+    },
+    {
+      "file": "src/hub/git-delivery.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {CodeRevision} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/work/execution.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sha256} from src/hub/domain.ts; changed: {hubMutate}"
+    },
+    {
+      "file": "src/hub/work/handlers-attempts.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Principal} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/hub/work/participant.authorization.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Principal} from src/hub/contracts.ts; changed: {ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse}"
+    },
+    {
+      "file": "src/commands/agents-external.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {VERSION} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "apps/hub-web/tests/remote-runs.case.tsx",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/contracts.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {RunsView} from apps/hub-web/src/features/remote.tsx; changed: {MachinesView}"
+    },
+    {
+      "file": "src/commands/approvals.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {groupUsage} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/permissions-command.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {groupUsage} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/skills-references.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {knownSubcommandsFor} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/skills-remove.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/hub.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {knownSubcommandsFor} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/hub/remote-v2/budgets.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/domain.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {loadHubConfig} from src/hub/server.ts; changed: {createHubApplication, startHub}"
+    },
+    {
+      "file": "src/tui/quick-start-modal.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/hub/connector.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {QUICK_START_COMMAND, createQuickStartSender, isQuickStartCommand} from src/tui/quick-start-command.ts; changed: {ResolveQuickStartOptions, resolveQuickStartSender}"
+    }
+  ],
+  "unresolved": [
+    {
+      "file": "docs/docs/cli-reference.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/requirements/hub-context-watch/usage.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/requirements/hub-mcp/specification.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/specification.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/requirements/hub-work-management/openapi.json",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/requirements/team-hub-prototype/connector.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/requirements/team-hub-prototype/specification.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "src/hub/web-assets.generated.ts",
+      "reason": "excluded-by-pre-filter",
+      "detail": "generated: filename ends with \".generated.ts\" — not seeded, on the same rule scope A drops it by"
+    }
+  ],
+  "counts": {
+    "changedFilesSeen": 32,
+    "changedFilesResolved": 24,
+    "changedFilesUnresolved": 8,
+    "candidates": 160,
+    "retained": 40,
+    "droppedByCap": 40,
+    "droppedByPreFilter": 0,
+    "droppedUnrelatedSymbol": 36,
+    "droppedHubDamped": 0,
+    "droppedTextHub": 148,
+    "droppedTestConsumer": 80,
+    "textLinksAdded": 13,
+    "relatedTestsAdded": 2,
+    "testsRetained": 0,
+    "hopHistogram": {
+      "1": 40
+    }
+  },
+  "graph": {
+    "nodes": 4851,
+    "edges": 18704
+  },
+  "reach": {
+    "mode": "symbol",
+    "seeds": [
+      {
+        "file": "apps/hub-web/src/features/context.tsx",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the head source did not parse"
+      },
+      {
+        "file": "apps/hub-web/src/i18n/context.en.ts",
+        "names": [
+          "default"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: default"
+      },
+      {
+        "file": "apps/hub-web/src/i18n/context.ru.ts",
+        "names": [
+          "default"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: default"
+      },
+      {
+        "file": "apps/hub-web/tests/context.case.tsx",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/commands/hub-import-scan.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/commands/hub-import-scan.ts",
+        "names": [
+          "createHubImportScanner"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: createHubImportScanner"
+      },
+      {
+        "file": "src/commands/hub.ts",
+        "names": [
+          "hubCommand"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: hubCommand"
+      },
+      {
+        "file": "src/hub/client-command.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/client-command.ts",
+        "names": [
+          "hubCommand"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: hubCommand"
+      },
+      {
+        "file": "src/hub/client-main.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/connector.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/connector.ts",
+        "names": [
+          "HubConnector",
+          "HubDocumentScanner",
+          "HubImportResult",
+          "HubWithheldDocument",
+          "snapshotTrackedFiles"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: HubConnector, HubDocumentScanner, HubImportResult, HubWithheldDocument, snapshotTrackedFiles"
+      },
+      {
+        "file": "src/hub/context-sync.ts",
+        "names": [
+          "mergeContext",
+          "readContext"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: mergeContext, readContext"
+      },
+      {
+        "file": "src/hub/context-watch.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/contracts.ts",
+        "names": [
+          "ContextResponse",
+          "HubDocument",
+          "HubDocumentKind",
+          "ImportRequest",
+          "ImportResponse"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: ContextResponse, HubDocument, HubDocumentKind, ImportRequest, ImportResponse"
+      },
+      {
+        "file": "src/hub/document-kinds.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/document-kinds.ts",
+        "names": [
+          "HUB_DOCUMENT_KINDS",
+          "HUB_IMPORT_ROOTS",
+          "HubImportRoot",
+          "importKindForPath",
+          "isHubDocumentKind"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, HubImportRoot, importKindForPath, isHubDocumentKind"
+      },
+      {
+        "file": "src/hub/domain.ts",
+        "names": [
+          "hubMutate"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: hubMutate"
+      },
+      {
+        "file": "src/hub/mcp-tools.ts",
+        "names": [
+          "define",
+          "hubMcpDefinitions",
+          "listHubMcpTools",
+          "resolveHubMcpOperation"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: define, hubMcpDefinitions, listHubMcpTools, resolveHubMcpOperation"
+      },
+      {
+        "file": "src/hub/server.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/work/client.ts",
+        "names": [
+          "WorkDocumentVersion",
+          "createWorkClient"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: WorkDocumentVersion, createWorkClient"
+      },
+      {
+        "file": "src/hub/work/openapi.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/hub/work/openapi.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/standard/command-registry.coverage.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      }
+    ],
+    "barrels": [
+      "apps/hub-web/src/api/types.ts",
+      "apps/hub-web/src/features/remote.tsx"
+    ],
+    "textKeys": 8,
+    "textHubs": [
+      {
+        "key": "version",
+        "kind": "i18n-key",
+        "via": "apps/hub-web/src/features/context.tsx",
+        "hits": 5398
+      },
+      {
+        "key": "flex",
+        "kind": "css-class",
+        "via": "apps/hub-web/src/features/context.tsx",
+        "hits": 530
+      },
+      {
+        "key": "flex-wrap",
+        "kind": "css-class",
+        "via": "apps/hub-web/src/features/context.tsx",
+        "hits": 132
+      }
+    ],
+    "textSkipped": 0
+  },
+  "testsToRun": [
+    {
+      "file": "apps/hub-web/tests/auth.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "App",
+        "queryClient"
+      ],
+      "via": "apps/hub-web/src/features/context.tsx"
+    },
+    {
+      "file": "apps/hub-web/tests/breadcrumb.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "App",
+        "queryClient"
+      ],
+      "via": "apps/hub-web/src/features/context.tsx"
+    },
+    {
+      "file": "apps/hub-web/tests/flow-acceptance.fixture.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "FlowsView",
+        "OverviewView"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/global-flows.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "GlobalFlowsView"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/legacy-decision.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "*"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/localization.case.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "default"
+      ],
+      "via": "apps/hub-web/src/i18n/context.en.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/machine-cards.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "MachinesView"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/managed-native-message.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "*"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/project-overview.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "ProjectOverview"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/remote-draft-renewal.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "*"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/remote.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "SessionsView"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/revision-pagination.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "*"
+      ],
+      "via": "apps/hub-web/src/features/context.tsx"
+    },
+    {
+      "file": "apps/hub-web/tests/session-command-outcomes.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "*"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/session-message-delivery.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "SessionDetail"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/session-run-context.case.tsx",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "apps/hub-web/tests/context.case.tsx"
+    },
+    {
+      "file": "apps/hub-web/tests/session-workspace.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "SessionSurface"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/work-server-contract.case.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/workflow-pagination.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "FlowsView"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "apps/hub-web/tests/workflow.case.tsx",
+      "reason": "graph-consumer",
+      "symbols": [
+        "FlowsView",
+        "OverviewView",
+        "ProjectsView"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "scripts/hub-legacy-migration.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/commands/hub-machine.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "hubCommand"
+      ],
+      "via": "src/commands/hub.ts"
+    },
+    {
+      "file": "src/commands/hub-update.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "hubCommand"
+      ],
+      "via": "src/commands/hub.ts"
+    },
+    {
+      "file": "src/hub/admission-regression.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/agent-credentials.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubDocument"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/context-watch.process.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubConnector"
+      ],
+      "via": "src/hub/connector.ts"
+    },
+    {
+      "file": "src/hub/delivery-queue.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "hubMutate"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/legacy-artifacts.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "hubMutate"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/legacy-flow-pins.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubState"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/legacy-review-migration.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/legacy-review.http.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "ImportResponse"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/mcp.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "ImportResponse"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/mutation-queue-http.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/mutation-queue.http.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/admission-limits.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubState",
+        "HubStore",
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/admission-state.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubState"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/auth-before-body.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/backup.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/control-expiry.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/delivery-expiry.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/frame-admission.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/message-delivery.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/migration-integrity.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/migration.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/outbox.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "startHub"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/overload.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/results.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/retention.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/remote-v2/transport.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "startHub"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/review-bundle.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "hubMutate"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/review-guide.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubDocument"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/revision-summary.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication",
+        "startHub"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/server.security.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication",
+        "startHub"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/server.sso.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/store.incremental.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/store.projections.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/web.sso.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createHubApplication"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/work/cli.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runWorkCommand"
+      ],
+      "via": "src/hub/connector.ts"
+    },
+    {
+      "file": "src/hub/work/client.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createWorkClient"
+      ],
+      "via": "src/hub/work/client.ts"
+    },
+    {
+      "file": "src/hub/work/domain.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workCommand",
+        "workRead"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/execution.reconciliation.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/git-observer.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/hub/server.test.ts"
+    },
+    {
+      "file": "src/hub/work/http.contract.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createWorkClient"
+      ],
+      "via": "src/hub/work/client.ts"
+    },
+    {
+      "file": "src/hub/work/http.projections.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createWorkClient"
+      ],
+      "via": "src/hub/work/client.ts"
+    },
+    {
+      "file": "src/hub/work/http.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "matchesWorkSchema"
+      ],
+      "via": "src/hub/work/openapi.ts"
+    },
+    {
+      "file": "src/hub/work/legacy.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "hubMutate"
+      ],
+      "via": "src/hub/domain.ts"
+    },
+    {
+      "file": "src/hub/work/observer-http.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "matchesWorkSchema"
+      ],
+      "via": "src/hub/work/openapi.ts"
+    },
+    {
+      "file": "src/hub/work/quick-start.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workRead"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/review-guide.creation.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubDocument"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/storage.fast-start.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workRepository"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/storage.incidents.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workRead"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/storage.incremental.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workRepository"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/storage.lifecycle.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workCommand",
+        "workRead"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/storage.scenarios.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "workRead"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/storage.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "HubStore",
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/hub/work/validation.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "validateWorkCommand",
+        "validateWorkRecord"
+      ],
+      "via": "src/hub/work/openapi.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/access.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "MachineContextSync"
+      ],
+      "via": "src/hub/connector.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.lifecycle.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "openHubStore"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "ContextResponse",
+        "HubDocument",
+        "HubDocumentKind",
+        "ImportRequest",
+        "ImportResponse"
+      ],
+      "via": "src/hub/contracts.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/context-native.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "MachineContextSync"
+      ],
+      "via": "src/hub/connector.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/context.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "*"
+      ],
+      "via": "src/hub/connector.ts"
+    }
+  ],
+  "testCommand": "bun test"
+}

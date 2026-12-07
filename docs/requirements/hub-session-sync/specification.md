@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.2.0
+Version: 0.3.1
 
 Status: spec ready; implementation started 2026-12-07. Every surface below is
 planned until the phase that delivers it is merged. Statements about
@@ -29,7 +29,7 @@ current behaviour cite the source path they were read from.
 | The project key is the URL-encoded absolute path of the git top level, so it differs per machine and per directory. | `src/session/paths.ts` `projectKeyFromPath` |
 | A fork copies context and archive into a new session, optionally into another checkout, and never copies slate. | `src/session/store.ts` `forkSession` |
 | A checkout is tied to a Hub project by a binding with `url`, `projectId`, `checkoutId` and the name of the environment variable holding the token. | `src/hub/connector.ts` `HubBinding` |
-| Import uploads `openspec/specs`, `openspec/changes` and `.metaproject/wiki` Markdown as kind `wiki` or `spec`; a changed existing document becomes a proposal. | `src/hub/connector.ts` `importDocuments`, `src/hub/contracts.ts` |
+| Starting state, before phase P7: import uploads `openspec/specs`, `openspec/changes` and `.metaproject/wiki` Markdown as kind `wiki` or `spec`, without a secret scan; a changed existing document becomes a proposal. Section 8 records what P7 changes. | `src/hub/connector.ts` `importDocuments`, `src/hub/contracts.ts`, as they were before P7 |
 | A Hub principal has an id, kind, role, optional email, issuer, subject and project list; visibility is per project. The shared operator token resolves to one fixed human principal; a per-person identity exists only for browser sign-in. | `src/hub/contracts.ts` `Principal`, `src/hub/server.ts` |
 | The remote-session contract sends the Hub only operator-facing text, progress and tool summaries, and states "No hidden reasoning". | `docs/requirements/hub-remote-sessions/specification.md` |
 | At least one provider mode rejects a tool-bearing request whose earlier assistant turns lack their replay data. | `src/harness/provider/compat/openai-compat-provider.ts` |
@@ -232,19 +232,155 @@ extension.
 
 ## 8. Shared metaproject kinds
 
-- The document kind set grows from `wiki | spec` to include `memory`, `rule`,
-  `skill` and `decision`. The checkout roots for each kind are fixed in the
-  implementation phase from the module manifests under `.metaproject/modules`,
-  not guessed here.
-- Import keeps its current guarantees: no symlinks, no path escaping the
-  checkout, size and count limits, batches, and a changed existing document
-  becomes a proposal rather than an overwrite.
-- Import adds a secret scan through the existing security module. A document
-  with a finding is not uploaded and is reported by path.
-- Context sync delivers the new kinds into the same local cache and through
-  the same incremental, revision-monotonic merge.
-- Machine-local or generated metaproject data — code graph artifacts, context
-  logs, session-scoped workspaces, flow runtime state — is out of scope.
+Delivery state: phase P7 implements this section in a pull request into the
+package branch. It is not merged and not released; until it is, the rule in the
+header applies and this section describes planned behaviour. The source paths
+below are where the pull request puts it.
+
+### 8.1 Kinds and checkout roots
+
+The document kind set is closed: `wiki | spec | memory | rule | skill |
+decision` (`src/hub/document-kinds.ts`). The Hub import route, the client's
+cache validation and the Hub MCP tool descriptions all read that one list.
+
+Import reads these checkout-relative roots:
+
+| Kind | Checkout root | File types | Source of the root |
+|---|---|---|---|
+| `spec` | `openspec/specs`, `openspec/changes` | `.md` | unchanged from the starting state (section 2) |
+| `decision` | `.metaproject/wiki/decisions` | `.md` | `.metaproject/modules/gdwiki.md` (page type `decision`) |
+| `wiki` | the rest of `.metaproject/wiki` | `.md` | `.metaproject/modules/gdwiki.md` |
+| `memory` | `.metaproject/memory` | `.md` | `.metaproject/modules/memory.md` (canonical Markdown entries) |
+| `rule` | `.metaproject/rules` | `.md`, `.mdc` | `.metaproject/metaproject.json` `paths.rules` |
+| `rule` | `.metaproject/skills/project-rules` | `.md`, `.mdc` | `.metaproject/modules/gdskills.md` |
+| `skill` | the rest of `.metaproject/skills` | `.md` | `.metaproject/metaproject.json` `paths.skills`, `.metaproject/modules/gdskills.md` |
+| `skill` | `.metaproject/project-skills` | `.md` | `.metaproject/metaproject.json` `modules.gdskills.projectSkills` |
+
+- Where roots nest, the longest root a file lies below decides its kind.
+- Only Markdown is uploaded. A file below a root whose extension the kind does
+  not accept is skipped without an error.
+- The roots are fixed in code. They are not read from a checkout's
+  `metaproject.json` at import time, so a project that moved one of these
+  directories is not followed.
+
+### 8.2 What is not uploaded
+
+No import root covers the following, so none of it reaches the Hub:
+
+- everything under `.metaproject/data`: code graph artifacts, context logs,
+  the generated memory catalog and embeddings, the decision journal
+  (`data/decisions/journal.jsonl`), review and security data;
+- `.metaproject/runtime`, `.metaproject/core` (installed engine assets),
+  `.metaproject/flows` (flow runtime state and packages),
+  `.metaproject/reviews`, `.metaproject/jobs`,
+  `.metaproject/context-operations`, `.metaproject/health`,
+  `.metaproject/hooks`;
+- the module configuration JSON files, `.metaproject/metaproject.json`, the
+  module manifests under `.metaproject/modules`, the Markdown files directly
+  in `.metaproject` (including `index.md`), and `.metaproject/hub.json`;
+- non-Markdown files inside the roots: skill contract schemas, scripts and
+  other assets.
+
+A skill therefore arrives as its Markdown instructions only. A skill that
+needs its scripts or schemas to work is not usable from the Hub copy alone.
+
+### 8.3 Guarantees kept from the starting state
+
+A symlink is never followed. A symlink whose path no kind would import (for
+example a non-Markdown helper inside a skill folder) is skipped without an
+error. A symlink at a path that would be imported, and any symlinked
+directory, stops the import with an error naming the path. No path may escape
+the checkout. Also kept: at most 1 MiB per document and
+10,000 documents per import, batches of at most 500 documents and about 8 MiB
+of encoded JSON, and a changed existing document becomes a proposal rather
+than an overwrite (`src/hub/connector.ts` `importDocuments`).
+
+### 8.4 Compatibility
+
+- A document's kind is fixed at its first import. A later import of the same
+  path under another kind is refused with `kind-conflict`
+  (`src/hub/domain.ts`).
+- One exception: a `decision` import for a document the Hub stores as `wiki`
+  is accepted, leaving the stored document, kind and version unchanged, only
+  for paths under `.metaproject/wiki/decisions/`. It is not reclassified. Every
+  other kind change is `kind-conflict`. Only decision pages first imported
+  after this change are stored as `decision`.
+- A Hub that holds only `wiki` and `spec` documents needs no migration and
+  behaves as before.
+- Update order: the Hub first, then the clients. A client that sends the new
+  kinds to a Hub on the previous build is refused with `invalid-kind`; nothing
+  from that request is stored, and the client reports that the Hub must be
+  updated first. There is no fallback to `wiki` and `spec` only.
+- A client older than this change accepts only `wiki` and `spec` in the
+  context it downloads and rejects a context that holds any other kind as
+  `invalid-context`. Such a client re-importing a page already stored as
+  `decision` gets `kind-conflict`. Import the new kinds into a project only
+  after every client that syncs it is updated.
+
+### 8.5 Secret scan
+
+- The scan runs on the client, before any document is uploaded, for every
+  kind including `wiki` and `spec`. All documents are scanned before the first
+  import request is sent.
+- A document with a finding of category secret is not uploaded. A document
+  whose scan throws is not uploaded either.
+- The command prints a JSON result with `imported` (documents uploaded),
+  `proposals` and `withheld`. Each `withheld` entry carries the path, the
+  kind, a reason (`secret-finding` or `scan-failed`) and the ids of the
+  policies that matched. The matched value is never printed or sent. Each
+  withheld document is also listed on standard error.
+- The rest of the import proceeds and the exit code stays 0. A script that
+  must stop on a withheld document has to read `withheld`.
+- The secrets policy is forced on for this scan whatever the project's
+  security configuration says, and a finding of category secret withholds the
+  document whatever action the policy is set to. The entropy detector follows
+  the project's configuration (`backends.entropy`): a project that turned it
+  off keeps it off (`src/commands/hub-import-scan.ts`).
+- The scan covers `keryx hub import`. Documents sent through the Hub web
+  import form or directly to the Hub API are not scanned, because the scan
+  runs on the client.
+- The scan uses the detectors of the security module. Example credentials in
+  a rule or a wiki page can be flagged; such a document is withheld until the
+  text is changed. A secret in a form no detector recognises is not caught.
+- The scan needs the full Keryx installation. The standalone Team Hub client
+  package ships `src/hub` alone, without the security module: there `import`
+  is refused before any document is read, and it is absent from that client's
+  help (`src/hub/client-command.ts`, `src/hub/client-main.ts`).
+
+### 8.6 Sync and readers
+
+- Context sync and watch deliver the new kinds into the same local cache
+  through the unchanged incremental, revision-monotonic merge
+  (`src/hub/context-sync.ts`).
+- The Hub MCP document and context tools name the kinds in their descriptions
+  (`src/hub/mcp-tools.ts`).
+- The managed `keryx:hub` block that sync maintains in a checkout's
+  `.metaproject/index.md` names the kinds the cache holds
+  (`src/hub/connector.ts`). A block written before this change is replaced in
+  place on the next sync.
+- A hosted session's context read returns the full manifest while it fits the
+  32 KiB reply limit. Above it the entries are returned compact (id, path,
+  kind, version). If they still do not fit, the reply carries the entries that
+  fit plus `manifestTruncated: true` and `manifestTotal`. A filter or paging
+  parameter on that read is not part of this phase.
+- The Hub web Documents view filters by kind with an "All" button plus one
+  button per kind present among the loaded documents, in the fixed order spec,
+  wiki, memory, rule, skill, decision. Each document shows its kind's label, in
+  English and Russian. The web import form still offers `spec` and `wiki`
+  only; the other kinds arrive through `keryx hub import`.
+
+### 8.7 Limitation: synced rules and skills are not installed
+
+Synced documents land in the local Hub cache only. Nothing writes them into a
+checkout's `.metaproject`. A rule or skill received from the Hub is readable
+from the cache and through the Hub MCP tools; it does not become an active
+rule or an installed skill in the receiving checkout. Installing them is not
+part of this package.
+
+Decision: an imported `rule` or `skill` document at a new path is stored as
+`unreviewed` and served in context like any other imported page. Nothing
+installs or executes a cached rule or skill. Any future step that installs
+them from the cache must require `approval` to be `accepted`.
 
 ## 9. Phone client
 
@@ -294,7 +430,7 @@ extension.
 | Shell and desktop | Session picker group, commands, sync status indicator. |
 | Shell-profile agent server | Live share to the Hub. |
 | Telegram transport | Link to the Hub session. |
-| Security module | Redaction on upload; secret scan on metaproject import. |
+| Security module | Redaction on upload. Secret scan on metaproject import: the full CLI builds the scanner from the security module (`src/commands/hub-import-scan.ts`) and passes it to the connector, so `src/hub` does not import the security module and the standalone Team Hub client has no scan and no `import` (section 8.5). |
 
 ## 11. Acceptance criteria
 

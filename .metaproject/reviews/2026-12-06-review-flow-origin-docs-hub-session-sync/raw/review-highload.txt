@@ -1,0 +1,65 @@
+STATUS: DONE
+
+## High-Load Review
+Scope: branch feat-/hss-p7-metaproject-kinds-0fe1cf, base aedb4fb5e, head 87b1f021a, diff mode; load profile not provided, concrete triggers used: several checkouts syncing one shared cache, import of up to 10,000 documents, a project holding thousands of shared documents. Slices read in full: slice-01, slice-02 (generated bundle and .metaproject/data not reviewed, per brief). Nothing was run (exec budget 0).
+
+Summary: The change adds document kinds, a client-side scan before upload, and kind-aware cache validation. No new shared mutable state, lock, retry loop, queue, child fan-out or timer is introduced. The scan runs once per document, sequentially, before the first upload request, and uploads the same content object that was scanned, so there is no scan-to-upload window. One info observation on a pre-existing quadratic check that more kinds make larger.
+Stats: blocker 0 | major 0 | minor 0 | info 1
+
+### CLI / Multi-Session
+None detected. Two sessions importing the same project race on `expectedVersion` and the Hub answers 409 (unchanged behaviour). The `keryx:hub` index block rewrite is unchanged in locking: it runs inside `sync()` under the context lock and `replaceContextFile`, and the equal-text early return keeps a repeat sync byte-identical.
+
+### Concurrency & Races
+None detected.
+
+### Resources
+None detected. The import walk and the 1 MiB / 10,000 / 500 / 8 MiB bounds are carried over unchanged; new roots add files to the same bounded set.
+
+### Caching
+None detected.
+
+### Lock Contention
+None detected.
+
+### Async / Queues
+None detected.
+
+### Retry / Timeout / Circuit Breaker
+None detected.
+
+### Idempotency & Distributed Invariants
+None detected. Re-import of an existing path stays a proposal, not a duplicate; the `wiki`/`decision` exception returns the stored document and creates no second row; `kind-conflict` is still refused.
+
+### [F-001] Cache validation is quadratic in document count, and the new kinds raise the count
+- Severity: info
+- File: src/hub/context-sync.ts
+- Pattern: Resources B — unbounded work per sync cycle
+- Failure mode: `validCache` runs `docs.every(doc => manifest.some(...))` over the full merged cache on every sync and every watch cycle (default 15 s), under the cache lock. With rules, skills and memory now shared, a project with a few thousand documents costs millions of comparisons per cycle; at the 10,000-document import cap it is about 10^8. The diff does not add the loop, only more documents to feed it.
+- Fix: index the manifest by id in a `Map` once and look documents up in it.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "No concurrency, resource, queue, retry or idempotency defect introduced by the diff. The scan precedes the first upload and scans the exact bytes uploaded; locking, bounds and proposal-on-change semantics are unchanged. One info on the existing quadratic cache validation growing with more kinds.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/hub/context-sync.ts",
+      "line": null,
+      "quote": "return manifest.length === docs.length && docs.every(doc => manifest.some(entry => entry.id === doc.id && entry.path === doc.path && entry.kind === doc.kind && entry.version === doc.version && entry.contentDigest === doc.contentDigest));",
+      "problem": "validCache checks every document against the whole manifest with a linear scan, so work is quadratic in document count on each sync and watch cycle.",
+      "impact": "A project that now shares rules, skills and memory holds more documents; at a few thousand documents each cycle costs millions of comparisons under the cache lock, about 10^8 at the 10,000-document cap. The loop is not new; the diff makes its input larger.",
+      "suggested_fix": "Build a Map keyed by manifest id once, then check each document with one lookup.",
+      "evidence": "src/hub/context-sync.ts validCache, unchanged context line; mergeContext calls it on every merge and the kind guard in entries() now admits four more kinds.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "location_class": "pre-existing"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 },
+  "slices": ["slice-01", "slice-02"]
+}
+```

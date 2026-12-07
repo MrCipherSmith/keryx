@@ -19,7 +19,7 @@ Reuse existing Hub application/domain operations with the original agent identit
 Provide a fixed tool surface, with discoverable JSON input schemas and meaningful read-only annotations:
 
 - List accessible projects and get a project.
-- List/get Flows, list/get documents (wiki/spec), list revision summaries and get an exact revision, read Flow Evidence, read paginated project history and shared context.
+- List/get Flows, list/get documents (originally `wiki`/`spec`; since the shared metaproject kinds of package `hub-session-sync`, specification section 8, also `memory`, `rule`, `skill` and `decision`; the tool descriptions name the kinds), list revision summaries and get an exact revision, read Flow Evidence, read paginated project history and shared context.
 - Start an already frozen ready Flow, create a Code Revision, attach Evidence to its exact subject, and submit an exact candidate for human review.
 
 All mutations require a caller-supplied bounded operation/idempotency key. Conflicts and invalid arguments remain explicit. Retrying an unchanged operation cannot duplicate it; changed payload with the same key is rejected. Uncertain network outcomes are not automatically retried as new writes. MCP must not expose an arbitrary URL/HTTP method tool.
