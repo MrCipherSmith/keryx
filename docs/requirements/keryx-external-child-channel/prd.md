@@ -1,20 +1,22 @@
 # PRD: Keryx External Child Channel
-Version: 0.4.0
+Version: 0.4.1
 
 ## Problem
 
 A keryx session in Keryx Desktop can start an external agent, and then has no
 way to work with it.
 
-Verified against `feat-release-0.4.61` at e9fea7c3b:
+Verified against `main` at `ba4a0285a` ([evidence/code-facts.md](evidence/code-facts.md)):
 
-- **One answer, then the run is gone.** A run the model starts returns its first
-  turn as the `spawn_subagent` result, and the client closes the tab and kills
-  the process (`startForModel` in `src/acp/shell-delegate.ts`, `finish` in
-  `apps/desktop/src/session/delegateTerminals.ts`). The parent cannot ask a
-  follow-up or correct the child.
+- **One answer, then the run is gone.** A run the model starts is one headless,
+  read-only run through `runExternalChild`, in a disposable worktree that is
+  removed when it ends; its output is the `spawn_subagent` result
+  (`startForModel` in `src/acp/shell-delegate.ts`). The parent cannot ask a
+  follow-up or correct the child, and the child cannot edit files. The model
+  path is offered only to a client that declares the `terminal` capability,
+  although it opens no terminal.
 - **The parent waits on one child at a time.** `startForModel` resolves only
-  when the first turn arrives, the process exits or the timeout fires.
+  when the whole run ends or its timeout fires.
 - **A later answer does not continue the parent.** A turn of an operator's
   `/delegate` run is put in the parent's history as a note, and no turn starts
   (`handOffDelegateResult` in `src/acp/server.ts`).
@@ -25,8 +27,12 @@ Verified against `feat-release-0.4.61` at e9fea7c3b:
 - **The headless runtime is single-shot.** `runExternalChild`
   (`src/harness/external/runtime.ts`) runs one task in a disposable worktree
   and removes it, so nothing is left to continue. The codecs can already build
-  a resume command for `claude`, `codex` and `agy`, but no caller uses it to
-  hold a conversation.
+  a resume command for `claude`, `codex` and `agy`, but no caller runs it: the
+  terminal shell's operator loop builds one and only shows it
+  (`src/tui/external-delivery.ts`).
+- **An idle ACP session cannot be woken.** The ACP server receives no task or
+  bus messages into a turn, keeps no automatic-wake counter, and starts a turn
+  by itself only for Telegram (`src/acp/server.ts`).
 - **There is no common format for a child's work.** The Metaproject contracts
   (`src/gdskills/contracts/`) describe a dispatch and a result for keryx's own
   subagents and need ids only an orchestrator knows. An external agent is
