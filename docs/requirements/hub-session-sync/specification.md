@@ -351,6 +351,33 @@ they do not change a requirement or an acceptance criterion in section 11.
   application-level encryption and can be read by the Hub operator. `keryx hub
   status` and the Hub web application do not state it yet, so the part of
   section 6 and AC-26 that names them is not delivered by this phase.
+- Whose entries a process sends. The outbox stays one per installation
+  (section 3.2), but a sender acts only on the entries of its own checkouts
+  (the one the shell runs in, and each checkout a turn was signalled for) and of
+  a checkout whose binding names the same Hub address and the same token
+  variable. An entry of any other checkout is neither sent nor removed nor
+  waited for by that process, so the token in one environment is never sent to
+  a Hub it was not issued for.
+- Sending by id. `keryx sessions sync <id>` uploads a session only with a
+  record that it is interactive: a summary that states an interactive run mode,
+  an outbox entry, or a sync state. A summary with no run mode and none of the
+  other two is refused as `unconfirmed`; a summary written before the run mode
+  was recorded gets one after the next interactive turn.
+- Binding. `keryx hub session-sync` reads and writes the binding of the
+  checkout root wherever it is run, the one the sender reads. Every write of
+  the binding re-reads the stored file and changes one field, so a submit, a
+  pull or a reconnect that started earlier does not undo a mode change.
+- Outbox writes. Each change of an entry is made under a lock file beside it.
+  When the lock is not free within 1.5 seconds an enqueue is written anyway,
+  so that a turn is never lost, and a failure record or a removal is skipped.
+- Exit. A process that is not interactive (`keryx shell --print`, input that
+  is not a terminal, `keryx acp --profile editor`) starts no sender. When the
+  3 seconds of the exit flush pass with an upload unanswered, that attempt is
+  recorded once as a transport failure with the normal backoff.
+- Stopping early. A bare `keryx sessions sync` stops at the first outcome that
+  holds for the whole checkout (the token, the identity, the project scope, sync
+  disabled on the Hub, a Hub that did not answer) and reports how many queued
+  sessions it did not try; they keep their entries and their attempt counts.
 
 ## 8. Shared metaproject kinds
 

@@ -48,8 +48,9 @@ It does not:
   Do not paste the token into a file in your repository.
 - **A connected checkout.** From the top level of the checkout run
   `keryx hub connect --url https://hub.example.com --project <id>`. Run it at the
-  git top level: the binding is looked up for that directory, and a connection
-  made from a subdirectory is not found.
+  git top level: session sync uses the binding of that directory. A connection
+  made only from a subdirectory is not used, and `keryx hub session-sync` then
+  names the top level and asks you to connect there.
 
 ## Turn it on
 
@@ -67,7 +68,8 @@ keryx hub session-sync off
 
 `keryx hub session-sync` with no argument prints the current mode. The mode is
 stored in the checkout's Hub binding, and connecting the checkout again to the
-same Hub and project keeps it. The command needs no network and no token, and it
+same Hub and project keeps it. The command acts on the top level of the checkout
+wherever in the checkout you run it. It needs no network and no token, and it
 refuses a checkout that is not connected. When you choose `manual` or `auto` it
 repeats the privacy statement in the next section.
 
@@ -107,14 +109,17 @@ recognise would not be removed, so keep secrets out of conversations.
 
 ## The states you will see
 
-`keryx sessions list` has a `SYNC` column, and in `--json` every row has a
-`sync` field. A session that is `failing`, `blocked` or `stopped` also has a
+`keryx sessions list` has a `SYNC` column when at least one listed session has
+a sync state, and in `--json` every row has a `sync` field. A session that is `failing`, `blocked` or `stopped` also has a
 `! sync <state>: <reason>: <last error>` line under its row. The shell where a
 session is open also prints one line, starting `Session sync:`, when that
 session turns `failing`, `blocked` or `stopped`, with the reason, the last error
 and what to do, and one line when it is sent again after such a problem; it says
-nothing for `pending` and `retrying`. The desktop app shows the state of a
-session as a label.
+nothing for `pending` and `retrying`. A problem that was recorded while the
+session was not open in that shell is printed when the session is opened. The
+desktop app shows the state of a session as a label that starts with `Hub sync`
+(`Hub sync pending`, `Hub synced`, `Hub sync blocked` and so on); a problem label
+carries the reason and what to do as its tooltip.
 
 | State | Meaning | What to do |
 |---|---|---|
@@ -160,10 +165,18 @@ keryx sessions sync <id>
 Without an id it sends every session of this project that has unsent history,
 without waiting for a retry delay. With an id it sends that session whether or
 not anything is queued for it, and it tries again a session that stopped at a size
-limit. It prints one result per session (lines appended, history replaced, up to
+limit. A session is sent by id only when Keryx has a record that it is an
+interactive one: it has been synced before, it has history queued, or its last
+turn was interactive. A session whose every turn ran while sync was off has no
+such record until one more turn completes in it with sync on; until then the
+command refuses it and says so. It prints one result per session (lines appended, history replaced, up to
 date, blocked, stopped or failed, with the reason and what to do) and exits with
 a non-zero code when sync is off for the checkout, the session is unknown, or any
-session was not sent. The options and the JSON output are in the
+session was not sent. When one session meets something that holds for the whole
+checkout (a missing or rejected token, sync disabled on the Hub, a Hub that does
+not answer), the command stops there, says how many more sessions were not
+tried, and leaves them queued. A session sent by id that fails with nothing
+queued for it is not retried by itself; the line says to run the command again. The options and the JSON output are in the
 [CLI reference](../cli-reference.md#sessions).
 
 ## Limits
@@ -193,12 +206,24 @@ interactive (input that is not a terminal, or a one-shot prompt). A checkout
 that is not connected to a Hub, or whose mode is `off`, syncs nothing. Only the
 Keryx installation that created a Hub copy writes to it.
 
+## Several checkouts and several Hubs
+
+The queue of unsent history belongs to the Keryx installation, not to one
+checkout, so a running shell also sends what another checkout left queued. It
+does that only for a checkout whose binding names the same Hub address and the
+same token variable as the checkout the shell runs in. History queued for a
+different Hub, or for a binding that names another variable, waits for a shell
+or a `keryx sessions sync` run in its own checkout: a token is never sent to a
+Hub it was not issued for.
+
 ## When the Hub is offline
 
 A turn never waits for the upload. If the Hub cannot be reached, the history
 stays on disk and the session is `retrying`, then `failing` after repeated
 failures; it is tried again at growing delays, and when the Hub is reachable
-again the missed history is sent. A repeated request does not create duplicate
+again the missed history is sent. An exiting shell waits at most 3 seconds for
+the Hub; if the Hub has not answered by then the session shows `retrying` with
+"The process ended before the Hub answered." and is sent by the next shell. A repeated request does not create duplicate
 lines on the Hub.
 
 ## Turn it off for one process
@@ -210,8 +235,10 @@ sync` is a command you run yourself and is not affected.
 
 ## Known limits
 
-- The binding is looked up at the checkout root. A connection made from a
-  subdirectory is not found.
+- The binding is looked up at the checkout root. A connection made only from a
+  subdirectory is not used.
+- `keryx sessions sync <id>` refuses a session that has no record of an
+  interactive turn made with sync on; complete one more turn in it first.
 - There is no restore yet: a Hub copy cannot be opened as a local session on
   this or another machine, and there is no command to list or share the copies.
 - The desktop app shows the sync state of a session but has no control for it;

@@ -1000,6 +1000,26 @@ offers the switch needs both extensions. Two session updates report the state:
 A lost Hub connection never fails a turn. The user guide is
 [Share a Desktop session](../../docs/guides/team-hub-remote-sessions.md#share-a-desktop-session).
 
+#### 3.9.5d Session sync state — `_keryx/session_sync`
+
+The extension `_keryx/session_sync` lets a client show how the copy of a
+`shell`-profile session on the Team Hub stands
+([hub-session-sync](../hub-session-sync/specification.md)). It is read-only: the
+mode is set with `keryx hub session-sync`, and the client has no control for it.
+One session update reports the state:
+
+- `_keryx/session_sync` with `{ sessionSync: { state, reason?, message? } }`,
+  where `state` is `none`, `pending`, `synced`, `retrying`, `failing`, `blocked`
+  or `stopped`, `reason` is a short code and `message` one line for a person.
+  Neither field ever holds a token or a line of history.
+
+It is sent when the state of a held session changes (a turn was queued, an
+upload finished or failed) and again after `session/load`, when the session has
+a state other than `none`. The `editor` profile sends none and runs no sync
+client. The desktop app shows the state as a label that starts with `Hub sync`;
+a `failing`, `blocked` or `stopped` label is focusable and carries `message` as
+its description. A client that does not know the update ignores it.
+
 #### 3.9.6 Advertising
 
 All new methods join `KERYX_ACP_EXTENSION_METHODS` and appear in

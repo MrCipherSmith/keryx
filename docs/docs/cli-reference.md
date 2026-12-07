@@ -395,14 +395,15 @@ keryx sessions list | fork <id> | export <id> | path | sync [<id>] [--json]
 | `fork <id>` | Branch a session: a new session with the same history and `parentSessionId` set to the original. `--title "<t>"` names it, `--json` prints the result as JSON. Writing to the fork never touches its source. |
 | `export <id>` | Emit one session in full, for archiving or review. |
 | `path` | Print the directory sessions are stored under. |
-| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. `--json` prints `{ schemaVersion, project, mode, results, refusal? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
+| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit; a session with no record of an interactive turn (never synced, nothing queued, last turn not interactive) is refused. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. When a session meets something that holds for the whole checkout (the token, the project scope, sync disabled on the Hub, or a Hub that does not answer), the sessions after it are not tried and a last line says how many; they stay queued. `--json` prints `{ schemaVersion, project, mode, results, refusal?, notAttempted? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
 
 The `SYNC` column of `list` is the state of the session's copy on the Team Hub:
 blank (never synced), `pending` (history waits to be sent), `synced`, `retrying`
 (a send failed and is tried again), `failing` (it kept failing; still retried,
 more slowly), `blocked` (something on your side or the Hub's must change first)
 or `stopped` (sync of this session ended: it was deleted on the Hub or reached a
-size limit). A `failing`, `blocked` or `stopped` session has a
+size limit). The column is printed only when at least one listed session has a
+state. A `failing`, `blocked` or `stopped` session has a
 `! sync <state>: <reason>: <last error>` line under its row. In `--json` every
 row carries `sync`: `null`, or `{ state, reason, detail, attempts, at }`.
 
@@ -416,7 +417,11 @@ mode. The token is read from the environment variable the checkout's Hub binding
 names (`KERYX_HUB_TOKEN` unless `keryx hub connect` was given another name); it
 must be a personal token, and its value is never printed or stored by sync. The
 binding is looked up at the checkout root (the git top level), so run
-`keryx hub connect` there: a connection made from a subdirectory is not found.
+`keryx hub connect` there: a connection made only from a subdirectory is not
+used. A running shell also sends history another checkout left queued, but only
+when that checkout is bound to the same Hub address and the same token variable.
+A `keryx shell` run that is not interactive (`--print`, or input that is not a
+terminal) and `keryx acp --profile editor` start no sync client.
 
 Setting the environment variable `KERYX_SESSION_SYNC=off` turns the background
 sync client off for one process, whatever the checkout's mode: a `keryx shell`
