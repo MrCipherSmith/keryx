@@ -9157,7 +9157,11 @@
               "kind": {
                 "enum": [
                   "wiki",
-                  "spec"
+                  "spec",
+                  "memory",
+                  "rule",
+                  "skill",
+                  "decision"
                 ]
               },
               "version": {

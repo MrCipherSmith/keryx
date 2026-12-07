@@ -1,5 +1,5 @@
 # Hub context watch usage and recovery
-Version: 0.1.2
+Version: 0.1.3
 
 Status: implemented and verified in the candidate checkout and packaged client; not a published npm release. Use the verified candidate checkout or packaged client.
 
@@ -22,7 +22,7 @@ Keep the process running in a terminal; Ctrl-C stops it. Closing it stops synchr
 
 ## What changes
 
-Only shared canonical context cache and the invoking checkout's managed index routing block are maintained. Existing wiki/OpenSpec source files, application code and Git state are left alone. Explicitly connected clones/worktrees for the same server/project share the cache but retain distinct checkout IDs. There is no implicit enrollment by matching a Git remote or copying a hint file.
+Only shared canonical context cache and the invoking checkout's managed index routing block are maintained. The cache holds documents of every Hub kind: `wiki`, `spec`, `memory`, `rule`, `skill` and `decision` (package `hub-session-sync`, specification section 8); watch delivers all of them through the same incremental merge. Existing wiki, OpenSpec, memory, rule and skill source files, application code and Git state are left alone: a synced rule or skill stays in the cache and is not installed into the checkout's `.metaproject`. Explicitly connected clones/worktrees for the same server/project share the cache but retain distinct checkout IDs. There is no implicit enrollment by matching a Git remote or copying a hint file.
 
 Events are bounded JSON lines: updated/unchanged indicate a successful cycle; retrying means cached data may be stale; busy means another process owns the cache transaction. The revision, when present, is the last successfully committed cache cursor. No document content or credential belongs in output.
 

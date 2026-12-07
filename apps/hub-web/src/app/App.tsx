@@ -29,6 +29,7 @@ import {
   X,
   Layers,
   Settings2,
+  KeyRound,
 } from "lucide-react";
 import type { Principal, Project } from "../api/types";
 import {
@@ -42,7 +43,7 @@ import {
 } from "../api/client";
 import { useRemoteEvents } from "../api/remote-hooks";
 import { useDraftStore } from "../state/drafts";
-import { HubContext } from "./hub-context";
+import { HubContext, isPerPersonSignIn } from "./hub-context";
 import {
   navigate,
   resetNavigation,
@@ -124,6 +125,11 @@ const SessionsView = lazy(() =>
 const RunsView = lazy(() =>
   import("../features/remote").then((module) => ({ default: module.RunsView })),
 );
+const PersonalTokensView = lazy(() =>
+  import("../features/personal-tokens").then((module) => ({
+    default: module.PersonalTokensView,
+  })),
+);
 function RemoteUpdates({ projectIds }: { projectIds: string[] }) {
   const online = useRemoteEvents(projectIds);
   const { t } = useTranslation("remote");
@@ -182,11 +188,12 @@ const icons: Record<Tab, typeof LayoutDashboard> = {
   machines: Monitor,
   sessions: MessagesSquare,
   runs: Play,
+  tokens: KeyRound,
 };
-function PersonalSettings({ principal }: { principal: Principal }) {
-  const { i18n } = useTranslation();
+function PersonalSettings({ principal, closeMenu }: { principal: Principal; closeMenu: () => void }) {
+  const { i18n, t } = useTranslation();
   const client = useQueryClient();
-  const personal = principal.kind === "human" && !!principal.issuer && !!principal.subject;
+  const personal = isPerPersonSignIn(principal);
   const key = ["personal-settings", principal.id];
   const preferences = useQuery({
     queryKey: key,
@@ -208,6 +215,17 @@ function PersonalSettings({ principal }: { principal: Principal }) {
       <ThemeSelect preferred={preferences.data?.theme} disabled={busy} onSelect={remote ? (theme) => save.mutate({ theme }) : undefined} />
       <Locale disabled={busy} onSelect={remote ? (language) => save.mutate({ language }) : undefined} />
       {save.error ? <span role="alert">{errorMessage(save.error)}</span> : null}
+      <Button
+        variant="secondary"
+        onClick={() => {
+          navigate({ tab: "tokens" });
+          closeMenu();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        <KeyRound size={14} aria-hidden="true" />
+        {t("menu", { ns: "tokens" })}
+      </Button>
     </>
   );
 }
@@ -239,9 +257,12 @@ function Locale({ onSelect, disabled }: { onSelect?: (language: "ru" | "en") => 
     </div>
   );
 }
-function InterfacePreferences({ children }: { children: React.ReactNode }) {
+function InterfacePreferences({ children }: { children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
   const { t } = useTranslation("common");
   const disclosure = useRef<HTMLDetailsElement>(null);
+  const close = () => {
+    if (disclosure.current) disclosure.current.open = false;
+  };
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       const element = disclosure.current;
@@ -264,7 +285,7 @@ function InterfacePreferences({ children }: { children: React.ReactNode }) {
     <summary className="hub-button hub-button-secondary" aria-label={t("interfaceSettings")}>
       <Settings2 size={16} aria-hidden="true" />
     </summary>
-    <div className="workspace-preferences-panel">{children}</div>
+    <div className="workspace-preferences-panel">{typeof children === "function" ? children(close) : children}</div>
   </details>;
 }
 function Brand() {
@@ -340,6 +361,7 @@ function Shell({
     machines: <MachinesView />,
     sessions: <SessionsView />,
     runs: <RunsView />,
+    tokens: <PersonalTokensView />,
   };
   const action = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -364,7 +386,7 @@ function Shell({
   const switchProject = (nextProjectId: string | null) => {
     navigate({
       projectId: nextProjectId,
-      tab: location.tab === "machines" || location.tab === "flows" ? location.tab : "overview",
+      tab: location.tab === "machines" || location.tab === "flows" || location.tab === "tokens" ? location.tab : "overview",
       flowId: undefined,
       machineId: undefined,
     });
@@ -556,7 +578,7 @@ function Shell({
                   </option>
                 ))}
               </Select>
-              <InterfacePreferences><PersonalSettings key={principal.id} principal={principal} /></InterfacePreferences>
+              <InterfacePreferences>{close => <PersonalSettings key={principal.id} principal={principal} closeMenu={close} />}</InterfacePreferences>
               <Button
                 variant="secondary"
                 aria-label={t("refresh")}
@@ -572,7 +594,24 @@ function Shell({
               {error != null && (
                 <Notice tone="error">{errorMessage(error, t)}</Notice>
               )}
-              {projects.isPending ? (
+              {location.tab === "tokens" ? (
+                // Personal tokens are not project-scoped and need nothing from the project list.
+                // Nothing below may replace this page while the tab is open: it holds a value shown once.
+                <>
+                  {projects.error ? (
+                    <Notice tone="error">
+                      {errorMessage(projects.error, t)}{" "}
+                      <Button
+                        variant="secondary"
+                        onClick={() => void projects.refetch()}
+                      >
+                        {t("retry")}
+                      </Button>
+                    </Notice>
+                  ) : null}
+                  <div key={scopeKey + ":tokens"}>{views.tokens}</div>
+                </>
+              ) : projects.isPending ? (
                 <EmptyState>{t("loading")}</EmptyState>
               ) : projects.error ? (
                 <Notice tone="error">
@@ -599,11 +638,7 @@ function Shell({
                 !["flows", "machines"].includes(location.tab) ? (
                 <ProjectsView />
               ) : (
-                <div
-                  key={
-                    scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab
-                  }
-                >
+                <div key={scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab}>
                   <RemoteUpdates
                     projectIds={
                       projects.data?.projects.map((project) => project.id) ?? []

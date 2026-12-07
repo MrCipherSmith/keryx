@@ -24,6 +24,7 @@ Status: draft. Records the 2026-12-06/07 research round and owner decisions.
 | D-13 | Sync runs after every completed turn in `auto`, plus an explicit command. | 2026-12-07 |
 | D-16 | Only interactive shell and desktop sessions sync; unattended, scheduled and external-agent runs never. | 2026-12-07 |
 | D-17 | Implementation starts. Each phase lands as its own pull request into the package branch; the package pull request to the main line is reviewed as a whole at the end. | 2026-12-07 |
+| D-18 | Imported `rule` and `skill` documents are served to every checkout of the project as soon as they are imported, marked `unreviewed`. Nothing installs or executes them; any future installer accepts only documents a person has approved. Serving only after approval, and human-only import, were considered and not taken. | 2026-12-07 |
 
 ## Open decisions
 

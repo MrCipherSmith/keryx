@@ -22,6 +22,15 @@ P1–P3 are the session-sync core and should ship together as the first usable
 result. P4–P6 are the phone client. P7 is independent and gated on its own
 owner decision.
 
+Delivery splits, so that work not blocked by P1 starts early:
+
+- P2a — turn-completed signal and upload serializer (no network); P2b — outbox,
+  sender, commands and client reactions, after P1.
+- P4a — manifest, service worker and mobile layouts of the existing live views
+  (AC-19, AC-20, the existing part of AC-26); P4b — session library and
+  visibility control (AC-31, AC-32, the rest of AC-26), after P2b.
+- P6a — desktop live share (AC-24); P6b — Telegram links (AC-25), after P4b.
+
 ## Phase notes
 
 **P1.** Personal tokens are built first; nothing else in the visibility model
