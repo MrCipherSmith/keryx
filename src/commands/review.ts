@@ -203,6 +203,7 @@ import { withLiveCodexModels } from "./live-codex-models";
 import { detectProviders } from "./select";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
+import { readCallerCatalogue } from "../lib/caller-catalogue";
 import {
   decideDispatchModel,
   type DiscoveredProvider,
@@ -2154,7 +2155,7 @@ export function sessionModelFromArgs(
  */
 function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
   return optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot(env) === undefined
-    && (env.KERYX_REVIEW_SESSION_ID ?? "") !== "";
+    && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
 }
 
 async function tierCatalog(args: string[], session: SessionModelContext): Promise<readonly DiscoveredProvider[]> {
@@ -2204,8 +2205,11 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
   if (session.providerId === "" || session.modelId === "") {
     return [];
   }
+  // `keryx shell` routes from a list it holds in memory and hands it over as a file (`caller-catalogue.ts`).
+  const handed = optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot() === undefined ? readCallerCatalogue() : undefined;
+  if (handed !== undefined) return handed.map(row => ({ ...row, models: [...(row.models ?? [])] }));
   if (readsHostCatalogue(args)) {
-    // Loaded on demand: the loader pulls in the shell's endpoint rule, which this command otherwise never needs.
+    // Loaded on demand: only a command inside a keryx acp session reads the shared catalogue.
     const { loadRoutingProviders, sessionRoutingCatalogue } = await import("./routing-providers");
     return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
       .map(row => ({ ...row, models: [...(row.models ?? [])] }));
