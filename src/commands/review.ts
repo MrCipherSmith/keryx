@@ -204,6 +204,8 @@ import { detectProviders } from "./select";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { readCallerCatalogue } from "../lib/caller-catalogue";
+import { providerClass, resolveChildModel } from "../harness/child/model";
+import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
   decideDispatchModel,
   type DiscoveredProvider,
@@ -1784,7 +1786,8 @@ async function resolveReviewRouting(
   const listed = new Set(catalog.map(provider => provider.name));
   const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env);
   const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
-  const parentAllowed = (_target: ModelRef): boolean => true;
+  // Planning for a session's dispatcher: a model it would refuse a child is not offered here either.
+  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target);
   const policyRevision = routingPolicyRevision(targets, (target) => ({
     credentialsAvailable: credentialsAvailable(target),
     policyAllowed: policyAllowed(target),
@@ -2148,6 +2151,19 @@ export function sessionModelFromArgs(
  * anchor whatever the catalogue contains, so a round that cannot use the answer
  * should not pay for the probe.
  */
+/**
+ * Whether a session's dispatcher would let a read-only child run on `target`: the gates `spawn_subagent` applies to
+ * every candidate (`resolveChildModel`), over the same inputs. The provider is one the host lists (the session's own
+ * when it lists none), it is a provider keryx can classify, and the child's read-only policy permits its class.
+ */
+export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef): boolean {
+  return resolveChildModel(
+    session,
+    { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
+    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass },
+  ).ok;
+}
+
 /**
  * True when this command plans dispatches for a `keryx acp` session and so reads that session's catalogue: the server
  * routes the session's reviewers from the shared provider catalogue, and a plan built from another one can name a

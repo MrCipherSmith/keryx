@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { reviewCommand, runReviewers, sessionModelFromArgs } from "./review";
+import { childModelAuthorized, reviewCommand, runReviewers, sessionModelFromArgs } from "./review";
 import type { StructuredReviewFinding } from "../review/types";
 import { readyResearchFixture } from "../review/research.test-helpers";
 import { replaceRoutingLayer } from "../harness/routing/settings";
@@ -1200,6 +1200,21 @@ test("a category that names its model prints no class: there is none for the dis
   const parsed = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; model_class?: string };
   expect(parsed.model).toMatchObject({ provider: "ollama", model: "llama3.2" });
   expect(parsed.model_class).toBeUndefined();
+});
+
+test("a plan offers only the models the session's dispatcher would let a child run on", () => {
+  const session = { providerId: "anthropic", modelId: "session-model" };
+  const listed = new Set(["anthropic", "ollama", "made-up-provider"]);
+  // Listed by the host and known to keryx: a network provider and the local one.
+  expect(childModelAuthorized(session, listed, { providerId: "anthropic", modelId: "other-model" })).toBe(true);
+  expect(childModelAuthorized(session, listed, { providerId: "ollama", modelId: "local-model" })).toBe(true);
+  // Not listed by the host: the dispatcher has no grant for it.
+  expect(childModelAuthorized(session, listed, { providerId: "gemini", modelId: "model" })).toBe(false);
+  // Listed, but not a provider keryx can classify: denied on the child path whatever the catalogue says.
+  expect(childModelAuthorized(session, listed, { providerId: "made-up-provider", modelId: "model" })).toBe(false);
+  // A host that lists nothing still runs children on its own provider, and on no other.
+  expect(childModelAuthorized(session, new Set(), session)).toBe(true);
+  expect(childModelAuthorized(session, new Set(), { providerId: "ollama", modelId: "local-model" })).toBe(false);
 });
 
 test("the routing review category is the canonical selection, not the relative tier", async () => {
