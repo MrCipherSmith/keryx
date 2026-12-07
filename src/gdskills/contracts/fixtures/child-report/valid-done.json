@@ -1,0 +1,39 @@
+{
+  "contract_version": "1.0.0",
+  "status": "DONE",
+  "summary": "Parsed the flag; the writer is next.",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "status": "met",
+      "evidence": "bun test src/cli.test.ts passed"
+    }
+  ],
+  "done": [
+    "Added --dry-run to the parser"
+  ],
+  "next": [],
+  "changed_files": [
+    {
+      "path": "src/cli.ts",
+      "change": "modified",
+      "why": "new flag"
+    }
+  ],
+  "commits": [
+    {
+      "sha": "abc1234",
+      "subject": "Parse --dry-run"
+    }
+  ],
+  "verification": [
+    {
+      "command": "bun test src/cli.test.ts",
+      "outcome": "passed",
+      "exit_code": 0
+    }
+  ],
+  "findings": [],
+  "questions": [],
+  "blockers": []
+}

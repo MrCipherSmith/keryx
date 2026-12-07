@@ -1,0 +1,35 @@
+{
+  "contract_version": "1.0.0",
+  "status": "IN_PROGRESS",
+  "summary": "Parsed the flag; the writer is next.",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "status": "partial",
+      "evidence": "src/cli.ts:42"
+    }
+  ],
+  "done": [
+    "Added --dry-run to the parser"
+  ],
+  "next": [
+    "Skip writes under --dry-run"
+  ],
+  "changed_files": [
+    {
+      "path": "src/cli.ts",
+      "change": "modified",
+      "why": "new flag"
+    }
+  ],
+  "commits": [
+    {
+      "sha": "XYZ",
+      "subject": "bad"
+    }
+  ],
+  "verification": [],
+  "findings": [],
+  "questions": [],
+  "blockers": []
+}

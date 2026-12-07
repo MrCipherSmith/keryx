@@ -1,5 +1,5 @@
 # Specification: Keryx External Child Channel
-Version: 0.4.0
+Version: 0.4.1
 
 Status: **draft — not implemented**. Every name below is proposed unless the
 text says it exists today and cites the file.
@@ -349,6 +349,11 @@ Rules:
   out of scope. A parent judges every child by the same fields.
 - **Versioned.** Each document carries `contract_version`. A version keryx
   does not know is refused, not guessed at.
+- **An envelope is consistent with itself.** `report_valid: true` carries the
+  report and neither `report_errors` nor `raw_text`; `report_valid: false`
+  carries `report: null` and the errors. The schema enforces both (0.4.1).
+- **Out of scope is a path prefix.** An entry of `scope.paths_out` names a
+  file, or a directory and everything under it; there are no globs (0.4.1).
 
 ## 6. Delivery
 

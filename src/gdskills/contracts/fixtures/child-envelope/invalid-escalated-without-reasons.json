@@ -1,0 +1,77 @@
+{
+  "contract_version": "1.0.0",
+  "child": {
+    "name": "claude-1",
+    "run_id": "run-1",
+    "agent": "claude-cli",
+    "tier": "gated",
+    "branch": "keryx/child/ab12/claude-1"
+  },
+  "turn": 3,
+  "kind": "turn",
+  "report_valid": true,
+  "report": {
+    "contract_version": "1.0.0",
+    "status": "DONE",
+    "summary": "Parsed the flag; the writer is next.",
+    "acceptance": [
+      {
+        "id": "AC1",
+        "status": "met",
+        "evidence": "bun test src/cli.test.ts passed"
+      }
+    ],
+    "done": [
+      "Added --dry-run to the parser"
+    ],
+    "next": [],
+    "changed_files": [
+      {
+        "path": "src/cli.ts",
+        "change": "modified",
+        "why": "new flag"
+      }
+    ],
+    "commits": [
+      {
+        "sha": "abc1234",
+        "subject": "Parse --dry-run"
+      }
+    ],
+    "verification": [
+      {
+        "command": "bun test src/cli.test.ts",
+        "outcome": "passed",
+        "exit_code": 0
+      }
+    ],
+    "findings": [],
+    "questions": [],
+    "blockers": []
+  },
+  "measured": {
+    "duration_ms": 42000,
+    "tool_calls": 7,
+    "new_commits": 1,
+    "commits_ahead": 1,
+    "files_changed": 1,
+    "dirty": false,
+    "permission_requests": 2,
+    "permission_denials": 0,
+    "cost_usd": 0.12
+  },
+  "signals": {
+    "no_change": false,
+    "consecutive_no_change": 0,
+    "repeated_report": false,
+    "acceptance_regressed": [],
+    "claims_mismatch": [],
+    "out_of_scope_paths": []
+  },
+  "escalation": {
+    "escalated": true,
+    "reasons": [],
+    "auto_continued_turns": 0
+  },
+  "timestamp_utc": "2026-12-07T10:00:00Z"
+}

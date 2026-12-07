@@ -5,6 +5,10 @@ import { packageAssetRoot } from "../lib/package-assets";
 
 export type ContractName =
   | "agent-event"
+  | "child-envelope"
+  | "child-message"
+  | "child-report"
+  | "child-task"
   | "flow-orchestrator-input"
   | "review-pr-feedback-input"
   | "review-pr-feedback-output"
@@ -157,6 +161,17 @@ export type JsonSchema = {
    */
   not?: JsonSchema;
   minLength?: number;
+  /**
+   * Upper bound on a string length, exactly one matching branch, and distinct
+   * array items. Added with the four managed-child contracts
+   * (`child-task`, `child-message`, `child-report`, `child-envelope`), which
+   * use all three: bounded free text everywhere, `report: oneOf [report, null]`
+   * on the envelope, and a set of escalation reasons. Implemented here rather
+   * than dropped from those schemas, for the reason `maxItems` above gives.
+   */
+  maxLength?: number;
+  oneOf?: JsonSchema[];
+  uniqueItems?: boolean;
   pattern?: string;
   // Conditional application. Added for the `class_scope` rule on
   // `review-finding`, where a requirement depends on `severity`.
@@ -194,6 +209,50 @@ export const CONTRACTS: ContractInfo[] = [
       kind: "none",
       reason:
         "Events are appended by whichever agent is running, in that agent's own runtime. No keryx process sits between the emitter and the log, so there is no point at which a malformed event could be refused rather than written.",
+    },
+  },
+  {
+    name: "child-envelope",
+    fileName: "child-envelope.schema.json",
+    description:
+      "keryx's record of every ended turn of a managed external child: identity, how the turn ended, the validated report, what keryx measured, and the escalation decision.",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
+    },
+  },
+  {
+    name: "child-message",
+    fileName: "child-message.schema.json",
+    description:
+      "Follow-up message to a managed external child from the parent, the operator or keryx (continue, correct, answer, extend, wrap_up, repair).",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
+    },
+  },
+  {
+    name: "child-report",
+    fileName: "child-report.schema.json",
+    description:
+      "Report a managed external child ends every turn with: status, every acceptance criterion by id, steps, changes, verification, findings, questions, blockers.",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
+    },
+  },
+  {
+    name: "child-task",
+    fileName: "child-task.schema.json",
+    description:
+      "Brief a managed external child is started with: role, objective, acceptance criteria, scope, deliverable, reporting.",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
     },
   },
   /**
@@ -514,6 +573,33 @@ async function validateValue(
     }
   }
 
+  if (schema.oneOf !== undefined) {
+    let matches = 0;
+    for (const branch of schema.oneOf) {
+      const probe: ValidationError[] = [];
+      await validateValue(value, branch, valuePath, probe, rootSchema, schemaCache);
+      if (probe.length === 0) matches += 1;
+    }
+    if (matches !== 1) {
+      errors.push({
+        path: valuePath,
+        message: `Expected exactly one oneOf branch to match, ${matches} matched`,
+      });
+    }
+  }
+
+  if (Array.isArray(value) && schema.uniqueItems === true) {
+    const seen = new Set<string>();
+    for (const [index, item] of value.entries()) {
+      const key = JSON.stringify(item);
+      if (seen.has(key)) {
+        errors.push({ path: `${valuePath}[${index}]`, message: "Expected unique array items" });
+        break;
+      }
+      seen.add(key);
+    }
+  }
+
   if (typeof value === "number" && schema.minimum !== undefined && value < schema.minimum) {
     errors.push({
       path: valuePath,
@@ -591,6 +677,13 @@ async function validateValue(
       errors.push({
         path: valuePath,
         message: `Expected string length >= ${schema.minLength}`,
+      });
+    }
+
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+      errors.push({
+        path: valuePath,
+        message: `Expected string length <= ${schema.maxLength}`,
       });
     }
 

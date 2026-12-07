@@ -1,0 +1,17 @@
+{
+  "contract_version": "1.0.0",
+  "kind": "extend",
+  "body": "Also cover the Windows path.",
+  "acceptance_criteria": {
+    "add": [
+      {
+        "id": "AC3",
+        "text": "Backslash paths are accepted"
+      }
+    ],
+    "drop": [
+      "AC2"
+    ]
+  },
+  "origin": "operator"
+}
