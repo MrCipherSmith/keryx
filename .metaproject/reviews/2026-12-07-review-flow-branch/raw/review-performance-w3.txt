@@ -1,0 +1,37 @@
+STATUS: DONE
+
+## Performance Review (wave 3, slice-03: src/acp/*)
+
+Unshared default path: the per-update work added to a turn is one string compare plus, for an assistant text chunk, a length read, a slice and a concatenation into a preview capped at 32 KiB + 512 per tool-call segment. Nothing is serialized, copied or sent. An ask while no session is shared costs one Map lookup in `present` and one small object for `approval`. `hub-share.ts` is loaded by a dynamic import on the first opt-in only. A release costs one Map lookup. The shared poll runs once per interval, not once per token or update.
+
+Shared path: each poll reads `state.history` by reference and cuts it with `slice(-1000)`. The Hub message list is capped at 100 messages, 256 KiB and 32 KiB per message; the preview is capped at 32 KiB and the approval summary at 4 KiB. The wire body is therefore bounded and does not grow with session length. Poll interval 1.5 s, 0.5 s while streaming; the same transport as the terminal. Only the 1000-entry window scan and redaction are repeated whether or not the history changed; this is the transport's existing behaviour, unchanged by the diff.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "No blocker, major or minor. Unshared turn hot paths gain only a constant-time preview append bounded at about 32.5 KB per segment; shared polls are bounded by the transport's own limits and do not grow with session length.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "PERF-W3-001",
+      "severity": "info",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "appendHubPreview(turn, update.content.text)",
+      "problem": "Every agent text chunk of every turn appends to turn.hubPreview whether or not the session is shared; the buffer is allocated at turn start (hubPreview: \"\") and reset on each tool_call.",
+      "impact": "Per chunk: a length read, a slice and a concat. Memory is bounded at messageBytes + 512 UTF-16 units per segment. Not measurable on a turn; noted only because the default path pays for a feature that is off.",
+      "suggested_fix": "Optional: skip the append while hubShares.state(sessionId) is \"off\". The share would then show no preview for the turn in progress when it is switched on mid-turn, so keep it as is unless a measurement says otherwise.",
+      "evidence": "src/acp/server.ts turnUpdates: tool_call sets turn.hubPreview = \"\", agent_message_chunk calls appendHubPreview; src/acp/hub-share.ts appendHubPreview returns early once remaining <= 0.",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "dedupe_key": "perf-hub-preview-unconditional",
+      "publication": "omit"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+
+### Clean Areas
+Per-token and per-update work when unshared; history copies (none: by reference, window cut in the transport); poll interval and body size; event-loop work in the ask path (exactSummary runs per ask and only when shared; its size check precedes the redaction); timers (release timer unref'd and cleared; share timer unref'd); listeners (abort listener once, closed in finally); lazy transport import; unbounded collections (entries deleted on state off, approvals deleted on close).
+Not verified: no timing run (exec_budget_s 0); poll cost of a 1000-entry history is reasoned from the limits, not measured.

@@ -65,6 +65,7 @@ local push endpoint; a real device is an owner trial.
 
 **P6.** The desktop share reuses the terminal's share protocol from the
 shell-profile agent server; the desktop UI gets only the switch and the state.
+P6 is delivered in two parts; the desktop live share (AC-24) is the first.
 
 **P7.** Fix the checkout roots per kind from the module manifests first, then
 extend import and context sync.

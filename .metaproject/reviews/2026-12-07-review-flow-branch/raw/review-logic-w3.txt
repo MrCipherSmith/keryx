@@ -1,0 +1,97 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "slices": ["slice-03"],
+  "summary": "Wave 3 (agent server). The approval race is sound: one ProjectedDecision per ask, a Hub answer can reach only allow_once/reject_once, every order (desktop first, Hub first, turn cancelled, share closed mid-ask, lease lost) settles once and the tool call runs or is denied exactly once; no path runs a call after a denial. hub on/off in flight, session release, session/load of a held session and server stop close the share and report off. Two defects in how a Hub-origin turn is hosted: it is not drained when the connection ends, so its transcript is dropped (major); and its start is invisible to the desktop's busy guard during the pre-slot await (minor, pre-existing window with a new actor). The acceptance criteria AC1-AC5 and AC8 are implemented in this slice; AC6's desktop half and AC9 are outside it.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "submit: (sessionId, text) => handleSessionPrompt({ sessionId, prompt: [{ type: \"text\", text }] }, { source: \"hub\", text }),",
+      "problem": "A turn started from a Hub message is a detached promise: it is never added to `inflight`, the set the connection end drains before it tears sessions down. On stdin EOF (desktop app quit) and on shutdown, `activeTurns` are aborted, then `while (inflight.size > 0)` / `within(Promise.allSettled([...inflight]))` wait only for client-dispatched handlers, then `teardownSession` runs `registry.release(sessionId)` synchronously. The Hub turn unwinds after that: `registry.canPersist(sessionId)` is false for a released session, so `handleSessionPrompt` takes the lease-lost branch (`refuse(... session-lease-lost)`) and never reaches `persistHistory`.",
+      "impact": "Trigger: a Hub-started turn is running and the desktop closes the connection or keryx acp is stopped. Outcome: the whole turn (the Hub user's message, the assistant text and tool results so far) is missing from the stored transcript although its tool calls may already have changed files and the Hub was shown that message; no `turn-completed` sync signal is emitted. The same turn started by `session/prompt` is drained and persisted (the fix recorded as PR #1213 LOGIC-W8-001 in the comment above the drain), so the Hub path reintroduces that defect for its own turns. The rejection is only written to stderr by the share's `.catch`.",
+      "suggested_fix": "Track the Hub-origin promise the way `dispatch` tracks a handler: in the `submit` dependency, `const task = handleSessionPrompt(...); inflight.add(task); void task.finally(() => inflight.delete(task)).catch(() => undefined); return task;` (or a small `trackTurn` helper used by both remote origins), so EOF and shutdown wait for it before `teardownSession`. Add a test: Hub message starts a gated turn, `h.end()`, reload the session from disk and expect the Hub user's message in its history.",
+      "evidence": "src/acp/server.ts:608 (submit dep, promise returned to hub-share.ts which only `.catch(...).finally(...)`s it); src/acp/server.ts:3765-3775 (`inflight` filled only by `dispatch`); :3837 and :3855-3857 (drains `inflight` only); :3871 + :1105-1118 (`teardownSession` -> `registry.release`); src/acp/session.ts:231-234 (`canPersist` false once the entry is gone); src/acp/server.ts:3050-3058 (refuse instead of `persistHistory` at :3059). Not executed (exec_budget_s: 0); derived by reading.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "hub-origin-turn-not-drained-at-connection-end",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/acp/server.ts:608 (Hub origin, new in this diff: not tracked)",
+          "src/acp/server.ts:445-446 (Telegram origin, pre-existing: `void task.catch(...)`, not tracked)",
+          "src/acp/server.ts:3767-3774 (client `session/prompt` via dispatch: tracked, correct)"
+        ],
+        "enumeration_method": "keryx ctx rg for every caller of `handleSessionPrompt` with an origin argument and for `inflight.add` in src/acp/server.ts: three starters of a turn (dispatch, Telegram onInput, Hub submit), one writer of `inflight`."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/acp/hub-share.ts",
+      "line": null,
+      "quote": "entry.starting = true;",
+      "problem": "`entry.starting` makes the Hub see the session as busy between accepting a message and the turn taking its slot, but nothing on the desktop side reads it. `handleSessionPrompt` checks `refuseIfBusy` (`activeTurns.has`) and only sets `activeTurns` after `await loadLinkedProjectsPromptBlock(...)`; a client `session/prompt`, a held `session/load` or a `/compact` slot arriving inside that await passes the busy guard beside the Hub turn. The second `activeTurns.set` overwrites the first slot, both turns write `state.history`, and the overwritten turn's `finally` skips its cleanup, including the `_keryx/hub_share/turn` `finished` update.",
+      "impact": "The window is one file-read await and the journal records the gap as known and not changed (Telegram lines and two quick desktop prompts already share it), so this is filed as pre-existing; the diff adds a third, independent initiator of it. No change is required for this phase; it costs whoever next reads the comment at server.ts:2714-2718, which states the prologue has no await.",
+      "suggested_fix": "Reserve the slot before the first await (set `activeTurns` right after `refuseIfBusy`, or move the linked-projects load after the slot is taken), which closes it for all three origins and makes `entry.starting` unnecessary.",
+      "evidence": "src/acp/server.ts:2719-2720 (guards), :2815 (`await loadLinkedProjectsPromptBlock`), slot set after it; src/acp/server.ts:1248 `refuseIfBusy`; journal.md 2026-12-07 T6 concerns, third bullet.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "prompt-busy-guard-await-gap-hub-origin",
+      "location_class": "pre-existing"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p6a-desktop-share-38935a`
+- Merge-base: `b3842000058d480b5498c8f73312d3456941d05e`, head `284766ac7fd1774a981595418f7df3efc566cb85`
+- Scope mode: diff, `slices/slice-03.diff` read in full; surrounding code read at the head (`src/acp/server.ts` by range, `src/acp/client-requests.ts`, `src/acp/session.ts`, `src/lib/hub-machine/live-shell-share.ts`, `src/commands/shell-approval.ts`)
+- Spec compliance gate: ran against flow 530 acceptance criteria, plan and journal
+- Not run: no tests or commands beyond read-only search (exec_budget_s: 0)
+
+### Summary
+The race helper, the share registry and the server wiring hold up under every ordering I traced. The one defect that changes an outcome is that a Hub-started turn is outside the connection's drain, so it loses its transcript when the connection ends.
+
+### Stats
+- blocker: 0 | major: 1 | minor: 1 | info: 0
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+None detected.
+
+### Async & Concurrency
+- [F-001] major: Hub-origin turn is not drained at connection end; its transcript is not persisted.
+- [F-002] minor (pre-existing): the Hub start is invisible to the desktop busy guard during the pre-slot await.
+
+### Error Handling
+None detected.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+None detected.
+
+### Traced and found correct
+- Approval race, all orders: desktop first (Hub projection aborted, entry removed, later Hub answer rejected because `presented()` no longer holds the id); Hub first (`claim("hub")` -> `cancelDesktop` -> request closed, late desktop response finds no pending id); turn cancel (decision cancelled, both closed, call denied); same-tick desktop response and Hub claim (one `settled` flag). A Hub answer builds its response from `remoteChoice` only, so `allow_always`/`reject_always` are unreachable remotely.
+- Eligibility parity with the terminal: `exactSummary` passes the same floors `evaluateShellApproval` derives (destructive, credentials, publishLease, human confirmation, hcLaunch, foreignRoot) plus alwaysAsk/untrustedOrigin; subagent calls and slots without `hubTurnId` are local-only; an ineligible ask is advertised `canAnswer: false` with the fixed sentence.
+- `hub on` while `off`/release lands during the first transport import (aborted flag), `off` then `on` (old share emits `off` synchronously before the new entry exists), release on teardown/trash/idle cap/server stop (bounded 2 s), held `session/load` (state resent, no new opt-in), lease loss noticed in `on()` and by `present()`.
+- Hub message is literal text (slash parsing skipped), refused while busy, opening, stopping or without the lease.
+- Carried, not reviewed as a defect: a Hub-origin turn runs under the session's current permission mode (journal: open owner decision).

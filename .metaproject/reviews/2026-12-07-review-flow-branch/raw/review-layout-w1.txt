@@ -1,0 +1,10 @@
+STATUS: BLOCKED
+
+## Layout Review (wave 1, slice-02)
+
+Not run. The layout lens needs a rendered surface. The desktop client is a native application that could not
+be launched in this environment, so nothing was rendered or measured. This is not a clean pass: the header
+layout with the new switch and state label is unverified at every window width.
+
+REVIEW_RESULT
+{"reviewer":"review-layout","status":"BLOCKED","slices":[{"id":"slice-02","status":"not-covered","coverage":"no rendered surface: the native desktop app could not be launched"}],"findings":[],"checks_not_run":["rendered header layout with the Team Hub switch at narrow and wide window widths"]}

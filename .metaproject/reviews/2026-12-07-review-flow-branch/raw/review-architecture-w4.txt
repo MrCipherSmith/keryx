@@ -1,0 +1,31 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "slices": ["slice-04"],
+  "summary": "Direction is correct: src/tui and src/acp depend on src/lib/hub-machine/live-shell-share, not the reverse; the transport gains only optional host members (title, onState), a state getter and a pollMs/configDir seam, all defaulting to the prior behaviour. The two approval rules were extracted into the transport module and the terminal now calls them instead of its inline copy, so the terminal and agent server share one rule; the terminal's security imports (looksLikeSecret, redactSensitiveText) were removed and the transport reaches them via src/security/service as before. One minor structural cost of how the shared rules were exposed.",
+  "findings": [
+    {
+      "id": "ARCH-W4-001",
+      "severity": "minor",
+      "file": "src/tui/tui-shell.ts",
+      "line": 4623,
+      "quote": "let hubApprovalRule: typeof import(\"../lib/hub-machine/live-shell-share\").hubApprovalAnswerable | undefined;",
+      "problem": "hubApprovalAnswerable and hubApprovalKindEligible are pure functions but were put in live-shell-share.ts, the module the terminal loads lazily because it pulls in the Hub client. To use them the terminal now keeps two mutable module-level variables (hubApprovalRule, hubApprovalKindRule) assigned inside handleHubShare, and every call site reads them with ?. and compares to true, so a rule that was never loaded silently answers 'not eligible'. The agent server has the same shape: AcpHubShares.present returns undefined when its transport is not loaded, and exactSummary takes the transport as an argument. The shared rule is real, but its placement makes both surfaces carry temporal coupling to a dynamic import.",
+      "impact": "Fail-closed today, but the correctness of an approval gate depends on an assignment having run in another function earlier; a future caller that reaches hubControls before the first opt-in gets a quiet 'cannot answer' with no error.",
+      "suggested_fix": "Move the two pure rules (and their flag types) to a module with no Hub-client imports, for example src/remote-control/live-shell.ts beside liveShellLimits or a new src/lib/hub-machine/approval-rules.ts, import them statically in tui-shell.ts and hub-share.ts, and drop the nullable variables and the transport parameter of exactSummary.",
+      "evidence": "slice-04 hunk tui-shell.ts @@4602,4644 (declarations), @@6439,6479 and @@6494,6534 (use sites with ?.), @@11901 (assignment in handleHubShare); slice-03 hub-share.ts present() guards on its loaded transport.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+
+## Architecture Review (wave 4, slice-04: live-shell-share.ts, src/tui)
+
+Stack: generic TS. Verdict: sound; one minor. The exact-text derivation of a patch or command for the Hub is still done separately on each surface (acp/hub-share.ts exactSummary; the terminal's own patch/cmd locals), with the eligibility floors shared; the terminal derivation sits outside the diff hunks and was not compared line by line. The human-confirmation flag differs in source only (terminal: ev.sacReviewConfirmation; agent server: touchesHumanConfirmation(summary)); I did not verify they are the same predicate on every call path.
+Read: slice-04 production hunks to line 962 (the rest is the native-command-coverage JSON record and tests, not reviewed). Routing audit: graph_used no, wiki_used no, ctx_used yes, raw_rg_used no.

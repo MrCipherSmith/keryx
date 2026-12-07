@@ -1,0 +1,19 @@
+STATUS: DONE
+
+## Performance Review (wave 4, slice-04: live-shell-share.ts, src/tui/*)
+
+Changes in the transport: a state field written only on change (`#setState` compares first), a per-poll `#title()` (one short sharedText on a title capped at 200 bytes, or the same string as before), and a poll interval taken from an option with the old default. Streaming poll is `Math.min(streamPollMs, this.#pollMs)`: 500 ms in production, no change. The poll body, history window (slice(-1000), at most 100 messages, 256 KiB), preview cap and full-refresh period are untouched. The `tui-shell.ts` hunks replace inline checks with the shared rules and string literals with `hubShareMessages("terminal")`, called once per approval or per `/remote-control hub` command, not per keystroke or frame. `remote-control-text.ts` adds a pure function that builds one small object.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "No findings. The transport's poll cost and cadence are unchanged; the added state, title and option reads are constant-time; TUI hunks do per-approval work only.",
+  "slices": ["slice-04"],
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+
+### Clean Areas
+Per-keystroke and per-frame work in tui-shell (none added); poll interval (unchanged default, test seam only); history serialization per poll (unchanged); timers (single timer, unref'd, cleared on close); listeners and subscriptions (onState observer is one callback, no registration); memory (no new collections); startup cost (live-shell-share is still imported lazily by the terminal; `hubShareMessages` is in a pure module).
+Not verified: no timing run (exec_budget_s 0).

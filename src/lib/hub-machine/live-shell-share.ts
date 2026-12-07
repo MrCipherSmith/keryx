@@ -34,6 +34,50 @@ export interface LiveShellHost {
   invoke?(name: string): { output?: string } | false | Promise<{ output?: string } | false>;
   selectModel?(candidateId: string): boolean | Promise<boolean>;
   answerApproval?(approvalId: string, decision: LiveShellDecision): boolean;
+  /** Title shown in Hub; defaults to `Keryx shell · <first 8 of session id>`. */
+  title?(): string;
+  /** Called only when the share state changes. A throwing observer never stops polling. */
+  onState?(state: LiveShellShareState): void;
+}
+
+export type LiveShellShareState = "connecting" | "shared" | "lost" | "off";
+
+/**
+ * Whether Hub may answer an approval: the whole action is shown, unchanged, as plain text and the policy
+ * allows a remote answer. Surface-specific conditions (a running turn, an open prompt) stay with the caller.
+ */
+export function hubApprovalAnswerable(
+  summary: string,
+  flags: { alwaysAsk?: boolean | undefined; untrustedOrigin?: boolean | undefined } = {},
+): boolean {
+  return flags.alwaysAsk !== true && flags.untrustedOrigin !== true &&
+    summary.trim().length > 0 && Buffer.byteLength(summary) <= liveShellLimits.approvalSummaryBytes &&
+    !/[\p{Cc}\p{Cf}]/u.test(summary.replace(/[\r\n\t]/g, "")) &&
+    !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
+}
+
+/**
+ * Whether an ask is one of the two kinds Hub may answer: a patch shown as its whole text, or a shell
+ * command shown as the exact command. The floors no remote answer may satisfy exclude it. One rule
+ * for every surface that shares approvals; `hubApprovalAnswerable` then vets the summary itself.
+ */
+export function hubApprovalKindEligible(
+  kind: "patch" | "shell",
+  flags: {
+    destructive?: boolean | undefined;
+    credentials?: boolean | undefined;
+    publishLease?: boolean | undefined;
+    /** Shell only: a command of the human-confirmation floor. */
+    humanConfirmation?: boolean | undefined;
+    /** Shell only: the command starts an agent this session has not granted. */
+    hcLaunch?: boolean | undefined;
+    /** Shell only: a subagent's command in a linked project. */
+    foreignRoot?: boolean | undefined;
+  },
+): boolean {
+  if (flags.destructive === true || flags.credentials === true || flags.publishLease === true) return false;
+  return kind === "patch" ||
+    (flags.humanConfirmation !== true && flags.hcLaunch !== true && flags.foreignRoot !== true);
 }
 
 type Registration = {
@@ -43,9 +87,9 @@ type Registration = {
   checkoutId: string;
 };
 
-function registrationFor(cwd: string, shellId: string): Registration {
+function registrationFor(cwd: string, shellId: string, configDir: string): Registration {
   const actualCwd = realpathSync(cwd);
-  const matches = listEnrollments(keryxConfigDir()).flatMap((enrollment) =>
+  const matches = listEnrollments(configDir).flatMap((enrollment) =>
     enrollment.mappings.filter((mapping) => mapping.cwd === actualCwd).map((mapping) => ({ enrollment, mapping })),
   );
   if (matches.length !== 1) {
@@ -178,21 +222,42 @@ export class LiveShellShare {
   #lastHistory = "";
   #lastFullAt = 0;
   #lastFailure: string | undefined;
+  #state: LiveShellShareState = "connecting";
+
+  readonly #pollMs: number;
 
   constructor(
     private readonly host: LiveShellHost,
     private readonly registration: Registration,
+    options: { pollMs?: number | undefined } = {},
   ) {
     this.#sessionId = host.sessionId();
+    this.#pollMs = options.pollMs ?? pollMs;
   }
 
-  static open(cwd: string, host: LiveShellHost): LiveShellShare {
+  /** `pollMs` is a test seam: production keeps the default interval. */
+  static open(
+    cwd: string,
+    host: LiveShellHost,
+    options: { configDir?: string | undefined; pollMs?: number | undefined } = {},
+  ): LiveShellShare {
     const id = randomUUID();
-    return new LiveShellShare(host, registrationFor(cwd, id));
+    return new LiveShellShare(host, registrationFor(cwd, id, options.configDir ?? keryxConfigDir()), { pollMs: options.pollMs });
   }
 
   get active(): boolean { return this.#active && this.host.sessionId() === this.#sessionId; }
   get connected(): boolean { return this.active && this.#connected; }
+  get state(): LiveShellShareState { return this.#state; }
+
+  #setState(next: LiveShellShareState): void {
+    if (this.#state === next) return;
+    this.#state = next;
+    try {
+      this.host.onState?.(next);
+    } catch {
+      // An observer must not break polling.
+    }
+  }
 
   start(): void {
     if (!this.#active || this.#inFlight !== undefined || this.#timer !== undefined) return;
@@ -200,17 +265,20 @@ export class LiveShellShare {
     this.#inFlight = this.#poll().catch((cause: unknown) => {
       if (!this.active) return;
       this.#connected = false;
+      this.#setState("lost");
       const { code } = machineFailure(cause, "hub-unreachable");
       if (this.#lastFailure !== code) this.host.notice(`◇ Hub sharing could not connect (${code}).`);
       this.#lastFailure = code;
     }).finally(() => {
       this.#inFlight = undefined;
-      if (!this.active) return;
+      // The host no longer owns the session and the poll failed: retire the share here, as a poll that
+      // succeeds does, or nothing would ever report `off` or tell the Hub.
+      if (!this.active) { if (this.#active) void this.close(); return; }
       const streaming = this.#supportsStream && this.host.turnId() !== undefined && this.host.preview?.();
       this.#timer = setTimeout(() => {
         this.#timer = undefined;
         this.start();
-      }, streaming ? streamPollMs : pollMs);
+      }, streaming ? Math.min(streamPollMs, this.#pollMs) : this.#pollMs);
       this.#timer.unref?.();
     });
   }
@@ -218,10 +286,18 @@ export class LiveShellShare {
   close(): Promise<void> {
     if (this.#closing !== undefined) return this.#closing;
     this.#active = false;
+    this.#setState("off");
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#closing = this.#detach();
     return this.#closing;
+  }
+
+  #title(): string {
+    const custom = this.host.title?.();
+    return custom !== undefined
+      ? sharedText(custom, liveShellLimits.titleBytes)
+      : `Keryx shell · ${this.#sessionId.slice(0, 8)}`;
   }
 
   async #poll(): Promise<void> {
@@ -238,7 +314,7 @@ export class LiveShellShare {
     const context = this.#supportsContext ? this.host.inspect?.() : undefined;
     const wireAck = ack && !this.#supportsContext ? { id: ack.id, status: ack.status } : ack;
     const update: LiveShellUpdate = {
-      projectId, checkoutId, title: `Keryx shell · ${this.#sessionId.slice(0, 8)}`, busy,
+      projectId, checkoutId, title: this.#title(), busy,
       ...(turnId !== undefined ? { turnId } : {}),
       ...(preview ? { preview } : {}),
       ...(publish ? { messages } : {}),
@@ -275,6 +351,7 @@ export class LiveShellShare {
     }
     if (!this.#connected) this.host.notice("◇ This shell is available in Team Hub. Use /remote-control hub off to disconnect it.");
     this.#connected = true;
+    this.#setState("shared");
     this.#supportsContext = supportsContext;
     this.#supportsStream = response.headers.get(liveShellStreamHeader) === "1";
     this.#lastFailure = undefined;

@@ -9,7 +9,7 @@
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
-import type { AcpSessionMode, AcpSessionModeState } from "./protocol";
+import { KERYX_HUB_SHARE_UPDATE, type AcpSessionMode, type AcpSessionModeState } from "./protocol";
 
 export type AcpProfile = "editor" | "shell";
 
@@ -137,6 +137,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.delegateResult,
         KERYX_ACP_EXTENSION_METHODS.delegateExited,
         KERYX_ACP_EXTENSION_METHODS.delegateTerminal,
+        KERYX_HUB_SHARE_UPDATE,
       ]
     : [KERYX_ACP_EXTENSION_METHODS.info];
 }

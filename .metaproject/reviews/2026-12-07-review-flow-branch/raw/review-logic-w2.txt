@@ -1,0 +1,54 @@
+STATUS: DONE
+
+## Logic Review (wave 2, slice-02: desktop client session code, styles, docs)
+
+Read in full: slices/slice-02.diff. Checked at the head against src/acp/hub-share.ts, src/acp/protocol.ts (KERYX_HUB_SHARE_UPDATE, KERYX_HUB_SHARE_TURN_UPDATE), src/acp/server.ts (sendState, turn started/finished at 2878-2882 and 3105-3117, teardownSession 1105-1110, loadHeldSession resend 3607) and src/lib/hub-machine/live-shell-share.ts (state machine, close paths). Nothing was run (read-only).
+
+Points checked and found sound:
+- Reducer `_keryx/hub_share/turn`: `started` is ignored while a remote turn is set; `finished` with no turn of its own, or naming another turn, changes nothing; an empty turnId is rejected by readRemoteTurn; the session is busy through `remoteTurn` in shownView, sessionMarks, pendingQueueSend and streamEnd. The server sends `finished` from the same `finally` that frees the turn slot, so a turn that throws or is cancelled still finishes. A dead agent process is covered by `connectionReset` (releaseConversation clears remoteTurn and hubShare) and `reg.reset()`.
+- State per session: hubShare lives in ConvState, shownView exposes only the shown one; release and connection reset clear it; a session/load keeps nothing from the held conv but the server re-sends the state of a live share after the reply (loadHeldSession), and the loading conv receives it either before or after loadDone.
+- Telegram path after the rename: source, messageId, started/finished pairing, `admit`, queue gating, archive keep-set and raiseMode all behave as before (`d.remoteTurn?.source ?? <meta telegram>` equals the old expression for Telegram; the registry now stores `{source, generation, updateId}` and nothing reads other fields).
+- Switch: one command in flight per session (hubShareCommands); `pending` is set before the request and cleared in every outcome while the client is the same; a replaced client is covered by connectionReset; the 15 s timeout reports a failure note and a later `connecting`/`shared` update clears it; `stillOff` is read from the registry, which is updated synchronously by acceptUpdate before the reply resolves (keryx sends the state before the answer).
+- Docs checked against code: release/stop ends the share, the exact-approval limits, no model selection or command invocation for desktop shares (host has no `invoke`/`selectModel`), "whichever side answers first wins", reasoning never sent. Two statements are incomplete, see F-001 and F-002.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "The reducer, registry and switch handle busy/idle, orphan `finished`, per-session state, connection restart and the pending/timeout path correctly, and the Telegram turn path is behaviourally unchanged after the rename. Two small gaps: a share the Hub ends (access refused) shows as a plain Off with no reason and the docs do not say it can end that way; the spec's extension paragraph omits that the switch also needs `_keryx/command`.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/reducer.ts",
+      "line": null,
+      "quote": "const note = state === \"off\" ? share.note : null;",
+      "problem": "A share the transport retires on its own (the Hub answers 401, 403, 404 or 410: machine revoked, checkout removed) reaches the desktop only as `_keryx/hub_share` state `off`. The terminal gets the notice 'Hub sharing ended (HTTP N)' from LiveShellShare, but the agent server's host drops every notice (`notice: () => undefined` in src/acp/hub-share.ts) and the reducer keeps a note only from a switch command's answer. The window therefore shows a switch that went from Shared to Off with no word on why. The docs (desktop-app.md and the Team Hub guide) list only a release and an agent stop as ends of a share, and say the share 'reconnects by itself', which is true for a lost connection but not for this end.",
+      "impact": "A user whose share was ended by the Hub sees it silently turn off and must guess; the docs name no such end. No data or turn is affected.",
+      "suggested_fix": "Either say in both docs that a Hub that refuses the machine ends the share and the switch must be turned on again, or have the host pass the transport's terminal notice to the client (for example as a session notice) so the window can show it. If the quiet Off is the intended behaviour, a one-line doc statement is enough.",
+      "evidence": "src/lib/hub-machine/live-shell-share.ts: in #poll, `[401, 403, 404, 410].includes(response.status)` calls host.notice('◇ Hub sharing ended (HTTP N).') then close(), which sets state off and does not restart. src/acp/hub-share.ts: `notice: () => undefined`. Reducer HUB_SHARE branch: note only survives from a command.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "hub-share-silent-end",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "docs/requirements/keryx-desktop-client/specification.md",
+      "line": null,
+      "quote": "The extension `_keryx/hub_share` lets a client read and switch the live share of",
+      "problem": "The paragraph says the extension lets a client switch the share. The extension carries only the two session updates; the switch is `/remote-control hub on|off` sent through `_keryx/command`, and the desktop's `supportsHubShare` requires both `_keryx/hub_share` and `_keryx/command` before it draws the switch.",
+      "impact": "A client author reading section 3.9.5c alone would not know that the switch needs `_keryx/command` too; the spec disagrees with the code's gating.",
+      "suggested_fix": "Say that the extension reports the state, that the switch is the `remote-control hub on|off` command through `_keryx/command`, and that a client needs both extensions to offer it.",
+      "evidence": "apps/desktop/src/session/hubShare.ts supportsHubShare: `extensions.includes(HUB_SHARE) && extensions.includes(COMMAND_METHOD)`; setHubShare sends COMMAND_METHOD with name remote-control and args `hub on`/`hub off`.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "spec-hub-share-needs-command",
+      "location_class": "in-diff",
+      "publication": "finding"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 },
+  "slices": ["slice-02"]
+}

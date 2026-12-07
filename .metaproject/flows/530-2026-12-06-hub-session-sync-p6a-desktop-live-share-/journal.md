@@ -1,0 +1,41 @@
+# Flow Journal
+
+- 2026-12-06T23:32:41.364Z - flow created
+- 2026-12-06T23:34:19.093Z - task-added: T5: Shared share pieces: approval eligibility rule, observable state, title and config-dir seam; terminal uses them
+- 2026-12-06T23:34:19.419Z - task-added: T6: Agent-server live share: host, per-session lifecycle, command, state update, Hub-origin turns, approval race, unit tests
+- 2026-12-06T23:34:19.750Z - task-added: T7: Integration test with a real Hub server (AC-24) plus opt-in, loss, race and redaction tests
+- 2026-12-06T23:34:20.110Z - task-added: T8: Desktop switch and state indicator with DOM and reducer tests
+- 2026-12-06T23:34:20.468Z - task-added: T9: User docs for the desktop Hub share
+- 2026-12-06T23:34:20.809Z - task-added: T10: Typecheck, lint, targeted and V11 regression suites, native coverage inventory, import-policy ratchet
+- 2026-12-06T23:34:21.140Z - task-done: T1: Collect remaining context
+- 2026-12-06T23:34:21.467Z - task-done: T2: Implement per plan
+- 2026-12-06T23:34:21.785Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-06T23:34:22.499Z - frozen: 9 criteria; checksum recorded
+- 2026-12-06T23:34:22.826Z - started
+- 2026-12-06T23:34:38.394Z - task-attempt: T5: started (attempt 1) — 530-T5
+- 2026-12-06T23:39:19.153Z - task-done: T5: Shared share pieces: approval eligibility rule, observable state, title and config-dir seam; terminal uses them
+- 2026-12-06T23:39:19.490Z - task-attempt: T6: started (attempt 1) — 530-T6
+- 2026-12-07T00:08:19.964Z - task-done: T6: Agent-server live share: host, per-session lifecycle, command, state update, Hub-origin turns, approval race, unit tests
+- 2026-12-07T00:08:20.313Z - task-attempt: T7: started (attempt 1) — 530-T7
+- 2026-12-07T00:08:20.642Z - task-attempt: T8: started (attempt 1) — 530-T8
+- 2026-12-07T00:08:20.993Z - task-attempt: T9: started (attempt 1) — 530-T9
+- 2026-12-07 - T6 accepted DONE_WITH_CONCERNS (commit 6a39fc3b1). Concerns recorded:
+  - Tests were written after the implementation, not first.
+  - AC4 covered with HTTP 500 only; a closed socket is not tested. Idle-cap release, session trash and stop-by-signal closing the share are not tested in-process (same `teardownSession` path as the tested connection end). No `apply_patch` ask in-process (shared rule function is unit-tested).
+  - Pre-existing: `handleSessionPrompt` awaits between the busy check and taking the turn slot, so a desktop prompt can race a Hub message as it can a Telegram line. Not changed.
+  - The `remote-control` palette hint was not extended with `hub on|off|status`.
+- 2026-12-07 - T6 behaviour choice flagged `needs_operator`: a Hub-origin turn runs under the session's current permission mode (terminal parity: a Hub line is an operator line) instead of forcing `ask` as Telegram turns do. This run is a dispatched session with no operator to ask; the task statement requires parity with the terminal share, so parity is kept and the choice is carried to the pull request as an open owner decision. Forcing `ask` is a one-line change in `handleSessionPrompt`.
+- 2026-12-07 - T6 choices accepted without a question: a Hub message is literal text, never a slash command; only eligible asks enter the race; a Hub-only race has no deadline; lease loss is noticed at the next poll; release waits at most 2 s for the Hub DELETE; no Hub command for `ask_user` (the existing protocol has none), no `invoke`/`select-model` for desktop sessions.
+- 2026-12-07T00:11:08.322Z - task-done: T9: User docs for the desktop Hub share
+- 2026-12-07T00:14:18.458Z - task-done: T7: Integration test with a real Hub server (AC-24) plus opt-in, loss, race and redaction tests
+- 2026-12-07T00:22:04.563Z - task-done: T8: Desktop switch and state indicator with DOM and reducer tests
+- 2026-12-07T00:22:04.869Z - task-attempt: T10: started (attempt 1) — 530-T10
+- 2026-12-07T00:33:18.818Z - task-done: T10: Typecheck, lint, targeted and V11 regression suites, native coverage inventory, import-policy ratchet
+- 2026-12-07 - Review round (package `.metaproject/reviews/2026-12-07-review-flow-branch`): nine lenses over four slices, 0 blocker, 3 major, the rest minor or info. `review-layout` Not run (no rendered surface: the native app cannot be launched here); `review-core-boundaries` Not run (no slice routed to it). Mutation pass not run.
+  - Major, fixed in b1a0bb44e: a Hub message and a desktop prompt could both start a turn (await between the busy check and the turn slot); a turn the Hub started was not tracked and lost its transcript when the connection ended; a share whose host lost the session while the Hub was failing never reached `off`.
+  - Decision changed: a turn the Hub started now always runs with approvals required (`ask`), as a Telegram turn does. This replaces the earlier terminal-parity choice above; the security lens recommended it and the task forbids a remote path widening permissions. Still an owner decision, now with the conservative default.
+  - Minors fixed: on/off/on inside the first transport load; hook asks desktop-only; no preview text kept while unshared; the alias removed; the switch hidden on remote-host conversations; pending label and timeout hold; `loadFailed` clears the share state; exhaustive source mark; docs.
+  - Re-review of the fixes: server side all closed, no new blocker or major. Desktop side found one major in the fix itself (the pending label followed the share state, not the command) and one minor (a hold outliving its session); both fixed in b8df8d456. That last fix was not re-reviewed again.
+  - Left open: the reason is not shown when the Hub ends a share (needs a protocol field and a client change); the "Via Team Hub" mark is not kept after a reload; the Telegram-origin turn has the same untracked-on-shutdown shape (pre-existing, not changed); `stopping || inputEnded` has no server-level test; no direct test of the connection-reset path ending a hold.
+- 2026-12-07T01:22:41.666Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-07 - Independent review of b8df8d456 (requested before merge): 1 major — any share-state update during a command marked it settled, so a background lost/shared flip or an earlier command's update could free the switch while the command was unresolved — plus 4 minors in the same bookkeeping. Reworked into one per-session command record (`HubShareCommands`, `hubShareOutcome`); desktop suite 1512 pass. A second independent review of the rework: 0 blocker, 0 major, 3 minor, left open (brief wrong state between a reload's reply and the re-sent share state; a settled turn-on whose share then ends shows Off with no note if the reply is lost; a released session's switch is disabled with no reason in its own title).

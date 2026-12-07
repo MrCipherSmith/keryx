@@ -14,7 +14,7 @@ import { modalBodyRows, openModal, resolveModalPanelSize } from "./modal-host";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
 import { onThemeChange, type TextRole } from "./theme";
 import { dimChunk, roleChunk } from "./theme-text";
-export { REMOTE_CONTROL_COMMAND, REMOTE_CONTROL_SUMMARY, hubShareUsage, parseHubShareCommand, TG_LABEL, TG_ECHO_MARKER, commandEchoText, labelTelegramLine, REMOTE_FOOTER, isRemoteControlCommand, REMOTE_CONTROL_USAGE, parseRemoteControlArgs, formatAge, formatHistoryStatus, formatRemoteStatusLines, formatRemoteEventLines, formatRemoteCommandLines, renderRemoteControlText, readlineRemoteControlText } from "./remote-control-text";
+export { REMOTE_CONTROL_COMMAND, REMOTE_CONTROL_SUMMARY, hubShareMessages, hubShareUsage, parseHubShareCommand, TG_LABEL, TG_ECHO_MARKER, commandEchoText, labelTelegramLine, REMOTE_FOOTER, isRemoteControlCommand, REMOTE_CONTROL_USAGE, parseRemoteControlArgs, formatAge, formatHistoryStatus, formatRemoteStatusLines, formatRemoteEventLines, formatRemoteCommandLines, renderRemoteControlText, readlineRemoteControlText } from "./remote-control-text";
 export type { HubShareAction, RemoteControlRequest } from "./remote-control-text";
 import { clock, REMOTE_CONTROL_COMMAND, REMOTE_FOOTER, formatRemoteStatusLines, formatRemoteEventLines, formatRemoteCommandLines } from "./remote-control-text";
 

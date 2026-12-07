@@ -906,7 +906,20 @@ export interface AcpUsageCost {
   readonly _meta?: AcpMeta;
 }
 
+/**
+ * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: the state of a session's
+ * opt-in live share to the Team Hub, sent on every change. `off` until `/remote-control hub on`.
+ */
+export const KERYX_HUB_SHARE_UPDATE = "_keryx/hub_share";
+/**
+ * Shell profile: a turn started by a message from the Team Hub begins (`started`, followed by the
+ * message as a `user_message_chunk`) and ends (`finished`). `turnId` pairs the two.
+ */
+export const KERYX_HUB_SHARE_TURN_UPDATE = "_keryx/hub_share/turn";
+
 export type AcpSessionUpdate =
+  | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
+  | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
   | { readonly sessionUpdate: "_keryx/telegram/decision"; readonly requestId: string; readonly phase: "closed" }
   | { readonly sessionUpdate: "_keryx/telegram/delivery"; readonly status: "unconfirmed" }
   | { readonly sessionUpdate: "_keryx/telegram/turn"; readonly source: "telegram"; readonly phase: "started" | "finished"; readonly actorId: number; readonly updateId: number; readonly generation: string }
