@@ -644,11 +644,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   const sessionJobs = new Map<string, JobRegistry>();
   /**
-   * The launch settings of the review each session is running, as its Desktop host sent them with the review's turn.
-   * Reviewer dispatch and `keryx review tier` take the operator's model pools from here and from nowhere else: the copy
-   * in `review.json` is written by the agent, and a model the agent names gains no routing override.
+   * The review each session is running, as its Desktop host said with the review's turn: that there is one, and the
+   * launch settings when the host sent them. Reviewer dispatch resolves the Review category on this word, and it and
+   * `keryx review tier` take the operator's model pools from here and from nowhere else: the copy in `review.json` is
+   * written by the agent, and a model or a wave the agent names selects nothing by itself.
    */
-  const sessionReviewOptions = new Map<string, DeskReviewOptions>();
+  const sessionReviews = new Map<string, { readonly options?: DeskReviewOptions }>();
   const jobsFor = (sessionId: string, root: string): JobRegistry => {
     let jobs = sessionJobs.get(sessionId);
     if (jobs === undefined) {
@@ -663,7 +664,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
           KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
           ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options),
-          ...(sessionReviewOptions.has(sessionId) && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviewOptions.get(sessionId)) }) }),
+          ...(sessionReviews.get(sessionId)?.options && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviews.get(sessionId)?.options) }) }),
         ...(shellProfile
           ? {
               onEvent: taskEventSink(
@@ -1093,7 +1094,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const model = sessionModels.get(sessionId);
     if (model !== undefined) releasedModelChoices.set(sessionId, model.choice.value);
     sessionModels.delete(sessionId);
-    sessionReviewOptions.delete(sessionId);
+    sessionReviews.delete(sessionId);
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
     sessionReadOnly.delete(sessionId);
@@ -2112,7 +2113,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
     return {
       getParentModel: parent,
-      getReviewOptions: () => sessionReviewOptions.get(sessionId),
+      getSessionReview: () => sessionReviews.get(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
         if (options.makeProvider !== undefined) return options.makeProvider(providerId, modelId, baseUrl);
         const { binding } = sessionModel(sessionId, method);
@@ -2674,12 +2675,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     refuseIfStopping(ACP_AGENT_METHODS.sessionPrompt);
     requireProvider(ACP_AGENT_METHODS.sessionPrompt);
     touch(sessionId);
-    // A review's turn replaces the settings of the review the session ran before it; one sent without settings clears
-    // them, so an earlier review's model pools never route a later review's reviewers.
-    if (managedReview) {
-      if (reviewOptions) sessionReviewOptions.set(sessionId, reviewOptions);
-      else sessionReviewOptions.delete(sessionId);
-    }
+    // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
+    // so an earlier review's model pools never route a later review's reviewers.
+    if (managedReview) sessionReviews.set(sessionId, reviewOptions ? { options: reviewOptions } : {});
     // Review R2-HL-002: a result is stored at most once per run id and kind (R3-LG-006: a final result
     // after a stored running snapshot is new). The desktop re-sends results whose prompt was lost with its
     // connection, so an entry the session already stored is skipped. A prompt holding nothing else stores

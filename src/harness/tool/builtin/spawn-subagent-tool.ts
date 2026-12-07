@@ -709,10 +709,11 @@ export interface SpawnSubagentToolDeps {
   /** Immutable operator options supplied by the Desktop worker, never by tool input. */
   deskOptions?: DeskReviewOptions;
   /**
-   * The launch settings of the review a live session runs, supplied by its host with the review's turn and read at each
-   * dispatch (a review opens after the session does). Never read from tool input or from a file the agent writes.
+   * The review a live session runs, as its host said when it sent the review's turn: `undefined` when the host started
+   * none, `options` when it sent launch settings with it. Read at each dispatch (a review opens after the session does),
+   * and never from tool input or from a file the agent writes.
    */
-  getReviewOptions?: () => DeskReviewOptions | undefined;
+  getSessionReview?: () => { readonly options?: DeskReviewOptions } | undefined;
   /** Isolated Desktop workers dispatch only assignments from their active review plan. */
   preparedReviewOnly?: boolean;
   /** Parent provider/model (inherited by child unless MAE resolves otherwise). */
@@ -1611,15 +1612,16 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       if (deps.preparedReviewOnly && !desktopReviewer) {
         return { status: "Denied", isError: true, output: "The prepared reviewer assignment changed or its review wave is no longer active. Refresh the plan." };
       }
-      // A review that runs as a turn in a live session has no host-prepared queue. Its host supplies the launch settings
-      // for the session, and a native read-only reviewer of an active wave that names an exact member of an operator
-      // pool runs on that model. The model's own fields still select nothing: with no host settings, or a model outside
-      // every pool, this stays an ordinary subagent dispatch.
-      const sessionOptions = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
-        ? undefined : deps.getReviewOptions?.();
-      const sessionPool = sessionOptions === undefined ? undefined : reviewPoolOf(sessionOptions, input.expected_model);
-      const reviewRoute = desktopReviewer || sessionPool !== undefined;
-      const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionOptions;
+      // A review that runs as a turn in a live session has no host-prepared queue: what stands behind it is the host's
+      // word that it started a review in this session. With it, a native read-only reviewer of an active wave is the
+      // review pipeline's own dispatch and resolves the Review category, the one `keryx review tier` printed its model
+      // from; one that names an exact member of an operator pool runs on that model. The model's own fields still
+      // select nothing: with no review from the host this stays an ordinary subagent dispatch.
+      const sessionReview = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
+        ? undefined : deps.getSessionReview?.();
+      const sessionPool = sessionReview?.options === undefined ? undefined : reviewPoolOf(sessionReview.options, input.expected_model);
+      const reviewRoute = desktopReviewer || sessionReview !== undefined;
+      const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionReview?.options;
       const category = reviewRoute ? "review" : "subagents";
       const assignment = routingConfig.categories[category];
       let deskOverride: ModelRef | undefined;
@@ -2030,7 +2032,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}${spawned.kind === "model-mismatch" && !reviewRoute
+          )}${spawned.kind === "model-mismatch" && !desktopReviewer
             // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
             // "saved" for the operator to restore. Name the one step that makes the two agree.
             ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +

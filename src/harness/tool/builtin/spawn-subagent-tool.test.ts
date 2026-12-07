@@ -1118,7 +1118,7 @@ test("only an unchanged prepared Desktop reviewer call resolves the host-authori
   expect(used).toEqual([session.modelId, session.modelId]);
 });
 
-test("a session review's reviewer runs on the operator's pool model only when the host supplied the launch settings", async () => {
+test("a reviewer of a review the host started resolves the Review category and the operator's pools; one the caller declares does not", async () => {
   const project = await mkdtemp(path.join(tmpdir(), "keryx-session-pools-"));
   routingRoots.push(project);
   const pkg = ".metaproject/reviews/session-round";
@@ -1133,11 +1133,14 @@ test("a session review's reviewer runs on the operator's pool model only when th
   const observedAt = new Date().toISOString();
   const selections: Array<{ provider: string; model: string }> = [];
   let options: DeskReviewOptions | undefined;
+  let hosted = false;
+  const reviewModel = { provider: "anthropic", model: "fixture-review" };
+  await setModelProfileField(reviewModel.provider, reviewModel.model, { field: "contextLength", value: 100_000 }, project);
   const tool = createSpawnSubagentTool({
     cwd: project, routingConfigDir: project,
     getParentModel: () => session,
-    getReviewOptions: () => options,
-    getDetectedProviders: () => [{ name: "ollama" }, { name: poolModel.provider, models: [poolModel.model], observedAt }],
+    getSessionReview: () => hosted ? { ...(options && { options }) } : undefined,
+    getDetectedProviders: () => [{ name: "ollama" }, { name: poolModel.provider, models: [poolModel.model, reviewModel.model], observedAt }],
     describeProvider: () => {
       const description = stubProvider("").describe();
       return { ...description, capabilities: { ...description.capabilities, toolCalls: true } };
@@ -1160,6 +1163,7 @@ test("a session review's reviewer runs on the operator's pool model only when th
   expect(unsupplied.output).toContain("run `keryx review tier` without --session-provider/--session-model");
   expect(selections).toEqual([]);
 
+  hosted = true;
   options = { mode: "auto", adaptive: false, modelPools: { strong: [], middle: [unavailable, poolModel], light: [] } };
   expect((await tool.invoke(request)).status).toBe("Completed");
   expect(selections).toEqual([poolModel]);
@@ -1185,6 +1189,19 @@ test("a session review's reviewer runs on the operator's pool model only when th
   options = { ...options, adaptive: true };
   expect((await tool.invoke({ ...request, expected_model: unavailable })).status).toBe("Completed");
   expect(selections.at(-1)).toEqual({ provider: session.providerId, model: session.modelId });
+
+  // One setting decides what a review runs on. The operator gives Review its own model: `keryx review tier` prints
+  // it, and a reviewer of a review the host started resolves the same category, with launch settings or without.
+  await setRoutingCategory("user", { cwd: project, configDir: project }, "review", { mode: "model", target: { providerId: reviewModel.provider, modelId: reviewModel.model } });
+  options = undefined;
+  expect((await tool.invoke({ ...request, expected_model: reviewModel })).status).toBe("Completed");
+  expect(selections.at(-1)).toEqual(reviewModel);
+  // No review from the host: a wave and a model the caller names do not reach the Review category.
+  hosted = false;
+  const ordinary = await tool.invoke({ ...request, expected_model: reviewModel });
+  expect(ordinary.status).toBe("Denied");
+  expect(ordinary.output).toContain("does not match the review plan");
+  expect(selections.at(-1)).toEqual(reviewModel);
 });
 
 test("a malformed routing.config.json refuses the spawn with the reason, never routing around it", async () => {
