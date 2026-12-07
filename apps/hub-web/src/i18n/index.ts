@@ -12,6 +12,8 @@ import remoteEn from "./remote.en";
 import remoteRu from "./remote.ru";
 import contextEn from "./context.en";
 import contextRu from "./context.ru";
+import tokensEn from "./tokens.en";
+import tokensRu from "./tokens.ru";
 export const localeKey = "keryx.hub.locale";
 let language = "ru";
 try {
@@ -31,6 +33,7 @@ void i18n
         workflow: workflowEn,
         context: contextEn,
         remote: remoteEn,
+        tokens: tokensEn,
       },
       ru: {
         acceptance: acceptanceRu,
@@ -39,6 +42,7 @@ void i18n
         workflow: workflowRu,
         context: contextRu,
         remote: remoteRu,
+        tokens: tokensRu,
       },
     },
     lng: language,

@@ -10,7 +10,8 @@ export type Tab =
   | "machines"
   | "sessions"
   | "runs"
-  | "work";
+  | "work"
+  | "tokens";
 export type HubLocation = {
   projectId: string | null;
   tab: Tab;
@@ -37,6 +38,8 @@ export const tabs: Tab[] = [
   "runs",
   "work",
 ];
+/** Pages reached from the person's settings menu, not from the sidebar list. */
+const menuTabs: Tab[] = ["tokens"];
 function read(): HubLocation {
   const p = new URLSearchParams(window.location.search);
   const candidate = p.get("view");
@@ -47,7 +50,10 @@ function read(): HubLocation {
     : undefined;
   return {
     projectId,
-    tab: tabs.includes(candidate as Tab) ? (candidate as Tab) : "overview",
+    tab:
+      tabs.includes(candidate as Tab) || menuTabs.includes(candidate as Tab)
+        ? (candidate as Tab)
+        : "overview",
     documentId: p.get("document") ?? undefined,
     flowId: p.get("flow") ?? undefined,
     revisionId: p.get("revision") ?? undefined,

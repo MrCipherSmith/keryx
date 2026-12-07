@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client
-Version: 0.2.0
+Version: 0.3.0
 
 Status: spec ready — all owner decisions settled 2026-12-07; implementation started, nothing merged yet. Each phase is its own Flow.
 
@@ -20,6 +20,7 @@ session that carries the conversation context.
 - [Product requirements](prd.md)
 - [Specification and acceptance criteria](specification.md)
 - [Implementation plan](implementation-plan.md)
+- [Wire protocol](protocol.md)
 - [Decisions and evidence](brainstorm.md)
 
 ## Scope
