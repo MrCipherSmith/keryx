@@ -281,6 +281,8 @@ export function subscribeSessionSyncNotices(
 ): SessionSyncNotices {
   /** Per session directory: the problem this subscription printed and the session has not left. */
   const printed = new Map<string, string>();
+  /** Session directories this subscription printed a problem for and has not said the recovery of. */
+  const owed = new Set<string>();
   const keyOf = (status: SessionSyncStatus): string => `${status.state}\u0000${status.reason ?? ""}`;
   const printProblem = (dir: string, status: SessionSyncStatus): void => {
     const key = keyOf(status);
@@ -288,6 +290,7 @@ export function subscribeSessionSyncNotices(
     const line = sessionSyncStatusText(status);
     if (line === undefined) return;
     printed.set(dir, key);
+    owed.add(dir);
     print(line);
   };
   let stopped = false;
@@ -299,8 +302,10 @@ export function subscribeSessionSyncNotices(
   };
   const unsubscribe = subscribeSessionSyncStatus((change) => {
     const { state } = change.status;
-    // A problem this subscription printed from the records was never a change of the feed in this process.
-    const printedProblem = printed.has(change.sessionDir);
+    // A problem this subscription printed from the records was never a change of the feed in this process, and a
+    // silent state (`retrying`, `pending`) can lie between the problem and the upload that ends it.
+    const printedProblem = owed.has(change.sessionDir);
+    if (state === "synced") owed.delete(change.sessionDir);
     // A session that left its problem state can be told about the same problem again, open or not.
     if (!NOTICE_STATES.has(state)) printed.delete(change.sessionDir);
     if (change.sessionDir !== sessionDir()) return;

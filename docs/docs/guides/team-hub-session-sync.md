@@ -172,10 +172,10 @@ completes in it with sync on; until then the command refuses it and says so. It 
 date, blocked, stopped or failed, with the reason and what to do) and exits with
 a non-zero code when sync is off for the checkout, the session is unknown, or any
 session was not sent. When one session meets something that holds for the whole
-checkout (a missing or rejected token, sync disabled on the Hub, a Hub that does
-not answer), the command stops there, says how many more sessions were not
-tried, and leaves them queued. Sessions that have failed least are tried first,
-so one session that keeps failing does not hold the others back on the next run. A session sent by id that fails with nothing
+checkout (a missing or rejected token, sync disabled on the Hub), or the Hub
+gives no usable answer for two sessions in a row, the command stops there, says
+how many more sessions were not tried, and leaves them queued. Sessions that
+have failed least are tried first. A session sent by id that fails with nothing
 queued for it is not retried by itself; the line says to run the command again. The options and the JSON output are in the
 [CLI reference](../cli-reference.md#sessions).
 

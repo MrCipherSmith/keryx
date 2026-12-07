@@ -383,10 +383,13 @@ they do not change a requirement or an acceptance criterion in section 11.
   recorded once as a transport failure with the normal backoff.
 - Stopping early. A bare `keryx sessions sync` stops at the first outcome that
   holds for the whole checkout (the token, the identity, the project scope, sync
-  disabled on the Hub, a Hub that did not answer) and reports how many queued
-  sessions it did not try; they keep their entries and their attempt counts.
-  The sessions with the fewest failed attempts are tried first, so a session
-  that keeps failing does not hold the others back on every run.
+  disabled on the Hub) and reports how many queued sessions it did not try;
+  they keep their entries and their attempt counts. A transport failure is
+  taken as the Hub's only at the second one in a row: one can be the session's
+  own (an answer that cannot be read, a request that timed out), so the next
+  session is still tried. The background sender applies the same rule per Hub
+  within one pass. Both take the sessions with the fewest failed attempts
+  first.
 
 ## 8. Shared metaproject kinds
 

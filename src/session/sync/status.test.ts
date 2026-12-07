@@ -471,6 +471,23 @@ describe("the status change feed", () => {
     notices.stop();
   });
 
+  test("a silent state between a problem printed from the records and the upload that ends it does not lose the recovery line", () => {
+    const w = world();
+    w.queue();
+    w.block("token-missing", "No personal Hub token is set.");
+    const sh = shell(w.dataDir, w.dir);
+    const notices = sh.start();
+    expect(sh.printed).toEqual([BLOCKED_LINE]);
+    // The first attempt of this process fails in a way that is retried: nothing is printed for it.
+    w.fail("retrying", "transport", "the Hub did not answer");
+    w.note();
+    expect(sh.printed).toHaveLength(1);
+    w.synced();
+    w.note();
+    expect(sh.printed.slice(1)).toEqual([SESSION_SYNC_SENT_LINE]);
+    notices.stop();
+  });
+
   test("a problem recorded while another session was open is printed on refresh after the switch, and not again when the feed reports it", () => {
     const w = world();
     const other = fixture(w);

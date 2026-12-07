@@ -542,7 +542,7 @@ describe("keryx sessions sync: when a session is not sent", () => {
     await expectHubEqualsLocal(w, local);
   });
 
-  test("an outcome that holds for the whole checkout ends the walk: one session is tried, the rest are counted and their entries untouched", async () => {
+  test("an outcome that holds for the whole checkout ends the walk: the rest are counted and their entries untouched; a Hub that does not answer ends it at the second failure in a row", async () => {
     const ws = space();
     const locals = [ws.session(), ws.session(), ws.session()];
     for (const local of locals) {
@@ -563,23 +563,23 @@ describe("keryx sessions sync: when a session is not sent", () => {
     expect(blockedJson.results).toHaveLength(1);
     expect(blockedJson.notAttempted).toBe(2);
 
-    // The Hub does not answer: one request's worth of waiting, and one entry counts a failed attempt.
+    // The Hub does not answer: one failure can be the session's own, so a second session is tried; the second
+    // failure in a row ends the walk, and the third session is not tried and counts no failed attempt.
     let requests = 0;
     const down = await run(w, ws, "manual", [], { fetch: async () => { requests += 1; throw new TypeError("connection refused"); } });
     expect(down.code).toBe(1);
-    expect(down.out).toHaveLength(2);
+    expect(down.out).toHaveLength(3);
     expect(down.out[0]).toContain("failed (transport)");
-    expect(down.out[1]).toContain("2 more sessions were not tried");
+    expect(down.out[1]).toContain("failed (transport)");
+    expect(down.out[2]).toContain("1 more session was not tried");
     expect(requests).toBeGreaterThan(0);
-    expect(locals.filter((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)).toHaveLength(1);
-
-    // A session that failed moves behind the ones that have not: the next run tries another one, so one session
-    // that always fails cannot keep the rest from ever being tried.
-    const triedFirst = locals.find((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)!;
-    const downAgain = await run(w, ws, "manual", [], { fetch: async () => { throw new TypeError("connection refused"); } });
-    expect(downAgain.out[0]).toContain("failed (transport)");
-    expect(downAgain.out[0]!.startsWith(shortSessionId(triedFirst.id))).toBe(false);
     expect(locals.filter((local) => (entryOf(ws, local)?.attempts ?? 0) > 0)).toHaveLength(2);
+
+    // The sessions that failed move behind the one that has not: the next run starts with it.
+    const notTried = locals.find((local) => (entryOf(ws, local)?.attempts ?? 0) === 0)!;
+    const downAgain = await run(w, ws, "manual", [], { fetch: async () => { throw new TypeError("connection refused"); } });
+    expect(downAgain.out[0]!.startsWith(shortSessionId(notTried.id))).toBe(true);
+    expect(downAgain.out[0]).toContain("failed (transport)");
 
     // With the token and the Hub back, the same command sends all three.
     const sent = await run(w, ws, "manual", []);

@@ -476,6 +476,13 @@ function nextAttemptMs(entry: OutboxEntry, nowMs: number): number | undefined {
   return at > nowMs + OUTBOX_BACKOFF_CAP_MS ? nowMs : at;
 }
 
+/**
+ * Transport failures in a row after which a pass, or a run of `keryx sessions sync`, takes the Hub as not answering
+ * and leaves its other sessions for later. One failure can be the session's own (an answer it cannot read, a request
+ * that timed out), so the next session is still tried.
+ */
+export const HUB_UNREACHABLE_AFTER = 2;
+
 const isDue = (entry: OutboxEntry, nowMs: number): boolean => (nextAttemptMs(entry, nowMs) ?? nowMs) <= nowMs;
 
 type ResolvedBinding = SessionSyncBinding | "none" | "unreadable";
@@ -694,8 +701,10 @@ class Sender implements SessionSyncSender {
   private async drainOnce(checkouts: Checkouts): Promise<void> {
     this.requeued = false;
     this.busy = false;
-    /** Hubs that gave no usable answer in this pass: their other entries wait for the next one. */
+    /** Hubs that gave no usable answer twice in a row in this pass: their other entries wait for the next one. */
     const unreachable = new Set<string>();
+    /** Per Hub: transport failures since its last answer. One may be the session's own; a second one in a row is the Hub's. */
+    const unanswered = new Map<string, number>();
     // Fewest failed attempts first, oldest first among those: an entry that keeps failing as `transport` cannot make
     // every pass skip the entries queued behind it for the same Hub.
     const entries = listOutboxEntries(this.deps.dataDir).entries
@@ -731,7 +740,14 @@ class Sender implements SessionSyncSender {
       }
       if (attempt.requeued) this.requeued = true;
       if (attempt.outcome.kind === "failed" && attempt.outcome.code === "busy") this.busy = true;
-      if (attempt.outcome.kind === "failed" && attempt.outcome.code === "transport") unreachable.add(hub);
+      if (attempt.outcome.kind === "failed" && attempt.outcome.code === "transport") {
+        const count = (unanswered.get(hub) ?? 0) + 1;
+        unanswered.set(hub, count);
+        if (count >= HUB_UNREACHABLE_AFTER) unreachable.add(hub);
+      } else if (attempt.outcome.kind !== "failed" || attempt.outcome.code !== "busy") {
+        // Any answer of the Hub, a refusal included; `busy` is another process's lock and says nothing about the Hub.
+        unanswered.delete(hub);
+      }
       this.report(session, attempt.outcome);
     }
   }

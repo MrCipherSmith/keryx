@@ -16,6 +16,7 @@ import { terminalSafe } from "../lib/terminal-safe";
 import { findSession, listSessions, resolveProjectRoot, sessionDir, shortSessionId } from "../session";
 import { listOutboxEntries, readOutboxEntry } from "../session/sync/outbox";
 import {
+  HUB_UNREACHABLE_AFTER,
   hubBindingResolver,
   sessionSyncUploadDeps,
   syncSession,
@@ -60,11 +61,12 @@ const CHECKOUT_WIDE_BLOCKS: ReadonlySet<UploadBlockedReason> = new Set<UploadBlo
   "sync-disabled-hub", "sync-disabled-project", "sync-disabled",
 ]);
 
-/** Whether the next session of the same checkout would meet the same outcome: a checkout-wide block, or a Hub that did not answer. */
+/** Whether the next session of the same checkout would meet the same outcome: a block that holds for the whole checkout. */
 function holdsForEverySession(outcome: SessionSyncOutcome): boolean {
-  if (outcome.kind === "blocked") return CHECKOUT_WIDE_BLOCKS.has(outcome.reason);
-  return outcome.kind === "failed" && outcome.code === "transport";
+  return outcome.kind === "blocked" && CHECKOUT_WIDE_BLOCKS.has(outcome.reason);
 }
+
+const isTransportFailure = (outcome: SessionSyncOutcome): boolean => outcome.kind === "failed" && outcome.code === "transport";
 
 function outcomeWords({ target, outcome, queued }: SessionResult, tokenEnv: string): string {
   switch (outcome.kind) {
@@ -213,12 +215,15 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
   }
 
   const results: SessionResult[] = [];
+  /** Transport failures in a row: one can be the session's own, a second one in a row is taken as the Hub's. */
+  let unanswered = 0;
   // One after another: each upload takes the session's lock and the Hub's answer decides the next request.
   for (const target of targets) {
     const { outcome } = await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {});
     results.push({ target, outcome, queued: readOutboxEntry(target.sessionDir, upload.dataDir) !== undefined });
     // The rest of the queue would wait on the same Hub or meet the same block, and each failure would count against its entry.
-    if (holdsForEverySession(outcome)) break;
+    unanswered = isTransportFailure(outcome) ? unanswered + 1 : 0;
+    if (holdsForEverySession(outcome) || unanswered >= HUB_UNREACHABLE_AFTER) break;
   }
   return finish(binding.mode, results, undefined, undefined, targets.length - results.length);
 }

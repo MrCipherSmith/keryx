@@ -917,7 +917,7 @@ describe("the drain", () => {
     await expectHubEqualsLocal(w, local);
   });
 
-  test("a Hub that gives no answer is tried for one session in a pass, not once per queued session", async () => {
+  test("a Hub that gives no answer is tried for two sessions in a pass, not once per queued session", async () => {
     const ws = space();
     const r = rig(w, ws, "auto");
     const sessions = [ws.session(), ws.session(), ws.session()];
@@ -926,16 +926,17 @@ describe("the drain", () => {
       emit(local);
     }
     await until(() => queued(ws).length === 3, "the turns to be recorded");
-    r.wire.faults.push({ when: () => true, kind: "before", times: 3 });
+    r.wire.faults.push({ when: () => true, kind: "before", times: 6 });
 
     // One pass over the outbox.
     await r.sender.flush(FLUSH_MS);
-    // One session's three sends; the others were not tried and are not counted as failed.
-    expect(r.wire.log).toHaveLength(3);
+    // Two sessions' three sends each: one failure can be the session's own, the second in a row is the Hub's. The
+    // third session was not tried and is not counted as failed.
+    expect(r.wire.log).toHaveLength(6);
     const entries = sessions.map((local) => entryOf(ws, local)!);
-    expect(entries.map((entry) => entry.status).sort()).toEqual(["pending", "pending", "retrying"]);
-    expect(entries.map((entry) => entry.attempts).sort()).toEqual([0, 0, 1]);
-    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["failed"]);
+    expect(entries.map((entry) => entry.status).sort()).toEqual(["pending", "retrying", "retrying"]);
+    expect(entries.map((entry) => entry.attempts).sort()).toEqual([0, 1, 1]);
+    expect(r.outcomes.map(({ outcome }) => outcome.kind)).toEqual(["failed", "failed"]);
 
     // The Hub answers at the next pass: everything is sent.
     w.h.advance(5_000);
@@ -1138,7 +1139,7 @@ describe("an entry that keeps failing does not hold back the entries behind it",
   beforeAll(async () => { w = await syncWorld("sender-order-"); });
   afterAll(() => w?.h.close());
 
-  test("the older session's requests get no usable answer: the newer one is sent on the next pass, by the sender's own timers", async () => {
+  test("the older session's requests get no usable answer: the newer one is sent in the same pass", async () => {
     const ws = space();
     const older = ws.session();
     const newer = ws.session();
@@ -1149,19 +1150,39 @@ describe("an entry that keeps failing does not hold back the entries behind it",
     const r = rig(w, ws, "auto");
     // Only the older session's own create request fails; the Hub is up for everything else.
     r.wire.faults.push({ when: (x) => x.route === "synced-sessions" && x.body?.localSessionId === older.id, kind: "before", times: 10_000 });
-    for (let pass = 0; pass < 2; pass += 1) {
-      const pending = r.timers.pending();
-      expect(pending.length).toBe(1);
-      w.h.advance(pending[0]!.delayMs);
-      const before = r.outcomes.length;
-      r.timers.fire(() => true);
-      await until(() => r.outcomes.length > before, "a drain to end");
-      await idle();
-    }
-    // Pass one tried the older session first and skipped the rest of that Hub; pass two took the newer one first.
+    const pending = r.timers.pending();
+    expect(pending.length).toBe(1);
+    w.h.advance(pending[0]!.delayMs);
+    r.timers.fire(() => true);
+    await until(() => r.outcomes.length >= 2, "the start drain to end");
+    await idle();
+    // One failure is not taken as the Hub's: the session behind it is still tried, and sent.
     expect(readOutboxEntry(newer.dir, ws.dataDir)).toBeUndefined();
     await expectHubEqualsLocal(w, newer);
     expect(readOutboxEntry(older.dir, ws.dataDir)?.attempts).toBeGreaterThan(0);
+    r.sender.stop();
+  });
+
+  test("a session with many failed attempts from an outage that is over is sent in the pass where a newer one fails", async () => {
+    const ws = space();
+    const healthy = ws.session();
+    const failing = ws.session();
+    healthy.write(turns(2));
+    failing.write(turns(2));
+    enqueueOutboxEntry(refOf(healthy), ws.dataDir, () => new Date(w.h.now() - 2000).toISOString());
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      recordOutboxFailure(healthy.dir, "failing", { code: "transport", message: "the Hub did not answer", nextAttemptAt: new Date(w.h.now() - 1000).toISOString() }, ws.dataDir);
+    }
+    enqueueOutboxEntry(refOf(failing), ws.dataDir, () => new Date(w.h.now() - 1000).toISOString());
+    const r = rig(w, ws, "auto");
+    r.wire.faults.push({ when: (x) => x.route === "synced-sessions" && x.body?.localSessionId === failing.id, kind: "before", times: 10_000 });
+    const pending = r.timers.pending();
+    w.h.advance(pending[0]!.delayMs);
+    r.timers.fire(() => true);
+    await until(() => r.outcomes.length >= 2, "the start drain to end");
+    await idle();
+    expect(readOutboxEntry(healthy.dir, ws.dataDir)).toBeUndefined();
+    await expectHubEqualsLocal(w, healthy);
     r.sender.stop();
   });
 });
