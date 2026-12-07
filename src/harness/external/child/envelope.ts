@@ -2,7 +2,7 @@
 // report as validated, kept apart from what keryx measured itself.
 //
 // Pure. Everything keryx observed — the worktree after the turn, the counts from
-// the turn's event record, which named files and commits exist — comes in
+// the turn's event record, keryx's turn commit, which named files exist — comes in
 // through {@link TurnFactsPort}; this module runs no git and reads no file. The
 // escalation decision is a separate step (`escalation.ts`), so the builder
 // returns a draft without it and {@link finalizeEnvelope} joins the two.
@@ -29,15 +29,31 @@ export const CLAIMS_MISMATCH_MAX = 20;
 export const CLAIM_LENGTH_MAX = 300;
 export const OUT_OF_SCOPE_MAX = 50;
 
-/** What the child's worktree shows at the end of the turn, compared with the end of the previous one. */
+/**
+ * What became of the turn commit keryx makes after every turn (spec §2.7, D-17).
+ *
+ * - `made`: the turn changed files and keryx committed them.
+ * - `none`: the turn changed nothing, so there is nothing to commit.
+ * - `refused`: the secret check hit or git refused; the change stays in the
+ *   worktree and the turn escalates with `commit_refused`. `reason` never holds
+ *   a secret's value.
+ * - `skipped`: no turn commit is made at all (`isolation: "shared"`).
+ */
+export type TurnCommit =
+  | { readonly status: "made"; readonly sha: string }
+  | { readonly status: "none" }
+  | { readonly status: "refused"; readonly reason: string }
+  | { readonly status: "skipped" };
+
+/** What the child's worktree shows at the end of the turn, after keryx's turn commit. */
 export interface WorktreeTurnFacts {
-  /** Commits added on the child's branch during this turn, full or abbreviated shas. */
-  readonly newCommits: readonly string[];
-  /** Commits on the child's branch ahead of its base. */
+  /** The turn commit. */
+  readonly commit: TurnCommit;
+  /** Commits on the child's branch ahead of its base, the turn commit included. */
   readonly commitsAhead: number;
-  /** Worktree-relative paths whose content differs from the end of the previous turn, committed or not. */
+  /** Worktree-relative paths whose content differs from the end of the previous turn. */
   readonly changedPaths: readonly string[];
-  /** Whether the worktree has uncommitted changes. */
+  /** Whether the worktree has uncommitted changes after the turn commit. */
   readonly dirty: boolean;
 }
 
@@ -60,8 +76,11 @@ export interface TurnFactsPort {
   readonly events: TurnEventCounts;
   /** Whether a worktree-relative path exists now. */
   pathExists(path: string): boolean;
-  /** Whether a commit (full or abbreviated sha) exists on the child's branch. */
-  commitExists(sha: string): boolean;
+}
+
+/** Whether the turn commit was refused, which escalates the turn with `commit_refused`. */
+export function commitRefused(facts: Pick<TurnFactsPort, "worktree">): boolean {
+  return facts.worktree.commit.status === "refused";
 }
 
 /** How the turn ended (§6.1 message kinds). */
@@ -192,7 +211,8 @@ function measure(facts: TurnFactsPort, outcome: TurnOutcome): EnvelopeMeasured {
   return {
     duration_ms: nonNegativeInt(events.durationMs),
     tool_calls: nonNegativeInt(events.toolCalls),
-    new_commits: worktree.newCommits.length,
+    new_commits: worktree.commit.status === "made" ? 1 : 0,
+    commit: worktree.commit.status === "made" ? worktree.commit.sha.toLowerCase() : null,
     commits_ahead: nonNegativeInt(worktree.commitsAhead),
     files_changed: new Set(worktree.changedPaths.map(normalizePath)).size,
     dirty: worktree.dirty,
@@ -214,7 +234,8 @@ interface SignalInput {
 function computeSignals(input: SignalInput): EnvelopeSignals {
   const { report, facts, previous } = input;
   const changed = [...new Set(facts.worktree.changedPaths.map(normalizePath))];
-  const noChange = facts.worktree.newCommits.length === 0 && changed.length === 0;
+  // A child makes no commit (D-17), so "no change" is exactly "no changed file".
+  const noChange = changed.length === 0;
   const before = previous[previous.length - 1]?.signals.consecutive_no_change ?? 0;
   const consecutive = !noChange ? 0 : input.startedBy === "repair" ? before : before + 1;
   const prior = lastValidReport(previous);
@@ -223,7 +244,7 @@ function computeSignals(input: SignalInput): EnvelopeSignals {
     consecutive_no_change: consecutive,
     repeated_report: report !== null && prior !== null && sameReport(report, prior),
     acceptance_regressed: report !== null && prior !== null ? regressedCriteria(prior, report) : [],
-    claims_mismatch: report !== null ? claimsMismatch(report, facts, changed) : [],
+    claims_mismatch: report !== null ? claimsMismatch(report, facts.pathExists, changed) : [],
     out_of_scope_paths: outOfScope(changed, input.pathsOut),
   };
 }
@@ -273,32 +294,27 @@ export function regressedCriteria(prior: ChildReport, current: ChildReport): str
 
 /**
  * Where the report disagrees with the worktree (§5.7): a file it names as
- * there that is not, a file it names as deleted that is there, a commit it
- * names that does not exist; and the other way round, a changed path or a new
- * commit it does not name.
+ * there that is not, a file it names as deleted that is there, and a changed
+ * path it does not name. Commits are keryx's (D-17), so they are not a claim.
  */
-export function claimsMismatch(report: ChildReport, facts: TurnFactsPort, changedPaths: readonly string[]): string[] {
+export function claimsMismatch(
+  report: ChildReport,
+  pathExists: (path: string) => boolean,
+  changedPaths: readonly string[],
+): string[] {
   const out: string[] = [];
   const named = new Set<string>();
   for (const f of report.changed_files) {
     const p = normalizePath(f.path);
     named.add(p);
     if (f.change === "deleted") {
-      if (facts.pathExists(p)) out.push(`reported deleted but still exists: ${p}`);
-    } else if (!facts.pathExists(p)) {
+      if (pathExists(p)) out.push(`reported deleted but still exists: ${p}`);
+    } else if (!pathExists(p)) {
       out.push(`reported ${f.change} but does not exist: ${p}`);
     }
   }
-  const reportedShas = (report.commits ?? []).map((c) => c.sha.toLowerCase());
-  for (const sha of reportedShas) {
-    if (!facts.commitExists(sha)) out.push(`reported commit does not exist: ${sha}`);
-  }
   for (const p of changedPaths) {
     if (!named.has(p)) out.push(`changed but not reported: ${p}`);
-  }
-  for (const sha of facts.worktree.newCommits.map((s) => s.toLowerCase())) {
-    const listed = reportedShas.some((r) => sha.startsWith(r) || r.startsWith(sha));
-    if (!listed) out.push(`commit not reported: ${sha.slice(0, 12)}`);
   }
   return capList(out, CLAIMS_MISMATCH_MAX, CLAIM_LENGTH_MAX);
 }
@@ -343,7 +359,6 @@ const VERBATIM_REPORT_KEYS: ReadonlySet<string> = new Set([
   "status",
   "id",
   "change",
-  "sha",
   "outcome",
   "severity",
   "type",

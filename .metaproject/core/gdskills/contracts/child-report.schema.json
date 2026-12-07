@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://keryx.dev/schemas/child-report.schema.json",
   "title": "Managed Child Turn Report",
-  "description": "What a managed child returns at the end of every turn, intermediate or final, in one format. The status tells which it is. It is the child's own claim; keryx adds what it measured in the child envelope.",
+  "description": "What a managed child returns at the end of every turn, intermediate or final, in one format. The status tells which it is. It is the child's own claim. It carries no commits: a child makes none, keryx commits after the turn. keryx adds what it measured in the child envelope.",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract_version", "status", "summary", "acceptance", "done", "next", "changed_files", "verification", "findings", "questions", "blockers"],
@@ -30,7 +30,7 @@
           "id": { "type": "string", "pattern": "^AC[0-9]+$" },
           "status": { "type": "string", "enum": ["met", "partial", "not_met", "not_applicable", "not_started"] },
           "evidence": {
-            "description": "Where the parent can check it: a file and line, a command and its result, a commit.",
+            "description": "Where the parent can check it: a file and line, a command and its result.",
             "type": "string",
             "maxLength": 600
           }
@@ -60,19 +60,6 @@
           "path": { "type": "string", "minLength": 1 },
           "change": { "type": "string", "enum": ["added", "modified", "deleted", "renamed"] },
           "why": { "type": "string", "maxLength": 300 }
-        }
-      }
-    },
-    "commits": {
-      "type": "array",
-      "maxItems": 50,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["sha", "subject"],
-        "properties": {
-          "sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
-          "subject": { "type": "string", "minLength": 1, "maxLength": 200 }
         }
       }
     },

@@ -1,8 +1,10 @@
 // AC30: `measured` and `signals` are computed by keryx from injected facts —
-// a turn with no commit and no changed file has `no_change` and raises
+// a turn with no changed file has `no_change` and raises
 // `consecutive_no_change`; an identical report sets `repeated_report`; a
 // changed path under `scope.paths_out` is in `out_of_scope_paths`; a file the
 // report names that does not exist is in `claims_mismatch`.
+// D-17: keryx makes the turn commit; `measured.commit` and `new_commits` come
+// from it, and the report names no commits.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -10,6 +12,7 @@ import path from "node:path";
 import type { ChildEnvelope, ChildIdentity, ChildReport } from "./contract";
 import {
   buildEnvelope,
+  commitRefused,
   finalizeEnvelope,
   normalizePath,
   outOfScope,
@@ -23,15 +26,17 @@ const FIXTURES = path.join(import.meta.dir, "..", "..", "..", "gdskills", "contr
 const load = (file: string): ChildReport => JSON.parse(readFileSync(path.join(FIXTURES, file), "utf8")) as ChildReport;
 const CHILD: ChildIdentity = { name: "claude-1", run_id: "run-1", agent: "claude-cli", tier: "gated", branch: "keryx/child/ab12/claude-1" };
 
-/** The in-progress fixture names src/cli.ts and commit abc1234; these facts agree with it. */
-function facts(over: Partial<TurnFactsPort["worktree"]> = {}, events: Partial<TurnFactsPort["events"]> = {}, existing = ["src/cli.ts"], commits = ["abc1234"]): TurnFactsPort {
+const SHA = "abc1234def5678abc1234def5678abc1234def56";
+
+/** The in-progress fixture names src/cli.ts; these facts agree with it, and keryx committed the turn. */
+function facts(over: Partial<TurnFactsPort["worktree"]> = {}, events: Partial<TurnFactsPort["events"]> = {}, existing = ["src/cli.ts"]): TurnFactsPort {
   return {
-    worktree: { newCommits: ["abc1234def5678"], commitsAhead: 1, changedPaths: ["src/cli.ts"], dirty: false, ...over },
+    worktree: { commit: { status: "made", sha: SHA }, commitsAhead: 1, changedPaths: ["src/cli.ts"], dirty: false, ...over },
     events: { durationMs: 1200, toolCalls: 4, permissionRequests: 1, permissionDenials: 0, costUsd: 0.05, ...events },
     pathExists: (p) => existing.includes(p),
-    commitExists: (sha) => commits.some((c) => c.startsWith(sha) || sha.startsWith(c)),
   };
 }
+const IDLE: Partial<TurnFactsPort["worktree"]> = { commit: { status: "none" }, changedPaths: [] };
 
 const valid = (report: ChildReport): ReportResult => ({ valid: true, report });
 const NONE = { escalated: false, reasons: [], auto_continued_turns: 0 } as const;
@@ -57,18 +62,33 @@ function recorded(over: Partial<BuildEnvelopeInput> = {}): ChildEnvelope {
 
 describe("measured", () => {
   test("comes from the facts, not from the report", () => {
-    const draft = buildEnvelope(input({ facts: facts({ newCommits: ["a1", "b2"], commitsAhead: 5, changedPaths: ["x", "./x", "y/"], dirty: true }, { durationMs: 99.7, permissionDenials: 2 }) }));
+    const draft = buildEnvelope(input({ facts: facts({ commitsAhead: 5, changedPaths: ["x", "./x", "y/"] }, { durationMs: 99.7, permissionDenials: 2 }) }));
     expect(draft.measured).toEqual({
       duration_ms: 99,
       tool_calls: 4,
-      new_commits: 2,
+      new_commits: 1,
+      commit: SHA,
       commits_ahead: 5,
       files_changed: 2,
-      dirty: true,
+      dirty: false,
       permission_requests: 1,
       permission_denials: 2,
       cost_usd: 0.05,
     });
+  });
+
+  test("the turn commit (D-17): made gives its sha and one new commit; none, refused and skipped give null and 0", () => {
+    for (const commit of [{ status: "none" }, { status: "refused", reason: "secret check: 1 finding" }, { status: "skipped" }] as const) {
+      const dirty = commit.status !== "none";
+      const draft = buildEnvelope(input({ facts: facts({ commit, dirty, ...(commit.status === "none" ? { changedPaths: [] } : {}) }) }));
+      expect(draft.measured).toMatchObject({ new_commits: 0, commit: null, dirty });
+    }
+    expect(buildEnvelope(input({ facts: facts({ commit: { status: "made", sha: "ABC1234" } }) })).measured.commit).toBe("abc1234");
+  });
+
+  test("commitRefused is true only for a refused turn commit", () => {
+    expect(commitRefused(facts({ commit: { status: "refused", reason: "git: index.lock exists" } }))).toBe(true);
+    for (const commit of [{ status: "made", sha: SHA }, { status: "none" }, { status: "skipped" }] as const) expect(commitRefused(facts({ commit }))).toBe(false);
   });
 
   test("an unknown cost is null, never 0", () => {
@@ -78,9 +98,9 @@ describe("measured", () => {
 });
 
 describe("signals (AC30)", () => {
-  test("a turn with no commit and no changed file has no_change and raises consecutive_no_change", () => {
-    const idle = facts({ newCommits: [], changedPaths: [] });
-    const report = valid({ ...load("valid-in-progress.json"), changed_files: [], commits: [] });
+  test("a turn with no changed file has no_change and raises consecutive_no_change", () => {
+    const idle = facts(IDLE);
+    const report = valid({ ...load("valid-in-progress.json"), changed_files: [] });
     const first = recorded({ facts: idle, outcome: { kind: "turn", report } });
     expect(first.signals.no_change).toBe(true);
     expect(first.signals.consecutive_no_change).toBe(1);
@@ -90,13 +110,13 @@ describe("signals (AC30)", () => {
     expect(worked.signals).toMatchObject({ no_change: false, consecutive_no_change: 0 });
   });
 
-  test("a commit alone, or a changed file alone, is a change", () => {
-    expect(buildEnvelope(input({ facts: facts({ changedPaths: [] }) })).signals.no_change).toBe(false);
-    expect(buildEnvelope(input({ facts: facts({ newCommits: [] }) })).signals.no_change).toBe(false);
+  test("a changed file is a change even when its commit was refused", () => {
+    const refused = facts({ commit: { status: "refused", reason: "secret" }, dirty: true });
+    expect(buildEnvelope(input({ facts: refused })).signals.no_change).toBe(false);
   });
 
   test("a turn answering repair neither raises nor resets the no-change count", () => {
-    const idle = facts({ newCommits: [], changedPaths: [] });
+    const idle = facts(IDLE);
     const first = recorded({ facts: idle, outcome: { kind: "turn", report: { valid: false, errors: ["x"], rawText: "x" } } });
     const repaired = buildEnvelope(input({ turn: 2, facts: idle, previous: [first], startedBy: "repair" }));
     expect(repaired.signals).toMatchObject({ no_change: true, consecutive_no_change: 1 });
@@ -135,24 +155,15 @@ describe("signals (AC30)", () => {
     expect(draft.signals.claims_mismatch).toEqual(["reported added but does not exist: src/ghost.ts"]);
   });
 
-  test("claims_mismatch also names a deleted file still there, an unknown commit, and changes the report leaves out", () => {
-    const report: ChildReport = {
-      ...load("valid-in-progress.json"),
-      changed_files: [{ path: "src/cli.ts", change: "deleted" }],
-      commits: [{ sha: "fffffff", subject: "imaginary" }],
-    };
+  test("claims_mismatch also names a deleted file still there and changes the report leaves out, and nothing about commits", () => {
+    const report: ChildReport = { ...load("valid-in-progress.json"), changed_files: [{ path: "src/cli.ts", change: "deleted" }] };
     const draft = buildEnvelope(
       input({ outcome: { kind: "turn", report: valid(report) }, facts: facts({ changedPaths: ["src/cli.ts", "src/other.ts"] }) }),
     );
-    expect(draft.signals.claims_mismatch).toEqual([
-      "reported deleted but still exists: src/cli.ts",
-      "reported commit does not exist: fffffff",
-      "changed but not reported: src/other.ts",
-      "commit not reported: abc1234def56",
-    ]);
+    expect(draft.signals.claims_mismatch).toEqual(["reported deleted but still exists: src/cli.ts", "changed but not reported: src/other.ts"]);
   });
 
-  test("a report that agrees with the worktree has no mismatch (abbreviated sha matches the full one)", () => {
+  test("a report that agrees with the worktree has no mismatch", () => {
     expect(buildEnvelope(input()).signals.claims_mismatch).toEqual([]);
   });
 
@@ -237,7 +248,6 @@ describe("report fields of the envelope", () => {
     expect(draft.report?.status).toBe("IN_PROGRESS");
     expect(draft.report?.acceptance[0]).toEqual({ id: "AC1", status: "partial", evidence: "SRC/CLI.TS:42" });
     expect(draft.report?.changed_files[0]?.change).toBe("modified");
-    expect(draft.report?.commits?.[0]?.sha).toBe("abc1234");
     // Signals are computed from the original, so the uppercased path is not a mismatch.
     expect(draft.signals.claims_mismatch).toEqual([]);
   });

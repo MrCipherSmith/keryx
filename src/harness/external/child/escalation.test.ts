@@ -5,6 +5,7 @@
 //       auto_turn_cap, auto_continued_turns and the totals.
 // AC36 (rule half): a queued message replaces keryx's continue; every_turn
 //       escalates every turn; a brief cannot switch a rule off.
+// AC38 (rule half): a refused turn commit escalates with commit_refused.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -33,6 +34,7 @@ function draft(over: Partial<EnvelopeDraft> = {}, turn = 1): EnvelopeDraft {
       duration_ms: 1000,
       tool_calls: 3,
       new_commits: 1,
+      commit: "abc1234",
       commits_ahead: turn,
       files_changed: 2,
       dirty: false,
@@ -52,7 +54,7 @@ const escalatedAt = (turn: number): ChildEnvelope =>
   finalizeEnvelope(draft({}, turn), { escalated: true, reasons: ["needs_context"], auto_continued_turns: 0 });
 
 function decide(over: Partial<EscalationInput> = {}): ReturnType<typeof decideEscalation> {
-  return decideEscalation({ envelope: draft(), previous: [], thresholds: THRESHOLDS, queued: false, ...over });
+  return decideEscalation({ envelope: draft(), previous: [], thresholds: THRESHOLDS, queued: false, commitRefused: false, ...over });
 }
 
 const invalidTurn = (): Partial<EnvelopeDraft> => ({ report_valid: false, report: null, report_errors: ["$.status: Missing required property"], raw_text: "done" });
@@ -99,6 +101,13 @@ const SINGLE_RULE_CASES: { reason: EscalationReason; input: () => Partial<Escala
   { reason: "repeated_report", input: () => ({ envelope: draft({ signals: { ...draft().signals, repeated_report: true } }) }) },
   { reason: "acceptance_regressed", input: () => ({ envelope: draft({ signals: { ...draft().signals, acceptance_regressed: ["AC1"] } }) }) },
   { reason: "claims_mismatch", input: () => ({ envelope: draft({ signals: { ...draft().signals, claims_mismatch: ["changed but not reported: a"] } }) }) },
+  {
+    reason: "commit_refused",
+    input: () => ({
+      commitRefused: true,
+      envelope: draft({ measured: { ...draft().measured, new_commits: 0, commit: null, dirty: true } }),
+    }),
+  },
   { reason: "out_of_scope", input: () => ({ envelope: draft({ signals: { ...draft().signals, out_of_scope_paths: ["package.json"] } }) }) },
   {
     reason: "permission_denials",

@@ -30,6 +30,13 @@ export interface EscalationInput {
   readonly overrides?: NonNullable<ChildTask["reporting"]["escalation"]>;
   /** Whether a message of the parent or the operator waits in the child's queue. */
   readonly queued: boolean;
+  /**
+   * Whether keryx could not make the turn commit (secret check hit, or git
+   * refused; spec §2.7). The envelope cannot say it by itself: `commit: null`
+   * with a dirty worktree is also what `isolation: "shared"` looks like. The
+   * channel passes `commitRefused(facts)` from `envelope.ts`.
+   */
+  readonly commitRefused: boolean;
 }
 
 /** What starts the child's next turn. */
@@ -101,6 +108,7 @@ export function decideEscalation(input: EscalationInput): EscalationDecision {
   if (signals.repeated_report) fired.add("repeated_report");
   if (signals.acceptance_regressed.length > 0) fired.add("acceptance_regressed");
   if (signals.claims_mismatch.length > 0) fired.add("claims_mismatch");
+  if (input.commitRefused) fired.add("commit_refused");
   if (signals.out_of_scope_paths.length > 0) fired.add("out_of_scope");
   if (measured.permission_denials >= thresholds.permissionDenials) fired.add("permission_denials");
 

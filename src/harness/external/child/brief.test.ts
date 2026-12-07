@@ -88,6 +88,7 @@ describe("renderFirstPrompt (AC28, rendering half)", () => {
     expect(prompt).toContain("## Report contract");
     expect(prompt).toContain("exactly one entry for each criterion, by id: AC1, AC2.");
     expect(prompt).toContain('`contract_version` is "1.0.0"');
+    expect(prompt).toContain("Do not commit: keryx commits your changes after the turn.");
     const fenced = /```json\n([\s\S]*)\n```$/.exec(prompt);
     expect(fenced).not.toBeNull();
     expect(JSON.parse(fenced![1]!)).toEqual(reportSchema);
@@ -97,7 +98,7 @@ describe("renderFirstPrompt (AC28, rendering half)", () => {
     const prompt = renderFirstPrompt({ brief: load("valid-minimal.json"), reportSchema: await loadChildSchema("child-report") });
     expect(prompt).toContain("an implementer");
     for (const absent of ["## Scope", "## Context", "## Constraints", "## Verification"]) expect(prompt).not.toContain(absent);
-    expect(prompt).toContain("Commit your work; do not push, tag or publish anything.");
+    expect(prompt).toContain("keryx commits them to your branch after each turn; do not commit, push, tag or publish anything yourself.");
   });
 
   test("is deterministic", async () => {

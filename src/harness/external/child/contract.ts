@@ -87,7 +87,6 @@ export interface ChildReport {
     readonly change: "added" | "modified" | "deleted" | "renamed";
     readonly why?: string;
   }[];
-  readonly commits?: readonly { readonly sha: string; readonly subject: string }[];
   readonly verification: readonly {
     readonly command: string;
     readonly outcome: "passed" | "failed" | "not_run";
@@ -135,6 +134,7 @@ export type EscalationReason =
   | "repeated_report"
   | "acceptance_regressed"
   | "claims_mismatch"
+  | "commit_refused"
   | "out_of_scope"
   | "permission_denials"
   | "auto_turn_cap"
@@ -153,6 +153,7 @@ export const ESCALATION_REASONS: readonly EscalationReason[] = [
   "repeated_report",
   "acceptance_regressed",
   "claims_mismatch",
+  "commit_refused",
   "out_of_scope",
   "permission_denials",
   "auto_turn_cap",
@@ -171,7 +172,10 @@ export interface ChildIdentity {
 export interface EnvelopeMeasured {
   readonly duration_ms: number;
   readonly tool_calls: number;
+  /** 1 when keryx made the turn commit, else 0 (D-17: a child makes no commit). */
   readonly new_commits: number;
+  /** The turn commit keryx made, or null when the turn changed nothing or the commit was refused. */
+  readonly commit: string | null;
   readonly commits_ahead: number;
   readonly files_changed: number;
   readonly dirty: boolean;

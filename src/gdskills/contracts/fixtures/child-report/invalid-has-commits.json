@@ -22,14 +22,14 @@
       "why": "new flag"
     }
   ],
-  "commits": [
-    {
-      "sha": "XYZ",
-      "subject": "bad"
-    }
-  ],
   "verification": [],
   "findings": [],
   "questions": [],
-  "blockers": []
+  "blockers": [],
+  "commits": [
+    {
+      "sha": "abc1234",
+      "subject": "Parse --dry-run"
+    }
+  ]
 }

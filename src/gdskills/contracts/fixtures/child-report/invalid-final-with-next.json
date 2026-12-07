@@ -21,12 +21,6 @@
       "why": "new flag"
     }
   ],
-  "commits": [
-    {
-      "sha": "abc1234",
-      "subject": "Parse --dry-run"
-    }
-  ],
   "verification": [],
   "findings": [],
   "questions": [],

@@ -32,12 +32,6 @@
         "why": "new flag"
       }
     ],
-    "commits": [
-      {
-        "sha": "abc1234",
-        "subject": "Parse --dry-run"
-      }
-    ],
     "verification": [
       {
         "command": "bun test src/cli.test.ts",
@@ -58,7 +52,8 @@
     "dirty": false,
     "permission_requests": 2,
     "permission_denials": 0,
-    "cost_usd": 0.12
+    "cost_usd": 0.12,
+    "commit": "abc1234def5678"
   },
   "signals": {
     "no_change": false,

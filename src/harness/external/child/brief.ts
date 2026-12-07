@@ -119,7 +119,7 @@ export function renderReportContract(criterionIds: readonly string[], reportSche
     `- \`acceptance\` has exactly one entry for each criterion, by id: ${criterionIds.join(", ")}.`,
     "- `status`: IN_PROGRESS for a checkpoint with more work planned; NEEDS_CONTEXT when you cannot go on without answers (ask them in `questions`); BLOCKED when something the parent must remove stops you (say what in `blockers`); DONE, DONE_WITH_CONCERNS or FAILED when the work is finished, and then `next` is empty.",
     "- DONE only when every criterion is `met` or `not_applicable`.",
-    "- Name every file you changed in this turn in `changed_files`, and every commit you made in `commits`. keryx checks both against the worktree.",
+    "- Name every file you changed in this turn in `changed_files`; keryx checks it against the worktree. Do not commit: keryx commits your changes after the turn.",
     "- The report is your claim; keryx measures the worktree itself and keeps the two apart.",
     "",
     "```json",
@@ -129,7 +129,7 @@ export function renderReportContract(criterionIds: readonly string[], reportSche
 }
 
 const DELIVERABLE_TEXT: Record<ChildTask["deliverable"]["kind"], string> = {
-  branch: "Committed changes on your branch. Commit your work; do not push, tag or publish anything.",
+  branch: "Changes in your worktree. keryx commits them to your branch after each turn; do not commit, push, tag or publish anything yourself.",
   findings: "A list of findings in the report's `findings`.",
   answer: "A written answer, in the report's `summary` and `done`.",
   report: "A written report with evidence, in the report's `summary`, `done` and the evidence of each criterion.",
