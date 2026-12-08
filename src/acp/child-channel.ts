@@ -48,8 +48,8 @@ import {
 import { buildEnvelope, commitRefused, finalizeEnvelope, type TurnCommit, type TurnOutcome } from "../harness/external/child/envelope";
 import { decideEscalation } from "../harness/external/child/escalation";
 import { applyMessageToCriteria, renderFollowUpPrompt, validateChildMessage } from "../harness/external/child/message";
-import { deriveReportSchema } from "../harness/external/child/report-forms";
-import { parseReportText, type ReportResult } from "../harness/external/child/report";
+import { deriveReportSchema, validateCliReport, type ReportSchemaCli } from "../harness/external/child/report-forms";
+import { extractJsonObject, parseReportText, type ReportExpectations, type ReportResult } from "../harness/external/child/report";
 import { createBunSpawnPort } from "../harness/external/bun-spawn-port";
 import { buildExternalChildEnv, ENV_EXTERNAL_DEPTH } from "../harness/external/env";
 import { canonicalExternalAgentId, getExternalAgent } from "../harness/external/registry";
@@ -751,11 +751,11 @@ export class ChildChannel {
     } else {
       switch (result.end.kind) {
         case "answer":
-          report = await parseReportText(result.end.text, expect);
+          report = await readReport(result.end.text, adapter.schemaCli, expect);
           outcome = { kind: "turn", report };
           break;
         case "blocked":
-          if (result.end.text !== undefined) report = await parseReportText(result.end.text, expect);
+          if (result.end.text !== undefined) report = await readReport(result.end.text, adapter.schemaCli, expect);
           deniedAction = result.end.detail;
           outcome = { kind: "blocked", detail: result.end.detail, ...(report !== undefined ? { report } : {}) };
           break;
@@ -819,7 +819,7 @@ export class ChildChannel {
       // A stopped or released turn is recorded, never escalated: the parent or
       // the operator ended it, or nobody is left to read it.
       const envelope = finalizeEnvelope(draft, { escalated: false, reasons: [], auto_continued_turns: 0 });
-      await this.recordEnvelope(child, envelope);
+      await this.recordEnvelope(child, envelope, child.stopReason ?? "the session was released");
       if (child.stopReason !== undefined) {
         record.state = "stopped";
         await this.endChild(child);
@@ -842,7 +842,18 @@ export class ChildChannel {
       ...(deniedAction !== undefined ? { deniedAction } : {}),
     });
     const envelope = finalizeEnvelope(draft, decision.escalation);
-    await this.recordEnvelope(child, envelope);
+    // What the feed says follows the turn: "continued by keryx" only when keryx starts the next turn itself.
+    const next =
+      record.sessionRef === null
+        ? "no session to resume; the child failed"
+        : decision.next.action === "continue"
+          ? "continued by keryx"
+          : decision.next.action === "repair"
+            ? "keryx asked for a valid report"
+            : decision.next.action === "send_queued" && child.queue.length > 0
+              ? "the queued message is sent next"
+              : "waiting for a message";
+    await this.recordEnvelope(child, envelope, next);
     if (envelope.escalation.escalated) this.deliver(child, envelope);
 
     // §2.3: a turn without a session to resume leaves the child failed.
@@ -926,13 +937,14 @@ export class ChildChannel {
     this.host.emitFleet({ kind: "log", id: child.record.runId, entry: seq === undefined ? entry : { ...entry, seq } });
   }
 
-  private async recordEnvelope(child: LiveChild, envelope: ChildEnvelope): Promise<void> {
+  /** Records a turn's envelope; `next` is what followed the turn when it was not escalated (§6.2). */
+  private async recordEnvelope(child: LiveChild, envelope: ChildEnvelope, next?: string): Promise<void> {
     child.envelopes.push(envelope);
     child.lastEnvelope = envelope;
-    const seq = await this.store.append(child.record.runId, { t: "envelope", turn: envelope.turn, at: this.stamp(), envelope });
-    const status = envelope.report?.status ?? envelope.kind;
-    const why = envelope.escalation.escalated ? `escalated: ${envelope.escalation.reasons.join(", ")}` : "continued by keryx";
-    this.emitLog(child, { kind: "result", text: `turn ${envelope.turn} ended (${status}); ${why}` }, seq);
+    const line: ChildRecordLine = { t: "envelope", turn: envelope.turn, at: this.stamp(), envelope, ...(next !== undefined ? { next } : {}) };
+    const seq = await this.store.append(child.record.runId, line);
+    const entry = logEntryOfLine(line);
+    if (entry !== undefined) this.emitLog(child, entry, seq);
   }
 
   private deliver(child: LiveChild, envelope: ChildEnvelope): void {
@@ -1329,6 +1341,16 @@ export class ChildChannel {
   }
 }
 
+/**
+ * A turn's final text as a report, judged in the form of the CLI that wrote it (§5.7, AC28): codex's strict
+ * output form makes every optional property required and nullable, so its nulls are dropped before the
+ * canonical schema judges the report (`validateCliReport`).
+ */
+async function readReport(text: string, cli: ReportSchemaCli, expect: ReportExpectations): Promise<ReportResult> {
+  const found = extractJsonObject(text);
+  return found === undefined ? parseReportText(text, expect) : validateCliReport(found, cli, expect, text);
+}
+
 type TurnStart = { readonly kind: "brief" } | { readonly kind: "message"; readonly message: ChildMessage };
 
 function sessionShortId(sessionId: string): string {
@@ -1403,7 +1425,8 @@ function logEntryOfLine(line: ChildRecordLine): { kind: string; text: string } |
         : { kind: "system", text: `message sent (${line.message.kind}, ${line.message.origin ?? "parent"}): ${line.message.body}` };
     case "envelope": {
       const e = line.envelope;
-      const why = e.escalation.escalated ? `escalated: ${e.escalation.reasons.join(", ")}` : "continued by keryx";
+      // A record written before `next` was kept says nothing about what followed rather than guess.
+      const why = e.escalation.escalated ? `escalated: ${e.escalation.reasons.join(", ")}` : (line.next ?? "not escalated");
       return { kind: "result", text: `turn ${e.turn} ended (${e.report?.status ?? e.kind}); ${why}` };
     }
     case "note":

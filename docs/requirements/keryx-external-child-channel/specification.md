@@ -606,7 +606,10 @@ an empty prompt is an operator turn that calls the model.
 ## 7. ACP contract
 
 All additions are in the shell profile's `_keryx/*` extension set
-(`src/acp/profile.ts`). No terminal capability is needed.
+(`src/acp/profile.ts`). No terminal capability is needed. A client that
+declared `managedChildren` finds the four client requests of §7.3 and
+`_keryx/child_wake` in `initialize._meta.keryx.extensions`; any other client
+finds none of them.
 
 ### 7.1 Client capability
 

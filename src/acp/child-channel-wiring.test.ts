@@ -179,6 +179,7 @@ describe("the channel in a keryx acp shell-profile connection (§7)", () => {
     const init = await h.initialize();
     const extensions = ((init.result?.["_meta"] as { keryx?: { extensions?: string[] } } | undefined)?.keryx?.extensions ?? []) as string[];
     expect(extensions).not.toContain(KERYX_ACP_EXTENSION_METHODS.childSend);
+    expect(extensions).not.toContain(KERYX_ACP_EXTENSION_METHODS.childWake);
     const { sessionId } = await h.newSession();
     await driveTurn(h, sessionId, "start a child");
     expect(JSON.stringify(h.frames)).toContain("client-cannot-show-children");
@@ -200,7 +201,7 @@ describe("the channel in a keryx acp shell-profile connection (§7)", () => {
     });
     const init = await h.initialize();
     const extensions = ((init.result?.["_meta"] as { keryx?: { extensions?: string[] } } | undefined)?.keryx?.extensions ?? []) as string[];
-    for (const method of ["_keryx/child_send", "_keryx/child_stop", "_keryx/child_log", "_keryx/child_resume_command"]) expect(extensions).toContain(method);
+    for (const method of ["_keryx/child_send", "_keryx/child_stop", "_keryx/child_log", "_keryx/child_resume_command", "_keryx/child_wake"]) expect(extensions).toContain(method);
     const { sessionId } = await h.newSession();
     await driveTurn(h, sessionId, "start a child");
     expect(JSON.stringify(h.frames)).toContain("started @claude-1 (gated)");

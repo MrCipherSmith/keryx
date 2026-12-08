@@ -53,7 +53,8 @@ export interface StoredChild {
 export type ChildRecordLine =
   | { readonly t: "event"; readonly turn: number; readonly at: string; readonly event: ExternalEvent }
   | { readonly t: "message"; readonly turn: number; readonly at: string; readonly message: ChildMessage | { readonly brief: string } }
-  | { readonly t: "envelope"; readonly turn: number; readonly at: string; readonly envelope: ChildEnvelope }
+  /** `next`: what followed the turn, as the feed says it (absent in records written before it was kept). */
+  | { readonly t: "envelope"; readonly turn: number; readonly at: string; readonly envelope: ChildEnvelope; readonly next?: string }
   | { readonly t: "note"; readonly turn: number; readonly at: string; readonly kind: "system" | "result"; readonly text: string };
 
 const REGISTRY_VERSION = 1;

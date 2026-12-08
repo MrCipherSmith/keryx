@@ -733,6 +733,22 @@ describe("what the Desktop client joins and asks for (§7.2, §7.3)", () => {
     expect(page.entries.every((e) => e.seq < seqs[0]!)).toBe(true);
   }, T);
 
+  test("a turn killed by child_stop is fed as stopped, not as continued by keryx, live and in child_log alike", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => ({ ...editTurn(call, "DONE"), hold: new Promise<void>(() => undefined) }));
+    const h = harness(root, { spawn });
+    const started = await start(h);
+    await until(() => spawn.calls.length === 1);
+    expect(await h.channel.stop("@claude-1", "stopped by the operator")).toEqual({ state: "stopped" });
+    const runId = started.ok ? started.runId : "";
+    const ended = h.fleet.flatMap((e) => (e.kind === "log" && e.id === runId && e.entry.text.startsWith("turn 1 ended") ? [e.entry] : []));
+    expect(ended).toHaveLength(1);
+    expect(ended[0]!.text).toBe("turn 1 ended (failed); stopped by the operator");
+    const record = await h.channel.log(runId, undefined, 1000);
+    if (!("entries" in record)) throw new Error("refused");
+    expect(record.entries.find((e) => e.seq === ended[0]!.seq)?.text).toBe(ended[0]!.text);
+  }, T);
+
   test("child_resume_command is refused with worktree-removed for a stopped child whose clean worktree was removed", async () => {
     const root = await repo();
     // A turn that changes nothing: the worktree stays clean and not ahead, so the stop removes it (§2.5).
