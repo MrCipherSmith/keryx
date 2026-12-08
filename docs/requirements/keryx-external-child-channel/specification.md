@@ -297,9 +297,17 @@ Under the existing `externalAgents` block of the keryx user config:
 
 The block is added to `ExternalAgentsConfig` and `parseExternalAgentsConfig`
 in `src/capability/external-agents.ts`. The existing gates apply first and
-unchanged: `externalAgents.enabled` (default `false`),
-`externalAgents.agents.<id>.enabled`, the vendor gates, and `defaultTimeoutMs`
-as the limit of one turn.
+unchanged: `externalAgents.enabled`, `externalAgents.agents.<id>.enabled`,
+the vendor gates, and `defaultTimeoutMs` as the limit of one turn.
+
+`externalAgents.enabled` parses to `false` when it is not set, and outside an
+ACP shell-profile session that is the answer. A managed start resolves the
+gate with `defaultOn: true` (`defaultGate` in `src/acp/child-channel.ts`), as
+the session's other external-agent runs do (`src/acp/shell-delegate.ts`): a
+value that was never set counts as on, and only an explicit `false`
+(`/external-agents off`) turns the channel off. So in Keryx Desktop managed
+children are available without any configuration, in a session in `trust` or
+`auto` mode (AC23).
 
 There is no limit on the turns of a child. keryx checks every ended turn
 against the escalation rules of §6.2: it continues the child by itself while

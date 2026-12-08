@@ -67,6 +67,7 @@ and how long `claude` and `codex` wait for an unanswered permission request
 | [prd.md](prd.md) | Problem, goal, users, requirements, success criteria, risks, recommendation. |
 | [specification.md](specification.md) | Identity, model, permissions, worktrees, review after merge, storage, tools, adapters, contracts, delivery, ACP contract, Desktop surface, limits, decisions, acceptance criteria, phases. |
 | [implementation-plan.md](implementation-plan.md) | Order of work, what runs in parallel, file ownership, and the checklist. |
+| [desktop-test-plan.md](desktop-test-plan.md) | The first run in Keryx Desktop 0.2.34: preparation, five scenarios with the prompts to paste, the report table and known limits. Written in Russian, for an operator who drives the application through the screen. |
 | [schemas/child-task.schema.json](schemas/child-task.schema.json) | The brief a child is started with. |
 | [schemas/child-message.schema.json](schemas/child-message.schema.json) | A follow-up message to a child. |
 | [schemas/child-report.schema.json](schemas/child-report.schema.json) | The report a child ends every turn with. |
