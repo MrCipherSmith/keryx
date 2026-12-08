@@ -4,12 +4,17 @@
  * bare token gets no session read. What is stored, what a machine credential reads and where a shared shell is held were
  * checked by reading the code and are not pinned. */
 import { describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Principal } from "./contracts";
 import { createHubApplication } from "./server";
+import {
+  EMPTY_ARCHIVE_DIGEST, extendPrefixDigest, syncedSessionAppendPath, syncedSessionArchivePath, syncedSessionContextPath, syncedSessionPath, syncedSessionsPath,
+  type AppendRequest, type CreateSyncedSessionRequest, type SessionLine,
+} from "./session-sync/contract";
+import { bearer, createSyncHarness } from "./session-sync/hub-harness.test-support";
 
 const STATEMENT = "The data access statement of the web application relies on this fact. If the change is intended, correct `dataAccess.statements` in " +
   "apps/hub-web/src/i18n/common.en.ts and apps/hub-web/src/i18n/common.ru.ts first, then this test.";
@@ -75,5 +80,108 @@ describe("facts behind the data access statement", () => {
         expect(bare.status).toBe(403);
         expect(((await bare.json()) as { error: { code: string } }).error.code).toBe("human-session-required");
       }
+    })));
+});
+
+// ---------------------------------------------------------------------------
+// Synced session history: the sentences about the session library
+// ---------------------------------------------------------------------------
+
+const digestOf = (value: string): string => createHash("sha256").update(value).digest("hex");
+const INSTALLATION = "installation-statement";
+type Reader = "another person" | "shared operator token" | "shared reviewer token" | "bootstrap agent" | "named agent";
+const READERS: readonly Reader[] = ["another person", "shared operator token", "shared reviewer token", "bootstrap agent", "named agent"];
+
+/** A Hub with an owner, another person of the project and every kind of shared or agent credential, and two synced
+ * sessions of the owner (one private, one visible to the project) whose lines carry a marker text. */
+async function withSyncedHub(run: (hub: {
+  readers: Record<Reader, Record<string, string>>;
+  read(route: "get" | "archive" | "context", id: string, headers: Record<string, string>): Promise<Response>;
+  marker: string;
+  sessions: { private: string; project: string };
+  databaseBytes(): string;
+}) => Promise<void>): Promise<void> {
+  const reviewerToken = "reviewer-" + "r".repeat(64);
+  const namedAgentToken = "named-" + "n".repeat(64);
+  const h = createSyncHarness({
+    prefix: "hub-data-access-sync-",
+    roles: [{ email: "owner@example.com", role: "operator" }, { email: "member@example.com", role: "operator" }],
+    config: (directory) => {
+      const agentCredentialsFile = join(directory, "agents.json");
+      writeFileSync(agentCredentialsFile, JSON.stringify({ agents: [] }), { mode: 0o600 });
+      chmodSync(agentCredentialsFile, 0o600);
+      return { reviewerToken, agentCredentialsFile };
+    },
+  });
+  try {
+    const owner = await h.signIn();
+    const member = await h.signIn({ sub: "person-b", email: "member@example.com" });
+    const created = await h.call("/hub/v1/projects", "POST", { ...owner.headers, "Idempotency-Key": randomUUID() }, { name: "Library statement" });
+    expect(created.status).toBeLessThan(300);
+    const projectId = ((await created.json()) as { id: string }).id;
+    const ownerToken = await h.createValue(owner, { name: "owner laptop" });
+    const memberToken = await h.createValue(member, { name: "member laptop" });
+    const agentsFile = join(h.directory, "agents.json");
+    writeFileSync(agentsFile, JSON.stringify({ agents: [{ id: "named-agent", tokenDigest: digestOf(namedAgentToken), projectIds: [projectId], readOnly: false }] }), { mode: 0o600 });
+    chmodSync(agentsFile, 0o600);
+    const marker = "marker-" + randomUUID();
+    const ownerHeaders = bearer(ownerToken.value);
+    const seed = async (visibility: "private" | "project"): Promise<string> => {
+      const request: CreateSyncedSessionRequest = {
+        installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "owner laptop", projectPath: "/work/repo", visibility,
+        meta: { title: `${visibility}-${marker}`, provider: "fake", model: "fake-model", createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z", messageCounts: { user: 1, assistant: 0 }, compactionCount: 0, git: { remote: "https://git.example/team/repo.git", branch: "main", head: "a".repeat(40), dirty: false } },
+      };
+      const response = await h.call(syncedSessionsPath(projectId), "POST", ownerHeaders, request);
+      expect(response.status).toBe(201);
+      const id = ((await response.json()) as { session: { id: string } }).session.id;
+      const lines: SessionLine[] = [{ type: "message", role: "user", content: `${visibility} ${marker}`, ts: 1_700_000_000_000 }];
+      const append: AppendRequest = {
+        operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST,
+        lines, resultPrefixDigest: lines.reduce(extendPrefixDigest, EMPTY_ARCHIVE_DIGEST), context: { contextVersion: 1, lines },
+      };
+      expect((await h.call(syncedSessionAppendPath(projectId, id), "POST", ownerHeaders, append)).status).toBe(200);
+      return id;
+    };
+    const sessions = { private: await seed("private"), project: await seed("project") };
+    const paths = { get: syncedSessionPath, archive: syncedSessionArchivePath, context: syncedSessionContextPath };
+    await run({
+      readers: {
+        "another person": bearer(memberToken.value), "shared operator token": bearer(h.config.operatorToken), "shared reviewer token": bearer(reviewerToken),
+        "bootstrap agent": bearer(h.config.agentToken), "named agent": bearer(namedAgentToken),
+      },
+      read: (route, id, headers) => h.call(paths[route](projectId, id), "GET", headers),
+      marker, sessions, databaseBytes: () => h.databaseBytes(),
+    });
+  } finally { h.close(); }
+}
+
+describe("facts behind the sentences about the synced session library", () => {
+  test("a private synced session is read by its owner only: another person, a shared token and an agent get 404", () =>
+    withSyncedHub((hub) => pinned("A private synced session answers not-found to everyone but its owner, whatever the credential.", async () => {
+      for (const reader of READERS)
+        for (const route of ["get", "archive", "context"] as const) {
+          const response = await hub.read(route, hub.sessions.private, hub.readers[reader]);
+          const text = await response.text();
+          expect([reader, route, response.status]).toEqual([reader, route, 404]);
+          expect(text).not.toContain(hub.marker);
+        }
+    })));
+
+  test("a project-visible synced session is read by everyone who can open the project, a shared token and an agent included", () =>
+    withSyncedHub((hub) => pinned("A synced session visible to the project is readable by another person, shared tokens and agents of that project.", async () => {
+      for (const reader of READERS)
+        for (const route of ["get", "archive", "context"] as const) {
+          const response = await hub.read(route, hub.sessions.project, hub.readers[reader]);
+          const text = await response.text();
+          expect([reader, route, response.status]).toEqual([reader, route, 200]);
+          if (route !== "get") expect(text).toContain(hub.marker);
+        }
+    })));
+
+  test("synced history is stored as plain text in the Hub database, private sessions included", () =>
+    withSyncedHub((hub) => pinned("Synced rows are stored without application-level encryption: the Hub database file holds them as readable text.", () => {
+      const bytes = hub.databaseBytes();
+      expect(bytes).toContain(`private ${hub.marker}`);
+      expect(bytes).toContain(`project ${hub.marker}`);
     })));
 });
