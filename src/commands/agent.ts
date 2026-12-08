@@ -107,7 +107,7 @@ import {
   type PruneOptions,
   type PruneResult,
 } from "../session/prune";
-import { simplifyRestoredToolRounds } from "../session/restored-history";
+import { restoredHistoryForProvider } from "../session/restored-history";
 import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
@@ -2464,11 +2464,12 @@ export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getC
 /**
  * Flow 534 (hub-session-sync specification 5.5): the messages of a request, as this provider is
  * sent them. Always a copy of `history`, never the array itself. For a provider whose description
- * has `requiresToolReplay`, the tool rounds of a restored session go as plain text; `history`,
- * which the host persists, keeps them structured.
+ * has `requiresToolReplay`, the tool rounds of a restored session go as plain text; for every
+ * provider, a restored line recorded with the system role goes as quoted text in the user role
+ * (review HUB-D3-002). `history`, which the host persists, keeps both as they were stored.
  */
 function requestMessages(deps: Pick<AgentDeps, "provider">, history: NormalizedMessage[]): NormalizedMessage[] {
-  const sent = simplifyRestoredToolRounds(history, { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+  const sent = restoredHistoryForProvider(history, { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
   return sent === history ? [...history] : sent;
 }
 

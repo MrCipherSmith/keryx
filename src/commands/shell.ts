@@ -7,6 +7,7 @@ import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
 import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
 import { hubPickerCheckout } from "../session/sync/hub-picker";
+import { quoteRestoredSystemLines } from "../session/restored-history";
 import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { runReadlineSessions } from "./shell-hub-sessions";
 import { sessionSyncExitFlush, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
@@ -1287,7 +1288,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       providerId: providerName,
       modelId: modelName,
       systemInstruction: SYSTEM_INSTRUCTION,
-      messages: [...history],
+      // Review HUB-D3-002: chat mode sends the history as it is stored, except a restored line recorded
+      // with the system role, which goes as quoted text in the user role. Always a copy.
+      messages: [...quoteRestoredSystemLines(history)],
       budget: { maxOutputTokens: resolvedMaxOutputTokens, runReservation: resolvedMaxOutputTokens },
       ...(modelParams.temperature !== undefined ? { options: { temperature: modelParams.temperature } } : {}),
       stream: true,

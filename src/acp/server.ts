@@ -52,6 +52,7 @@ import {
   type TrashOptions,
 } from "../session/organize";
 import { sessionDir } from "../session/paths";
+import { isRestoredSystemLine, restoredSystemLineText } from "../session/restored-history";
 import { hubSessionLinkOf } from "../session/sync/hub-link";
 import { storedCopyOf } from "../session/sync/stored-copy";
 import { emitSessionSyncSignal } from "../session/sync/signal";
@@ -3449,12 +3450,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    *                  the human or the model said. The drop is explicit (this
    *                  comment, and `capability-tools.ts`-style documentation)
    *                  rather than an accidental fallthrough.
+   *                  One exception (review HUB-D3-002): a system line that came
+   *                  with a restored session. Another machine wrote it and the
+   *                  model reads it, as a `user` line of quoted text
+   *                  (`quoteRestoredSystemLines`); text the model reads and the
+   *                  person never sees is the worse fault. It replays as a
+   *                  `user_message_chunk` with exactly that text, whose header
+   *                  says it is not the person's, and it starts no turn.
    */
   function replayHistory(sessionId: string, history: readonly NormalizedMessage[]): void {
     let parentTurn = 0;
     const spawnCalls = new Set<string>();
     for (const message of history) {
       if (message.role === "system") {
+        if (isRestoredSystemLine(message)) {
+          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(restoredSystemLineText(message.content)), _meta: { keryx: { parentTurn } } });
+        }
         continue;
       }
       if (message.role === "user") {
