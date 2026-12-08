@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createSyncHarness, origin, type SyncHarness } from "../session-sync/hub-harness.test-support";
 import { PUSH_MESSAGE_TYPES, pushConfigPath, type PushConfigResponse, type PushNotice } from "./contract";
 import { decrypt, decryptJson, fakeSubscription, localReceiver, recordingFetch, registerDevice, verifyServerToken, type PushFetchStub } from "./push-receiver.test-support";
-import { PUSH_PLAINTEXT_MAX, encryptPushPayload, generateServerKeys, serverToken } from "./web-push";
+import { PUSH_PLAINTEXT_MAX, encryptPushPayload, generateServerKeys, pushRequest, serverToken } from "./web-push";
 
 /**
  * The published example of RFC 8291, section 5 and Appendix A, copied from
@@ -149,6 +149,31 @@ test("the two waiting types are urgent and the others are not; the message carri
     }
   }
   expect(service.requests).toHaveLength(PUSH_MESSAGE_TYPES.length * 2);
+});
+
+test("a request to the push service carries exactly five headers and none of them holds anything of the session", async () => {
+  const subscription = fakeSubscription();
+  const built = pushRequest({
+    endpoint: subscription.endpoint, p256dh: subscription.keys.p256dh, auth: subscription.keys.auth, keys: generateServerKeys(), subject: origin, expiresAt: 1_800_000_000,
+    message: { v: 1, type: "turn-finished", kind: "shell", projectId: "PLANTED-PROJECT-ID", id: "PLANTED-SHELL-ID", lang: "ru" },
+  });
+  expect(Object.keys(built.headers).sort()).toEqual(["Authorization", "Content-Encoding", "Content-Type", "TTL", "Urgency"]);
+
+  // What reaches the push service from a running Hub: the same five names and nothing else, each a fixed value or the server token.
+  const service = recordingFetch();
+  const harness = open(service.fetch);
+  const person = await harness.signIn();
+  await registerDevice(harness, person, subscription, { deviceName: "PLANTED-DEVICE-NAME" });
+  harness.app.push!.notify({ ownerIds: [person.principalId], notice: { type: "turn-finished", kind: "shell", projectId: "PLANTED-PROJECT-ID", id: "PLANTED-SHELL-ID" } });
+  await harness.app.push!.settle();
+  expect(service.requests).toHaveLength(1);
+  const { authorization, ...fixed } = service.requests[0]!.headers;
+  expect(fixed).toEqual({ "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: "3600", urgency: "normal" });
+  expect(authorization).toMatch(/^vapid t=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+, k=[A-Za-z0-9_-]+$/);
+  // The token names the push service and the Hub, never the person, the device, the project or the session.
+  const claims = verifyServerToken(service.requests[0]!).claims;
+  expect(Object.keys(claims).sort()).toEqual(["aud", "exp", "sub"]);
+  for (const planted of ["PLANTED", person.principalId, "owner@example.com"]) expect(JSON.stringify([service.requests[0]!.headers, claims])).not.toContain(planted);
 });
 
 test("the salt and the one-time key come from the injected random source", async () => {

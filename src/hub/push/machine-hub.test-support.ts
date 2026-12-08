@@ -2,10 +2,9 @@ import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { Control, FrameOf } from "../../remote-control/protocol";
 import type { LiveShellReply, LiveShellUpdate } from "../../remote-control/live-shell";
-import type { RemoteSocketData } from "../remote-v2";
 import { admittedSession, appliedController, publishCapabilities, success, type Fixture } from "../remote-v2/fixture.test-support";
 import { createSyncHarness, origin as hubOrigin, type Person, type SyncHarness } from "../session-sync/hub-harness.test-support";
-import type { HubServerConfig } from "../server";
+import { serveHub, type HubServerConfig } from "../server";
 import type { PushLocale, PushMessageType, PushNotice } from "./contract";
 import { decryptJson, registerDevice, type FakeSubscription, type PushFetchStub, type RecordedPush } from "./push-receiver.test-support";
 
@@ -56,10 +55,8 @@ export async function createMachineHub(options: MachineHubOptions): Promise<Mach
     config: () => ({ pushDependencies: { fetch: options.fetch }, ...(options.push ? { push: options.push } : {}) }),
   });
   const app = h.app;
-  const server = Bun.serve<RemoteSocketData>({
-    websocket: app.websocket!, hostname: "127.0.0.1", port: 0, // Present: the Hub server application always has a socket handler.
-    fetch: (request, bunServer) => (new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, bunServer) : app.fetch(request)),
-  });
+  // The Hub's own server, so that closing this Hub runs the Hub's own stop.
+  const server = serveHub(app, { host: "127.0.0.1", port: 0 });
   const sockets: WebSocket[] = [];
   const people = new Map<string, Person>();
 

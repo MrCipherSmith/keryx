@@ -133,11 +133,39 @@ test("the same person registering an endpoint again keeps the id and replaces ke
   expect(decryptJson(service.requests[0]!, rotated)).toEqual({ v: 1, ...notice, lang: "ru" });
 });
 
+test("an endpoint is one row however it is spelled: the same person keeps the device and another person takes it over", async () => {
+  const person = await h.signIn();
+  const second = await other();
+  const subscription = fakeSubscription({ endpoint: "https://fcm.googleapis.com/fcm/send/One-Device_token" });
+  const canonical = createHash("sha256").update(subscription.endpoint).digest("hex");
+  const spellings = ["https://FCM.GoogleApis.com/fcm/send/One-Device_token", "https://fcm.googleapis.com:443/fcm/send/One-Device_token", "https://fcm.googleapis.com/fcm/send/One-Device_token#1", "  https://fcm.googleapis.com/fcm/send/One-Device_token\n", "HTTPS://fcm.googleapis.com/fcm/send/One-Device_token"];
+  const first = await registerDevice(h, person, subscription);
+  expect(first.device.endpointDigest).toBe(canonical);
+  for (const endpoint of spellings) {
+    const again = await registerDevice(h, person, subscription, { endpoint });
+    expect(`${endpoint} ${again.device.id} ${again.device.endpointDigest}`).toBe(`${endpoint} ${first.device.id} ${canonical}`);
+  }
+  expect(await listDevices(h, person)).toHaveLength(1);
+  // The path is not respelled: it is another address.
+  expect((await registerDevice(h, person, fakeSubscription({ endpoint: "https://fcm.googleapis.com/fcm/send/one-device_token" }))).device.id).not.toBe(first.device.id);
+
+  const moved = await registerDevice(h, second, subscription, { endpoint: spellings[0]! });
+  expect(moved.device.endpointDigest).toBe(canonical);
+  expect((await listDevices(h, person)).map((device) => device.endpointDigest)).not.toContain(canonical);
+  expect(await listDevices(h, second)).toEqual([moved.device]);
+
+  // The push service is called at the one stored spelling.
+  h.app.push!.notify({ ownerIds: [second.principalId], notice });
+  await h.app.push!.settle();
+  expect(service.requests.map((request) => request.url)).toEqual([subscription.endpoint]);
+});
+
 test("a person holds at most twenty devices; replacing one of them is not a new device", async () => {
   const person = await h.signIn();
   const second = await other();
   const devices: Awaited<ReturnType<typeof registerDevice>>[] = [];
-  for (let index = 0; index < PUSH_DEVICE_LIMIT; index += 1) devices.push(await registerDevice(h, person, fakeSubscription(), { deviceName: `device ${index}` }));
+  expect(PUSH_DEVICE_LIMIT).toBe(20);
+  for (let index = 0; index < 20; index += 1) devices.push(await registerDevice(h, person, fakeSubscription(), { deviceName: `device ${index}` }));
   const over = await create(person, fakeSubscription().request());
   expect(over.status).toBe(409);
   expect(await errorCode(over)).toBe("subscription-limit-reached");

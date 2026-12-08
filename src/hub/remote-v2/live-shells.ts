@@ -184,12 +184,19 @@ type LiveShell = {
   operations: Map<string, Operation>;
   outputOperations: Operation[];
   pending?: Pending;
-  /** A message sent through the Hub was applied since the last turn ended: the next turn to start is the Hub's. */
+  /**
+   * A message sent through the Hub was applied and the turn it starts has not
+   * been seen yet: the next turn to start is the Hub's. The mark is for that
+   * one turn: it goes when a turn is seen to start, and when the shell is seen
+   * idle, because the turn is then already over.
+   */
   hubMessageApplied?: boolean;
   /** The approval the last applied answer sent through the Hub was for. */
   hubAnsweredApprovalId?: string;
   /** A stop sent through the Hub was applied: an approval that goes away with the turn was not answered at the terminal. */
   hubStopApplied?: boolean;
+  /** The waiting state whose notice was held back because the shell was in use at its terminal; offered again on later updates while it lasts. */
+  heldWaiting?: string;
 };
 
 /** What a person waiting on a live shell wants to hear about. */
@@ -198,20 +205,38 @@ export type LiveShellTransition = {
   projectId: string;
   shellId: string;
 };
+/** What became of a transition: it was offered to whoever it is for, or nobody was told because the shell is in use at its terminal. */
+export type LiveShellTransitionOutcome = "offered" | "held-at-terminal";
 /**
  * Told what happens to live shells, as it happens. Calls are synchronous, on
  * the path of the machine's poll, after the shell's state is updated: an
  * implementation returns at once and does not throw.
  */
 export type LiveShellObserver = {
-  /** The shell started waiting for an approval or a question, its turn finished, or its share was lost while a turn ran. */
-  transition(event: LiveShellTransition): void;
+  /**
+   * The shell started waiting for an approval or a question, its turn finished, or its share was lost while a turn ran.
+   * A waiting state that was held at the terminal is offered again on the shell's later updates while it lasts.
+   */
+  transition(event: LiveShellTransition): LiveShellTransitionOutcome;
   /** A turn started or an approval was answered with nothing sent through the Hub: somebody is at the terminal. */
   localActivity(event: { projectId: string; shellId: string }): void;
 };
-/** The part of a shell's state the next update is compared with. */
-type Observed = { busy: boolean; approvalId: string | undefined; phase: LiveShellContext["phase"] };
-const observed = (shell: LiveShell): Observed => ({ busy: shell.summary.busy, approvalId: shell.context?.approval?.id, phase: shell.context?.phase });
+/** What the shell waits for: an approval the Hub can answer, or an answer only the person at the machine can give. */
+type Waiting = { type: "approval-waiting" | "question-waiting"; key: string };
+const QUESTION = "question";
+function waitingOf(context: LiveShellContext | undefined): Waiting | undefined {
+  const approval = context?.approval;
+  // An approval the terminal did not share with the Hub is, for the Hub, a question: the answer is needed at the machine.
+  if (approval) return { type: approval.canAnswer ? "approval-waiting" : "question-waiting", key: `approval:${approval.id}` };
+  return context?.phase === "waiting-input" ? { type: "question-waiting", key: QUESTION } : undefined;
+}
+/**
+ * The part of a shell's state the next update is compared with. A turn is the
+ * terminal's `turnId`, not `busy`: a terminal is also busy for an open overlay,
+ * a queue that is not empty and a held lease, none of which is a turn.
+ */
+type Observed = { busy: boolean; turnId: string | undefined; approvalId: string | undefined; waiting: Waiting | undefined };
+const observed = (shell: LiveShell): Observed => ({ busy: shell.summary.busy, turnId: shell.turnId, approvalId: shell.context?.approval?.id, waiting: waitingOf(shell.context) });
 const actorKey = (auth: HumanAuthority) => sha256(JSON.stringify([auth.actor.id, auth.sessionDigest]));
 
 function parseCommand(action: string, args: Record<string, unknown>, id: string): LiveShellCommand {
@@ -276,13 +301,14 @@ export function createLiveShells(
     const machine = ports.store.remote.get<MachineRecord>("remote_machine", shell.machineId);
     return !!machine && !machine.revoked && machine.projectIds.includes(projectId);
   }
-  function expire() {
+  /** Retires what is out of time. `polling` is the shell whose own poll is being answered: a poll that arrives proves the share is not lost. */
+  function expire(polling?: string) {
     const now = clock();
     for (const [id, shell] of shells) {
-      if (now - shell.heartbeatAt >= limits.heartbeatMs) {
+      if (id !== polling && now - shell.heartbeatAt >= limits.heartbeatMs) {
         shells.delete(id);
-        // A terminal that went silent in the middle of a turn: the share is lost. An idle one just ended.
-        if (shell.summary.busy) observer?.transition({ type: "share-lost", projectId: shell.projectId, shellId: id });
+        // A terminal that went silent in the middle of a turn: the share is lost. One with no turn just ended.
+        if (shell.turnId !== undefined) observer?.transition({ type: "share-lost", projectId: shell.projectId, shellId: id });
         continue;
       }
       if (shell.lease && shell.lease.expiresAt <= now) delete shell.lease;
@@ -303,30 +329,38 @@ export function createLiveShells(
   /**
    * Compares the shell's state before and after one update and reports what
    * changed. `applied` is the command this update acknowledged as applied.
-   * A new shell has no state before: one that is already busy did not start a turn here.
+   * A new shell has no state before: a turn it already runs did not start here.
    */
   function report(shell: LiveShell, shellId: string, before: Observed | undefined, applied: Operation | undefined): void {
     if (!observer) return;
     const after = observed(shell);
     const target = { projectId: shell.projectId, shellId };
-    const finished = before?.busy === true && !after.busy;
-    if (finished) shell.hubMessageApplied = false;
+    const turnStarted = after.turnId !== undefined && after.turnId !== before?.turnId;
+    const turnFinished = before?.turnId !== undefined && before.turnId !== after.turnId;
     if (applied?.delivery.kind === "message") shell.hubMessageApplied = true;
     if (applied?.approvalId !== undefined) shell.hubAnsweredApprovalId = applied.approvalId;
     if (applied?.delivery.kind === "stop") shell.hubStopApplied = true;
-    const startedLocally = before?.busy === false && after.busy && !shell.hubMessageApplied;
-    if (after.busy) shell.hubMessageApplied = false;
+    const startedLocally = before !== undefined && turnStarted && !shell.hubMessageApplied;
+    // The mark does not outlive its turn: an idle shell means that turn is over, even when no poll ever showed it.
+    if (turnStarted || !after.busy) shell.hubMessageApplied = false;
     const answeredLocally = before?.approvalId !== undefined && before.approvalId !== after.approvalId && shell.hubAnsweredApprovalId !== before.approvalId && !shell.hubStopApplied;
-    if (finished || before?.approvalId !== after.approvalId) shell.hubStopApplied = false;
+    if (turnFinished || before?.approvalId !== after.approvalId) shell.hubStopApplied = false;
     // First: what follows in this update is then already known to happen in front of somebody.
     if (startedLocally || answeredLocally) observer.localActivity(target);
-    if (after.approvalId !== undefined && after.approvalId !== before?.approvalId) observer.transition({ type: "approval-waiting", ...target });
-    else if (after.phase === "waiting-input" && before?.phase !== "waiting-input") observer.transition({ type: "question-waiting", ...target });
-    if (finished) observer.transition({ type: "turn-finished", ...target });
+    const waiting = after.waiting;
+    // An approval is one wait per id. A question is one wait from the moment the shell starts waiting until it stops.
+    const waitingStarted = waiting !== undefined && (before?.waiting === undefined || (waiting.key !== QUESTION && waiting.key !== before.waiting.key));
+    if (waiting !== undefined && (waitingStarted || shell.heldWaiting === waiting.key)) {
+      // Held at the terminal: nobody was told, so the same wait is offered again on the next update. Offered: nobody is told twice.
+      if (observer.transition({ type: waiting.type, ...target }) === "held-at-terminal") shell.heldWaiting = waiting.key;
+      else delete shell.heldWaiting;
+    } else delete shell.heldWaiting;
+    if (turnFinished) observer.transition({ type: "turn-finished", ...target });
   }
 
   function forMachine(machine: MachineRecord, shellId: string, method: string, input: unknown): LiveShellReply {
-    expire();
+    // The shell's own poll does not retire it, however long it was silent: the others are judged as usual.
+    expire(shells.get(shellId)?.machineId === machine.machineId ? shellId : undefined);
     identifier(shellId, uuid);
     let shell = shells.get(shellId);
     if (shell && shell.machineId !== machine.machineId) fail(404, "not-found", "Live shell not found");
@@ -467,5 +501,5 @@ export function createLiveShells(
     return { operationId };
   }
 
-  return { forMachine, read, mutate, expire, checkoutShared, close: () => shells.clear() };
+  return { forMachine, read, mutate, expire: () => expire(), checkoutShared, close: () => shells.clear() };
 }

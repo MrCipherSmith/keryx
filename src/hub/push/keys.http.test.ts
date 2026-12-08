@@ -33,7 +33,7 @@ test("the Hub generates its key pair once, on first need, and returns the public
   const person = await h.signIn();
   expect(keyRows()).toEqual([]);
   const [first, second] = await Promise.all([readConfig(person), readConfig(person)]);
-  expect(first).toEqual({ available: true, publicKey: expect.any(String) });
+  expect(first).toEqual({ available: true, publicKey: expect.any(String), receives: true });
   expect(second).toEqual(first);
   expect(await readConfig(person)).toEqual(first);
 
@@ -108,9 +108,24 @@ test("the private key appears in no reply of the push routes and in no console o
 test("push is reported unavailable when it is switched off, and no key is generated", async () => {
   h.reopen({ ...h.config, push: { enabled: false } });
   const person = await h.signIn();
-  expect(await readConfig(person)).toEqual({ available: false, reason: "disabled" });
+  expect(await readConfig(person)).toEqual({ available: false, reason: "disabled", receives: true });
   expect(h.app.push!.availability()).toEqual({ available: false, reason: "disabled" });
   expect(keyRows()).toEqual([]);
+});
+
+test("the configuration says whether the caller's role, read at that request, is one the Hub sends pushes to", async () => {
+  const roles = (role: string): unknown => [{ email: "owner@example.com", role }, { email: "reviewer@example.com", role: "reviewer" }];
+  h.roles(roles("operator"));
+  const person = await h.signIn();
+  const reviewer = await h.signIn({ sub: "reviewer", email: "reviewer@example.com" });
+  expect((await readConfig(person)).receives).toBe(true);
+  expect(await readConfig(reviewer)).toEqual({ available: true, publicKey: expect.any(String), receives: false });
+
+  // The same browser session after the roles file changed: no new sign-in is needed for the answer to follow.
+  h.roles(roles("reviewer"));
+  expect((await readConfig(person)).receives).toBe(false);
+  h.roles(roles("operator"));
+  expect((await readConfig(person)).receives).toBe(true);
 });
 
 test("push is reported unavailable when the Hub has no https public origin", () => {

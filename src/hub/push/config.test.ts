@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHubApplication, loadHubConfig, type HubServerConfig } from "../server";
 import { PUSH_PRESENCE_SECONDS_DEFAULT } from "./contract";
-import { resolvePushConfig } from "./index";
+import { isPresenceSeconds, resolvePushConfig } from "./index";
 
 let directory: string;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "hub-push-config-")); });
@@ -36,10 +36,16 @@ test("KERYX_HUB_PUSH_ENABLED accepts only true or false", () => {
     expect(() => loadHubConfig(environment({ KERYX_HUB_PUSH_ENABLED: value })), value).toThrow("Invalid KERYX_HUB_PUSH_ENABLED; expected true or false");
 });
 
-test("KERYX_HUB_PUSH_PRESENCE_SECONDS accepts only an integer from 0 to 3600", () => {
-  for (const value of ["", " ", "-1", "3601", "1.5", "abc", "1e2x", "NaN"])
-    expect(() => loadHubConfig(environment({ KERYX_HUB_PUSH_PRESENCE_SECONDS: value })), value).toThrow("Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected an integer between 0 and 3600");
-  expect(loadHubConfig(environment({ KERYX_HUB_PUSH_PRESENCE_SECONDS: "120" })).push?.presenceSeconds).toBe(120);
+test("KERYX_HUB_PUSH_PRESENCE_SECONDS accepts only 0 or an integer from 30 to 3600", () => {
+  // The page reports every 20 seconds: a window of 1 to 29 would lapse between two reports.
+  for (const value of ["", " ", "-1", "1", "20", "29", "3601", "1.5", "30.5", "abc", "1e2x", "NaN"])
+    expect(() => loadHubConfig(environment({ KERYX_HUB_PUSH_PRESENCE_SECONDS: value })), value).toThrow("Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected 0 or an integer between 30 and 3600");
+  for (const value of [0, 30, 31, 120, 3600]) expect(loadHubConfig(environment({ KERYX_HUB_PUSH_PRESENCE_SECONDS: String(value) })).push?.presenceSeconds).toBe(value);
+});
+
+test("the environment and a configuration object are held to one presence rule", () => {
+  for (const value of [0, 30, 60, 3600]) expect(`${value} ${isPresenceSeconds(value)}`).toBe(`${value} true`);
+  for (const value of [-1, 1, 29, 29.5, 3601, Number.NaN, Number.POSITIVE_INFINITY, "60", null, undefined]) expect(`${String(value)} ${isPresenceSeconds(value)}`).toBe(`${String(value)} false`);
 });
 
 test("KERYX_HUB_PUSH_ENDPOINT_HOSTS accepts only host names and *.suffix entries", () => {
@@ -49,8 +55,9 @@ test("KERYX_HUB_PUSH_ENDPOINT_HOSTS accepts only host names and *.suffix entries
 
 test("a configuration object is validated when the application starts", () => {
   expect(() => application({ enabled: "yes" })).toThrow("KERYX_HUB_PUSH_ENABLED must be true or false");
-  for (const presenceSeconds of [-1, 3601, 1.5, Number.NaN, "60"])
-    expect(() => application({ presenceSeconds }), String(presenceSeconds)).toThrow("KERYX_HUB_PUSH_PRESENCE_SECONDS must be an integer between 0 and 3600");
+  for (const presenceSeconds of [-1, 1, 29, 3601, 1.5, Number.NaN, "60"])
+    expect(() => application({ presenceSeconds }), String(presenceSeconds)).toThrow("KERYX_HUB_PUSH_PRESENCE_SECONDS must be 0 or an integer between 30 and 3600");
+  expect(() => application({ presenceSeconds: 30 })).not.toThrow();
   for (const endpointHosts of [["*"], ["https://push.example.net"], "push.example.net", [7]])
     expect(() => application({ endpointHosts }), JSON.stringify(endpointHosts)).toThrow("KERYX_HUB_PUSH_ENDPOINT_HOSTS must hold host names or *.suffix entries");
   expect(() => application({ enabled: false, presenceSeconds: 0, endpointHosts: ["push.example.net", "*.relay.example.org"] })).not.toThrow();

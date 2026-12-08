@@ -2,18 +2,19 @@ import type { Principal } from "../contracts";
 import { fail } from "../domain";
 import {
   PUSH_DEVICE_NAME_MAX, PUSH_LOCALES, PUSH_REQUEST_MAX_BYTES, PUSH_TARGET_KINDS,
-  type CreatePushSubscriptionResponse, type ListPushSubscriptionsResponse, type PushConfigResponse, type PushLocale, type PushPresenceRequest, type PushPresenceResponse,
+  type CreatePushSubscriptionResponse, type ListPushSubscriptionsResponse, type PushConfigResponse, type PushErrorCode, type PushLocale, type PushPresenceRequest, type PushPresenceResponse,
   type RevokePushSubscriptionResponse,
 } from "./contract";
-import { endpointAllowed } from "./endpoint-policy";
+import { canonicalEndpoint } from "./endpoint-policy";
+import { receivesPushes } from "./notifier";
 import { toPushDevice, type PushSubscriptionRepository } from "./subscriptions";
 import { decodeBase64Url, isP256PublicKey } from "./web-push";
 
 type Identity = { actor: Principal; cookie: boolean };
 type Dependencies = {
   subscriptions: PushSubscriptionRepository;
-  /** The reply of `GET /push/config`; generates the key pair on first need. */
-  config: () => PushConfigResponse;
+  /** The Hub's part of the reply of `GET /push/config`; generates the key pair on first need. */
+  config: () => Omit<PushConfigResponse, "receives">;
   available: () => boolean;
   endpointHosts: readonly string[];
   /** May the principal open the project: it exists and is inside the principal's project list, when there is one. */
@@ -29,13 +30,17 @@ type Dependencies = {
 
 type ParsedSubscription = { endpoint: string; p256dh: string; auth: string; deviceName: string; locale: PushLocale };
 
-const invalid = (message: string): never => fail(400, "invalid-request", message);
+/** Refuses with one of the listed codes: a code outside `PUSH_ERROR_CODES` does not compile. */
+function refuse(status: number, code: PushErrorCode, message: string): never {
+  return fail(status, code, message);
+}
+const invalid = (message: string): never => refuse(400, "invalid-request", message);
 
 /** A per-person principal reached through a browser cookie session. */
 function individual(identity: Identity): Principal & { issuer: string; subject: string; email: string } {
   const actor = identity.actor;
   if (!identity.cookie || actor.kind !== "human" || !actor.issuer || !actor.subject)
-    return fail(403, "individual-account-required", "Notifications require an individual sign-in");
+    return refuse(403, "individual-account-required", "Notifications require an individual sign-in");
   return { ...actor, issuer: actor.issuer, subject: actor.subject, email: actor.email ?? "" };
 }
 
@@ -63,8 +68,9 @@ function parseCreate(body: unknown, endpointHosts: readonly string[]): ParsedSub
   if (!point || !isP256PublicKey(point)) return invalid("p256dh must be an uncompressed P-256 public key");
   const secret = decodeBase64Url(auth, 16);
   if (!secret) return invalid("auth must be a 16 byte secret");
-  if (!endpointAllowed(endpoint, endpointHosts)) return fail(400, "push-endpoint-refused", "This push service is not accepted by the Hub");
-  return { endpoint, p256dh: point.toString("base64url"), auth: secret.toString("base64url"), deviceName: name, locale: language };
+  const address = canonicalEndpoint(endpoint, endpointHosts);
+  if (address === undefined) return refuse(400, "push-endpoint-refused", "This push service is not accepted by the Hub");
+  return { endpoint: address, p256dh: point.toString("base64url"), auth: secret.toString("base64url"), deviceName: name, locale: language };
 }
 
 /** Characters of a project, live shell or session identifier in a presence report. */
@@ -90,7 +96,7 @@ function parsePresence(body: unknown): PushPresenceRequest {
  */
 export function createPushHttp(dependencies: Dependencies) {
   const { subscriptions, config, available, endpointHosts, canOpenProject, present, authenticate, serialized, readJson, respond, now } = dependencies;
-  const methodNotAllowed = (): never => fail(405, "method-not-allowed", "Unsupported method");
+  const methodNotAllowed = (): never => refuse(405, "method-not-allowed", "Unsupported method");
 
   return {
     async handle(request: Request, path: string[], identity: Identity): Promise<Response | undefined> {
@@ -98,22 +104,23 @@ export function createPushHttp(dependencies: Dependencies) {
       const person = individual(identity);
       const current = async (): Promise<ReturnType<typeof individual>> => {
         const again = individual(await authenticate(request));
-        if (again.id !== person.id) fail(403, "access-denied", "Session changed");
+        if (again.id !== person.id) refuse(403, "access-denied", "Session changed");
         return again;
       };
       if (path.length === 2 && path[1] === "config") {
         if (request.method !== "GET") return methodNotAllowed();
-        return respond(config());
+        // The role is the one this request was authenticated with, read from the roles file just now.
+        return respond({ ...config(), receives: receivesPushes(person) } satisfies PushConfigResponse);
       }
       if (path.length === 2 && path[1] === "subscriptions") {
         if (request.method === "GET") return respond({ subscriptions: subscriptions.list(person.id).map(toPushDevice) } satisfies ListPushSubscriptionsResponse);
         if (request.method !== "POST") return methodNotAllowed();
-        if (!available()) fail(409, "push-unavailable", "Notifications are not available on this Hub");
+        if (!available()) refuse(409, "push-unavailable", "Notifications are not available on this Hub");
         const input = parseCreate(await readJson(request, PUSH_REQUEST_MAX_BYTES), endpointHosts);
         return serialized(async () => {
           const owner = await current();
           const outcome = subscriptions.save({ ...input, ownerId: owner.id, issuer: owner.issuer, subject: owner.subject, email: owner.email }, new Date(now()).toISOString());
-          if (outcome.kind === "limit-reached") fail(409, "subscription-limit-reached", "Remove a device before adding another");
+          if (outcome.kind === "limit-reached") refuse(409, "subscription-limit-reached", "Remove a device before adding another");
           return respond({ subscription: toPushDevice(outcome.subscription) } satisfies CreatePushSubscriptionResponse, 201);
         });
       }
@@ -122,7 +129,7 @@ export function createPushHttp(dependencies: Dependencies) {
         return serialized(async () => {
           const owner = await current();
           const removed = subscriptions.revoke(owner.id, path[2]!); // Present: the path has three segments.
-          if (!removed) fail(404, "not-found", "Device not found");
+          if (!removed) refuse(404, "not-found", "Device not found");
           return respond({ subscription: toPushDevice(removed) } satisfies RevokePushSubscriptionResponse);
         });
       }
@@ -130,12 +137,12 @@ export function createPushHttp(dependencies: Dependencies) {
         if (request.method !== "POST") return methodNotAllowed();
         const target = parsePresence(await readJson(request, PUSH_REQUEST_MAX_BYTES));
         const viewer = await current();
-        if (!canOpenProject(viewer, target.projectId)) fail(404, "not-found", "Project not found");
+        if (!canOpenProject(viewer, target.projectId)) refuse(404, "not-found", "Project not found");
         // Nothing is stored: the report lives in memory for one presence window, whatever idempotency key came with it.
         present(viewer.id, target);
         return respond({ ok: true } satisfies PushPresenceResponse);
       }
-      return fail(404, "not-found", "Route not found");
+      return refuse(404, "not-found", "Route not found");
     },
   };
 }

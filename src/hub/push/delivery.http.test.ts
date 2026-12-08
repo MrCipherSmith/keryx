@@ -142,12 +142,45 @@ test("a push service call that throws at once does not reach the caller", async 
   expect(await listDevices(h, person)).toHaveLength(1);
 });
 
+test("at most 10 requests to push services are in flight at once", async () => {
+  const releases: (() => void)[] = [];
+  let inFlight = 0;
+  let most = 0;
+  let started = 0;
+  open(async () => {
+    started += 1;
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    await new Promise<void>((resolve) => { releases.push(resolve); });
+    inFlight -= 1;
+    return new Response(null, { status: 201 });
+  });
+  const person = await h.signIn();
+  for (let index = 0; index < 13; index += 1) await registerDevice(h, person);
+  h.app.push!.notify({ ownerIds: [person.principalId], notice });
+  for (let turn = 0; turn < 5; turn += 1) await tick();
+  // Thirteen messages and every request held open: ten have started and three wait.
+  expect(inFlight).toBe(10);
+  expect(started).toBe(10);
+
+  // Each answer lets one waiting message start, and never more than ten are open.
+  releases.shift()!();
+  for (let turn = 0; turn < 5; turn += 1) await tick();
+  expect(inFlight).toBe(10);
+  expect(started).toBe(11);
+  while (releases.length > 0) { releases.shift()!(); await tick(); }
+  await h.app.push!.settle();
+  expect(most).toBe(10);
+  expect(h.app.push!.counters()).toMatchObject({ delivered: 13, failed: 0, dropped: 0 });
+});
+
 test("at most 256 messages wait; beyond that the oldest is dropped", async () => {
   open();
   const person = await h.signIn();
   const { subscription } = await registerDevice(h, person);
   const extra = 15;
-  for (let index = 0; index < PUSH_QUEUE_MAX + extra; index += 1) h.app.push!.notify({ ownerIds: [person.principalId], notice: { ...notice, id: `shell-${index}` } });
+  expect(PUSH_QUEUE_MAX).toBe(256);
+  for (let index = 0; index < 256 + extra; index += 1) h.app.push!.notify({ ownerIds: [person.principalId], notice: { ...notice, id: `shell-${index}` } });
   await h.app.push!.settle();
   expect(h.app.push!.counters()).toMatchObject({ delivered: PUSH_QUEUE_MAX, dropped: extra });
   const delivered = service.requests.map((request) => (decryptJson(request, subscription) as { id: string }).id);

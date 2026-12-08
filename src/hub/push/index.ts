@@ -1,5 +1,5 @@
 import type { Principal } from "../contracts";
-import { PUSH_PRESENCE_SECONDS_DEFAULT, PUSH_PRESENCE_SECONDS_MAX, type PushConfigResponse, type PushNotice, type PushUnavailableReason } from "./contract";
+import { PUSH_PRESENCE_SECONDS_DEFAULT, PUSH_PRESENCE_SECONDS_MAX, PUSH_PRESENCE_SECONDS_MIN, type PushConfigResponse, type PushNotice, type PushUnavailableReason } from "./contract";
 import { isEndpointHostEntry } from "./endpoint-policy";
 import { createPushHttp } from "./http";
 import type { PushKeyRepository } from "./keys";
@@ -26,13 +26,20 @@ export type PushDependencies = { fetch?: PushFetch; randomBytes?: RandomBytes };
 
 export type PushAvailability = { available: true } | { available: false; reason: PushUnavailableReason };
 
+/** The values `KERYX_HUB_PUSH_PRESENCE_SECONDS` takes, in words, for the messages that refuse another. */
+export const PUSH_PRESENCE_SECONDS_RULE = `0 or an integer between ${PUSH_PRESENCE_SECONDS_MIN} and ${PUSH_PRESENCE_SECONDS_MAX}`;
+
+/** A presence window the Hub accepts: 0 (no hold-back) or a whole number of seconds no shorter than the page's reports can keep alive. */
+export function isPresenceSeconds(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && (value === 0 || (value >= PUSH_PRESENCE_SECONDS_MIN && value <= PUSH_PRESENCE_SECONDS_MAX));
+}
+
 /** Refuses a configuration object the environment parser would have refused. */
 export function validatePushConfig(config: Partial<PushConfig> | undefined): void {
   if (config === undefined) return;
   if (config.enabled !== undefined && typeof config.enabled !== "boolean") throw new Error("KERYX_HUB_PUSH_ENABLED must be true or false");
-  const seconds = config.presenceSeconds;
-  if (seconds !== undefined && (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > PUSH_PRESENCE_SECONDS_MAX))
-    throw new Error(`KERYX_HUB_PUSH_PRESENCE_SECONDS must be an integer between 0 and ${PUSH_PRESENCE_SECONDS_MAX}`);
+  if (config.presenceSeconds !== undefined && !isPresenceSeconds(config.presenceSeconds))
+    throw new Error(`KERYX_HUB_PUSH_PRESENCE_SECONDS must be ${PUSH_PRESENCE_SECONDS_RULE}`);
   if (config.endpointHosts !== undefined && (!Array.isArray(config.endpointHosts) || !config.endpointHosts.every(isEndpointHostEntry)))
     throw new Error("KERYX_HUB_PUSH_ENDPOINT_HOSTS must hold host names or *.suffix entries");
 }
@@ -97,7 +104,7 @@ export function createHubPush(input: Dependencies) {
     subscriptions, endpointHosts: config.endpointHosts, authenticate, serialized, readJson, respond, now,
     canOpenProject: input.canOpenProject, present: notifier.present,
     available: () => availability().available,
-    config: (): PushConfigResponse => { const state = availability(); return state.available ? { available: true, publicKey: serverKeys().publicKey } : state; },
+    config: (): Omit<PushConfigResponse, "receives"> => { const state = availability(); return state.available ? { available: true, publicKey: serverKeys().publicKey } : state; },
   });
 
   return {
@@ -108,7 +115,7 @@ export function createHubPush(input: Dependencies) {
     /** Every person who holds a device, once, with the identity to rebuild their principal from. */
     owners,
     notify,
-    /** Something happened to a session: tells everyone who may control it, except who is looking at it. Returns at once and never throws. */
+    /** Something happened to a session: tells everyone who may control it, except who is looking at it, and says whether the terminal held it back. Returns at once and never throws. */
     trigger: notifier.trigger,
     /** Somebody is working at the terminal of this live shell: its pushes are held back for everyone for one presence window. */
     locallyActive: notifier.locallyActive,

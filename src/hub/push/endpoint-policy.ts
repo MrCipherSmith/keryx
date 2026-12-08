@@ -30,11 +30,25 @@ function hostAllowed(host: string, additions: readonly string[]): boolean {
   return additions.some((entry) => (entry.startsWith("*.") ? host.endsWith(entry.slice(1)) : host === entry));
 }
 
-/** True only for an `https:` URL on the default port, with no user info, whose host is allowed. */
-export function endpointAllowed(endpoint: string, additions: readonly string[]): boolean {
-  if (endpoint.length === 0 || endpoint.length > PUSH_ENDPOINT_MAX_LENGTH) return false;
+/**
+ * The one spelling of an endpoint the policy accepts, or `undefined` for one it
+ * refuses. Accepted: an `https:` URL on the default port, with no user info,
+ * whose host is allowed. A URL has many spellings (letter case of the host, an
+ * explicit `:443`, a fragment, white space around it); the Hub stores, digests
+ * and calls this one, so one address is one subscription.
+ */
+export function canonicalEndpoint(endpoint: string, additions: readonly string[]): string | undefined {
+  if (endpoint.length === 0 || endpoint.length > PUSH_ENDPOINT_MAX_LENGTH) return undefined;
   let url: URL;
-  try { url = new URL(endpoint); } catch { return false; } // Not a URL: refused like any other address outside the policy.
-  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return false;
-  return hostAllowed(url.hostname.toLowerCase(), additions);
+  try { url = new URL(endpoint); } catch { return undefined; } // Not a URL: refused like any other address outside the policy.
+  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return undefined;
+  if (!hostAllowed(url.hostname.toLowerCase(), additions)) return undefined;
+  // A fragment is never sent to the push service: with or without it the address is the same.
+  url.hash = "";
+  return url.href;
+}
+
+/** True only for an endpoint the policy accepts, in any spelling. */
+export function endpointAllowed(endpoint: string, additions: readonly string[]): boolean {
+  return canonicalEndpoint(endpoint, additions) !== undefined;
 }

@@ -147,8 +147,9 @@ test("an approval answered at the terminal suppresses pushes for that shell for 
   await shell.update({ ...turn, context: { phase: "waiting-input" } });
   for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting"]);
 
-  await elapse(hub, 1, [shell]);
+  // The held question is answered before the window ends: one still waiting then would be announced (live-shell-inference.http.test.ts).
   await shell.update({ ...turn, context: { phase: "working" } });
+  await elapse(hub, 1, [shell]);
   await shell.update({ ...turn, context: { phase: "waiting-input" } });
   for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting", "question-waiting"]);
 });

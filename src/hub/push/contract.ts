@@ -25,14 +25,16 @@ export const PUSH_TOKEN_SECONDS = 12 * 60 * 60;
 /** Time limit of one request to the push service. */
 export const PUSH_REQUEST_TIMEOUT_MS = 10_000;
 export const PUSH_PRESENCE_SECONDS_DEFAULT = 60;
+/** The page reports presence every 20 seconds: a shorter window would lapse between two reports. 0, which turns the hold-back off, is the one value below it. */
+export const PUSH_PRESENCE_SECONDS_MIN = 30;
 export const PUSH_PRESENCE_SECONDS_MAX = 3600;
 
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
-/** The codes the push routes add to the Hub's general ones. */
-export const PUSH_ERROR_CODES = ["individual-account-required", "push-endpoint-refused", "push-unavailable", "subscription-limit-reached", "invalid-request", "quota-exceeded", "not-found"] as const;
+/** Every error code a push route answers with; the Hub's general codes (`unauthorized`, `origin-denied`) come before a request reaches them. */
+export const PUSH_ERROR_CODES = ["individual-account-required", "push-endpoint-refused", "push-unavailable", "subscription-limit-reached", "invalid-request", "quota-exceeded", "not-found", "access-denied", "method-not-allowed"] as const;
 export type PushErrorCode = (typeof PUSH_ERROR_CODES)[number];
 
 // ---------------------------------------------------------------------------
@@ -55,8 +57,11 @@ export type PushDevice = {
 
 export type PushUnavailableReason = "disabled" | "no-public-origin";
 
-/** `GET /hub/v1/push/config`. `publicKey` is the base64url uncompressed P-256 point. */
-export type PushConfigResponse = { available: boolean; reason?: PushUnavailableReason; publicKey?: string };
+/**
+ * `GET /hub/v1/push/config`. `publicKey` is the base64url uncompressed P-256 point.
+ * `receives` says whether the caller's role, read at this request, is one the Hub sends pushes to: true for an operator, false for a reviewer.
+ */
+export type PushConfigResponse = { available: boolean; reason?: PushUnavailableReason; publicKey?: string; receives: boolean };
 
 /** `GET /hub/v1/push/subscriptions`, newest first. */
 export type ListPushSubscriptionsResponse = { subscriptions: PushDevice[] };

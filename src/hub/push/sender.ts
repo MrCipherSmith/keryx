@@ -52,7 +52,8 @@ export function createPushSender(dependencies: Dependencies) {
   let scheduled = false;
   let stopped = false;
 
-  const idle = (): boolean => waiting.length === 0 && active === 0;
+  // Once stopped nothing is waited for: a request the push service never answers must not hold the Hub's stop.
+  const idle = (): boolean => stopped || (waiting.length === 0 && active === 0);
   const notifySettled = (): void => {
     if (!idle()) return;
     for (const resolve of settlers) resolve();
@@ -116,7 +117,7 @@ export function createPushSender(dependencies: Dependencies) {
       scheduled = true;
       setImmediate(pump);
     },
-    /** Resolves once nothing waits and nothing is in flight. */
+    /** Resolves once nothing waits and nothing is in flight, or at once after `stop`. */
     settle(): Promise<void> {
       if (idle()) return Promise.resolve();
       return new Promise<void>((resolve) => { settlers.add(resolve); });

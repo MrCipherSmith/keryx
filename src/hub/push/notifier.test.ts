@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test, type Mock } from "bun:test";
 import type { Principal } from "../contracts";
 import type { PushNotice } from "./contract";
 import { createPushNotifier, createRecency, mayControl } from "./notifier";
@@ -18,8 +18,10 @@ function scene(overrides: Partial<Parameters<typeof createPushNotifier>[0]> = {}
   return { notifier, sent, advance: (milliseconds: number) => { clock += milliseconds; } };
 }
 
-const errors = spyOn(console, "error");
-afterEach(() => { errors.mockReset(); });
+let errors: Mock<typeof console.error>;
+beforeEach(() => { errors = spyOn(console, "error"); });
+// Restored, not only reset: the spy must not outlive this file's tests.
+afterEach(() => { errors.mockRestore(); });
 
 test("a notice goes to every owner who may control the project, in one call", () => {
   const { notifier, sent } = scene();
@@ -91,6 +93,58 @@ test("presence holds back one person for one session for the window; activity at
   expect(sent).toHaveLength(8);
 });
 
+test("a trigger says whether the terminal held it back; a person left out for their own page does not make it held", () => {
+  const { notifier, sent, advance } = scene();
+  expect(notifier.trigger(notice)).toBe("offered");
+  notifier.present("a", { kind: "shell", id: "shell-1" });
+  notifier.present("b", { kind: "shell", id: "shell-1" });
+  // Everybody is looking at it: nobody is sent anything, and it is not to be offered again.
+  expect(notifier.trigger(notice)).toBe("offered");
+  expect(sent).toHaveLength(1);
+
+  notifier.locallyActive("shell-1");
+  expect(notifier.trigger(notice)).toBe("held-at-terminal");
+  expect(notifier.trigger({ ...notice, kind: "session" })).toBe("offered");
+  advance(60_000);
+  expect(notifier.trigger(notice)).toBe("offered");
+  // A failure is logged and not offered again either.
+  errors.mockImplementation(() => undefined);
+  expect(scene({ owners: () => { throw new Error("no owners"); } }).notifier.trigger(notice)).toBe("offered");
+});
+
+test("one person's presence marks are bounded: the twenty-first drops that person's oldest and nobody else's", () => {
+  const { notifier, sent } = scene();
+  const held = (id: string, kind: PushNotice["kind"] = "shell"): string[] => { sent.length = 0; notifier.trigger({ ...notice, kind, id }); return ["a", "b"].filter((person) => !(sent[0]?.ownerIds ?? []).includes(person)); };
+  notifier.present("b", { kind: "shell", id: "watched" });
+  for (let index = 0; index < 20; index += 1) notifier.present("a", { kind: "shell", id: `shell-${index}` });
+  expect(held("shell-0")).toEqual(["a"]);
+  notifier.present("a", { kind: "shell", id: "shell-20" });
+  expect(held("shell-0")).toEqual([]);
+  expect(held("shell-1")).toEqual(["a"]);
+  expect(held("shell-20")).toEqual(["a"]);
+  // Thousands of distinct ids from one person leave the other person's mark where it was.
+  for (let index = 0; index < 12_000; index += 1) notifier.present("a", { kind: "session", id: `flood-${index}` });
+  expect(held("watched")).toEqual(["b"]);
+  expect(held("flood-11980", "session")).toEqual(["a"]);
+  expect(held("flood-11979", "session")).toEqual([]);
+  // A mark that is renewed is not a new one: the person keeps twenty sessions.
+  for (let round = 0; round < 3; round += 1) for (let index = 0; index < 20; index += 1) notifier.present("a", { kind: "shell", id: `kept-${index}` });
+  expect(held("kept-0")).toEqual(["a"]);
+});
+
+test("the notifier's own registries hold 10,000 entries each: one more drops the one marked longest ago", () => {
+  const people = Array.from({ length: 10_001 }, (_, index) => owner(`person-${index}`));
+  const { notifier, sent } = scene({ owners: () => [people[0]!, people[1]!] });
+  for (const person of people) notifier.present(person.ownerId, { kind: "shell", id: "shell-1" });
+  notifier.trigger(notice);
+  expect(sent.map((message) => message.ownerIds)).toEqual([["person-0"]]);
+
+  for (let index = 0; index <= 10_000; index += 1) notifier.locallyActive(`terminal-${index}`);
+  expect(notifier.trigger({ ...notice, id: "terminal-0" })).toBe("offered");
+  expect(notifier.trigger({ ...notice, id: "terminal-1" })).toBe("held-at-terminal");
+  expect(notifier.trigger({ ...notice, id: "terminal-10000" })).toBe("held-at-terminal");
+});
+
 test("a window of 0 keeps nothing and holds nothing back", () => {
   const { notifier, sent } = scene({ presenceSeconds: 0 });
   notifier.present("a", { kind: "shell", id: "shell-1" });
@@ -129,4 +183,15 @@ test("the registry prunes entries older than the window and never holds more tha
   registry.mark("c");
   registry.mark("f");
   expect(["c", "d", "e", "f"].map((key) => registry.recent(key))).toEqual([true, false, true, true]);
+});
+
+test("marks made with a group are bounded per group: a full group drops its own oldest, whatever else the registry holds", () => {
+  const registry = createRecency(1000, () => 0, 10, 2);
+  registry.mark("x1", "x");
+  registry.mark("y1", "y");
+  registry.mark("free");
+  registry.mark("x2", "x");
+  registry.mark("x3", "x");
+  expect(["x1", "x2", "x3", "y1", "free"].map((key) => registry.recent(key))).toEqual([false, true, true, true, true]);
+  expect(registry.size()).toBe(4);
 });

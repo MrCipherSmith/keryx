@@ -15,8 +15,7 @@ import { openHubStore } from "./store";
 import { webAssets } from "./web";
 import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREFIX, SESSION_SYNC_LIMIT_ENV, type SessionSyncLimits } from "./session-sync/contract";
 import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
-import { createHubPush, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
-import { PUSH_PRESENCE_SECONDS_MAX } from "./push/contract";
+import { createHubPush, isPresenceSeconds, PUSH_PRESENCE_SECONDS_RULE, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
 import { parseEndpointHosts } from "./push/endpoint-policy";
 import { createSessionSyncHttp } from "./session-sync/http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
@@ -452,7 +451,7 @@ export function loadHubConfig(env: Record<string, string | undefined> = process.
   if (env.KERYX_HUB_ACCESS_SESSION_SECONDS !== undefined) config.accessSessionSeconds = Number(env.KERYX_HUB_ACCESS_SESSION_SECONDS);
   if (env.KERYX_HUB_PUSH_ENABLED !== undefined && env.KERYX_HUB_PUSH_ENABLED !== "true" && env.KERYX_HUB_PUSH_ENABLED !== "false") throw new Error("Invalid KERYX_HUB_PUSH_ENABLED; expected true or false");
   const presenceRaw = env.KERYX_HUB_PUSH_PRESENCE_SECONDS; const presenceSeconds = Number(presenceRaw);
-  if (presenceRaw !== undefined && (presenceRaw.trim() === "" || !Number.isSafeInteger(presenceSeconds) || presenceSeconds < 0 || presenceSeconds > PUSH_PRESENCE_SECONDS_MAX)) throw new Error(`Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected an integer between 0 and ${PUSH_PRESENCE_SECONDS_MAX}`);
+  if (presenceRaw !== undefined && (presenceRaw.trim() === "" || !isPresenceSeconds(presenceSeconds))) throw new Error(`Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected ${PUSH_PRESENCE_SECONDS_RULE}`);
   let endpointHosts: string[];
   try { endpointHosts = parseEndpointHosts(env.KERYX_HUB_PUSH_ENDPOINT_HOSTS ?? ""); } catch (error) { throw new Error("Invalid KERYX_HUB_PUSH_ENDPOINT_HOSTS; expected comma-separated host names or *.suffix entries", { cause: error }); }
   config.push = resolvePushConfig({ enabled: env.KERYX_HUB_PUSH_ENABLED !== "false", ...(presenceRaw === undefined ? {} : { presenceSeconds }), endpointHosts });
@@ -467,31 +466,39 @@ export function loadHubConfig(env: Record<string, string | undefined> = process.
   if (Object.keys(sessionSyncOverrides).length > 0) config.sessionSync = sessionSyncOverrides;
   validateConfig(config); return config;
 }
+/**
+ * Serves an application and makes the server's `stop` the Hub's stop: the
+ * transports are closed, the pushes dropped, the Hub's own work settled and
+ * the store closed. A failure to start is the caller's to clean up.
+ */
+export function serveHub(app: HubApplication, config: Pick<HubServerConfig, "host" | "port">) {
+  const server = Bun.serve<RemoteSocketData>({ websocket: app.websocket!, hostname: config.host ?? "127.0.0.1", port: config.port ?? 8787, maxRequestBodySize: MAX_BODY, fetch: (request, server) => new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, server) : app.fetch(request) });
+  const stop = server.stop.bind(server);
+  let stopCompletion: Promise<void> | undefined;
+  server.stop = (...args: Parameters<typeof stop>) => stopCompletion ??= (async () => {
+    app.closeTransports?.();
+    // A push is a hint and is never retried: what waits for a push service is dropped here, so a stop never waits for one.
+    app.push?.stop();
+    const nativeStop = stop(...args);
+    if (Bun.version === "1.3.14" && args[0] === true) {
+      // Bun 1.3.14 can retain a phantom pendingWebSockets counter after its close callback.
+      // Complete only after the actual tracked transports are CLOSED and all authority work is drained.
+      const quiescent = async () => {
+        const deadline = Date.now() + 1500;
+        while (Date.now() < deadline) {
+          if (server.pendingRequests === 0 && app.transportsClosed?.()) { await app.settle?.(); return; }
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("Hub shutdown could not establish transport and authority quiescence");
+      };
+      void nativeStop.catch((error: unknown) => console.error("Hub native shutdown failed", error instanceof Error ? error.name : "UnknownError"));
+      await Promise.race([nativeStop, quiescent()]);
+    } else await nativeStop;
+    await app.settle?.(); app.close();
+  })();
+  return server;
+}
 export function startHub(config: HubServerConfig = loadHubConfig()) {
   const app = createHubApplication(config);
-  try {
-    const server = Bun.serve<RemoteSocketData>({ websocket: app.websocket!, hostname: config.host ?? "127.0.0.1", port: config.port ?? 8787, maxRequestBodySize: MAX_BODY, fetch: (request, server) => new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, server) : app.fetch(request) });
-    const stop = server.stop.bind(server);
-    let stopCompletion: Promise<void> | undefined;
-    server.stop = (...args: Parameters<typeof stop>) => stopCompletion ??= (async () => {
-      app.closeTransports?.();
-      const nativeStop = stop(...args);
-      if (Bun.version === "1.3.14" && args[0] === true) {
-        // Bun 1.3.14 can retain a phantom pendingWebSockets counter after its close callback.
-        // Complete only after the actual tracked transports are CLOSED and all authority work is drained.
-        const quiescent = async () => {
-          const deadline = Date.now() + 1500;
-          while (Date.now() < deadline) {
-            if (server.pendingRequests === 0 && app.transportsClosed?.()) { await app.settle?.(); return; }
-            await new Promise<void>((resolve) => setTimeout(resolve, 10));
-          }
-          throw new Error("Hub shutdown could not establish transport and authority quiescence");
-        };
-        void nativeStop.catch((error: unknown) => console.error("Hub native shutdown failed", error instanceof Error ? error.name : "UnknownError"));
-        await Promise.race([nativeStop, quiescent()]);
-      } else await nativeStop;
-      await app.settle?.(); app.close();
-    })();
-    return server;
-  } catch (error) { app.close(); throw error; }
+  try { return serveHub(app, config); } catch (error) { app.close(); throw error; }
 }
