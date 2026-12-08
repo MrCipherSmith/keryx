@@ -676,19 +676,26 @@ open; they describe what P5 does.
   infers it. A turn is the terminal's turn id. A turn that starts with no
   Hub-delivered message waiting to start it, and an approval that disappears with
   no Hub-delivered answer, were done at the terminal. A queued turn that starts
-  with no such message counts as started at the terminal. A shell that is busy
+  with no such message counts as started at the terminal; the turn it replaced
+  ended first, so that turn's `turn-finished` is sent before the mark, unless its
+  approval was answered at the terminal in the same update. A shell that is busy
   with no turn id (an open overlay, a queue that is not empty, a held lease) has
   no turn and is not activity at the terminal. Either kind of activity marks the
   shell as locally active at that moment and holds back pushes for that shell,
   for every recipient, until the window ends; the Hub cannot tell who sat at the
   terminal. The mark of a message sent through the Hub ends when the turn it
-  starts is seen to start, or when the shell is seen idle. A stop sent through the
+  starts is seen to start, when the shell is seen idle, and 15 seconds (one
+  heartbeat interval) after the terminal took the message; a terminal may name
+  the turn one update after it takes the message. Inside that time a turn typed
+  at the terminal after an unseen Hub turn, in a shell that stayed busy, is taken
+  for the Hub's. A stop sent through the
   Hub that ends a pending approval counts as a Hub-delivered answer, not as
   activity at the terminal. A session started from the Hub has no terminal.
 - Hold-back and what follows it. An approval or a question that is still waiting
   when the hold-back at the terminal ends is announced then, once, on the shell's
-  next update. A `turn-finished` or `share-lost` held back at the terminal is
-  dropped. A push held back because a person's own page shows the session is not
+  next update. A wait that directly follows a held one is a new wait with a
+  hold-back of its own, and the held one is not announced. A `turn-finished` or
+  `share-lost` held back at the terminal is dropped. A push held back because a person's own page shows the session is not
   announced to that person later.
 - Presence in a Hub page. The page reports presence only while a session view is
   mounted and the document is visible: at once, then every 20 seconds, and again
@@ -708,7 +715,9 @@ open; they describe what P5 does.
   approval push is sent. An approval the Hub can answer sends `approval-waiting`
   and one the terminal did not share (`canAnswer` false) sends `question-waiting`,
   each once for each approval id. A plain question is one wait, from the moment
-  the shell starts waiting until it stops.
+  the shell starts waiting for it until it stops. Each wait is announced once,
+  also when it follows another wait with no other update between them (a question
+  after an approval, an approval after a question, one approval after another).
 - Question. A live shell reports one state for "waiting for the person at the
   machine": a question, or an approval the terminal did not share with the Hub.
   Both send `question-waiting`, and its text says the answer is needed at the
@@ -744,15 +753,29 @@ open; they describe what P5 does.
   expired sign-in does not: the phone would stop notifying every 12 hours.
 - Subscription rotation. There is no `pushsubscriptionchange` handler, and
   nothing is registered when the page opens. A browser subscription the Hub does
-  not list for this person shows the device as off with Enable; Enable registers
-  the subscription the browser already holds. A device subscribes only after a
-  press of Enable.
+  not list for this person is not shown as off: the page says the browser already
+  holds a subscription that is not registered for this account, and that
+  notifications for another account, or for a registration removed elsewhere, may
+  still arrive. It offers "Remove from this browser", which unsubscribes the
+  browser and calls no Hub route. Enable in that state does not register the held
+  subscription: the page unsubscribes it, subscribes anew and registers the new
+  one, so an endpoint never moves between people from this page. A failed Enable
+  releases only the subscription that press created. A device subscribes only
+  after a press of Enable.
 - Notifications page. A browser without the application's service worker gets a
-  sentence saying so and no Enable, before any permission prompt. A per-person
+  sentence saying so and no Enable, before any permission prompt. The worker is
+  registered only after the page has loaded, so the page waits up to 3 seconds
+  for it before it shows the sentence, and replaces the sentence with the form
+  when a worker becomes active later. A per-person
   sign-in whose role the Hub does not notify (a reviewer) sees one sentence
   saying so and no Enable, and can still list and remove devices registered
-  earlier. Disable on the device asks the Hub first and the browser second; a
-  browser that keeps its subscription leaves the device off. Revoke and Disable
+  earlier; when the browser holds a subscription the Hub does not list for that
+  person, the reviewer is told so and gets "Remove from this browser" as well.
+  Disable on the device asks the Hub first and the browser second; a browser that
+  keeps its subscription leaves the device off, and the page then shows it as a
+  subscription the browser holds. When the device list cannot be loaded and the
+  browser holds a subscription, the page says the state is not known and offers
+  "Check this device again"; the outcome is announced. Revoke and Disable
   ask for no confirmation, and on this page a 404 on revoke is treated as done.
 
 Not proven in P5: delivery to a real phone and through any real push service,

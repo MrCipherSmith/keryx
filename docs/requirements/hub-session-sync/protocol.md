@@ -369,7 +369,7 @@ A device is `{ id, deviceName, endpointDigest, locale, createdAt, lastDeliveredA
 
 ### Create
 
-The page sends a create only after a press of Enable; nothing registers a device when the page opens. The body is at most 8 KiB (413 `quota-exceeded` above it). A field that is not listed, also inside `keys`, is 400 `invalid-request`.
+The page sends a create only after a press of Enable; nothing registers a device when the page opens. The page never sends a create for a subscription the browser held before the press: it replaces that subscription first. The body is at most 8 KiB (413 `quota-exceeded` above it). A field that is not listed, also inside `keys`, is 400 `invalid-request`.
 
 | Field | Rule |
 |---|---|
@@ -381,10 +381,10 @@ The page sends a create only after a press of Enable; nothing registers a device
 
 Order of refusals: the principal (403), push not available (409 `push-unavailable`, before the body is read), the content type, size and syntax of the body (`json-required`, 413 `quota-exceeded`, `invalid-json`), the shape of the fields (400 `invalid-request`, the endpoint policy last, 400 `push-endpoint-refused`), then, in the Hub's mutation queue, the principal again (a different one is 403 `access-denied`) and the device limit.
 
-A person holds at most 20 devices; a create that would add a twenty-first is 409 `subscription-limit-reached`. One endpoint is one row, because one browser profile has one owner:
+A person holds at most 20 devices; a create that would add a twenty-first is 409 `subscription-limit-reached`. One endpoint is one row:
 
 - A create with an endpoint the caller already holds replaces that row in place: the id stays, and the keys, the name and the locale are updated. It is not counted against the limit.
-- A create with an endpoint another person holds moves the endpoint to the caller as a new device with a new id, and the previous owner's row is gone. The limit applies first.
+- A create with an endpoint another person holds moves the endpoint to the caller as a new device with a new id, and the previous owner's row is gone. The limit applies first. The Hub's own page does not send such a create.
 
 Create is therefore idempotent for a client that lost the reply: it repeats the request and gets the same id.
 
@@ -476,9 +476,9 @@ The Hub's general codes (`origin-denied`, `access-denied`, `method-not-allowed`,
 
 Recipients, the hold-back and the exact triggers are decisions recorded in specification section 9.2. In short: a push goes to every device of each person whose role, read from the roles file when the trigger fires, is operator and who can open the project; a live shell or a Hub-started session starts waiting for an approval or a question, a turn finishes, or a live share with a running turn (a turn id) is lost; a person who reported presence for that session within the window gets none. A live shell that was used at the terminal within the window is held back for every recipient, not only the person at the terminal. Each trigger sends one push per device, and a repeated unchanged update sends nothing. A person who can no longer sign in is skipped and the person's devices are kept.
 
-`approval-waiting` is sent for an approval the Hub can answer, once for each approval id. `question-waiting` is sent when a live shell reports that it waits for the person at the machine, which is a question or an approval the terminal did not share with the Hub (`canAnswer` false), also once for each approval id; a plain question is one wait from the moment the shell starts waiting until it stops. The Hub cannot answer it, and the notification says so. A Hub-started session sends `approval-waiting` and `turn-finished` only.
+`approval-waiting` is sent for an approval the Hub can answer, once for each approval id. `question-waiting` is sent when a live shell reports that it waits for the person at the machine, which is a question or an approval the terminal did not share with the Hub (`canAnswer` false), also once for each approval id; a plain question is one wait from the moment the shell starts waiting for it until it stops, and a wait that directly follows another is announced as well. The Hub cannot answer it, and the notification says so. A Hub-started session sends `approval-waiting` and `turn-finished` only.
 
-An approval or a question that is still waiting when the hold-back at the terminal ends is announced then, once, on the shell's next update. A held-back `turn-finished` or `share-lost` is dropped, and a push held back because the person's own page shows the session is not announced later. A turn is the terminal's turn id: a shell that is busy with no turn id (an open overlay, a queue that is not empty, a held lease) has no turn, and a queued turn that starts with no message sent through the Hub counts as started at the terminal. A shell's own returning poll does not retire it as lost.
+An approval or a question that is still waiting when the hold-back at the terminal ends is announced then, once, on the shell's next update. A held-back `turn-finished` or `share-lost` is dropped, and a push held back because the person's own page shows the session is not announced later. A turn is the terminal's turn id: a shell that is busy with no turn id (an open overlay, a queue that is not empty, a held lease) has no turn, and a queued turn that starts with no message sent through the Hub counts as started at the terminal; the `turn-finished` of the turn it replaced is sent before that mark. A message sent through the Hub marks the next turn as the Hub's for at most 15 seconds after the terminal took it. A shell's own returning poll does not retire it as lost.
 
 A Hub stop drops the messages that wait for a push service and aborts those in flight; it does not wait for a push service.
 
