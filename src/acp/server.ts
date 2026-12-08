@@ -19,7 +19,7 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
-import { createHubSessionsHandlers } from "./hub-sessions";
+import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
@@ -121,6 +121,7 @@ import {
   type AcpSessionUpdate,
   type AcpSetSessionConfigOptionResponse,
   type AcpStopReason,
+  ACP_CANCEL_REQUEST_METHOD,
   KERYX_HUB_SHARE_TURN_UPDATE,
   KERYX_HUB_SHARE_UPDATE,
   KERYX_SESSION_SYNC_UPDATE,
@@ -316,6 +317,8 @@ export interface AcpServerOptions {
   readonly makeRunExternal?: (options: CreateRunExternalOptions) => RunExternalFn;
   /** Shell profile test seams for `_keryx/providers/*`: the config directory, environment and network it uses. */
   readonly providers?: AcpProvidersSeams;
+  /** Shell profile test seams for `_keryx/hub_sessions` and `_keryx/hub_session_pull`: the binding, environment and transport they use. */
+  readonly hubSessions?: Omit<AcpHubSessionsHost, "requireInitialized" | "dataDir" | "signal">;
 }
 
 export type { AcpTurnSettings } from "./models";
@@ -3719,6 +3722,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       })
     : undefined;
 
+  /** Shell profile: `_keryx/hub_sessions`, `_keryx/hub_session_pull` — the sessions stored on the Team Hub, and the restore of one. */
+  const hubSessions = shellProfile ? createHubSessionsHandlers({ ...options.hubSessions, requireInitialized, dataDir: options.dataDir }) : undefined;
+
+  /**
+   * `$/cancel_request` (shell profile): the client no longer waits for a request. Only the Hub requests can be
+   * stopped this way, and the stopped one still answers, as cancelled. A turn is stopped with `session/cancel`.
+   */
+  function handleCancelRequest(params: unknown): void {
+    const requestId = typeof params === "object" && params !== null ? (params as Record<string, unknown>)["requestId"] : undefined;
+    if ((typeof requestId === "string" || typeof requestId === "number") && hubSessions?.cancel(requestId) === true) return;
+    // Not an error: the request may have answered a moment ago. The id is the client's text and is not repeated.
+    options.logError(`acp: ${ACP_CANCEL_REQUEST_METHOD}: no request that can be cancelled is running under this id`);
+  }
+
   const dispatcher = new AcpDispatcher(
     {
       requests: {
@@ -3748,8 +3765,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [SESSION_REVIEW_REQUEST_METHOD]: handleSessionReviewRequest,
               [KERYX_ACP_EXTENSION_METHODS.sessionFlags]: (params: unknown) => handleSessionFlags(params),
               [KERYX_ACP_EXTENSION_METHODS.sessionTrash]: (params: unknown) => handleSessionTrash(params),
-              // `_keryx/hub_sessions`, `_keryx/hub_session_pull`: the sessions stored on the Team Hub, and the restore of one.
-              ...createHubSessionsHandlers({ requireInitialized, dataDir: options.dataDir }).requests,
+              // Each is called with its request id (the dispatcher's context), by which `$/cancel_request` stops it.
+              ...(hubSessions?.requests ?? {}),
             }
           : {}),
       },
@@ -3760,6 +3777,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           ? {
               [KERYX_ACP_EXTENSION_METHODS.sessionShown]: (params: unknown) => handleSessionShown(params),
               [KERYX_ACP_EXTENSION_METHODS.delegateExited]: (params: unknown) => handleDelegateExited(params),
+              [ACP_CANCEL_REQUEST_METHOD]: (params: unknown) => handleCancelRequest(params),
             }
           : {}),
       },
@@ -3879,6 +3897,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // waiting on a pipe that is closed — that is the difference between a turn
     // that finishes refusing a tool call and a process that hangs holding one.
     clientRequests.close("the client closed the connection before answering");
+    // Nobody reads a Hub list or restore any more: each stops and answers as cancelled, so neither wait below
+    // lasts as long as its deadline, and a request dispatched from here on asks the Hub nothing.
+    hubSessions?.close();
     if (ended === "shutdown") {
       // Stopping: every running turn is aborted the way `session/cancel`
       // aborts one, and waited for — briefly — so it unwinds and persists
@@ -3917,6 +3938,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     endReason = ended === "shutdown" ? "shutdown" : "connection-closed";
   } finally {
     stopping = true;
+    // Again for a read loop that threw before the close above.
+    hubSessions?.close();
     providers?.close();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only
