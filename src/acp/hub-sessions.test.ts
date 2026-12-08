@@ -18,6 +18,7 @@ import {
   syncWire,
   syncWorld,
   turns,
+  until,
   workspace,
   type SyncGuest,
   type SyncWorld,
@@ -27,7 +28,14 @@ import {
 import { ensureInstallationId } from "../session/sync/state";
 import { serializeSessionForUpload } from "../session/sync/upload-serializer";
 import { uploadSession } from "../session/sync/uploader";
-import { createHubSessionsHandlers, HUB_SESSION_ID_MAX_LENGTH, type AcpHubSessionsHost } from "./hub-sessions";
+import {
+  createHubSessionsHandlers,
+  HUB_SESSION_ID_MAX_LENGTH,
+  HUB_SESSION_PULL_DEADLINE_MS,
+  HUB_SESSIONS_LIST_DEADLINE_MS,
+  HUB_SESSIONS_LIST_MAX_PAGES,
+  type AcpHubSessionsHost,
+} from "./hub-sessions";
 import { AcpError, JSON_RPC_ERROR_CODES } from "./jsonrpc";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 
@@ -68,15 +76,18 @@ function space(): Workspace {
 
 interface Caller {
   wire: Wire;
-  list(params: unknown): Promise<unknown>;
-  pull(params: unknown): Promise<unknown>;
+  list(params: unknown, id?: number): Promise<unknown>;
+  pull(params: unknown, id?: number): Promise<unknown>;
+  /** What the server calls for a cancelled request, and when the connection ends. */
+  cancel(id: number): boolean;
+  close(): void;
 }
 
 /** The two requests as the server serves them for `ws`, whose checkout is connected to the project. */
 function caller(ws: Workspace, env: Record<string, string | undefined>, overrides: Partial<AcpHubSessionsHost> = {}): Caller {
   const wire = syncWire(w.h);
   const bound = resolveProjectRoot(ws.cwd);
-  const { requests } = createHubSessionsHandlers({
+  const { requests, cancel, close } = createHubSessionsHandlers({
     requireInitialized: () => undefined,
     dataDir: ws.dataDir,
     env,
@@ -87,11 +98,11 @@ function caller(ws: Workspace, env: Record<string, string | undefined>, override
     collectGitState: async () => ORIGIN_GIT,
     ...overrides,
   });
-  const call = (method: string) => async (params: unknown): Promise<unknown> => {
+  const call = (method: string) => async (params: unknown, id?: number): Promise<unknown> => {
     try {
       const handler = requests[method];
       if (handler === undefined) throw new Error(`no handler for ${method}`);
-      const answer = await handler(params);
+      const answer = await (id === undefined ? handler(params) : handler(params, { id }));
       answered.push(JSON.stringify(answer));
       return answer;
     } catch (error) {
@@ -99,7 +110,7 @@ function caller(ws: Workspace, env: Record<string, string | undefined>, override
       throw error;
     }
   };
-  return { wire, list: call(LIST), pull: call(PULL) };
+  return { wire, list: call(LIST), pull: call(PULL), cancel, close };
 }
 
 const asOwner = (ws: Workspace, overrides?: Partial<AcpHubSessionsHost>): Caller => caller(ws, w.env(), overrides);
@@ -331,5 +342,132 @@ describe("_keryx/hub_session_pull", () => {
     }
     expect(client.wire.log).toEqual([]);
     expect(localIds(ws)).toEqual([]);
+  });
+});
+
+describe("one deadline for a request, and a request the client gave up", () => {
+  /** A deadline the test ends itself, and the lengths it was asked for. */
+  function deadline() {
+    const asked: number[] = [];
+    const controller = new AbortController();
+    return {
+      asked,
+      host: { deadlineSignal: (milliseconds: number): AbortSignal => { asked.push(milliseconds); return controller.signal; } },
+      pass: (): void => { controller.abort(new DOMException("The operation timed out.", "TimeoutError")); },
+    };
+  }
+  const silentHub = (client: Caller): void => { client.wire.faults.push({ when: () => true, kind: "hold", times: 50 }); };
+  const seconds = (milliseconds: number): string => `${milliseconds / 1000} seconds`;
+
+  test("the list reads a bounded number of pages, all under the one deadline of the request", async () => {
+    const ws = space();
+    const limit = deadline();
+    const signals: (AbortSignal | undefined)[] = [];
+    // A stand-in for a Hub with no last page: every answer names a next one.
+    const endless: AcpHubSessionsHost["fetch"] = async (_input, init) => {
+      signals.push(init.signal ?? undefined);
+      return new Response(JSON.stringify({ sessions: [], nextCursor: `cursor-${signals.length}` }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const answer = await asOwner(ws, { ...limit.host, fetch: endless }).list({ cwd: ws.cwd });
+    expect(answer).toEqual({ sessions: [] });
+    expect(signals).toHaveLength(HUB_SESSIONS_LIST_MAX_PAGES);
+    expect(limit.asked).toEqual([HUB_SESSIONS_LIST_DEADLINE_MS]);
+    expect(signals.every((signal) => signal !== undefined && !signal.aborted)).toBe(true);
+    limit.pass();
+    expect(signals.every((signal) => signal?.aborted === true)).toBe(true);
+  });
+
+  test("a Hub that stays silent: the list ends at the deadline as unavailable, and its request is stopped", async () => {
+    const ws = space();
+    const limit = deadline();
+    const client = asOwner(ws, limit.host);
+    silentHub(client);
+    const answer = client.list({ cwd: ws.cwd });
+    await until(() => client.wire.log.length === 1, "the first page to be asked for");
+    limit.pass();
+    expect(await answer).toEqual({ unavailable: { reason: "hub-unreachable", message: expect.stringContaining(seconds(HUB_SESSIONS_LIST_DEADLINE_MS)) } });
+    expect(client.wire.log).toHaveLength(1);
+    expect(client.wire.log[0]?.signal?.aborted).toBe(true);
+  });
+
+  test("a transport that ignores its signal does not hold the list past the deadline", async () => {
+    const ws = space();
+    const limit = deadline();
+    let asked = 0;
+    const deaf: AcpHubSessionsHost["fetch"] = () => { asked += 1; return new Promise<Response>(() => {}); };
+    const answer = asOwner(ws, { ...limit.host, fetch: deaf }).list({ cwd: ws.cwd });
+    await until(() => asked === 1, "the first page to be asked for");
+    limit.pass();
+    expect(await answer).toMatchObject({ unavailable: { reason: "hub-unreachable" } });
+    expect(asked).toBe(1);
+  });
+
+  test("a cancelled list answers unavailable as cancelled and stops its request; an id that is not running cancels nothing", async () => {
+    const ws = space();
+    const client = asOwner(ws);
+    silentHub(client);
+    const answer = client.list({ cwd: ws.cwd }, 41);
+    await until(() => client.wire.log.length === 1, "the first page to be asked for");
+    expect(client.cancel(7)).toBe(false);
+    expect(client.cancel(41)).toBe(true);
+    expect(await answer).toEqual({ unavailable: { reason: "cancelled", message: expect.stringContaining("cancelled") } });
+    expect(client.wire.log).toHaveLength(1);
+    expect(client.wire.log[0]?.signal?.aborted).toBe(true);
+    // The request has answered: there is nothing left to cancel under its id.
+    expect(client.cancel(41)).toBe(false);
+  });
+
+  test("a restore the Hub does not answer ends at its own deadline as refused, with nothing created and nothing asked afterwards", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "slow-restore");
+    await shareWithProject(hubId);
+    const limit = deadline();
+    const client = asGuest(wsB, limit.host);
+    silentHub(client);
+    const answer = client.pull({ cwd: wsB.cwd, hubSessionId: hubId });
+    await until(() => client.wire.log.length === 1, "the restore to ask the Hub");
+    limit.pass();
+    expect(await answer).toEqual({ refused: { reason: "hub-unreachable", message: expect.stringContaining(seconds(HUB_SESSION_PULL_DEADLINE_MS)) } });
+    expect(limit.asked).toEqual([HUB_SESSION_PULL_DEADLINE_MS]);
+    expect(client.wire.log).toHaveLength(1);
+    expect(localIds(wsB)).toEqual([]);
+  });
+
+  test("a cancelled restore is refused as cancelled and creates nothing", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "cancelled-restore");
+    await shareWithProject(hubId);
+    const client = asGuest(wsB);
+    silentHub(client);
+    const answer = client.pull({ cwd: wsB.cwd, hubSessionId: hubId }, 9);
+    await until(() => client.wire.log.length === 1, "the restore to ask the Hub");
+    expect(client.cancel(9)).toBe(true);
+    expect(await answer).toEqual({ refused: { reason: "cancelled", message: expect.stringContaining("cancelled") } });
+    expect(client.wire.log).toHaveLength(1);
+    expect(localIds(wsB)).toEqual([]);
+  });
+
+  test("the end of the connection stops every request still running, and one that arrives afterwards asks the Hub nothing", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "connection-ends");
+    await shareWithProject(hubId);
+    for (const end of ["close", "signal"] as const) {
+      const connection = new AbortController();
+      const client = asGuest(wsB, end === "signal" ? { signal: connection.signal } : {});
+      silentHub(client);
+      const list = client.list({ cwd: wsB.cwd }, 1);
+      const pull = client.pull({ cwd: wsB.cwd, hubSessionId: hubId }, 2);
+      await until(() => client.wire.log.length === 2, "both requests to ask the Hub");
+      if (end === "close") client.close();
+      else connection.abort();
+      expect(await list).toMatchObject({ unavailable: { reason: "cancelled" } });
+      expect(await pull).toMatchObject({ refused: { reason: "cancelled" } });
+      expect(await client.list({ cwd: wsB.cwd }, 3)).toMatchObject({ unavailable: { reason: "cancelled" } });
+      expect(client.wire.log).toHaveLength(2);
+      expect(localIds(wsB)).toEqual([]);
+    }
   });
 });

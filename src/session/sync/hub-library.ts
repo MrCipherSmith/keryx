@@ -24,12 +24,13 @@ import {
   type SyncedSessionGit,
 } from "../../hub/session-sync/contract";
 import { sessionDir } from "../paths";
-import { listSessions } from "../store";
+import { listSessions, shortSessionId } from "../store";
 import { HubSyncClient, HubSyncRequestError, HubSyncTokenMissingError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
 import { removeOutboxEntry } from "./outbox";
 import { terminalSafe } from "../../lib/terminal-safe";
 import type { SessionSyncBinding, SessionSyncBindingResolver } from "./sender";
 import { readSessionSyncState, writeSessionSyncStop } from "./state";
+import { withSessionUploadLock } from "./uploader";
 
 /** Rows asked for in one page of the listing. */
 export const HUB_LIBRARY_PAGE_SIZE = SESSION_LIST_DEFAULT_LIMIT;
@@ -201,7 +202,10 @@ export async function shareHubSession(target: HubLibraryTarget, hubSessionId: st
   return toRow(await clientOf(target).setVisibility(hubSessionId, visibility), undefined);
 }
 
-/** Owner only: deletes the Hub copy for good. Local files are not touched; see {@link recordHubSessionForgotten}. */
+/**
+ * Owner only: deletes the Hub copy for good and touches nothing on this machine. A command that also has local
+ * sessions of it uses {@link forgetHubSessionAndStopSync}, which stops their sync as well.
+ */
 export function forgetHubSession(target: HubLibraryTarget, hubSessionId: string): Promise<SessionTombstone> {
   return clientOf(target).deleteSession(hubSessionId);
 }
@@ -211,13 +215,72 @@ export function forgetHubSession(target: HubLibraryTarget, hubSessionId: string)
  * state that it was deleted, and drop its outbox entry, so that no later turn
  * sends it. Only the sync state of the session is written. `false`, with
  * nothing changed, when the directory has no usable sync state.
+ *
+ * Reads the state and writes it back, so the caller holds the upload lock of
+ * the directory: an upload that read the state earlier would otherwise write
+ * its own copy over the stop.
  */
-export function recordHubSessionForgotten(sessionDirectory: string, dataDir?: string): boolean {
+function recordHubSessionForgotten(sessionDirectory: string, dataDir?: string): boolean {
   if (readSessionSyncState(sessionDirectory) === undefined) return false;
   writeSessionSyncStop(sessionDirectory, { code: "session-deleted", message: "Deleted from the Hub by its owner with `keryx sessions forget`." });
   // Dropped after the stop is on disk: a turn queued in between finds the stop and is not sent.
   removeOutboxEntry(sessionDirectory, dataDir);
   return true;
+}
+
+export type HubSessionForgetOutcome =
+  | {
+      kind: "forgotten";
+      /** The Hub, or every local session of it, already said it was deleted. */
+      alreadyDeleted: boolean;
+      /** Per directory given: whether a stop was recorded; false for one that has no usable sync state. */
+      localSessions: { sessionDir: string; stopped: boolean }[];
+    }
+  /** An upload of one of the local sessions holds its lock: nothing was deleted and nothing was written. */
+  | { kind: "upload-running" };
+
+/** `work` while this process holds the upload lock of every directory; not run when one of them is held elsewhere. */
+async function whileNoUploadRuns<T>(directories: readonly string[], dataDir: string | undefined, work: () => Promise<T>): Promise<{ held: true; value: T } | { held: false }> {
+  const [first, ...rest] = directories;
+  if (first === undefined) return { held: true, value: await work() };
+  const locked = await withSessionUploadLock(first, dataDir, () => whileNoUploadRuns(rest, dataDir, work));
+  return locked.held ? locked.value : { held: false };
+}
+
+/**
+ * Owner only: deletes the Hub copy of a session and stops the sync of the local sessions in `sessionDirectories`
+ * (see {@link localSessionDirsOfHubSession}). The delete and every stop record are made while the upload locks of
+ * those sessions are held, so no upload can be between reading its state and writing it back: one that runs is not
+ * waited for, and the answer is `upload-running` with the Hub not asked. A Hub that answers the session is already
+ * deleted is the state that was asked for; any other refusal is thrown as the Hub client throws it, before a stop
+ * is written.
+ */
+export async function forgetHubSessionAndStopSync(
+  target: HubLibraryTarget,
+  hubSessionId: string,
+  sessionDirectories: readonly string[],
+  dataDir?: string,
+): Promise<HubSessionForgetOutcome> {
+  // One order for every caller, so two of them cannot each hold a lock the other waits for.
+  const directories = [...new Set(sessionDirectories)].sort();
+  const locked = await whileNoUploadRuns(directories, dataDir, async (): Promise<HubSessionForgetOutcome> => {
+    // The Hub answers a second delete with the same tombstone, so it cannot tell the two apart: a local session
+    // that already records the deletion does.
+    const recordedBefore = directories.length > 0 && directories.every((directory) => readSessionSyncState(directory)?.stopped?.code === "session-deleted");
+    let refusedAsDeleted = false;
+    try {
+      await forgetHubSession(target, hubSessionId);
+    } catch (error) {
+      if (!(error instanceof HubSyncRequestError) || error.code !== "session-deleted") throw error;
+      refusedAsDeleted = true;
+    }
+    return {
+      kind: "forgotten",
+      alreadyDeleted: refusedAsDeleted || recordedBefore,
+      localSessions: sessionDirectories.map((directory) => ({ sessionDir: directory, stopped: recordHubSessionForgotten(directory, dataDir) })),
+    };
+  });
+  return locked.held ? locked.value : { kind: "upload-running" };
 }
 
 /** The directories of this checkout's local sessions whose sync state names the Hub session. */
@@ -246,22 +309,28 @@ export type ResolvedHubSessionId =
   | { kind: "local"; hubSessionId: string; localSessionId: string; sessionDir: string }
   | { kind: "hub"; hubSessionId: string };
 
+/** Local sessions named in the message of an ambiguous identifier; the rest are counted. */
+const MAX_AMBIGUOUS_NAMED = 8;
+
 /**
- * `idOrPrefix` as a Hub session id. A local session id, or a prefix that picks
- * exactly one local session of the checkout, maps to the Hub session id in that
- * session's sync state; anything else is taken to be a Hub session id and is
- * returned as it is. A prefix of several local sessions, and a local session
- * that was never synced, are errors.
+ * `idOrPrefix` as a Hub session id. A local session id, its short form as the
+ * local listing prints it, or a prefix, when it picks exactly one local session
+ * of the checkout, maps to the Hub session id in that session's sync state;
+ * anything else is taken to be a Hub session id and is returned as it is. An
+ * identifier of several local sessions, and a local session that was never
+ * synced, are errors.
  */
 export function resolveHubSessionId(cwd: string, dataDir: string | undefined, idOrPrefix: string): ResolvedHubSessionId {
   const needle = idOrPrefix.trim();
   if (needle.length === 0) throw new HubLibraryError("empty-session-id", "Give a session identifier.");
   const all = listSessions(cwd, dataDir);
   const exact = all.filter((summary) => summary.id === needle);
-  const matches = exact.length > 0 ? exact : all.filter((summary) => summary.id.startsWith(needle));
+  const matches = exact.length > 0 ? exact : all.filter((summary) => summary.id.startsWith(needle) || shortSessionId(summary.id) === needle);
   if (matches.length === 0) return { kind: "hub", hubSessionId: needle };
   if (matches.length > 1) {
-    throw new HubLibraryError("ambiguous-session-id", `"${needle}" starts ${matches.length} local sessions of this checkout. Give more of the identifier.`);
+    const named = matches.slice(0, MAX_AMBIGUOUS_NAMED).map((summary) => summary.id).join(", ");
+    const more = matches.length > MAX_AMBIGUOUS_NAMED ? `, and ${matches.length - MAX_AMBIGUOUS_NAMED} more` : "";
+    throw new HubLibraryError("ambiguous-session-id", `"${needle}" names ${matches.length} local sessions of this checkout: ${named}${more}. Give the full identifier of one.`);
   }
   const summary = matches[0]!;
   const directory = sessionDir(cwd, summary.id, dataDir);

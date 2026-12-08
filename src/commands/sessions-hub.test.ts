@@ -9,8 +9,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { origin } from "../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
-import { listSessions, sessionDir } from "../session";
+import { createSession, listSessions, sessionDir, shortSessionId } from "../session";
 import type { CheckoutGitState } from "../session/sync/git-state";
 import { enqueueOutboxEntry, readOutboxEntry } from "../session/sync/outbox";
 import type { SessionSyncBinding } from "../session/sync/sender";
@@ -29,8 +30,9 @@ import {
   type Wire,
   type Workspace,
 } from "../session/sync/sender.test-support";
-import { readSessionSyncState } from "../session/sync/state";
+import { ensureInstallationId, readSessionSyncState } from "../session/sync/state";
 import { serializeSessionForUpload } from "../session/sync/upload-serializer";
+import { uploadSession, type UploadSessionInput } from "../session/sync/uploader";
 import { sessionsCommand } from "./sessions";
 import {
   sessionsForgetCommand,
@@ -611,6 +613,119 @@ describe("forget (AC7)", () => {
     expect(unsynced.errText).toContain("has not been copied to the Hub");
     expect(unsynced.wire.mutations()).toEqual([]);
     await expect(asOwner(sessionsForgetCommand, wsA, ["x", "--force"])).rejects.toThrow(/--force/);
+  });
+});
+
+describe("forget and an upload of the same session", () => {
+  const uploadOf = (ws: Workspace, local: LocalSession, fetch: UploadSessionInput["fetch"]) =>
+    uploadSession({
+      sessionDir: local.dir, dataDir: ws.dataDir, binding: { url: origin, projectId: w.projectId }, token: () => w.token.value,
+      installationId: ensureInstallationId(ws.dataDir), machineLabel: "owner-laptop", git: ORIGIN_GIT, now: () => new Date(w.h.now()),
+      ...(fetch !== undefined ? { fetch } : {}),
+    });
+
+  test("a forget that lands while an upload is between the Hub's answer and its own state write is refused with nothing deleted; afterwards the stop it records survives", async () => {
+    const wsA = space();
+    const { local, hubId } = await publish(wsA, "forget-races-upload");
+    local.write(turns(7));
+
+    // The upload's last request was accepted by the Hub and its receipt is not yet handled: the forget runs here.
+    const direct = syncWire(w.h);
+    let raced: Run | undefined;
+    const racing: UploadSessionInput["fetch"] = async (input, init) => {
+      const response = await direct.fetch(input, init);
+      if (raced === undefined && init.method === "POST" && new URL(input).pathname.endsWith("/append") && response.status === 200) {
+        raced = await asOwner(sessionsForgetCommand, wsA, [hubId, "--yes", "--json"]);
+      }
+      return response;
+    };
+    const upload = await uploadOf(wsA, local, racing);
+    expect(raced).toBeDefined();
+    expect(upload.kind).toBe("synced");
+
+    // What the command told the person is what the disk says once the upload has returned.
+    const stopAfterUpload = readSessionSyncState(local.dir)?.stopped?.code;
+    expect(stopAfterUpload).toBe(raced!.code === 0 ? "session-deleted" : undefined);
+    // It refused, in words and under --json, and asked the Hub to delete nothing.
+    expect(raced!.code).toBe(1);
+    expect(raced!.err).toHaveLength(1);
+    expect(raced!.errText).toContain("being uploaded");
+    expect(raced!.errText).toContain("Nothing was deleted");
+    expect(JSON.parse(raced!.text)).toEqual({ schemaVersion: 1, refusal: { reason: "upload-in-progress", message: raced!.errText } });
+    expect(raced!.wire.mutations()).toEqual([]);
+    expect(hubIdsOf(await asOwner(sessionsListHubCommand, wsA, ["--hub", "--json"]))).toContain(hubId);
+
+    // With no upload running the same command deletes and records the stop, and a later upload leaves it there.
+    const again = await asOwner(sessionsForgetCommand, wsA, [hubId, "--yes", "--json"]);
+    expect(again.code).toBe(0);
+    expect(JSON.parse(again.text)).toEqual({ schemaVersion: 1, hubSessionId: hubId, outcome: "deleted", localSessions: [{ id: local.id, stopped: true }] });
+    local.write(turns(9));
+    const later = syncWire(w.h);
+    expect(await uploadOf(wsA, local, later.fetch)).toMatchObject({ kind: "stopped", code: "session-deleted" });
+    expect(later.log).toEqual([]);
+    expect(readSessionSyncState(local.dir)?.stopped?.code).toBe("session-deleted");
+  });
+
+  test("an upload that starts while a forget is deleting the Hub copy does not run, and the stop is on disk when the forget returns", async () => {
+    const wsA = space();
+    const { local, hubId } = await publish(wsA, "upload-races-forget");
+    local.write(turns(7));
+    let during: Awaited<ReturnType<typeof uploadOf>> | undefined;
+    const uploads = syncWire(w.h);
+    const wire = syncWire(w.h);
+    wire.hooks.push(async (exchange) => {
+      if (exchange.method === "DELETE") during = await uploadOf(wsA, local, uploads.fetch);
+    });
+    const result = await asOwner(sessionsForgetCommand, wsA, [hubId, "--yes"], { fetch: wire.fetch });
+    expect(result.code).toBe(0);
+    expect(during).toMatchObject({ kind: "failed", code: "busy" });
+    expect(uploads.log).toEqual([]);
+    expect(readSessionSyncState(local.dir)?.stopped?.code).toBe("session-deleted");
+    expect(await uploadOf(wsA, local, uploads.fetch)).toMatchObject({ kind: "stopped", code: "session-deleted" });
+    expect(uploads.log).toEqual([]);
+  });
+});
+
+describe("the short identifier the local listing prints", () => {
+  test("share, pull and forget take it and reach the Hub session of that local session", async () => {
+    const wsA = space();
+    const { local, hubId } = await publish(wsA, "by-short-id");
+    const short = shortSessionId(local.id);
+    expect(local.id.startsWith(short)).toBe(false);
+
+    const shared = await asOwner(sessionsShareCommand, wsA, [short, "--project", "--json"]);
+    expect(shared.code).toBe(0);
+    expect(JSON.parse(shared.text)).toMatchObject({ hubSessionId: hubId, visibility: "project" });
+
+    const pulled = await asOwner(sessionsPullCommand, wsA, [short, "--json"]);
+    expect(pulled.code).toBe(0);
+    expect(JSON.parse(pulled.text)).toMatchObject({ hubSessionId: hubId, title: "by-short-id" });
+    expect(localSessionsOf(wsA)).toHaveLength(2);
+
+    const forgotten = await asOwner(sessionsForgetCommand, wsA, [short, "--yes", "--json"]);
+    expect(forgotten.code).toBe(0);
+    expect(JSON.parse(forgotten.text)).toEqual({ schemaVersion: 1, hubSessionId: hubId, outcome: "deleted", localSessions: [{ id: local.id, stopped: true }] });
+    expect(hubIdsOf(await asOwner(sessionsListHubCommand, wsA, ["--hub", "--json"]))).not.toContain(hubId);
+  });
+
+  test("a short identifier two local sessions share is refused by each command naming both, and the Hub is asked nothing", async () => {
+    const wsA = space();
+    const ids = ["aaaaaaaa-0000-4000-8000-0000deadbeef", "bbbbbbbb-0000-4000-8000-1111deadbeef"];
+    for (const id of ids) createSession({ cwd: wsA.cwd, dataDir: wsA.dataDir, provider: "fixture-provider", model: "fixture-model", id });
+    const attempts: [Command, string[]][] = [
+      [sessionsShareCommand, ["deadbeef", "--project"]],
+      [sessionsPullCommand, ["deadbeef"]],
+      [sessionsForgetCommand, ["deadbeef", "--yes"]],
+    ];
+    for (const [command, args] of attempts) {
+      const refused = await asOwner(command, wsA, args);
+      expect(refused.code).toBe(1);
+      expect(refused.out).toEqual([]);
+      expect(refused.err).toHaveLength(1);
+      for (const id of ids) expect(refused.errText).toContain(id);
+      expect(refused.wire.log).toEqual([]);
+    }
+    expect(localSessionsOf(wsA)).toHaveLength(2);
   });
 });
 

@@ -4,16 +4,16 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { origin } from "../../hub/session-sync/hub-harness.test-support";
 import type { SessionSyncErrorCode } from "../../hub/session-sync/contract";
-import { createSession } from "../store";
+import { createSession, shortSessionId } from "../store";
 import { HubSyncClient, HubSyncRequestError, HubSyncTokenMissingError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
 import {
   HUB_LIBRARY_MAX_PAGES,
   HubLibraryError,
   describeHubFailure,
   forgetHubSession,
+  forgetHubSessionAndStopSync,
   listHubSessions,
   localSessionDirsOfHubSession,
-  recordHubSessionForgotten,
   resolveHubSessionId,
   shareHubSession,
   type HubFailureReason,
@@ -37,6 +37,7 @@ import {
 } from "./sender.test-support";
 import { emitSessionSyncSignal } from "./signal";
 import { readSessionSyncState, writeSessionSyncState } from "./state";
+import { withSessionUploadLock } from "./uploader";
 
 /**
  * The Hub library against the real Hub application in this process, with two
@@ -242,7 +243,9 @@ describe("forget", () => {
     // Recording the stop: the state says stopped, the outbox entry is gone.
     enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
     expect(readOutboxEntry(local.dir, ws.dataDir)).toBeDefined();
-    expect(recordHubSessionForgotten(local.dir, ws.dataDir)).toBe(true);
+    expect(await forgetHubSessionAndStopSync(ownerTarget(wire), hubSessionId, [local.dir], ws.dataDir)).toEqual({
+      kind: "forgotten", alreadyDeleted: false, localSessions: [{ sessionDir: local.dir, stopped: true }],
+    });
     expect(readSessionSyncState(local.dir)).toMatchObject({ hubSessionId, stopped: { code: "session-deleted" } });
     expect(readOutboxEntry(local.dir, ws.dataDir)).toBeUndefined();
     expect(filesOf(local.dir)).toEqual(before);
@@ -268,11 +271,34 @@ describe("forget", () => {
     }
   });
 
-  test("recording a stop for a directory that has no sync state does nothing and says so", () => {
+  test("a directory that has no sync state gets no stop record, and the answer says so", async () => {
     const ws = space();
     const local = ws.session();
-    expect(recordHubSessionForgotten(local.dir, ws.dataDir)).toBe(false);
+    const hubSessionId = await seed("no-local-state");
+    expect(await forgetHubSessionAndStopSync(ownerTarget(), hubSessionId, [local.dir], ws.dataDir)).toEqual({
+      kind: "forgotten", alreadyDeleted: false, localSessions: [{ sessionDir: local.dir, stopped: false }],
+    });
     expect(readSessionSyncState(local.dir)).toBeUndefined();
+    expect(await idsOf(ownerTarget())).not.toContain(hubSessionId);
+  });
+
+  test("while the upload lock of the session is held nothing is deleted and no stop is written; once it is free the stop is recorded", async () => {
+    const ws = space();
+    const local = ws.session();
+    const hubSessionId = await seed("held-by-an-upload");
+    writeSessionSyncState(local.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId, generation: 0, seq: 0, contextVersion: 0, prefixDigest: "d" });
+    const wire = syncWire(w.h);
+
+    const held = await withSessionUploadLock(local.dir, ws.dataDir, () => forgetHubSessionAndStopSync(ownerTarget(wire), hubSessionId, [local.dir], ws.dataDir));
+    expect(held).toEqual({ held: true, value: { kind: "upload-running" } });
+    expect(wire.log).toEqual([]);
+    expect(readSessionSyncState(local.dir)?.stopped).toBeUndefined();
+    expect(await idsOf(ownerTarget())).toContain(hubSessionId);
+
+    expect(await forgetHubSessionAndStopSync(ownerTarget(wire), hubSessionId, [local.dir], ws.dataDir)).toMatchObject({ kind: "forgotten", alreadyDeleted: false });
+    expect(readSessionSyncState(local.dir)?.stopped?.code).toBe("session-deleted");
+    // A second time: the local record says it was already deleted.
+    expect(await forgetHubSessionAndStopSync(ownerTarget(wire), hubSessionId, [local.dir], ws.dataDir)).toMatchObject({ kind: "forgotten", alreadyDeleted: true });
   });
 });
 
@@ -369,6 +395,8 @@ describe("resolving an identifier", () => {
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, local.id)).toEqual({ kind: "local", hubSessionId: "hub-session-1", localSessionId: local.id, sessionDir: local.dir });
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, local.id.slice(0, 8))).toMatchObject({ kind: "local", hubSessionId: "hub-session-1" });
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, `  ${local.id}  `)).toMatchObject({ kind: "local", hubSessionId: "hub-session-1" });
+    // The short form the local listing prints: the end of the identifier, not its start.
+    expect(resolveHubSessionId(ws.cwd, ws.dataDir, shortSessionId(local.id))).toEqual({ kind: "local", hubSessionId: "hub-session-1", localSessionId: local.id, sessionDir: local.dir });
     const hub = randomUUID();
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, hub)).toEqual({ kind: "hub", hubSessionId: hub });
     // A checkout without sessions has nothing to map.
@@ -390,6 +418,22 @@ describe("resolving an identifier", () => {
     expect(error).toBeInstanceOf(HubLibraryError);
     expect((error as HubLibraryError).reason).toBe("ambiguous-session-id");
     expect(describeHubFailure(error)).toMatchObject({ reason: "ambiguous-session-id" });
+  });
+
+  test("a short form shared by two local sessions is refused, and the message names both", () => {
+    const ws = space();
+    const ids = ["aaaaaaaa-0000-4000-8000-0000deadbeef", "bbbbbbbb-0000-4000-8000-1111deadbeef"];
+    for (const id of ids) createSession({ cwd: ws.cwd, dataDir: ws.dataDir, provider: "fixture-provider", model: "fixture-model", id });
+    let thrown: unknown;
+    try {
+      resolveHubSessionId(ws.cwd, ws.dataDir, "deadbeef");
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as HubLibraryError).reason).toBe("ambiguous-session-id");
+    for (const id of ids) expect((thrown as HubLibraryError).message).toContain(id);
+    // The full identifier of one of them is not ambiguous.
+    expect(() => resolveHubSessionId(ws.cwd, ws.dataDir, ids[0]!)).toThrow(/has not been copied to the Hub/);
   });
 
   test("a local session that was never synced is an error, not a Hub session id; an empty identifier is refused", () => {

@@ -25,10 +25,9 @@ import type { HubSyncFetch } from "../session/sync/hub-client";
 import {
   connectHubLibrary,
   describeHubFailure,
-  forgetHubSession,
+  forgetHubSessionAndStopSync,
   listHubSessions,
   localSessionDirsOfHubSession,
-  recordHubSessionForgotten,
   resolveHubSessionId,
   shareHubSession,
   type HubConnection,
@@ -36,7 +35,7 @@ import {
 } from "../session/sync/hub-library";
 import { restoreHubSession, type RecordedAndCurrent, type RepositoryComparison, type RepositoryMismatchQuestion, type RestoredHubSession } from "../session/sync/restore";
 import { hubBindingResolver, type SessionSyncBindingResolver } from "../session/sync/sender";
-import { readInstallationId, readSessionSyncState } from "../session/sync/state";
+import { readInstallationId } from "../session/sync/state";
 
 export interface SessionsHubDeps {
   cwd?: string;
@@ -161,7 +160,10 @@ async function viaHub<T>(connection: HubConnection, work: () => Promise<T>): Pro
   }
 }
 
-/** `idOrPrefix` as a Hub session id: a local session first, else the identifier is taken to be a Hub session id. */
+/**
+ * `idOrPrefix` as a Hub session id: a local session first (its id, the short form the local listing prints, or a
+ * prefix), else the identifier is taken to be a Hub session id. One rule for pull, share and forget.
+ */
 function hubSessionIdOf(io: Io, idOrPrefix: string): { hubSessionId: string } | Refusal {
   try {
     return { hubSessionId: resolveHubSessionId(io.cwd, io.dataDir, idOrPrefix).hubSessionId };
@@ -254,7 +256,8 @@ export async function sessionsListHubCommand(args: readonly string[], deps: Sess
 const PULL_USAGE = "Usage: keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]";
 
 interface PullArgs {
-  hubSessionId: string;
+  /** As typed: a Hub session id, or an identifier of a local session that was synced. */
+  id: string;
   into: string | undefined;
   yes: boolean;
 }
@@ -276,9 +279,9 @@ function parsePullArgs(args: readonly string[]): PullArgs | undefined {
       positionals.push(argument);
     }
   }
-  const [hubSessionId] = positionals;
-  if (positionals.length !== 1 || hubSessionId === undefined || hubSessionId.length === 0 || into === "") return undefined;
-  return { hubSessionId, into, yes: args.includes("--yes") };
+  const [id] = positionals;
+  if (positionals.length !== 1 || id === undefined || id.length === 0 || into === "") return undefined;
+  return { id, into, yes: args.includes("--yes") };
 }
 
 function isDirectory(target: string): boolean {
@@ -355,9 +358,10 @@ function printRestored(io: Io, restored: RestoredHubSession, hubSessionId: strin
 }
 
 /**
- * `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]`: restores a session stored on the Hub as a
- * new local session. The comparison with the target checkout is printed; a different repository is confirmed on a
- * terminal, or with `--yes` where there is none.
+ * `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]`: restores a session stored on the Hub as a new
+ * local session. The identifier is a Hub session id, or a local session of this checkout that was synced (full, short or a unique
+ * prefix). The comparison with the target checkout is printed; a different repository is confirmed on a terminal, or
+ * with `--yes` where there is none.
  */
 export async function sessionsPullCommand(args: readonly string[], deps: SessionsHubDeps = {}): Promise<number> {
   rejectUnknownFlags(args, ["--into", "--yes", "--json"], "sessions pull", { shortFlags: true, valueFlags: ["--into"] });
@@ -370,9 +374,13 @@ export async function sessionsPullCommand(args: readonly string[], deps: Session
     return refuse(io, { reason: "target-not-a-directory", message: `${safe(targetCwd)} is not a directory, so nothing was downloaded.` });
   }
 
+  const resolved = hubSessionIdOf(io, parsed.id);
+  if (isRefusal(resolved)) return refuse(io, resolved);
+  const { hubSessionId } = resolved;
+
   let needsYes = false;
   const result = await restoreHubSession({
-    hubSessionId: parsed.hubSessionId,
+    hubSessionId,
     sourceCwd: io.cwd,
     ...(targetCwd !== undefined ? { targetCwd } : {}),
     ...(io.dataDir !== undefined ? { dataDir: io.dataDir } : {}),
@@ -393,7 +401,7 @@ export async function sessionsPullCommand(args: readonly string[], deps: Session
     const hint = needsYes ? " Without a terminal this is not asked: pass `--yes` to confirm it." : "";
     return refuse(io, { reason: result.reason, message: `${result.message}${hint}` });
   }
-  printRestored(io, result, parsed.hubSessionId, targetCwd !== undefined && resolveProjectRoot(targetCwd) !== io.project);
+  printRestored(io, result, hubSessionId, targetCwd !== undefined && resolveProjectRoot(targetCwd) !== io.project);
   return 0;
 }
 
@@ -458,7 +466,8 @@ async function confirmDeletion(io: Io, hubSessionId: string): Promise<Refusal | 
 /**
  * `keryx sessions forget <id> [--yes] [--json]`: the owner deletes the Hub copy of a session. Asks first, on a
  * terminal; without one it needs `--yes`. After the Hub confirms, the local session's sync state records the stop
- * and its outbox entry is dropped; the session's history files are not touched.
+ * and its outbox entry is dropped; the session's history files are not touched. While the session is being uploaded
+ * it refuses, with nothing deleted: the stop could not be recorded without the upload writing over it.
  */
 export async function sessionsForgetCommand(args: readonly string[], deps: SessionsHubDeps = {}): Promise<number> {
   rejectUnknownFlags(args, ["--yes", "--json"], "sessions forget", { shortFlags: true });
@@ -476,21 +485,19 @@ export async function sessionsForgetCommand(args: readonly string[], deps: Sessi
   const notConfirmed = args.includes("--yes") ? undefined : await confirmDeletion(io, hubSessionId);
   if (notConfirmed !== undefined) return refuse(io, notConfirmed);
 
+  // The delete and the stop records of the local sessions of this Hub session are one step that no upload of them
+  // runs beside; only after the Hub answered do they stop syncing, and nothing queued for them is sent.
   const directories = localSessionDirsOfHubSession(io.cwd, io.dataDir, hubSessionId);
-  // The Hub answers a second delete with the same tombstone, so it cannot tell the two apart: a local session
-  // that already records the deletion does.
-  const recordedBefore = directories.length > 0 && directories.every((directory) => readSessionSyncState(directory)?.stopped?.code === "session-deleted");
-  const deleted = await viaHub(connection, () => forgetHubSession(connection.target, hubSessionId));
-  // A session that is already deleted is the state that was asked for.
-  const refusedAsDeleted = !deleted.ok && deleted.refusal.reason === "session-deleted";
-  if (!deleted.ok && !refusedAsDeleted) return refuse(io, deleted.refusal);
-  const alreadyDeleted = refusedAsDeleted || recordedBefore;
-
-  // Only after the Hub answered: the local sessions of this Hub session stop syncing, and nothing queued for them is sent.
-  const localSessions = directories.map((directory) => ({
-    id: path.basename(directory),
-    stopped: recordHubSessionForgotten(directory, io.dataDir),
-  }));
+  const forgotten = await viaHub(connection, () => forgetHubSessionAndStopSync(connection.target, hubSessionId, directories, io.dataDir));
+  if (!forgotten.ok) return refuse(io, forgotten.refusal);
+  if (forgotten.value.kind === "upload-running") {
+    return refuse(io, {
+      reason: "upload-in-progress",
+      message: "This session is being uploaded to the Hub right now, so its sync could not be stopped. Nothing was deleted. Try again in a moment.",
+    });
+  }
+  const { alreadyDeleted } = forgotten.value;
+  const localSessions = forgotten.value.localSessions.map((session) => ({ id: path.basename(session.sessionDir), stopped: session.stopped }));
   const outcome = alreadyDeleted ? "already-deleted" : "deleted";
   if (io.json) {
     io.write(JSON.stringify({ schemaVersion: 1, hubSessionId, outcome, localSessions }, null, 2));
