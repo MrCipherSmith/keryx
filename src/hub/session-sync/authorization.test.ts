@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Principal } from "../contracts";
-import { canSeeSession, decideSessionAccess, isPersonalWriter, type Decision, type Refusal, type SessionAction, type SessionTarget } from "./authorization";
+import { canSeeSession, decideSessionAccess, isPersonalWriter, sessionTarget, type Decision, type Refusal, type SessionAction, type SessionTarget } from "./authorization";
 
 const person = (id: string, extra: Partial<Principal> = {}): Principal => ({ id, kind: "human", role: "operator", email: `${id}@example.com`, issuer: "https://issuer.example", subject: id, ...extra });
 const owner = person("owner");
@@ -75,4 +75,28 @@ test("isPersonalWriter needs issuer and subject", () => {
   expect(isPersonalWriter(owner)).toBe(true);
   expect(isPersonalWriter({ id: "x", kind: "human", role: "operator", subject: "s" })).toBe(false);
   expect(isPersonalWriter({ id: "x", kind: "human", role: "operator", issuer: "i" })).toBe(false);
+});
+
+describe("sessionTarget: what a stored lookup is to the table", () => {
+  test("nothing found is no target", () => expect(sessionTarget(undefined)).toEqual({ kind: "none" }));
+  test("a live session carries its owner, visibility and origin installation, and nothing else", () => {
+    const session = { id: "ignored", ownerId: "person-a", visibility: "project" as const, origin: { installationId: "installation-one", machineLabel: "ignored" } };
+    expect(sessionTarget({ kind: "session", session })).toEqual({ kind: "session", ownerId: "person-a", visibility: "project", installationId: "installation-one" });
+  });
+  test("a tombstone carries its owner only", () => {
+    expect(sessionTarget({ kind: "tombstone", tombstone: { ownerId: "person-a" } })).toEqual({ kind: "tombstone", ownerId: "person-a" });
+  });
+  test("a reader is decided from the lookup the way the library decides it", () => {
+    const lookup = (visibility: "private" | "project") => ({ kind: "session" as const, session: { ownerId: owner.id, visibility, origin: { installationId: "installation-one" } } });
+    const reads = (principal: Principal, found: Parameters<typeof sessionTarget>[0]): boolean =>
+      decideSessionAccess({ principal, projectId: PROJECT, action: "read", target: sessionTarget(found) }).allow;
+    expect(reads(owner, lookup("private"))).toBe(true);
+    expect(reads(member, lookup("private"))).toBe(false);
+    expect(reads(member, lookup("project"))).toBe(true);
+    expect(reads(operatorToken, lookup("project"))).toBe(true);
+    expect(reads(operatorToken, lookup("private"))).toBe(false);
+    expect(reads(person("elsewhere", { projectIds: ["project-2"] }), lookup("project"))).toBe(false);
+    expect(reads(owner, { kind: "tombstone", tombstone: { ownerId: owner.id } })).toBe(false);
+    expect(reads(owner, undefined)).toBe(false);
+  });
 });

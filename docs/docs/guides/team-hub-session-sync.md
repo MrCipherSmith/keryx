@@ -156,6 +156,18 @@ The address of an open session is `?project=<id>&view=library&synced=<session id
 so you can bookmark or pass on the link to a session; whoever opens it still
 needs to be allowed to read that session.
 
+A live shell that you share with the Hub shows **Open in session
+library** when its session has a copy on the same Hub and project and you may
+read that copy. The button opens the stored session in the library. Someone who
+may see the live shell but not read the stored session does not see the button.
+
+If you also use remote control through Telegram, the topic of a session that
+has a copy on the Hub carries a link to it: one note when the link appears or
+changes, and a line **Open on the Hub** at the end of the topic's status notes.
+Replies from the agent, approval questions and prompts have no link. The link
+holds no token; opening it needs sign-in on the Hub, and the library applies the
+same visibility rules as above. A session without a copy gets no link.
+
 ## Continue a session on another machine
 
 You restore a Hub copy as a new local session on the machine you are on, and
@@ -460,8 +472,10 @@ sync` is a command you run yourself and is not affected.
 - In the desktop application's agent server, rewinding the first turn after a
   restore removes the origin note, and it is not given again.
 - You cannot restore into a checkout that is not connected to the Hub.
-- A running terminal session does not link to its stored copy: open the library
-  and find the session in the list.
+- The **Open in session library** button on a live shell exists only for a
+  session whose copy is on the same Hub and project as its live share. The
+  Telegram link needs only a stored copy. For any other session, open the
+  library and find the session in the list.
 - The desktop app shows the sync state of a session but has no control for it;
   set the mode with `keryx hub session-sync`.
 - A Hub copy is written only by the installation that created it, and it is

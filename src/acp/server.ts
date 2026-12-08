@@ -52,6 +52,8 @@ import {
   type TrashOptions,
 } from "../session/organize";
 import { sessionDir } from "../session/paths";
+import { hubSessionLinkOf } from "../session/sync/hub-link";
+import { storedCopyOf } from "../session/sync/stored-copy";
 import { emitSessionSyncSignal } from "../session/sync/signal";
 
 /** Titles a session carries before anything has named it. */
@@ -444,8 +446,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sessionId: input.sessionId, project: input.project, owner: input.owner,
       ...(input.topicName === undefined ? {} : { name: input.topicName }),
       ...(options.shellConfigDir === undefined ? {} : { dir: options.shellConfigDir }),
-      onLine: input.onLine, onStatus: input.onStatus, onChannelRevoked: input.onChannelRevoked,
+      onLine: input.onLine, onStatus: input.onStatus, onChannelRevoked: input.onChannelRevoked, hubLink: input.hubLink,
     })),
+    hubLink: (sessionId) => {
+      const dir = registry.get(sessionId)?.handle.dir;
+      return dir === undefined ? undefined : hubSessionLinkOf(dir);
+    },
     onStop: (sessionId, generation) => stopTelegramTurn(sessionId, generation),
     isBusy: (sessionId) => activeTurns.has(sessionId),
     onInput: async (input) => {
@@ -609,7 +615,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     pollMs: options.hubSharePollMsTestOnly,
     session: (sessionId) => {
       const state = registry.get(sessionId);
-      return state === undefined ? undefined : { cwd: state.resolvedRoot, history: state.history, lease: state.lease };
+      return state === undefined
+        ? undefined
+        : { cwd: state.resolvedRoot, history: state.history, lease: state.lease, storedCopy: () => storedCopyOf(state.handle.dir) };
     },
     owns: (sessionId, lease) => registry.get(sessionId)?.lease === lease && registry.canPersist(sessionId),
     turn: (sessionId) => activeTurns.get(sessionId),
