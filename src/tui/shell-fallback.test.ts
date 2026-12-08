@@ -31,6 +31,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
+// Every test here starts a whole `bun` child that loads the CLI. On the darwin-x64 runner one such start takes 4 to
+// 5 seconds, so the default 5 second limit failed whichever tests happened to be slowest. The child has its own
+// 60 second limit; this one only has to be above a slow start.
+setDefaultTimeout(30_000);
+
 const SRC_ROOT = join(import.meta.dir, "..");
 const CLI = join(SRC_ROOT, "cli.ts");
 
@@ -48,11 +53,6 @@ const CLI = join(SRC_ROOT, "cli.ts");
 const PRELOAD_SOURCE = `
 import { plugin } from "bun";
 import { writeFileSync } from "node:fs";
-
-// Every test here starts a whole `bun` child that loads the CLI. On the darwin-x64 runner one such start takes 4 to
-// 5 seconds, so the default 5 second limit failed whichever tests happened to be slowest. The child has its own
-// 60 second limit; this one only has to be above a slow start.
-setDefaultTimeout(30_000);
 
 const probe = { imported: false, mountAttempted: false };
 const mode = process.env.KERYX_FLOW113_MODULE ?? "spy";
