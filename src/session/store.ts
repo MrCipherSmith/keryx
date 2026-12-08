@@ -31,7 +31,7 @@ import {
 } from "./paths";
 import { readSlate, type Slate } from "./slate";
 import { redactSensitiveText } from "../security/redact";
-import { printableTitleLine } from "./sync/hub-text";
+import { printableTitleLine } from "../lib/printable-text";
 
 export const SESSION_SCHEMA_VERSION = 1 as const;
 
