@@ -3,7 +3,7 @@ export default {
  dataAccess: {
   open: "Who can read session data",
   title: "Who can read session data",
-  lead: "This is about the sessions listed under “Sessions”, the running shells shared with a project, and the session library of synced sessions.",
+  lead: "This is about the sessions listed under “Sessions”, the running shells shared with a project, the session library of synced sessions, and the notifications the Hub sends to your devices.",
   close: "Close",
   statements: {
    stored: "For each session listed under “Sessions” the Hub stores, in its own database, the session record, the message history, run events and approvals.",
@@ -18,6 +18,7 @@ export default {
    syncedPrivate: "A private synced session can be read only by its owner. Another person of the project, a shared access token and an agent credential cannot read it.",
    syncedProject: "A synced session visible to the project can be read by everyone who can open the project, a shared access token and an agent credential included.",
    syncedHost: "Whoever runs the Hub server can read all synced sessions, private ones too.",
+   notifications: "A notification sent to your device carries only the kind of event and the identifiers of the project and the session, never a title or any content. It is encrypted for that device and relayed by the push service of the browser’s vendor, which sees when and to which device a notification goes. The Hub keeps the device’s push address until the device is revoked.",
   },
  },
  draftPreserved:'Saved the submitted version. Your newer draft has been kept.',appName:'Team Hub',tagline:'Shared context. Human decisions.',projects:'Projects',project:'Project',selectProject:'Select a project',loading:'Loading…',retry:'Retry',refresh:'Refresh',save:'Save',cancel:'Cancel',error:'Error',empty:'Nothing here yet',required:'Complete all required fields.',close:'Close',search:'Search',unknown:'Unknown',signOut:'Sign out',language:'Interface language',tokenIdentity:'Token access · shared principal',verifiedIdentity:'Verified identity',reviewOnly:'Review only',human:'Human',agent:'Agent',operator:'Operator',reviewer:'Reviewer',back:'Back',details:'Details',version:'Version',source:'Source',statusLabel:'Status',createdAt:'Created',noProject:'Choose a project to open its shared workspace.',

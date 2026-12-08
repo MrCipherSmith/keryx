@@ -31,6 +31,7 @@ import {
   Settings2,
   KeyRound,
   Archive,
+  Bell,
 } from "lucide-react";
 import type { Principal, Project } from "../api/types";
 import {
@@ -63,6 +64,7 @@ import {
 } from "../components/ui";
 import { ThemeSelect } from "../theme";
 import { ProjectDeletion } from "../features/project-deletion";
+import { revokeThisDeviceBeforeSignOut } from "../features/push/api";
 import type { HubPreferences } from "../../../../src/hub/contracts";
 const ManagedWorkView = lazy(() =>
   import("../features/managed-work/view").then((m) => ({
@@ -132,6 +134,11 @@ const PersonalTokensView = lazy(() =>
     default: module.PersonalTokensView,
   })),
 );
+const PushSettingsView = lazy(() =>
+  import("../features/push/view").then((module) => ({
+    default: module.PushSettingsView,
+  })),
+);
 const SessionLibraryView = lazy(() =>
   import("../features/session-library/view").then((module) => ({
     default: module.SessionLibraryView,
@@ -197,6 +204,7 @@ const icons: Record<Tab, typeof LayoutDashboard> = {
   library: Archive,
   runs: Play,
   tokens: KeyRound,
+  notifications: Bell,
 };
 function PersonalSettings({ principal, closeMenu }: { principal: Principal; closeMenu: () => void }) {
   const { i18n, t } = useTranslation();
@@ -233,6 +241,17 @@ function PersonalSettings({ principal, closeMenu }: { principal: Principal; clos
       >
         <KeyRound size={14} aria-hidden="true" />
         {t("menu", { ns: "tokens" })}
+      </Button>
+      <Button
+        variant="secondary"
+        onClick={() => {
+          navigate({ tab: "notifications" });
+          closeMenu();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        <Bell size={14} aria-hidden="true" />
+        {t("menu", { ns: "push" })}
       </Button>
     </>
   );
@@ -371,6 +390,7 @@ function Shell({
     library: <SessionLibraryView />,
     runs: <RunsView />,
     tokens: <PersonalTokensView />,
+    notifications: <PushSettingsView />,
   };
   const action = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -392,10 +412,12 @@ function Shell({
     if (menu)
       navRef.current?.querySelector("button")?.focus();
   }, [menu]);
+  /** Pages of the signed-in person, not of a project: they need nothing from the project list. */
+  const personalPage = location.tab === "tokens" || location.tab === "notifications";
   const switchProject = (nextProjectId: string | null) => {
     navigate({
       projectId: nextProjectId,
-      tab: location.tab === "machines" || location.tab === "flows" || location.tab === "tokens" ? location.tab : "overview",
+      tab: location.tab === "machines" || location.tab === "flows" || personalPage ? location.tab : "overview",
       flowId: undefined,
       machineId: undefined,
     });
@@ -610,9 +632,9 @@ function Shell({
               {error != null && (
                 <Notice tone="error">{errorMessage(error, t)}</Notice>
               )}
-              {location.tab === "tokens" ? (
-                // Personal tokens are not project-scoped and need nothing from the project list.
-                // Nothing below may replace this page while the tab is open: it holds a value shown once.
+              {personalPage ? (
+                // Personal tokens and notifications are not project-scoped and need nothing from the project list.
+                // Nothing below may replace the tokens page while the tab is open: it holds a value shown once.
                 <>
                   {projects.error ? (
                     <Notice tone="error">
@@ -625,7 +647,7 @@ function Shell({
                       </Button>
                     </Notice>
                   ) : null}
-                  <div key={scopeKey + ":tokens"}>{views.tokens}</div>
+                  <div key={scopeKey + ":" + location.tab}>{views[location.tab]}</div>
                 </>
               ) : projects.isPending ? (
                 <EmptyState>{t("loading")}</EmptyState>
@@ -731,6 +753,9 @@ export function App() {
     await queryClient.invalidateQueries();
   };
   const logout = async () => {
+    // An explicit sign-out stops notifying this device first; an expired sign-in never comes here.
+    if (principalRef.current && isPerPersonSignIn(principalRef.current))
+      await revokeThisDeviceBeforeSignOut();
     const result = await deleteJson<{ ok: true; logoutUrl?: string }>(
       "/session",
     );

@@ -167,8 +167,8 @@ export function hubRecords(context, origin) {
 /** The message catalogs of one language, so a script finds controls by the words the application shows. */
 export async function dictionaries(lang) {
   const load = async (name) => (await import(path.join(root, `apps/hub-web/src/i18n/${name}.${lang}.ts`))).default;
-  const [remote, common, library] = await Promise.all([load("remote"), load("common"), load("library")]);
-  return { remote, common, library };
+  const [remote, common, library, push] = await Promise.all([load("remote"), load("common"), load("library"), load("push")]);
+  return { remote, common, library, push };
 }
 
 /** A catalog sentence with its `{{name}}` places filled, as the application shows it. */
