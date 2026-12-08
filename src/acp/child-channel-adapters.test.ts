@@ -1,7 +1,9 @@
 // The adapter contract suite of the external child channel (specification §5.6):
-// each adapter of lane 2A starts a turn, ends it and resumes it against the
-// transcripts recorded from the real CLIs in wave 1. No CLI is started: a fake
-// process prints the recorded lines.
+// each adapter starts a turn, ends it and resumes it against the transcripts
+// recorded from the real CLIs in wave 1. No CLI is started: a fake process
+// prints the recorded lines. The gated paths (claude's stdio permission
+// protocol, codex app-server) have their own suites in
+// `child-channel-gate-claude.test.ts` and `child-channel-gate-codex.test.ts`.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -29,10 +31,19 @@ async function input(adapter: ChildAdapter, over: Partial<AdapterTurnInput> = {}
 /** Flags that skip or auto-approve a vendor's permissions; no child argv may carry one (AC19). */
 const SKIP_FLAGS = ["--dangerously-skip-permissions", "--always-approve", "bypassPermissions", "--yolo", "--full-auto", "--skip-permissions"];
 
+/** Never the installed codex: tests do not start a vendor CLI, not even for `--version`. */
+const NO_PROBE = { codexVersion: async () => "0.169.0" };
+
+/** The prompt of a streaming claude turn: the text of its first stdin line. */
+function stdinPrompt(stdin: readonly string[]): string {
+  const first = JSON.parse(stdin[0]!) as { message: { content: { text: string }[] } };
+  return first.message.content.map((c) => c.text).join("");
+}
+
 describe("child channel adapters: the contract suite (AC20)", () => {
   test("AC20 claude-cli: starts a turn with an assigned session, ends it, resumes the same session", async () => {
     const adapter = childAdapterFor("claude-cli")!;
-    expect(adapter.tier).toBe("restricted");
+    expect(adapter.tier).toBe("gated");
     const assigned = adapter.assignSessionRef();
     expect(assigned).toMatch(/^[0-9a-f-]{36}$/);
     const spawn = scriptedSpawn((_call, n) => ({ stdout: n === 0 ? lines("claude-cli/2026-12-07/launch-write.stream.jsonl") : lines("claude-cli/2026-12-07/resume-write.stream.jsonl") }));
@@ -48,7 +59,9 @@ describe("child channel adapters: the contract suite (AC20)", () => {
     const resumeArgv = spawn.calls[1]!.argv;
     expect(resumeArgv[resumeArgv.indexOf("--resume") + 1]).toBe("ae28d6fa-f0e2-45d3-a05a-8939ede38906");
     expect(resumeArgv).not.toContain("--session-id");
-    expect(resumeArgv[resumeArgv.length - 1]).toBe("continue");
+    // D-19: the streaming argv takes the prompt on stdin, never as an argv element.
+    expect(resumeArgv).not.toContain("continue");
+    expect(stdinPrompt(spawn.calls[1]!.stdin)).toBe("continue");
     expect(second.end).toEqual({ kind: "answer", text: "The code word is PELICAN, and I appended `beta` to `notes.txt`." });
   });
 
@@ -121,7 +134,7 @@ describe("child channel adapters: the contract suite (AC20)", () => {
 
   test("AC20 every adapter reports a timeout as its own end, with the session kept", async () => {
     for (const agent of MANAGED_CHILD_AGENTS) {
-      const adapter = childAdapterFor(agent)!;
+      const adapter = childAdapterFor(agent, NO_PROBE)!;
       const spawn = scriptedSpawn(() => ({ hold: new Promise(() => undefined) }));
       const result = await adapter.runTurn(await input(adapter, { sessionRef: "kept-session", timeoutMs: 30 }), { spawn });
       expect(result.end.kind).toBe("timeout");
@@ -153,17 +166,22 @@ describe("child channel adapters: the restricted tier (AC19)", () => {
     }
   });
 
-  test("AC19 claude-cli runs restricted in lane 2A: read and edit tools only, other questions refused by the CLI", async () => {
+  test("AC17 claude-cli is gated in lane 3A: the streaming argv hands every request to keryx on stdio, --safe-mode kept", async () => {
     const adapter = childAdapterFor("claude-cli")!;
+    expect(adapter.tier).toBe("gated");
     const argv = adapter.argvFor(await input(adapter, { assignedSessionRef: "x" }));
     const tools = argv.slice(argv.indexOf("--tools") + 1, argv.indexOf("--strict-mcp-config"));
-    expect(tools).toEqual(["Read", "Grep", "Glob", "Edit", "Write"]);
-    expect(argv[argv.indexOf("--permission-prompts") + 1]).toBe("none");
+    expect(tools).toEqual(["Read", "Grep", "Glob", "Edit", "Write", "Bash"]);
+    expect(argv[argv.indexOf("--permission-prompts") + 1]).toBe("host");
+    expect(argv[argv.indexOf("--permission-prompt-tool") + 1]).toBe("stdio");
+    expect(argv[argv.indexOf("--input-format") + 1]).toBe("stream-json");
+    expect(argv).toContain("--safe-mode");
     for (const flag of SKIP_FLAGS) expect(argv.join(" ")).not.toContain(flag);
   });
 
   test("AC28 each adapter passes its CLI the form derived from the canonical report schema", async () => {
-    for (const agent of MANAGED_CHILD_AGENTS) {
+    // codex takes its form as `turn/start.outputSchema` (child-channel-gate-codex.test.ts), not as an argv flag.
+    for (const agent of MANAGED_CHILD_AGENTS.filter((a) => a !== "codex-cli")) {
       const adapter = childAdapterFor(agent)!;
       const argv = adapter.argvFor(await input(adapter, { assignedSessionRef: "x" }));
       const schema = JSON.parse(argv[argv.indexOf("--json-schema") + 1]!) as Record<string, unknown>;
@@ -172,9 +190,11 @@ describe("child channel adapters: the restricted tier (AC19)", () => {
     }
   });
 
-  test("codex-cli has no managed adapter in lane 2A and is refused with a reason; gemini-acp cannot resume", () => {
-    expect(childAdapterFor("codex-cli")).toBeUndefined();
-    expect(managedAdapterRefusal("codex-cli")).toContain("codex app-server");
+  test("codex-cli has a gated adapter over codex app-server (lane 3A); gemini-acp cannot resume", () => {
+    expect(managedAdapterRefusal("codex-cli")).toBeUndefined();
+    const codex = childAdapterFor("codex-cli", NO_PROBE)!;
+    expect(codex.tier).toBe("gated");
+    expect(codex.argvFor({ cwd: "/w", prompt: "p", sessionRef: null, reportSchema: "{}", timeoutMs: 1, env: {} })).toEqual(["codex", "app-server", "--listen", "stdio://"]);
     expect(managedAdapterRefusal("gemini-acp")).toContain("cannot resume");
     expect(managedAdapterRefusal("no-such-agent")).toContain("unknown");
   });
@@ -183,5 +203,6 @@ describe("child channel adapters: the restricted tier (AC19)", () => {
     expect(childAdapterFor("claude-cli")!.resumeCommand("s")).toEqual(["claude", "--resume", "s"]);
     expect(childAdapterFor("antigravity-cli")!.resumeCommand("s")).toEqual(["agy", "--conversation", "s"]);
     expect(childAdapterFor("grok-build")!.resumeCommand("s")).toEqual(["grok", "-r", "s"]);
+    expect(childAdapterFor("codex-cli", NO_PROBE)!.resumeCommand("s")).toEqual(["codex", "resume", "s"]);
   });
 });

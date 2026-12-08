@@ -27,6 +27,8 @@ export interface SpawnCall {
   readonly argv: readonly string[];
   readonly cwd: string;
   readonly env: Record<string, string>;
+  /** Every line written to the process's stdin (a streaming claude turn gets its prompt here). */
+  readonly stdin: string[];
 }
 
 export interface ScriptedSpawn extends ExternalSpawnPort {
@@ -40,7 +42,7 @@ export function scriptedSpawn(script: (call: SpawnCall, n: number) => ScriptedTu
     calls: [],
     kills: 0,
     spawn(argv: readonly string[], opts: ExternalSpawnOptions): SpawnedProcess {
-      const call: SpawnCall = { argv: [...argv], cwd: opts.cwd, env: opts.env };
+      const call: SpawnCall = { argv: [...argv], cwd: opts.cwd, env: opts.env, stdin: [] };
       port.calls.push(call);
       const turn = script(call, port.calls.length - 1);
       let killed = false;
@@ -73,7 +75,9 @@ export function scriptedSpawn(script: (call: SpawnCall, n: number) => ScriptedTu
       return {
         stdout: lines(turn.stdout),
         stderr: lines(turn.stderr),
-        writeStdin: () => undefined,
+        writeStdin: (text: string) => {
+          call.stdin.push(text);
+        },
         kill: () => {
           if (killed) return;
           killed = true;

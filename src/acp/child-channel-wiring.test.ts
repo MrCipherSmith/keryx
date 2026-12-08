@@ -203,7 +203,7 @@ describe("the channel in a keryx acp shell-profile connection (§7)", () => {
     for (const method of ["_keryx/child_send", "_keryx/child_stop", "_keryx/child_log", "_keryx/child_resume_command"]) expect(extensions).toContain(method);
     const { sessionId } = await h.newSession();
     await driveTurn(h, sessionId, "start a child");
-    expect(JSON.stringify(h.frames)).toContain("started @claude-1 (restricted)");
+    expect(JSON.stringify(h.frames)).toContain("started @claude-1 (gated)");
     hold.open();
 
     type Fleet = { method?: string; params?: { event?: Record<string, unknown> } };
@@ -212,7 +212,7 @@ describe("the channel in a keryx acp shell-profile connection (§7)", () => {
       return f.method === KERYX_ACP_EXTENSION_METHODS.subagent && event?.["kind"] === "upsert" && event["status"] === "idle";
     })) as Fleet;
     const event = idle.params!.event!;
-    expect(event).toMatchObject({ managed: true, name: "claude-1", tier: "restricted", parent: "session", branch: null, turns: 1, queued: 0, agentId: "claude-cli" });
+    expect(event).toMatchObject({ managed: true, name: "claude-1", tier: "gated", parent: "session", branch: null, turns: 1, queued: 0, agentId: "claude-cli" });
     const runId = event["id"] as string;
 
     // The next turn's drains deliver the escalated envelope.
