@@ -1,0 +1,403 @@
+// The "From Hub" group of the session pickers (hub-session-sync specification 5.4.2; flow 534 AC9),
+// against the real Hub application in this process with two people on it. Sessions reach the Hub
+// through the real uploader; no Hub answer is invented. The stand-ins are named where they are used:
+// a transport that fails before the Hub, and one that does not answer.
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { origin } from "../../hub/session-sync/hub-harness.test-support";
+import { listSessions, loadArchive } from "../store";
+import type { CheckoutGitState } from "./git-state";
+import type { HubSyncFetch } from "./hub-client";
+import { shareHubSession, type HubSessionRow } from "./hub-library";
+import {
+  describeRepositoryMismatch,
+  hubPickerGroupLine,
+  hubPickerRowOf,
+  loadHubPickerGroup,
+  restoreFromPicker,
+  type HubPickerGroup,
+  type LoadHubPickerGroupInput,
+  type RestoreFromPickerInput,
+} from "./hub-picker";
+import type { RepositoryMismatchQuestion } from "./restore";
+import { FIXTURE_TOKEN_ENV, addGuest, syncWire, syncWorld, turns, workspace, type LocalSession, type SyncGuest, type SyncWorld, type Workspace } from "./sender.test-support";
+import { ensureInstallationId } from "./state";
+import { uploadSession } from "./uploader";
+
+const NOW = "2026-12-08T12:00:00.000Z";
+const RECORDED_REPOSITORY = "git.example.test/team/recorded-repo";
+const OTHER_REPOSITORY = "git.example.test/team/other-repo";
+
+let w: SyncWorld;
+let guest: SyncGuest;
+const workspaces: Workspace[] = [];
+
+beforeAll(async () => {
+  w = await syncWorld("hub-picker-");
+  guest = await addGuest(w);
+});
+afterAll(() => w?.h.close());
+afterEach(() => {
+  for (const ws of workspaces.splice(0)) ws.cleanup();
+});
+
+/** One installation: its own data directory and its own checkout path. */
+function installation(): Workspace {
+  const ws = workspace("keryx-hub-picker-");
+  workspaces.push(ws);
+  return ws;
+}
+
+const direct: HubSyncFetch = (input, init) => w.h.app.fetch(new Request(input, init));
+
+/** Sends one session through the real uploader, as the installation that owns `dataDir`. */
+async function upload(local: LocalSession, dataDir: string, git?: CheckoutGitState): Promise<string> {
+  const outcome = await uploadSession({
+    sessionDir: local.dir, dataDir,
+    binding: { url: origin, projectId: w.projectId },
+    token: () => w.token.value,
+    installationId: ensureInstallationId(dataDir),
+    machineLabel: "origin-machine",
+    ...(git !== undefined ? { git } : {}),
+    fetch: direct,
+    now: () => new Date(w.h.now()),
+  });
+  if (outcome.kind !== "synced") throw new Error(`the upload did not complete: ${JSON.stringify(outcome)}`);
+  return outcome.hubSessionId;
+}
+
+/** A session written by `ws` and uploaded from it. */
+async function uploaded(ws: Workspace, title: string, git?: CheckoutGitState): Promise<{ local: LocalSession; hubSessionId: string }> {
+  const local = ws.session({ title });
+  local.write(turns(4, title));
+  return { local, hubSessionId: await upload(local, ws.dataDir, git) };
+}
+
+function loadInput(ws: Workspace, overrides: Partial<LoadHubPickerGroupInput> = {}): LoadHubPickerGroupInput {
+  return {
+    cwd: ws.cwd,
+    dataDir: ws.dataDir,
+    resolveBinding: async (projectPath) => (projectPath === ws.cwd ? w.binding("manual") : undefined),
+    env: w.env(),
+    fetch: direct,
+    ...overrides,
+  };
+}
+
+function restoreInput(ws: Workspace, hubSessionId: string, overrides: Partial<RestoreFromPickerInput> = {}): RestoreFromPickerInput {
+  return {
+    ...loadInput(ws),
+    hubSessionId,
+    now: () => new Date(NOW),
+    collectGitState: async () => undefined,
+    confirmRepositoryMismatch: async () => false,
+    ...overrides,
+  };
+}
+
+const idsIn = (group: HubPickerGroup): string[] => (group.kind === "rows" ? group.rows.map((row) => row.hubSessionId) : []);
+
+function unavailable(group: HubPickerGroup): Extract<HubPickerGroup, { kind: "unavailable" }> {
+  if (group.kind !== "unavailable") throw new Error(`expected an unavailable group, got ${group.kind}`);
+  return group;
+}
+
+/** One line a person can read, holding no token. */
+function expectOneActionableLine(message: string): void {
+  expect(message.length).toBeGreaterThan(20);
+  expect(message).not.toContain("\n");
+  expect(message).not.toContain(w.token.value);
+  expect(message).not.toContain(guest.token.value);
+}
+
+const sessionsOf = (ws: Workspace): string[] => listSessions(ws.cwd, ws.dataDir).map((summary) => summary.id);
+
+describe("loadHubPickerGroup: what the group holds", () => {
+  test("the rows are the sessions the caller may see: a private session of another person is absent, a shared one is present", async () => {
+    const writer = installation();
+    const hidden = await uploaded(writer, "picker private session");
+    const shared = await uploaded(writer, "picker shared session");
+    await shareHubSession({ binding: w.binding("manual"), env: w.env(), fetch: direct }, shared.hubSessionId, "project");
+
+    const reader = installation();
+    const seenByOwner = await loadHubPickerGroup(loadInput(reader));
+    const seenByGuest = await loadHubPickerGroup(loadInput(reader, { env: guest.env() }));
+
+    expect(idsIn(seenByOwner)).toEqual(expect.arrayContaining([hidden.hubSessionId, shared.hubSessionId]));
+    expect(idsIn(seenByGuest)).toContain(shared.hubSessionId);
+    expect(idsIn(seenByGuest)).not.toContain(hidden.hubSessionId);
+
+    // A row says what it is: title, owner, origin machine, synced time and visibility.
+    if (seenByOwner.kind !== "rows" || seenByGuest.kind !== "rows") throw new Error("expected rows");
+    const ownRow = seenByOwner.rows.find((row) => row.hubSessionId === hidden.hubSessionId);
+    const sharedRow = seenByGuest.rows.find((row) => row.hubSessionId === shared.hubSessionId);
+    expect(ownRow?.title).toBe("picker private session");
+    expect(ownRow?.label).toContain("picker private session");
+    expect(ownRow?.label).toContain("origin-machine");
+    expect(ownRow?.label).toContain("private");
+    expect(ownRow?.label).toMatch(/synced \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+    expect(sharedRow?.label).toContain("shared with the project");
+    expect(seenByOwner.truncated).toBe(false);
+    // The owner's label is the one the Hub wrote for the first person, and the second person reads it too.
+    const owner = ownRow?.detail.split(" · ")[0] ?? "";
+    expect(owner.length).toBeGreaterThan(0);
+    expect(sharedRow?.detail.split(" · ")[0]).toBe(owner);
+  });
+
+  test("a session of this installation that is still local is left out; once its local directory is gone it is a Hub row", async () => {
+    const home = installation();
+    const mine = await uploaded(home, "picker own session");
+
+    // Still local: offered as the local session, not as a Hub row.
+    const whileLocal = await loadHubPickerGroup(loadInput(home));
+    expect(idsIn(whileLocal)).not.toContain(mine.hubSessionId);
+    // Another installation has no such local session: for it the same session is a Hub row.
+    expect(idsIn(await loadHubPickerGroup(loadInput(installation())))).toContain(mine.hubSessionId);
+
+    rmSync(mine.local.dir, { recursive: true, force: true });
+    expect(sessionsOf(home)).not.toContain(mine.local.id);
+
+    expect(idsIn(await loadHubPickerGroup(loadInput(home)))).toContain(mine.hubSessionId);
+  });
+
+  test("a Hub that holds no session for the project answers `empty`, and one whose only sessions are local says how many", async () => {
+    const fresh = await syncWorld("hub-picker-empty-");
+    try {
+      const ws = installation();
+      const input: LoadHubPickerGroupInput = {
+        cwd: ws.cwd, dataDir: ws.dataDir, env: fresh.env(),
+        resolveBinding: async () => fresh.binding("manual"),
+        fetch: (request, init) => fresh.h.app.fetch(new Request(request, init)),
+      };
+      const empty = await loadHubPickerGroup(input);
+      expect(empty).toEqual({ kind: "empty", shownAsLocal: 0 });
+      expect(hubPickerGroupLine(empty)).toBe("no sessions on the Hub");
+
+      const local = ws.session({ title: "only local" });
+      local.write(turns(2));
+      const outcome = await uploadSession({
+        sessionDir: local.dir, dataDir: ws.dataDir, binding: { url: origin, projectId: fresh.projectId }, token: () => fresh.token.value,
+        installationId: ensureInstallationId(ws.dataDir), machineLabel: "origin-machine", fetch: input.fetch as HubSyncFetch, now: () => new Date(fresh.h.now()),
+      });
+      expect(outcome.kind).toBe("synced");
+      const onlyLocal = await loadHubPickerGroup(input);
+      expect(onlyLocal).toEqual({ kind: "empty", shownAsLocal: 1 });
+      expect(hubPickerGroupLine(onlyLocal)).toContain("no other sessions on the Hub");
+    } finally {
+      fresh.h.close();
+    }
+  });
+});
+
+describe("loadHubPickerGroup: the group cannot be loaded", () => {
+  test("a checkout that is not connected: `not-connected`, and nothing is asked of the Hub", async () => {
+    const ws = installation();
+    const wire = syncWire(w.h);
+    const group = unavailable(await loadHubPickerGroup(loadInput(ws, { resolveBinding: async () => undefined, fetch: wire.fetch })));
+    expect(group.reason).toBe("not-connected");
+    expect(group.message).toContain("keryx hub connect");
+    expectOneActionableLine(group.message);
+    expect(wire.log).toEqual([]);
+  });
+
+  test("a binding that cannot be read: `binding-unreadable`, and what the resolver threw is not repeated", async () => {
+    const group = unavailable(
+      await loadHubPickerGroup(loadInput(installation(), { resolveBinding: async () => { throw new Error("EACCES /private/place/binding.json"); } })),
+    );
+    expect(group.reason).toBe("binding-unreadable");
+    expect(group.message).not.toContain("EACCES");
+    expectOneActionableLine(group.message);
+  });
+
+  test("no token in the environment: `token-missing`, naming the variable and making no request", async () => {
+    const wire = syncWire(w.h);
+    const group = unavailable(await loadHubPickerGroup(loadInput(installation(), { env: {}, fetch: wire.fetch })));
+    expect(group.reason).toBe("token-missing");
+    expect(group.message).toContain(FIXTURE_TOKEN_ENV);
+    expectOneActionableLine(group.message);
+    expect(wire.log).toEqual([]);
+  });
+
+  test("a token the Hub refuses: `token-rejected`, and the token is not in the line", async () => {
+    const refusedToken = "obviously-fake-token-for-the-picker-test";
+    const group = unavailable(await loadHubPickerGroup(loadInput(installation(), { env: { [FIXTURE_TOKEN_ENV]: refusedToken } })));
+    expect(group.reason).toBe("token-rejected");
+    expect(group.message).not.toContain(refusedToken);
+    expectOneActionableLine(group.message);
+  });
+
+  test("a Hub that cannot be reached (the transport fails before it): `hub-unreachable`", async () => {
+    const wire = syncWire(w.h);
+    wire.faults.push({ when: () => true, kind: "before", times: 5 });
+    const group = unavailable(await loadHubPickerGroup(loadInput(installation(), { fetch: wire.fetch })));
+    expect(group.reason).toBe("hub-unreachable");
+    expectOneActionableLine(group.message);
+  });
+
+  test("a Hub that does not answer within the bounded wait: `no-answer`, and the answer that comes later is dropped", async () => {
+    const wire = syncWire(w.h);
+    const wait = new AbortController();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // The stand-in for a Hub that takes too long: the request is held, and the wait ends while it is.
+    wire.hooks.push(async () => {
+      wait.abort();
+      await held;
+    });
+    const waits: number[] = [];
+
+    const pending = loadHubPickerGroup(loadInput(installation(), {
+      fetch: wire.fetch,
+      waitMs: 1234,
+      waitSignal: (milliseconds) => {
+        waits.push(milliseconds);
+        return wait.signal;
+      },
+    }));
+    const group = unavailable(await pending);
+
+    expect(group.reason).toBe("no-answer");
+    expectOneActionableLine(group.message);
+    expect(waits).toEqual([1234]);
+    // The held request is let through now: the Hub answers, and nobody is left to take the answer or its failure.
+    release();
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(wire.log).toHaveLength(1);
+    expect(group).toEqual({ kind: "unavailable", reason: "no-answer", message: group.message });
+  });
+
+  test("an error that is not the Hub's is answered as `failed`, never thrown", async () => {
+    const group = unavailable(await loadHubPickerGroup(loadInput(installation(), { waitSignal: () => { throw new RangeError("a defect with /a/local/path in it"); } })));
+    expect(group.reason).toBe("failed");
+    expect(group.message).not.toContain("/a/local/path");
+    expectOneActionableLine(group.message);
+  });
+});
+
+describe("a row label is built from values another machine wrote", () => {
+  const row = (overrides: Partial<HubSessionRow>): HubSessionRow => ({
+    id: "hub-session-1", title: "A title", ownerLabel: "Owner", ownerId: "owner-1", visibility: "private", machineLabel: "laptop", projectPath: "/work/repo",
+    installationId: "installation-1", localSessionId: "local-1", syncedAt: "2026-12-08T09:30:11.000Z",
+    git: { remote: "", branch: "", head: "", dirty: false }, generation: 0, lineCount: 4, fromThisInstallation: false,
+    ...overrides,
+  });
+
+  test("control characters, escape sequences and line breaks are stripped from every part", () => {
+    const hostile = hubPickerRowOf(row({
+      title: "Deploy\u001b[2J\u001b[31m notes\r\nFrom Hub\u0007\u202e",
+      ownerLabel: "Eve\u0000\u001b]0;owned\u0007",
+      machineLabel: "box\n2. fake row",
+      syncedAt: "2026-12-08T09:30\u001b[0m:11.000Z",
+    }));
+    for (const text of [hostile.title, hostile.detail, hostile.label]) {
+      // No control or format character, no line or paragraph separator.
+      expect(text).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    }
+    expect(hostile.title).toBe("Deploy [2J [31m notes From Hub");
+    expect(hostile.detail).toContain("box 2. fake row");
+    expect(hostile.hubSessionId).toBe("hub-session-1");
+  });
+
+  test("an over-long machine label, owner label and title are cut", () => {
+    const long = hubPickerRowOf(row({ title: "t".repeat(500), ownerLabel: "o".repeat(500), machineLabel: "m".repeat(500) }));
+    expect(Array.from(long.title).length).toBeLessThanOrEqual(60);
+    expect(long.title.endsWith("…")).toBe(true);
+    expect(long.detail).not.toContain("m".repeat(41));
+    expect(long.detail).not.toContain("o".repeat(41));
+    expect(Array.from(long.label).length).toBeLessThan(220);
+  });
+
+  test("a visibility the client does not know is shown as private, and an empty title has a name", () => {
+    const odd = hubPickerRowOf(row({ title: " \u0000 ", visibility: "everyone\u001b[31m" as HubSessionRow["visibility"] }));
+    expect(odd.title).toBe("Untitled session");
+    expect(odd.detail.endsWith("private")).toBe(true);
+  });
+
+  test("the question about another repository names both, as one clean line", () => {
+    const both = describeRepositoryMismatch({ recorded: `${RECORDED_REPOSITORY}\u001b[2J\nyes`, current: OTHER_REPOSITORY });
+    expect(both).toContain(RECORDED_REPOSITORY);
+    expect(both).toContain(OTHER_REPOSITORY);
+    expect(both).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(describeRepositoryMismatch({ recorded: RECORDED_REPOSITORY, current: undefined })).toContain("not a checkout of a known repository");
+  });
+});
+
+describe("restoreFromPicker", () => {
+  test("restores the chosen Hub session as a new local session of the checkout and returns it", async () => {
+    const writer = installation();
+    const source = await uploaded(writer, "picker restore me");
+    const reader = installation();
+    const wire = syncWire(w.h);
+
+    const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { fetch: wire.fetch }));
+
+    if (result.kind !== "opened") throw new Error(`expected an opened session, got ${JSON.stringify(result)}`);
+    expect(result.sessionId).not.toBe(source.local.id);
+    expect(sessionsOf(reader)).toEqual([result.sessionId]);
+    expect(result.sessionDir.startsWith(path.join(reader.dataDir, "sessions") + path.sep)).toBe(true);
+    expect(existsSync(path.join(result.sessionDir, "summary.json"))).toBe(true);
+    expect(result.title).toBe("picker restore me");
+    expect(loadArchive(reader.cwd, result.sessionId, reader.dataDir).map((line) => line.content)).toEqual(turns(4, "picker restore me").map((line) => line.content));
+    // The restore only read the Hub.
+    expect(wire.mutations()).toEqual([]);
+  });
+
+  test("another repository: the question names both and is asked before any session exists; declined creates nothing, confirmed opens", async () => {
+    const writer = installation();
+    const source = await uploaded(writer, "picker other repository", { remote: RECORDED_REPOSITORY, branch: "trunk", head: "a".repeat(40), dirty: false });
+    const reader = installation();
+    const asked: { question: RepositoryMismatchQuestion; sessionsThen: string[]; dataDirThen: boolean }[] = [];
+    const answer = (reply: boolean) => async (question: RepositoryMismatchQuestion): Promise<boolean> => {
+      asked.push({ question, sessionsThen: sessionsOf(reader), dataDirThen: existsSync(reader.dataDir) });
+      return reply;
+    };
+    const elsewhere = async (): Promise<CheckoutGitState> => ({ remote: OTHER_REPOSITORY, branch: "main", head: "b".repeat(40), dirty: false });
+
+    const declined = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { collectGitState: elsewhere, confirmRepositoryMismatch: answer(false) }));
+
+    expect(declined).toEqual({ kind: "declined" });
+    expect(asked).toEqual([{ question: { recorded: RECORDED_REPOSITORY, current: OTHER_REPOSITORY }, sessionsThen: [], dataDirThen: false }]);
+    expect(sessionsOf(reader)).toEqual([]);
+    expect(existsSync(reader.dataDir)).toBe(false);
+
+    const confirmed = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { collectGitState: elsewhere, confirmRepositoryMismatch: answer(true) }));
+
+    if (confirmed.kind !== "opened") throw new Error(`expected an opened session, got ${JSON.stringify(confirmed)}`);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]?.sessionsThen).toEqual([]);
+    expect(sessionsOf(reader)).toEqual([confirmed.sessionId]);
+  });
+
+  test("a restore the Hub refuses returns the reason and creates nothing", async () => {
+    const reader = installation();
+    const result = await restoreFromPicker(restoreInput(reader, randomUUID()));
+    expect(result).toMatchObject({ kind: "refused", reason: "not-found" });
+    if (result.kind !== "refused") throw new Error("expected a refusal");
+    expectOneActionableLine(result.message);
+    expect(existsSync(reader.dataDir)).toBe(false);
+
+    // A session another person keeps private is refused with the same words.
+    const hidden = await uploaded(installation(), "picker hidden from the guest");
+    const asGuest = await restoreFromPicker(restoreInput(reader, hidden.hubSessionId, { env: guest.env() }));
+    expect(asGuest).toEqual(result);
+    expect(existsSync(reader.dataDir)).toBe(false);
+  });
+
+  test("a checkout that is not connected, and a defect inside the restore, are refusals and never a throw", async () => {
+    const reader = installation();
+    const source = await uploaded(installation(), "picker defect");
+
+    const notConnected = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { resolveBinding: async () => undefined }));
+    expect(notConnected).toMatchObject({ kind: "refused", reason: "not-connected" });
+
+    const defect = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { collectGitState: async () => { throw new Error("git exploded in /a/local/path"); } }));
+    expect(defect).toMatchObject({ kind: "refused", reason: "failed" });
+    if (defect.kind !== "refused") throw new Error("expected a refusal");
+    expect(defect.message).not.toContain("/a/local/path");
+    expectOneActionableLine(defect.message);
+    expect(existsSync(reader.dataDir) ? readdirSync(reader.dataDir) : []).toEqual([]);
+  });
+});

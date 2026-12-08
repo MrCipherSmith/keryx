@@ -6,6 +6,9 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
 import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
+import { hubPickerCheckout } from "../session/sync/hub-picker";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
+import { runReadlineSessions } from "./shell-hub-sessions";
 import { sessionSyncExitFlush, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
 import { sessionSyncNoticesSlot, sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -320,6 +323,7 @@ const READLINE_AGENT_COMMANDS: readonly string[] = [
   "/search-provider",
   "/search-connect",
   "/new",
+  "/sessions",
   "/goal",
   "/clear",
   "/compact",
@@ -1253,6 +1257,21 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // A blank line is a no-op (never an empty model turn).
     if (line.trim().length === 0) {
       continue;
+    }
+
+    // Flow 534 (hub-session-sync specification 5.4.4): a restored session continued in chat mode is told once where
+    // it came from, before the person's line. Chat mode has no control nonce, so the note goes in as it is; chat mode
+    // sends the history as it is stored, so the note does not say the earlier tool rounds are given as text.
+    if (await addRestoreOriginNote({
+      history,
+      sessionDir: leaseWatch.canPersist() ? live?.dir : undefined,
+      cwd: sessionCwd,
+      requiresToolReplay: false,
+      envelope: (text) => text,
+      now: deps.clock,
+    })) {
+      const note = history[history.length - 1];
+      if (note !== undefined) archive.push(note);
     }
 
     // A normal line is one turn: push the user message, then stream a reply.
@@ -2450,11 +2469,14 @@ export async function runAgentRepl(
    * refusal, say so and return false: the current session and lease stay.
    */
   let activeSessionSwitch: Promise<SessionHandle | false> | undefined;
-  const performSessionSwitch = async (): Promise<SessionHandle | false> => {
+  /** What the last successful switch opened; `/sessions` reads the history of the session it resumed from it. */
+  let switchedTo: ReturnType<typeof openLeased> | undefined;
+  /** With `resumeId` (`/sessions`) the target is that session of the checkout; without it, a new session (`/new`). */
+  const performSessionSwitch = async (resumeId?: string): Promise<SessionHandle | false> => {
     try {
       if (finalizing) return false;
       const next = await switchPreservedSession(lease, () =>
-        openLeased({ cwd: sessionCwd, provider: deps.providerId, model: deps.modelId }),
+        openLeased({ cwd: sessionCwd, provider: deps.providerId, model: deps.modelId, ...(resumeId !== undefined ? { resumeId } : {}) }),
         async () => {
           if (finalizing) throw new Error("shell is shutting down");
           // A taken-over generation belongs to the successor; never close or write it.
@@ -2470,6 +2492,7 @@ export async function runAgentRepl(
         },
       );
       holdLease(next.lease);
+      switchedTo = next;
       agentIo.trustedMcpTools?.clear();
       agentIo.hcLaunchGrants?.clear();
       resetOperatorDenials();
@@ -2479,8 +2502,8 @@ export async function runAgentRepl(
       return false;
     }
   };
-  const switchNewSession = async (): Promise<SessionHandle | false> => {
-    const flight = Promise.resolve().then(performSessionSwitch);
+  const switchNewSession = async (resumeId?: string): Promise<SessionHandle | false> => {
+    const flight = Promise.resolve().then(() => performSessionSwitch(resumeId));
     activeSessionSwitch = flight;
     try { return await flight; }
     finally { if (activeSessionSwitch === flight) activeSessionSwitch = undefined; }
@@ -3159,6 +3182,42 @@ export async function runAgentRepl(
           agentIo.trustedMcpTools?.clear();
           agentIo.hcLaunchGrants?.clear();
           agentIo.onSystem?.("Conversation cleared.\n");
+        }
+      } else if (command === "/sessions") {
+        // Flow 534 (hub-session-sync specification 5.4.2): the sessions of the checkout and the "From Hub" group as one
+        // numbered list. A Hub row is restored first; the switch itself is the one `/new` goes through.
+        if (!sessionsOn) {
+          agentIo.onSystem?.("No persistent session.\n");
+        } else {
+          const choice = await runReadlineSessions({
+            ...hubPickerCheckout(sessionCwd),
+            ...(live !== undefined ? { currentSessionId: live.summary.id } : {}),
+            print: (text) => agentIo.onSystem?.(text),
+            prompt: async (question) => {
+              out(`${GUTTER}${style.dim(question)}`);
+              return readLine();
+            },
+          });
+          const nextLive = choice.kind === "switch" ? await switchNewSession(choice.sessionId) : false;
+          if (nextLive !== false && switchedTo !== undefined) {
+            lastToolOutput = undefined;
+            lastToolName = undefined;
+            live = nextLive;
+            history = switchedTo.history;
+            archive = switchedTo.archive.length > 0 ? [...switchedTo.archive] : [...switchedTo.history];
+            nextArchiveIndex = history.length;
+            slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
+            slateSessionBox.current = slateSession;
+            try {
+              await bus?.setSession(live.summary.id);
+            } catch (cause) {
+              agentIo.onSystem?.(busErrorLine(cause));
+            }
+            agentIo.onSystem?.(
+              `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context · archive ${archive.length})\n`,
+            );
+            sessionSyncNotices.sessionChanged();
+          }
         }
       } else if (command === "/rewind") {
         agentIo.onSystem?.(await rewindCommand.run(rest));

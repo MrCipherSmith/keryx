@@ -8,6 +8,7 @@ export * from "./canonical";
 export * from "./git-state";
 export * from "./hub-client";
 export * from "./hub-library";
+export * from "./hub-picker";
 export * from "./outbox";
 export * from "./restore";
 export * from "./restore-lines";

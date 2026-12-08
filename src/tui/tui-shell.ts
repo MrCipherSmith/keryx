@@ -460,6 +460,8 @@ import { createHerdrCoreReporter, createStatusWriter, type HerdrCoreAttention } 
 import { ASK_USER_CANCEL, type AskUserAnswer } from "../harness/tool/builtin/ask-user-tool";
 import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showComposerChoiceDetailed, type ChoiceOption, type ComposerChoiceRequest, type ComposerChoiceResult } from "./composer-choice";
 import { mountFilterList } from "./filter-list";
+import { RESTORE_ANYWAY_CHOICE, emptySessionPickerNotice, mergeHubPickerOptions, pickedSession, repositoryMismatchChoice, restoreOutcomeNotice } from "./hub-session-picker";
+import { hubPickerCheckout, loadHubPickerGroup, restoreFromPicker, type HubPickerGroup } from "../session/sync/hub-picker";
 import { createShellChrome, createShellRenderer, selectThemeColors, SIDEBAR_TEXT_WIDTH, type ShellChrome } from "./shell-chrome";
 import { createSidebarGeometry, type SidebarGeometry } from "./sidebar-geometry";
 import { shellInnerColumns } from "./shell-frame";
@@ -4288,11 +4290,13 @@ export function pickSessionInTui(
   sessions: SessionSummary[],
   leaseState?: LeaseStateLookup,
   signal?: AbortSignal,
+  /** The "From Hub" group shown after the local rows (flow 534); a chosen row is read back with `pickedSession`. */
+  hubGroup?: HubPickerGroup,
 ): Promise<string | undefined> {
   if (signal?.aborted === true) return Promise.resolve(undefined);
   const chrome = isModalChrome(rOrChrome) ? rOrChrome : undefined;
   const r = chrome !== undefined ? (chrome.renderer as Renderer) : (rOrChrome as Renderer);
-  const all: SessionPickerOption[] = sessionPickerOptions(sessions, leaseState);
+  const all: SessionPickerOption[] = mergeHubPickerOptions(sessionPickerOptions(sessions, leaseState), hubGroup);
   const listSpec = {
     idPrefix: "sp",
     items: all,
@@ -7599,16 +7603,38 @@ export async function launchTuiAgentShell(opts: {
 
     const pickRecentSession = async (signal?: AbortSignal): Promise<SessionSummary | undefined> => {
       const rows = listSessions(sessionCwd);
-      if (rows.length === 0) {
-        io.onSystem?.("No saved sessions in this project.\n");
+      // Flow 534 (hub-session-sync specification 5.4.2): the "From Hub" group is loaded before the switcher opens,
+      // with a bounded wait. It never throws: a Hub that cannot be listed is one row with the reason. A switch
+      // aborted during the wait opens no modal: the switcher answers at once for an aborted signal.
+      const hubCheckout = hubPickerCheckout(sessionCwd);
+      const hubGroup = await loadHubPickerGroup(hubCheckout);
+      const nothingToPick = emptySessionPickerNotice(rows.length, hubGroup);
+      if (nothingToPick !== undefined) {
+        io.onSystem?.(nothingToPick);
         return undefined;
       }
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-      const pickId = await chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal));
+      const picked = pickedSession(await chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal, hubGroup)));
       if (signal?.aborted === true) return undefined;
       input.focus();
-      if (pickId === undefined) {
+      if (picked.kind === "none") {
         return undefined;
+      }
+      let pickId: string;
+      if (picked.kind === "hub") {
+        // A Hub row is restored as a new local session first; another repository is confirmed before anything is created.
+        const restored = await restoreFromPicker({
+          ...hubCheckout,
+          hubSessionId: picked.hubSessionId,
+          confirmRepositoryMismatch: async (question) =>
+            (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
+        });
+        input.focus();
+        io.onSystem?.(restoreOutcomeNotice(restored));
+        if (restored.kind !== "opened") return undefined;
+        pickId = restored.sessionId;
+      } else {
+        pickId = picked.sessionId;
       }
       const found = findSession(sessionCwd, pickId);
       if (found === undefined) {
