@@ -6,6 +6,7 @@ import { revisionOperand } from "../lib/git-revision";
 import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
 import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
 import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
+import { withFileLock, type FileLockOptions } from "./binding-lock";
 import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
 export type HubBinding = {
     url: string;
@@ -65,6 +66,8 @@ type Options = {
     accessHeaders?: Readonly<Record<string, string>>;
     /** Required by `importDocuments`: without it no document leaves the checkout. */
     scanDocument?: HubDocumentScanner;
+    /** How long a binding write waits for another process's write, and when a lock left behind is taken over; the defaults suit every caller but a test. */
+    bindingLock?: FileLockOptions;
 };
 const digest = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 async function atomic(path: string, value: unknown) {
@@ -176,21 +179,30 @@ export class HubConnector {
         // A notice names the token variable, so an unusable stored name refuses the change before anything is written.
         return this.updateBinding(current => {
             if (mode !== "off" && !isEnvName(current.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV))
-                throw Error("Invalid Hub connection binding.");
+                throw Error("The stored Hub token variable name is not a valid environment variable name; reconnect with keryx hub connect --token-env <NAME>.");
             return { sessionSync: mode };
         });
     }
     /**
+     * Every write of the binding goes through here: the stored binding is read, changed and written to both copies while this
+     * process holds the binding's lock file, so two keryx processes on one checkout never write over each other's field.
+     */
+    private lockedBinding<T>(work: () => Promise<T>): Promise<T> {
+        return withFileLock(`${this.trustedBindingPath}.lock`, work, this.options.bindingLock);
+    }
+    /**
      * Re-reads the stored binding right before writing and changes only the fields `change` returns, so a field another command
      * wrote while this one waited on the network (the session sync mode above all) is not rolled back to an older value.
-     * The read and the write are not under a lock: two commands that write within the same instant can still lose one field.
      */
-    private async updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
-        const current = await this.binding();
-        const binding: HubBinding = { ...current, ...change(current) };
-        await this.saveBinding(binding);
-        return binding;
+    private updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        return this.lockedBinding(async () => {
+            const current = await this.binding();
+            const binding: HubBinding = { ...current, ...change(current) };
+            await this.saveBinding(binding);
+            return binding;
+        });
     }
+    /** Writes both copies. Called with the binding lock held. */
     private async saveBinding(binding: HubBinding): Promise<void> {
         const meta = await exists(dirname(this.bindingPath));
         if (meta?.isSymbolicLink())
@@ -230,32 +242,46 @@ export class HubConnector {
             throw Error("Remote Hub requires HTTPS");
         if (!/^[A-Za-z0-9._-]+$/.test(projectId) || hasControls(projectId, true))
             throw Error("Invalid project ID");
-        let old: HubBinding | undefined;
-        try {
-            old = await this.binding();
-        }
-        catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-                throw e;
-        }
-        if (old && (old.projectId !== projectId || old.url !== url.replace(/\/$/, "")))
-            throw Error("Checkout already bound to another Hub/project");
-        const binding: HubBinding = {
-            url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV
+        // Session sync reads the stored name later and refuses one that is not a name; refuse it here, where it is given.
+        if (this.options.tokenEnv !== undefined && !isEnvName(this.options.tokenEnv))
+            throw Error("Invalid --token-env: an environment variable name has letters, digits and underscores and does not start with a digit");
+        const target = url.replace(/\/$/, "");
+        const stored = async (): Promise<HubBinding | undefined> => {
+            let found: HubBinding | undefined;
+            try {
+                found = await this.binding();
+            }
+            catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+                    throw e;
+            }
+            if (found && (found.projectId !== projectId || found.url !== target))
+                throw Error("Checkout already bound to another Hub/project");
+            return found;
         };
-        await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, binding);
+        const old = await stored();
+        // A repeated connect names the token variable only when it changes it.
+        const tokenEnv = this.options.tokenEnv ?? old?.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV;
+        const checkoutId = old?.checkoutId ?? randomUUID();
+        await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, { url: target, projectId, checkoutId, tokenEnv });
+        let gitCommonDir: string | undefined;
         try {
-            binding.gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+            gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
         }
         catch {
             // Documentation-only checkouts do not require Git metadata.
         }
-        // The mode is whatever the stored binding holds now, not what it held before the request above.
-        const keptSessionSync = readSessionSyncMode(await this.binding().then(stored => stored.sessionSync, () => undefined));
-        if (keptSessionSync !== "off")
-            binding.sessionSync = keptSessionSync;
-        await this.saveBinding(binding);
-        return binding;
+        return this.lockedBinding(async () => {
+            // Built on what the stored binding holds now, not on what it held before the request above: the session sync
+            // mode, the revisions and a checkout id another connect stored meanwhile are kept, not listed field by field.
+            const current = await stored();
+            const binding: HubBinding = {
+                ...current, url: target, projectId, checkoutId: current?.checkoutId ?? checkoutId,
+                tokenEnv: this.options.tokenEnv ?? current?.tokenEnv ?? tokenEnv, ...(gitCommonDir === undefined ? {} : { gitCommonDir })
+            };
+            await this.saveBinding(binding);
+            return binding;
+        });
     }
     private cache(binding: HubBinding) {
         return join(this.options.cacheRoot ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "keryx", "hub"), digest(`${binding.url}/${binding.projectId}`));
@@ -352,9 +378,9 @@ export class HubConnector {
             await assertContained(file);
             safeHubPath(path);
             if (stat.size > 1024 * 1024)
-                throw Error("Document exceeds 1 MiB");
+                throw Error(`Document exceeds 1 MiB: ${path}`);
             if (documents.length >= 10000)
-                throw Error("Import exceeds 10000 documents");
+                throw Error(`Import exceeds 10000 documents; the limit was reached at ${path}`);
             documents.push({ path, kind: target.kind, content: await readFile(file, "utf8") });
         };
         for (const root of OUTERMOST_IMPORT_ROOTS)
