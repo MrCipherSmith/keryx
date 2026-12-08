@@ -5,6 +5,7 @@
 // It lists by default because a checkout with its installed dependencies is gigabytes and its removal is not undone.
 // `--schedule daily` hands the same removal to a running `keryx serve`, once per UTC day.
 
+import { hostname } from "node:os";
 import path from "node:path";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { deskRunRoot } from "../review/desk-run-store";
@@ -127,7 +128,15 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
     if (entry !== undefined && !args.includes("--json")) {
       const limit = entry.idleDays === undefined ? "" : `, rounds untouched for ${entry.idleDays} day${entry.idleDays === 1 ? "" : "s"} included`;
       const unfinished = await readReviewCheckoutsUnfinished(projectRoot);
-      if (unfinished !== undefined) log(`Today's pass started${unfinished.claimedAt === undefined ? "" : ` at ${unfinished.claimedAt}`} and has no result: it is still running, or the keryx serve that ran it died. ${unfinished.retried ? "It was already run again once today; what is left waits for tomorrow's pass or `keryx review checkouts --remove`." : "A serve started after that runs it again, once."}`);
+      if (unfinished !== undefined) {
+        const started = `Today's pass started${unfinished.claimedAt === undefined ? "" : ` at ${unfinished.claimedAt}`}`;
+        const next = unfinished.retried
+          ? "It was already run again once today; what is left waits for tomorrow's pass or `keryx review checkouts --remove`."
+          : unfinished.host === hostname()
+            ? "A serve started after that runs it again, once."
+            : `It was started ${unfinished.host === undefined ? "by a version that did not record its machine" : `on another machine (${unfinished.host})`}, so a serve here cannot tell and does not run it again; what is left waits for tomorrow's pass or \`keryx review checkouts --remove\`.`;
+        log(`${started} and has no result: it is still running, or the keryx serve that ran it died. ${next}`);
+      }
       const ran = last === undefined ? "no pass yet" : `last pass ${last.day}: ${last.ok ? `removed ${last.removed ?? 0}` : `failed (${last.reason ?? "unknown error"})`}`;
       log(`Daily removal is scheduled${limit}; ${ran}. It runs while keryx serve is running.`);
     }
