@@ -102,7 +102,7 @@ describe("prepare", () => {
   test("one bad entry rejects the list and is named", () => {
     expect(parseManagedChildrenConfig({ prepare: ["env", "rm -rf"] }).prepare).toEqual(MANAGED_CHILDREN_DEFAULTS.prepare);
     expect(managedChildrenConfigProblems({ prepare: "env" })).toEqual([
-      "externalAgents.managed.prepare: expected a list of steps (env, deps, ports, indexes, or indexes:<name>); the default (env, indexes:memory) applies",
+      "externalAgents.managed.prepare: expected a list of steps (metaproject, env, deps, ports, indexes, or indexes:<name>); the default (env, indexes:memory) applies",
     ]);
   });
 });

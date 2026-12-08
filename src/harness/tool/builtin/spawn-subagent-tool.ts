@@ -5,6 +5,7 @@ import { applyPatchTool } from "./apply-patch-tool";
 import { shellExecTool } from "./shell-exec-tool";
 import { findLinkedProject, readLinkedProjects } from "../../../lib/linked-projects";
 import { resolveProjectRoot } from "../../../lib/contained-path";
+import { checkoutWithoutMetaproject, unboundCheckoutRefusal } from "../../../worktree/metaproject";
 import { assignedReviewerWave } from "../../../review/reviewer-activity";
 import { CONTEXT_FILE_DENYLIST, SUBAGENT_CONTEXT_FILES_MAX_BYTES, SUBAGENT_CONTEXT_FILES_MAX_COUNT } from "../../../lib/subagent-context";
 export { SUBAGENT_CONTEXT_FILES_MAX_BYTES } from "../../../lib/subagent-context";
@@ -1503,6 +1504,16 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         return { status: "Error", output: cwdResolution.reason, isError: true };
       }
       const childCwd = cwdResolution.cwd;
+      // A child works by the project's Metaproject wherever it runs. A checkout made with a plain `git worktree add` in
+      // a project that does not track `.metaproject` has none: the child would be told to read rules, skills and
+      // schemas that are not there, and would answer from memory. Refused before anything is spent on it.
+      // Only a worktree of this repository: a linked project, a submodule or a vendored clone is another project, which
+      // may have no Metaproject of its own.
+      const unbound = linkedProject !== undefined ? undefined
+        : checkoutWithoutMetaproject(await realpath(resolveProjectRoot(deps.cwd)).catch(() => resolveProjectRoot(deps.cwd)), childCwd);
+      if (unbound !== undefined && (await verifiedWorktreeRoots(deps.cwd)).includes(unbound)) {
+        return { status: "Error", output: `spawn_subagent refused cwd "${rawCwd ?? childCwd}": ${unboundCheckoutRefusal(unbound)}`, isError: true };
+      }
       // A general child runs under the PARENT's gate: the same permission mode, approver and plan
       // posture the parent's own calls go through, read live from the call context. Without that
       // context (a host that does not pass it), or with a host-built roster, it stays read-only.

@@ -92,7 +92,7 @@ describe("create + prepare (AC4)", () => {
     expect(second.env?.skipped.map((item) => item.file).sort()).toEqual([".env", ".env.local"]);
     expect(second.ports).toEqual(created.prepare.ports ?? {});
     expect(statusOf(project, created.path)).toBe("");
-    expect(first?.steps).toEqual({ env: "ok", deps: "ok", ports: "ok", indexes: "ok" });
+    expect(first?.steps).toEqual({ metaproject: "ok", env: "ok", deps: "ok", ports: "ok", indexes: "ok" });
     expect((await readPrepareState(await gitDirOf(created.path)))?.steps).toEqual(first?.steps ?? {});
   });
 
