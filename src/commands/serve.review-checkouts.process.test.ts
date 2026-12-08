@@ -35,24 +35,28 @@ afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-/** Read the process output until `pattern` shows up in it, or fail with what was printed. */
-async function readUntil(stdout: ReadableStream<Uint8Array>, pattern: RegExp, ms = 45_000): Promise<string> {
-  const reader = stdout.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
+/**
+ * Everything a process prints, collected as it arrives. One reader drains the stream from start to end: a read that
+ * is given up on (a timeout raced against it) still completes later and its bytes are lost, which on a slow machine
+ * was the first lines serve prints.
+ */
+function collect(stdout: ReadableStream<Uint8Array>): { text(): string; done: Promise<void> } {
+  let printed = "";
+  const done = (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of stdout) printed += decoder.decode(chunk, { stream: true });
+  })();
+  return { text: () => printed, done };
+}
+
+/** Wait until `ready` holds, or fail with what was printed so far. */
+async function waitFor(ready: () => boolean, printed: () => string, ms = 60_000): Promise<void> {
   const deadline = Date.now() + ms;
-  try {
-    while (Date.now() < deadline) {
-      const next = await Promise.race([reader.read(), new Promise<undefined>((resolve) => setTimeout(resolve, 1_000))]);
-      if (next === undefined) continue;
-      if (next.done) break;
-      buffer += decoder.decode(next.value, { stream: true });
-      if (pattern.test(buffer)) return buffer;
-    }
-  } finally {
-    reader.releaseLock();
+  while (Date.now() < deadline) {
+    if (ready()) return;
+    await Bun.sleep(100);
   }
-  throw new Error(`never saw ${String(pattern)}; output was:\n${buffer}`);
+  throw new Error(`the expected output never came; output was:\n${printed()}`);
 }
 
 const git = (...args: string[]) => exec("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: project });
@@ -89,10 +93,11 @@ describe("keryx serve starts the review checkouts job", () => {
   test("a real serve in an opted-in repository removes a closed round's checkout, records the day, and drains cleanly", async () => {
     const checkout = await optedInProject();
     const proc = startServe();
+    const out = collect(proc.stdout);
     try {
       // Only the started job can print this: it is the pass's result, reported through serve's notice line.
-      const seen = await readUntil(proc.stdout, /review checkouts of \S+: removed 1/);
-      expect(seen).toContain("listening on http://");
+      await waitFor(() => /review checkouts of \S+: removed 1/.test(out.text()), out.text);
+      expect(out.text()).toContain("listening on http://");
 
       // The notice precedes the write of the result file.
       let last = await readReviewCheckoutsLast(project);
@@ -107,25 +112,22 @@ describe("keryx serve starts the review checkouts job", () => {
       proc.kill("SIGTERM");
     }
     expect(await proc.exited).toBe(0);
+    await out.done;
   }, 90_000);
 
   test("two serves started at once over one repository run the day's pass once between them", async () => {
     const checkout = await optedInProject();
     const procs = [startServe(), startServe()];
-    const printed = ["", ""];
-    const pumps = procs.map(async (proc, index) => {
-      const decoder = new TextDecoder();
-      for await (const chunk of proc.stdout) printed[index] += decoder.decode(chunk, { stream: true });
-    });
-    const passes = (): number => printed.join("").split("review checkouts of ").length - 1;
+    const outs = procs.map((proc) => collect(proc.stdout));
+    const all = (): string => outs.map((out) => out.text()).join("");
+    const passes = (): number => all().split("review checkouts of ").length - 1;
+    const bothUp = (): boolean => outs.every((out) => out.text().includes("listening on http://"));
     try {
-      const deadline = Date.now() + 60_000;
-      while (Date.now() < deadline && !(passes() > 0 && printed.every((text) => text.includes("listening on http://")))) await Bun.sleep(200);
+      await waitFor(() => passes() > 0 && bothUp(), all);
       // Both are up and one has reported: give the other the time a second pass would need to show itself.
       await Bun.sleep(2_000);
-      expect(printed.every((text) => text.includes("listening on http://"))).toBe(true);
       expect(passes()).toBe(1);
-      expect(printed.join("")).toContain(": removed 1");
+      expect(all()).toContain(": removed 1");
       expect(existsSync(checkout)).toBe(false);
       expect(await readReviewCheckoutsLast(project)).toMatchObject({ ok: true, removed: 1, failed: 0 });
       expect(readdirSync(reviewCheckoutsDataDir(project)).filter((name) => name.startsWith("claim-"))).toHaveLength(1);
@@ -133,7 +135,7 @@ describe("keryx serve starts the review checkouts job", () => {
       for (const proc of procs) proc.kill("SIGTERM");
     }
     expect(await Promise.all(procs.map((proc) => proc.exited))).toEqual([0, 0]);
-    await Promise.all(pumps);
+    await Promise.all(outs.map((out) => out.done));
   }, 120_000);
 
   test("serve.ts constructs the job, starts it, and stops it in the drain", () => {
