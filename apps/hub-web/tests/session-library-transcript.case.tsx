@@ -326,12 +326,26 @@ describe("session library: a session that cannot be shown", () => {
       mountLibrary(owner, { syncedSessionId: "s-dead" });
       const notice = await screen.findByText(text);
       expect(notice.textContent).toContain(formatDate(deletedAt, "en"));
+      expect(hub.count("GET", /s-dead$/)).toBe(1);
       expect(screen.getByText(/The session on your machine is not affected\./)).toBeInTheDocument();
       expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
       expect(hub.count("GET", /archive/)).toBe(0);
       expect(screen.getByRole("button", { name: "Back to the session library" })).toBeInTheDocument();
+    });
+
+  for (const [name, extra] of [
+    ["no tombstone", {}],
+    ["a tombstone of the wrong shape", { tombstone: { id: "s-dead", deleted: false, deletedAt: 5 } }],
+  ] as const)
+    test(`a deleted session whose reply carries ${name} still says it was deleted, from one request`, async () => {
+      const hub = fakeHub({});
+      hub.intercept = () => failure("session-deleted", 410, extra);
+      mountLibrary(owner, { syncedSessionId: "s-dead" });
+      expect(await screen.findByText("This session was deleted from the Hub.")).toBeInTheDocument();
+      expect(hub.count("GET", /s-dead$/)).toBe(1);
+      expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
     });
 
   test("a deleted session whose tombstone cannot be read still says it was deleted", async () => {

@@ -25,6 +25,19 @@ describe('HTTP boundary and private state', () => {
   for(const [status,code] of [[401,'unauthorized'],[403,'access-denied'],[403,'human-required']] as const){vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({error:{code,message:'No'}},{status}));await expect(getJson('/projects')).rejects.toBeInstanceOf(ApiError);}
   expect(lost).toHaveBeenCalledTimes(2);
  });
+ test('a refused reply keeps its error object next to the code and the message',async()=>{
+  const tombstone={id:'s1',deleted:true};
+  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({error:{code:'session-deleted',message:'Gone',tombstone}},{status:410}));
+  const error=await getJson('/projects').catch((caught:unknown)=>caught);
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({status:410,code:'session-deleted',message:'Gone',detail:{tombstone}});
+ });
+ test('a refused reply without an error object leaves the detail empty and old constructor calls work',async()=>{
+  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({nope:true},{status:400}));
+  const error=await getJson('/projects').catch((caught:unknown)=>caught);
+  expect(error).toMatchObject({status:400,code:'request-failed'});expect((error as ApiError).detail).toBeUndefined();
+  expect(new ApiError(404,'not-found','No').detail).toBeUndefined();
+ });
  test('expired Access HTML is not parsed or rendered as content',async()=>{
   vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response('<script>evil</script>',{status:401,headers:{'Content-Type':'text/html'}}));
   await expect(getJson('/projects')).rejects.toMatchObject({status:401});

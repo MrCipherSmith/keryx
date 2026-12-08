@@ -1,5 +1,5 @@
 import i18next from "i18next";
-import { ApiError, deleteJson, errorMessage, getClientScope, getJson, postJson } from "../../api/client";
+import { ApiError, deleteJson, errorMessage, getJson, postJson } from "../../api/client";
 import type {
   ArchiveResponse,
   DeleteSyncedSessionResponse,
@@ -14,7 +14,6 @@ import type {
 /** Sessions asked per list page and lines per archive page; the Hub allows up to 500 and 2000. */
 export const LIST_PAGE_SIZE = 50;
 export const ARCHIVE_PAGE_SIZE = 200;
-const TOMBSTONE_TIMEOUT_MS = 15_000;
 
 /**
  * Mirror the route builders of src/hub/session-sync/contract.ts without the /hub/v1 prefix the client
@@ -51,9 +50,9 @@ export function readArchivePage(projectId: string, sessionId: string, fromSeq: n
   );
 }
 
-function tombstoneOf(body: unknown): SessionTombstone | null {
-  const error = typeof body === "object" && body !== null && "error" in body ? body.error : undefined;
-  const value = typeof error === "object" && error !== null && "tombstone" in error ? error.tombstone : undefined;
+/** The tombstone a 410 `session-deleted` reply carries, or null when it is missing or of another shape. */
+function tombstoneOf(error: ApiError): SessionTombstone | null {
+  const value = error.detail?.tombstone;
   if (typeof value !== "object" || value === null) return null;
   const { id, projectId, ownerId, deleted, deletedAt, deletedBy } = value as Record<string, unknown>;
   if (typeof id !== "string" || typeof projectId !== "string" || typeof ownerId !== "string") return null;
@@ -62,35 +61,13 @@ function tombstoneOf(body: unknown): SessionTombstone | null {
   return { id, projectId, ownerId, deleted, deletedAt, deletedBy };
 }
 
-/**
- * The tombstone of a deleted session. The API client keeps only the code and the message of a
- * refusal, so the body the Hub sends with 410 `session-deleted` is read by asking once more, after
- * the client has already answered for the sign-in state of the first request.
- */
-async function readTombstone(path: string, signal: AbortSignal): Promise<SessionTombstone | null> {
-  const scope = getClientScope();
-  try {
-    const response = await fetch("/hub/v1" + path, {
-      headers: { "X-Requested-With": "XMLHttpRequest" },
-      credentials: "same-origin",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(TOMBSTONE_TIMEOUT_MS)]),
-    });
-    const body: unknown = await response.json();
-    return scope === getClientScope() && response.status === 410 ? tombstoneOf(body) : null;
-  } catch (error) {
-    if (signal.aborted) throw error;
-    // The session is known to be deleted; without the tombstone the page says so without the time and cause.
-    return null;
-  }
-}
-
 export async function readSession(projectId: string, sessionId: string, signal: AbortSignal): Promise<SessionRead> {
   const path = sessionPath(projectId, sessionId);
   try {
     return { state: "live", session: (await getJson<GetSyncedSessionResponse>(path, signal)).session };
   } catch (error) {
     if (error instanceof ApiError && error.status === 410 && error.code === "session-deleted")
-      return { state: "deleted", tombstone: await readTombstone(path, signal) };
+      return { state: "deleted", tombstone: tombstoneOf(error) };
     throw error;
   }
 }

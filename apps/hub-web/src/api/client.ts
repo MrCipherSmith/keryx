@@ -4,6 +4,8 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** The parsed `error` object of a refused reply, when the Hub sent one; shape unchecked. */
+    public readonly detail?: Readonly<Record<string, unknown>>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -113,14 +115,16 @@ async function request<T>(
       typeof result === "object" && result !== null && "error" in result
         ? result.error
         : undefined;
-    const value =
+    const known =
       typeof detail === "object" && detail !== null
         ? (detail as Record<string, unknown>)
-        : {};
+        : undefined;
+    const value = known ?? {};
     const error = new ApiError(
       response.status,
       typeof value.code === "string" ? value.code : "request-failed",
       typeof value.message === "string" ? value.message : "Request failed",
+      known,
     );
     if (response.status < 500) operations.delete(op);
     lost(error);
