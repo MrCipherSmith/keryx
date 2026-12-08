@@ -128,6 +128,202 @@ export interface ExternalAgentsConfig {
   readonly agents: Readonly<Record<string, ExternalAgentConfig>>;
   /** One-time per-agent consent (flow 357, AC6), keyed by registry id. Absent means "never asked". */
   readonly consent: Readonly<Record<string, ExternalAgentConsentRecord>>;
+  /**
+   * Managed external children (keryx-external-child-channel §4). Optional in the
+   * type so a hand-built config elsewhere stays valid; `parseExternalAgentsConfig`
+   * always fills it, and {@link managedChildrenConfig} reads it with defaults.
+   */
+  readonly managed?: ManagedChildrenConfig;
+}
+
+/**
+ * The thresholds keryx checks every ended turn of a managed child against
+ * (keryx-external-child-channel §6.2). Each is a lower bound of at least 1, so
+ * no value can switch a rule off; `repairAttempts: 0` means "escalate an invalid
+ * report at once", which still escalates.
+ */
+export interface ManagedEscalationConfig {
+  /** Turns keryx continues by itself before a progress check goes to the parent. */
+  readonly maxAutoTurns: number;
+  /** Turns in a row with no changed file that escalate. */
+  readonly noChangeTurns: number;
+  /** Turns in a row ended by a denied action that escalate as `blocked` (D-22). */
+  readonly blockedTurns: number;
+  /** Denied permission requests in one turn that escalate. */
+  readonly permissionDenials: number;
+  /** Times keryx asks a child to re-emit a report that did not validate. */
+  readonly repairAttempts: number;
+}
+
+/** `externalAgents.managed` (keryx-external-child-channel §4). */
+export interface ManagedChildrenConfig {
+  /** `false` refuses every managed start with `managed-disabled`. */
+  readonly enabled: boolean;
+  /** `worktree`: a worktree per child. `shared`: children run in the session's directory. */
+  readonly isolation: "worktree" | "shared";
+  /** Children of one session that are not `stopped` or `failed`. */
+  readonly maxChildren: number;
+  /** Messages waiting for one busy child. */
+  readonly maxQueuedPerChild: number;
+  /** How long a child's permission request waits for a human. */
+  readonly approvalTimeoutMs: number;
+  /**
+   * The `prepare` steps of the worktree mechanism run for every child (D-24):
+   * a step of `src/worktree/prepare.ts` (`env`, `deps`, `ports`, `indexes`), or
+   * `indexes:<name>` for one index. A start can add steps.
+   */
+  readonly prepare: readonly string[];
+  readonly escalation: ManagedEscalationConfig;
+}
+
+/** The worktree mechanism's step names (`PREPARE_STEPS` of `src/worktree/prepare.ts`; a test keeps the two equal). */
+export const MANAGED_PREPARE_STEPS: readonly string[] = ["env", "deps", "ports", "indexes"];
+
+/** Whether `step` names a worktree prepare step: a step name, or `indexes:<name>`. */
+export function isManagedPrepareStep(step: unknown): step is string {
+  if (typeof step !== "string") return false;
+  if (MANAGED_PREPARE_STEPS.includes(step)) return true;
+  return /^indexes:[a-z][a-z0-9-]*$/.test(step);
+}
+
+export const MANAGED_CHILDREN_DEFAULTS: ManagedChildrenConfig = {
+  enabled: true,
+  isolation: "worktree",
+  maxChildren: 10,
+  maxQueuedPerChild: 3,
+  approvalTimeoutMs: 600_000,
+  prepare: ["env", "indexes:memory"],
+  escalation: { maxAutoTurns: 10, noChangeTurns: 2, blockedTurns: 2, permissionDenials: 3, repairAttempts: 1 },
+};
+
+/**
+ * Accepted range of every numeric key of `externalAgents.managed`. A value
+ * outside it falls back to the default and is named by
+ * {@link managedChildrenConfigProblems}, the same rule the two numeric knobs
+ * above follow. The escalation lower bounds are 1 (0 for `repairAttempts`) so a
+ * config cannot switch a rule off.
+ */
+export const MANAGED_CHILDREN_RANGES = {
+  maxChildren: { min: 1, max: 50 },
+  maxQueuedPerChild: { min: 0, max: 50 },
+  approvalTimeoutMs: { min: 1_000, max: 24 * 60 * 60 * 1_000 },
+  maxAutoTurns: { min: 1, max: 100 },
+  noChangeTurns: { min: 1, max: 100 },
+  blockedTurns: { min: 1, max: 100 },
+  permissionDenials: { min: 1, max: 100 },
+  repairAttempts: { min: 0, max: 5 },
+} as const;
+
+/** The managed-children config of `config`, with defaults when the block is absent. */
+export function managedChildrenConfig(config: ExternalAgentsConfig): ManagedChildrenConfig {
+  return config.managed ?? MANAGED_CHILDREN_DEFAULTS;
+}
+
+/**
+ * Parse `externalAgents.managed`. Never throws: a missing block is the defaults,
+ * and a malformed key falls back to its default (see
+ * {@link managedChildrenConfigProblems} for the named reason). `enabled` is
+ * false only for the literal `false`, its default being on; `isolation` is
+ * `shared` only for the literal `"shared"`, the isolating value being the safe
+ * side. Pure.
+ */
+export function parseManagedChildrenConfig(raw: unknown): ManagedChildrenConfig {
+  if (!isPlainObject(raw)) return MANAGED_CHILDREN_DEFAULTS;
+  const d = MANAGED_CHILDREN_DEFAULTS;
+  const r = MANAGED_CHILDREN_RANGES;
+  const esc = isPlainObject(raw.escalation) ? raw.escalation : {};
+  return {
+    enabled: raw.enabled !== false,
+    isolation: raw.isolation === "shared" ? "shared" : "worktree",
+    maxChildren: inRange(raw.maxChildren, r.maxChildren) ?? d.maxChildren,
+    maxQueuedPerChild: inRange(raw.maxQueuedPerChild, r.maxQueuedPerChild) ?? d.maxQueuedPerChild,
+    approvalTimeoutMs: inRange(raw.approvalTimeoutMs, r.approvalTimeoutMs) ?? d.approvalTimeoutMs,
+    prepare: parsePrepare(raw.prepare) ?? d.prepare,
+    escalation: {
+      maxAutoTurns: inRange(esc.maxAutoTurns, r.maxAutoTurns) ?? d.escalation.maxAutoTurns,
+      noChangeTurns: inRange(esc.noChangeTurns, r.noChangeTurns) ?? d.escalation.noChangeTurns,
+      blockedTurns: inRange(esc.blockedTurns, r.blockedTurns) ?? d.escalation.blockedTurns,
+      permissionDenials: inRange(esc.permissionDenials, r.permissionDenials) ?? d.escalation.permissionDenials,
+      repairAttempts: inRange(esc.repairAttempts, r.repairAttempts) ?? d.escalation.repairAttempts,
+    },
+  };
+}
+
+/**
+ * Every key of a raw `externalAgents.managed` block that {@link parseManagedChildrenConfig}
+ * did not take as written, as one line each. Empty for an absent block or a valid one.
+ */
+export function managedChildrenConfigProblems(raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!isPlainObject(raw)) return ["externalAgents.managed: expected an object; the defaults apply"];
+  const problems: string[] = [];
+  const known = new Set(["enabled", "isolation", "maxChildren", "maxQueuedPerChild", "approvalTimeoutMs", "prepare", "escalation"]);
+  for (const key of Object.keys(raw)) {
+    if (!known.has(key)) problems.push(`externalAgents.managed.${key}: unknown key; ignored`);
+  }
+  if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") {
+    problems.push("externalAgents.managed.enabled: expected true or false; the default (true) applies");
+  }
+  if (raw.isolation !== undefined && raw.isolation !== "worktree" && raw.isolation !== "shared") {
+    problems.push('externalAgents.managed.isolation: expected "worktree" or "shared"; "worktree" applies');
+  }
+  const numeric = (where: string, value: unknown, range: { min: number; max: number }, fallback: number): void => {
+    if (value !== undefined && inRange(value, range) === undefined) {
+      problems.push(`${where}: expected an integer in ${range.min}..${range.max}; the default (${fallback}) applies`);
+    }
+  };
+  const d = MANAGED_CHILDREN_DEFAULTS;
+  const r = MANAGED_CHILDREN_RANGES;
+  numeric("externalAgents.managed.maxChildren", raw.maxChildren, r.maxChildren, d.maxChildren);
+  numeric("externalAgents.managed.maxQueuedPerChild", raw.maxQueuedPerChild, r.maxQueuedPerChild, d.maxQueuedPerChild);
+  numeric("externalAgents.managed.approvalTimeoutMs", raw.approvalTimeoutMs, r.approvalTimeoutMs, d.approvalTimeoutMs);
+  if (raw.prepare !== undefined && parsePrepare(raw.prepare) === undefined) {
+    problems.push(
+      `externalAgents.managed.prepare: expected a list of steps (${MANAGED_PREPARE_STEPS.join(", ")}, or indexes:<name>); the default (${d.prepare.join(", ")}) applies`,
+    );
+  }
+  if (raw.escalation !== undefined) {
+    if (!isPlainObject(raw.escalation)) {
+      problems.push("externalAgents.managed.escalation: expected an object; the defaults apply");
+    } else {
+      const esc = raw.escalation;
+      const escKnown = new Set(["maxAutoTurns", "noChangeTurns", "blockedTurns", "permissionDenials", "repairAttempts"]);
+      for (const key of Object.keys(esc)) {
+        if (!escKnown.has(key)) problems.push(`externalAgents.managed.escalation.${key}: unknown key; ignored`);
+      }
+      numeric("externalAgents.managed.escalation.maxAutoTurns", esc.maxAutoTurns, r.maxAutoTurns, d.escalation.maxAutoTurns);
+      numeric("externalAgents.managed.escalation.noChangeTurns", esc.noChangeTurns, r.noChangeTurns, d.escalation.noChangeTurns);
+      numeric("externalAgents.managed.escalation.blockedTurns", esc.blockedTurns, r.blockedTurns, d.escalation.blockedTurns);
+      numeric(
+        "externalAgents.managed.escalation.permissionDenials",
+        esc.permissionDenials,
+        r.permissionDenials,
+        d.escalation.permissionDenials,
+      );
+      numeric(
+        "externalAgents.managed.escalation.repairAttempts",
+        esc.repairAttempts,
+        r.repairAttempts,
+        d.escalation.repairAttempts,
+      );
+    }
+  }
+  return problems;
+}
+
+/**
+ * A list of prepare steps, each named once, in the order written; undefined
+ * for anything else. An empty list is valid: no step runs.
+ */
+function parsePrepare(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value) || !value.every(isManagedPrepareStep)) return undefined;
+  return [...new Set(value)];
+}
+
+/** An integer inside `[min, max]` (zero allowed when `min` is 0), else undefined. */
+function inRange(value: unknown, range: { readonly min: number; readonly max: number }): number | undefined {
+  if (typeof value !== "number" || !Number.isInteger(value)) return undefined;
+  return value >= range.min && value <= range.max ? value : undefined;
 }
 
 /** What an agent with no explicit config entry gets. */
@@ -141,6 +337,7 @@ export const EXTERNAL_AGENTS_DEFAULTS: ExternalAgentsConfig = {
   maxPromptBytes: 65_536,
   agents: {},
   consent: {},
+  managed: MANAGED_CHILDREN_DEFAULTS,
 };
 
 /**
@@ -222,6 +419,7 @@ export function parseExternalAgentsConfig(raw: unknown): ExternalAgentsConfig {
     maxPromptBytes?: unknown;
     agents?: unknown;
     consent?: unknown;
+    managed?: unknown;
   };
 
   const agents: Record<string, ExternalAgentConfig> = {};
@@ -249,6 +447,7 @@ export function parseExternalAgentsConfig(raw: unknown): ExternalAgentsConfig {
       boundedInteger(block.maxPromptBytes, PROMPT_BYTES_RANGE) ?? EXTERNAL_AGENTS_DEFAULTS.maxPromptBytes,
     agents,
     consent,
+    managed: parseManagedChildrenConfig(block.managed),
   };
 }
 

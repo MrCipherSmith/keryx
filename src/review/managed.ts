@@ -1,3 +1,4 @@
+import { removePackageCheckouts } from "./package-checkouts";
 import { projectReviewOverlay, retainProjectReportOverlay } from "./report-overlay";
 import { createHash } from "node:crypto";
 import { withCompletionLock } from "./completion-lock";
@@ -1229,6 +1230,10 @@ async function completeManagedReviewLocked(
     throw error;
   }
   await clearActiveReview(resolveProjectRoot(cwd), updated.reviewId);
+  // The round is closed: its scratch checkouts go, before the registry below hashes the package. A checkout that will
+  // not go is said, never a reason to undo the close.
+  const checkouts = await removePackageCheckouts(resolveProjectRoot(cwd), packageDir);
+  for (const failed of checkouts.failed) warnings.push(`the round's checkout ${failed.path} was not removed (${failed.reason}); remove it with \`keryx worktree remove\` to free its disk space`);
   // Flow 458: keryx's own record that it finished this round, outside the repository, so a later round on this machine
   // can trust the package even after it is committed on the branch under review (./round-registry.ts).
   const registered = recordFinishedRound(packageDir, "complete", { cwd });

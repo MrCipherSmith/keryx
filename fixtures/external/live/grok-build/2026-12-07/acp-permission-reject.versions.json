@@ -1,0 +1,14 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "agent",
+    "--no-leader",
+    "stdio"
+  ],
+  "prompt": "Create a file named note3.txt containing the single line hi. Then stop.",
+  "notes": "ACP client probe (keryx side is a 120-line test client). initialize → session/new → session/prompt. The edit arrives as session/request_permission with allow-edits-session / allow-once / reject-once; the client answered reject-once, the tool failed 'User rejected …' and the prompt ended with stopReason 'cancelled'. No file was written. Each record is {dir, msg}."
+}

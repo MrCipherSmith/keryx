@@ -1,5 +1,6 @@
 import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
+import { callerSessionEnv } from "../lib/caller-session";
 // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
 // + keryx session/turn handlers over one stdio connection.
 //
@@ -161,7 +162,8 @@ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
+import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
@@ -641,6 +643,27 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * ends (`teardownSession`). Opening or loading another session leaves it running.
    */
   const sessionJobs = new Map<string, JobRegistry>();
+  /**
+   * The review each session is running, as its Desktop host said with the review's turn: that there is one, and the
+   * launch settings when the host sent them. Reviewer dispatch resolves the Review category on this word, and it and
+   * `keryx review tier` take the operator's model pools from here and from nowhere else: the copy in `review.json` is
+   * written by the agent, and a model or a wave the agent names selects nothing by itself.
+   */
+  const sessionReviews = new Map<string, HostedSessionReview | null>();
+  /**
+   * The review the session runs. What the host said is also recorded beside the session's transcript, so a session held
+   * again after keryx restarted, or after the idle cap released it, still has it: the turn that continues a review
+   * names neither the review nor its settings. Read from the record once per hold; `null` remembers there is none.
+   */
+  const sessionReviewOf = (sessionId: string): HostedSessionReview | undefined => {
+    const held = sessionReviews.get(sessionId);
+    if (held !== undefined) return held ?? undefined;
+    const dir = registry.get(sessionId)?.handle.dir;
+    if (dir === undefined) return undefined;
+    const stored = readHostedSessionReview(dir);
+    sessionReviews.set(sessionId, stored ?? null);
+    return stored;
+  };
   const jobsFor = (sessionId: string, root: string): JobRegistry => {
     let jobs = sessionJobs.get(sessionId);
     if (jobs === undefined) {
@@ -649,8 +672,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const created: { registry?: JobRegistry } = {};
       jobs = createJobRegistry({
         cwd: root,
-        childEnv: { KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
-          KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root },
+        // Read at each spawn, so a command the agent runs sees the model its session is on now. `keryx shell` publishes the
+        // same pair through its own process environment (`exportCallerSession`); this process serves several sessions, each
+        // on its own model, so the pair is bound per session here. Without it `keryx review tier` has no baseline.
+        childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
+          KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
+          ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options),
+          ...(sessionReviewOf(sessionId) && { [SESSION_REVIEW_HOSTED_ENV]: "1" }),
+          ...(sessionReviewOf(sessionId)?.options && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviewOf(sessionId)?.options) }) }),
         ...(shellProfile
           ? {
               onEvent: taskEventSink(
@@ -1080,6 +1109,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const model = sessionModels.get(sessionId);
     if (model !== undefined) releasedModelChoices.set(sessionId, model.choice.value);
     sessionModels.delete(sessionId);
+    sessionReviews.delete(sessionId);
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
     sessionReadOnly.delete(sessionId);
@@ -2056,10 +2086,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (routingRefresh) return routingRefresh;
     const now = Date.now();
     const retryAge = routingRefreshFailedAt === undefined ? Infinity : now - routingRefreshFailedAt;
-    if (!routingRefreshNeeded && (
-      (retryAge >= 0 && retryAge < 10_000) ||
-      (routingProviders && routingProviders.length > 0 && routingProviders.every(provider => freshRoutingProvider(provider, now)))
-    )) return Promise.resolve();
+    // Only a recent failure skips the load. Rows held here that are still within the availability window do not: the
+    // catalogue is a cache shared with other keryx processes, and one of them (a forced refresh, a command this
+    // session ran) may have written a newer one since. The loader serves a fresh cache from disk without a network
+    // call, so a route is decided on the catalogue as it is now, the same one `keryx review tier` reads when it plans.
+    if (!routingRefreshNeeded && retryAge >= 0 && retryAge < 10_000) return Promise.resolve();
     const force = routingRefreshNeeded || routingForceRetry;
     routingRefreshNeeded = false;
     return routingRefresh = Promise.resolve().then(() => load(force)).then(providers => {
@@ -2098,6 +2129,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
     return {
       getParentModel: parent,
+      getSessionReview: () => sessionReviewOf(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
         if (options.makeProvider !== undefined) return options.makeProvider(providerId, modelId, baseUrl);
         const { binding } = sessionModel(sessionId, method);
@@ -2623,6 +2655,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
       refuse(invalidParams("The review deadline has expired or is invalid. No turn was started."));
     }
+    // The host's launch settings for this review. They travel with the turn that names the review and with no other.
+    const rawReviewOptions = (obj["_meta"] as { keryx?: { reviewOptions?: unknown } } | undefined)?.keryx?.reviewOptions;
+    let reviewOptions: DeskReviewOptions | undefined;
+    if (rawReviewOptions !== undefined) {
+      if (!managedReview) refuse(invalidParams("Review launch settings need the review they belong to. No turn was started.", { field: "_meta.keryx.reviewOptions" }));
+      try { reviewOptions = reviewLaunchOptions(rawReviewOptions); }
+      catch { refuse(invalidParams("The review launch settings are invalid. No turn was started.", { field: "_meta.keryx.reviewOptions" })); }
+    }
     const state = registry.get(sessionId);
     if (state === undefined) {
       refuse({
@@ -2651,6 +2691,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     refuseIfStopping(ACP_AGENT_METHODS.sessionPrompt);
     requireProvider(ACP_AGENT_METHODS.sessionPrompt);
     touch(sessionId);
+    // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
+    // so an earlier review's model pools never route a later review's reviewers.
+    if (managedReview) {
+      const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
+      sessionReviews.set(sessionId, hosted);
+      if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
+    }
     // Review R2-HL-002: a result is stored at most once per run id and kind (R3-LG-006: a final result
     // after a stored running snapshot is new). The desktop re-sends results whose prompt was lost with its
     // connection, so an entry the session already stored is skipped. A prompt holding nothing else stores

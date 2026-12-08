@@ -542,6 +542,25 @@ function isPipeFilter(command: readonly string[]): boolean {
   return readerOperands(args, new Set([...GREP_VALUE_OPTIONS, ...GREP_PATTERN_OPTIONS])).length <= (patternFromOption ? 0 : 1);
 }
 
+const SHELL_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/;
+const SHELL_VARIABLE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+/** A word longer than this after expansion is left as written: a variable naming a package path is short. */
+const MAX_EXPANDED_WORD_CHARS = 4096;
+
+/**
+ * `word` with `$NAME` and `${NAME}` replaced by the value the same shell line assigned (`NAME=value`) and `$PWD` by the
+ * directory the command runs in. A variable the line never assigned stays as written. Enough to follow the package
+ * variable a review command line sets for itself; not a shell: quoting, defaults (`${X:-y}`) and substitutions are not read.
+ */
+function expandVariables(word: string, variables: ReadonlyMap<string, string>, dir: string): string {
+  if (!word.includes("$")) return word;
+  const expanded = word.replace(SHELL_VARIABLE, (match, braced: string | undefined, bare: string | undefined) => {
+    const name = braced ?? bare ?? "";
+    return variables.get(name) ?? (name === "PWD" ? dir : match);
+  });
+  return expanded.length > MAX_EXPANDED_WORD_CHARS ? word : expanded;
+}
+
 /**
  * The `keryx review` invocations of one executed shell line, each with the directory it ran in: the session's cwd, moved
  * by a `cd <dir>` command before it (`cd sub && keryx review start …`). `alone` is true when the line holds nothing but
@@ -554,10 +573,16 @@ export function keryxReviewInvocations(line: string, cwd: string): ReviewInvocat
   let dir = cwd;
   let others = 0;
   let pipedKeryx = false;
+  // `P=.metaproject/reviews/<name>; keryx review readiness "$P"` names the package as much as the literal path does.
+  const variables = new Map<string, string>();
   for (const { words, piped } of shellCommands(line)) {
     let start = 0;
-    while (start < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[start]!)) start += 1;
-    const command = words.slice(start);
+    for (; start < words.length; start += 1) {
+      const assignment = SHELL_ASSIGNMENT.exec(words[start]!);
+      if (assignment === null) break;
+      variables.set(assignment[1]!, expandVariables(assignment[2]!, variables, dir));
+    }
+    const command = words.slice(start).map((word) => expandVariables(word, variables, dir));
     if (!piped && command[0] === "cd" && command.length === 2) {
       dir = path.resolve(dir, command[1]!);
       continue;
@@ -583,6 +608,21 @@ function executedCommand(call: { name?: string | undefined; arguments: string })
   try {
     const parsed = JSON.parse(call.arguments) as { command?: unknown };
     return typeof parsed?.command === "string" ? parsed.command : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The package a review operator card names (`review_complete`, `review_decide_premise`, `review_override_reviewers`,
+ * `review_waive_coverage`, …: `{ package }`), as a path or a review id; undefined for any other tool. The card is this
+ * session's own call on its package, so it names the package as an executed `keryx review` command does.
+ */
+function cardPackage(call: { name?: string | undefined; arguments: string }): string | undefined {
+  if (call.name === undefined || !call.name.startsWith("review_") || !call.arguments.includes("package")) return undefined;
+  try {
+    const parsed = JSON.parse(call.arguments) as { package?: unknown };
+    return typeof parsed?.package === "string" && parsed.package.length <= MAX_PREFIX_CHARS + MAX_NAME_CHARS ? parsed.package : undefined;
   } catch {
     return undefined;
   }
@@ -668,6 +708,11 @@ export class SessionReviewTracker {
     if (!Number.isNaN(at) && (this.startedAt === undefined || at < this.startedAt)) this.startedAt = at;
     for (const call of message.toolCalls ?? []) {
       if (call.name === "skill_load" && call.arguments.includes("review-orchestrator")) this.runSeen = true;
+      const carded = cardPackage(call);
+      if (carded !== undefined) {
+        this.namePaths(carded, path.resolve(this.cwd));
+        if (SAFE_REVIEW_ID.test(carded)) remember(this.reviewIds, carded, MAX_SESSION_REVIEW_IDS);
+      }
       const command = executedCommand(call);
       if (command === undefined || !command.includes("review")) continue;
       const cwd = path.resolve(this.cwd);
@@ -833,7 +878,11 @@ export async function findReviewGateState(
   const scanned = await Promise.all(roots.map(async (root) => ({ root, ...(await scanRoot(root, since, named)) })));
   throwIfAborted(signal);
   const candidates = scanned.flatMap((entry) => entry.open);
-  const best = await pickPackage(roots, candidates, since, named);
+  const picked = await pickPackage(roots, candidates, since, named);
+  // A session that named its package and closed it is done with it: an open package it never named is another run's (a
+  // concurrent session's in the same checkout, opened after this session started), not this session's next review.
+  const closedOwn = picked !== null && scanned.some((entry) => entry.root === picked.root && entry.closed.some((closed) => namedBySession(named, closed.dir)));
+  const best = picked !== null && closedOwn && !namedBySession(named, picked.dir) ? null : picked;
   // Only a package this session opened or named, closed under the root of the package it is on (any root while it is on
   // none), releases the gate: one closed elsewhere, or by another session, cannot end it.
   const ours = scanned.filter((entry) => best === null || entry.root === best.root).flatMap((entry) => entry.closed).filter((closed) => namedBySession(named, closed.dir));
