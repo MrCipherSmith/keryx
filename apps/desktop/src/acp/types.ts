@@ -371,12 +371,18 @@ export const CHILD_STOP = "_keryx/child_stop";
 export const CHILD_LOG = "_keryx/child_log";
 /** Request to keryx: the vendor command that continues a stopped child's session by hand. */
 export const CHILD_RESUME_COMMAND = "_keryx/child_resume_command";
+/**
+ * Notification from keryx, ACP's own: it withdrew a request it sent this client and still waited on
+ * (`{ requestId }`, the JSON-RPC id of that request). keryx sends it for a child's permission request that
+ * timed out or whose child was stopped (§7.3); the dialog it raised closes.
+ */
+export const CANCEL_REQUEST = "$/cancel_request";
 
 export type ChildTier = "gated" | "restricted";
 
 /**
- * `_keryx/child_wake`. `finished` is not in spec §7.3: this client also reads it as the end of a started
- * wake turn, since the notification itself has no end (see the lane 2B report).
+ * `_keryx/child_wake` (§6.3, §7.3). `started: true` opens a wake turn keryx runs by itself; the notice with
+ * `finished: true` ends it. Between the two the session has a running turn.
  */
 export interface ChildWakeParams {
   sessionId: string;
@@ -385,15 +391,18 @@ export interface ChildWakeParams {
   finished?: boolean;
 }
 
+/** A refusal of a child request (§9): its name, and keryx's sentence for the operator. */
+export interface ChildRefused { refused: string; message?: string }
+
 export interface ChildSendParams { sessionId: string; runId: string; text: string }
-/** `{ started }`, `{ queued }` or `{ refused }`; §5.3 adds `turn` and `position`, §9 names the refusals. */
+/** `{ started }`, `{ queued }` or a refusal; §5.3 adds `turn` and `position`, §9 names the refusals. */
 export type ChildSendResult =
   | { started: true; turn?: number }
   | { queued: true; position?: number }
-  | { refused: string | { reason?: string; message?: string } };
+  | ChildRefused;
 
 export interface ChildStopParams { sessionId: string; runId: string }
-export interface ChildStopResult { state: string }
+export type ChildStopResult = { state: string } | ChildRefused;
 
 export interface ChildLogParams { sessionId: string; runId: string; before?: number; limit?: number }
 /** One entry of a child's record: a feed entry with its line number (`seq`) in `events.jsonl`. */
@@ -402,6 +411,7 @@ export interface ChildLogResult { entries: ChildLogEntry[]; more: boolean }
 
 export interface ChildResumeCommandParams { sessionId: string; runId: string }
 export interface ChildResumeCommandResult { argv: string[]; cwd: string }
+export type ChildResumeCommandAnswer = ChildResumeCommandResult | ChildRefused;
 
 /** `child-task.schema.json`: the brief a managed child is started with. Only what the client shows is typed. */
 export interface ChildBrief {

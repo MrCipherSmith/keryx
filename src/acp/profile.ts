@@ -113,21 +113,30 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * `_keryx/child_stop` `{ sessionId, runId }` → `{ state }`; `_keryx/child_log`
    * `{ sessionId, runId, before?, limit? }` → `{ entries: [{ seq, kind, text }], more }`;
    * `_keryx/child_resume_command` `{ sessionId, runId }` → `{ argv, cwd }` for a stopped child.
+   * Each may answer `{ refused, message }` instead (§9).
    */
   childSend: "_keryx/child_send",
   childStop: "_keryx/child_stop",
   childLog: "_keryx/child_log",
   childResumeCommand: "_keryx/child_resume_command",
-  /** Agent → client notification (§6.3, lane 3C): `{ sessionId, pending, started }`. Not sent yet. */
+  /**
+   * Agent → client notification (§6.3, §7.3): `{ sessionId, pending, started, finished? }`, sent by
+   * `ChildWakeController` (child-channel-wake.ts): `started: true` when a wake turn starts, the same with
+   * `finished: true` when it ends, `started: false` at the cap.
+   */
   childWake: "_keryx/child_wake",
 } as const;
 
-/** The child-channel requests a client that declared `managedChildren` is told about. */
+/**
+ * The child-channel methods a client that declared `managedChildren` is told about: its four requests, and
+ * `_keryx/child_wake`, the notification keryx sends it (listed as the other notifications are, §7.3).
+ */
 export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
   KERYX_ACP_EXTENSION_METHODS.childSend,
   KERYX_ACP_EXTENSION_METHODS.childStop,
   KERYX_ACP_EXTENSION_METHODS.childLog,
   KERYX_ACP_EXTENSION_METHODS.childResumeCommand,
+  KERYX_ACP_EXTENSION_METHODS.childWake,
 ];
 
 /** The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them. */

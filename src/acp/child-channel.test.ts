@@ -708,3 +708,61 @@ describe("storage and restore (§3)", () => {
     expect("argv" in command && command.argv[0]).toBe("claude");
   }, T);
 });
+
+describe("what the Desktop client joins and asks for (§7.2, §7.3)", () => {
+  test("a live feed entry carries its line in events.jsonl as seq, the line child_log gives it", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => editTurn(call, "DONE"));
+    const h = harness(root, { spawn });
+    const started = await start(h);
+    await h.channel.settled();
+    const runId = started.ok ? started.runId : "";
+    const live = h.fleet.flatMap((e) => (e.kind === "log" && e.id === runId ? [e.entry] : []));
+    expect(live.length).toBeGreaterThan(2);
+    expect(live.every((e) => typeof e.seq === "number")).toBe(true);
+    const record = await h.channel.log(runId, undefined, 1000);
+    if (!("entries" in record)) throw new Error("refused");
+    const bySeq = new Map(record.entries.map((e) => [e.seq, e]));
+    for (const e of live) expect(bySeq.get(e.seq!)).toEqual({ seq: e.seq!, kind: e.kind, text: e.text });
+    // The seqs rise in the order the feed sent them.
+    const seqs = live.map((e) => e.seq!);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
+    // A page before the live feed's first entry never repeats it.
+    const page = await h.channel.log(runId, seqs[0], 1000);
+    if (!("entries" in page)) throw new Error("refused");
+    expect(page.entries.every((e) => e.seq < seqs[0]!)).toBe(true);
+  }, T);
+
+  test("a turn killed by child_stop is fed as stopped, not as continued by keryx, live and in child_log alike", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => ({ ...editTurn(call, "DONE"), hold: new Promise<void>(() => undefined) }));
+    const h = harness(root, { spawn });
+    const started = await start(h);
+    await until(() => spawn.calls.length === 1);
+    expect(await h.channel.stop("@claude-1", "stopped by the operator")).toEqual({ state: "stopped" });
+    const runId = started.ok ? started.runId : "";
+    const ended = h.fleet.flatMap((e) => (e.kind === "log" && e.id === runId && e.entry.text.startsWith("turn 1 ended") ? [e.entry] : []));
+    expect(ended).toHaveLength(1);
+    expect(ended[0]!.text).toBe("turn 1 ended (failed); stopped by the operator");
+    const record = await h.channel.log(runId, undefined, 1000);
+    if (!("entries" in record)) throw new Error("refused");
+    expect(record.entries.find((e) => e.seq === ended[0]!.seq)?.text).toBe(ended[0]!.text);
+  }, T);
+
+  test("child_resume_command is refused with worktree-removed for a stopped child whose clean worktree was removed", async () => {
+    const root = await repo();
+    // A turn that changes nothing: the worktree stays clean and not ahead, so the stop removes it (§2.5).
+    const spawn = scriptedSpawn((call) => claudeTurn(claudeSessionOf(call.argv) ?? "s-0", JSON.stringify(report("DONE"))));
+    const h = harness(root, { spawn });
+    const started = await start(h);
+    await h.channel.settled();
+    const runId = started.ok ? started.runId : "";
+    expect(await h.channel.stop("@claude-1")).toEqual({ state: "stopped" });
+    const [entry] = await h.channel.list();
+    expect(entry!.worktreeKept).toBe(false);
+    expect(existsSync(entry!.worktree)).toBe(false);
+    const command = await h.channel.resumeCommand(runId);
+    expect("refused" in command && command.refused).toBe("worktree-removed");
+    expect("refused" in command && command.message).toContain("worktree was removed");
+  }, T);
+});

@@ -13,6 +13,7 @@ import {
   formatCost,
   isMessageableChild,
   isStoppedChild,
+  liveLogStart,
   prependChildLog,
   readChildLog,
   sendOutcome,
@@ -205,8 +206,7 @@ export function ChildControls({ agent, sessionId, api }: { agent: Subagent; sess
     setConfirmStop(false);
     setNote(null);
     try {
-      const state = stopOutcome(await api.request<unknown>(CHILD_STOP, { sessionId, runId: agent.id }));
-      setNote({ ok: true, text: state ? `Stopped (${state}).` : "Stop sent." });
+      setNote(stopOutcome(await api.request<unknown>(CHILD_STOP, { sessionId, runId: agent.id })));
     } catch (e) {
       setNote({ ok: false, text: `Could not stop: ${errText(e)}` });
     }
@@ -302,7 +302,9 @@ export function ChildOlderEntries({ agent, sessionId, api, render }: { agent: Su
     setError(null);
     try {
       const params: Record<string, unknown> = { sessionId, runId: agent.id, limit: CHILD_LOG_PAGE };
-      if (older.length) params.before = older[0]!.seq;
+      // The first page ends where the live feed starts, when its entries carry their line number.
+      const before = older.length ? older[0]!.seq : liveLogStart(agent.entries);
+      if (before !== undefined) params.before = before;
       const page = readChildLog(await api.request<unknown>(CHILD_LOG, params));
       setOlder((held) => prependChildLog(held, page.entries, agent.entries));
       setMore(page.more);

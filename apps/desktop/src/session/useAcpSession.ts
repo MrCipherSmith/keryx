@@ -26,6 +26,7 @@ import { createDelegateTerminals, type DelegateLaunch } from "./delegateTerminal
 import { createTerminalRuns, newRunId, type DeliveryOutcome, type TerminalResultEntry } from "./terminalRuns";
 import { setTerminalRunApi } from "./terminalRunBus";
 import {
+  CANCEL_REQUEST,
   canOrganizeSessions,
   CHILD_RESUME_COMMAND,
   CHILD_WAKE,
@@ -62,7 +63,7 @@ import { retentionDays } from "../lib/retention";
 import { idleSessions, pickStartSession } from "./startup";
 import { readTelegramAttachment, readTelegramTurn, TELEGRAM_SESSION, TELEGRAM_TURN } from "./telegramSession";
 import { PendingSubjects } from "./subjectBinding";
-import { readChildWake, readResumeCommand } from "./children";
+import { readChildWake, readResumeCommand, resumeRefusal } from "./children";
 
 export type { PendingAsk, PendingPermission } from "./dialogQueue";
 
@@ -358,7 +359,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const client = l.client;
       if (!client || !l.usable || !l.extensions.includes(SESSION_FLAGS)) return;
-      const keep = new Set<string>([...(l.reg.shown ? [l.reg.shown] : []), ...l.reg.turns.keys(), ...l.reg.telegramTurns.keys()]);
+      const keep = new Set<string>([...(l.reg.shown ? [l.reg.shown] : []), ...l.reg.turns.keys(), ...l.reg.telegramTurns.keys(), ...l.reg.wakeTurns]);
       const ids = idleSessions(sessions, Date.now(), retentionDays(), keep);
       for (const sessionId of ids) {
         try {
@@ -398,7 +399,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (turn?.phase === "finished" && current?.generation === turn.generation && current.updateId === turn.updateId) {
           reg.telegramTurns.delete(u.sessionId);
           notifyWorktreeChanged(cwd);
-          dialogs.dropSession(u.sessionId);
+          dialogs.dropTurn(u.sessionId);
         }
       }
       if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
@@ -477,7 +478,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           if (l.reg.turns.get(sessionId) === turn) l.reg.turns.delete(sessionId);
           if (l.client === client) {
             // keryx sends no request for a turn after its prompt reply: anything still queued is stale.
-            if (!busyRefusal) dialogs.dropSession(sessionId);
+            if (!busyRefusal) dialogs.dropTurn(sessionId);
             dispatch({ t: "busy", sessionId, busy: false });
             notifyWorktreeChanged(cwd);
             // One flags write at a time: the flow link first, then the subject binding.
@@ -855,7 +856,19 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         } else if (method === CHILD_WAKE) {
           // keryx started a turn for child messages by itself, or did not because of its cap (child channel §6.3).
           const w = readChildWake(params);
-          if (w) dispatch({ t: "childWake", ...w });
+          if (w) {
+            // A started wake turn is a running turn of the session until keryx says it finished: the parent's own
+            // permission and ask_user requests during it are admitted (sessionRegistry `admit`).
+            if (l.reg.childWake(w)) {
+              notifyWorktreeChanged(cwd);
+              if (!l.reg.hasTurn(w.sessionId)) dialogs.dropTurn(w.sessionId);
+            }
+            dispatch({ t: "childWake", ...w });
+          }
+        } else if (method === CANCEL_REQUEST) {
+          // keryx withdrew a request it sent (a child's permission request that timed out, or whose child stopped).
+          const id = (params as { requestId?: unknown } | null)?.requestId;
+          if (typeof id === "string" || typeof id === "number") dialogs.dropRequestId(id);
         } else if (method === DELEGATE_RESULT) {
           const p = params as Partial<DelegateResultParams> | null;
           if (typeof p?.sessionId === "string" && typeof p.runId === "string" && typeof p.text === "string") {
@@ -1066,7 +1079,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     if (!client || !sessionId || !l.reg.held.has(sessionId)) return;
     if (pauseQueue && winRef.current.convs[sessionId]?.queue.length) dispatch({ t: "queuePause", sessionId, paused: true });
     client.notify("session/cancel", { sessionId });
-    dialogs.dropSession(sessionId);
+    dialogs.dropTurn(sessionId);
   }, [dialogs, dispatch]);
   const cancel = useCallback(() => interruptShown(true), [interruptShown]);
 
@@ -1266,8 +1279,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    */
   const continueChildInTerminal = useCallback(async (sessionId: string, runId: string, title: string): Promise<void> => {
     if (remote || !isTauri()) throw new Error("A terminal tab opens only in the desktop app on this machine.");
-    const launch = readResumeCommand(await rpc<unknown>(CHILD_RESUME_COMMAND, { sessionId, runId }));
-    if (!launch) throw new Error("keryx did not give a command to resume this child.");
+    const answer = await rpc<unknown>(CHILD_RESUME_COMMAND, { sessionId, runId });
+    const launch = readResumeCommand(answer);
+    if (!launch) throw new Error(resumeRefusal(answer) ?? "keryx did not give a command to resume this child.");
     showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24));
   }, [remote, rpc]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {

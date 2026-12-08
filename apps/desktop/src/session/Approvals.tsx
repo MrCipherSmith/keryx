@@ -341,7 +341,8 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
             </span>
           </div>
         ) : null}
-        {reasons.untrustedOrigin ? (
+        {/* A child's request is always marked untrusted by keryx (its text is the agent's output); the child banner says so. */}
+        {reasons.untrustedOrigin && !child ? (
           <div className="inline-banner tone-info">
             <Icon name="shield" size={14} />
             <span>This call follows content from an untrusted source (a web page or tool output). Check what it does with care.</span>

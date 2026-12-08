@@ -25,6 +25,8 @@ export interface SubagentEntry {
   text: string;
   /** Public final answer from the parent’s spawn return. */
   returned?: true;
+  /** A managed child's entry: its line in the child's `events.jsonl` (child channel §7.2), as `_keryx/child_log` numbers it. */
+  seq?: number;
 }
 
 export interface Subagent {
@@ -155,7 +157,9 @@ export function applySubagentEvent(list: readonly Subagent[], ev: unknown, birth
       ...prev,
       label: str(e.label) ?? prev.label,
       status,
-      detail: str(e.detail) ?? prev.detail,
+      // A managed child's upsert is its whole state (child channel §2.3, §7.2): no `detail` means none, so
+      // "preparing worktree" goes once the child works. Every other subagent keeps the last detail it was sent.
+      detail: e.managed === true || prev.managed ? str(e.detail) : (str(e.detail) ?? prev.detail),
       model: str(e.model) ?? prev.model,
       task: str(e.task) ?? prev.task,
       runtime: str(e.runtime) ?? prev.runtime,
@@ -164,9 +168,14 @@ export function applySubagentEvent(list: readonly Subagent[], ev: unknown, birth
       ...childFields(e, prev),
     };
   } else if (e.kind === "log") {
-    const entry = e.entry as { kind?: unknown; text?: unknown } | null;
+    const entry = e.entry as { kind?: unknown; text?: unknown; seq?: unknown } | null;
     if (!entry || typeof entry.kind !== "string" || typeof entry.text !== "string") return list;
-    const item: SubagentEntry = { kind: entry.kind, text: clip(entry.text, entry.kind === "result" ? MAX_SUBAGENT_RESULT_CHARS : MAX_SUBAGENT_ENTRY_CHARS) };
+    const seq = count(entry.seq);
+    const item: SubagentEntry = {
+      kind: entry.kind,
+      text: clip(entry.text, entry.kind === "result" ? MAX_SUBAGENT_RESULT_CHARS : MAX_SUBAGENT_ENTRY_CHARS),
+      ...(seq !== undefined ? { seq } : {}),
+    };
     const entries = prev.entries.slice();
     const last = entries[entries.length - 1];
     if (item.kind === "text" && last?.kind === "text") entries[entries.length - 1] = item;

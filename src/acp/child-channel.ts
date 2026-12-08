@@ -48,8 +48,8 @@ import {
 import { buildEnvelope, commitRefused, finalizeEnvelope, type TurnCommit, type TurnOutcome } from "../harness/external/child/envelope";
 import { decideEscalation } from "../harness/external/child/escalation";
 import { applyMessageToCriteria, renderFollowUpPrompt, validateChildMessage } from "../harness/external/child/message";
-import { deriveReportSchema } from "../harness/external/child/report-forms";
-import { parseReportText, type ReportResult } from "../harness/external/child/report";
+import { deriveReportSchema, validateCliReport, type ReportSchemaCli } from "../harness/external/child/report-forms";
+import { extractJsonObject, parseReportText, type ReportExpectations, type ReportResult } from "../harness/external/child/report";
 import { createBunSpawnPort } from "../harness/external/bun-spawn-port";
 import { buildExternalChildEnv, ENV_EXTERNAL_DEPTH } from "../harness/external/env";
 import { canonicalExternalAgentId, getExternalAgent } from "../harness/external/registry";
@@ -94,7 +94,9 @@ export type ChildRefusal =
   | "invalid-brief"
   | "invalid-message"
   | "queue-full"
-  /** Not a §9 name: the existing capability, per-agent and vendor gates refused (§4, §5.1). */
+  /** §9: `child_resume_command` for a stopped child whose clean worktree was removed at its end (§2.5). */
+  | "worktree-removed"
+  /** §9: the existing capability, per-agent and vendor gates refused a managed start (§4, §5.1). */
   | "external-agent-refused";
 
 export interface Refused {
@@ -142,7 +144,12 @@ export type ChildFleetEvent =
       /** Not in §7.2; lane 2B's client shows the last report and signals from it (§8). */
       readonly envelope?: ChildEnvelope;
     }
-  | { readonly kind: "log"; readonly id: string; readonly entry: { readonly kind: string; readonly text: string } };
+  | {
+      readonly kind: "log";
+      readonly id: string;
+      /** `seq`: the entry's line in the child's `events.jsonl`, as `_keryx/child_log` numbers it (absent when nothing was written). */
+      readonly entry: { readonly kind: string; readonly text: string; readonly seq?: number };
+    };
 
 /** §2.3: the state as the client's fleet status. */
 export function fleetStatusOf(state: ChildState): { status: ChildFleetStatus; detail?: string } {
@@ -693,8 +700,8 @@ export class ChildChannel {
     } else {
       prompt = renderFollowUpPrompt(start.message, record.criteria);
       startedBy = start.message.kind;
-      await this.store.append(record.runId, { t: "message", turn, at: this.stamp(), message: start.message });
-      this.host.emitFleet({ kind: "log", id: record.runId, entry: { kind: "system", text: `message sent (${start.message.kind}, ${start.message.origin ?? "parent"}): ${start.message.body}` } });
+      const seq = await this.store.append(record.runId, { t: "message", turn, at: this.stamp(), message: start.message });
+      this.emitLog(child, { kind: "system", text: `message sent (${start.message.kind}, ${start.message.origin ?? "parent"}): ${start.message.body}` }, seq);
     }
 
     const isolationShared = record.isolation === "shared";
@@ -744,11 +751,11 @@ export class ChildChannel {
     } else {
       switch (result.end.kind) {
         case "answer":
-          report = await parseReportText(result.end.text, expect);
+          report = await readReport(result.end.text, adapter.schemaCli, expect);
           outcome = { kind: "turn", report };
           break;
         case "blocked":
-          if (result.end.text !== undefined) report = await parseReportText(result.end.text, expect);
+          if (result.end.text !== undefined) report = await readReport(result.end.text, adapter.schemaCli, expect);
           deniedAction = result.end.detail;
           outcome = { kind: "blocked", detail: result.end.detail, ...(report !== undefined ? { report } : {}) };
           break;
@@ -812,7 +819,7 @@ export class ChildChannel {
       // A stopped or released turn is recorded, never escalated: the parent or
       // the operator ended it, or nobody is left to read it.
       const envelope = finalizeEnvelope(draft, { escalated: false, reasons: [], auto_continued_turns: 0 });
-      await this.recordEnvelope(child, envelope);
+      await this.recordEnvelope(child, envelope, child.stopReason ?? "the session was released");
       if (child.stopReason !== undefined) {
         record.state = "stopped";
         await this.endChild(child);
@@ -835,7 +842,18 @@ export class ChildChannel {
       ...(deniedAction !== undefined ? { deniedAction } : {}),
     });
     const envelope = finalizeEnvelope(draft, decision.escalation);
-    await this.recordEnvelope(child, envelope);
+    // What the feed says follows the turn: "continued by keryx" only when keryx starts the next turn itself.
+    const next =
+      record.sessionRef === null
+        ? "no session to resume; the child failed"
+        : decision.next.action === "continue"
+          ? "continued by keryx"
+          : decision.next.action === "repair"
+            ? "keryx asked for a valid report"
+            : decision.next.action === "send_queued" && child.queue.length > 0
+              ? "the queued message is sent next"
+              : "waiting for a message";
+    await this.recordEnvelope(child, envelope, next);
     if (envelope.escalation.escalated) this.deliver(child, envelope);
 
     // §2.3: a turn without a session to resume leaves the child failed.
@@ -908,18 +926,25 @@ export class ChildChannel {
 
   private onEvent(child: LiveChild, turn: number, event: ExternalEvent): void {
     const redacted = redactEvent(event);
-    void this.store.append(child.record.runId, { t: "event", turn, at: this.stamp(), event: redacted });
+    const written = this.store.append(child.record.runId, { t: "event", turn, at: this.stamp(), event: redacted });
     const entry = logEntryFor(redacted);
-    if (entry !== undefined) this.host.emitFleet({ kind: "log", id: child.record.runId, entry });
+    // Sent once the line is written, with its `seq`: the store writes in call order, so the feed keeps it too.
+    if (entry !== undefined) void written.then((seq) => this.emitLog(child, entry, seq));
   }
 
-  private async recordEnvelope(child: LiveChild, envelope: ChildEnvelope): Promise<void> {
+  /** One live feed entry (§7.2), numbered by its line in `events.jsonl` so the client joins it to `_keryx/child_log`. */
+  private emitLog(child: LiveChild, entry: { readonly kind: string; readonly text: string }, seq: number | undefined): void {
+    this.host.emitFleet({ kind: "log", id: child.record.runId, entry: seq === undefined ? entry : { ...entry, seq } });
+  }
+
+  /** Records a turn's envelope; `next` is what followed the turn when it was not escalated (§6.2). */
+  private async recordEnvelope(child: LiveChild, envelope: ChildEnvelope, next?: string): Promise<void> {
     child.envelopes.push(envelope);
     child.lastEnvelope = envelope;
-    await this.store.append(child.record.runId, { t: "envelope", turn: envelope.turn, at: this.stamp(), envelope });
-    const status = envelope.report?.status ?? envelope.kind;
-    const why = envelope.escalation.escalated ? `escalated: ${envelope.escalation.reasons.join(", ")}` : "continued by keryx";
-    this.host.emitFleet({ kind: "log", id: child.record.runId, entry: { kind: "result", text: `turn ${envelope.turn} ended (${status}); ${why}` } });
+    const line: ChildRecordLine = { t: "envelope", turn: envelope.turn, at: this.stamp(), envelope, ...(next !== undefined ? { next } : {}) };
+    const seq = await this.store.append(child.record.runId, line);
+    const entry = logEntryOfLine(line);
+    if (entry !== undefined) this.emitLog(child, entry, seq);
   }
 
   private deliver(child: LiveChild, envelope: ChildEnvelope): void {
@@ -933,8 +958,8 @@ export class ChildChannel {
   }
 
   private async note(child: LiveChild, kind: "system" | "result", text: string): Promise<void> {
-    await this.store.append(child.record.runId, { t: "note", turn: child.record.turns, at: this.stamp(), kind, text });
-    this.host.emitFleet({ kind: "log", id: child.record.runId, entry: { kind, text } });
+    const seq = await this.store.append(child.record.runId, { t: "note", turn: child.record.turns, at: this.stamp(), kind, text });
+    this.emitLog(child, { kind, text }, seq);
   }
 
   // ---- end of a child (§2.5) -------------------------------------------------
@@ -1192,6 +1217,12 @@ export class ChildChannel {
     if (child === undefined) return refused("unknown-child", `no child ${runId} in this session`);
     if (child.record.state !== "stopped") return refused("child-ended", `@${child.record.name} is ${child.record.state}; the command is given only for a stopped child`);
     if (child.record.sessionRef === null || child.adapter === undefined) return refused("agent-not-resumable", `@${child.record.name} has no session to resume`);
+    // §2.5, §8: a clean worktree is removed at the child's end. A vendor session is tied to the directory it ran
+    // in (claude keys its sessions by it), and another directory would be the session's own checkout, so the
+    // command is refused rather than given a directory the child never worked in.
+    if (child.record.isolation === "worktree" && (child.record.worktreeKept === false || !existsSync(child.record.worktree))) {
+      return refused("worktree-removed", `@${child.record.name}'s worktree was removed when it stopped (it was clean, with no commit ahead of its base); there is no work of it to continue`);
+    }
     return { argv: [...child.adapter.resumeCommand(child.record.sessionRef)], cwd: child.record.worktree };
   }
 
@@ -1310,6 +1341,16 @@ export class ChildChannel {
   }
 }
 
+/**
+ * A turn's final text as a report, judged in the form of the CLI that wrote it (§5.7, AC28): codex's strict
+ * output form makes every optional property required and nullable, so its nulls are dropped before the
+ * canonical schema judges the report (`validateCliReport`).
+ */
+async function readReport(text: string, cli: ReportSchemaCli, expect: ReportExpectations): Promise<ReportResult> {
+  const found = extractJsonObject(text);
+  return found === undefined ? parseReportText(text, expect) : validateCliReport(found, cli, expect, text);
+}
+
 type TurnStart = { readonly kind: "brief" } | { readonly kind: "message"; readonly message: ChildMessage };
 
 function sessionShortId(sessionId: string): string {
@@ -1384,7 +1425,8 @@ function logEntryOfLine(line: ChildRecordLine): { kind: string; text: string } |
         : { kind: "system", text: `message sent (${line.message.kind}, ${line.message.origin ?? "parent"}): ${line.message.body}` };
     case "envelope": {
       const e = line.envelope;
-      const why = e.escalation.escalated ? `escalated: ${e.escalation.reasons.join(", ")}` : "continued by keryx";
+      // A record written before `next` was kept says nothing about what followed rather than guess.
+      const why = e.escalation.escalated ? `escalated: ${e.escalation.reasons.join(", ")}` : (line.next ?? "not escalated");
       return { kind: "result", text: `turn ${e.turn} ended (${e.report?.status ?? e.kind}); ${why}` };
     }
     case "note":

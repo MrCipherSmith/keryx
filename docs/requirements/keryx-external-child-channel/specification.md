@@ -148,6 +148,11 @@ Every managed child runs in its own git worktree (D-12).
   unpromoted memory entries, and deletes the branch with `git branch -d`,
   which keeps an unmerged one. Any other worktree is kept and named in
   `child_list`; the operator removes a kept one with `keryx worktree remove`.
+  A stopped child whose worktree was removed has nothing to continue:
+  `_keryx/child_resume_command` refuses it with `worktree-removed` rather
+  than give another directory, since a vendor session is tied to the
+  directory it ran in and the only other one is the session's own checkout
+  (§7.3, §8).
 - **No fallback.** If the project is not a git checkout, or creation fails, a
   managed start is refused. `managed.isolation: "shared"` is the explicit
   choice to run children in the session's own directory. keryx makes no turn
@@ -569,7 +574,11 @@ keryx starts the wake turn itself, inside the server (D-10):
    starts a turn of origin `child-message` through `handleSessionPrompt`, the
    way a Telegram line already starts one in the ACP server, and tells the
    client with `_keryx/child_wake { sessionId, pending, started: true }`, so
-   the client shows the session as busy.
+   the client shows the session as busy. When that turn ends, whichever way,
+   keryx sends `_keryx/child_wake { sessionId, pending, started: true,
+   finished: true }`. Between the two the client treats the wake turn as a
+   running turn of the session: the parent's own `session/request_permission`
+   and `_keryx/ask_user` during it are shown as for any turn.
 3. The drain at turn start delivers the inbox. A turn whose drain is empty
    ends without a model call.
 4. At the cap, keryx starts no turn and sends
@@ -597,7 +606,10 @@ an empty prompt is an operator turn that calls the model.
 ## 7. ACP contract
 
 All additions are in the shell profile's `_keryx/*` extension set
-(`src/acp/profile.ts`). No terminal capability is needed.
+(`src/acp/profile.ts`). No terminal capability is needed. A client that
+declared `managedChildren` finds the four client requests of §7.3 and
+`_keryx/child_wake` in `initialize._meta.keryx.extensions`; any other client
+finds none of them.
 
 ### 7.1 Client capability
 
@@ -609,19 +621,29 @@ and permission requests nobody can see must not run.
 
 | Method | Change |
 |---|---|
-| `_keryx/subagent` upsert | New optional `name`, `managed`, `tier`, `parent`, `branch`, `ahead`, `dirty`, `turns`, `queued`, `cost`. New status value `approval`; `idle` exists already, for `/delegate` terminal runs, and is now also sent for a managed child. |
-| `_keryx/subagent` log | Unchanged: the entries a headless `/delegate` run already sends (`logEntryFor` in `src/acp/shell-delegate.ts`), now also for each later turn. |
-| `session/request_permission` | For a child's request: `toolCall.title` starts with the child's name, and `rawInput` carries `child`, `agent` and the request. The options offered are stated in the request; a `/delegate` run sends `allow_once` and `reject_once` only today. |
+| `_keryx/subagent` upsert | New optional `name`, `managed`, `tier`, `parent`, `branch`, `ahead`, `dirty`, `turns`, `queued`, `cost`, `brief` (the child-task document the child was started with) and `envelope` (the envelope of its last ended turn, when there is one). New status value `approval`; `idle` exists already, for `/delegate` terminal runs, and is now also sent for a managed child. A managed child's upsert carries its whole state, so a `detail` it leaves out means none (§2.3: only `starting` and `stopped` have one); the client keeps an absent `detail` only for a subagent that is not managed. |
+| `_keryx/subagent` log | The entries a headless `/delegate` run already sends (`logEntryFor` in `src/acp/shell-delegate.ts`), now also for each later turn. A managed child's entry also carries `seq`, its line in the child's `events.jsonl`, as `_keryx/child_log` numbers it; it is sent once that line is written. The client asks for older entries with `before` set to the oldest `seq` its live feed holds, so a page never repeats the live feed. |
+| `session/request_permission` | For a child's request: `toolCall.title` is `@<name>: <what>`, `toolCall.toolCallId` is `child-<runId>-<n>`, `rawInput` carries `child`, `agent` and the request, and `toolCall._meta.keryx` carries `child { name, runId, agent }`, `reasons` (always `untrustedOrigin`, since the text is the agent's output) and `notes`. The options are `allow_once` and `reject_once` only. A client admits a child's request whenever it holds the session, whatever the parent is doing, and keeps the dialog open until it is answered or withdrawn: the parent's turn ending, or the operator stopping it, does not close it. |
 
 ### 7.3 New messages
 
 | Method | Direction | Payload | Purpose |
 |---|---|---|---|
-| `_keryx/child_wake` | agent to client, notification | `{ sessionId, pending, started }` | §6.3: keryx started a wake turn, or did not because of the cap. |
-| `_keryx/child_send` | client to agent, request | `{ sessionId, runId, text }` → `{ started } \| { queued } \| { refused }` | The operator's message to a child. |
-| `_keryx/child_stop` | client to agent, request | `{ sessionId, runId }` → `{ state }` | The operator stops a child. |
-| `_keryx/child_log` | client to agent, request | `{ sessionId, runId, before?, limit? }` → `{ entries, more }` | Older feed entries from `events.jsonl`. |
-| `_keryx/child_resume_command` | client to agent, request | `{ sessionId, runId }` → `{ argv, cwd }` | The vendor command that continues the child's session by hand. Answered only for a `stopped` child. |
+| `_keryx/child_wake` | agent to client, notification | `{ sessionId, pending, started, finished? }` | §6.3: keryx started a wake turn (`started: true`), did not because of the cap (`started: false`), or the wake turn it started ended (`started: true, finished: true`). |
+| `_keryx/child_send` | client to agent, request | `{ sessionId, runId, text }` → `{ started, turn } \| { queued, position } \| { refused, message }` | The operator's message to a child. |
+| `_keryx/child_stop` | client to agent, request | `{ sessionId, runId }` → `{ state } \| { refused, message }` | The operator stops a child. Answered once the child's running turn has ended. |
+| `_keryx/child_log` | client to agent, request | `{ sessionId, runId, before?, limit? }` → `{ entries: [{ seq, kind, text }], more } \| { refused, message }` | Older feed entries from `events.jsonl`, oldest first; `seq` is the line number, `before` excludes it and every later line. |
+| `_keryx/child_resume_command` | client to agent, request | `{ sessionId, runId }` → `{ argv, cwd } \| { refused, message }` | The vendor command that continues the child's session by hand. Answered only for a `stopped` child whose worktree still exists (§2.5). |
+| `$/cancel_request` | agent to client, notification | `{ requestId }` | ACP's own cancellation of a request the sender issued, used for a child's `session/request_permission` keryx withdraws: no answer within `approvalTimeoutMs`, or the child was stopped. `requestId` is the JSON-RPC id of that request. The client closes the dialog it raised; an answer it was already sending is dropped by keryx without error. |
+
+A refusal of a client request is `{ refused, message }`: `refused` is a name of
+§9, `message` keryx's sentence for the operator, which the client shows.
+
+Withdrawing a child's permission request uses `$/cancel_request`, not the
+`_keryx/telegram/decision { phase: "closed" }` session update that closes a
+question Telegram settled: the withdrawal is the requester cancelling its own
+request, which is what ACP defines `$/cancel_request` for, and it needs no
+session update kind named for another feature.
 
 ## 8. Desktop surface
 
@@ -633,9 +655,9 @@ and no new screen (D-05).
 | Session tree (`SessionSidebar.tsx`) | A session's subagents under it, with status and an `external` badge. | The child's name, tier and branch state. The `parent` field is carried and not yet drawn. |
 | Subagents tab (`ActivityPanel.tsx`, `SubagentDetail`) | Status, model, task, the log of entries, and an "Open terminal" button for a terminal run. | The brief; the last report as a table of acceptance criteria with their status; keryx's signals; tier, branch, commits ahead, uncommitted flag, turns and cost. A message box and a stop button. Older entries loaded on request. |
 | Feed model (`activity.ts`) | At most 200 entries of 2000 characters per subagent; a result entry up to 9000. | Unchanged as the live view; the full record is `events.jsonl`. |
-| Approvals (`Approvals.tsx`) | The session's permission requests. | A child's request is shown with the child's name. |
-| `useAcpSession.ts` | Handles `_keryx/subagent`. | Declares `managedChildren`; on `_keryx/child_wake` marks the session busy for a started wake turn, or shows the notice; sends the three client requests. |
-| "Open terminal" | For a terminal `/delegate` run. | Not shown for a managed child. A stopped child offers "Continue in terminal": the resume command, opened in a terminal tab at the operator's choice. |
+| Approvals (`Approvals.tsx`) | The session's permission requests. | A child's request is shown with the child's name, under one banner that says it was asked by the child (not also the generic untrusted-source banner). It is shown whatever the parent is doing and stays until answered or withdrawn (§7.2, §7.3). |
+| `useAcpSession.ts` | Handles `_keryx/subagent`. | Declares `managedChildren`; on `_keryx/child_wake` counts a started wake turn as a running turn until its `finished` notice, or shows the notice at the cap; closes a withdrawn request on `$/cancel_request`; sends the four client requests (`_keryx/child_send`, `_keryx/child_stop`, `_keryx/child_log`, `_keryx/child_resume_command`) and shows keryx's message when one is refused. |
+| "Open terminal" | For a terminal `/delegate` run. | Not shown for a managed child. A stopped child offers "Continue in terminal": the resume command, opened in a terminal tab at the operator's choice. When its worktree was removed (§2.5) the request is refused and the reason is shown. |
 
 The feed is keryx's rendering of the events it parsed. It is not the vendor's
 interface: the vendor's slash commands and dialogs do not exist there.
@@ -651,8 +673,11 @@ interface: the vendor's slash commands and dialogs do not exist there.
 | `too-many-children` | managed start | `maxChildren` live children already. |
 | `not-a-git-checkout` | managed start | `isolation` is `worktree` and the project has no git checkout. |
 | `worktree-failed` | managed start | The worktree could not be created; the mechanism's reason is included. |
-| `unknown-child` | send, wait, stop | No child of that name or id in the session. |
-| `child-ended` | send | The child is `stopped` or `failed`. |
+| `external-agent-refused` | managed start | The existing capability, per-agent or vendor gate refused the agent (§4, §5.1); the gate's reason is included. |
+| `unknown-child` | send, wait, stop, log, resume command | No child of that name or id in the session. |
+| `child-ended` | send, resume command | Send: the child is `stopped` or `failed`. Resume command: the child is not `stopped`. |
+| `agent-not-resumable` | resume command | The stopped child has no session to resume. |
+| `worktree-removed` | resume command | The stopped child's clean worktree was removed at its end (§2.5). |
 | `invalid-brief` | managed start | The brief does not validate; the errors are included. |
 | `invalid-message` | send | The message does not validate; the errors are included. |
 | `queue-full` | send | `maxQueuedPerChild` messages already wait. |

@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { AcpClientRequests } from "./client-requests";
-import { errorResponse, successResponse, type JsonRpcRequestMessage } from "./jsonrpc";
+import { errorResponse, successResponse, type JsonRpcNotificationMessage, type JsonRpcRequestMessage } from "./jsonrpc";
 
 function harness(): { requests: AcpClientRequests; sent: JsonRpcRequestMessage[] } {
   const sent: JsonRpcRequestMessage[] = [];
@@ -84,4 +84,31 @@ describe("AcpClientRequests", () => {
     expect(outcome.kind).toBe("closed");
     expect(requests.pendingCount).toBe(0);
   });
+});
+
+// External child channel §7.3: a child's permission request keryx withdraws (timeout, child stopped) must close
+// the dialog it raised, so the client is told with `$/cancel_request`. Before, `cancel` settled it only locally.
+test("withdraw settles one request as closed and tells the client with $/cancel_request; a crossing answer is dropped quietly", async () => {
+  const sent: JsonRpcRequestMessage[] = [];
+  const notices: JsonRpcNotificationMessage[] = [];
+  let n = 0;
+  const requests = new AcpClientRequests({ send: (m) => void sent.push(m), notify: (m) => void notices.push(m), idSeq: () => `${n++}` });
+  const withdrawn = requests.request("session/request_permission", { sessionId: "s1" });
+  const other = requests.request("session/request_permission", { sessionId: "s1" });
+  const id = String(sent[0]!.id);
+
+  expect(requests.withdraw(id, "the child was stopped")).toBe(true);
+  expect(await withdrawn).toEqual({ kind: "closed", reason: "the child was stopped" });
+  expect(notices).toEqual([{ jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: id } }]);
+  expect(requests.pendingCount).toBe(1);
+
+  // The client's answer was already on its way: claimed (not unsolicited), once.
+  expect(requests.resolve(successResponse(id, { outcome: { outcome: "cancelled" } }))).toBe(true);
+  expect(requests.resolve(successResponse(id, { outcome: { outcome: "cancelled" } }))).toBe(false);
+  // Nothing pending under that id any more: nothing is sent.
+  expect(requests.withdraw(id, "again")).toBe(false);
+  expect(notices).toHaveLength(1);
+
+  requests.resolve(successResponse(sent[1]!.id, { ok: true }));
+  expect(await other).toEqual({ kind: "result", result: { ok: true } });
 });

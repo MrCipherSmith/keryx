@@ -44,10 +44,11 @@ export async function reportSchemaFor(cli: ReportSchemaCli): Promise<Record<stri
  * Validate a report a CLI returned under its derived form, against the
  * canonical schema and the brief. For codex the nulls its strict form forces
  * onto optional properties are removed first, so the canonical schema is
- * judging the report and not the transport.
+ * judging the report and not the transport. `rawText` is what an invalid result
+ * carries (the turn's whole answer); it defaults to the value as JSON.
  */
-export async function validateCliReport(value: unknown, cli: ReportSchemaCli, expect: ReportExpectations): Promise<ReportResult> {
-  if (cli !== "codex") return validateReportValue(value, expect);
+export async function validateCliReport(value: unknown, cli: ReportSchemaCli, expect: ReportExpectations, rawText?: string): Promise<ReportResult> {
+  if (cli !== "codex") return validateReportValue(value, expect, rawText);
   const canonical = await loadChildSchema("child-report");
-  return validateReportValue(dropOptionalNulls(value, canonical), expect);
+  return validateReportValue(dropOptionalNulls(value, canonical), expect, rawText);
 }

@@ -199,3 +199,32 @@ describe("a gated codex child (§2.4)", () => {
     expect(entry).toMatchObject({ name: "codex-1", agent: "codex-cli", tier: "gated", state: "idle" });
   }, T);
 });
+
+describe("a codex child's report through the channel (§5.7, AC28)", () => {
+  test("a final answer with null in an optional field, as codex's strict form allows, is a valid report", async () => {
+    const r = await tempRepo();
+    cleanups.push(r.cleanup);
+    // `evidence` is optional in the canonical schema; codex's strict form makes it required and nullable.
+    const withNull = report("NEEDS_CONTEXT", {
+      acceptance: [
+        { id: "AC1", status: "partial", evidence: null },
+        { id: "AC2", status: "not_started", evidence: null },
+      ],
+    });
+    const spawn = replayCodexAppServer(() => ({ wire: `${WIRE}/app-server-two-turns.wire.jsonl`, transform: compose(placeIn(r.root), finalAnswers(JSON.stringify(withNull))) }));
+    const h = harness(r.root, {
+      spawn,
+      permissions: createChildPermissionGate(fakeClient(() => ALLOW)),
+      adapterFor: (id) => childAdapterFor(id, UNVERIFIED),
+      config: testConfig({ isolation: "shared" }),
+    });
+    const started = await h.channel.start({ runtime: { kind: "external", agent: "codex", managed: true }, brief: BRIEF, workerId: "run-codex-null" });
+    expect(started.ok).toBe(true);
+    await h.channel.settled();
+    const envelope = h.fleet.flatMap((e) => (e.kind === "upsert" && e.envelope !== undefined ? [e.envelope] : [])).at(-1);
+    expect(envelope?.report_errors).toBeUndefined();
+    expect(envelope?.report_valid).toBe(true);
+    // The nulls are dropped, not carried into the canonical report.
+    expect(envelope?.report?.acceptance[0]).toEqual({ id: "AC1", status: "partial" });
+  }, T);
+});

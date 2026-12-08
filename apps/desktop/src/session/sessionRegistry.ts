@@ -1,3 +1,4 @@
+import { isChildPermissionParams } from "./children";
 import type { RoutedUpdate } from "./reducer";
 import type { TelegramTurn } from "./telegramSession";
 
@@ -24,6 +25,11 @@ export class SessionRegistry<Turn = unknown> {
   /** The running prompt turn of each session that has one. */
   readonly turns = new Map<string, Turn>();
   readonly telegramTurns = new Map<string, TelegramTurn>();
+  /**
+   * Sessions running a wake turn keryx started by itself for child messages (`_keryx/child_wake` with
+   * `started: true`, until the one with `finished: true`): a running turn like any other.
+   */
+  readonly wakeTurns = new Set<string>();
   /** `_keryx/command` requests in flight per session: keryx may ask a question while one runs. */
   readonly commands = new Map<string, number>();
   /**
@@ -50,6 +56,7 @@ export class SessionRegistry<Turn = unknown> {
     this.loading.clear();
     this.turns.clear();
     this.telegramTurns.clear();
+    this.wakeTurns.clear();
     this.commands.clear();
     this.heldForCaller.clear();
     this.creating = 0;
@@ -167,15 +174,33 @@ export class SessionRegistry<Turn = unknown> {
   }
 
   /**
+   * `_keryx/child_wake` (child channel §6.3): `started: true` opens a wake turn of a held session, the notice with
+   * `finished: true` ends it. Returns true when a wake turn ended, so its dialogs can go as any turn's do.
+   */
+  childWake(w: { sessionId: string; started: boolean; finished?: boolean }): boolean {
+    if (w.finished) return this.wakeTurns.delete(w.sessionId);
+    if (w.started && this.held.has(w.sessionId)) this.wakeTurns.add(w.sessionId);
+    return false;
+  }
+
+  /** Whether the session runs a turn: this client's, a Telegram line's or a wake turn keryx started. */
+  hasTurn(sessionId: string): boolean {
+    return this.turns.has(sessionId) || this.telegramTurns.has(sessionId) || this.wakeTurns.has(sessionId);
+  }
+
+  /**
    * A permission or ask_user request may raise a dialog only for a session this window holds and
    * that has a turn running or a command in flight (a command such as /delegate asks mid-request).
-   * Anything else — no string sessionId, an unknown or released session, a session doing neither —
-   * is answered "cancelled" (fail closed). Returns the session, or null.
+   * A managed child's permission request (child channel §2.4: `rawInput.child` names it) is the
+   * exception: a child works in the background, so it is admitted whenever the session is held,
+   * whatever its parent is doing. Anything else — no string sessionId, an unknown or released
+   * session, a session doing neither — is answered "cancelled" (fail closed). Returns the session, or null.
    */
   admit(params: unknown): string | null {
     const sid = (params as { sessionId?: unknown } | null | undefined)?.sessionId;
-    if (typeof sid !== "string") return null;
-    if (!this.held.has(sid) || !(this.turns.has(sid) || this.telegramTurns.has(sid) || this.commands.has(sid))) return null;
+    if (typeof sid !== "string" || !this.held.has(sid)) return null;
+    if (isChildPermissionParams(params)) return sid;
+    if (!(this.hasTurn(sid) || this.commands.has(sid))) return null;
     return sid;
   }
 
@@ -183,6 +208,7 @@ export class SessionRegistry<Turn = unknown> {
   release(sessionId: string): boolean {
     this.turns.delete(sessionId);
     this.telegramTurns.delete(sessionId);
+    this.wakeTurns.delete(sessionId);
     this.commands.delete(sessionId);
     this.heldForCaller.delete(sessionId);
     return this.held.delete(sessionId);
