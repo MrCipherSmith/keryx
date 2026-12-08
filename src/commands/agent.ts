@@ -2148,7 +2148,8 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "- web_search uses the engine named in the result's `Provider:` line (DuckDuckGo unless the user selected another via /search-provider and /search-connect). You cannot switch providers — ask_user cannot change them. If Provider is not duckduckgo and the hits are unrelated to the query, tell the user to run `/search-connect duckduckgo` once and stop. Do not rephrase the query, guess URLs, or claim you switched engines.\n" +
     "- ALWAYS pass every required field in the tool JSON (e.g. search_code needs " +
     (offered("read_wiki") ? "`pattern`, read_wiki needs `path`, wiki_ask needs `question`). " : "`pattern`, read_file needs `path`). ") +
-    "Never call a tool with an empty object.\n" +
+    "Never call a tool that has required fields with an empty object; a tool whose input has no fields at all " +
+    "(get_cwd, child_list) is called with `{}`.\n" +
     locateRule +
     "- read_file returns a bounded window starting at `start_line` (default 1). A large file " +
     "is read by paging: its truncation notice names the start_line to continue from, and a " +
