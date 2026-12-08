@@ -1,9 +1,10 @@
 # Hub session sync, shared metaproject and phone client
-Version: 0.3.2
+Version: 0.3.3
 
 Status: spec ready — all owner decisions settled 2026-12-07; implementation started; phase P2b is merged into the package branch, nothing is released. Each phase is its own Flow.
 Phase P2b (outbox, sender, commands, client reactions) is merged into the package branch `docs/hub-session-sync` (pull request 1396, merge commit f6c2e822a); it is not released.
 Phase P4b (the session library of the Hub web application: list, read-only transcript, visibility control and delete for the owner, and the statement of who can read synced history in the web application) is implemented in a pull request into the package branch; it is not merged and not released. It does not deliver the `keryx hub status` sentence (assigned to P3) or a link from a live shell to its stored copy, and AC-32 is not proven in it; see specification section 7.2.
+Phase P5 (Web Push: the Hub's key pair, device subscriptions, the sender with its endpoint policy, the triggers with the presence hold-back, and the notifications page of the Hub web application) is implemented in a pull request into the package branch; it is not merged and not released. Delivery to a real phone or a real push service and any browser other than Chrome are not proven; see specification section 9.2 and the implementation plan.
 
 ## Purpose
 

@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — implementation plan
-Version: 0.2.2
+Version: 0.2.3
 
 Status: spec ready; implementation started 2026-12-07. Each phase is its own
 Flow, initialized when it starts, and lands as its own pull request into the
@@ -19,6 +19,20 @@ independently of live shares, the end-to-end case (a real shell live-sharing
 with sync on, then ending) was not run, and the link from a live shell to its
 stored session is left to the phase that gives a live share a Hub session
 identifier (P6). See specification section 7.2.
+
+Phase P5 (Web Push) is implemented in a pull request into the package branch; it
+is not merged and not released. It delivers AC-21, AC-22 and AC-23: the Hub's
+own key pair and the subscription routes (`/hub/v1/push`, see protocol.md), the
+sender with its endpoint policy, the triggers and the presence hold-back on the
+Hub, the notifications page and presence reports in the Hub web application,
+and the push and notification-click handlers of the service worker. It adds no
+dependency: the Web Push cryptography uses `node:crypto`. The decisions taken
+where the specification was silent are in specification section 9.2. What is not
+proven: delivery to a real phone and to any real push service, because the tests
+call a local push endpoint and never a vendor's service; any browser other than
+Chrome; and the limits P4a recorded, which still hold: a proxy that rewrites
+assets blocks service worker installation, and the live deployment's edge has no
+WebSocket upgrade. The owner trial on a phone (V12) is pending.
 
 ## Order and dependencies
 

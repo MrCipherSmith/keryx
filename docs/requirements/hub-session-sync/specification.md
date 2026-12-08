@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.3.3
+Version: 0.3.4
 
 Status: spec ready; implementation started 2026-12-07. Every surface below is
 planned until the phase that delivers it is merged. Statements about
@@ -646,6 +646,72 @@ them from the cache must require `approval` to be `accepted`.
   locally or in an open Hub page, within a short configured window.
 - Answering an approval always happens inside the authenticated application,
   never from a notification action.
+
+Delivery state: phase P5 implements this section in a pull request into the
+package branch. It is not merged and not released. The wire contract is in
+[protocol.md](protocol.md), section "Push notifications". The requirements above
+and AC-21 to AC-23 are unchanged. The decisions below fill what the section left
+open; they describe what P5 does.
+
+- Recipients. A live shell has no owner in the Hub, so "a session the principal
+  may control" is read as: every person who holds a subscription, whose role,
+  read from the roles file at the moment of sending, is operator, and who can
+  open the project. A reviewer, a person removed from the roles file, a shared
+  token and an agent receive nothing. Narrowing a push to the owner of the
+  session needs the link between a live shell and its Hub session that P6b
+  builds.
+- Endpoint policy. The endpoint comes from the browser, so it is an address the
+  Hub is asked to call. Only `https`, the default port, no user information, and
+  a host equal to or under a known push service host or one the administrator
+  added are accepted, at subscribe time and again at send time. Redirects are not
+  followed.
+- Local activity. The live-share protocol carries no input time, so the Hub
+  infers it. A turn that starts with no Hub-delivered message waiting to start it,
+  and an approval that disappears with no Hub-delivered answer, were done at the
+  terminal. Either marks the shell as locally active at that moment and holds
+  back pushes for that shell, for every recipient, until the window ends; the Hub
+  cannot tell who sat at the terminal. A session started from the Hub has no
+  terminal.
+- Presence in a Hub page. The page reports presence only while a session view is
+  mounted and the document is visible: at once, then every 20 seconds, and again
+  when the document becomes visible. The Hub keeps it in memory.
+- Window. The hold-back window is 60 seconds by default
+  (`KERYX_HUB_PUSH_PRESENCE_SECONDS`); 0 turns the hold-back off and every
+  trigger notifies.
+- One push per trigger means one per subscribed device of each recipient. An
+  unchanged repeat of a machine update sends nothing. An approval is identified by
+  its id; a shell whose first update already carries an approval counts as having
+  started waiting. When one update starts both an approval and a question, the
+  approval push is sent.
+- Share lost. A busy live shell that the Hub removes because its heartbeat
+  expired. A shell the terminal removes itself is an unshare, not a loss. Shells
+  held in memory when the Hub restarts are gone without a push.
+- Sessions started from the Hub. An approval request that arrives with status
+  waiting sends `approval-waiting`. A run that reaches `succeeded`, `failed` or
+  `cancelled` through a machine event sends `turn-finished`. Replayed events and
+  endings decided by the Hub send nothing.
+- No retry. A failed delivery is counted and not repeated, and nothing is kept on
+  disk; a push is a hint and the application shows the state. At most 256
+  messages wait in memory, and beyond that the oldest is dropped. A subscription
+  the push service reports gone (404 or 410) is removed.
+- Key storage. The Hub's key pair is a row in the Hub database, like the
+  existing generated secret, so a Hub backup holds it. It is generated the first
+  time it is needed. Restoring an older backup, or losing the database, makes
+  every subscription useless and people enable notifications again.
+- Notification text. Fixed for each type, in English or Russian by the locale the
+  device recorded when it subscribed. It has no title taken from a session, no
+  machine name and no project name.
+- Sign-out. An explicit sign-out removes the subscription of the device first,
+  as far as the request succeeds. An expired sign-in does not: the phone would
+  stop notifying every 12 hours.
+- Subscription rotation. There is no `pushsubscriptionchange` handler. When the
+  page opens with permission granted and holds a browser subscription the Hub
+  does not list, it registers it again.
+
+Not proven in P5: delivery to a real phone and to any real push service, since
+the tests call a local push endpoint; any browser other than Chrome; and the
+limits recorded for P4a, a proxy that rewrites assets blocks service worker
+installation and the live deployment's edge has no WebSocket upgrade.
 
 ### 9.3 Desktop sessions and Telegram
 

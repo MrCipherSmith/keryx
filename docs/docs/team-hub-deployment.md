@@ -231,7 +231,7 @@ The installer schedules `hubctl backup --quiet` at 03:17 server time (skip it wi
 
 - **Kept on the server:** the 14 newest daily backups in `backups/daily/` and the 8 newest weekly ones in `backups/weekly/` (one per ISO week, the last of that week). Change the counts with `KERYX_HUB_BACKUP_DAILY` and `KERYX_HUB_BACKUP_WEEKLY` in `secrets/hub.env`.
 - **They are on the same machine as the data.** A lost disk loses both. Copy `backups/` somewhere else on a schedule you own.
-- They hold every project's content and the Hub's session records, though not the tokens. Files are mode 0600. The safety backups an upgrade, restore or rollback takes (`upgrade-*`, `pre-restore-*`, `pre-rollback-*`, full copies of the volume) are kept: the three newest, the explicitly referenced pre-upgrade backup needed by `rollback --restore-data`, and **any younger than 14 days however many there are**, because the newest can be the only copy of the newest data. They are the big ones; remove older ones yourself when disk gets tight. `manual-*` backups are never pruned.
+- They hold every project's content, the Hub's session records and, when notifications are enabled, the Hub's notification key pair and its device subscriptions, though not the tokens. Files are mode 0600. The safety backups an upgrade, restore or rollback takes (`upgrade-*`, `pre-restore-*`, `pre-rollback-*`, full copies of the volume) are kept: the three newest, the explicitly referenced pre-upgrade backup needed by `rollback --restore-data`, and **any younger than 14 days however many there are**, because the newest can be the only copy of the newest data. They are the big ones; remove older ones yourself when disk gets tight. `manual-*` backups are never pruned.
 - An online backup holds the database in the Hub container's memory (limit 512 MB). Above about 150 MB `hubctl backup` refuses; use `hubctl backup --offline`, which stops the Hub and saves the whole volume as `backups/manual-<time>/hub-data.tar`.
 
 Restore:
@@ -259,6 +259,39 @@ cp current/compose.access.example.yaml compose.override.yaml
 ```
 
 The issuer and audience come from `CF_ACCESS_TEAM` and `CF_ACCESS_AUD` in `secrets/hub.env` (the values you gave the installer). To turn SSO off again, delete `compose.override.yaml` and run `hubctl up`; sign-in by operator token keeps working in both states.
+
+## Notifications
+
+The Hub can send a notification to the phone or browser of a person who signs in under their own account, when a session waits for an approval or a question, when a turn finishes, or when a live share is lost. It is the Web Push standard: the Hub encrypts a small message and posts it to the push service of the person's browser, and the browser wakes the web application's service worker.
+
+What it needs:
+
+- An `https` public origin. `KERYX_HUB_PUBLIC_ORIGIN` must be an `https:` origin, which the `https` and `cloudflare` modes set. In `local` mode the origin is empty, and the web application shows that notifications are not available on this Hub.
+- A per-person sign-in. A person enables notifications on the notifications page of the web application after signing in under their own account, which is the Cloudflare SSO overlay above. A sign-in with the operator token or the reviewer token is shared and cannot enable them. Only people whose role in the roles file is operator, and who can open the project, are notified.
+- Settings in `secrets/hub.env`, applied with `hubctl up`:
+
+| Variable | Default | Accepted values |
+|---|---|---|
+| `KERYX_HUB_PUSH_ENABLED` | `true` | `true` or `false`. With `false` the Hub sends nothing and accepts no new subscription. |
+| `KERYX_HUB_PUSH_PRESENCE_SECONDS` | `60` | An integer from 0 to 3600. A notification is held back for a session that someone is looking at in the web application, or used at the terminal, within this many seconds. 0 turns the hold-back off. |
+| `KERYX_HUB_PUSH_ENDPOINT_HOSTS` | empty | Comma-separated host names or `*.suffix` entries, added to the built-in list below. A name matches that host and the hosts under it; `*.suffix` matches the hosts under the suffix. |
+
+A value the Hub cannot read stops it at start with a message naming the variable.
+
+**Outbound access.** The Hub calls the push service of each subscribed browser over `https` on port 443. A subscription is accepted only when its host is, or is under, one of these:
+
+- `fcm.googleapis.com`
+- `updates.push.services.mozilla.com`
+- `notify.windows.com`
+- `push.apple.com`
+
+Add a host with `KERYX_HUB_PUSH_ENDPOINT_HOSTS` when a browser uses another push service. A server behind an egress firewall must allow these hosts, or its notifications fail without any other sign: a failed delivery is counted and not retried, and the application still shows the state. The Hub does not follow redirects and does not read the push service's reply body.
+
+**The key pair and backups.** The Hub generates its own key pair the first time the notifications page asks for it, when push is available, and keeps it, with every subscription, in its database. A backup of the database therefore holds the private key and the endpoints; handle it like the other contents of `backups/`. Restoring an older backup, or losing the database, gives the Hub a different key pair or an older list, and the subscriptions on people's devices stop working: each person enables notifications again on the notifications page. A person can also remove a device there at any time, and a push service that reports a subscription gone makes the Hub remove it.
+
+**What a notification contains.** A fixed sentence for its kind (approval waiting, question waiting, turn finished, live share lost) in English or Russian, by the language the device had when it subscribed. It carries no session title, no machine name, no project name and no conversation text; the message itself holds only the kind, the project id and the session id. Opening it leads into the web application, which asks for the person's sign-in; an approval is answered there and never from the notification.
+
+**Limits.** Delivery to a real phone through a push service has not been verified by the project's tests, which use a local push endpoint. Only Chrome is covered. A proxy that rewrites assets prevents the service worker from installing, so a browser behind one gets no notifications. Separately, the edge of some deployments does not pass WebSocket upgrades, which affects the live views of the web application.
 
 ## What is not offered
 
