@@ -11,13 +11,66 @@
   "title": "Hub session sync P3: restore (list, pull, share, forget, origin note, git comparison, From Hub picker, hub status statement)",
   "status": "in-progress",
   "createdAt": "2026-12-08T06:41:00.556Z",
-  "updatedAt": "2026-12-08T08:08:53.777Z",
+  "updatedAt": "2026-12-08T10:55:50.865Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-08T10:52:19.657Z",
+      "note": "ran green on head a10b3cd50: bun test src/session/sync/restore-integration.test.ts"
+    },
+    "AC2": {
+      "at": "2026-12-08T10:52:20.214Z",
+      "note": "ran green on head a10b3cd50: bun test src/harness/provider/restore-replay-cases.test.ts src/session/restored-history.test.ts"
+    },
+    "AC3": {
+      "at": "2026-12-08T10:52:21.864Z",
+      "note": "ran green on head a10b3cd50: bun test src/session/sync/restore-note.test.ts"
+    },
+    "AC4": {
+      "at": "2026-12-08T10:52:23.726Z",
+      "note": "ran green on head a10b3cd50: bun test src/session/sync/restore.test.ts src/commands/sessions-hub.test.ts"
+    },
+    "AC5": {
+      "at": "2026-12-08T10:52:25.267Z",
+      "note": "ran green on head a10b3cd50: bun test src/commands/sessions-hub.test.ts"
+    },
+    "AC6": {
+      "at": "2026-12-08T10:52:26.218Z",
+      "note": "ran green on head a10b3cd50: bun test src/session/sync/restore-integration.test.ts src/session/sync/upload-plan.test.ts"
+    },
+    "AC7": {
+      "at": "2026-12-08T10:52:28.120Z",
+      "note": "ran green on head a10b3cd50: bun test src/commands/sessions-hub.test.ts src/cli-reference-coverage.test.ts"
+    },
+    "AC8": {
+      "at": "2026-12-08T10:52:28.972Z",
+      "note": "ran green on head a10b3cd50: bun test src/session/sync/restore.test.ts"
+    },
+    "AC9": {
+      "at": "2026-12-08T10:52:33.761Z",
+      "note": "ran green on head a10b3cd50: bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts"
+    },
+    "AC10": {
+      "at": "2026-12-08T10:52:39.875Z",
+      "note": "ran green on head a10b3cd50: bun test src/acp/hub-sessions.test.ts src/acp/shell-profile.test.ts && bun test --cwd apps/desktop src/session/hubSessions.test.ts src/session/HubSessionsGroup.dom.test.tsx"
+    },
+    "AC11": {
+      "at": "2026-12-08T10:52:43.175Z",
+      "note": "ran green on head a10b3cd50: bun test src/hub/status.test.ts src/hub/session-sync-mode.test.ts"
+    },
+    "AC12": {
+      "at": "2026-12-08T10:55:44.082Z",
+      "note": "ran green on head a10b3cd50: bun test src/lib/import-policy.live.test.ts src/shell-source-audits.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts scripts/package-team-hub.test.ts src/cli-reference-coverage.test.ts && bun --no-env-file scripts/verify-native-coverage.ts --check"
+    },
+    "AC13": {
+      "at": "2026-12-08T10:55:50.495Z",
+      "note": "judged by the agent, not by a person: implementation-plan.md names P3 for restore and the hub status sentence; specification 7.3 records the decisions and what was not verified; docs:check and wiki validate pass"
+    }
+  },
   "pr": {
     "url": null
   },
@@ -79,7 +132,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -87,7 +140,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review-orchestrator round plus three independent delta rounds; last two rounds clean of blockers and majors; PR 1407 updated"
     },
     {
       "id": "T5",
@@ -523,6 +578,76 @@
       "at": "2026-12-08T08:08:53.777Z",
       "event": "task-done",
       "detail": "T14: Verify: typecheck, lint, docs check, guards, native coverage inventory, related tests"
+    },
+    {
+      "at": "2026-12-08T10:52:19.657Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: ran green on head a10b3cd50: bun test src/session/sync/restore-integration.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:20.214Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: ran green on head a10b3cd50: bun test src/harness/provider/restore-replay-cases.test.ts src/session/restored-history.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:21.864Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: ran green on head a10b3cd50: bun test src/session/sync/restore-note.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:23.726Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: ran green on head a10b3cd50: bun test src/session/sync/restore.test.ts src/commands/sessions-hub.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:25.267Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: ran green on head a10b3cd50: bun test src/commands/sessions-hub.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:26.218Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: ran green on head a10b3cd50: bun test src/session/sync/restore-integration.test.ts src/session/sync/upload-plan.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:28.120Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: ran green on head a10b3cd50: bun test src/commands/sessions-hub.test.ts src/cli-reference-coverage.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:28.972Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: ran green on head a10b3cd50: bun test src/session/sync/restore.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:33.761Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: ran green on head a10b3cd50: bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:39.876Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: ran green on head a10b3cd50: bun test src/acp/hub-sessions.test.ts src/acp/shell-profile.test.ts && bun test --cwd apps/desktop src/session/hubSessions.test.ts src/session/HubSessionsGroup.dom.test.tsx (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:52:43.175Z",
+      "event": "ac-confirmed",
+      "detail": "AC11: ran green on head a10b3cd50: bun test src/hub/status.test.ts src/hub/session-sync-mode.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:55:44.082Z",
+      "event": "ac-confirmed",
+      "detail": "AC12: ran green on head a10b3cd50: bun test src/lib/import-policy.live.test.ts src/shell-source-audits.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts scripts/package-team-hub.test.ts src/cli-reference-coverage.test.ts && bun --no-env-file scripts/verify-native-coverage.ts --check (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-08T10:55:50.496Z",
+      "event": "ac-confirmed",
+      "detail": "AC13: judged by the agent, not by a person: implementation-plan.md names P3 for restore and the hub status sentence; specification 7.3 records the decisions and what was not verified; docs:check and wiki validate pass (signed: agent (no human signature) [stated])"
+    },
+    {
+      "at": "2026-12-08T10:55:50.865Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
@@ -578,5 +703,150 @@
     "AC13": {
       "kind": "judged"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-08T10:52:19.657Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:20.214Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:21.864Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:23.726Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:25.267Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:26.218Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:28.120Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:28.972Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:33.761Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:39.875Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:52:43.175Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC11",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:55:44.082Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC12",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    },
+    {
+      "at": "2026-12-08T10:55:50.495Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent (no human signature)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC13",
+      "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be"
+    }
+  ]
 }
