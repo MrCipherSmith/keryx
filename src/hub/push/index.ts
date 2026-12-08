@@ -3,6 +3,7 @@ import { PUSH_PRESENCE_SECONDS_DEFAULT, PUSH_PRESENCE_SECONDS_MAX, type PushConf
 import { isEndpointHostEntry } from "./endpoint-policy";
 import { createPushHttp } from "./http";
 import type { PushKeyRepository } from "./keys";
+import { createPushNotifier } from "./notifier";
 import { createPushSender, type PushCounters, type PushFetch } from "./sender";
 import type { PushOwner, PushSubscriptionRepository } from "./subscriptions";
 import type { RandomBytes, ServerKeys } from "./web-push";
@@ -50,6 +51,10 @@ type Dependencies = {
   /** The Hub's public origin, when it has one. */
   publicOrigin: string | undefined;
   dependencies: PushDependencies | undefined;
+  /** A person's principal as of now, role re-read from the roles file; throws when the person may no longer sign in. */
+  principal: (owner: PushOwner) => Principal;
+  /** May the principal open the project: it exists and is inside the principal's project list, when there is one. */
+  canOpenProject: (actor: Principal, projectId: string) => boolean;
   authenticate: (request: Request) => Promise<Identity>;
   serialized: <T>(action: () => Promise<T>) => Promise<T>;
   readJson: (request: Request, maxBytes: number) => Promise<unknown>;
@@ -58,9 +63,10 @@ type Dependencies = {
 };
 
 /**
- * The Hub side of Web Push: the device routes, the key pair and the sender.
- * Who is told about what (triggers, recipients by role, presence) is decided
- * by the caller; this module delivers a notice to the devices of named owners.
+ * The Hub side of Web Push: the device routes, the key pair, the sender and
+ * the notifier. The caller reports what happened to a session (`trigger`) and
+ * that a shell is in use at its terminal (`locallyActive`); who is told, by
+ * role, project and presence, is decided here.
  */
 export function createHubPush(input: Dependencies) {
   const { keys, subscriptions, config, publicOrigin, authenticate, serialized, readJson, respond, now } = input;
@@ -79,8 +85,17 @@ export function createHubPush(input: Dependencies) {
     ...(input.dependencies?.randomBytes ? { randomBytes: input.dependencies.randomBytes } : {}),
     now,
   });
+  const owners = (): PushOwner[] => subscriptions.owners();
+  /** Queues the notice for every device of the named owners and returns at once. Sends nothing while push is unavailable. */
+  const notify = (message: { ownerIds: readonly string[]; notice: PushNotice }): void => {
+    if (stopped || !availability().available) return;
+    const ids = [...new Set(message.ownerIds)].flatMap((ownerId) => subscriptions.list(ownerId).map((subscription) => subscription.id));
+    sender.send(ids, message.notice);
+  };
+  const notifier = createPushNotifier({ owners, notify, principal: input.principal, presenceSeconds: config.presenceSeconds, now });
   const http = createPushHttp({
     subscriptions, endpointHosts: config.endpointHosts, authenticate, serialized, readJson, respond, now,
+    canOpenProject: input.canOpenProject, present: notifier.present,
     available: () => availability().available,
     config: (): PushConfigResponse => { const state = availability(); return state.available ? { available: true, publicKey: serverKeys().publicKey } : state; },
   });
@@ -88,18 +103,15 @@ export function createHubPush(input: Dependencies) {
   return {
     handle: http.handle,
     availability,
-    /** The presence window the caller applies; 0 turns suppression off. */
+    /** The presence window; 0 turns suppression off. */
     presenceSeconds: config.presenceSeconds,
     /** Every person who holds a device, once, with the identity to rebuild their principal from. */
-    owners(): PushOwner[] {
-      return subscriptions.owners();
-    },
-    /** Queues the notice for every device of the named owners and returns at once. Sends nothing while push is unavailable. */
-    notify(message: { ownerIds: readonly string[]; notice: PushNotice }): void {
-      if (stopped || !availability().available) return;
-      const ids = [...new Set(message.ownerIds)].flatMap((ownerId) => subscriptions.list(ownerId).map((subscription) => subscription.id));
-      sender.send(ids, message.notice);
-    },
+    owners,
+    notify,
+    /** Something happened to a session: tells everyone who may control it, except who is looking at it. Returns at once and never throws. */
+    trigger: notifier.trigger,
+    /** Somebody is working at the terminal of this live shell: its pushes are held back for everyone for one presence window. */
+    locallyActive: notifier.locallyActive,
     /** Queues the notice for the named subscriptions and returns at once. */
     sendTo(subscriptionIds: readonly string[], notice: PushNotice): void {
       if (stopped || !availability().available) return;

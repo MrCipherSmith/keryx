@@ -143,7 +143,15 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     ...workRepositories.map(repository => repository.github?.token ?? ''),
     request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '', sessionKey(request) ?? '',
   ];
-  const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
+  const push = createHubPush({ keys: store.push.keys, subscriptions: store.push.subscriptions, config: resolvePushConfig(config.push), publicOrigin: config.publicOrigin, dependencies: config.pushDependencies, authenticate, serialized, readJson, respond: json, now,
+    // A push goes to whoever may control the session now: the role is read again for every trigger, as for a personal token.
+    principal: (owner) => accessPrincipal({ issuer: owner.issuer, subject: owner.subject, email: owner.email, expiresAt: Number.MAX_SAFE_INTEGER }),
+    canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && (!actor.projectIds || actor.projectIds.includes(projectId)) });
+  const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,
+    observers: { now,
+      liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }), localActivity: (event) => push.locallyActive(event.shellId) },
+      sessionTransition: (event) => push.trigger({ type: event.type, kind: "session", projectId: event.projectId, id: event.sessionId }) },
+    workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
     transportAllowed(request) { const origin = new URL(config.publicOrigin ?? request.url); return origin.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(origin.hostname); },
     async human(request) { const identity = await authenticate(request); if (!identity.cookie || identity.actor.kind !== "human") fail(403, "human-session-required", "Current human browser session required"); const key = sessionKey(request); if (!key) fail(401, "unauthorized", "Session required"); return { actor: identity.actor, sessionDigest: sha256(key) }; },
     authorityValid(auth, projectId, readOnly = false) {
@@ -168,7 +176,6 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   }, 60 * 60 * 1000);
   retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
-  const push = createHubPush({ keys: store.push.keys, subscriptions: store.push.subscriptions, config: resolvePushConfig(config.push), publicOrigin: config.publicOrigin, dependencies: config.pushDependencies, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
   async function externalDelivery(request: Request, path: string[], body: unknown, key: string, digest: string): Promise<Response> {
     const actor = (await authenticate(request)).actor;

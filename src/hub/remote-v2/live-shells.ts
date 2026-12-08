@@ -163,7 +163,7 @@ function parseUpdate(value: unknown): LiveShellUpdate {
 }
 
 type Lease = { generation: object; actor: string; clientId: string; expiresAt: number };
-type Operation = { actor: string; digest: string; delivery: LiveShellDelivery; offered: boolean };
+type Operation = { actor: string; digest: string; delivery: LiveShellDelivery; offered: boolean; approvalId?: string };
 type Pending = {
   command: LiveShellCommand;
   authority: HumanAuthority;
@@ -184,7 +184,32 @@ type LiveShell = {
   operations: Map<string, Operation>;
   outputOperations: Operation[];
   pending?: Pending;
+  /** A message sent through the Hub was applied since the last turn ended: the next turn to start is the Hub's. */
+  hubMessageApplied?: boolean;
+  /** The approval the last applied answer sent through the Hub was for. */
+  hubAnsweredApprovalId?: string;
 };
+
+/** What a person waiting on a live shell wants to hear about. */
+export type LiveShellTransition = {
+  type: "approval-waiting" | "question-waiting" | "turn-finished" | "share-lost";
+  projectId: string;
+  shellId: string;
+};
+/**
+ * Told what happens to live shells, as it happens. Calls are synchronous, on
+ * the path of the machine's poll, after the shell's state is updated: an
+ * implementation returns at once and does not throw.
+ */
+export type LiveShellObserver = {
+  /** The shell started waiting for an approval or a question, its turn finished, or its share was lost while a turn ran. */
+  transition(event: LiveShellTransition): void;
+  /** A turn started or an approval was answered with nothing sent through the Hub: somebody is at the terminal. */
+  localActivity(event: { projectId: string; shellId: string }): void;
+};
+/** The part of a shell's state the next update is compared with. */
+type Observed = { busy: boolean; approvalId: string | undefined; phase: LiveShellContext["phase"] };
+const observed = (shell: LiveShell): Observed => ({ busy: shell.summary.busy, approvalId: shell.context?.approval?.id, phase: shell.context?.phase });
 const actorKey = (auth: HumanAuthority) => sha256(JSON.stringify([auth.actor.id, auth.sessionDigest]));
 
 function parseCommand(action: string, args: Record<string, unknown>, id: string): LiveShellCommand {
@@ -238,8 +263,11 @@ function discardPending(shell: LiveShell, pending: Pending): void {
 export function createLiveShells(
   ports: Pick<RemotePorts, "store" | "authorityValid">,
   online: (id: string) => boolean,
+  options: { observer?: LiveShellObserver; now?: () => number } = {},
 ) {
   const shells = new Map<string, LiveShell>();
+  const { observer } = options;
+  const clock = options.now ?? Date.now;
 
   function visible(shell: LiveShell, projectId: string): boolean {
     if (shell.projectId !== projectId || !online(shell.machineId)) return false;
@@ -247,10 +275,12 @@ export function createLiveShells(
     return !!machine && !machine.revoked && machine.projectIds.includes(projectId);
   }
   function expire() {
-    const now = Date.now();
+    const now = clock();
     for (const [id, shell] of shells) {
       if (now - shell.heartbeatAt >= limits.heartbeatMs) {
         shells.delete(id);
+        // A terminal that went silent in the middle of a turn: the share is lost. An idle one just ended.
+        if (shell.summary.busy) observer?.transition({ type: "share-lost", projectId: shell.projectId, shellId: id });
         continue;
       }
       if (shell.lease && shell.lease.expiresAt <= now) delete shell.lease;
@@ -266,6 +296,29 @@ export function createLiveShells(
     expire();
     return [...shells.values()].some(shell => shell.machineId === machineId &&
       shell.projectId === projectId && shell.summary.checkoutId === checkoutId);
+  }
+
+  /**
+   * Compares the shell's state before and after one update and reports what
+   * changed. `applied` is the command this update acknowledged as applied.
+   * A new shell has no state before: one that is already busy did not start a turn here.
+   */
+  function report(shell: LiveShell, shellId: string, before: Observed | undefined, applied: Operation | undefined): void {
+    if (!observer) return;
+    const after = observed(shell);
+    const target = { projectId: shell.projectId, shellId };
+    const finished = before?.busy === true && !after.busy;
+    if (finished) shell.hubMessageApplied = false;
+    if (applied?.delivery.kind === "message") shell.hubMessageApplied = true;
+    if (applied?.approvalId !== undefined) shell.hubAnsweredApprovalId = applied.approvalId;
+    const startedLocally = before?.busy === false && after.busy && !shell.hubMessageApplied;
+    if (after.busy) shell.hubMessageApplied = false;
+    const answeredLocally = before?.approvalId !== undefined && before.approvalId !== after.approvalId && shell.hubAnsweredApprovalId !== before.approvalId;
+    // First: what follows in this update is then already known to happen in front of somebody.
+    if (startedLocally || answeredLocally) observer.localActivity(target);
+    if (after.approvalId !== undefined && after.approvalId !== before?.approvalId) observer.transition({ type: "approval-waiting", ...target });
+    else if (after.phase === "waiting-input" && before?.phase !== "waiting-input") observer.transition({ type: "question-waiting", ...target });
+    if (finished) observer.transition({ type: "turn-finished", ...target });
   }
 
   function forMachine(machine: MachineRecord, shellId: string, method: string, input: unknown): LiveShellReply {
@@ -294,6 +347,7 @@ export function createLiveShells(
     if (shell && (shell.projectId !== update.projectId || shell.summary.checkoutId !== update.checkoutId)) {
       fail(409, "payload-conflict", "Live shell cannot change its project or checkout");
     }
+    const before = shell && observed(shell);
     const summary: LiveShellSummary = {
       id: shellId, machineName: machine.displayName, checkoutId: update.checkoutId,
       title: update.title, busy: update.busy, stopTurnId: update.turnId ?? null,
@@ -307,7 +361,7 @@ export function createLiveShells(
       }
       if (shells.size >= limits.sessions) fail(429, "quota-exceeded", "Too many shared shells");
       shell = { summary, projectId: update.projectId, machineId: machine.machineId,
-        heartbeatAt: Date.now(), turnId: update.turnId, context: update.context, preview: update.preview,
+        heartbeatAt: clock(), turnId: update.turnId, context: update.context, preview: update.preview,
         messages: [], operations: new Map(), outputOperations: [] };
       shells.set(shellId, shell);
     }
@@ -315,12 +369,14 @@ export function createLiveShells(
     shell.turnId = update.turnId;
     shell.preview = update.preview;
     shell.context = update.context;
-    shell.heartbeatAt = Date.now();
+    shell.heartbeatAt = clock();
     if (update.messages) shell.messages = update.messages;
+    let applied: Operation | undefined;
     if (update.ack) {
       const operation = shell.operations.get(update.ack.id);
       if (operation?.offered && (operation.delivery.status === "pending" || operation.delivery.status === "unconfirmed")) {
         operation.delivery.status = update.ack.status;
+        if (update.ack.status === "applied") applied = operation;
         if (operation.delivery.kind === "invoke" && update.ack.output !== undefined) {
           operation.delivery.output = update.ack.output;
           shell.outputOperations.push(operation);
@@ -332,6 +388,7 @@ export function createLiveShells(
       }
       if (shell.pending?.command.id === update.ack.id) delete shell.pending;
     }
+    report(shell, shellId, before, applied);
     const pending = shell.pending;
     if (!pending) return { command: null };
     if (!commandCurrent(shell, pending.command)) {
@@ -374,7 +431,7 @@ export function createLiveShells(
     if (action === "claim" || action === "renew") {
       if (action === "renew" && !ownLease) fail(409, "controller-expired", "Live shell controller expired");
       if (shell.lease && !ownLease) fail(409, "controller-conflict", "Another client controls this shell");
-      shell.lease = { generation: ownLease?.generation ?? {}, actor, clientId, expiresAt: Date.now() + limits.controlMs };
+      shell.lease = { generation: ownLease?.generation ?? {}, actor, clientId, expiresAt: clock() + limits.controlMs };
       return { ok: true };
     }
     if (action === "release") {
@@ -394,11 +451,14 @@ export function createLiveShells(
     if (shell.pending) fail(409, "session-busy", "The shell has not confirmed the previous command");
     if (shell.operations.size >= limits.operations) fail(429, "quota-exceeded", "Share the shell again to accept more commands");
     if (!commandCurrent(shell, command)) fail(409, "stale-reference", "The requested shell action is no longer available");
-    const operation: Operation = { actor, digest, delivery: { id: operationId, kind: command.kind, status: "pending" }, offered: false };
+    const operation: Operation = {
+      actor, digest, delivery: { id: operationId, kind: command.kind, status: "pending" }, offered: false,
+      ...(command.kind === "answer-approval" ? { approvalId: command.approvalId } : {}),
+    };
     shell.operations.set(operationId, operation);
     shell.pending = {
       command, authority: auth, leaseGeneration: ownLease.generation, operation,
-      expiresAt: Date.now() + limits.deliveryMs,
+      expiresAt: clock() + limits.deliveryMs,
     };
     return { operationId };
   }
