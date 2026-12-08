@@ -14,6 +14,8 @@ import contextEn from "./context.en";
 import contextRu from "./context.ru";
 import tokensEn from "./tokens.en";
 import tokensRu from "./tokens.ru";
+import libraryEn from "./library.en";
+import libraryRu from "./library.ru";
 export const localeKey = "keryx.hub.locale";
 let language = "ru";
 try {
@@ -34,6 +36,7 @@ void i18n
         context: contextEn,
         remote: remoteEn,
         tokens: tokensEn,
+        library: libraryEn,
       },
       ru: {
         acceptance: acceptanceRu,
@@ -43,6 +46,7 @@ void i18n
         context: contextRu,
         remote: remoteRu,
         tokens: tokensRu,
+        library: libraryRu,
       },
     },
     lng: language,

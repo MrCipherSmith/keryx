@@ -1,0 +1,204 @@
+/* The session library: a list of synced sessions and one open session with its stored transcript.
+   Every block may shrink (min-width: 0) and every text may break, so a 320 px page never scrolls sideways. */
+.session-library {
+  min-width: 0;
+}
+.session-library-access {
+  max-width: 78ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--hub-muted);
+  overflow-wrap: anywhere;
+}
+.session-library-rows {
+  border-block-start: 1px solid var(--hub-border);
+}
+.session-library-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 4px;
+  border-block-end: 1px solid var(--hub-border);
+}
+.session-library-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.session-library-open {
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+  color: var(--hub-ink);
+  overflow-wrap: anywhere;
+}
+.session-library-open:hover {
+  background: var(--hub-subtle);
+}
+.session-library-open:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 1px;
+}
+.session-library-badge,
+.session-library-visibility {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--hub-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hub-muted);
+}
+.session-library-badge {
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
+}
+.session-library-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--hub-muted);
+}
+.session-library-facts > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-library-session .hub-page-heading h1 {
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.session-library-session .hub-page-heading .session-library-facts {
+  margin-block-start: 6px;
+  padding-inline: 0;
+}
+.session-library-controls,
+.session-library-control,
+.session-library-confirm {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.session-library-controls {
+  gap: 16px;
+}
+.session-library-choice,
+.session-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.session-library-choice > [aria-pressed="true"] {
+  border-color: var(--hub-accent);
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
+}
+.session-library-confirm {
+  padding: 10px 12px;
+  border: 1px solid var(--hub-border);
+  border-radius: 7px;
+  background: var(--hub-canvas);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.session-library-error,
+.session-library-more > [role="alert"] {
+  font-size: 13px;
+  color: var(--hub-danger, #b91c1c);
+  overflow-wrap: anywhere;
+}
+.session-library-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding-block-start: 12px;
+  font-size: 13px;
+}
+.session-library-more > p {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+/* The page scrolls, not a box inside it: a long history on a phone needs one scroller. */
+.session-library-transcript .session-transcript-body {
+  max-height: none;
+  min-height: 0;
+  overflow: visible;
+}
+.session-library-transcript-state {
+  padding: 12px;
+}
+.session-library-transcript .session-message-content,
+.session-library-transcript .markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-library-transcript .markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.session-library-fold {
+  min-width: 0;
+  margin-block-start: 6px;
+  border: 1px solid var(--hub-border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.session-library-fold > summary {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  cursor: pointer;
+  color: var(--hub-muted);
+  overflow-wrap: anywhere;
+}
+.session-library-fold > summary:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 1px;
+}
+/* Folded text can be long and unbroken (JSON, a path, a minified line): it wraps, and a tall block scrolls in itself. */
+.session-library-fold > pre {
+  max-height: 24rem;
+  margin: 0;
+  padding: 8px;
+  border-block-start: 1px solid var(--hub-border);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.session-library-withheld {
+  margin-block-start: 6px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--hub-muted);
+}
+/* Touch targets: the condition of the global .hub-button rule in styles.css, repeated here because this
+   stylesheet is unlayered and its own controls (the row button, the fold summaries) are not .hub-button. */
+@media (max-width: 767px), (pointer: coarse) {
+  .session-library-open {
+    display: flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .session-library-fold > summary {
+    min-height: 44px;
+  }
+  .session-library .hub-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
