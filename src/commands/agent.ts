@@ -156,6 +156,12 @@ import { renderTerminalStateBlock, writeTerminalState, type TerminalState, type 
 // Flow 393: `slate_note` writes slate.json like a Seed does, so it is durable too and is not
 // exempted from the untrusted-content floor.
 const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose", "slate_write_seed", "slate_note"]);
+/**
+ * keryx-external-child-channel D-27: the child channel's own tools (`src/acp/child-channel-tools.ts`). Text from
+ * this session's managed children does not make them ask the operator; any other untrusted content still does,
+ * and the session's permission mode applies to them as to any tool.
+ */
+export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_send", "child_stop", "child_wait", "child_list"]);
 
 /** What the shell prints when the operator interrupts a model turn. */
 const TURN_INTERRUPTED_LINE = "\n[stopped] Model turn interrupted by user.\n";
@@ -3286,6 +3292,9 @@ async function runAgentTurnCore(
   // made — a wake that announces nothing must not cost a model call.
   // Carried to `untrustedContentSeen`, declared further down, when the wake below delivers an external report.
   let externalReportAtTurnStart = false;
+  // keryx-external-child-channel D-27: a child message at turn start is untrusted, but kept apart from every other
+  // source, so the channel's own tools stay usable on it (see `untrustedFromOtherSources`).
+  let childMessageAtTurnStart = false;
   if (options.origin === "task-notification") {
     const woken = deps.jobRegistry?.drainUndelivered() ?? [];
     if (woken.length === 0) {
@@ -3312,7 +3321,7 @@ async function runAgentTurnCore(
     if (delivered === undefined) {
       return {};
     }
-    externalReportAtTurnStart = true;
+    childMessageAtTurnStart = true;
     history.push({ role: "user", content: scrub(delivered), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
   } else if (options.origin === "agent-message") {
@@ -3604,8 +3613,14 @@ async function runAgentTurnCore(
   // Flow 486: so does a report from a process that is not a keryx shell (`keryx report`), at any of the three bus drains
   // (the turn-start drain above, the text-only drain and the round boundary below). A keryx peer's message does not.
   // Flow 523: a turn a Run's result started reads that untrusted output from its first round.
-  let untrustedContentSeen =
+  let untrustedFromOtherSources =
     options.origin === "agent-message" || options.origin === "terminal-results" || options.untrustedPrompt === true || externalReportAtTurnStart;
+  let untrustedContentSeen = untrustedFromOtherSources || childMessageAtTurnStart;
+  // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
+  // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
+  // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
+  // (`CHILD_CHANNEL_TOOL_NAMES`) run without the operator, so a parent can answer, wait for and stop its children;
+  // everything else still asks. Web pages, tool output and peer reports set both, so they lift nothing.
   // Flow 425: the review arbiter runs one tier below this model. Only a turn that can ask the operator reports it,
   // so a reviewer subagent on a lighter model does not move the arbiter's tier.
   if (deps.tools.some((tool) => tool.definition.name === "ask_user")) {
@@ -4419,6 +4434,7 @@ async function runAgentTurnCore(
       const deliveredBus = deps.busInbox?.drainUndelivered() ?? [];
       if (deliveredBus.length > 0) {
         untrustedContentSeen ||= holdsExternalReport(deliveredBus);
+        untrustedFromOtherSources ||= holdsExternalReport(deliveredBus);
         history.push({ role: "user", content: scrub(buildPeerMessageNotification(deliveredBus)), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         deps.busAck?.(deliveredBus);
@@ -4783,7 +4799,10 @@ async function runAgentTurnCore(
       // `spawn_subagent` pre-pass above keeps the shape test: it decides before any
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
-      const untrustedOrigin = !isPureReadTool && untrustedContentSeen && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
+      // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
+      const childChannelCallOnChildText = CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !untrustedFromOtherSources;
+      const untrustedOrigin =
+        !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
       if (untrustedOrigin && deps.unattended === true) {
@@ -4983,6 +5002,8 @@ async function runAgentTurnCore(
       answeredToolIds.add(call.id);
       if (untrusted) {
         untrustedContentSeen = true;
+        // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
+        if (call.name !== "child_wait") untrustedFromOtherSources = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
         // SLATE-2a per-tool-call Anchors tracking (AC4): "tool call
@@ -5078,6 +5099,7 @@ async function runAgentTurnCore(
     const busDelivered = deps.busInbox?.drainUndelivered() ?? [];
     if (busDelivered.length > 0) {
       untrustedContentSeen ||= holdsExternalReport(busDelivered);
+      untrustedFromOtherSources ||= holdsExternalReport(busDelivered);
       history.push({ role: "user", content: scrub(buildPeerMessageNotification(busDelivered)), provenance: "tool", ts: now() });
       io.onHistoryChange?.("tool");
       deps.busAck?.(busDelivered);

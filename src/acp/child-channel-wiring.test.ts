@@ -5,7 +5,7 @@
 // a scripted fake process.
 
 import { describe, expect, test } from "bun:test";
-import { runAgentTurn, type AgentDeps, type AgentIO } from "../commands/agent";
+import { CHILD_CHANNEL_TOOL_NAMES, runAgentTurn, type AgentDeps, type AgentIO } from "../commands/agent";
 import { buildSessionSpawnDeps } from "../commands/spawn-deps";
 import type { NormalizedEvent, NormalizedMessage, NormalizedRequest, ProviderDescription } from "../harness/provider/types";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -123,6 +123,71 @@ describe("the child inbox in runAgentTurn (§6.1)", () => {
     expect(requests.length).toBe(2);
     expect(childMessages(history)).toHaveLength(1);
     expect(childMessages(history)[0]!.provenance).toBe("tool");
+  });
+});
+
+describe("D-27 the channel's own tools after a child message", () => {
+  const call = (id: string, name: string, input: Record<string, unknown> = {}): Partial<NormalizedEvent>[] => [
+    { kind: "tool_call_start", toolCallId: id, toolName: name },
+    { kind: "tool_call_end", toolCallId: id, input: JSON.stringify(input) },
+    { kind: "model_end" },
+  ];
+  const text = (t: string): Partial<NormalizedEvent>[] => [{ kind: "text_delta", text: t }, { kind: "model_end" }];
+  const recordingTool = (name: string, risk: "read" | "write" | "shell", ran: string[], untrusted = false): InteractiveTool => ({
+    definition: { name, description: "", inputSchema: { type: "object", properties: {} }, risk },
+    invoke: async () => {
+      ran.push(name);
+      return { output: `${name} ok`, isError: false, ...(untrusted ? { untrusted: true } : {}) };
+    },
+  });
+  const askingIo = (mode: "ask" | "trust" | "auto", asked: string[]): AgentIO => ({
+    ...io,
+    permissionMode: () => mode,
+    requestApproval: async (tool) => {
+      asked.push(tool);
+      return false;
+    },
+  });
+  const answer = { to: "@claude-1", message: { contract_version: "1.0.0", kind: "answer", body: "teal", answers: [{ question_id: "Q1", answer: "teal" }] } };
+
+  test("a wake turn in trust answers and stops a child without the operator; another command in the same turn still asks", async () => {
+    const { provider } = scriptedProvider([call("c1", "child_send", answer), call("c2", "child_stop", { to: "@claude-2" }), call("c3", "probe_shell", { command: "ls" }), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [recordingTool("child_send", "write", ran), recordingTool("child_stop", "write", ran), recordingTool("probe_shell", "shell", ran)];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools, childInbox: inbox([MESSAGE]) }), [], "", { origin: "child-message" });
+    expect(ran).toEqual(["child_send", "child_stop"]);
+    expect(asked).toEqual(["probe_shell"]);
+  });
+
+  test("child_wait's envelopes do not make child_send ask; a child message arriving at a round boundary does not either", async () => {
+    const { provider } = scriptedProvider([call("c1", "child_wait"), call("c2", "child_send", answer), call("c3", "alpha"), call("c4", "child_send", answer), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [recordingTool("child_wait", "read", ran, true), recordingTool("child_send", "write", ran), readTool];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools, childInbox: inbox([MESSAGE]) }), [], "wait for the child");
+    expect(ran).toEqual(["child_wait", "child_send", "child_send"]);
+    expect(asked).toEqual([]);
+  });
+
+  test("other untrusted content still gates the channel's tools: after a web page, child_send asks", async () => {
+    const { provider } = scriptedProvider([call("c1", "web_fetch"), call("c2", "child_send", answer), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [recordingTool("web_fetch", "read", ran, true), recordingTool("child_send", "write", ran)];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools, childInbox: inbox([MESSAGE]) }), [], "read the page");
+    expect(asked).toEqual(["child_send"]);
+    expect(ran).toEqual(["web_fetch"]);
+  });
+
+  test("ask mode is unchanged: after a child message, child_send asks; spawn_subagent is not one of the channel's tools", async () => {
+    const { provider } = scriptedProvider([call("c1", "child_send", answer), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    await runAgentTurn(askingIo("ask", asked), makeDeps({ provider, tools: [recordingTool("child_send", "write", ran)], childInbox: inbox([MESSAGE]) }), [], "", { origin: "child-message" });
+    expect(asked).toEqual(["child_send"]);
+    expect(ran).toEqual([]);
+    expect(CHILD_CHANNEL_TOOL_NAMES.has("spawn_subagent")).toBe(false);
   });
 });
 
