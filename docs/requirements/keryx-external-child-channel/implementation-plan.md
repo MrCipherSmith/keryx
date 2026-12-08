@@ -70,7 +70,7 @@ Investigation, read-only on source. Owns
 - [x] Which `prepare` steps a child's worktree needs and how long they take here (OQ-8; from code and config, not timed).
 
 Result: [evidence/code-facts.md](evidence/code-facts.md). The specification
-was corrected from it in version 0.4.1; the findings of 1B are still to come.
+was corrected from it in version 0.4.1 and carries those corrections since.
 
 ### 1D — Grok Build evidence and adapter
 
