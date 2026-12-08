@@ -1,0 +1,99 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T12",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Agent server requests for Hub sessions and the desktop From Hub group",
+    "description": "Specification 5.4.2 and plan.md sections 'Agent server', 'Pickers' (desktop line) and 'State x event matrix' (the matrix is the list of cells the desktop group must cover). What exists on the client side: src/session/sync exports `listHubSessions`, `HubSessionRow`, `describeHubFailure`, `restoreHubSession` (takes `confirmRepositoryMismatch(question: { recorded, current })`, returns `{ kind: 'restored', session, ... }` or `{ kind: 'refused', reason, message }`, reason `repository-mismatch-declined` when the callback answers no), and src/commands/sessions-hub.ts (task T9) shows how the Hub target is built from the checkout binding. The agent server keeps its extension requests in `KERYX_ACP_EXTENSION_METHODS` / `acpProfileExtensions` (src/acp/profile.ts), dispatches them at about src/acp/server.ts:3694-3735, and src/acp/session-sync-status.ts is the model of a small module the server calls; the exact advertised list is pinned at about src/acp/shell-profile.test.ts:491. Nothing under src/acp may import src/hub; import src/session/sync only (if the binding resolver lives under src/hub, it must reach src/acp through an existing src/session/sync export or an argument passed in by the server's existing wiring — look at how session-sync-status.ts gets its binding and do the same). Finish line, server: src/acp/hub-sessions.ts implements two requests, shell profile only: `_keryx/hub_sessions` `{ cwd }` -> `{ sessions: [{ id, title, ownerLabel, visibility, machineLabel, projectPath, syncedAt, git, lineCount, fromThisInstallation, localSessionId? }] }` or `{ unavailable: { reason, message } }`; `_keryx/hub_session_pull` `{ cwd, hubSessionId, confirmRepositoryMismatch? }` -> `{ sessionId }` when restored, `{ confirm: { recorded, current } }` when the repository differs and `confirmRepositoryMismatch` is not true (NOTHING is created in that case), or `{ refused: { reason, message } }`. Parameters are validated (cwd an absolute path, hubSessionId a bounded string, unknown keys ignored); a bad shape is an invalid-params error, a Hub or transport failure is the `unavailable` / `refused` answer, never a thrown internal error, and no token value appears in any answer. Both are added to the extension table and advertised by the shell profile; the editor profile neither advertises nor serves them (it answers method-not-found). src/acp/server.ts gets only the two dispatch lines. Finish line, desktop (apps/desktop, a separate package with its own tests run by `bun test --cwd apps/desktop`): `src/session/hubSessions.ts` holds the wire types (a copy, the package does not import from the repository root), a small state holder `{ status: 'hidden' | 'loading' | 'loaded' | 'empty' | 'unavailable', rows, reason }` with `load(connection, cwd)` that drops a late answer after the project or connection changed, and `pull(row)` which sends the pull, on `{ confirm }` asks through an injected confirm function naming both repositories and resends with `confirmRepositoryMismatch: true` only on yes, on `{ sessionId }` asks the caller to refresh the session list and open that session (the existing `refreshSessions` and `loadSession` of src/session/useAcpSession.ts), and on `{ refused }` keeps the reason for display; `src/session/HubSessionsGroup.tsx` renders a 'From Hub' group below the local groups of src/session/SessionSidebar.tsx: hidden when the server does not advertise the two requests, a loading line, the rows (title, owner, origin machine label, synced time, a marker for a shared session), 'No sessions on the Hub' when empty, one reason line when unavailable, a busy state on the row being restored, and the refusal reason after a failed restore; a session that is already local (`fromThisInstallation` with `localSessionId` present in the local list) is not shown in the group. Follow the conventions of the desktop package as they are (look at src/session/sessionGroups.ts, the hub-share feature and its fixture src/test/hub-share.fixture.tsx, the existing `*.dom.test.tsx` files, and docs/requirements/keryx-desktop-client/specification.md sections 3.9.5c, 3.9.5d and 3.9.6 for how a server-advertised feature is gated and described) and add a short section for this group to that specification. SessionSidebar.tsx and useAcpSession.ts get only the mount and the calls. Tests first and seen red. src/acp/hub-sessions.test.ts against the real in-process Hub (helpers of src/session/sync/restore-integration.test.ts and sender.test-support.ts, `addGuest` for a second person): the list holds only sessions the caller may see; not connected, token missing and Hub not answering each give `unavailable` with their reason; a pull creates a session in the store of `cwd` and returns its id, and that session's digests equal the Hub's; a repository mismatch answers `confirm` with both repositories and the target store holds no new session, the same request with `confirmRepositoryMismatch: true` restores; a private session of another person is refused with the message that does not say whether it exists; malformed parameters are invalid-params; the token value is in no answer. src/acp/shell-profile.test.ts: the pinned advertised list gains exactly the two methods, the shell profile serves them through the real dispatcher, the editor profile answers method-not-found for both. apps/desktop src/session/hubSessions.test.ts: every transition of the state holder including the late answer dropped, confirm yes/no, refused. apps/desktop src/session/HubSessionsGroup.dom.test.tsx: each visible cell of the matrix rendered and asserted through the DOM (hidden when not advertised, loading, rows, empty, unavailable reason, choosing a row calls pull and then opens the returned session, the confirmation shown with both repositories and nothing opened on no, refusal reason shown, an already-local session absent). Say plainly which call sites (server dispatch lines, SessionSidebar mount, useAcpSession calls) no behaviour test of yours reaches, and that the native application window was not clicked through.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC10: The shell-profile agent server advertises and serves a request that lists the stored sessions and a request that restores one into the session working directory, answering a repository mismatch with a confirmation request and not with a created session; the editor profile serves neither; the desktop application shows a \"From Hub\" group when the server advertises them, restores and opens the chosen session, asks for confirmation on a repository mismatch and shows the reason when the list or the restore is refused. [verify: exec `bun test src/acp/hub-sessions.test.ts src/acp/shell-profile.test.ts && bun test --cwd apps/desktop src/session/hubSessions.test.ts src/session/HubSessionsGroup.dom.test.tsx`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T12.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+    "src/acp/profile.ts",
+    "src/acp/session-sync-status.ts",
+    "src/acp/shell-profile.test.ts",
+    "src/session/sync/hub-library.ts",
+    "src/session/sync/restore.ts",
+    "src/session/sync/restore-integration.test.ts",
+    "src/commands/sessions-hub.ts",
+    "apps/desktop/src/session/SessionSidebar.tsx",
+    "apps/desktop/src/session/sessionGroups.ts",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "docs/requirements/keryx-desktop-client/specification.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T12.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/acp/hub-sessions.ts (new), src/acp/hub-sessions.test.ts (new), src/acp/profile.ts, src/acp/server.ts (the two dispatch lines and the import), src/acp/shell-profile.test.ts, any existing test or doc that pins the list of extension methods (name each), apps/desktop/src/session/hubSessions.ts (new), hubSessions.test.ts (new), HubSessionsGroup.tsx (new), HubSessionsGroup.dom.test.tsx (new), a fixture under apps/desktop/src/test if the package's convention needs one, apps/desktop/src/session/SessionSidebar.tsx and useAcpSession.ts (mount and calls only), the desktop stylesheet the sidebar uses (only classes for the new group, existing tokens only), docs/requirements/keryx-desktop-client/specification.md, docs/docs/cli-reference.md only where a test requires the two requests to be listed.",
+    "Targeted tests: bun test src/acp/hub-sessions.test.ts src/acp/shell-profile.test.ts src/lib/import-policy.live.test.ts && bun test --cwd apps/desktop src/session/hubSessions.test.ts src/session/HubSessionsGroup.dom.test.tsx, plus the desktop package's own typecheck and lint scripts as its package.json names them",
+    "src/acp/server.ts is very large: read only the regions you need with offset and limit, found through `keryx ctx rg`.",
+    "Another worker edits src/session/sync/hub-picker.ts, src/tui/** and src/commands/shell*.ts at the same time; do not touch them, and do not depend on hub-picker.ts (use hub-library.ts and restore.ts directly). If both of you need the same helper from src/commands/sessions-hub.ts exported, report it instead of moving it.",
+    "The desktop application talks to the server only over the agent protocol; it never calls the Hub itself in this task.",
+    "Run `bunx eslint` on every root file you changed and the desktop package's lint on its files; open each must_read rule file of the resolved context before citing it.",
+    "The connection check is already shared: `connectHubLibrary({ project, env, resolveBinding, fetch?, timeoutSignal? })` in src/session/sync/hub-library.ts returns `{ binding, target }` or `{ reason: binding-unreadable | not-connected | token-missing, message }` and makes no request; the real resolver is `hubBindingResolver()` from src/session/sync/sender.ts. Use these; do not write another and do not change src/commands/sessions-hub.ts.",
+    "Additional item from the task that just finished (origin note, commit on HEAD): `runAgentTurn` in src/commands/agent.ts adds the origin note of a restored session when it is handed the session directory, as a slate ref or through `options.planDir` (see the statement calling `addRestoreOriginNote` at about src/commands/agent.ts:2531 and src/commands/agent.restore-note.test.ts). The agent server sets `planDir` only for the shell profile (about src/acp/server.ts:3072), so a restored session opened through the EDITOR profile gets no note and the note stays pending. Close this gap with the smallest change that does not alter what `planDir` means for the editor profile: the preferred form is that the server takes the note itself for an editor-profile session before the turn, by calling the exported `addRestoreOriginNote` / `takeRestoreOriginNote` of src/session/sync/restore-note.ts with the session directory it already knows (read their signatures); do not edit src/commands/agent.ts. Prove it with a behaviour test that drives one editor-profile prompt on a restored session through the server test harness the existing src/acp tests use and asserts the request the scripted provider received carries the note once before the person message, and that the shell profile still carries it exactly once (not twice). If the server harness cannot reach it, say so plainly."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T07:38:47.796Z",
+    "created_by": "flow-orchestrator"
+  }
+}

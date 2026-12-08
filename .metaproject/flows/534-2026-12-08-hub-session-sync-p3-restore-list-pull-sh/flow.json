@@ -1,0 +1,582 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "534",
+  "slug": "hub-session-sync-p3-restore-list-pull-sh",
+  "title": "Hub session sync P3: restore (list, pull, share, forget, origin note, git comparison, From Hub picker, hub status statement)",
+  "status": "in-progress",
+  "createdAt": "2026-12-08T06:41:00.556Z",
+  "updatedAt": "2026-12-08T08:08:53.777Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:9587e92511eecdc3769e38a662f0dca998ed32f7d9ffb8c637f97cac2a2965be",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "docs/hub-session-sync",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T13"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row; each implement task writes its failing tests first, T14 verifies"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Hub client list, visibility and delete methods; hub-library module (list, share, forget, id resolution, reasons)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:53:09.135Z",
+            "outcome": "started",
+            "detail": "534-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Restore core: store fields, line conversion, download with checks, binding and repository checks, session creation, integration test",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:59:31.849Z",
+            "outcome": "started",
+            "detail": "534-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Uploader sends restoredFrom; serializer keeps outputWithheld",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:16:01.597Z",
+            "outcome": "started",
+            "detail": "534-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Replay cases per provider adapter and plain-text conversion of restored tool rounds",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:16:02.528Z",
+            "outcome": "started",
+            "detail": "534-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "keryx sessions list --hub, pull, share, forget; help and CLI reference",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:16:03.440Z",
+            "outcome": "started",
+            "detail": "534-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Origin note: pending record, first-turn note in the shells and the agent server",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T8"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:27:55.618Z",
+            "outcome": "started",
+            "detail": "534-T10"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "From Hub group in the readline and the full-screen session picker",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:31:20.271Z",
+            "outcome": "started",
+            "detail": "534-T11"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Agent-server requests for stored sessions and the desktop From Hub group",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:31:21.181Z",
+            "outcome": "started",
+            "detail": "534-T12"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "keryx hub status statement; plan, specification and guide for P3",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:53:10.047Z",
+            "outcome": "started",
+            "detail": "534-T13"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Verify: typecheck, lint, docs check, guards, native coverage inventory, related tests",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T7",
+        "T9",
+        "T11",
+        "T12",
+        "T13"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Plan, specification and guide: P3 delivery state, decisions, what was not verified",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:39:47.341Z",
+            "outcome": "started",
+            "detail": "534-T15"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-08T06:41:00.556Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-08T06:51:39.482Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-08T06:51:39.791Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-08T06:51:40.091Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-08T06:51:40.390Z",
+      "event": "task-added",
+      "detail": "T5: Hub client list, visibility and delete methods; hub-library module (list, share, forget, id resolution, reasons)"
+    },
+    {
+      "at": "2026-12-08T06:51:40.695Z",
+      "event": "task-added",
+      "detail": "T6: Restore core: store fields, line conversion, download with checks, binding and repository checks, session creation, integration test"
+    },
+    {
+      "at": "2026-12-08T06:51:40.989Z",
+      "event": "task-added",
+      "detail": "T7: Uploader sends restoredFrom; serializer keeps outputWithheld"
+    },
+    {
+      "at": "2026-12-08T06:51:41.298Z",
+      "event": "task-added",
+      "detail": "T8: Replay cases per provider adapter and plain-text conversion of restored tool rounds"
+    },
+    {
+      "at": "2026-12-08T06:51:41.602Z",
+      "event": "task-added",
+      "detail": "T9: keryx sessions list --hub, pull, share, forget; help and CLI reference"
+    },
+    {
+      "at": "2026-12-08T06:51:41.940Z",
+      "event": "task-added",
+      "detail": "T10: Origin note: pending record, first-turn note in the shells and the agent server"
+    },
+    {
+      "at": "2026-12-08T06:51:42.269Z",
+      "event": "task-added",
+      "detail": "T11: From Hub group in the readline and the full-screen session picker"
+    },
+    {
+      "at": "2026-12-08T06:51:42.583Z",
+      "event": "task-added",
+      "detail": "T12: Agent-server requests for stored sessions and the desktop From Hub group"
+    },
+    {
+      "at": "2026-12-08T06:51:42.904Z",
+      "event": "task-added",
+      "detail": "T13: keryx hub status statement; plan, specification and guide for P3"
+    },
+    {
+      "at": "2026-12-08T06:51:43.251Z",
+      "event": "task-added",
+      "detail": "T14: Verify: typecheck, lint, docs check, guards, native coverage inventory, related tests"
+    },
+    {
+      "at": "2026-12-08T06:52:03.622Z",
+      "event": "frozen",
+      "detail": "13 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-08T06:52:03.924Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-08T06:53:09.135Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 534-T5"
+    },
+    {
+      "at": "2026-12-08T06:53:10.047Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 534-T13"
+    },
+    {
+      "at": "2026-12-08T06:56:11.226Z",
+      "event": "task-done",
+      "detail": "T13: keryx hub status statement; plan, specification and guide for P3"
+    },
+    {
+      "at": "2026-12-08T06:56:11.542Z",
+      "event": "task-added",
+      "detail": "T15: Plan, specification and guide: P3 delivery state, decisions, what was not verified"
+    },
+    {
+      "at": "2026-12-08T06:59:30.934Z",
+      "event": "task-done",
+      "detail": "T5: Hub client list, visibility and delete methods; hub-library module (list, share, forget, id resolution, reasons)"
+    },
+    {
+      "at": "2026-12-08T06:59:31.849Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 534-T6"
+    },
+    {
+      "at": "2026-12-08T07:16:00.652Z",
+      "event": "task-done",
+      "detail": "T6: Restore core: store fields, line conversion, download with checks, binding and repository checks, session creation, integration test"
+    },
+    {
+      "at": "2026-12-08T07:16:01.597Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 534-T7"
+    },
+    {
+      "at": "2026-12-08T07:16:02.528Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 534-T8"
+    },
+    {
+      "at": "2026-12-08T07:16:03.440Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 534-T9"
+    },
+    {
+      "at": "2026-12-08T07:21:15.369Z",
+      "event": "task-done",
+      "detail": "T7: Uploader sends restoredFrom; serializer keeps outputWithheld"
+    },
+    {
+      "at": "2026-12-08T07:27:51.879Z",
+      "event": "task-done",
+      "detail": "T8: Replay cases per provider adapter and plain-text conversion of restored tool rounds"
+    },
+    {
+      "at": "2026-12-08T07:27:55.618Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 534-T10"
+    },
+    {
+      "at": "2026-12-08T07:29:21.775Z",
+      "event": "task-done",
+      "detail": "T9: keryx sessions list --hub, pull, share, forget; help and CLI reference"
+    },
+    {
+      "at": "2026-12-08T07:31:20.271Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 534-T11"
+    },
+    {
+      "at": "2026-12-08T07:31:21.181Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 534-T12"
+    },
+    {
+      "at": "2026-12-08T07:38:47.182Z",
+      "event": "task-done",
+      "detail": "T10: Origin note: pending record, first-turn note in the shells and the agent server"
+    },
+    {
+      "at": "2026-12-08T07:39:47.342Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 534-T15"
+    },
+    {
+      "at": "2026-12-08T07:56:44.349Z",
+      "event": "task-done",
+      "detail": "T12: Agent-server requests for stored sessions and the desktop From Hub group"
+    },
+    {
+      "at": "2026-12-08T07:58:37.869Z",
+      "event": "task-done",
+      "detail": "T11: From Hub group in the readline and the full-screen session picker"
+    },
+    {
+      "at": "2026-12-08T08:08:53.448Z",
+      "event": "task-done",
+      "detail": "T15: Plan, specification and guide: P3 delivery state, decisions, what was not verified"
+    },
+    {
+      "at": "2026-12-08T08:08:53.777Z",
+      "event": "task-done",
+      "detail": "T14: Verify: typecheck, lint, docs check, guards, native coverage inventory, related tests"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/restore-integration.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/restore-replay-cases.test.ts src/session/restored-history.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/restore-note.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/restore.test.ts src/commands/sessions-hub.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/commands/sessions-hub.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/restore-integration.test.ts src/session/sync/upload-plan.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/commands/sessions-hub.test.ts src/cli-reference-coverage.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/restore.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun test src/acp/hub-sessions.test.ts src/acp/shell-profile.test.ts && bun test --cwd apps/desktop src/session/hubSessions.test.ts src/session/HubSessionsGroup.dom.test.tsx"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "bun test src/hub/status.test.ts src/hub/session-sync-mode.test.ts"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "bun test src/lib/import-policy.live.test.ts src/shell-source-audits.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts scripts/package-team-hub.test.ts src/cli-reference-coverage.test.ts && bun --no-env-file scripts/verify-native-coverage.ts --check"
+    },
+    "AC13": {
+      "kind": "judged"
+    }
+  }
+}
