@@ -12,6 +12,7 @@ import {
   SessionSyncBindingUnreadableError,
   hubBindingResolver,
   hubSignal,
+  sessionSyncExitFlush,
   sessionSyncUploadDeps,
   startSessionSyncSender,
   storedSessionRunKind,
@@ -1135,12 +1136,30 @@ describe("what a session and a binding on disk are read as", () => {
 });
 
 
+describe("the exit flush", () => {
+  test("flushes the sender the process holds when the exit runs, with the exit deadline, on every call", async () => {
+    const calls: string[] = [];
+    const senderNamed = (name: string) => ({ flush: async (deadlineMs: number) => { calls.push(`${name}:${deadlineMs}`); } });
+    let held = senderNamed("first");
+    const flushAtExit = sessionSyncExitFlush(() => held);
+    await flushAtExit();
+    // The shell swapped its sender (a fall back to a run nobody drives): the signal handler made earlier flushes the new one.
+    held = senderNamed("inert");
+    await flushAtExit();
+    expect(calls).toEqual([`first:${SESSION_SYNC_EXIT_FLUSH_MS}`, `inert:${SESSION_SYNC_EXIT_FLUSH_MS}`]);
+    expect(SESSION_SYNC_EXIT_FLUSH_MS).toBe(3_000);
+  });
+});
+
 describe("what an outcome says about the Hub", () => {
   test("a transport failure counts, an answer ends the row, and an outcome decided on this machine does neither", () => {
     const failed = (code: string): UploadOutcome => ({ kind: "failed", code, message: "m", retryable: true } as UploadOutcome);
     expect(hubSignal(failed("transport"))).toBe("unanswered");
     expect(hubSignal(failed("busy"))).toBe("nothing");
     expect(hubSignal(failed("server-error"))).toBe("answered");
+    expect(hubSignal(failed("unknown"))).toBe("answered");
+    expect(hubSignal({ kind: "blocked", reason: "binding-changed", message: "m" } as UploadOutcome)).toBe("nothing");
+    expect(hubSignal({ kind: "blocked", reason: "token-missing", message: "m" } as UploadOutcome)).toBe("nothing");
     expect(hubSignal({ kind: "refused", runKind: "unconfirmed", message: "m" })).toBe("nothing");
     expect(hubSignal({ kind: "unreadable", message: "m" })).toBe("nothing");
     expect(hubSignal({ kind: "blocked", reason: "token-rejected", message: "m" } as UploadOutcome)).toBe("answered");

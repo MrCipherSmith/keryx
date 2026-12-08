@@ -326,3 +326,31 @@ export function subscribeSessionSyncNotices(
     refresh,
   };
 }
+
+/**
+ * Where a shell keeps the notices of its open session, from before it takes
+ * input until it ends. The shell tells it two things: that the notices exist
+ * (`attach`) and that another session became the open one (`sessionChanged`,
+ * which prints the problem that session already has). A switch before the
+ * notices exist, or after the shell ended, does nothing; `detach` stops them.
+ */
+export interface SessionSyncNoticesSlot {
+  attach(notices: SessionSyncNotices): void;
+  sessionChanged(): void;
+  detach(): void;
+}
+
+export function sessionSyncNoticesSlot(): SessionSyncNoticesSlot {
+  let current: SessionSyncNotices | undefined;
+  return {
+    attach: (notices) => {
+      current?.stop();
+      current = notices;
+    },
+    sessionChanged: () => { current?.refresh(); },
+    detach: () => {
+      current?.stop();
+      current = undefined;
+    },
+  };
+}

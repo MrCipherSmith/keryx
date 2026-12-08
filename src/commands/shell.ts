@@ -6,8 +6,8 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
 import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
-import { SESSION_SYNC_EXIT_FLUSH_MS, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
-import { sessionSyncOutcomeObserver, subscribeSessionSyncNotices, type SessionSyncNotices } from "../session/sync/status";
+import { sessionSyncExitFlush, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
+import { sessionSyncNoticesSlot, sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
 //
@@ -2683,7 +2683,7 @@ export async function runAgentRepl(
   };
   const preservationAbort = new AbortController();
   let finalizing = false;
-  let sessionSyncNotices: SessionSyncNotices | undefined;
+  const sessionSyncNotices = sessionSyncNoticesSlot();
   let activeAgentAbort: AbortController | undefined;
   let activeAgentFlight: Promise<unknown> | undefined;
 
@@ -2716,7 +2716,7 @@ export async function runAgentRepl(
       await deps.sweepBackgroundJobs?.();
     },
     release: () => {
-      sessionSyncNotices?.stop();
+      sessionSyncNotices.detach();
       signalSessionSync("session-finalized");
       detachSlateSession(slateSession);
       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
@@ -2732,7 +2732,7 @@ export async function runAgentRepl(
   // Session sync notices for the session this REPL has open: failing, blocked, stopped, and the recovery after one.
   // Subscribing prints the problem that session already has, so one recorded before this line is not lost.
   // Only where a person reads the output; `--print` and piped runs keep their output to the answer.
-  if (rich.interactive === true) sessionSyncNotices = subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\n`));
+  if (rich.interactive === true) sessionSyncNotices.attach(subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\n`)));
   if (live !== undefined && leaseWatch.canPersist()) {
     try {
       const replay = await replayProjectPreservationOutboxes({ cwd: sessionCwd, dir: live.dir, signal: preservationAbort.signal });
@@ -3152,7 +3152,7 @@ export async function runAgentRepl(
             `New session ${shortSessionId(live.summary.id)} (previous kept on disk)\n`,
           );
           // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
-          sessionSyncNotices?.refresh();
+          sessionSyncNotices.sessionChanged();
         } else {
           history = [];
           archive = [];
@@ -4224,6 +4224,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         onRecorded: noteSessionSync,
       })
     : NO_SESSION_SYNC;
+  // Every exit of this run, a signal included, flushes the sender it holds at that moment.
+  const flushSessionSyncAtExit = sessionSyncExitFlush(() => sessionSync);
   // R700-01 fix (flow 319): shared across the TUI attempt AND the readline
   // fallback below — built at most once per process (`getShellHooks` caches
   // it) and its notices consumed at most once (`takeNotices()`, from
@@ -4706,7 +4708,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           // The full-screen shell finalized its session before it returned. The flush is the last thing the exit
           // does, after the review agents, the lease and the MCP servers are gone: nothing is held for a slow Hub.
           // Bounded, and it never rejects.
-          await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+          await flushSessionSyncAtExit();
           // An upload still in flight past the flush deadline must not hold the process until its request times out.
           sessionSync.stop();
         } else if (!readlineIsInteractive) {
@@ -4762,7 +4764,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         leaseBox,
         jobRegistryBox,
         preserve: async () => { await finalizerBox.current?.(); },
-        flushSessionSync: () => sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS),
+        flushSessionSync: flushSessionSyncAtExit,
         closeMcp: () => readlineMcp?.close(),
         closeReadline: () => rl.close(),
         beforeAbort: () => {
@@ -5244,7 +5246,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     } catch {
       // Exiting; a failed close must not become the last thing printed.
     }
-    await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    await flushSessionSyncAtExit();
     sessionSync.stop();
     destroy();
     rl.close();

@@ -19,7 +19,7 @@ import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
 import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
-import { SESSION_SYNC_EXIT_FLUSH_MS, startSessionSyncSender } from "../session/sync/sender";
+import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
 import { sessionSyncOutcomeObserver } from "../session/sync/status";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
 import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
@@ -486,7 +486,7 @@ export async function serveWithSessionSync(
   try {
     await serve();
   } finally {
-    await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);
+    await sessionSyncExitFlush(() => sessionSync)();
     sessionSync.stop();
   }
 }

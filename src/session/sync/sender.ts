@@ -485,11 +485,14 @@ export const HUB_UNREACHABLE_AFTER = 2;
 
 /**
  * What one outcome says about the Hub, for the count of transport failures in a row: `unanswered` adds one, `answered`
- * ends the row, and `nothing` leaves it as it is. A refusal, a summary that cannot be read and a session another
- * process is uploading are decided on this machine, so they say nothing about the Hub.
+ * ends the row, and `nothing` leaves it as it is. A refusal, a summary that cannot be read, a session another process
+ * is uploading, a changed binding and a missing token are decided on this machine, so they say nothing about the Hub.
+ * A stop and a failure with no code count as answers, although a stop repeated from the sync state and a failure
+ * raised on this machine made no request: neither can be told from the Hub's own, and the cost is one more attempt.
  */
 export function hubSignal(outcome: SessionSyncOutcome): "unanswered" | "answered" | "nothing" {
   if (outcome.kind === "refused" || outcome.kind === "unreadable") return "nothing";
+  if (outcome.kind === "blocked") return outcome.reason === "binding-changed" || outcome.reason === "token-missing" ? "nothing" : "answered";
   if (outcome.kind !== "failed") return "answered";
   if (outcome.code === "transport") return "unanswered";
   return outcome.code === "busy" ? "nothing" : "answered";
@@ -842,4 +845,15 @@ export function startSessionSyncSender(options: SessionSyncSenderOptions = {}): 
   const sender = new Sender(options);
   sender.start();
   return sender;
+}
+
+/**
+ * What a shell or the agent server runs when it exits, on a normal end and on
+ * a signal alike: one flush of the sender the process holds at that moment,
+ * bounded by `SESSION_SYNC_EXIT_FLUSH_MS`. The sender is read when the flush
+ * runs, because a shell that fell back to a run nobody drives swapped its
+ * sender for an inert one. A flush never rejects.
+ */
+export function sessionSyncExitFlush(sender: () => Pick<SessionSyncSender, "flush">): () => Promise<void> {
+  return () => sender().flush(SESSION_SYNC_EXIT_FLUSH_MS);
 }

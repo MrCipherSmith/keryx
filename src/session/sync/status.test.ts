@@ -13,6 +13,7 @@ import {
   sessionSyncOutcomeObserver,
   sessionSyncStatus,
   sessionSyncStatusLine,
+  sessionSyncNoticesSlot,
   sessionSyncStatusListenerCount,
   sessionSyncStatusText,
   subscribeSessionSyncNotices,
@@ -486,6 +487,37 @@ describe("the status change feed", () => {
     w.note();
     expect(sh.printed.slice(1)).toEqual([SESSION_SYNC_SENT_LINE]);
     notices.stop();
+  });
+
+  test("the slot a shell keeps its notices in: a switch prints the problem of the session that became the open one, and does nothing before the notices exist or after the shell ended", () => {
+    const w = world();
+    const other = fixture(w);
+    const sh = shell(w.dataDir, w.dir);
+    const slot = sessionSyncNoticesSlot();
+    // The startup picker switches sessions before the shell takes input: nothing to refresh, nothing thrown.
+    slot.sessionChanged();
+    expect(sh.printed).toEqual([]);
+
+    slot.attach(sh.start());
+    const listening = sessionSyncStatusListenerCount();
+    // A problem is recorded for a session that is not the open one; nothing is printed for it.
+    enqueueOutboxEntry(other.ref, w.dataDir);
+    recordOutboxBlocked(other.dir, { code: "token-missing", message: "No personal Hub token is set." }, w.dataDir);
+    noteSessionSyncOutcome(other.dir, { dataDir: w.dataDir });
+    expect(sh.printed).toEqual([]);
+    // That session becomes the open one: the shell says so to the slot, and the problem is printed.
+    sh.state.open = other.dir;
+    slot.sessionChanged();
+    expect(sh.printed).toEqual([BLOCKED_LINE]);
+
+    // The shell ended: the subscription is gone and a late switch prints nothing.
+    slot.detach();
+    expect(sessionSyncStatusListenerCount()).toBe(listening - 1);
+    sh.state.open = w.dir;
+    w.queue();
+    w.block("token-missing", "No personal Hub token is set.");
+    slot.sessionChanged();
+    expect(sh.printed).toHaveLength(1);
   });
 
   test("a problem recorded while another session was open is printed on refresh after the switch, and not again when the feed reports it", () => {

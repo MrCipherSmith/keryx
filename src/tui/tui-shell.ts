@@ -8,7 +8,7 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
 import { emitSessionSyncSignal } from "../session/sync/signal";
-import { subscribeSessionSyncNotices, type SessionSyncNotices } from "../session/sync/status";
+import { sessionSyncNoticesSlot, subscribeSessionSyncNotices } from "../session/sync/status";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -7442,7 +7442,7 @@ export async function launchTuiAgentShell(opts: {
     // invisible to control-flow analysis).
     let liveSession!: SessionHandle;
     // Session sync notices for the open session. Subscribed once the shell takes input; until then a switch has nothing to refresh.
-    const sessionSyncNotices: { current: SessionSyncNotices | undefined } = { current: undefined };
+    const sessionSyncNotices = sessionSyncNoticesSlot();
     let history: NormalizedMessage[] = [];
     let archive: NormalizedMessage[] = [];
     const nativeHistory = (): readonly NormalizedMessage[] => archive.length > 0 ? archive : history;
@@ -7594,7 +7594,7 @@ export async function launchTuiAgentShell(opts: {
       // call), so this is a safe no-op until then.
       void liveBus?.setSession(opened.handle.summary.id).catch(() => {}); // review r1 F10: setSession never throws, but never trust that from the call site either
       // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
-      sessionSyncNotices.current?.refresh();
+      sessionSyncNotices.sessionChanged();
     };
 
     const pickRecentSession = async (signal?: AbortSignal): Promise<SessionSummary | undefined> => {
@@ -8234,7 +8234,7 @@ export async function launchTuiAgentShell(opts: {
       if (note !== undefined && note.length > 0) {
         io.onSystem?.(`${note}\n`);
       }
-      sessionSyncNotices.current?.refresh();
+      sessionSyncNotices.sessionChanged();
       return true;
     };
 
@@ -12145,9 +12145,8 @@ export async function launchTuiAgentShell(opts: {
 
     // Session sync notices for the open session, printed the way the Hub live-share notices are. Subscribing prints
     // the problem that session already has, so one recorded during the startup picker is not lost.
-    const notices = subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\n`); });
-    sessionSyncNotices.current = notices;
-    try { await done; } finally { notices.stop(); }
+    sessionSyncNotices.attach(subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\n`); }));
+    try { await done; } finally { sessionSyncNotices.detach(); }
     return true;
   } catch {
     return false;
