@@ -24,6 +24,14 @@ export default {
     "The application's background worker is not installed in this browser, so notifications cannot be enabled here.",
   unknown:
     "Whether notifications are on for this device is not known: the list of your devices could not be loaded.",
+  recheck: "Check this device again",
+  held: "This browser already holds a notification subscription that is not registered for this account. Notifications for another account, or for a registration removed elsewhere, may still arrive here.",
+  heldEnable:
+    "Enabling replaces that subscription with a new one for this account. The browser asks for your permission only after you press the button.",
+  removeHeld: "Remove from this browser",
+  removingHeld: "Removing…",
+  heldRemoved: "The subscription was removed from this browser.",
+  removeHeldFailed: "The browser did not remove its subscription. Try again.",
   disabling: "Turning notifications off on this device…",
   deniedNotice: "The browser blocked notifications for this site.",
   denied:
@@ -60,5 +68,5 @@ export default {
   disabledNotice: "Notifications are now off on this device.",
   revokedNotice: "The device “{{name}}” no longer receives notifications.",
   browserKept:
-    "Notifications are now off on this device: the Hub no longer sends to it. The browser kept its own subscription, which does nothing until you enable notifications here again.",
+    "Notifications are now off on this device: the Hub no longer sends to it. The browser kept its own subscription, which you can remove from this browser on this page.",
 } as const;

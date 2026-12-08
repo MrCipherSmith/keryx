@@ -23,6 +23,7 @@ import {
   subscribe,
   support,
   unsubscribe,
+  workerActive,
   workerRegistered,
   type BrowserSubscription,
 } from "./browser";
@@ -35,8 +36,11 @@ type BrowserState = {
   permission: NotificationPermission;
   subscription: BrowserSubscription | null;
 };
-/** A failure shown next to the Enable control. */
-type Problem = { kind: "hub"; error: unknown } | { kind: "browser" };
+/**
+ * A failure shown next to the Enable control: the Hub refused, the browser could not subscribe, or
+ * the browser did not let go of the subscription it held before.
+ */
+type Problem = { kind: "hub"; error: unknown } | { kind: "browser" } | { kind: "held" };
 
 function without<T>(record: Record<string, T>, id: string): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
@@ -52,6 +56,15 @@ async function readBrowser(): Promise<BrowserState> {
     // A browser that cannot report its subscription is shown as off: Enable asks it again
     // and shows what it answers. One that cannot report its worker is shown as having none.
     return { ready: true, registered, permission: current, subscription: null };
+  }
+}
+
+/** What the browser holds now; a browser that cannot say is read as holding nothing. */
+async function heldNow(): Promise<BrowserSubscription | null> {
+  try {
+    return await currentSubscription();
+  } catch {
+    return null;
   }
 }
 
@@ -149,6 +162,9 @@ function PersonalPushSettings() {
   const [enabling, setEnabling] = useState(false);
   /** True from the press of Disable until both the Hub and the browser have answered. */
   const [disabling, setDisabling] = useState(false);
+  /** True while "Remove from this browser" waits for the browser. */
+  const [releasing, setReleasing] = useState(false);
+  const [releaseFailed, setReleaseFailed] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [removing, setRemoving] = useState<Record<string, true>>({});
@@ -165,6 +181,23 @@ function PersonalPushSettings() {
       active = false;
     };
   }, [supported]);
+  // The application registers its worker after the page has loaded and the install takes its time, so a
+  // page that found none keeps waiting: when a worker becomes active the browser is read again.
+  useEffect(() => {
+    if (!supported || !browser.ready || browser.registered) return;
+    let active = true;
+    void workerActive()
+      .then(readBrowser)
+      .then(
+        (state) => {
+          if (active) setBrowser(state);
+        },
+        () => undefined,
+      );
+    return () => {
+      active = false;
+    };
+  }, [supported, browser.ready, browser.registered]);
 
   /** Cache writes go through the query client so a reply that lands after the view left still counts. */
   const upsert = (device: PushDevice) =>
@@ -196,13 +229,15 @@ function PersonalPushSettings() {
   const receives = config.data?.receives !== false;
 
   /*
-   * Nothing here registers a device without the person's press of Enable. A browser subscription
-   * the Hub does not list for this person is a device that is off: the row may have been revoked
-   * from another device, or the subscription may belong to another person of this browser profile.
+   * Nothing here registers a device without the person's press of Enable, and Enable never registers
+   * a subscription the browser held before the press. Such a subscription may belong to another
+   * person of this browser profile, and the Hub gives an endpoint to whoever registers it last. So
+   * the held one is removed from the browser, which makes its address dead at the push service, and
+   * the browser subscribes anew. Only what this press created is released when the press fails.
    */
   const enable = async () => {
     const publicKey = config.data?.publicKey;
-    if (enabling || disabling || !available || !receives || !browser.registered || !publicKey) return;
+    if (enabling || disabling || releasing || !available || !receives || !browser.registered || !publicKey) return;
     const deviceName = name.trim();
     if (!deviceName) {
       setNameError(true);
@@ -211,9 +246,10 @@ function PersonalPushSettings() {
     }
     setEnabling(true);
     setProblem(null);
+    setReleaseFailed(false);
     setDismissed(false);
     setAnnouncement("");
-    let subscribed = false;
+    let created = false;
     let step: Problem["kind"] = "browser";
     try {
       const answer = await requestPermission();
@@ -229,8 +265,26 @@ function PersonalPushSettings() {
         }
         return;
       }
+      // Read now, not from the state of the page: another tab may have changed it since the page opened.
+      const held = await currentSubscription();
+      if (held && devices?.some((device) => device.endpointDigest === held.digest)) {
+        // The Hub already lists it for this person: the device is on and there is nothing to create.
+        if (mounted.current) {
+          setBrowser((current) => ({ ...current, permission: "granted", subscription: held }));
+          setAnnouncement(t("enabledNotice"));
+          focus("announcer");
+        }
+        return;
+      }
+      if (held) {
+        step = "held";
+        await unsubscribe();
+        step = "browser";
+      }
       const subscription = await subscribe(publicKey);
-      subscribed = true;
+      created = true;
+      if (held && subscription.digest === held.digest)
+        throw new Error("the browser handed out the push address it held before");
       step = "hub";
       upsert((await registerOnHub(subscription, deviceName)).subscription);
       if (mounted.current) {
@@ -239,18 +293,56 @@ function PersonalPushSettings() {
         focus("announcer");
       }
     } catch (error) {
-      // No browser subscription may stay without a Hub row, also when the page is already left.
-      // What the person is told is the failure above, whatever the browser answers here.
-      if (subscribed) await releaseBrowser();
+      // No subscription this press created may stay without a Hub row, also when the page is already
+      // left. What the person is told is the failure above, whatever the browser answers here; the
+      // page then shows what the browser really holds.
+      if (created) await releaseBrowser();
+      const left = await heldNow();
       if (mounted.current) {
-        setBrowser((current) => ({ ...current, permission: permission(), subscription: null }));
-        setProblem(step === "hub" ? { kind: "hub", error } : { kind: "browser" });
+        setBrowser((current) => ({ ...current, permission: permission(), subscription: left }));
+        setProblem(step === "hub" ? { kind: "hub", error } : { kind: step });
         focus("enable");
       }
     } finally {
       void settled();
       if (mounted.current) setEnabling(false);
     }
+  };
+
+  /** Takes the subscription out of the browser and tells the Hub nothing: the Hub has no row of this person for it. */
+  const removeHeld = async () => {
+    if (enabling || disabling || releasing) return;
+    setReleasing(true);
+    setReleaseFailed(false);
+    setProblem(null);
+    setAnnouncement("");
+    const released = await releaseBrowser();
+    if (!mounted.current) return;
+    setReleasing(false);
+    if (released) {
+      setBrowser((current) => ({ ...current, subscription: null }));
+      setAnnouncement(t("heldRemoved"));
+      focus("announcer");
+    } else {
+      setReleaseFailed(true);
+      focus("removeHeld");
+    }
+  };
+
+  /** Reads the device list again from the unknown state and says what it found. */
+  const recheck = async () => {
+    setAnnouncement("");
+    const result = await list.refetch();
+    if (!mounted.current) return;
+    const rows = result.status === "success" ? result.data.subscriptions : undefined;
+    if (!rows) {
+      setAnnouncement(t("unknown"));
+      focus("recheck");
+      return;
+    }
+    // The control that had focus is gone with the unknown state, so the answer takes the focus.
+    setAnnouncement(t(rows.some((device) => device.endpointDigest === browser.subscription?.digest) ? "on" : "held"));
+    focus("announcer");
   };
 
   const remove = async (device: PushDevice) => {
@@ -290,6 +382,7 @@ function PersonalPushSettings() {
 
   const problemMessage = (current: Problem) => {
     if (current.kind === "browser") return t("enableBrowserFailed");
+    if (current.kind === "held") return t("removeHeldFailed");
     if (current.error instanceof ApiError) {
       if (current.error.code === "subscription-limit-reached") return t("limitReached");
       if (current.error.code === "push-endpoint-refused") return t("endpointRefused");
@@ -300,9 +393,32 @@ function PersonalPushSettings() {
   };
 
   const mine = devices?.find((device) => device.endpointDigest === browser.subscription?.digest);
+  /*
+   * The browser holds a subscription the Hub does not list for this person: revoked from another
+   * device, or registered by another person of this browser profile, whose notifications then still
+   * arrive here. That is not "off", so it has a text of its own and a control that removes it.
+   */
+  const held = browser.ready && !!browser.subscription && !!devices && !mine;
   const nameErrorId = ids + "-name-error";
   const loading = <EmptyState>{i18n.t("loading", { ns: "common" })}</EmptyState>;
   const paragraph = "break-words text-sm leading-relaxed text-slate-700";
+
+  const removeHeldButton = (
+    <Button
+      ref={register("removeHeld")}
+      variant="secondary"
+      className="text-left"
+      disabled={enabling || releasing}
+      onClick={() => void removeHeld()}
+    >
+      {releasing ? t("removingHeld") : t("removeHeld")}
+    </Button>
+  );
+  const releaseFailure = releaseFailed ? (
+    <p role="alert" className="break-words text-sm text-red-700">
+      {t("removeHeldFailed")}
+    </p>
+  ) : null;
 
   const thisDevice = () => {
     if (!supported)
@@ -324,7 +440,20 @@ function PersonalPushSettings() {
         loading
       );
     // A role the Hub never sends to gets no form; devices registered earlier stay in the list below.
-    if (!receives) return <p className={paragraph}>{t("roleReceivesNone")}</p>;
+    // What the browser holds for someone else can still be removed from the browser.
+    if (!receives)
+      return (
+        <div className="space-y-3">
+          <p className={paragraph}>{t("roleReceivesNone")}</p>
+          {held ? (
+            <div data-testid="push-this-device-held" className="space-y-3">
+              <p className={paragraph}>{t("held")}</p>
+              {releaseFailure}
+              <div className="flex flex-wrap items-start gap-3">{removeHeldButton}</div>
+            </div>
+          ) : null}
+        </div>
+      );
     if (!config.data.available || !config.data.publicKey) {
       const reason = config.data.reason;
       return (
@@ -343,16 +472,23 @@ function PersonalPushSettings() {
       return (
         <div data-testid="push-this-device-unknown" className="space-y-3">
           <p className={paragraph}>{t("unknown")}</p>
-          <Button variant="secondary" className="text-left" onClick={() => void list.refetch()}>
-            {i18n.t("retry", { ns: "common" })}
+          <Button ref={register("recheck")} variant="secondary" className="text-left" onClick={() => void recheck()}>
+            {t("recheck")}
           </Button>
         </div>
       );
     }
     if (mine) return <p className={paragraph}>{t("on")}</p>;
     return (
-      <div className="space-y-3">
-        <p className={paragraph}>{t("off")}</p>
+      <div data-testid={held ? "push-this-device-held" : undefined} className="space-y-3">
+        {held ? (
+          <>
+            <p className={paragraph}>{t("held")}</p>
+            <p className={paragraph}>{t("heldEnable")}</p>
+          </>
+        ) : (
+          <p className={paragraph}>{t("off")}</p>
+        )}
         <Field label={t("deviceName")} hint={t("deviceNameHint")}>
           <Input
             ref={register("name")}
@@ -376,9 +512,18 @@ function PersonalPushSettings() {
         ) : null}
         {problem ? <Notice tone="error">{problemMessage(problem)}</Notice> : null}
         {dismissed ? <Notice>{t("permissionDismissed")}</Notice> : null}
-        <Button ref={register("enable")} className="text-left" disabled={enabling} onClick={() => void enable()}>
-          {enabling ? t("enabling") : t("enable")}
-        </Button>
+        {releaseFailure}
+        <div className="flex flex-wrap items-start gap-3">
+          <Button
+            ref={register("enable")}
+            className="text-left"
+            disabled={enabling || releasing}
+            onClick={() => void enable()}
+          >
+            {enabling ? t("enabling") : t("enable")}
+          </Button>
+          {held ? removeHeldButton : null}
+        </div>
       </div>
     );
   };

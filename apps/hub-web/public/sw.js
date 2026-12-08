@@ -138,18 +138,22 @@ function basePath() {
   }
 }
 
-// A target is a path of the application on this worker's origin; anything else opens the application's root.
-// The decision is made on the parsed address, the form a window is navigated with: a parser drops tabs and
-// line breaks and reads a backslash as a slash, so the text alone does not say where an address leads.
+// A target is an address of the application on this worker's origin; anything else opens the application's root.
+// The decision is made on the parsed address: a parser drops tabs and line breaks and reads a backslash as a
+// slash, so the text alone does not say where an address leads. What is returned is a whole address with the
+// origin in it, because a window parses its target again and would read a bare path that begins with two
+// slashes as another site. Such a path is refused as well.
 function safeTarget(data) {
+  const origin = self.location.origin;
   const base = basePath();
-  if (typeof data !== "string") return base;
+  const root = origin + base;
+  if (typeof data !== "string") return root;
   try {
-    const url = new URL(data, self.location.origin);
-    if (url.origin !== self.location.origin || !url.pathname.startsWith(base)) return base;
-    return url.pathname + url.search;
+    const url = new URL(data, origin);
+    if (url.origin !== origin || !url.pathname.startsWith(base) || url.pathname.startsWith("//")) return root;
+    return origin + url.pathname + url.search;
   } catch {
-    return base;
+    return root;
   }
 }
 

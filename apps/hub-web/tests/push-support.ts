@@ -46,7 +46,10 @@ type BrowserOptions = {
   /** The endpoint the browser hands out on subscribe. */
   nextEndpoint?: string;
   subscribeError?: Error;
-  /** False for a browser with no service worker registration of the application: a development build, or a refused install. */
+  /**
+   * False for a browser with no service worker registration of the application: a development build, or a
+   * refused install. `install()` of the result registers the worker later, as a first page load does.
+   */
   registration?: boolean;
 };
 
@@ -79,11 +82,25 @@ export function stubBrowser(options: BrowserOptions = {}) {
     return state.subscription;
   });
   const registration = { pushManager: { getSubscription: async () => state.subscription, subscribe } };
-  const registered = options.registration === false ? undefined : registration;
+  let registered = options.registration === false ? undefined : registration;
+  let becomeReady: (value: typeof registration) => void = () => undefined;
+  // Without a registration `ready` does not settle, as in a browser.
+  const ready = new Promise<typeof registration>((resolve) => {
+    becomeReady = resolve;
+  });
+  if (registered) becomeReady(registered);
+  /** The browser holds this subscription from now on, as after an Enable in another tab. */
+  const hold = (endpoint: string) => {
+    state.subscription = make(endpoint);
+  };
+  /** The worker is registered and active from now on. */
+  const install = () => {
+    registered = registration;
+    becomeReady(registration);
+  };
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
-    // Without a registration `ready` never settles, as in a browser.
-    value: { getRegistration: async () => registered, ready: registered ? Promise.resolve(registered) : new Promise(() => undefined) },
+    value: { getRegistration: async () => registered, ready },
   });
   vi.stubGlobal("PushManager", class {});
   vi.stubGlobal("Notification", {
@@ -92,7 +109,7 @@ export function stubBrowser(options: BrowserOptions = {}) {
     },
     requestPermission,
   });
-  return { state, requestPermission, subscribe, unsubscribe };
+  return { state, requestPermission, subscribe, unsubscribe, install, hold };
 }
 export function unstubBrowser() {
   delete (navigator as { serviceWorker?: unknown }).serviceWorker;
@@ -101,11 +118,18 @@ export function unstubBrowser() {
 
 export type Call = { method: string; url: string; body?: unknown };
 
-/** The Hub's push routes as the plan's wire contract fixes them, over `fetch`. */
-export function fakePushHub(initial: { devices?: Device[]; config?: Record<string, unknown> } = {}) {
+/**
+ * The Hub's push routes as the plan's wire contract fixes them, over `fetch`. `devices` are the rows of the
+ * signed-in person, the only ones the list returns. `others` are rows of other people: a create for one of
+ * their endpoints moves the endpoint to the caller, as the Hub does, and is recorded in `takeovers`.
+ */
+export function fakePushHub(initial: { devices?: Device[]; others?: Device[]; config?: Record<string, unknown> } = {}) {
   let created = 0;
   const hub = {
     devices: [...(initial.devices ?? [])],
+    others: [...(initial.others ?? [])],
+    /** The endpoint of every create that took a row away from another person. */
+    takeovers: [] as string[],
     config: initial.config ?? { available: true, publicKey },
     calls: [] as Call[],
     /** Answers a call instead of the routes below when it returns a response. */
@@ -130,6 +154,10 @@ export function fakePushHub(initial: { devices?: Device[]; config?: Record<strin
       if (call.method === "GET") return reply({ subscriptions: hub.devices });
       const body = call.body as { endpoint: string; deviceName: string; locale: "en" | "ru" };
       const digest = digestOf(body.endpoint);
+      if (hub.others.some((item) => item.endpointDigest === digest)) {
+        hub.takeovers.push(body.endpoint);
+        hub.others = hub.others.filter((item) => item.endpointDigest !== digest);
+      }
       const subscription: Device = {
         id: hub.devices.find((item) => item.endpointDigest === digest)?.id ?? "d-new-" + ++created,
         deviceName: body.deviceName,

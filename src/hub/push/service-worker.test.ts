@@ -1,7 +1,8 @@
 /** The push and notification-click handlers of the service worker TEMPLATE (apps/hub-web/public/sw.js),
  * evaluated in a simulated worker scope. The template is read from disk, so this test does not depend on a
  * rebuilt bundle. The worker cannot import the contract module, so the click target it builds is compared
- * here with the one the contract exports. */
+ * here with the one the contract exports: as the notification's data, and as the path and query of the address a
+ * click opens. */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -182,77 +183,101 @@ describe("service worker push handler (AC9)", () => {
   });
 });
 
+/** Where a window ends up when it is given a target of the worker. The target is read against another site's address,
+ * as a second parse might read it: only a whole address of the Hub's own origin lands on the Hub. */
+const landing = (target: string) => { const url = new URL(target, "https://elsewhere.example/base/"); return { origin: url.origin, path: url.pathname + url.search }; };
+const onHub = (path: string) => ({ origin: ORIGIN, path });
+
 describe("service worker notification click handler (AC9)", () => {
   test("closes the notification, navigates and focuses an open window of the application, and opens none", async () => {
     const open = client(ORIGIN + "/?project=old"); const worker = scope({ clients: [open] });
     const target = "/?project=p-1&view=sessions&session=s-1";
     const result = await worker.click(target);
     expect(result.closed).toBe(1); expect(result.waited).toBe(1);
-    expect(open.navigated).toEqual([target]); expect(open.focused).toBe(1); expect(worker.opened).toEqual([]);
+    expect(open.navigated.map(landing)).toEqual([onHub(target)]); expect(open.focused).toBe(1); expect(worker.opened).toEqual([]);
   });
   test("a window of another origin is not reused", async () => {
     const foreign = client("https://elsewhere.example/"); const worker = scope({ clients: [foreign] });
     await worker.click("/?project=p-1&view=sessions");
-    expect(foreign.navigated).toEqual([]); expect(foreign.focused).toBe(0); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(foreign.navigated).toEqual([]); expect(foreign.focused).toBe(0); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
   });
   test("with no open window it opens the target and closes the notification", async () => {
     const worker = scope(); const result = await worker.click("/?project=p-1&view=sessions&shell=sh-1");
-    expect(result.closed).toBe(1); expect(worker.opened).toEqual(["/?project=p-1&view=sessions&shell=sh-1"]);
+    expect(result.closed).toBe(1); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions&shell=sh-1")]);
   });
   // A window that cannot be navigated cannot show the target, so bringing it forward would show the wrong page.
   test("an open window without navigate is left alone: it is not focused and the target is opened once", async () => {
     const open = client(ORIGIN + "/", false); const worker = scope({ clients: [open] });
     await worker.click("/?project=p-1&view=sessions");
-    expect(open.focused).toBe(0); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(open.focused).toBe(0); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
   });
   test("a window that cannot be navigated falls back to opening the target", async () => {
     const open = client(ORIGIN + "/"); open.navigate = async () => { throw new Error("uncontrolled"); };
     const worker = scope({ clients: [open] });
     await worker.click("/?project=p-1&view=sessions");
-    expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
   });
   test("a navigated window that refuses focus is not focused again, and the target is opened", async () => {
     const open = client(ORIGIN + "/"); let attempts = 0;
     open.focus = async () => { attempts++; throw new Error("focus refused"); };
     const worker = scope({ clients: [open] });
     const result = await worker.click("/?project=p-1&view=sessions");
-    expect(result.waited).toBe(1); expect(attempts).toBe(1); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(result.waited).toBe(1); expect(attempts).toBe(1); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
   });
   test("a window without navigate is never asked for focus, so one that would refuse it cannot stop the target from opening", async () => {
     const open = client(ORIGIN + "/", false); let attempts = 0;
     open.focus = async () => { attempts++; throw new Error("focus refused"); };
     const worker = scope({ clients: [open] });
     const result = await worker.click("/?project=p-1&view=sessions");
-    expect(result.waited).toBe(1); expect(attempts).toBe(0); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(result.waited).toBe(1); expect(attempts).toBe(0); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
   });
-  // The URL parser drops tabs and line breaks, so each of the last three reads as "//evil.example/x": another origin.
+  // The URL parser drops tabs and line breaks and reads a backslash as a slash, so the tab, line break and backslash
+  // entries read as "//evil.example/x": another origin. The entries after them parse as an address of the Hub whose
+  // path begins with two slashes: handed on as a path, a second parse would read that path as another site.
   const hostile: Array<[string, unknown]> = [
     ["no data", undefined], ["an absolute URL", "https://evil.example/"], ["a protocol-relative URL", "//evil.example/"], ["a backslash path", "/\\evil.example"], ["a non-string", { a: 1 }],
+    ["two backslashes", "\\\\evil.example"], ["a backslash then a slash", "\\/evil.example/x"],
     ["a tab after the first slash", "/\t/evil.example/x"], ["a line feed after the first slash", "/\n/evil.example/x"], ["a carriage return after the first slash", "/\r/evil.example/x"],
     ["a script address", "javascript:alert(1)"], ["an address the parser refuses", "https://"],
+    ["a dot segment before two slashes", "/.//evil.example/x"], ["an encoded dot segment before two slashes", "/%2e//evil.example/"],
+    ["a parent segment before two slashes", "/x/..//evil.example/x?a=1"], ["a dot segment before a backslash", "/./\\evil.example/x"],
+    ["an address of the Hub whose path begins with two slashes", ORIGIN + "//evil.example/x"],
+    ["an address of the Hub whose path begins with a slash and a backslash", ORIGIN + "/\\evil.example/x"],
   ];
   for (const [label, data] of hostile) {
     test(`${label} as the notification target opens the root`, async () => {
       const worker = scope(); await worker.click(data);
-      expect(worker.opened).toEqual(["/"]);
+      expect(worker.opened.map(landing)).toEqual([onHub("/")]);
     });
     test(`${label} as the notification target never navigates an open window anywhere but the root`, async () => {
       const open = client(ORIGIN + "/?project=old"); const worker = scope({ clients: [open] });
       await worker.click(data);
-      expect(open.navigated).toEqual(["/"]); expect(worker.opened).toEqual([]);
+      expect(open.navigated.map(landing)).toEqual([onHub("/")]); expect(worker.opened).toEqual([]);
     });
   }
-  test("a same-origin target given as a whole address is reduced to its path and query", async () => {
+  test("a same-origin target given as a whole address is opened as that address without its fragment", async () => {
     const worker = scope(); await worker.click(ORIGIN + "/?project=p-1&view=sessions#frag");
-    expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(worker.opened).toEqual([ORIGIN + "/?project=p-1&view=sessions"]);
   });
+  for (const type of TYPES) for (const kind of ["shell", "session"] as const) {
+    test(`a click on the ${type} notification of a ${kind} lands on the path and query the contract module gives`, async () => {
+      for (const [projectId, id] of [["proj.1", "sess:42"], ["a:b", "c.d-e_f"]] as const) {
+        const expected = onHub(pushClickTarget({ type, kind, projectId, id }));
+        const fresh = scope(); await fresh.push(message({ type, kind, projectId, id })); await fresh.click(fresh.shown[0]!.options.data);
+        expect(fresh.opened.map(landing)).toEqual([expected]);
+        const open = client(ORIGIN + "/?project=old"); const reused = scope({ clients: [open] });
+        await reused.push(message({ type, kind, projectId, id })); await reused.click(reused.shown[0]!.options.data);
+        expect(open.navigated.map(landing)).toEqual([expected]); expect(reused.opened).toEqual([]);
+      }
+    });
+  }
   test("an application served under a base path opens only targets under that path", async () => {
     const base = { scope: ORIGIN + "/hub-app/" };
     const inside = scope(base); await inside.click("/hub-app/?project=p-1&view=sessions");
-    expect(inside.opened).toEqual(["/hub-app/?project=p-1&view=sessions"]);
-    for (const outside of ["/?project=p-1&view=sessions", "/hub-application/", "/hub-app/../other"]) {
+    expect(inside.opened.map(landing)).toEqual([onHub("/hub-app/?project=p-1&view=sessions")]);
+    for (const outside of ["/?project=p-1&view=sessions", "/hub-application/", "/hub-app/../other", "/hub-app/..//evil.example/x"]) {
       const worker = scope(base); await worker.click(outside);
-      expect(worker.opened).toEqual(["/hub-app/"]);
+      expect(worker.opened.map(landing)).toEqual([onHub("/hub-app/")]);
     }
   });
   test("the click handler never adds an action button and touches neither the network nor the caches", async () => {

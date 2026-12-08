@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
@@ -5,8 +6,10 @@ import en from "../src/i18n/push.en";
 import ru from "../src/i18n/push.ru";
 import { resetClient } from "../src/api/client";
 import { useDraftStore } from "../src/state/drafts";
+import { WORKER_WAIT_MS } from "../src/features/push/browser";
 import { PushSettingsView } from "../src/features/push/view";
 import type { HubContextValue } from "../src/app/hub-context";
+import { parseCssRules, selectorAlternatives } from "./css-rules";
 import { renderHub } from "./hub-render";
 import {
   browserKeys,
@@ -27,6 +30,10 @@ const here = "https://push.example.test/send/this-device";
 const fresh = "https://push.example.test/send/new";
 const phone = device("d-phone", "Phone", "https://push.example.test/send/phone");
 const thisDevice = device("d-this", "Work laptop", here);
+/** Another person who signs in in the same browser profile. */
+const second = { ...personal, id: "cloudflare:second", email: "second@example.test", subject: "second-subject" };
+/** What the Hub answers a role it never notifies. */
+const silentRole = { available: true, publicKey: "unused", receives: false };
 
 function context(principal: HubContextValue["principal"]): HubContextValue {
   return {
@@ -50,6 +57,7 @@ beforeEach(async () => {
   await act(() => i18n.changeLanguage("en"));
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   unstubBrowser();
 });
@@ -443,7 +451,7 @@ describe("notifications page: on", () => {
     expect(order).toEqual(["hub", "browser"]);
   });
 
-  test("a browser that keeps its subscription on Disable leaves the device off, says so in the status, and Enable uses it again", async () => {
+  test("a browser that keeps its subscription on Disable leaves the device off, says so in the status, and the page offers to remove what the browser kept", async () => {
     const browser = stubBrowser({ permission: "granted", endpoint: here });
     browser.unsubscribe.mockResolvedValueOnce(false);
     const hub = fakePushHub({ devices: [thisDevice] });
@@ -455,13 +463,15 @@ describe("notifications page: on", () => {
     expect(hub.devices).toEqual([]);
     expect(screen.queryByTestId("push-device-d-this")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    // What the page shows is what holds: the Hub sends nothing here, and nothing registers the device again.
-    expect(screen.getByText(en.off)).toBeInTheDocument();
+    // The Hub sends nothing here and nothing registers the device again; the page names what the browser still holds.
+    expect(screen.getByText(en.held)).toBeInTheDocument();
+    expect(screen.queryByText(en.off)).not.toBeInTheDocument();
     await act(async () => undefined);
     expect(hub.count("POST", /./)).toBe(0);
-    fireEvent.click(screen.getByRole("button", { name: en.enable }));
-    expect(await screen.findByText(en.on)).toBeInTheDocument();
-    expect(hub.calls.find((call) => call.method === "POST")!.body).toMatchObject({ endpoint: here });
+    fireEvent.click(screen.getByRole("button", { name: en.removeHeld }));
+    expect(await screen.findByText(en.off)).toBeInTheDocument();
+    expect(browser.state.subscription).toBeNull();
+    expect(hub.count("POST", /./)).toBe(0);
   });
 
   test("revoking another device leaves this device on and subscribed", async () => {
@@ -475,12 +485,13 @@ describe("notifications page: on", () => {
     expect(within(row("d-this")).getByText(en.thisDevice)).toBeInTheDocument();
   });
 
-  test("a browser subscription the Hub does not list is not registered on open: the device is off, with Enable", async () => {
+  test("a browser subscription the Hub does not list is not registered on open: the page says what the browser holds, with Enable", async () => {
     const browser = stubBrowser({ permission: "granted", endpoint: here });
     const hub = fakePushHub({ devices: [phone] });
     mount();
     expect(await screen.findByRole("button", { name: en.enable })).toBeEnabled();
-    expect(screen.getByText(en.off)).toBeInTheDocument();
+    expect(screen.getByText(en.held)).toBeInTheDocument();
+    expect(screen.queryByText(en.off)).not.toBeInTheDocument();
     expect(within(row("d-phone")).queryByText(en.thisDevice)).not.toBeInTheDocument();
     await waitFor(() => expect(hub.count("GET", /\/push\/subscriptions$/)).toBeGreaterThanOrEqual(1));
     await act(async () => undefined);
@@ -505,40 +516,191 @@ describe("notifications page: on", () => {
     expect(hub.devices).toEqual([phone]);
   });
 
-  test("a second person in the same browser profile does not take over the first person's push address on open", async () => {
-    stubBrowser({ permission: "granted", endpoint: here });
-    const hub = fakePushHub({ devices: [thisDevice] });
-    // The Hub lists a person's own devices only: the second person's list is empty.
-    hub.intercept = (call) => (call.method === "GET" && call.url.endsWith("/push/subscriptions") ? reply({ subscriptions: [] }) : undefined);
-    mount({ ...personal, id: "cloudflare:second", email: "second@example.test", subject: "second-subject" });
-    expect(await screen.findByRole("button", { name: en.enable })).toBeInTheDocument();
-    await screen.findByText(en.empty);
+  test("an endpoint that is not in the form the Hub stores is still recognised as this device", async () => {
+    // The Hub lists the digest of the parsed address without a fragment: lower-case host, no default port.
+    stubBrowser({ permission: "granted", endpoint: "https://PUSH.example.test:443/send/this-device#x" });
+    const hub = fakePushHub({ devices: [phone, thisDevice] });
+    mount();
+    expect(await within(await screen.findByTestId("push-device-d-this")).findByText(en.thisDevice)).toBeInTheDocument();
+    expect(screen.getByText(en.on)).toBeInTheDocument();
+    expect(screen.queryByText(en.held)).not.toBeInTheDocument();
+    expect(enableButton()).not.toBeInTheDocument();
     await act(async () => undefined);
     expect(hub.count("POST", /./)).toBe(0);
-    expect(hub.devices).toEqual([thisDevice]);
+  });
+});
+
+describe("notifications page: the browser holds a subscription the Hub does not list for this person", () => {
+  const heldBlock = () => screen.getByTestId("push-this-device-held");
+  const creates = (hub: ReturnType<typeof fakePushHub>) => hub.calls.filter((call) => call.method === "POST").map((call) => call.body);
+  const people = [
+    ["an operator", second, undefined],
+    ["a reviewer", reviewer, silentRole],
+  ] as const;
+
+  test("a second person does not take over the first person's push address on open, and is told what the browser holds", async () => {
+    stubBrowser({ permission: "granted", endpoint: here });
+    // The Hub lists a person's own devices only: the first person's row is not in the second person's list.
+    const hub = fakePushHub({ others: [thisDevice] });
+    mount(second);
+    expect(await screen.findByText(en.held)).toBeInTheDocument();
+    await screen.findByText(en.empty);
+    expect(screen.getByText(en.heldEnable)).toBeInTheDocument();
+    expect(screen.queryByText(en.off)).not.toBeInTheDocument();
+    expect(screen.queryByText(en.on)).not.toBeInTheDocument();
+    expect(within(heldBlock()).getByRole("button", { name: en.enable })).toBeEnabled();
+    expect(within(heldBlock()).getByRole("button", { name: en.removeHeld })).toBeEnabled();
+    await act(async () => undefined);
+    expect(hub.count("POST", /./)).toBe(0);
+    expect(hub.others).toEqual([thisDevice]);
   });
 
-  test("Enable registers the subscription the browser already holds when the Hub does not list it", async () => {
+  test("a reviewer is told the same and gets the remove control, with no Enable form", async () => {
     const browser = stubBrowser({ permission: "granted", endpoint: here });
-    const hub = fakePushHub({ devices: [phone] });
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: en.enable }));
+    const hub = fakePushHub({ others: [thisDevice], config: silentRole });
+    mount(reviewer);
+    expect(await screen.findByText(en.roleReceivesNone)).toBeInTheDocument();
+    expect(await screen.findByText(en.held)).toBeInTheDocument();
+    expect(within(heldBlock()).getByRole("button", { name: en.removeHeld })).toBeEnabled();
+    expect(enableButton()).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(en.deviceName)).not.toBeInTheDocument();
+    expect(screen.queryByText(en.heldEnable)).not.toBeInTheDocument();
+    await act(async () => undefined);
+    expect(hub.count("POST", /./)).toBe(0);
+    expect(browser.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  for (const [who, principal, config] of people)
+    test(`Remove from this browser, pressed by ${who}, unsubscribes the browser and calls no Hub route`, async () => {
+      const browser = stubBrowser({ permission: "granted", endpoint: here });
+      const hub = fakePushHub({ others: [thisDevice], ...(config ? { config } : {}) });
+      mount(principal);
+      const button = await screen.findByRole("button", { name: en.removeHeld });
+      await screen.findByText(en.empty);
+      await act(async () => undefined);
+      const before = hub.calls.length;
+      fireEvent.click(button);
+      const announcer = screen.getByTestId("push-announcer");
+      await waitFor(() => expect(announcer).toHaveTextContent(en.heldRemoved));
+      await waitFor(() => expect(announcer).toHaveFocus());
+      expect(browser.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(browser.state.subscription).toBeNull();
+      expect(screen.queryByText(en.held)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: en.removeHeld })).not.toBeInTheDocument();
+      expect(screen.getByText(config ? en.roleReceivesNone : en.off)).toBeInTheDocument();
+      await act(async () => undefined);
+      expect(hub.calls.length).toBe(before);
+      expect(hub.others).toEqual([thisDevice]);
+    });
+
+  test("a browser that does not remove it says so, keeps the text and keeps focus on the control", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here });
+    browser.unsubscribe.mockResolvedValueOnce(false);
+    fakePushHub({ others: [thisDevice] });
+    mount(second);
+    fireEvent.click(await screen.findByRole("button", { name: en.removeHeld }));
+    expect(await within(heldBlock()).findByRole("alert")).toHaveTextContent(en.removeHeldFailed);
+    expect(screen.getByText(en.held)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: en.removeHeld })).toHaveFocus());
+    expect(browser.state.subscription?.endpoint).toBe(here);
+  });
+
+  test("Enable does not register what the browser held: it unsubscribes that, subscribes anew and registers the new address", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here });
+    const hub = fakePushHub({ others: [thisDevice] });
+    mount(second);
+    await screen.findByText(en.held);
+    fireEvent.click(screen.getByRole("button", { name: en.enable }));
     const mine = await screen.findByTestId("push-device-d-new-1");
     expect(within(mine).getByText(en.thisDevice)).toBeInTheDocument();
-    expect(hub.count("POST", /\/hub\/v1\/push\/subscriptions$/)).toBe(1);
-    expect(hub.calls.find((call) => call.method === "POST")!.body).toEqual({
-      endpoint: here,
-      keys: browserKeys,
-      deviceName: "Linux",
-      locale: "en",
-    });
     expect(screen.getByText(en.on)).toBeInTheDocument();
+    expect(creates(hub)).toEqual([{ endpoint: fresh, keys: browserKeys, deviceName: "Linux", locale: "en" }]);
+    expect(browser.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(browser.subscribe).toHaveBeenCalledTimes(1);
+    expect(browser.unsubscribe.mock.invocationCallOrder[0]!).toBeLessThan(browser.subscribe.mock.invocationCallOrder[0]!);
+    expect(browser.state.subscription?.endpoint).toBe(fresh);
+    // The first person's row was not moved: the Hub still holds it, for an address that is now dead at the push service.
+    expect(hub.takeovers).toEqual([]);
+    expect(hub.others).toEqual([thisDevice]);
+  });
+
+  test("a create the Hub refuses after that leaves the browser with no subscription", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here });
+    const hub = fakePushHub({ others: [thisDevice] });
+    hub.intercept = (call) => (call.method === "POST" ? failure("subscription-limit-reached", 409) : undefined);
+    mount(second);
+    await screen.findByText(en.held);
+    fireEvent.click(screen.getByRole("button", { name: en.enable }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.limitReached);
+    expect(creates(hub)).toMatchObject([{ endpoint: fresh }]);
+    // Once for what the browser held, once for the subscription this press made.
+    expect(browser.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(browser.state.subscription).toBeNull();
+    expect(screen.getByText(en.off)).toBeInTheDocument();
+    expect(screen.queryByText(en.held)).not.toBeInTheDocument();
+    expect(hub.others).toEqual([thisDevice]);
+  });
+
+  test("when the browser does not let go of what it held, Enable registers nothing and releases nothing more", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here });
+    browser.unsubscribe.mockResolvedValueOnce(false);
+    const hub = fakePushHub({ others: [thisDevice] });
+    mount(second);
+    await screen.findByText(en.held);
+    fireEvent.click(screen.getByRole("button", { name: en.enable }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.removeHeldFailed);
+    expect(hub.count("POST", /./)).toBe(0);
+    expect(browser.subscribe).not.toHaveBeenCalled();
+    expect(browser.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(browser.state.subscription?.endpoint).toBe(here);
+    expect(screen.getByText(en.held)).toBeInTheDocument();
+  });
+
+  test("a browser that hands out the held address again is not registered with it", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here, nextEndpoint: here });
+    const hub = fakePushHub({ others: [thisDevice] });
+    mount(second);
+    await screen.findByText(en.held);
+    fireEvent.click(screen.getByRole("button", { name: en.enable }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.enableBrowserFailed);
+    expect(hub.count("POST", /./)).toBe(0);
+    expect(hub.takeovers).toEqual([]);
+    // The press made that subscription, so the press releases it.
+    expect(browser.state.subscription).toBeNull();
+  });
+
+  test("a subscription the browser got after the page was opened is not registered either", async () => {
+    const browser = stubBrowser({ permission: "granted" });
+    const hub = fakePushHub({ others: [thisDevice] });
+    mount(second);
+    const button = await screen.findByRole("button", { name: en.enable });
+    expect(screen.getByText(en.off)).toBeInTheDocument();
+    browser.hold(here);
+    fireEvent.click(button);
+    expect(await screen.findByText(en.on)).toBeInTheDocument();
+    expect(creates(hub)).toMatchObject([{ endpoint: fresh }]);
+    expect(browser.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(hub.takeovers).toEqual([]);
+  });
+
+  test("a subscription the browser got after the page was opened, which the Hub lists for this person, is shown as on with no new create", async () => {
+    const browser = stubBrowser({ permission: "granted" });
+    const hub = fakePushHub({ devices: [thisDevice] });
+    mount();
+    const button = await screen.findByRole("button", { name: en.enable });
+    await screen.findByTestId("push-device-d-this");
+    browser.hold(here);
+    fireEvent.click(button);
+    expect(await screen.findByText(en.on)).toBeInTheDocument();
+    expect(within(row("d-this")).getByText(en.thisDevice)).toBeInTheDocument();
+    expect(hub.count("POST", /./)).toBe(0);
     expect(browser.unsubscribe).not.toHaveBeenCalled();
+    expect(browser.subscribe).not.toHaveBeenCalled();
   });
 });
 
 describe("notifications page: a role the Hub does not notify", () => {
-  const config = { available: true, publicKey: "unused", receives: false };
+  const config = silentRole;
 
   test("a reviewer is told the role receives nothing and gets no Enable form, and the browser is asked for nothing", async () => {
     const browser = stubBrowser();
@@ -597,10 +759,59 @@ describe("notifications page: the state of this device is not known", () => {
     expect(enableButton()).not.toBeInTheDocument();
     expect(screen.queryByLabelText(en.deviceName)).not.toBeInTheDocument();
     healthy = true;
-    fireEvent.click(within(unknown).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText(en.on)).toBeInTheDocument();
+    fireEvent.click(within(unknown).getByRole("button", { name: en.recheck }));
+    expect(await screen.findByText(en.on, { selector: "p" })).toBeInTheDocument();
     expect(screen.queryByTestId("push-this-device-unknown")).not.toBeInTheDocument();
     expect(hub.count("POST", /./)).toBe(0);
+  });
+
+  test("the check of this device and the retry of the list have different names, one each", async () => {
+    stubBrowser({ permission: "granted", endpoint: here });
+    const hub = fakePushHub({ devices: [thisDevice] });
+    hub.intercept = (call) => (call.url.endsWith("/push/subscriptions") ? failure("internal-error", 500) : undefined);
+    mount();
+    await screen.findByTestId("push-this-device-unknown");
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: en.recheck })).toHaveLength(1);
+    const names = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  for (const [outcome, devices, text] of [
+    ["on", [thisDevice], en.on],
+    ["held by the browser and not listed", [phone], en.held],
+  ] as const)
+    test(`a check that finds the device ${outcome} announces it and moves focus to the status`, async () => {
+      stubBrowser({ permission: "granted", endpoint: here });
+      const hub = fakePushHub({ devices: [...devices] });
+      let healthy = false;
+      hub.intercept = (call) => (call.url.endsWith("/push/subscriptions") && !healthy ? failure("internal-error", 500) : undefined);
+      mount();
+      const unknown = await screen.findByTestId("push-this-device-unknown");
+      const announcer = screen.getByTestId("push-announcer");
+      expect(announcer).toHaveTextContent("");
+      healthy = true;
+      const button = within(unknown).getByRole("button", { name: en.recheck });
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => expect(announcer).toHaveTextContent(text));
+      await waitFor(() => expect(announcer).toHaveFocus());
+      expect(screen.queryByTestId("push-this-device-unknown")).not.toBeInTheDocument();
+    });
+
+  test("a check that fails again says so in the status and puts focus back on the control", async () => {
+    stubBrowser({ permission: "granted", endpoint: here });
+    const hub = fakePushHub({ devices: [thisDevice] });
+    hub.intercept = (call) => (call.url.endsWith("/push/subscriptions") ? failure("internal-error", 500) : undefined);
+    mount();
+    const first = within(await screen.findByTestId("push-this-device-unknown")).getByRole("button", { name: en.recheck });
+    const announcer = screen.getByTestId("push-announcer");
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => expect(announcer).toHaveTextContent(en.unknown));
+    await waitFor(() => expect(screen.getByRole("button", { name: en.recheck })).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(hub.count("GET", /\/push\/subscriptions$/)).toBeGreaterThanOrEqual(2);
   });
 
   test("with no subscription in the browser a failed device list still leaves the device off, with Enable", async () => {
@@ -658,10 +869,23 @@ describe("notifications page: the state of this device is not known", () => {
 });
 
 describe("notifications page: no service worker of the application", () => {
-  test("says notifications cannot be enabled here, shows no Enable form and never asks for the permission", async () => {
+  /** Lets the page's wait for a worker run out. Only the timers are faked, so the Hub answers as usual. */
+  const untilTheWaitEnds = async (run: () => void) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    run();
+    await act(() => vi.advanceTimersByTimeAsync(WORKER_WAIT_MS - 100));
+    const before = screen.queryByText(en.noWorker);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    vi.useRealTimers();
+    return before;
+  };
+
+  test("says notifications cannot be enabled here once the wait for the worker has ended, shows no Enable form and never asks for the permission", async () => {
     const browser = stubBrowser({ registration: false });
     const hub = fakePushHub({ devices: [phone] });
-    mount();
+    const before = await untilTheWaitEnds(() => void mount());
+    // Not before the wait is over: a worker that is still being registered must not be reported as missing.
+    expect(before).toBeNull();
     expect(await screen.findByText(en.noWorker)).toBeInTheDocument();
     expect(await screen.findByText("Phone")).toBeInTheDocument();
     expect(enableButton()).not.toBeInTheDocument();
@@ -671,6 +895,31 @@ describe("notifications page: no service worker of the application", () => {
     expect(browser.requestPermission).not.toHaveBeenCalled();
     expect(browser.subscribe).not.toHaveBeenCalled();
     expect(hub.count("POST", /./)).toBe(0);
+  });
+
+  test("a worker that is registered only after the page opened, as on a first load, is waited for: the sentence is never shown", async () => {
+    const browser = stubBrowser({ registration: false });
+    fakePushHub({ devices: [phone] });
+    mount();
+    // The Hub has answered; the page is still waiting for the browser.
+    expect(await screen.findByText("Phone")).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(screen.queryByText(en.noWorker)).not.toBeInTheDocument();
+    expect(enableButton()).not.toBeInTheDocument();
+    await act(async () => browser.install());
+    expect(await screen.findByRole("button", { name: en.enable })).toBeEnabled();
+    expect(screen.queryByText(en.noWorker)).not.toBeInTheDocument();
+    expect(browser.requestPermission).not.toHaveBeenCalled();
+  });
+
+  test("a worker that arrives after the sentence was shown replaces it with the Enable form", async () => {
+    const browser = stubBrowser({ registration: false });
+    fakePushHub();
+    await untilTheWaitEnds(() => void mount());
+    expect(await screen.findByText(en.noWorker)).toBeInTheDocument();
+    await act(async () => browser.install());
+    expect(await screen.findByRole("button", { name: en.enable })).toBeEnabled();
+    expect(screen.queryByText(en.noWorker)).not.toBeInTheDocument();
   });
 });
 
@@ -758,12 +1007,58 @@ describe("notifications page: layout contract", () => {
       mount();
       const unknown = await screen.findByTestId("push-this-device-unknown");
       expect(unknown).toHaveTextContent(text.unknown);
-      expect(within(unknown).getByRole("button", { name: i18n.t("retry", { ns: "common" }) })).toHaveAttribute("type", "button");
+      expect(within(unknown).getByRole("button", { name: text.recheck })).toHaveAttribute("type", "button");
       expect(screen.queryByRole("button", { name: text.enable })).not.toBeInTheDocument();
     });
 
+  // jsdom applies no stylesheet and has no layout. These pin what keeps the state inside a 320 px screen in both
+  // languages: sentences that break, buttons whose text wraps, and a row of buttons that wraps.
+  for (const [language, text] of [["en", en], ["ru", ru]] as const)
+    for (const [who, principal, config] of [["an operator", second, undefined], ["a reviewer", reviewer, silentRole]] as const)
+      test(`the state of a subscription held by the browser, for ${who} in ${language}: breaking text and named buttons in a wrapping row`, async () => {
+        stubBrowser({ permission: "granted", endpoint: here });
+        fakePushHub({ others: [thisDevice], ...(config ? { config } : {}) });
+        await act(() => i18n.changeLanguage(language));
+        mount(principal);
+        const block = await screen.findByTestId("push-this-device-held");
+        const sentences = [text.held, ...(config ? [] : [text.heldEnable])];
+        for (const sentence of sentences) expect(within(block).getByText(sentence)).toHaveClass("break-words");
+        const names = [...(config ? [] : [text.enable]), text.removeHeld];
+        const buttons = within(block).getAllByRole("button");
+        expect(buttons.map((button) => button.textContent)).toEqual(names);
+        for (const button of buttons) {
+          expect(button).toHaveAttribute("type", "button");
+          expect(button).toHaveClass("hub-button", "text-left");
+          expect(button.className).not.toMatch(/nowrap|truncate/);
+          expect(button.parentElement).toHaveClass("flex", "flex-wrap");
+        }
+        if (!config) expect(within(block).getByLabelText(text.deviceName)).toBeInstanceOf(HTMLInputElement);
+      });
+
+  test("a button of the application is at least 44 px high and wide at phone widths and never keeps its text on one line", () => {
+    const rules = parseCssRules(readFileSync("src/styles.css", "utf8"));
+    const forButton = rules.filter((rule) => selectorAlternatives(rule.selector).includes(".hub-button"));
+    const touch = forButton.filter((rule) => rule.media.includes("@media (max-width: 767px), (pointer: coarse)"));
+    expect(touch.map((rule) => [rule.decls.get("min-height"), rule.decls.get("min-width")])).toEqual([["44px", "44px"]]);
+    expect(forButton.some((rule) => rule.decls.has("white-space") || rule.decls.has("overflow"))).toBe(false);
+  });
+
   test("every new text exists in both languages and differs between them", () => {
-    for (const key of ["roleReceivesNone", "noWorker", "unknown", "disabling", "deniedNotice", "browserKept"] as const) {
+    for (const key of [
+      "roleReceivesNone",
+      "noWorker",
+      "unknown",
+      "disabling",
+      "deniedNotice",
+      "browserKept",
+      "recheck",
+      "held",
+      "heldEnable",
+      "removeHeld",
+      "removingHeld",
+      "heldRemoved",
+      "removeHeldFailed",
+    ] as const) {
       expect(en[key].length, key).toBeGreaterThan(0);
       expect(ru[key].length, key).toBeGreaterThan(0);
       expect(ru[key], key).not.toBe(en[key]);

@@ -82,12 +82,37 @@ async function existing(): Promise<PushSubscription | null> {
   return registration ? registration.pushManager.getSubscription() : null;
 }
 
+/** How long the page waits for a worker that is not registered yet before it says there is none. */
+export const WORKER_WAIT_MS = 3_000;
+
+/**
+ * Settles when the application's service worker is active in this browser, and stays pending while
+ * there is none. Asks nothing.
+ */
+export async function workerActive(): Promise<void> {
+  await navigator.serviceWorker.ready;
+}
+
 /**
  * True when the application's service worker is registered in this browser. Without it the browser
  * cannot subscribe, so the page reads this before it lets anyone be asked for the permission.
  * A build served without the worker, or an install the worker refused, answers false. Asks nothing.
+ *
+ * The application registers its worker only after the page has loaded, so on a first load there is
+ * none yet when the page asks. The answer is therefore false only when there is still none after
+ * `waitMs`.
  */
-export async function workerRegistered(): Promise<boolean> {
+export async function workerRegistered(waitMs = WORKER_WAIT_MS): Promise<boolean> {
+  if (await navigator.serviceWorker.getRegistration()) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, waitMs);
+  });
+  try {
+    await Promise.race([workerActive(), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
   return (await navigator.serviceWorker.getRegistration()) !== undefined;
 }
 
