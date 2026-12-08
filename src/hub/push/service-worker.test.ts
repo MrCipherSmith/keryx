@@ -187,6 +187,19 @@ describe("service worker notification click handler (AC9)", () => {
     await worker.click("/?project=p-1&view=sessions");
     expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
   });
+  test("a navigated window that refuses focus is not focused again, and the target is opened", async () => {
+    const open = client(ORIGIN + "/"); let attempts = 0;
+    open.focus = async () => { attempts++; throw new Error("focus refused"); };
+    const worker = scope({ clients: [open] });
+    const result = await worker.click("/?project=p-1&view=sessions");
+    expect(result.waited).toBe(1); expect(attempts).toBe(1); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+  });
+  test("a window without navigate that refuses focus still gets the target opened", async () => {
+    const open = client(ORIGIN + "/", false); open.focus = async () => { throw new Error("focus refused"); };
+    const worker = scope({ clients: [open] });
+    await worker.click("/?project=p-1&view=sessions");
+    expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+  });
   const hostile: Array<[string, unknown]> = [["no data", undefined], ["an absolute URL", "https://evil.example/"], ["a protocol-relative URL", "//evil.example/"], ["a backslash path", "/\\evil.example"], ["a non-string", { a: 1 }]];
   for (const [label, data] of hostile) {
     test(`${label} as the notification target opens the root`, async () => {

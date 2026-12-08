@@ -143,17 +143,21 @@ self.addEventListener("notificationclick", (event) => {
           return false;
         }
       });
-      if (own) {
+      // A window that cannot be navigated (not controlled) or refuses focus is replaced by a new one below.
+      if (own && typeof own.navigate === "function") {
         try {
-          if (typeof own.navigate === "function") {
-            await own.navigate(target);
-            await own.focus();
-            return;
-          }
+          await own.navigate(target);
+          await own.focus();
+          return;
         } catch {
-          // A window that cannot be navigated (not controlled) is replaced by a new one below.
+          // Falls through to a new window.
         }
-        await own.focus();
+      } else if (own) {
+        try {
+          await own.focus();
+        } catch {
+          // Falls through to a new window.
+        }
       }
       await self.clients.openWindow(target);
     })(),
