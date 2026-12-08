@@ -1,5 +1,5 @@
 # Keryx External Child Channel
-Version: 0.7.0
+Version: 0.8.0
 
 ## Purpose
 
@@ -37,7 +37,7 @@ fixes of the seam between server and client, are covered by tests only.
 | Agent | Confirmed on | Tier in this version | Shown by a real run |
 |---|---|---|---|
 | `claude` | 2.1.332 | gated | yes |
-| `codex` | 0.169.0 | gated over `codex app-server`; read-only until this version is verified for writing | yes, one read-only turn |
+| `codex` | 0.169.0 | gated over `codex app-server`; writes its worktree on 0.169.0 (D-28) and on the write-verified versions, read-only on any other | yes, one turn, while 0.169.0 was still read-only |
 | `agy` | 1.5.15 | restricted, with `--mode accept-edits` | no: the test machine had no recorded consent for `antigravity-cli` |
 | Grok Build | 1.0.104 | restricted; a gated path over ACP is planned later | yes |
 
@@ -45,17 +45,19 @@ Not done yet:
 
 - the PRD's first release criterion, a run in Keryx Desktop with two children
   of different vendors;
-- a real run of `agy`, of a review that clears the review floor (AC43), and of
+- a real run of `agy`, of a writing `codex` child, of a review that clears the review floor (AC43), and of
   a child that repeats itself until keryx escalates it;
 - tuning of the escalation thresholds: the defaults of the specification are
   in force.
 
-Still open: whether codex 0.169.0 is admitted for writing (its sandbox also
-allows `$TMPDIR` and `/tmp`, [evidence/codex-oq14.md](evidence/codex-oq14.md)),
-whether `grok` needs `--trust` in a worktree of this repository, how long
-`claude` and `codex` wait for an unanswered permission request, and whether
-the project's commit hooks run on a turn commit (OQ-13 to OQ-16 of the
-specification).
+Decided since: codex 0.169.0 is admitted for a writing child although its
+sandbox also allows `$TMPDIR` and `/tmp`
+([evidence/codex-oq14.md](evidence/codex-oq14.md), D-28), and a turn commit
+runs no commit hook of the project (D-29).
+
+Still open: whether `grok` needs `--trust` in a worktree of this repository,
+and how long `claude` and `codex` wait for an unanswered permission request
+(OQ-15 and OQ-16 of the specification).
 
 ## Document index
 

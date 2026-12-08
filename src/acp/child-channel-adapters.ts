@@ -16,7 +16,7 @@
 //               `child-channel-gate-claude.ts`).
 //     codex     `codex app-server`: each approval request is decided by the
 //               gate (D-18, `child-channel-gate-codex.ts`); `read-only` sandbox
-//               on a version outside `CODEC_WRITE_VERIFIED_VERSIONS` (AC40).
+//               on a version that is neither write-verified nor admitted for a child (AC40, D-28).
 //   restricted  the adapter has no request path; the vendor's own flags confine
 //               the child to reading and editing its worktree (AC19):
 //     agy       `--mode accept-edits` (D-20): edits run, every command is denied
@@ -448,8 +448,24 @@ export interface CodexWriteMode {
   readonly note?: string;
 }
 
-/** Write admission for a codex child: `workspace-write` only on a version in `CODEC_WRITE_VERIFIED_VERSIONS`. Pure. */
+/**
+ * codex versions admitted for a writing child over `codex app-server`, beside those of
+ * `CODEC_WRITE_VERIFIED_VERSIONS` (which were measured on the codec's exec argv and also admit a non-child write
+ * run; these do not).
+ *
+ * 0.169.0: admitted by the owner's decision D-28 on the measurement in
+ * docs/requirements/keryx-external-child-channel/evidence/codex-oq14.md. Its `workspace-write` sandbox lets the
+ * child write its worktree and also `$TMPDIR` and `/tmp`, which is wider than 0.164.0; the gate still decides
+ * every command codex asks about.
+ */
+export const CODEX_CHILD_WRITE_ADMITTED_VERSIONS: readonly string[] = ["0.169.0"];
+
+/**
+ * Write admission for a codex child: `workspace-write` only on a version in `CODEC_WRITE_VERIFIED_VERSIONS` or in
+ * `CODEX_CHILD_WRITE_ADMITTED_VERSIONS`. Pure.
+ */
 export function codexWriteMode(version: string | undefined): CodexWriteMode {
+  if (version !== undefined && CODEX_CHILD_WRITE_ADMITTED_VERSIONS.includes(version)) return { sandbox: "workspace-write", version };
   const entry = getExternalAgent("codex-cli");
   const refusal = entry === undefined ? "codex-cli is not in the registry" : codecWriteVersionRefusal(entry, version);
   if (refusal === undefined) return { sandbox: "workspace-write", version };
@@ -458,7 +474,7 @@ export function codexWriteMode(version: string | undefined): CodexWriteMode {
     version,
     note:
       `read-only: codex ${version ?? "(version unreadable)"} is not among the versions whose sandbox was measured for writing ` +
-      "(CODEC_WRITE_VERIFIED_VERSIONS); the child can read and answer but cannot change its worktree",
+      "(CODEC_WRITE_VERIFIED_VERSIONS, CODEX_CHILD_WRITE_ADMITTED_VERSIONS); the child can read and answer but cannot change its worktree",
   };
 }
 

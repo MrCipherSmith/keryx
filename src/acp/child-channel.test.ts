@@ -409,6 +409,39 @@ describe("turn commits (§2.7)", () => {
     expect(first.envelope!.measured.dirty).toBe(false);
   }, T);
 
+  test("D-29 a turn commit runs no commit hook of the project, not even one the child edited in its worktree", async () => {
+    const root = await repo();
+    // A tracked hooks directory the repository's config points at: every commit would run it, and fail.
+    await mkdir(path.join(root, ".githooks"), { recursive: true });
+    const hook = "#!/bin/sh\ntouch hook-ran\nexit 1\n";
+    await writeFile(path.join(root, ".githooks", "pre-commit"), hook, { mode: 0o755 });
+    await writeFile(path.join(root, ".githooks", "commit-msg"), hook, { mode: 0o755 });
+    await git(root, "add", ".githooks");
+    await git(root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", "hooks");
+    await git(root, "config", "core.hooksPath", ".githooks");
+    const spawn = scriptedSpawn((call) =>
+      claudeTurn(claudeSessionOf(call.argv)!, JSON.stringify(report("DONE", { summary: "wrote notes", changed_files: [{ path: "notes.txt", change: "added" }] })), {
+        effect: async (cwd) => {
+          await writeFile(path.join(cwd, "notes.txt"), "a\n");
+          // The child rewrites the hook: what keryx's own commit would run is now the child's script.
+          await writeFile(path.join(cwd, ".githooks", "pre-commit"), "#!/bin/sh\ntouch child-hook-ran\nexit 1\n", { mode: 0o755 });
+        },
+      }),
+    );
+    const h = harness(root, { spawn });
+    await start(h);
+    await h.channel.settled();
+    const wt = path.join(root, ".claude", "worktrees", "child-sess1234-claude-1");
+    const base = await git(root, "rev-parse", "HEAD");
+    // The commit was made although both hooks exit 1, and neither left its mark: the worktree is clean.
+    expect(await git(wt, "rev-list", "--count", `${base}..HEAD`)).toBe("1");
+    expect(await git(wt, "show", "--name-only", "--format=", "HEAD")).toBe(".githooks/pre-commit\nnotes.txt");
+    expect(await git(wt, "status", "--porcelain", "--untracked-files=all")).toBe("");
+    const [envelope] = inboxEnvelopes(h.channel.drain());
+    expect(envelope!.measured.commit).toBe(await git(wt, "rev-parse", "HEAD"));
+    expect(envelope!.escalation.reasons).not.toContain("commit_refused");
+  }, T);
+
   test("AC38 a change holding a secret gets no commit, stays in the worktree, and escalates with commit_refused", async () => {
     const root = await repo();
     const spawn = scriptedSpawn((call) => editTurn(call, "IN_PROGRESS", "config.env", "TOKEN=SECRET_TOKEN_abcdef\n"));
