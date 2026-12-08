@@ -92,6 +92,7 @@ Observations that are not defects of the channel:
   ignore them).
 - **O5.** The parent model sometimes does a trivial task itself instead of
   starting the child it was told to start (first s5 attempt).
+- **O7 (codex nulls, not settled).** A code audit expects a codex report with `null` in optional fields (which codex's strict `outputSchema` allows) to be judged invalid, because the channel validates every adapter's text through `parseReportText` (`src/acp/child-channel.ts`) and not through `validateCliReport`, which strips those nulls. The one real codex turn (s5) did not test this: its final text filled every optional field and held no `null`, and the channel judged it `report_valid: true` with no `repair`. The defect is neither confirmed nor ruled out.
 - **O6.** `session/load` restores the session with the project's default mode,
   not the mode it was in.
 
