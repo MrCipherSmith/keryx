@@ -13,12 +13,16 @@ import { openStreamTab } from "../panels/streamTabs";
 import { taskOutputSource } from "./taskStream";
 import type { ProjectGitHubAccount } from "../platform/githubAccounts";
 import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
+import { ChildBriefView, ChildControls, ChildFacts, ChildOlderEntries, ChildReportView, ChildSignals, ContinueInTerminal, TierBadge } from "./ChildPanel";
+import { childHandle } from "./children";
 
 export type ActivityTab = "subagents" | "tasks" | "schedules" | "runs";
 
 export interface ActivityApi {
   request<T>(method: string, params?: unknown): Promise<T>;
   extensions: readonly string[];
+  /** Opens a stopped managed child's resume command in a terminal tab; absent where the app has none. */
+  continueInTerminal?: (sessionId: string, runId: string, title: string) => Promise<void>;
 }
 
 interface Props {
@@ -94,7 +98,7 @@ export function ActivityPanel({ sessionId, subagents, tasks, api, tab, onTab, su
         ) : tab === "runs" && hasSchedules ? (
           <RunsTab key={`${sessionId}:${runsFor ?? ""}`} sessionId={sessionId} api={api} schedule={runsFor} onSchedule={setRunsFor} />
         ) : (
-          <SubagentsTab key={sessionId} subagents={subagents} selected={subagentId} onSelect={onSubagent} />
+          <SubagentsTab key={sessionId} sessionId={sessionId} api={api} subagents={subagents} selected={subagentId} onSelect={onSubagent} />
         )}
       </div>
     </aside>
@@ -106,12 +110,13 @@ export function ActivityPanel({ sessionId, subagents, tasks, api, tab, onTab, su
 function StatusDot({ status }: { status: string }) {
   if (status === "running") return <Spinner size={12} />;
   if (status === "idle") return <Icon name="circle" size={12} />;
+  if (status === "approval") return <Icon name="alert" size={13} />;
   if (status === "done" || status === "completed") return <Icon name="circleCheck" size={13} />;
   if (status === "failed" || status === "killed") return <Icon name="circleX" size={13} />;
   return <Icon name="circle" size={12} />;
 }
 
-function SubagentsTab({ subagents, selected, onSelect }: { subagents: readonly Subagent[]; selected: string | null; onSelect: (id: string | null) => void }) {
+function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessionId: string; api: ActivityApi; subagents: readonly Subagent[]; selected: string | null; onSelect: (id: string | null) => void }) {
   const current = selected ? subagents.find((s) => s.id === selected) : undefined;
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -125,7 +130,7 @@ function SubagentsTab({ subagents, selected, onSelect }: { subagents: readonly S
         <button ref={back} className="btn btn-sm btn-ghost providers-back" onClick={() => onSelect(null)}>
           <Icon name="chevronRight" size={12} className="flip" /> All subagents
         </button>
-        <SubagentDetail agent={current} />
+        <SubagentDetail agent={current} live={{ sessionId, api }} />
       </>
     );
   }
@@ -141,10 +146,11 @@ function SubagentsTab({ subagents, selected, onSelect }: { subagents: readonly S
             </span>
             <span className="activity-main">
               <span className="activity-label truncate">
-                {a.label}
+                {a.managed ? childHandle(a) : a.label}
               </span>
-              {a.detail ? <span className="activity-detail truncate">{a.detail}</span> : null}
+              {a.detail || (a.managed && a.brief) ? <span className="activity-detail truncate">{a.managed && a.brief ? a.brief.title : a.detail}</span> : null}
             </span>
+            {a.managed ? <TierBadge tier={a.tier} /> : null}
             {a.model ? <span className="badge badge-neutral truncate activity-model">{a.model}</span> : null}
             {a.runtime === "external" ? <ExternalBadge /> : null}
           </button>
@@ -154,7 +160,11 @@ function SubagentsTab({ subagents, selected, onSelect }: { subagents: readonly S
   );
 }
 
-export function SubagentDetail({ agent }: { agent: Subagent }) {
+/**
+ * One subagent's detail. `live`: the session holds it on this connection, so a managed child's controls
+ * (message, stop, older entries, terminal) are offered; the archive shows the same detail read-only.
+ */
+export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sessionId: string; api: ActivityApi } }) {
   const task = agent.task?.trim() || agent.entries.find((e) => e.kind === "task")?.text.trim() || "";
   return (
     <div className="subagent-detail" data-subagent-detail={agent.id}>
@@ -162,8 +172,9 @@ export function SubagentDetail({ agent }: { agent: Subagent }) {
         <span className={`activity-status status-${agent.status}`}>
           <StatusDot status={agent.status} />
         </span>
-        <strong className="truncate">{agent.label}</strong>
+        <strong className="truncate">{agent.managed ? childHandle(agent) : agent.label}</strong>
         <span className="badge badge-neutral">{statusLabel(agent.status)}</span>
+        {agent.managed ? <TierBadge tier={agent.tier} /> : null}
         {agent.runtime === "external" ? <ExternalBadge /> : null}
       </div>
       {agent.model || agent.runtime ? (
@@ -171,13 +182,22 @@ export function SubagentDetail({ agent }: { agent: Subagent }) {
           {[agent.model, agent.runtime].filter(Boolean).join(" · ")}
         </div>
       ) : null}
-      {agent.runtime === "external" ? <OpenTerminal runId={agent.id} /> : null}
+      {/* A managed child has no terminal tab (§8): a stopped one offers its resume command instead. */}
+      {agent.runtime === "external" && !agent.managed ? <OpenTerminal runId={agent.id} /> : null}
       {agent.runtime === "external" && agent.detail ? <div className="field-hint">{agent.detail === "closed" ? "Terminal closed." : agent.detail}</div> : null}
-      {task ? (
+      {agent.managed ? <ChildFacts agent={agent} /> : null}
+      {agent.managed && live ? <ContinueInTerminal key={`term:${agent.id}`} agent={agent} sessionId={live.sessionId} api={live.api} /> : null}
+      {agent.managed && live ? <ChildControls key={`ctl:${agent.id}`} agent={agent} sessionId={live.sessionId} api={live.api} /> : null}
+      {agent.brief ? <ChildBriefView brief={agent.brief} /> : task ? (
         <div className="subagent-task">
           <div className="tool-label">Task</div>
           <div className="subagent-task-text">{task}</div>
         </div>
+      ) : null}
+      {agent.envelope ? <ChildReportView brief={agent.brief} envelope={agent.envelope} /> : null}
+      {agent.envelope ? <ChildSignals envelope={agent.envelope} /> : null}
+      {agent.managed && live ? (
+        <ChildOlderEntries key={`log:${agent.id}`} agent={agent} sessionId={live.sessionId} api={live.api} render={(e) => <SubagentEntryView kind={e.kind} text={e.text} />} />
       ) : null}
       <div className="subagent-log">
         {agent.entries

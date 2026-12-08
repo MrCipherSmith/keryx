@@ -9,6 +9,8 @@ import { Icon } from "../components/Icon";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Dialog, Spinner } from "../components/ui";
 import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from "./activity";
+import { branchState, childHandle } from "./children";
+import { TierBadge } from "./ChildPanel";
 import { lostText, type SessionMark } from "./reducer";
 
 const NO_KIDS: readonly Subagent[] = [];
@@ -376,7 +378,8 @@ export const SessionSidebar = memo(function SessionSidebar({
                             <li key={a.id}>
                               <button
                                 className={"session-child" + (a.runtime === "external" ? " is-external" : "")}
-                                title={a.task ?? a.detail ?? a.label}
+                                title={a.managed ? [a.brief?.title ?? a.task, a.branch].filter(Boolean).join(" · ") || a.label : (a.task ?? a.detail ?? a.label)}
+                                data-child={a.managed ? a.name : undefined}
                                 onClick={() => onShowSubagent(s.sessionId, a.id)}
                               >
                                 <span
@@ -386,8 +389,12 @@ export const SessionSidebar = memo(function SessionSidebar({
                                   title={statusLabel(a.status)}
                                 />
                                 <span className="session-child-label truncate">
-                                  {a.label}
+                                  {a.managed ? childHandle(a) : a.label}
                                 </span>
+                                {a.managed ? <TierBadge tier={a.tier} /> : null}
+                                {a.managed && branchState(a) ? (
+                                  <span className="session-child-meta" data-branch-state>{branchState(a)}</span>
+                                ) : null}
                                 {a.runtime === "external" ? (
                                   <ExternalBadge />
                                 ) : null}

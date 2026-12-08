@@ -1,13 +1,23 @@
 // Subagents of one session (spec 3.9.4): the shell's fleet events applied to a list. Pure.
+// A managed child of the External Child Channel is a subagent too (its spec §7.2, §8): the same list,
+// with the child's fields beside the ones every subagent has.
+
+import type { ChildBrief, ChildEnvelope, ChildTier } from "../acp/types";
+import { readBrief, readCost, readEnvelope, readTier } from "./children";
 
 export const MAX_SUBAGENT_ENTRIES = 200;
 export const MAX_SUBAGENT_ENTRY_CHARS = 2000;
 
-/** `idle`: a terminal `/delegate` run finished a turn; the CLI is still open and waits for the user. */
-export type SubagentStatus = "running" | "idle" | "done" | "failed" | (string & {});
+/**
+ * `idle`: a terminal `/delegate` run finished a turn; the CLI is still open and waits for the user. For a
+ * managed child: its last turn ended and it can take a message. `approval`: a managed child's turn waits on
+ * a permission request a human has to answer.
+ */
+export type SubagentStatus = "running" | "idle" | "approval" | "done" | "failed" | (string & {});
 
 /** The status as the user reads it. */
-export const statusLabel = (status: string): string => (status === "idle" ? "waiting for you" : status);
+export const statusLabel = (status: string): string =>
+  status === "idle" ? "waiting for you" : status === "approval" ? "waiting for approval" : status;
 export type EntryKind = "task" | "text" | "reasoning" | "tool" | "result" | "system" | (string & {});
 
 export interface SubagentEntry {
@@ -33,6 +43,29 @@ export interface Subagent {
   startedAt?: number;
   entries: SubagentEntry[];
   entriesTruncated?: true;
+  // ---- a managed child (child channel §7.2); absent for every other subagent ----
+  /** Started by the model with `runtime.managed`: it can be sent to and stopped. */
+  managed?: true;
+  /** `claude-1`; a tool addresses it as `@claude-1`. */
+  name?: string;
+  tier?: ChildTier;
+  /** Always `session` in this version; carried, not drawn (§8). */
+  parent?: string;
+  /** The child's branch; null when it runs in the session's own directory. */
+  branch?: string | null;
+  /** Commits on its branch ahead of its base. */
+  ahead?: number;
+  /** Its worktree holds uncommitted changes (a turn commit was refused or failed). */
+  dirty?: boolean;
+  turns?: number;
+  /** Messages waiting for it. */
+  queued?: number;
+  /** USD over its turns; null when the agent reports none. */
+  cost?: number | null;
+  /** The brief it was started with. Not in §7.2's list: see the lane 2B report. */
+  brief?: ChildBrief;
+  /** The envelope of its last ended turn: the report and keryx's signals. Not in §7.2's list either. */
+  envelope?: ChildEnvelope;
 }
 
 export type SubagentEvent =
@@ -47,6 +80,18 @@ export type SubagentEvent =
       runtime?: string;
       agentId?: string;
       parentToolCallId?: string;
+      managed?: boolean;
+      name?: string;
+      tier?: ChildTier;
+      parent?: string;
+      branch?: string | null;
+      ahead?: number;
+      dirty?: boolean;
+      turns?: number;
+      queued?: number;
+      cost?: number | null;
+      brief?: unknown;
+      envelope?: unknown;
     }
   | { kind: "log"; id: string; entry: SubagentEntry };
 
@@ -59,6 +104,35 @@ function clip(s: string, max: number = MAX_SUBAGENT_ENTRY_CHARS): string {
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
+}
+
+function count(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+}
+
+/** The managed-child fields an upsert carries, each only when well typed; an absent one keeps `prev`'s. */
+function childFields(e: Record<string, unknown>, prev: Subagent): Partial<Subagent> {
+  const out: Partial<Subagent> = {};
+  if (e.managed === true || prev.managed) out.managed = true;
+  const name = str(e.name)?.replace(/^@/, "");
+  if (name) out.name = name;
+  const tier = readTier(e.tier);
+  if (tier) out.tier = tier;
+  if (str(e.parent)) out.parent = str(e.parent);
+  if (e.branch === null || typeof e.branch === "string") out.branch = e.branch as string | null;
+  for (const k of ["ahead", "turns", "queued"] as const) {
+    const n = count(e[k]);
+    if (n !== undefined) out[k] = n;
+  }
+  if (typeof e.dirty === "boolean") out.dirty = e.dirty;
+  const cost = readCost(e.cost);
+  if (cost !== undefined) out.cost = cost;
+  const brief = readBrief(e.brief);
+  if (brief) out.brief = brief;
+  const envelope = readEnvelope(e.envelope);
+  // A late envelope of an earlier turn never replaces a newer one.
+  if (envelope && (!prev.envelope || envelope.turn >= prev.envelope.turn)) out.envelope = envelope;
+  return out;
 }
 
 /**
@@ -87,6 +161,7 @@ export function applySubagentEvent(list: readonly Subagent[], ev: unknown, birth
       runtime: str(e.runtime) ?? prev.runtime,
       agentId: str(e.agentId) ?? prev.agentId,
       parentToolCallId: str(e.parentToolCallId) ?? prev.parentToolCallId,
+      ...childFields(e, prev),
     };
   } else if (e.kind === "log") {
     const entry = e.entry as { kind?: unknown; text?: unknown } | null;
@@ -117,7 +192,7 @@ export function subagentForToolCall(list: readonly Subagent[], toolCallId: strin
 }
 
 export function isActiveSubagent(agent: Subagent): boolean {
-  return agent.status === "running" || agent.status === "idle";
+  return agent.status === "running" || agent.status === "idle" || agent.status === "approval";
 }
 
 /** Creation order breaks ties, including for old history without dates. */
