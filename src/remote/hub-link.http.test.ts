@@ -273,6 +273,41 @@ describe("a session with a stored copy on the Hub", () => {
     expect(allLinkTargets(rig, threadId)).toEqual([LINK, LINK, LINK]);
   });
 
+  test("a session that holds its topic and registers again with a different link has it stored and announced once", async () => {
+    const rig = newRig();
+    const serve = await rig.startServe();
+    const body = { sessionId: "sess-hl-0007", project: "/work/app", name: "release" };
+    const opened = await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { ...body, hubLink: LINK });
+    expect(opened.status).toBe(200);
+    const threadId = (opened.body as { threadId: number }).threadId;
+
+    expect((await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { ...body, hubLink: OTHER_LINK })).status).toBe(200);
+    expect(persistedRecords(rig)[0]?.hubLink).toBe(OTHER_LINK);
+    expect(texts(rig, threadId)).toEqual([`${OPENED}\n<a href="${LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`, `${ANNOUNCEMENT}: <a href="${OTHER_LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`]);
+    expect(allLinkTargets(rig, threadId)).toEqual([LINK, OTHER_LINK]);
+
+    // Registering again with the link it already has says nothing more.
+    expect((await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { ...body, hubLink: OTHER_LINK })).status).toBe(200);
+    expect(texts(rig, threadId)).toHaveLength(2);
+  });
+
+  test("a heartbeat that returns a session and states a new link sends one message, the return note carrying it", async () => {
+    const rig = newRig();
+    const clock = new ManualClock();
+    const serve = await rig.startServe({ service: { now: clock.now, timers: clock } });
+    const post = (route: "register" | "heartbeat", body: unknown) => call(serve.origin, serve.shellToken, "POST", remoteRoutePath(route), body);
+    const opened = await post("register", { sessionId: "sess-hl-0008", project: "/work/app", name: "release", hubLink: LINK });
+    const threadId = (opened.body as { threadId: number }).threadId;
+    await clock.advance(STALE_MS + SESSION_LEASE_HEARTBEAT_MS);
+    await until(() => texts(rig, threadId).some((text) => text.startsWith("Session unavailable")), "the unavailable note");
+
+    expect((await post("heartbeat", { sessionId: "sess-hl-0008", hubLink: OTHER_LINK })).status).toBe(200);
+    const line = (link: string) => `\n<a href="${link.replaceAll("&", "&amp;")}">Open on the Hub</a>`;
+    expect(texts(rig, threadId)).toEqual([`${OPENED}${line(LINK)}`, `${UNAVAILABLE}${line(LINK)}`, `${RETURNED}${line(OTHER_LINK)}`]);
+    expect(texts(rig, threadId).some((text) => text.startsWith(ANNOUNCEMENT))).toBe(false);
+    expect(persistedRecords(rig)[0]?.hubLink).toBe(OTHER_LINK);
+  });
+
   test("a realistic address passes the redactor unchanged", () => {
     expect(redactSensitiveText(`[Open on the Hub](${LINK})`)).toBe(`[Open on the Hub](${LINK})`);
   });
@@ -339,6 +374,44 @@ describe("a session without a stored copy", () => {
     expect(messages).toEqual(EXPECTED);
   });
 
+  test("a reader that throws is stated as none: register and heartbeat bodies carry hubLink null, not an absent key", async () => {
+    const rig = newRig();
+    await rig.startServe();
+    const beats = heartbeats();
+    const bodies: Array<{ route: string; body: Record<string, unknown> }> = [];
+    const recording = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = String(input);
+      for (const route of ["register", "heartbeat"] as const) {
+        if (url.endsWith(remoteRoutePath(route)) && typeof init?.body === "string") {
+          bodies.push({ route, body: JSON.parse(init.body) as Record<string, unknown> });
+        }
+      }
+      return beats.fetchImpl(input, init);
+    }) as typeof fetch;
+    const client = rig.makeClient({
+      sessionId: "sess-hl-0013",
+      project: "/work/app",
+      name: "release",
+      onLine: () => undefined,
+      hubLink: () => {
+        throw new Error("the session directory is gone");
+      },
+      fetchImpl: recording,
+      heartbeatMs: FAST_BEAT_MS,
+    });
+    await started(client);
+    await beats.next();
+
+    const registers = bodies.filter((entry) => entry.route === "register");
+    const beatBodies = bodies.filter((entry) => entry.route === "heartbeat");
+    expect(registers.length).toBeGreaterThan(0);
+    expect(beatBodies.length).toBeGreaterThan(0);
+    for (const entry of bodies) {
+      expect(Object.hasOwn(entry.body, "hubLink")).toBe(true);
+      expect(entry.body.hubLink).toBeNull();
+    }
+  });
+
   test("after the Hub deletes the copy the link is no longer attached, and nothing is sent for it", async () => {
     const rig = newRig();
     const clock = new ManualClock();
@@ -376,6 +449,10 @@ describe("a session without a stored copy", () => {
 
 describe("the serve does not trust the link a shell reports", () => {
   const TOO_LONG = `${HUB}/?project=${"a".repeat(5000)}&view=library&synced=${SESSION}`;
+  // Syntactically a library address, but the project's redactor would change it: the shell's text
+  // reaches a topic only when the redactor leaves it as it is.
+  const CREDENTIAL_PROJECT_LINK = `${HUB}/?project=ghp_abcdefghijklmnopqrstuvwxyz0123456789&view=library&synced=${SESSION}`;
+  const CREDENTIAL_SYNCED_LINK = `${HUB}/?project=${PROJECT}&view=library&synced=AKIAIOSFODNN7EXAMPLE`;
   // Each refused text differs from the good link in a way the leak check below can see.
   const refused: Array<[string, unknown]> = [
     ["user info", `https://user:secret@${HUB_HOST}/?project=${PROJECT}&view=library&synced=${SESSION}`],
@@ -398,11 +475,16 @@ describe("the serve does not trust the link a shell reports", () => {
     ["an object", { href: LINK }],
     ["an array", [LINK]],
     ["a boolean", true],
+    ["a credential-shaped project value", CREDENTIAL_PROJECT_LINK],
+    ["a credential-shaped synced value", CREDENTIAL_SYNCED_LINK],
   ];
 
   test("the validator accepts the builder's address and nothing looser", () => {
     expect(parseHubLink(LINK)).toBe(LINK);
-    expect(parseHubLink(`http://127.0.0.1:8787/team/hub/?project=${PROJECT}&view=library&synced=${SESSION}`)).toBe(`http://127.0.0.1:8787/team/hub/?project=${PROJECT}&view=library&synced=${SESSION}`);
+    expect(parseHubLink(`http://localhost:8787/team/hub/?project=${PROJECT}&view=library&synced=${SESSION}`)).toBe(`http://localhost:8787/team/hub/?project=${PROJECT}&view=library&synced=${SESSION}`);
+    // The redactor masks a numeric address, but the host is not what the check is for: a Hub reached by one keeps its link.
+    const byAddress = `http://127.0.0.1:8787/team/hub/?project=${PROJECT}&view=library&synced=${SESSION}`;
+    expect(parseHubLink(byAddress)).toBe(byAddress);
     expect(parseHubLink(null)).toBeNull();
     expect(TOO_LONG.length).toBeGreaterThan(MAX_HUB_LINK_CHARS);
     for (const [, value] of refused) {
@@ -484,6 +566,26 @@ describe("the serve does not trust the link a shell reports", () => {
     await until(() => texts(rig, threadId).length === 2, "the attached note");
     expect(texts(rig, threadId)[1]).toBe("Remote control attached: release.");
     expect(JSON.stringify(rig.api.sent).includes("elsewhere.example.test")).toBe(false);
+  });
+
+  test("the credential-shaped addresses are ones the redactor changes, and are otherwise well formed", () => {
+    for (const value of [CREDENTIAL_PROJECT_LINK, CREDENTIAL_SYNCED_LINK]) {
+      expect(redactSensitiveText(value)).not.toBe(value);
+      const url = new URL(value);
+      expect(url.href).toBe(value);
+      expect(url.searchParams.get("view")).toBe("library");
+    }
+  });
+
+  test("a stored record whose link the redactor would change is loaded without it", () => {
+    harness = makeHarness();
+    const registry = new SessionRegistry({ dir: harness.dir, now: harness.clock.now });
+    registry.put({ name: "release", sessionId: "sess-hl-0024", project: "/work/app", chatId: 1, threadId: 2, registeredAt: 1, lastHeartbeat: 1, status: "live", hubLink: CREDENTIAL_PROJECT_LINK });
+    registry.save();
+    const loaded = new SessionRegistry({ dir: harness.dir, now: harness.clock.now });
+    expect(loaded.load()).toBe(true);
+    expect(loaded.records()).toHaveLength(1);
+    expect(loaded.records()[0]?.hubLink).toBeUndefined();
   });
 
   test("a stored record with a valid link keeps it across a load", () => {

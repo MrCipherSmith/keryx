@@ -8,7 +8,9 @@
 // secret separate from the serve bearer; see `shell-token.ts` and the header of
 // `lib/serve-server.ts`.
 
-export const REMOTE_API_PREFIX = "/v1/remote";
+import { redactSensitiveText } from "../security/service";
+
+export const REMOTE_API_PREFIX ="/v1/remote";
 export const REMOTE_SCHEMA_VERSION = "1.0.0";
 
 export type RemoteRoute =
@@ -386,7 +388,8 @@ const HUB_LINK_UNSAFE_CHARS = /[\s<>"'`()[\]\\#]/;
  * Read a reported `hubLink`: the link itself, `null` for a stated "none", `undefined` for anything
  * that is not a library address. Valid means an http(s) address in the form the URL parser itself
  * writes it, without user info or a fragment, whose query is exactly `project`, `view=library` and
- * `synced`, each once and non-empty, within {@link MAX_HUB_LINK_CHARS}.
+ * `synced`, each once and non-empty, within {@link MAX_HUB_LINK_CHARS}, and whose path and query the
+ * project's redactor leaves unchanged. Serve's registry load, `register` and `heartbeat` all read through here.
  */
 export function parseHubLink(value: unknown): string | null | undefined {
   if (value === null) return null;
@@ -406,7 +409,11 @@ export function parseHubLink(value: unknown): string | null | undefined {
   if (!HUB_LINK_KEYS.every((key) => query.getAll(key).length === 1 && query.get(key) !== "")) return undefined;
   if (query.get("view") !== "library") return undefined;
   // Only the form the parser writes back: what is kept is, character for character, what was checked.
-  return url.href === value ? value : undefined;
+  if (url.href !== value) return undefined;
+  // Like every other shell-supplied text that reaches a topic: a link the redactor would change is not shown.
+  // The host is left out of that check: the redactor masks a numeric address, and a Hub reached by one is a normal setup.
+  const carried = `${url.pathname}${url.search}`;
+  return redactSensitiveText(carried) === carried ? value : undefined;
 }
 
 export interface ReplyButton {
