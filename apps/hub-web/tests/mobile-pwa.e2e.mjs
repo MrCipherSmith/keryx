@@ -992,7 +992,7 @@ async function runCell(id) {
     browserCdp.on("ServiceWorker.workerRegistrationUpdated", (event) => registrations.push(...event.registrations));
     await browserCdp.send("ServiceWorker.enable");
     const registration = await until(() => registrations.findLast((entry) => entry.scopeURL === origin + "/" && !entry.isDeleted), Boolean, 15000, "the browser names the worker registration of the origin");
-    const shownNotifications = () => view.evaluate(async () => (await (await window.navigator.serviceWorker.getRegistration()).getNotifications()).map((notification) => ({ title: notification.title, body: notification.body, tag: notification.tag, data: notification.data, icon: notification.icon })));
+    const shownNotifications = () => view.evaluate(async () => (await (await window.navigator.serviceWorker.getRegistration()).getNotifications()).map((notification) => ({ title: notification.title, body: notification.body, tag: notification.tag, renotify: notification.renotify, data: notification.data, icon: notification.icon })));
     const closeNotifications = async () => {
       await view.evaluate(async () => { for (const notification of await (await window.navigator.serviceWorker.getRegistration()).getNotifications()) notification.close(); });
       await until(shownNotifications, (list) => list.length === 0, 10000, "no notification is shown");
@@ -1020,6 +1020,7 @@ async function runCell(id) {
       cell.measured.push.notifications.push({ type: message.type, shown: shown.length, title: first.title, body: first.body, tag: first.tag });
       expect(`${message.type}: one notification with the title and body of the worker's table for ${lang}`, shown.length === 1 && first.title === title && first.body === body, { shown: shown.length, title: first.title, body: first.body });
       expect(`${message.type}: the tag names the type, the kind and the session, and the icon is the application's`, first.tag === `${message.type}:${message.kind}:${message.id}` && first.icon === origin + "/icon-192.png", { tag: first.tag, icon: first.icon && new URL(first.icon).pathname });
+      expect(`${message.type}: a repeat with the same tag alerts again (renotify)`, first.renotify === true, first.renotify);
       expect(`${message.type}: the click target is the one the contract gives`, first.data === pushClickTarget(message), first.data);
       expect(`${message.type}: neither the title nor the body holds an identifier of the message`, [message.projectId, message.id].every((identifier) => !(first.title + first.body).includes(identifier)));
     }

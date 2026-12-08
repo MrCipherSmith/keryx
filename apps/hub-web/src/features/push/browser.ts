@@ -48,8 +48,19 @@ function toBase64Url(buffer: ArrayBuffer | null): string | undefined {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** The form the Hub stores an endpoint in: the parsed address without a fragment. An address that does not parse stays as it is. */
+function storedForm(endpoint: string): string {
+  try {
+    const url = new URL(endpoint);
+    url.hash = "";
+    return url.href;
+  } catch {
+    return endpoint;
+  }
+}
+
 export async function endpointDigest(endpoint: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(storedForm(endpoint)));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -69,6 +80,15 @@ async function describe(subscription: PushSubscription): Promise<BrowserSubscrip
 async function existing(): Promise<PushSubscription | null> {
   const registration = await navigator.serviceWorker.getRegistration();
   return registration ? registration.pushManager.getSubscription() : null;
+}
+
+/**
+ * True when the application's service worker is registered in this browser. Without it the browser
+ * cannot subscribe, so the page reads this before it lets anyone be asked for the permission.
+ * A build served without the worker, or an install the worker refused, answers false. Asks nothing.
+ */
+export async function workerRegistered(): Promise<boolean> {
+  return (await navigator.serviceWorker.getRegistration()) !== undefined;
 }
 
 /** The subscription this browser profile holds for the application, if any. Asks nothing. */

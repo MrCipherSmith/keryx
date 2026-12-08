@@ -123,12 +123,35 @@ self.addEventListener("push", (event) => {
     shown = describePush(null);
   }
   event.waitUntil(
-    self.registration.showNotification(shown.texts[0], { body: shown.texts[1], tag: shown.tag, data: shown.target, icon: "/icon-192.png" }),
+    // The tag keeps one entry per event and session in the tray. Without renotify a repeat of the same
+    // event would replace that entry with no sound or vibration, so the person would not learn of it.
+    self.registration.showNotification(shown.texts[0], { body: shown.texts[1], tag: shown.tag, renotify: true, data: shown.target, icon: "/icon-192.png" }),
   );
 });
 
-// A target is a same-origin path only; anything else opens the root.
-const safeTarget = (data) => (typeof data === "string" && data.startsWith("/") && !data.startsWith("//") && !data.includes("\\") ? data : "/");
+// The path the application is served under: the scope of this worker's registration.
+function basePath() {
+  try {
+    return new URL(self.registration.scope).pathname;
+  } catch {
+    return "/";
+  }
+}
+
+// A target is a path of the application on this worker's origin; anything else opens the application's root.
+// The decision is made on the parsed address, the form a window is navigated with: a parser drops tabs and
+// line breaks and reads a backslash as a slash, so the text alone does not say where an address leads.
+function safeTarget(data) {
+  const base = basePath();
+  if (typeof data !== "string") return base;
+  try {
+    const url = new URL(data, self.location.origin);
+    if (url.origin !== self.location.origin || !url.pathname.startsWith(base)) return base;
+    return url.pathname + url.search;
+  } catch {
+    return base;
+  }
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -143,18 +166,13 @@ self.addEventListener("notificationclick", (event) => {
           return false;
         }
       });
-      // A window that cannot be navigated (not controlled) or refuses focus is replaced by a new one below.
+      // Only a window that can be navigated can show the target. One that cannot, or that refuses the
+      // navigation or the focus, is left as it is and not brought forward: the target opens in a new window.
       if (own && typeof own.navigate === "function") {
         try {
           await own.navigate(target);
           await own.focus();
           return;
-        } catch {
-          // Falls through to a new window.
-        }
-      } else if (own) {
-        try {
-          await own.focus();
         } catch {
           // Falls through to a new window.
         }

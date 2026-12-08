@@ -18,6 +18,14 @@ export default {
     unknown: "Notifications are not available on this Hub.",
   },
   configFailed: "The notification settings could not be loaded.",
+  roleReceivesNone:
+    "Your role on this Hub receives no notifications, so there is nothing to enable on this device.",
+  noWorker:
+    "The application's background worker is not installed in this browser, so notifications cannot be enabled here.",
+  unknown:
+    "Whether notifications are on for this device is not known: the list of your devices could not be loaded.",
+  disabling: "Turning notifications off on this device…",
+  deniedNotice: "The browser blocked notifications for this site.",
   denied:
     "Notifications are blocked for this site in the browser. Allow them in the browser's settings for this site, then open this page again.",
   off: "Notifications are off on this device. The browser asks for your permission only after you press the button.",
@@ -52,5 +60,5 @@ export default {
   disabledNotice: "Notifications are now off on this device.",
   revokedNotice: "The device “{{name}}” no longer receives notifications.",
   browserKept:
-    "The Hub no longer notifies this device, but the browser did not release its subscription. Open this page again and disable notifications once more.",
+    "Notifications are now off on this device: the Hub no longer sends to it. The browser kept its own subscription, which does nothing until you enable notifications here again.",
 } as const;

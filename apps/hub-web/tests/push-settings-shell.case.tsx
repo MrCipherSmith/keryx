@@ -36,6 +36,9 @@ function goTo(search: string) {
 const signedOut = () => screen.findByRole("heading", { level: 1, name: "Sign in to Keryx Hub" });
 const index = (calls: Call[], method: string, pattern: RegExp) =>
   calls.findIndex((call) => call.method === method && pattern.test(call.url));
+/** The revoke request of this device, and no other push request. */
+const revokeOfThisDevice = /\/hub\/v1\/push\/subscriptions\/d-this$/;
+const isRevoke = (call: Call) => call.method === "DELETE" && revokeOfThisDevice.test(call.url);
 
 beforeEach(async () => {
   vi.restoreAllMocks();
@@ -134,10 +137,28 @@ describe("sign-out and this device's subscription", () => {
   test("a revoke the Hub refuses does not stop the sign-out, and the browser is unsubscribed all the same", async () => {
     const browser = stubBrowser({ permission: "granted", endpoint: here });
     const state = hub();
-    state.intercept = (call) => (/\/push\//.test(call.url) ? failure("internal-error", 500) : undefined);
+    state.intercept = (call) => (isRevoke(call) ? failure("internal-error", 500) : undefined);
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await signedOut();
+    // The revoke was really sent, refused, and the sign-out ended after it.
+    const revoked = index(state.calls, "DELETE", revokeOfThisDevice);
+    expect(state.count("DELETE", revokeOfThisDevice)).toBe(1);
+    expect(index(state.calls, "DELETE", /\/hub\/v1\/session$/)).toBeGreaterThan(revoked);
+    expect(state.devices.map((item) => item.id)).toContain("d-this");
+    expect(state.count("DELETE", /\/hub\/v1\/session$/)).toBe(1);
+    expect(browser.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a device list the Hub refuses to give sends no revoke, does not stop the sign-out, and the browser is unsubscribed", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here });
+    const state = hub();
+    state.intercept = (call) => (call.method === "GET" && /\/push\/subscriptions$/.test(call.url) ? failure("internal-error", 500) : undefined);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signedOut();
+    expect(state.count("DELETE", /\/push\//)).toBe(0);
     expect(state.count("DELETE", /\/hub\/v1\/session$/)).toBe(1);
     expect(browser.unsubscribe).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -146,11 +167,16 @@ describe("sign-out and this device's subscription", () => {
   test("a revoke that never answers holds the sign-out for two seconds and no longer", async () => {
     stubBrowser({ permission: "granted", endpoint: here });
     const state = hub();
-    state.intercept = (call) => (/\/push\//.test(call.url) ? new Promise<Response>(() => undefined) : undefined);
+    state.intercept = (call) => (isRevoke(call) ? new Promise<Response>(() => undefined) : undefined);
     render(<App />);
     const button = await screen.findByRole("button", { name: "Sign out" });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fireEvent.click(button);
+    // The revoke follows the read of the device list, which no timer drives: let the event loop turn until it is out.
+    for (let turn = 0; turn < 200 && state.count("DELETE", revokeOfThisDevice) === 0; turn++)
+      await act(() => new Promise<void>((resolve) => setImmediate(resolve)));
+    // It is the revoke that is out and unanswered, not the read of the device list before it.
+    expect(state.count("DELETE", revokeOfThisDevice)).toBe(1);
     await act(() => vi.advanceTimersByTimeAsync(1_900));
     expect(state.count("DELETE", /\/hub\/v1\/session$/)).toBe(0);
     await act(() => vi.advanceTimersByTimeAsync(200));

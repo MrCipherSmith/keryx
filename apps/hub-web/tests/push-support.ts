@@ -15,6 +15,8 @@ export const personal = {
   issuer: "https://team.example.test",
   subject: "owner-subject",
 };
+/** A per-person sign-in the Hub never notifies. */
+export const reviewer = { ...personal, id: "cloudflare:reviewer", role: "reviewer" as const, email: "reviewer@example.test", subject: "reviewer-subject" };
 export const shared = { id: "human:operator", kind: "human" as const, role: "operator" as const };
 
 export type Device = {
@@ -44,6 +46,8 @@ type BrowserOptions = {
   /** The endpoint the browser hands out on subscribe. */
   nextEndpoint?: string;
   subscribeError?: Error;
+  /** False for a browser with no service worker registration of the application: a development build, or a refused install. */
+  registration?: boolean;
 };
 
 /**
@@ -75,9 +79,11 @@ export function stubBrowser(options: BrowserOptions = {}) {
     return state.subscription;
   });
   const registration = { pushManager: { getSubscription: async () => state.subscription, subscribe } };
+  const registered = options.registration === false ? undefined : registration;
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
-    value: { getRegistration: async () => registration, ready: Promise.resolve(registration) },
+    // Without a registration `ready` never settles, as in a browser.
+    value: { getRegistration: async () => registered, ready: registered ? Promise.resolve(registered) : new Promise(() => undefined) },
   });
   vi.stubGlobal("PushManager", class {});
   vi.stubGlobal("Notification", {

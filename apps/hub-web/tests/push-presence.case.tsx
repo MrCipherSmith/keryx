@@ -112,22 +112,26 @@ describe("presence reporting", () => {
     const rejections: unknown[] = [];
     const onRejection = (reason: unknown) => rejections.push(reason);
     process.on("unhandledRejection", onRejection);
-    let attempt = 0;
-    answer = () => (++attempt === 1 ? Promise.reject(new TypeError("network down")) : attempt === 2 ? failure("internal-error", 500) : reply({ ok: true }));
-    renderHub(
-      <>
-        <Probe />
-        <p>still here</p>
-      </>,
-      context(personal),
-    );
-    await settle();
-    act(() => void vi.advanceTimersByTime(20_000));
-    await settle();
-    act(() => void vi.advanceTimersByTime(20_000));
-    await settle();
-    await new Promise((resolve) => setImmediate(resolve));
-    process.off("unhandledRejection", onRejection);
+    // The listener is on the process: it must go also when a step below throws, or it outlives this case.
+    try {
+      let attempt = 0;
+      answer = () => (++attempt === 1 ? Promise.reject(new TypeError("network down")) : attempt === 2 ? failure("internal-error", 500) : reply({ ok: true }));
+      renderHub(
+        <>
+          <Probe />
+          <p>still here</p>
+        </>,
+        context(personal),
+      );
+      await settle();
+      act(() => void vi.advanceTimersByTime(20_000));
+      await settle();
+      act(() => void vi.advanceTimersByTime(20_000));
+      await settle();
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
     expect(presence).toHaveLength(3);
     expect(rejections).toEqual([]);
     expect(errors).not.toHaveBeenCalled();

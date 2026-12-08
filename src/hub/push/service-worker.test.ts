@@ -1,9 +1,11 @@
 /** The push and notification-click handlers of the service worker TEMPLATE (apps/hub-web/public/sw.js),
  * evaluated in a simulated worker scope. The template is read from disk, so this test does not depend on a
- * rebuilt bundle. Self-contained: it imports nothing from the other push modules. */
+ * rebuilt bundle. The worker cannot import the contract module, so the click target it builds is compared
+ * here with the one the contract exports. */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pushClickTarget } from "./contract";
 
 type Handler = (event: Record<string, unknown>) => void;
 interface Shown { title: string; options: { tag: string; data: string; icon?: string; badge?: string; actions?: unknown } & Record<string, unknown> }
@@ -30,7 +32,7 @@ const TABLE: Record<(typeof LANGS)[number], Record<(typeof TYPES)[number], { tit
 };
 const GENERIC = { en: { title: "Keryx Hub", body: "Open the Hub to see what needs attention" }, ru: { title: "Keryx Hub", body: "Откройте Hub, чтобы увидеть, что требует внимания" } };
 
-function scope(options: { clients?: StubClient[] } = {}) {
+function scope(options: { clients?: StubClient[]; scope?: string } = {}) {
   const listeners: Record<string, Handler> = {};
   const shown: Shown[] = [];
   const opened: string[] = [];
@@ -39,7 +41,7 @@ function scope(options: { clients?: StubClient[] } = {}) {
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type: string, handler: Handler) => { listeners[type] = handler; },
-    registration: { showNotification: async (title: string, opts: Shown["options"]) => { shown.push({ title, options: opts }); } },
+    registration: { scope: options.scope ?? ORIGIN + "/", showNotification: async (title: string, opts: Shown["options"]) => { shown.push({ title, options: opts }); } },
     clients: {
       matchAll: async () => options.clients ?? [],
       openWindow: async (url: string) => { opened.push(url); return null; },
@@ -83,11 +85,27 @@ describe("service worker push handler (AC9)", () => {
       expect(title).toBe(TABLE[lang][type].title);
       expect(options["body"]).toBe(TABLE[lang][type].body);
       expect(options.tag).toBe(`${type}:shell:SHELL-ID-77`);
+      // The tag keeps one entry per event and session; a repeat must alert again instead of replacing it silently.
+      expect(options["renotify"]).toBe(true);
       expect(options.icon).toBe("/icon-192.png");
       expect(options.actions).toBeUndefined();
       const visible = JSON.stringify([title, options["body"]]);
       for (const secret of ["SHELL-ID-77", "PROJ-ID-88", "SECRET-TITLE", "SECRET-BODY", "evil.example"]) expect(visible).not.toContain(secret);
       expect(options.data).toBe(type === "share-lost" ? "/?project=PROJ-ID-88&view=sessions" : "/?project=PROJ-ID-88&view=sessions&shell=SHELL-ID-77");
+    });
+  }
+  test("a repeat of the same event for the same session carries the same tag and asks to alert again", async () => {
+    const worker = scope(); await worker.push(message()); await worker.push(message());
+    expect(worker.shown).toHaveLength(2);
+    expect(worker.shown[1]!.options.tag).toBe(worker.shown[0]!.options.tag);
+    for (const { options } of worker.shown) expect(options["renotify"]).toBe(true);
+  });
+  for (const type of TYPES) for (const kind of ["shell", "session"] as const) {
+    test(`the click target of ${type} for a ${kind} is the one the contract module gives`, async () => {
+      for (const [projectId, id] of [["proj.1", "sess:42"], ["a:b", "c.d-e_f"]] as const) {
+        const worker = scope(); await worker.push(message({ type, kind, projectId, id }));
+        expect(worker.shown[0]!.options.data).toBe(pushClickTarget({ type, kind, projectId, id }));
+      }
     });
   }
   test("the four types differ from each other in each language", async () => {
@@ -125,6 +143,10 @@ describe("service worker push handler (AC9)", () => {
     ["an unknown version", message({ v: 2 })],
     ["a missing version", (() => { const m = message(); delete (m as Record<string, unknown>)["v"]; return m; })()],
     ["an unknown type", message({ type: "something-else", title: "SECRET-TITLE" })],
+    // The table of texts has a `generic` entry and inherits keys from Object: neither is a message type.
+    ["the type generic", message({ type: "generic" })],
+    ["the type __proto__", message({ type: "__proto__" })],
+    ["the type toString", message({ type: "toString" })],
     ["an unknown kind", message({ kind: "other" })],
     ["a path-like project id", message({ projectId: "../x" })],
     ["a path-like session id", message({ id: "../x" })],
@@ -141,6 +163,7 @@ describe("service worker push handler (AC9)", () => {
       const { title, options } = worker.shown[0]!;
       expect(title).toBe(GENERIC.en.title); expect(options["body"]).toBe(GENERIC.en.body);
       expect(options.data).toBe("/"); expect(options.icon).toBe("/icon-192.png");
+      expect(options.tag).toBe("keryx-hub:generic"); expect(options["renotify"]).toBe(true);
       expect(JSON.stringify(worker.shown)).not.toContain("SECRET-TITLE");
     });
   }
@@ -176,10 +199,11 @@ describe("service worker notification click handler (AC9)", () => {
     const worker = scope(); const result = await worker.click("/?project=p-1&view=sessions&shell=sh-1");
     expect(result.closed).toBe(1); expect(worker.opened).toEqual(["/?project=p-1&view=sessions&shell=sh-1"]);
   });
-  test("an open window without navigate is focused, then the target is opened", async () => {
+  // A window that cannot be navigated cannot show the target, so bringing it forward would show the wrong page.
+  test("an open window without navigate is left alone: it is not focused and the target is opened once", async () => {
     const open = client(ORIGIN + "/", false); const worker = scope({ clients: [open] });
     await worker.click("/?project=p-1&view=sessions");
-    expect(open.focused).toBe(1); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    expect(open.focused).toBe(0); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
   });
   test("a window that cannot be navigated falls back to opening the target", async () => {
     const open = client(ORIGIN + "/"); open.navigate = async () => { throw new Error("uncontrolled"); };
@@ -194,19 +218,43 @@ describe("service worker notification click handler (AC9)", () => {
     const result = await worker.click("/?project=p-1&view=sessions");
     expect(result.waited).toBe(1); expect(attempts).toBe(1); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
   });
-  test("a window without navigate that refuses focus still gets the target opened", async () => {
-    const open = client(ORIGIN + "/", false); open.focus = async () => { throw new Error("focus refused"); };
+  test("a window without navigate is never asked for focus, so one that would refuse it cannot stop the target from opening", async () => {
+    const open = client(ORIGIN + "/", false); let attempts = 0;
+    open.focus = async () => { attempts++; throw new Error("focus refused"); };
     const worker = scope({ clients: [open] });
-    await worker.click("/?project=p-1&view=sessions");
-    expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+    const result = await worker.click("/?project=p-1&view=sessions");
+    expect(result.waited).toBe(1); expect(attempts).toBe(0); expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
   });
-  const hostile: Array<[string, unknown]> = [["no data", undefined], ["an absolute URL", "https://evil.example/"], ["a protocol-relative URL", "//evil.example/"], ["a backslash path", "/\\evil.example"], ["a non-string", { a: 1 }]];
+  // The URL parser drops tabs and line breaks, so each of the last three reads as "//evil.example/x": another origin.
+  const hostile: Array<[string, unknown]> = [
+    ["no data", undefined], ["an absolute URL", "https://evil.example/"], ["a protocol-relative URL", "//evil.example/"], ["a backslash path", "/\\evil.example"], ["a non-string", { a: 1 }],
+    ["a tab after the first slash", "/\t/evil.example/x"], ["a line feed after the first slash", "/\n/evil.example/x"], ["a carriage return after the first slash", "/\r/evil.example/x"],
+    ["a script address", "javascript:alert(1)"], ["an address the parser refuses", "https://"],
+  ];
   for (const [label, data] of hostile) {
     test(`${label} as the notification target opens the root`, async () => {
       const worker = scope(); await worker.click(data);
       expect(worker.opened).toEqual(["/"]);
     });
+    test(`${label} as the notification target never navigates an open window anywhere but the root`, async () => {
+      const open = client(ORIGIN + "/?project=old"); const worker = scope({ clients: [open] });
+      await worker.click(data);
+      expect(open.navigated).toEqual(["/"]); expect(worker.opened).toEqual([]);
+    });
   }
+  test("a same-origin target given as a whole address is reduced to its path and query", async () => {
+    const worker = scope(); await worker.click(ORIGIN + "/?project=p-1&view=sessions#frag");
+    expect(worker.opened).toEqual(["/?project=p-1&view=sessions"]);
+  });
+  test("an application served under a base path opens only targets under that path", async () => {
+    const base = { scope: ORIGIN + "/hub-app/" };
+    const inside = scope(base); await inside.click("/hub-app/?project=p-1&view=sessions");
+    expect(inside.opened).toEqual(["/hub-app/?project=p-1&view=sessions"]);
+    for (const outside of ["/?project=p-1&view=sessions", "/hub-application/", "/hub-app/../other"]) {
+      const worker = scope(base); await worker.click(outside);
+      expect(worker.opened).toEqual(["/hub-app/"]);
+    }
+  });
   test("the click handler never adds an action button and touches neither the network nor the caches", async () => {
     const worker = scope(); await worker.push(message()); await worker.click(worker.shown[0]!.options.data);
     expect(worker.shown[0]!.options.actions).toBeUndefined(); expect(worker.touched).toEqual([]);

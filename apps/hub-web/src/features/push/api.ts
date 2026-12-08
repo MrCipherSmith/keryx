@@ -12,6 +12,8 @@ export type PushConfig = {
   reason?: "disabled" | "no-public-origin";
   /** The base64url uncompressed P-256 point the browser subscribes with. */
   publicKey?: string;
+  /** False when the Hub never notifies the signed-in person's role. A Hub that does not say is read as true. */
+  receives?: boolean;
 };
 export type PushDevice = {
   id: string;
