@@ -5,7 +5,11 @@
  * Policy: an allowlist. The worker only ever answers a same-origin GET for a path of the
  * application shell it was built with, and it writes to a cache only while installing.
  * Every other request (API, MCP, health, WebSocket, any other method or origin, any other
- * path) is not answered here and goes to the network exactly as without a worker. */
+ * path) is not answered here and goes to the network exactly as without a worker.
+ *
+ * Push: a message is only ever a pointer ({ v, type, kind, projectId, id, lang }). The text shown comes
+ * from the fixed table below, never from the message; the identifiers only build the tag and the
+ * same-origin target. The push and click handlers make no request and use no storage. */
 const CACHE_NAME = "__CACHE_NAME__";
 // The shell of this build: [path, SHA-256 (hex) of the bytes the Hub serves at that path].
 const SHELL = "__SHELL_ASSETS__";
@@ -74,5 +78,84 @@ self.addEventListener("fetch", (event) => {
   }
   event.respondWith(
     (async () => (await fromCache()) || fetch(request))(),
+  );
+});
+
+// Fixed notification texts: [title, body] per language and message type. Nothing from a message is shown.
+const TEXTS = {
+  en: {
+    "approval-waiting": ["Approval needed", "A session is waiting for your approval"],
+    "question-waiting": ["Question waiting", "A session is asking you a question"],
+    "turn-finished": ["Turn finished", "A session has finished its turn"],
+    "share-lost": ["Share lost", "A shared session lost its connection to the Hub"],
+    generic: ["Keryx Hub", "Open the Hub to see what needs attention"],
+  },
+  ru: {
+    "approval-waiting": ["Нужно подтверждение", "Сессия ждёт вашего подтверждения"],
+    "question-waiting": ["Есть вопрос", "Сессия задаёт вам вопрос"],
+    "turn-finished": ["Ход завершён", "Сессия завершила ход"],
+    "share-lost": ["Связь потеряна", "Общая сессия потеряла связь с Hub"],
+    generic: ["Keryx Hub", "Откройте Hub, чтобы увидеть, что требует внимания"],
+  },
+};
+const ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
+const isId = (value) => typeof value === "string" && ID_PATTERN.test(value);
+const hasText = (lang, type) => Object.prototype.hasOwnProperty.call(TEXTS[lang], type) && type !== "generic";
+
+// The notification for a push message; any message that is not exactly the contract gives the generic one.
+function describePush(message) {
+  const lang = message && message.lang === "ru" ? "ru" : "en";
+  const generic = { texts: TEXTS[lang].generic, tag: "keryx-hub:generic", target: "/" };
+  if (!message || typeof message !== "object" || message.v !== 1) return generic;
+  const { type, kind, projectId, id } = message;
+  if (typeof type !== "string" || !hasText(lang, type)) return generic;
+  if ((kind !== "shell" && kind !== "session") || !isId(projectId) || !isId(id)) return generic;
+  const base = "/?project=" + encodeURIComponent(projectId) + "&view=sessions";
+  const target = type === "share-lost" ? base : base + "&" + kind + "=" + encodeURIComponent(id);
+  return { texts: TEXTS[lang][type], tag: type + ":" + kind + ":" + id, target };
+}
+
+self.addEventListener("push", (event) => {
+  let shown;
+  try {
+    shown = describePush(event.data ? event.data.json() : null);
+  } catch {
+    shown = describePush(null);
+  }
+  event.waitUntil(
+    self.registration.showNotification(shown.texts[0], { body: shown.texts[1], tag: shown.tag, data: shown.target, icon: "/icon-192.png" }),
+  );
+});
+
+// A target is a same-origin path only; anything else opens the root.
+const safeTarget = (data) => (typeof data === "string" && data.startsWith("/") && !data.startsWith("//") && !data.includes("\\") ? data : "/");
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = safeTarget(event.notification.data);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const own = windows.find((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch {
+          return false;
+        }
+      });
+      if (own) {
+        try {
+          if (typeof own.navigate === "function") {
+            await own.navigate(target);
+            await own.focus();
+            return;
+          }
+        } catch {
+          // A window that cannot be navigated (not controlled) is replaced by a new one below.
+        }
+        await own.focus();
+      }
+      await self.clients.openWindow(target);
+    })(),
   );
 });
