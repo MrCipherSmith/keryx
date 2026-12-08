@@ -674,7 +674,8 @@ export class ChildChannel {
       .catch((cause: unknown) => {
         this.host.logError?.(`child ${child.record.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
         child.record.state = child.record.sessionRef === null ? "failed" : "idle";
-        this.emitUpsert(child);
+        // An idle child is announced when the loop is released, below.
+        if (child.record.state === "failed") this.emitUpsert(child);
         return this.persist();
       })
       .finally(() => {
@@ -687,6 +688,9 @@ export class ChildChannel {
             ? child.queue.shift()
             : undefined;
         if (queued !== undefined) this.launchLoop(child, { kind: "message", message: queued }, config, managed);
+        // `idle` is announced only here, once the loop is released: a client that answers the upsert at once then
+        // finds a child that takes its message now (`started`), not one whose loop is still persisting (`queued`).
+        else if (child.loop === undefined && child.record.state === "idle") this.emitUpsert(child);
         this.wakeWaiters();
       });
     child.loop = loop;
@@ -959,9 +963,9 @@ export class ChildChannel {
     void this.persist();
   }
 
+  /** Ends the loop with the child idle. The `idle` upsert is sent by `launchLoop` when the loop is released. */
   private async settleIdle(child: LiveChild): Promise<undefined> {
     child.record.state = "idle";
-    this.emitUpsert(child);
     await this.persist();
     return undefined;
   }
