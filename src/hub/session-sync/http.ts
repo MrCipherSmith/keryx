@@ -27,7 +27,7 @@ import {
   type SyncedSession,
   type ContextResponse,
 } from "./contract";
-import { decideSessionAccess, hasProjectAccess, isPersonalWriter, type Refusal, type SessionAction, type SessionTarget } from "./authorization";
+import { decideSessionAccess, hasProjectAccess, isPersonalWriter, sessionTarget, type Refusal, type SessionAction } from "./authorization";
 import {
   checkContext,
   checkLineDepth,
@@ -49,7 +49,6 @@ import {
   SessionSyncStorageError,
   decodeListCursor,
   prepareLine,
-  type SessionLookup,
   type SessionSyncRepository,
   type StorageContext,
 } from "./storage";
@@ -184,16 +183,10 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     });
   }
 
-  function targetOf(found: SessionLookup | undefined): SessionTarget {
-    if (!found) return { kind: "none" };
-    if (found.kind === "tombstone") return { kind: "tombstone", ownerId: found.tombstone.ownerId };
-    return { kind: "session", ownerId: found.session.ownerId, visibility: found.session.visibility, installationId: found.session.origin.installationId };
-  }
-
   /** Decides one action on one session id and returns the live session, or refuses with the table's answer. */
   function authorizeSession(actor: Principal, projectId: string, sessionId: string, action: SessionAction, installationId?: string): SyncedSession {
     const found = repository.get(sessionId, projectId);
-    const decision = decideSessionAccess({ principal: actor, projectId, action, target: targetOf(found), ...(installationId === undefined ? {} : { installationId }) });
+    const decision = decideSessionAccess({ principal: actor, projectId, action, target: sessionTarget(found), ...(installationId === undefined ? {} : { installationId }) });
     if (!decision.allow) {
       const tombstone = decision.code === "session-deleted" && found?.kind === "tombstone" ? found.tombstone : undefined;
       return refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code], tombstone ? { tombstone } : {});
@@ -411,7 +404,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
   function remove(request: Request, identity: Identity, projectId: string, sessionId: string): Promise<Response> {
     return mutation(request, identity, projectId, (actor) => {
       const found = repository.get(sessionId, projectId);
-      const decision = decideSessionAccess({ principal: actor, projectId, action: "delete", target: targetOf(found) });
+      const decision = decideSessionAccess({ principal: actor, projectId, action: "delete", target: sessionTarget(found) });
       if (!decision.allow) return refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code]);
       const tombstone = repository.tombstone(sessionId, "owner", stamp());
       return tombstone ? respond({ tombstone } satisfies DeleteSyncedSessionResponse) : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);

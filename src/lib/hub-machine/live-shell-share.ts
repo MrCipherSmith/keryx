@@ -7,6 +7,7 @@ import {
   liveShellContextHeader,
   liveShellLimits,
   liveShellStreamHeader,
+  liveShellSyncedHeader,
   type LiveShellCommand,
   type LiveShellContext,
   type LiveShellDecision,
@@ -21,6 +22,12 @@ import { readBoundedResponse } from "./client";
 import { listEnrollments, readMachineSecret } from "./config";
 import { MachineError, machineFailure } from "./errors";
 
+/**
+ * The stored copy of a live session on a Hub: where it lives and which session it is. The host reads it
+ * from the session's sync state; this port keeps its own shape, so the share needs nothing from there.
+ */
+export type LiveShellStoredCopy = { hubUrl: string; hubProjectId: string; hubSessionId: string };
+
 export interface LiveShellHost {
   sessionId(): string;
   isBusy(): boolean;
@@ -34,6 +41,8 @@ export interface LiveShellHost {
   invoke?(name: string): { output?: string } | false | Promise<{ output?: string } | false>;
   selectModel?(candidateId: string): boolean | Promise<boolean>;
   answerApproval?(approvalId: string, decision: LiveShellDecision): boolean;
+  /** The session's stored copy on a Hub, if it has one. A throwing reader counts as none. */
+  storedCopy?(): LiveShellStoredCopy | undefined;
   /** Title shown in Hub; defaults to `Keryx shell · <first 8 of session id>`. */
   title?(): string;
   /** Called only when the share state changes. A throwing observer never stops polling. */
@@ -82,6 +91,8 @@ export function hubApprovalKindEligible(
 
 type Registration = {
   url: string;
+  /** The enrollment's Hub address. Absent: no stored copy is ever reported. */
+  hubUrl?: string;
   headers: Record<string, string>;
   projectId: string;
   checkoutId: string;
@@ -98,11 +109,37 @@ function registrationFor(cwd: string, shellId: string, configDir: string): Regis
   const { enrollment, mapping } = matches[0]!;
   return {
     url: `${enrollment.hubUrl}/hub/v2/machines/${encodeURIComponent(enrollment.machineId)}/live-shells/${shellId}`,
+    hubUrl: enrollment.hubUrl,
     headers: { ...hubAccessHeaders(enrollment.hubUrl), Authorization: `Bearer ${readMachineSecret(enrollment)}` },
     projectId: mapping.projectId,
     checkoutId: mapping.checkoutId,
   };
 }
+
+/** A Hub address in the form two spellings of it share: origin, then the path without trailing slashes. Absent when it does not parse. */
+function hubAddressKey(address: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return undefined;
+  }
+  // An opaque origin serialises as "null" for every such address, so it identifies none of them.
+  return url.origin === "null" ? undefined : `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
+}
+
+/**
+ * Whether two spellings name one Hub. The enrollment keeps a URL origin, the sync state keeps what the
+ * user typed when binding, so host case, an explicit default port and a trailing slash must not matter.
+ * An address that does not parse matches nothing.
+ */
+function sameHubAddress(left: string, right: string): boolean {
+  const key = hubAddressKey(left);
+  return key !== undefined && key === hubAddressKey(right);
+}
+
+/** Refused stored-copy identifiers one share remembers; past this it reports none rather than forget one and ask again. */
+const refusedSyncedLimit = 64;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -214,6 +251,10 @@ export class LiveShellShare {
   #connected = false;
   #supportsContext = false;
   #supportsStream = false;
+  /** The Hub announced it accepts `syncedSessionId`. */
+  #supportsSynced = false;
+  /** Identifiers the Hub refused with a 400: none of them is sent again during this opt-in; another one is. */
+  readonly #syncedRefused = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
@@ -300,6 +341,23 @@ export class LiveShellShare {
       : `Keryx shell · ${this.#sessionId.slice(0, 8)}`;
   }
 
+  /** The stored copy's Hub session id, only for a Hub that announced support and a copy that belongs to this registration. */
+  #syncedSessionId(): string | undefined {
+    if (!this.#supportsSynced || this.#syncedRefused.size >= refusedSyncedLimit) return undefined;
+    const { hubUrl, projectId } = this.registration;
+    if (hubUrl === undefined) return undefined;
+    let copy: LiveShellStoredCopy | undefined;
+    try {
+      copy = this.host.storedCopy?.();
+    } catch {
+      return undefined;
+    }
+    return copy !== undefined && copy.hubProjectId === projectId &&
+      !this.#syncedRefused.has(copy.hubSessionId) && sameHubAddress(copy.hubUrl, hubUrl)
+      ? copy.hubSessionId
+      : undefined;
+  }
+
   async #poll(): Promise<void> {
     const { url, headers, projectId, checkoutId } = this.registration;
     const turnId = this.host.turnId();
@@ -313,6 +371,7 @@ export class LiveShellShare {
     const ack = this.#ack;
     const context = this.#supportsContext ? this.host.inspect?.() : undefined;
     const wireAck = ack && !this.#supportsContext ? { id: ack.id, status: ack.status } : ack;
+    const syncedSessionId = this.#syncedSessionId();
     const update: LiveShellUpdate = {
       projectId, checkoutId, title: this.#title(), busy,
       ...(turnId !== undefined ? { turnId } : {}),
@@ -320,6 +379,7 @@ export class LiveShellShare {
       ...(publish ? { messages } : {}),
       ...(context !== undefined ? { context: sharedContext(context) } : {}),
       ...(wireAck !== undefined ? { ack: wireAck } : {}),
+      ...(syncedSessionId !== undefined ? { syncedSessionId } : {}),
     };
     const response = await fetch(url, {
       method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(update),
@@ -333,6 +393,7 @@ export class LiveShellShare {
         this.#supportsContext = false;
       }
       if (response.status === 400 && preview !== undefined) this.#supportsStream = false;
+      if (response.status === 400 && syncedSessionId !== undefined) this.#syncedRefused.add(syncedSessionId);
       if ([401, 403, 404, 410].includes(response.status) && this.active) {
         this.host.notice(`◇ Hub sharing ended (HTTP ${response.status}).`);
         void this.close();
@@ -354,6 +415,7 @@ export class LiveShellShare {
     this.#setState("shared");
     this.#supportsContext = supportsContext;
     this.#supportsStream = response.headers.get(liveShellStreamHeader) === "1";
+    this.#supportsSynced = response.headers.get(liveShellSyncedHeader) === "1";
     this.#lastFailure = undefined;
     if (publish) {
       this.#lastHistory = snapshot;

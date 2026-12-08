@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — implementation plan
-Version: 0.2.2
+Version: 0.2.3
 
 Status: spec ready; implementation started 2026-12-07. Each phase is its own
 Flow, initialized when it starts, and lands as its own pull request into the
@@ -18,7 +18,18 @@ commands. AC-32 is not proven in P4b: the library reads a stored session
 independently of live shares, the end-to-end case (a real shell live-sharing
 with sync on, then ending) was not run, and the link from a live shell to its
 stored session is left to the phase that gives a live share a Hub session
-identifier (P6). See specification section 7.2.
+identifier; P6b gave it one and proves AC-32 by tests that run the real sync
+and live-share clients against a Hub in the test process, still without an
+interactive shell process. See specification sections 7.2 and 9.3.
+
+Phase P6b (Telegram links to the session on the Hub) is implemented in a pull
+request into the package branch; it is not merged and not released. It delivers
+AC-25 and proves AC-32. A live share reports the Hub session identifier of its
+stored copy, and the Hub web application offers "Open in session library" from a
+live shell to that session. The local `keryx serve` writes a link to the session in
+the Hub web application into the Telegram topic of a session that has a stored
+copy. No run against real Telegram was made: the Telegram side is verified
+against the in-process fake Bot API only. See specification section 9.3.
 
 ## Order and dependencies
 
@@ -28,9 +39,9 @@ identifier (P6). See specification section 7.2.
 | P1 | Personal tokens; Hub storage, routes, ownership and visibility checks, limits, retention, delete | P0 | AC-6, AC-13, AC-33 |
 | P2 | Client upload: turn-completed signal, outbox, sender, redaction on upload, `sessions sync`, client reaction to limits and deletion | P1 | AC-1 – AC-5, AC-7, AC-14, AC-15, AC-27 – AC-29 |
 | P3 | Restore: `sessions list --hub`, `sessions pull`, sharing commands, origin note, git comparison, picker group in shell and desktop | P2 | AC-8 – AC-12, AC-30 |
-| P4 | Hub web session library and mobile layouts; manifest, service worker | P2 | AC-19, AC-20, AC-26, AC-31, AC-32 |
+| P4 | Hub web session library and mobile layouts; manifest, service worker | P2 | AC-19, AC-20, AC-26, AC-31 |
 | P5 | Web Push: keys, subscriptions, triggers, presence suppression | P4 | AC-21 – AC-23 |
-| P6 | Desktop live share to the Hub; Telegram links | P4 | AC-24, AC-25 |
+| P6 | Desktop live share to the Hub; Telegram links; link from a live share to its stored session | P4 | AC-24, AC-25, AC-32 |
 | P7 | Shared metaproject kinds and import secret scan | P0 | AC-16 – AC-18 |
 
 P1–P3 are the session-sync core and should ship together as the first usable
@@ -43,9 +54,10 @@ Delivery splits, so that work not blocked by P1 starts early:
   sender, commands and client reactions, after P1.
 - P4a — manifest, service worker and mobile layouts of the existing live views
   (AC-19, AC-20, the existing part of AC-26); P4b — session library and
-  visibility control (AC-31 and the web part of AC-26; AC-32 is not proven in
-  it), after P2b. The `keryx hub status` sentence of AC-26 belongs to P3.
-- P6a — desktop live share (AC-24); P6b — Telegram links (AC-25), after P4b.
+  visibility control (AC-31 and the web part of AC-26; AC-32 is proven in
+  P6b), after P2b. The `keryx hub status` sentence of AC-26 belongs to P3.
+- P6a — desktop live share (AC-24); P6b — Telegram links (AC-25) and the link
+  from a live share to its stored session with the proof of AC-32, after P4b.
 
 ## Phase notes
 
@@ -82,6 +94,14 @@ local push endpoint; a real device is an owner trial.
 **P6.** The desktop share reuses the terminal's share protocol from the
 shell-profile agent server; the desktop UI gets only the switch and the state.
 P6 is delivered in two parts; the desktop live share (AC-24) is the first.
+Part two adds an optional `syncedSessionId` to the live-share update, which a
+Hub accepts only after it announced the capability, and a `hubLink` that the
+shell reports to `keryx serve` with `register` and `heartbeat`. Both are built
+from one helper that reads the stored copy of the session directory. The proof
+of AC-32 is a Hub HTTP test of the access cases plus a joined test in which the
+real sync client and the real live-share client run against one Hub in the test
+process (no interactive shell process was started); the proof of AC-25 is a test of the
+local serve over the fake Bot API.
 
 **P7.** Fix the checkout roots per kind from the module manifests first, then
 extend import and context sync.

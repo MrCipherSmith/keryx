@@ -29,6 +29,7 @@ export default { composerKeyboardHint: "Enter to send · Shift+Enter for a new l
     empty: "No running shells are shared with this project.",
     open: "Connect",
     openNamed: "Connect to {{title}}",
+    openInLibrary: "Open in session library",
     detach: "Disconnect from shell",
     ended: "This shell is no longer sharing with Hub.",
     held: "Another browser holds control. You can follow the conversation.",
