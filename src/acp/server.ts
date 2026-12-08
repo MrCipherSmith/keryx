@@ -225,6 +225,8 @@ export interface AcpServerOptions {
   readonly providerId: string;
   readonly modelId: string;
   readonly agentInfo?: AcpImplementation;
+  /** Test seam: makes the control-nudge nonce of a session on its first prompt (default: `generateControlNonce`). */
+  readonly newControlNonce?: () => string;
   readonly dataDir?: string;
   /** Test seam for `_keryx/session_trash`: where the trash is (default: the user's real one). */
   readonly trash?: Pick<TrashOptions, "home" | "platform" | "env">;
@@ -680,7 +682,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const controlNonceFor = (sessionId: string): string => {
     let nonce = controlNonceBySession.get(sessionId);
     if (nonce === undefined) {
-      nonce = generateControlNonce();
+      nonce = (options.newControlNonce ?? generateControlNonce)();
       controlNonceBySession.set(sessionId, nonce);
     }
     return nonce;
