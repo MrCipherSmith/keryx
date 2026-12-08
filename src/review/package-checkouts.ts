@@ -51,12 +51,79 @@ export async function removePackageCheckouts(projectRoot: string, packageDir: st
 /**
  * A scratch checkout a review round left behind, found by {@link findLeftoverCheckouts}. `interrupted` marks one whose
  * removal was started and cut off (the process died): what is left of it is removed whatever the round's state.
+ * `remnant` marks a directory nothing vouches for: git does not list it and no removal wrote it down, but it holds
+ * part of the project's tree. That is what a removal cut off under an earlier version leaves. It is a guess from the
+ * directory's contents, so it is removed only when the caller asks for remnants by name.
  */
 export type LeftoverCheckout =
   /** A linked worktree of the project inside one of its review packages; `closed` says whether that round is closed. */
-  | { kind: "package"; path: string; package: string; closed: boolean; interrupted?: true }
+  | { kind: "package"; path: string; package: string; closed: boolean; interrupted?: true; remnant?: true }
   /** A copy of such a checkout inside a Desktop attempt: a plain directory, never a registered worktree. */
-  | { kind: "attempt"; path: string; attempt: string; interrupted?: true };
+  | { kind: "attempt"; path: string; attempt: string; interrupted?: true; remnant?: true };
+
+/** A remnant must hold at least this many files that sit where the project's committed tree has them. */
+const REMNANT_MIN_FILES = 5;
+/** How many files of a candidate are looked at; a checkout holds thousands, a sample tells as much. */
+const REMNANT_SAMPLE = 400;
+
+/** The names at the top of the project's committed tree; empty when they cannot be read. */
+async function trackedTopLevel(projectRoot: string): Promise<Set<string>> {
+  const listed = await runGit(projectRoot, ["ls-tree", "--name-only", "-z", "HEAD"]).catch(() => undefined);
+  return new Set(listed === undefined || listed.code !== 0 ? [] : listed.stdout.split("\0").filter(name => name !== ""));
+}
+
+/** Up to `limit` regular files under `dir`, as paths relative to `base`. Symbolic links are not followed. */
+async function sampleFiles(base: string, dir: string, limit: number, into: string[] = []): Promise<string[]> {
+  for (const name of (await readdir(dir).catch(() => [] as string[])).sort()) {
+    if (into.length >= limit) break;
+    const target = path.join(dir, name);
+    const stats = await lstat(target).catch(() => undefined);
+    if (stats?.isDirectory() === true) await sampleFiles(base, target, limit, into);
+    else if (stats?.isFile() === true) into.push(path.relative(base, target).split(path.sep).join("/"));
+  }
+  return into;
+}
+
+/**
+ * Whether a directory reads as what is left of a checkout of this project. All three must hold:
+ * - it has entries named like the top of the project's committed tree;
+ * - every other entry is something the project's ignore rules cover (installed dependencies, build output), so a
+ *   directory with files of its own is never one;
+ * - of the files sampled under the entries it shares with the project, at least {@link REMNANT_MIN_FILES}, and at
+ *   least half, sit exactly where the committed tree has a file.
+ * A review package's own directories hold files named after findings and tools, which the second rule excludes; one
+ * that mirrors project paths (a copy of the reviewed files) can still pass, which is why a remnant is only listed and
+ * never removed unless asked for.
+ */
+async function looksLikeCheckout(projectRoot: string, dir: string, tracked: ReadonlySet<string>): Promise<boolean> {
+  const entries = (await readdir(dir).catch(() => [] as string[])).filter(name => name !== ".git");
+  const known = entries.filter(name => tracked.has(name));
+  if (known.length === 0) return false;
+  const others = entries.filter(name => !tracked.has(name));
+  if (others.length > 0) {
+    // `--no-index`: the names are judged by the ignore rules alone, as if they sat at the top of the project. A
+    // directory is asked about with a trailing slash, or a rule such as `node_modules/` would not match its name.
+    const asked = await Promise.all(others.map(async name => ((await isDirectory(path.join(dir, name))) ? `${name}/` : name)));
+    // One name per line; git quotes an unusual name, which then matches nothing and the directory is left alone.
+    const ignored = await runGit(projectRoot, ["check-ignore", "--no-index", "--", ...asked]).catch(() => undefined);
+    const covered = new Set(ignored === undefined ? [] : ignored.stdout.split("\n"));
+    if (asked.some(name => !covered.has(name))) return false;
+  }
+  const files: string[] = [];
+  for (const name of known) {
+    if (files.length >= REMNANT_SAMPLE) break;
+    const target = path.join(dir, name);
+    const stats = await lstat(target).catch(() => undefined);
+    if (stats?.isDirectory() === true) await sampleFiles(dir, target, REMNANT_SAMPLE, files);
+    else if (stats?.isFile() === true) files.push(name);
+  }
+  if (files.length < REMNANT_MIN_FILES) return false;
+  const listed = await runGit(projectRoot, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...known]).catch(() => undefined);
+  if (listed === undefined || listed.code !== 0) return false;
+  const committed = new Set(listed.stdout.split("\0"));
+  const placed = files.filter(file => committed.has(file)).length;
+  return placed >= REMNANT_MIN_FILES && placed * 2 >= files.length;
+}
 
 // Removals that were started and not finished.
 //
@@ -128,7 +195,9 @@ async function packageClosed(packageDir: string): Promise<boolean> {
  * copies one; this finds what was left before either held, and what a round that was never closed still keeps:
  * - linked worktrees of the project inside `<project>/.metaproject/reviews/<package>/`;
  * - directories holding a `.git` entry at the top of `<attempts>/<id>/package/`, when `attemptsRoot` is given;
- * - what a removal that was cut off left in either place, whether or not it still looks like a checkout.
+ * - what a removal that was cut off left in either place, whether or not it still looks like a checkout;
+ * - directories at the top of a package, or of an attempt's package, that nothing vouches for but that hold part of
+ *   the project's tree (`remnant`).
  * Reads only; never throws.
  */
 export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: string): Promise<LeftoverCheckout[]> {
@@ -153,6 +222,16 @@ export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: 
     if (holder === undefined || found.some(checkout => checkout.path === real) || !(await isDirectory(real))) continue;
     found.push({ kind: "package", path: real, package: holder.name, closed: await packageClosed(path.join(reviews, holder.name)), interrupted: true });
   }
+  const tracked = await trackedTopLevel(projectRoot);
+  if (tracked.size > 0) {
+    for (const name of (await readdir(reviews).catch(() => [] as string[])).sort()) {
+      for (const entry of (await readdir(path.join(reviews, name)).catch(() => [] as string[])).sort()) {
+        const candidate = path.join(reviews, name, entry);
+        if (found.some(checkout => checkout.path === candidate) || !(await isDirectory(candidate))) continue;
+        if (await looksLikeCheckout(projectRoot, candidate, tracked)) found.push({ kind: "package", path: candidate, package: name, closed: await packageClosed(path.join(reviews, name)), remnant: true });
+      }
+    }
+  }
   if (attemptsRoot !== undefined) {
     const store = await canonical(attemptsRoot);
     const pendingCopies = new Set(await Promise.all((await readPending(attemptsPendingFile(attemptsRoot))).map(canonical)));
@@ -169,6 +248,7 @@ export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: 
         if (stats === undefined || !stats.isDirectory()) continue;
         if (found.some(checkout => checkout.path === candidate || checkout.path === path.join(store, attempt, "package", entry))) continue;
         if (await lstat(path.join(candidate, ".git")).then(() => true, () => false)) found.push({ kind: "attempt", path: candidate, attempt });
+        else if (tracked.size > 0 && (await looksLikeCheckout(projectRoot, candidate, tracked))) found.push({ kind: "attempt", path: candidate, attempt, remnant: true });
       }
     }
   }
@@ -200,12 +280,13 @@ async function packageIdleMs(packageDir: string, now: number): Promise<number | 
  * be reading it. `openIdleDays` removes such a checkout too once nothing in its package changed for that many days:
  * a round nobody closed and nobody touches is abandoned, and it is the one kind closing a round never cleans.
  * Once `signal` is aborted no further checkout is started; those not reached are in none of the three lists.
+ * A `remnant` is only removed with `includeRemnants`: it was recognised by its contents alone.
  * Each removal is written down before it starts and taken off when the directory is gone, so one that is cut off is
  * found and finished by the next call. Never throws.
  */
 export async function removeLeftoverCheckouts(
   projectRoot: string, checkouts: readonly LeftoverCheckout[],
-  options: { attemptsRoot?: string | undefined; includeOpen?: boolean; openIdleDays?: number | undefined; now?: () => Date; signal?: AbortSignal | undefined } = {},
+  options: { attemptsRoot?: string | undefined; includeOpen?: boolean; includeRemnants?: boolean; openIdleDays?: number | undefined; now?: () => Date; signal?: AbortSignal | undefined } = {},
 ): Promise<{ removed: LeftoverCheckout[]; kept: LeftoverCheckout[]; failed: Array<{ checkout: LeftoverCheckout; reason: string }> }> {
   const result = { removed: [] as LeftoverCheckout[], kept: [] as LeftoverCheckout[], failed: [] as Array<{ checkout: LeftoverCheckout; reason: string }> };
   const attempts = options.attemptsRoot === undefined ? undefined : await canonical(options.attemptsRoot);
@@ -231,14 +312,16 @@ export async function removeLeftoverCheckouts(
   }
   for (const checkout of checkouts) {
     if (options.signal?.aborted === true) break;
+    if (checkout.remnant === true && options.includeRemnants !== true) { result.kept.push(checkout); continue; }
     try {
       if (checkout.kind === "package") {
-        if (checkout.interrupted !== true && !checkout.closed && options.includeOpen !== true && !(await abandoned(checkout.package))) { result.kept.push(checkout); continue; }
+        if (checkout.remnant !== true && checkout.interrupted !== true && !checkout.closed && options.includeOpen !== true && !(await abandoned(checkout.package))) { result.kept.push(checkout); continue; }
         const real = await canonical(checkout.path);
         if (insidePackage(reviews, real) === undefined) throw new Error("not a directory inside a review package");
         await changePending(projectPending, paths => [...paths, real]);
         try {
-          await removeWorktree({ cwd: projectRoot, name: checkout.path, force: true });
+          // A remnant is a plain directory git does not list: there is no worktree to remove.
+          if (checkout.remnant !== true) await removeWorktree({ cwd: projectRoot, name: checkout.path, force: true });
         } catch (error) {
           // Git may have forgotten the worktree already (a prune after a removal that was cut off): then what is
           // left is a plain directory inside a review package. Anything git still lists stays a failure.
