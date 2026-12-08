@@ -31,6 +31,7 @@ import {
 } from "./paths";
 import { readSlate, type Slate } from "./slate";
 import { redactSensitiveText } from "../security/redact";
+import { printableLine } from "./sync/hub-text";
 
 export const SESSION_SCHEMA_VERSION = 1 as const;
 
@@ -476,13 +477,22 @@ function readSummaryFile(file: string): SessionSummary | undefined {
   }
 }
 
-/** Human title from the first user line. */
+/**
+ * Human title from the first user line: one line of printable text, at most 58 characters.
+ *
+ * Control and format characters are taken out here, not where a title is printed: the line may be
+ * another machine's text (a restored session), and every derived title goes through this function.
+ */
 export function titleFromPrompt(content: string): string {
-  const one = content.replace(/\s+/g, " ").trim();
+  const one = printableLine(content);
   if (one.length === 0) {
     return "Untitled session";
   }
-  return one.length > 60 ? `${one.slice(0, 57)}…` : one;
+  if (one.length <= 60) return one;
+  // A cut between the two halves of a character outside the basic plane would leave half of it.
+  const last = one.charCodeAt(56);
+  const cut = last >= 0xd800 && last <= 0xdbff ? 56 : 57;
+  return `${one.slice(0, cut)}…`;
 }
 
 /**
@@ -507,6 +517,15 @@ function firstOperatorMessage(messages: readonly NormalizedMessage[]): Normalize
 function titleFromInjectedNote(title: string, messages: readonly NormalizedMessage[]): boolean {
   if (title.startsWith(DELEGATE_NOTE_PREFIX)) return true;
   return messages.some((m) => isInjectedUserMessage(m) && titleFromPrompt(m.content) === title);
+}
+
+/**
+ * True for a title `persistHistory` does not keep: a default one, or one taken from an injected note.
+ * It replaces such a title with one derived from the first line a person wrote, so a caller that
+ * wants its title kept (a restore) asks here first.
+ */
+export function isReplaceableTitle(title: string, messages: readonly NormalizedMessage[]): boolean {
+  return title === "New session" || title === "Untitled session" || titleFromInjectedNote(title, messages);
 }
 
 /**
@@ -961,7 +980,7 @@ export function persistHistory(
 
   const currentSummary = readSummaryFile(path.join(handle.dir, "summary.json")) ?? handle.summary;
   let title = meta?.title ?? currentSummary.title;
-  if (title === "New session" || title === "Untitled session" || titleFromInjectedNote(title, safeArchive)) {
+  if (isReplaceableTitle(title, safeArchive)) {
     const firstUser = firstOperatorMessage(safeArchive) ?? firstOperatorMessage(safeContext);
     if (firstUser !== undefined) {
       title = titleFromPrompt(firstUser.content);

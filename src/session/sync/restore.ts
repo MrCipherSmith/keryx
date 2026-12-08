@@ -36,7 +36,7 @@ import { rmSync } from "node:fs";
 import type { NormalizedMessage } from "../../harness/provider/types";
 import type { SyncedSessionGit } from "../../hub/session-sync/contract";
 import { resolveProjectRoot, sessionDir } from "../paths";
-import { createSession, isInjectedUserMessage, persistHistory, type SessionRepositoryMismatch, type SessionRestoredFrom, type SessionSummary } from "../store";
+import { createSession, isInjectedUserMessage, isReplaceableTitle, persistHistory, type SessionRepositoryMismatch, type SessionRestoredFrom, type SessionSummary } from "../store";
 import { canonicalLine, contextDigest, EMPTY_CONTEXT_DIGEST, prefixDigest } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 import { HubSyncClient, HubSyncRequestError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
@@ -381,17 +381,24 @@ interface WriteInput {
   restoredFrom: SessionRestoredFrom;
 }
 
+/** The title of a restored session that has no usable one: a literal the store keeps, unlike its own default titles. */
+const RESTORED_SESSION_TITLE = "Restored session";
+
 /**
- * The title of the new session: the Hub's, or for a session the Hub holds without one, the first line a person
- * wrote in it. The store would derive that title itself from the same line; it is derived here because the line
- * is another machine's text too, and a title is printed.
+ * The title of the new session: the Hub's, or the first line a person wrote in it, or a literal.
+ *
+ * Never a title the store replaces (`isReplaceableTitle`): the store would put its own derivation in its
+ * place, now and on every later save, and what is stored would no longer be what was chosen here. So a Hub
+ * title that reads as a default one (`New session`), or as an injected note's, counts as no title at all.
  */
 function restoredTitle(session: SessionRecord, history: RestoredHistory): string {
-  if (session.title.length > 0) return session.title;
+  const kept = (title: string): boolean => title.length > 0 && !isReplaceableTitle(title, history.archive);
+  if (kept(session.title)) return session.title;
   const written = (line: NormalizedMessage): boolean => line.role === "user" && !isInjectedUserMessage(line) && !line.content.startsWith("[Compacted");
   const first = history.archive.find(written) ?? history.context.find(written);
+  // Cleaned here because the line is another machine's text too, and a title is printed.
   const derived = first === undefined ? "" : oneLineText(first.content, MAX_DERIVED_TITLE_CHARS);
-  return derived.length > 0 ? derived : "Untitled session";
+  return kept(derived) ? derived : RESTORED_SESSION_TITLE;
 }
 
 function writeSession({ input, targetRoot, session, history, restoredFrom }: WriteInput): { summary: SessionSummary; dir: string } | undefined {

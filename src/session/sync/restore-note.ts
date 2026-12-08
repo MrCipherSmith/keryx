@@ -186,19 +186,63 @@ export function buildRestoreOriginNotice(facts: RestoreOriginNoticeFacts): strin
  * A stored notice begins with its opening, after the bracketed envelope of the host that wrote it, if it had
  * one. The envelope is read loosely: a later scrub may have put a bracketed placeholder inside it.
  */
-const STORED_NOTICE = new RegExp(`^(?:\\[[^\\n]{1,200}?\\] )?${NOTICE_OPENING.replace(/[.]/g, "\\.")}`);
+const ENVELOPE = "(?:\\[[^\\n]{1,200}?\\] )?";
+const STORED_NOTICE = new RegExp(`^${ENVELOPE}${NOTICE_OPENING.replace(/[.]/g, "\\.")}`);
+const NOTICE_ENVELOPE = new RegExp(`^${ENVELOPE}(?=${NOTICE_OPENING.replace(/[.]/g, "\\.")})`);
+
+// ── A note another machine wrote ────────────────────────────────────────────
+//
+// A session restored here may have been restored before: the machine it was restored on wrote its own note
+// into the history and uploaded it with the rest. Those two lines arrive marked `restored`, like every line
+// of a restore. They are told from other restored lines by their whole text, never by how they begin: every
+// line of a record is one the record builder writes, and every sentence of a notice is one of the notice's
+// own. A line that only starts like the note and goes on with other text is not one.
+
+/** A quoted value as `quoted` writes it: on one line, its own quotes and backslashes escaped. */
+const QUOTED = '"(?:[^"\\\\\\n]|\\\\[^\\n])*"';
+const QUOTED_OR_UNKNOWN = `(?:${UNKNOWN}|${QUOTED})`;
+const YES_NO_OR_UNKNOWN = `(?:yes|no|${UNKNOWN})`;
+/** Every line `buildRestoreOriginRecord` writes after the header. */
+const RECORD_LINE = new RegExp(
+  "^- (?:" +
+    `(?:Origin machine|Original project path|Current project path|Restoring into another repository confirmed at): ${QUOTED}` +
+    `|(?:Repository|Branch|Commit): recorded ${QUOTED_OR_UNKNOWN}, current ${QUOTED_OR_UNKNOWN}` +
+    `|Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}` +
+    ")$",
+);
+
+function isWholeRecord(content: string): boolean {
+  const [header, ...lines] = content.split("\n");
+  return header === RESTORE_ORIGIN_RECORD_HEADER && lines.length > 0 && lines.every((line) => RECORD_LINE.test(line));
+}
+
+const WITHHELD_STATEMENT = /^[1-9][0-9]{0,8} tool outputs? of the earlier conversation w(?:as|ere) withheld: (?:its|their) full text stayed on the origin machine\.$/;
+
+/** `true` when `content` is a notice `buildRestoreOriginNotice` can write, after a host's envelope if it has one. */
+function isWholeNotice(content: string): boolean {
+  const lines = content.replace(NOTICE_ENVELOPE, "").split("\n");
+  // The sentences of the notice with every optional one in: a real notice is some of them, each as written.
+  const all = buildRestoreOriginNotice({ repository: "same", withheldOutputs: 0, requiresToolReplay: true }).split("\n");
+  const sentences = new Set([...all, ...Object.values(REPOSITORY_STATEMENT).filter((statement) => statement !== undefined)]);
+  return lines[0] === all[0] && lines.every((line) => sentences.has(line) || WITHHELD_STATEMENT.test(line));
+}
 
 /**
  * `true` for a line of the origin note as a host stored it: either of its two
  * lines. A host's replay to a client reads it to keep the note out of the
  * person's own messages.
  *
- * A line that came with a restored session (`restored: true`) is never one,
- * whatever it says: the note is written on this machine after the restore, so a
- * line another machine uploaded cannot pass for it.
+ * Only ever a line the harness put into the history (`injected`, `provenance:
+ * "harness"`): what a person typed is never one, whatever it says.
+ *
+ * A line that came with a restored session (`restored: true`) is the note of an
+ * earlier restore, on another machine, and is one too. Another machine wrote it,
+ * so it is held to more: its whole text has to be what the note's builders
+ * write, with nothing added. A line this machine wrote is known by its opening.
  */
 export function isRestoreOriginNoteLine(message: NormalizedMessage): boolean {
-  if (message.role !== "user" || message.injected !== true || message.provenance !== "harness" || message.restored === true) return false;
+  if (message.role !== "user" || message.injected !== true || message.provenance !== "harness") return false;
+  if (message.restored === true) return isWholeRecord(message.content) || isWholeNotice(message.content);
   return message.content.startsWith(RESTORE_ORIGIN_RECORD_HEADER) || STORED_NOTICE.test(message.content);
 }
 

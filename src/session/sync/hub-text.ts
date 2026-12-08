@@ -11,12 +11,20 @@
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 
 /**
+ * A value as printable text on one line, of any length: no control or format
+ * character, runs of white space as one space, none at either end.
+ */
+export function printableLine(value: string): string {
+  return value.replace(UNPRINTABLE, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
  * A value from outside as text on one line: no control or format character,
  * runs of white space as one space, at most `maxChars` characters (a longer
  * value ends in an ellipsis). Characters are code points, so no pair is cut.
  */
 export function oneLineText(value: string, maxChars: number): string {
-  const clean = value.replace(UNPRINTABLE, " ").replace(/\s+/g, " ").trim();
+  const clean = printableLine(value);
   const characters = Array.from(clean);
   return characters.length > maxChars ? `${characters.slice(0, maxChars - 1).join("")}…` : clean;
 }

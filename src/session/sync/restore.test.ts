@@ -280,6 +280,46 @@ describe("a session on the Hub becomes a new local session", () => {
     expect(loadContext(b.source, result.session.id, b.ws.dataDir)[0]?.content).toBe(lines[0]?.content as string);
   });
 
+  // A Hub title the store reads as "no title yet" would be replaced by the store's own derivation from the first line.
+  test.each(["New session", "Untitled session", "[delegate x"])(
+    "a Hub title the store would replace (%p) is not handed to it: the session is named after its first line, without that line's control characters",
+    async (title) => {
+      const lines: SessionLine[] = [
+        { role: "user", content: "x\u001b[2J\u001b]0;owned\u0007‮ tail", ts: "2026-12-06T10:00:00.000Z", kind: "message" },
+        { role: "assistant", content: "ok", ts: "2026-12-06T10:00:01.000Z", kind: "message" },
+      ];
+      const id = await seed({ title, lines, context: null });
+      const b = bench();
+
+      const result = restored(await b.run(id));
+
+      const stored = listSessions(b.source, b.ws.dataDir)[0]?.title ?? "";
+      expect(stored).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+      expect(stored).toBe("x [2J ]0;owned tail");
+      expect(result.session.title).toBe(stored);
+      // A later save keeps it: the store has no reason to derive a title of its own.
+      const history = { context: loadContext(b.source, result.session.id, b.ws.dataDir), archive: loadArchive(b.source, result.session.id, b.ws.dataDir) };
+      persistHistory({ summary: result.session, dir: result.sessionDir }, history.context, { archive: history.archive });
+      expect(listSessions(b.source, b.ws.dataDir)[0]?.title).toBe(stored);
+    },
+  );
+
+  test("a session with no title on the Hub and a first line of control characters only gets a title of its own, which the store keeps", async () => {
+    const lines: SessionLine[] = [
+      { role: "user", content: "\u001b\u009b\u0008\u0008‮", ts: "2026-12-06T10:00:00.000Z", kind: "message" },
+      { role: "assistant", content: "ok", ts: "2026-12-06T10:00:01.000Z", kind: "message" },
+    ];
+    const id = await seed({ title: "", lines, context: null });
+    const b = bench();
+
+    const result = restored(await b.run(id));
+
+    const stored = listSessions(b.source, b.ws.dataDir)[0]?.title ?? "";
+    expect(stored).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    expect(stored).toBe("Restored session");
+    expect(result.session.title).toBe(stored);
+  });
+
   test("with a target checkout the session is created there and nowhere else, and a second restore makes another session", async () => {
     const id = await seed();
     const b = bench();

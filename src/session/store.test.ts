@@ -32,6 +32,37 @@ test("titleFromPrompt and shortSessionId", () => {
   expect(shortSessionId("019f8070-95f5-7422-9bde-8862e9f685af")).toHaveLength(8);
 });
 
+test("titleFromPrompt takes control and format characters out of a title, and leaves ordinary text as it was", () => {
+  const dirty = "x\u001b[2J\u001b]0;owned\u0007‮ tail next​";
+  expect(titleFromPrompt(dirty)).toBe("x [2J ]0;owned tail next");
+  expect(titleFromPrompt(`${"\u001b[31m".repeat(40)}end`)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  expect(titleFromPrompt("\u001b\u009b\u0008‮")).toBe("Untitled session");
+  // Ordinary text: the same titles as before, cut at the same place.
+  expect(titleFromPrompt("Fix the login bug — día 2 🚀")).toBe("Fix the login bug — día 2 🚀");
+  expect(titleFromPrompt("line one\n\tline two")).toBe("line one line two");
+  expect(titleFromPrompt("x".repeat(60))).toBe("x".repeat(60));
+  expect(titleFromPrompt("x".repeat(61))).toBe(`${"x".repeat(57)}…`);
+  // A character of two code units at the cut is left out whole, never halved.
+  expect(titleFromPrompt(`${"x".repeat(56)}🚀${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
+});
+
+test("a title the store derives from the first line holds no control or format characters, when stored and when repaired", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-title-"));
+  try {
+    const first = { role: "user" as const, content: "deploy\u001b[2J\u0007 the‮ fix", provenance: "project" as const };
+    const fresh = persistHistory(createSession({ cwd: proj, dataDir }), [first]);
+    expect(fresh.summary.title).toBe("deploy [2J the fix");
+    // A title taken from an injected note is derived again, from the same line.
+    const delegated = persistHistory(createSession({ cwd: proj, dataDir, title: "[delegate x" }), [first]);
+    expect(delegated.summary.title).toBe("deploy [2J the fix");
+    for (const listed of listSessions(proj, dataDir)) expect(listed.title).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("projectKeyFromPath is stable and isolates different roots", () => {
   const a = projectKeyFromPath("/tmp/proj-a");
   const b = projectKeyFromPath("/tmp/proj-b");
