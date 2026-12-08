@@ -1,0 +1,132 @@
+// Flow 534 (hub-session-sync specification 5.4.4): the origin note of a restored session, through the agent
+// server. `runAgentTurn` adds the note when it is handed the session directory, which the server does for
+// the shell profile only (`planDir`); for the editor profile the server takes the note itself before the
+// turn. Each test loads a restored session over the wire, sends one prompt and reads the request the
+// scripted provider received.
+
+import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { NormalizedMessage, NormalizedRequest, ProviderPort } from "../harness/provider/types";
+import { createSession, loadContext, persistHistory, readSessionRestoredFrom, type SessionHandle, type SessionRestoredFrom } from "../session/store";
+import { restoreUploadedLines } from "../session/sync/restore-lines";
+import { loadAcpFixtureProvider } from "./fixture-provider";
+import { ACP_AGENT_METHODS } from "./protocol";
+import { shellHarness, textRound, type ShellHarness } from "./shell-profile.test-helpers";
+
+const TIMEOUT_MS = 30_000;
+const NOTE_OPENING = "restored from the Team Hub";
+const PERSON_LINE = "Where did we stop?";
+
+const open: ShellHarness[] = [];
+afterEach(async () => {
+  for (const h of open.splice(0)) await h.end();
+});
+
+/** A provider that answers by call order and keeps every request it was sent. */
+function recordingProvider(answers: number): { provider: ProviderPort; requests: NormalizedRequest[] } {
+  const file = path.join(tmpdir(), `keryx-acp-restore-note-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+  writeFileSync(file, JSON.stringify({ turns: Array.from({ length: answers }, (_, index) => textRound(`answer ${index}`)) }), "utf8");
+  const scripted = loadAcpFixtureProvider(file);
+  const requests: NormalizedRequest[] = [];
+  return {
+    requests,
+    provider: {
+      ...scripted,
+      describe: () => scripted.describe(),
+      stream: (request, options) => {
+        // A copy of the lines as they were sent: the server's history array goes on changing after the call.
+        requests.push({ ...request, messages: request.messages.map((message) => ({ ...message })) });
+        return scripted.stream(request, options);
+      },
+    },
+  };
+}
+
+/** A session as a restore leaves it, in the store the server of `h` reads. */
+function restoredSession(h: ShellHarness): SessionHandle {
+  const restoredFrom: SessionRestoredFrom = {
+    hubUrl: "https://hub.example.test",
+    hubSessionId: "hub-session-1",
+    generation: 0,
+    seq: 2,
+    originMachineLabel: "origin-machine",
+    originProjectPath: "/work/origin-repo",
+    git: { remote: "git.example.test/org/repo", branch: "trunk", head: "a".repeat(40), dirty: false },
+    restoredAt: "2026-12-08T12:00:00.000Z",
+    withheldOutputs: 0,
+    notePending: true,
+  };
+  const lines = restoreUploadedLines([
+    { kind: "message", role: "user", content: "List the project files", provenance: "project" },
+    { kind: "message", role: "assistant", content: "There are two files.", provenance: "model" },
+  ]);
+  if (!lines.ok) throw new Error(`the fixture lines are not valid uploaded lines: ${lines.error.reason}`);
+  const dataDir = path.join(h.projectDir, "data");
+  const created = createSession({ cwd: h.projectDir, dataDir, title: "Restored", restoredFrom });
+  return persistHistory(created, lines.messages, { archive: lines.messages });
+}
+
+const notesIn = (messages: readonly NormalizedMessage[]): NormalizedMessage[] => messages.filter((message) => message.content.includes(NOTE_OPENING));
+
+async function promptAndWait(h: ShellHarness, sessionId: string, text: string): Promise<void> {
+  const id = h.prompt(sessionId, text);
+  const reply = await h.waitFor((f) => f.id === id && f.method === undefined);
+  expect(reply.error).toBeUndefined();
+}
+
+test.each(["editor", "shell"] as const)(
+  "%s profile: the first prompt of a restored session carries the note once, right before the person's message, and the next prompt adds none",
+  async (profile) => {
+    const { provider, requests } = recordingProvider(2);
+    const h = shellHarness({ profile, serverOptions: { provider } });
+    open.push(h);
+    await h.initialize();
+    const handle = restoredSession(h);
+    const sessionId = handle.summary.id;
+    const loadId = h.request(ACP_AGENT_METHODS.sessionLoad, { sessionId, cwd: h.projectDir, mcpServers: [] });
+    expect((await h.waitFor((f) => f.id === loadId && f.method === undefined)).error).toBeUndefined();
+    expect(readSessionRestoredFrom(handle.dir)?.notePending).toBe(true);
+
+    await promptAndWait(h, sessionId, PERSON_LINE);
+
+    expect(requests).toHaveLength(1);
+    const sent = requests[0]?.messages ?? [];
+    expect(notesIn(sent)).toHaveLength(1);
+    const person = sent.findIndex((message) => message.role === "user" && message.content.includes(PERSON_LINE));
+    expect(person).toBe(sent.length - 1);
+    const note = sent[person - 1];
+    expect(note).toMatchObject({ role: "user", provenance: "harness", injected: true });
+    expect(notesIn(sent)[0]).toEqual(note as NormalizedMessage);
+    // In the envelope the turn's own instruction names as the shell's marker.
+    const marker = /Shell control nudges start with exactly (\[[^\]]+\])/.exec(requests[0]?.systemInstruction ?? "")?.[1];
+    expect(marker).toBeDefined();
+    expect(note?.content.startsWith(`${marker} `)).toBe(true);
+    expect(note?.content).toContain(`- Origin machine: "origin-machine"`);
+    expect(note?.content).toContain(`- Current project path: ${JSON.stringify(h.projectDir)}`);
+    expect(readSessionRestoredFrom(handle.dir)?.notePending).toBeUndefined();
+
+    await promptAndWait(h, sessionId, "And then?");
+
+    expect(requests).toHaveLength(2);
+    expect(notesIn(requests[1]?.messages ?? [])).toHaveLength(1);
+    // What the server stored holds the note once, as the harness's line.
+    const stored = loadContext(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+    expect(notesIn(stored)).toHaveLength(1);
+    expect(notesIn(stored)[0]).toMatchObject({ role: "user", provenance: "harness", injected: true });
+  },
+  TIMEOUT_MS,
+);
+
+test("editor profile: a session that was not restored gets no note", async () => {
+  const { provider, requests } = recordingProvider(1);
+  const h = shellHarness({ profile: "editor", serverOptions: { provider } });
+  open.push(h);
+  await h.initialize();
+  const { sessionId } = await h.newSession();
+  await promptAndWait(h, sessionId, PERSON_LINE);
+  expect(requests).toHaveLength(1);
+  expect(notesIn(requests[0]?.messages ?? [])).toEqual([]);
+  expect((requests[0]?.messages ?? []).filter((message) => message.provenance === "harness")).toEqual([]);
+}, TIMEOUT_MS);

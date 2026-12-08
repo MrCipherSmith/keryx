@@ -1,0 +1,387 @@
+import { describe, expect, test } from "bun:test";
+import {
+  HUB_SESSION_PULL,
+  HUB_SESSIONS,
+  HubSessions,
+  supportsHubSessions,
+  visibleHubRows,
+  type HubConnection,
+  type HubRepositoryQuestion,
+  type HubSessionRow,
+  type HubSessionsState,
+} from "./hubSessions";
+
+const row = (id: string, over: Partial<HubSessionRow> = {}): HubSessionRow => ({
+  id,
+  title: `Session ${id}`,
+  ownerLabel: "Owner",
+  visibility: "private",
+  machineLabel: "owner-laptop",
+  projectPath: "/work/repo",
+  syncedAt: "2026-12-08T12:00:00.000Z",
+  git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: false },
+  lineCount: 4,
+  fromThisInstallation: false,
+  ...over,
+});
+
+interface Sent {
+  method: string;
+  params: Record<string, unknown>;
+  answer(value: unknown): void;
+  fail(error: Error): void;
+}
+
+/** A keryx connection whose requests the test answers by hand, in any order. */
+function connection(extensions: readonly string[] = [HUB_SESSIONS, HUB_SESSION_PULL]): { connection: HubConnection; sent: Sent[] } {
+  const sent: Sent[] = [];
+  return {
+    sent,
+    connection: {
+      extensions,
+      request: <T,>(method: string, params?: unknown) =>
+        new Promise<T>((resolve, reject) => {
+          sent.push({ method, params: params as Record<string, unknown>, answer: (value) => resolve(value as T), fail: reject });
+        }),
+    },
+  };
+}
+
+interface World {
+  hub: HubSessions;
+  states: HubSessionsState[];
+  questions: { question: HubRepositoryQuestion; row: HubSessionRow; answer(yes: boolean): void }[];
+  opened: string[];
+}
+
+function world(): World {
+  const questions: World["questions"] = [];
+  const opened: string[] = [];
+  const hub = new HubSessions({
+    confirm: (question, asked) => new Promise<boolean>((resolve) => questions.push({ question, row: asked, answer: resolve })),
+    opened: async (sessionId) => { opened.push(sessionId); },
+  });
+  const states: HubSessionsState[] = [];
+  hub.subscribe(() => states.push(hub.state));
+  return { hub, states, questions, opened };
+}
+
+/** Lets the promise chains of the holder run to their next wait. */
+const settle = async (): Promise<void> => { for (let turn = 0; turn < 5; turn += 1) await Promise.resolve(); };
+
+/** A loaded holder with the given rows. */
+async function loaded(rows: HubSessionRow[]): Promise<World & { sent: Sent[] }> {
+  const w = world();
+  const c = connection();
+  const done = w.hub.load(c.connection, "/work/here");
+  c.sent[0]!.answer({ sessions: rows });
+  await done;
+  return { ...w, sent: c.sent };
+}
+
+describe("supportsHubSessions", () => {
+  test("needs both requests", () => {
+    expect(supportsHubSessions([HUB_SESSIONS, HUB_SESSION_PULL, "_keryx/info"])).toBe(true);
+    expect(supportsHubSessions([HUB_SESSIONS])).toBe(false);
+    expect(supportsHubSessions([HUB_SESSION_PULL])).toBe(false);
+    expect(supportsHubSessions([])).toBe(false);
+  });
+});
+
+describe("visibleHubRows", () => {
+  test("a session of this installation whose local session is in the list is left out; every other row stays", () => {
+    const rows = [
+      row("mine-here", { fromThisInstallation: true, localSessionId: "local-1" }),
+      row("mine-gone", { fromThisInstallation: true, localSessionId: "local-trashed" }),
+      row("other-same-id", { localSessionId: "local-1" }),
+      row("other"),
+    ];
+    expect(visibleHubRows(rows, new Set(["local-1", "local-2"])).map((r) => r.id)).toEqual(["mine-gone", "other-same-id", "other"]);
+  });
+});
+
+describe("load", () => {
+  test("starts hidden; a connection that does not advertise the requests stays hidden and is asked nothing", async () => {
+    const w = world();
+    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, restoringId: null, refusal: null });
+    const c = connection([HUB_SESSIONS]);
+    await w.hub.load(c.connection, "/work/here");
+    expect(w.hub.state.status).toBe("hidden");
+    expect(c.sent).toEqual([]);
+    await w.hub.load(null, "/work/here");
+    expect(w.hub.state.status).toBe("hidden");
+  });
+
+  test("loading, then the rows; the request names the project", async () => {
+    const w = world();
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    expect(w.hub.state).toMatchObject({ status: "loading", rows: [], reason: null });
+    expect(c.sent.map((s) => [s.method, s.params])).toEqual([[HUB_SESSIONS, { cwd: "/work/here" }]]);
+    c.sent[0]!.answer({ sessions: [row("a"), row("b", { visibility: "project" })] });
+    await done;
+    expect(w.hub.state.status).toBe("loaded");
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["a", "b"]);
+    expect(w.states.map((s) => s.status)).toEqual(["loading", "loaded"]);
+  });
+
+  test("no sessions is empty", async () => {
+    const w = await loaded([]);
+    expect(w.hub.state).toMatchObject({ status: "empty", rows: [], reason: null });
+  });
+
+  test("unavailable keeps keryx's line, without the backticks that mark a command", async () => {
+    const w = world();
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ unavailable: { reason: "not-connected", message: "This checkout is not connected to a Team Hub. Connect it with `keryx hub connect`." } });
+    await done;
+    expect(w.hub.state).toMatchObject({ status: "unavailable", rows: [], reason: "This checkout is not connected to a Team Hub. Connect it with keryx hub connect." });
+  });
+
+  test("a request that fails, and an answer in no known form, are unavailable with a line that says so", async () => {
+    const w = world();
+    const c = connection();
+    let done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.fail(new Error("keryx is not running"));
+    await done;
+    expect(w.hub.state).toMatchObject({ status: "unavailable", reason: "Could not read the sessions on the Hub: keryx is not running" });
+
+    done = w.hub.load(c.connection, "/work/here");
+    expect(w.hub.state.status).toBe("loading");
+    c.sent[1]!.answer({ rows: [] });
+    await done;
+    expect(w.hub.state).toMatchObject({ status: "unavailable", reason: "Could not read the sessions on the Hub: keryx answered in a form this app does not know." });
+  });
+
+  test("rows that are not in the wire shape are left out; the rest are kept", async () => {
+    const w = await loaded([row("ok"), { id: "no-title" } as unknown as HubSessionRow, null as unknown as HubSessionRow, row("", {})]);
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["ok"]);
+    expect(w.hub.state.status).toBe("loaded");
+  });
+
+  test("a late answer is dropped after the project changed", async () => {
+    const w = world();
+    const first = connection();
+    const firstDone = w.hub.load(first.connection, "/work/one");
+    const secondDone = w.hub.load(first.connection, "/work/two");
+    expect(first.sent.map((s) => s.params)).toEqual([{ cwd: "/work/one" }, { cwd: "/work/two" }]);
+    first.sent[1]!.answer({ sessions: [row("of-two")] });
+    await secondDone;
+    first.sent[0]!.answer({ sessions: [row("of-one"), row("of-one-too")] });
+    await firstDone;
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["of-two"]);
+  });
+
+  test("a late answer is dropped after the connection changed, to one that advertises nothing too", async () => {
+    const w = world();
+    const old = connection();
+    const oldDone = w.hub.load(old.connection, "/work/here");
+    await w.hub.load(connection([]).connection, "/work/here");
+    expect(w.hub.state.status).toBe("hidden");
+    old.sent[0]!.answer({ sessions: [row("late")] });
+    await oldDone;
+    expect(w.hub.state).toMatchObject({ status: "hidden", rows: [] });
+
+    const failing = connection();
+    const failingDone = w.hub.load(failing.connection, "/work/here");
+    const next = connection();
+    const nextDone = w.hub.load(next.connection, "/work/here");
+    failing.sent[0]!.fail(new Error("the old connection closed"));
+    await failingDone;
+    expect(w.hub.state.status).toBe("loading");
+    next.sent[0]!.answer({ sessions: [] });
+    await nextDone;
+    expect(w.hub.state.status).toBe("empty");
+  });
+
+  test("a new load forgets the refusal of the list before it", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ refused: { reason: "not-found", message: "Session not found or not shared with you." } });
+    await pulled;
+    expect(w.hub.state.refusal).not.toBeNull();
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    expect(w.hub.state).toMatchObject({ status: "loading", refusal: null });
+    c.sent[0]!.answer({ sessions: [] });
+    await done;
+  });
+});
+
+describe("pull", () => {
+  test("restored: the row is busy while the request runs, then the caller is asked to open the new session", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    const pulled = w.hub.pull(row("a"));
+    expect(w.hub.state.restoringId).toBe("a");
+    expect([w.sent[1]!.method, w.sent[1]!.params]).toEqual([HUB_SESSION_PULL, { cwd: "/work/here", hubSessionId: "a" }]);
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual(["new-local"]);
+    expect(w.hub.state).toMatchObject({ status: "loaded", restoringId: null, refusal: null });
+    expect(w.questions).toEqual([]);
+  });
+
+  test("the row stays busy until the caller has opened the session", async () => {
+    const c = connection();
+    let release: () => void = () => undefined;
+    const hub = new HubSessions({ confirm: async () => false, opened: () => new Promise<void>((resolve) => { release = resolve; }) });
+    const done = hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    const pulled = hub.pull(row("a"));
+    c.sent[1]!.answer({ sessionId: "new-local" });
+    await settle();
+    expect(hub.state.restoringId).toBe("a");
+    release();
+    await pulled;
+    expect(hub.state.restoringId).toBeNull();
+  });
+
+  test("a second pull while one runs sends nothing", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    const first = w.hub.pull(row("a"));
+    await w.hub.pull(row("b"));
+    expect(w.sent).toHaveLength(2);
+    expect(w.hub.state.restoringId).toBe("a");
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await first;
+  });
+
+  test("confirm, yes: the person is asked with both repositories and the pull is sent again, confirmed", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" } });
+    await settle();
+    expect(w.questions).toHaveLength(1);
+    expect(w.questions[0]!.question).toEqual({ recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" });
+    expect(w.questions[0]!.row.id).toBe("a");
+    expect(w.sent).toHaveLength(2);
+    expect(w.hub.state.restoringId).toBe("a");
+    w.questions[0]!.answer(true);
+    await settle();
+    expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: true });
+    w.sent[2]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual(["new-local"]);
+    expect(w.hub.state).toMatchObject({ restoringId: null, refusal: null });
+  });
+
+  test("confirm, no: nothing is sent again, nothing is opened and no refusal is kept", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } });
+    await settle();
+    expect(w.questions[0]!.question).toEqual({ recorded: "git.example.test/team/repo", current: null });
+    w.questions[0]!.answer(false);
+    await pulled;
+    expect(w.sent).toHaveLength(2);
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state).toMatchObject({ status: "loaded", restoringId: null, refusal: null });
+  });
+
+  test("keryx asking again after a confirmed pull is a refusal, not a second question", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await settle();
+    w.questions[0]!.answer(true);
+    await settle();
+    w.sent[2]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await pulled;
+    expect(w.questions).toHaveLength(1);
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state.refusal).toMatchObject({ rowId: "a", reason: "invalid-answer" });
+  });
+
+  test("refused: the reason is kept for the row, and choosing again tries again and clears it", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ refused: { reason: "upload-in-progress", message: "This session is still being uploaded. Run `keryx sessions sync` there." } });
+    await pulled;
+    expect(w.hub.state).toMatchObject({
+      restoringId: null,
+      refusal: { rowId: "a", reason: "upload-in-progress", message: "This session is still being uploaded. Run keryx sessions sync there." },
+    });
+    expect(w.opened).toEqual([]);
+
+    const again = w.hub.pull(row("a"));
+    expect(w.hub.state).toMatchObject({ restoringId: "a", refusal: null });
+    w.sent[2]!.answer({ sessionId: "new-local" });
+    await again;
+    expect(w.opened).toEqual(["new-local"]);
+  });
+
+  test("a request that fails, and an answer in no known form, are kept as the reason", async () => {
+    const w = await loaded([row("a")]);
+    let pulled = w.hub.pull(row("a"));
+    w.sent[1]!.fail(new Error("request timed out"));
+    await pulled;
+    expect(w.hub.state.refusal).toEqual({ rowId: "a", reason: "request-failed", message: "Could not restore the session: request timed out" });
+    pulled = w.hub.pull(row("a"));
+    w.sent[2]!.answer({ ok: true });
+    await pulled;
+    expect(w.hub.state.refusal).toEqual({ rowId: "a", reason: "invalid-answer", message: "Could not restore the session: keryx answered in a form this app does not know." });
+    expect(w.opened).toEqual([]);
+  });
+
+  test("a session that was restored but could not be opened says so", async () => {
+    const c = connection();
+    const hub = new HubSessions({ confirm: async () => false, opened: async () => { throw new Error("could not load"); } });
+    const done = hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    const pulled = hub.pull(row("a"));
+    c.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(hub.state.refusal).toEqual({ rowId: "a", reason: "open-failed", message: "The session was restored, but it could not be opened: could not load" });
+    expect(hub.state.restoringId).toBeNull();
+  });
+
+  test("an answer that arrives after the project or connection changed opens nothing and writes nothing", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    const next = connection();
+    const reloaded = w.hub.load(next.connection, "/work/elsewhere");
+    expect(w.hub.state.restoringId).toBeNull();
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state).toMatchObject({ status: "loading", restoringId: null, refusal: null });
+    next.sent[0]!.answer({ sessions: [] });
+    await reloaded;
+
+    // The same for a question that is answered after the change: no second request on the old connection.
+    const again = await loaded([row("a")]);
+    const asked = again.hub.pull(row("a"));
+    again.sent[1]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await settle();
+    await again.hub.load(null, "/work/here");
+    again.questions[0]!.answer(true);
+    await asked;
+    expect(again.sent).toHaveLength(2);
+    expect(again.opened).toEqual([]);
+    expect(again.hub.state).toMatchObject({ status: "hidden", restoringId: null, refusal: null });
+  });
+
+  test("nothing is pulled while the group is hidden", async () => {
+    const w = world();
+    await w.hub.pull(row("a"));
+    expect(w.hub.state.restoringId).toBeNull();
+    expect(w.opened).toEqual([]);
+  });
+
+  test("an unsubscribed listener hears nothing more", async () => {
+    const hub = new HubSessions({ confirm: async () => false, opened: async () => undefined });
+    let heard = 0;
+    const off = hub.subscribe(() => { heard += 1; });
+    await hub.load(null, "/work/here");
+    const before = heard;
+    off();
+    const c = connection();
+    const done = hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [] });
+    await done;
+    expect(heard).toBe(before);
+  });
+});

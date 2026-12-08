@@ -19,6 +19,8 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
+import { createHubSessionsHandlers } from "./hub-sessions";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
@@ -26,9 +28,11 @@ import {
   agentContextWindow,
   buildAgentSystemInstruction,
   generateControlNonce,
+  harnessEnvelopePrefix,
   isReasoningEffortLevel,
   REASONING_EFFORT_LEVELS,
   runAgentTurn,
+  scrubControlNonce,
   type AgentDeps,
   type AgentFinishReason,
   type ReasoningEffortLevel,
@@ -3055,6 +3059,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
+      // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session is
+      // told once where the conversation came from. The server takes the note itself, in both profiles: the turn
+      // is handed the session directory in the shell profile only (`planDir` below), and it names the process's
+      // working directory, where the server knows the session's own root. Taking the note clears its pending
+      // flag first, so the turn below finds none and the note cannot appear twice. A turn nobody typed (Run
+      // results coming back) leaves it for the person's next message; nothing once another instance took the lease.
+      if (terminalResults === undefined) {
+        const nonce = controlNonceFor(sessionId);
+        await addRestoreOriginNote({
+          history: state.history,
+          sessionDir: registry.canPersist(sessionId) ? state.handle.dir : undefined,
+          cwd: state.resolvedRoot,
+          requiresToolReplay: provider.describe().requiresToolReplay === true,
+          envelope: (text) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(text, nonce)}`,
+          now: () => new Date().toISOString(),
+        });
+      }
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         ...(managedReview && { hasReadySoloReview: async () =>
@@ -3720,6 +3741,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [SESSION_REVIEW_REQUEST_METHOD]: handleSessionReviewRequest,
               [KERYX_ACP_EXTENSION_METHODS.sessionFlags]: (params: unknown) => handleSessionFlags(params),
               [KERYX_ACP_EXTENSION_METHODS.sessionTrash]: (params: unknown) => handleSessionTrash(params),
+              // `_keryx/hub_sessions`, `_keryx/hub_session_pull`: the sessions stored on the Team Hub, and the restore of one.
+              ...createHubSessionsHandlers({ requireInitialized, dataDir: options.dataDir }).requests,
             }
           : {}),
       },

@@ -10,6 +10,7 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { Dialog, Spinner } from "../components/ui";
 import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from "./activity";
 import { lostText, type SessionMark } from "./reducer";
+import { HUB_GROUP_LABEL, HubSessionsGroup, type HubSessionsAccess } from "./HubSessionsGroup";
 
 const NO_KIDS: readonly Subagent[] = [];
 import { countViews, depthOf, groupSessions, sessionListTitle, type SidebarView } from "./sessionGroups";
@@ -38,6 +39,8 @@ interface Props {
   ) => void;
   /** Resolves true when the session went to the trash. */
   onTrash: (id: string) => Promise<boolean>;
+  /** The sessions stored on the Team Hub, when the window can ask keryx for them. */
+  hub?: HubSessionsAccess;
 }
 
 /** What the sidebar says about a session: working, waiting for you, or loading. */
@@ -102,6 +105,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   resizable,
   onSetFlags,
   onTrash,
+  hub,
 }: Props) {
   const [q, setQ] = useState("");
   const [view, setView] = useState<SidebarView>("active");
@@ -152,6 +156,8 @@ export const SessionSidebar = memo(function SessionSidebar({
     return Object.entries(marks).filter(([sid]) => !listed.has(sid));
   }, [sessions, marks]);
   const loading = useMemo(() => new Set(loadingIds), [loadingIds]);
+  // Archived sessions count too: a Hub session whose local one is archived is still that local session.
+  const localIds = useMemo(() => sessions.map((s) => s.sessionId), [sessions]);
   const shownCount = groups.reduce((n, g) => n + g.sessions.length, 0);
 
   const menuSession = menu
@@ -409,6 +415,9 @@ export const SessionSidebar = memo(function SessionSidebar({
             </li>
           );
         })}
+        {view === "active" ? (
+          <HubSessionsGroup hub={hub ?? null} localIds={localIds} folded={collapsed.has(HUB_GROUP_LABEL)} onToggle={() => toggleGroup(HUB_GROUP_LABEL)} />
+        ) : null}
         {view === "active" && sessions.length === 0 && unlisted.length === 0 ? (
           <li className="sidebar-empty">
             Sessions you start here are saved by keryx and listed here.
