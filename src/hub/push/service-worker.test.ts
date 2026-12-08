@@ -17,13 +17,13 @@ const LANGS = ["en", "ru"] as const;
 const TABLE: Record<(typeof LANGS)[number], Record<(typeof TYPES)[number], { title: string; body: string }>> = {
   en: {
     "approval-waiting": { title: "Approval needed", body: "A session is waiting for your approval" },
-    "question-waiting": { title: "Question waiting", body: "A session is asking you a question" },
+    "question-waiting": { title: "Answer needed", body: "A session is waiting for your answer at the machine" },
     "turn-finished": { title: "Turn finished", body: "A session has finished its turn" },
     "share-lost": { title: "Share lost", body: "A shared session lost its connection to the Hub" },
   },
   ru: {
     "approval-waiting": { title: "Нужно подтверждение", body: "Сессия ждёт вашего подтверждения" },
-    "question-waiting": { title: "Есть вопрос", body: "Сессия задаёт вам вопрос" },
+    "question-waiting": { title: "Нужен ответ", body: "Сессия ждёт вашего ответа на машине" },
     "turn-finished": { title: "Ход завершён", body: "Сессия завершила ход" },
     "share-lost": { title: "Связь потеряна", body: "Общая сессия потеряла связь с Hub" },
   },

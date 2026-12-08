@@ -171,6 +171,9 @@ export async function dictionaries(lang) {
   return { remote, common, library, push };
 }
 
+/** The Web Push wire contract of the Hub: its paths, message types and the target of a click. */
+export const pushContract = () => import(path.join(root, "src/hub/push/contract.ts"));
+
 /** A catalog sentence with its `{{name}}` places filled, as the application shows it. */
 export const phrase = (template, values) => template.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name]));
 

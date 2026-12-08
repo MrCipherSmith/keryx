@@ -85,14 +85,14 @@ self.addEventListener("fetch", (event) => {
 const TEXTS = {
   en: {
     "approval-waiting": ["Approval needed", "A session is waiting for your approval"],
-    "question-waiting": ["Question waiting", "A session is asking you a question"],
+    "question-waiting": ["Answer needed", "A session is waiting for your answer at the machine"],
     "turn-finished": ["Turn finished", "A session has finished its turn"],
     "share-lost": ["Share lost", "A shared session lost its connection to the Hub"],
     generic: ["Keryx Hub", "Open the Hub to see what needs attention"],
   },
   ru: {
     "approval-waiting": ["Нужно подтверждение", "Сессия ждёт вашего подтверждения"],
-    "question-waiting": ["Есть вопрос", "Сессия задаёт вам вопрос"],
+    "question-waiting": ["Нужен ответ", "Сессия ждёт вашего ответа на машине"],
     "turn-finished": ["Ход завершён", "Сессия завершила ход"],
     "share-lost": ["Связь потеряна", "Общая сессия потеряла связь с Hub"],
     generic: ["Keryx Hub", "Откройте Hub, чтобы увидеть, что требует внимания"],

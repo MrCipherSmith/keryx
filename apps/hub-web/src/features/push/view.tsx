@@ -82,7 +82,7 @@ export function PushSettingsView() {
   const { t } = useTranslation("push");
   if (isPerPersonSignIn(principal)) return <PersonalPushSettings />;
   return (
-    <div className="space-y-5">
+    <div data-testid="push-settings" className="space-y-5">
       <PageHeading title={t("title")} />
       <Panel title={t("sharedTitle")}>
         <p className="break-words text-sm leading-relaxed text-slate-700">{t("shared")}</p>
@@ -382,7 +382,7 @@ function PersonalPushSettings() {
   };
 
   return (
-    <div ref={register("page")} className="min-w-0 space-y-5">
+    <div ref={register("page")} data-testid="push-settings" className="min-w-0 space-y-5">
       <PageHeading title={t("title")} description={t("description")} />
       <div
         ref={register("announcer")}
