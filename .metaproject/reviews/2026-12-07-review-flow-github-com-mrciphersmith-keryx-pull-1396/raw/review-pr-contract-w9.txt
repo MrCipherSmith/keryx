@@ -1,0 +1,34 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "summary": "Slice-09 (src/session/sync: canonical, hub-client, index, outbox, sender, sender.test-support, state, status, upload-plan, upload-serializer, uploader) set against the PR body claims: no disagreement found.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 },
+  "slices": ["slice-09"]
+}
+```
+
+## Summary
+
+The PR body has no checklist boxes (no Documentation / Tests updated / Breaking change rows); the rows below are its claims, each set against slice-09 and the documents outside the diff.
+
+| Claim (quoted) | State | What the diff / documents show | Result |
+|---|---|---|---|
+| "the client's archive and context digests now follow the Hub contract; one fixture ... is read by a test on each side" | claimed | canonical.ts:69,72 seeds `keryx-synced-session-archive-v1` / `-context-v1`, equal to protocol.md:261,264; fixture and tests exist at src/hub/session-sync/digest-vectors.test.ts and src/session/sync/digest-vectors.test.ts | holds |
+| "Backoff 5 s doubling to 15 min; `failing` after 5 attempts" | claimed | outbox.ts OUTBOX_BACKOFF_BASE_MS/CAP_MS, sender.ts recordOutcome OUTBOX_MAX_ATTEMPTS; non-retryable failures go `failing` at once, which specification.md:282-283 and the guide row at team-hub-session-sync.md:125 both state | holds |
+| "metadata is clipped to protocol bounds; history lines never are" | claimed | upload-plan.ts BOUNDS equal protocol.md:133-150 (title 2000, provider/model 200, time 64, parentSessionId 200, machineLabel 500, projectPath 4096, remote 2000, branch 500, head 200); lines are not clipped | holds |
+| "The binding is looked up at the checkout root" | claimed | sender.ts hubBindingResolver keys by the given projectPath; guide lines 52 and 213 state the subdirectory limit | holds |
+| "`manual` records turns in the outbox and sends only on `keryx sessions sync`" | claimed | sender.ts record(): enqueue always, drain only when mode is auto; drainOnce skips non-auto | holds |
+| "Disabled sync and token problems are `blocked`; deletion and size limits are `stopped`" | claimed | uploader.ts BLOCKED_BY_CODE / outcomeOfRefusal / recordStop; sender.ts recordOutcome | holds |
+| "`KERYX_SESSION_SYNC=off` makes the sender inert; the test preload sets it" | claimed | sender.ts startSessionSyncSender; src/lib/test-preload.ts matches | holds |
+| "The personal token ... is not written to the outbox, the sync state, a log, an error message" | claimed | hub-client.ts scrubDetail, no `cause`; sender.ts fixed messages for unexpected failures | holds |
+| "Notices name the token variable generically" | claimed | status.ts UNNAMED_TOKEN_ENV | holds |
+| Acceptance table test files | claimed | sender.test.ts, uploader.test.ts, upload-plan.test.ts, sync-integration.test.ts, src/commands/sessions.sync.test.ts all exist at head | holds (their contents are other lanes') |
+
+Documentation outside the diff: the change moves EMPTY_PREFIX_DIGEST from sha256("") to a seeded value; no document under docs/ or README still describes the old empty-archive digest (searched with keryx ctx rg). Nothing filed.
+
+Not verified: slices other than slice-09 (docs, CLI, connector, shells, desktop) were not read; the CI status in the PR body is pending and was not used as evidence.

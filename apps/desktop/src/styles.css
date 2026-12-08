@@ -205,6 +205,8 @@ button { font: inherit; }
 .hub-share-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }
 .hub-share.is-shared .hub-share-state { color: var(--accent-text); }
 .hub-share.is-lost .hub-share-state { color: var(--warn); }
+.session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }
+.session-sync-state.is-failing, .session-sync-state.is-blocked, .session-sync-state.is-stopped { color: var(--warn); }
 .hub-share .icon-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
 /* A command in flight: the shared hover and press look is for a button that takes a click, and this one ignores it. */
 .hub-share .icon-btn[aria-disabled="true"]:hover, .hub-share .icon-btn[aria-disabled="true"]:active { background: transparent; color: var(--fg-subtle); }

@@ -19,6 +19,8 @@ import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
 import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
+import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
+import { sessionSyncOutcomeObserver } from "../session/sync/status";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
 import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
 import { detectProviders, type DetectedProvider } from "./select";
@@ -456,6 +458,39 @@ export function rememberAcpModel(choice: AcpModelChoice, configDir?: string): vo
   }), configDir);
 }
 
+/**
+ * Runs the agent server with the session sync sender of this process beside it (hub-session-sync 5.2): one sender,
+ * on the data directory the sessions are stored under. Every upload outcome and every change of a session's outbox
+ * record goes to the status feed the server sends `_keryx/session_sync` updates from. When the server settled, having
+ * finalized its sessions, the sender gets one bounded flush and is stopped; the flush never rejects.
+ *
+ * Only the `shell` profile gets a sender: it is the one whose turns are recorded. An `editor` profile server records
+ * nothing, so it sends nothing and its exit does not wait on the network. The process knows no checkout at start;
+ * each recorded turn names its own.
+ */
+export async function serveWithSessionSync(
+  run: { profile: AcpProfile; dataDir: string | undefined },
+  serve: () => Promise<void>,
+  start: typeof startSessionSyncSender = startSessionSyncSender,
+): Promise<void> {
+  if (run.profile !== "shell") {
+    await serve();
+    return;
+  }
+  const note = sessionSyncOutcomeObserver(run.dataDir);
+  const sessionSync = start({
+    ...(run.dataDir !== undefined ? { dataDir: run.dataDir } : {}),
+    onOutcome: note,
+    onRecorded: note,
+  });
+  try {
+    await serve();
+  } finally {
+    await sessionSyncExitFlush(() => sessionSync)();
+    sessionSync.stop();
+  }
+}
+
 export async function acpCommand(args: string[]): Promise<void> {
   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
     printHelp();
@@ -509,7 +544,7 @@ export async function acpCommand(args: string[]): Promise<void> {
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
   try {
-    await runAcpServer({
+    await serveWithSessionSync({ profile, dataDir: parsed.dataDir }, () => runAcpServer({
       shutdown: shutdown.signal,
       input: process.stdin,
       write: (chunk) => {
@@ -550,7 +585,7 @@ export async function acpCommand(args: string[]): Promise<void> {
       makeProvider: realMakeProvider(() => {}),
       ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),
       idSeq: () => randomUUID(),
-    });
+    }));
   } finally {
     process.off("SIGTERM", onSignal);
     process.off("SIGINT", onSignal);

@@ -40,6 +40,7 @@ import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
 import { TelegramSessionDialog } from "./TelegramSessionDialog";
 import { TELEGRAM_SESSION } from "./telegramSession";
 import { HubShareControl, HubShareNotice } from "./HubShareControl";
+import { SessionSyncStatus } from "./SessionSyncStatus";
 
 type Session = ReturnType<typeof useAcpSession>;
 
@@ -367,6 +368,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             </button>
           ) : null}
           {visible && !host && ready ? <HubShareControl s={s} /> : null}
+          {visible && !host && ready ? <SessionSyncStatus s={s} /> : null}
         </>, sessionControls)}
         {visible && ready && telegramDialog !== null && telegramDialog === state.sessionId && (
           <TelegramSessionDialog key={telegramDialog} supported={s.extensions.includes(TELEGRAM_SESSION)} attachment={state.telegram}

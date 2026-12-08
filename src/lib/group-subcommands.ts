@@ -286,8 +286,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   // commands/learn.ts:684-693
   ["learn", ["observe", "extract", "list", "review", "accept", "reject", "apply", "promote", "graduate", "prune"]],
   // commands/sessions.ts:18-155; "session" (singular) routes to the SAME handler
-  ["sessions", ["list", "fork", "export", "path", "help"]],
-  ["session", ["list", "fork", "export", "path", "help"]],
+  ["sessions", ["list", "fork", "export", "path", "sync", "help"]],
+  ["session", ["list", "fork", "export", "path", "sync", "help"]],
   // commands/serve.ts:159-167 (top level only — "token"/"config" have their own nested subcommands this file does not check)
   ["serve", ["status", "token", "config"]],
   // commands/bus.ts:72-116

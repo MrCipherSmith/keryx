@@ -279,8 +279,8 @@ export const USAGE_BODY = `Usage:
   keryx setup [init|refresh|repair]            Print the Metaproject preparation guide (does not run it)
   keryx shell [-c|--continue] [-r|--resume [id]] [--provider <p>] [--model <m>] [--base-url <url>] [--agent|--chat] [--tui|--no-tui]
                                                Start TUI agent shell (sessions are per-project)
-  keryx sessions list|fork <id>|export <id>|path
-                                               List / branch / export sessions for the current project
+  keryx sessions list|fork <id>|export <id>|path|sync [<id>]
+                                               List / branch / export sessions for the current project; sync sends history to the Team Hub
   keryx acp [--provider <p>] [--model <m>] [--base-url <url>] [--data-dir <dir>]
                                                Agent Client Protocol agent server over stdio
   keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build

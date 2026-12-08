@@ -1,0 +1,64 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice 04 (ACP sync indicator, `keryx sessions sync`, SYNC column, sender wiring in `keryx shell` and `keryx acp`) keeps dependency direction: acp/ and commands/ import session/sync, never the reverse. The ACP adapter takes the process-global status feed through injected callbacks. No layer, boundary or cycle violation was found in the diff. Two info observations on where sender lifecycle policy lives.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;",
+      "problem": "The exit-flush deadline of the session sync sender is defined twice: privately in src/commands/acp.ts and exported from src/commands/shell.ts (`export const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;`). The same \"flush, then stop\" exit sequence is also written out at four exits (acp finally, TUI finally, readline finally, signal shutdown). The policy of a session-layer component (sender) is therefore owned by two command modules, not by src/session/sync/sender.ts. acp.ts already imports from ./shell, so the constant was reachable.",
+      "impact": "Changing the deadline in one command leaves the other on the old value. No wrong behaviour today; both are 3000. The duplication itself belongs to review-clean-code; it is listed here only for the placement of the policy.",
+      "suggested_fix": "Export the deadline (and optionally a `closeSessionSyncSender(sender)` doing flush then stop) from src/session/sync/sender.ts and use it in shell.ts and acp.ts.",
+      "evidence": "diff of src/commands/acp.ts adds `const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;`; diff of src/commands/shell.ts adds `export const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;`. src/commands/acp.ts already imports `GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup, withSavedBaseUrls` from \"./shell\".",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "session-sync-exit-flush-ms-duplicated",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "export function preserveThenFlushSessionSync(",
+      "problem": "A sender-lifecycle helper (`preserveThenFlushSessionSync`) and its constant are added to src/commands/shell.ts, a file the repository is already splitting (shell god-file split program). The helper has no shell-specific content: it composes a finalizer and `SessionSyncSender.flush`. It sits in the command module only because the signal handler is there.",
+      "impact": "Adds to the god file and makes the sender's exit contract (flush after the finalizer, even when it throws) discoverable only from shell.ts; the acp exit path re-implements it inline without the try/finally ordering guarantee. No violation of a named rule; observation only.",
+      "suggested_fix": "If F-001 is taken, move this helper next to the sender so both commands share one exit sequence.",
+      "evidence": "diff of src/commands/shell.ts: helper defined at module level; src/commands/acp.ts `finally` calls `sessionSync.flush(...)` then `sessionSync.stop()` directly.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "dedupe_key": "session-sync-exit-helper-placement",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 },
+  "slices": ["slice-04"]
+}
+```
+
+## Architecture Review (wave 3, slice-04)
+
+### Summary
+The slice wires the P2a/P2b session sync client into the two process entry points and adds read-only presentation (`sessions list` SYNC column, `sessions sync`, the ACP `_keryx/session_sync` update). Dependencies run inward: `src/acp/session-sync-status.ts` and `src/commands/sessions-sync.ts` import `src/session/sync/*`; nothing in `src/session/sync` imports acp or commands in the lines read. The ACP adapter takes `sessionIdOf`, `sessionDirOf`, `send` as injected callbacks, so it does not reach into the registry. The shell profile alone subscribes; the editor profile neither advertises nor subscribes, and a test pins that.
+
+### Stats
+- blocker: 0 | major: 0 | minor: 0 | info: 2
+
+### Checked and clean
+- Layer and dependency direction: none detected.
+- Module boundaries (public exports only, no reach into internals): none detected.
+- Sender lifecycle: every exit path of `keryx shell` (full-screen return, full-screen throw, fall-through to readline, readline finally, signal shutdown) and of `keryx acp` flushes and stops; the fall-through case stops once, after the readline session (`fallsThroughToReadline`). Timers are unreferenced in the sender (src/session/sync/sender.ts), so an early throw between start and the try blocks does not hold the process.
+- Process-global status feed (`subscribeSessionSyncStatus`) is a deliberate single-process fan-out; subscription is released on `close()` and a test asserts the listener count returns to 0.
+
+### Not verified
+- Test output of the round was not available (`Not run: tests-to-run`).
+- Files outside slice-04 (sender.ts, status.ts internals, hub/connector.ts) were only searched for exports and timers. I did not check `src/session/sync/sender.ts` importing `../../hub/connector` for a session-to-hub cycle; another wave owns those files.
+- `keryx gdgraph affected` and the payload `layers` block were not consulted.

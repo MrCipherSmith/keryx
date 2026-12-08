@@ -1,0 +1,45 @@
+{
+  "reviewer": "review-testing-practices",
+  "wave": 3,
+  "waves": 5,
+  "slices": [
+    "slice-05",
+    "slice-06"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-05",
+      "path": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/.metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/slices/slice-05.diff",
+      "bytes": 37066
+    },
+    {
+      "id": "slice-06",
+      "path": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/.metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/slices/slice-06.diff",
+      "bytes": 101959
+    }
+  ],
+  "result": "raw/review-testing-practices-w3.txt",
+  "tier": "middle",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "standard",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-testing-practices/SKILL.md",
+  "model": {
+    "tier": "standard",
+    "tier_reasons": [
+      "base:standard",
+      "resolve:ranking-refused"
+    ],
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "tier_resolution": "session-fallback",
+    "model_discovery": {
+      "provider": "anthropic",
+      "candidates": [],
+      "ranked": [],
+      "session_rank": null,
+      "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+    },
+    "routed": true
+  }
+}

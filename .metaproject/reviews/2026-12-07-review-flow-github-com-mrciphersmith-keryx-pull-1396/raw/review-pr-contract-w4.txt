@@ -1,0 +1,72 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-pr-contract",
+  "summary": "Wave 4 (slice-04: ACP update, sessions list/sync commands, shell/acp sender wiring, tests). The PR body has no checklist boxes; its claims were worked as rows and the diff agrees with them. Two documentation gaps outside the diff (minor) and one numbering mismatch (info).",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "src/acp/protocol.ts",
+      "line": null,
+      "quote": "export const KERYX_SESSION_SYNC_UPDATE = \"_keryx/session_sync\";",
+      "problem": "The PR adds a shell-profile ACP extension, `_keryx/session_sync` (advertised in `initialize._meta.keryx.extensions`, with the payload `{ sessionSync: { state, reason?, message? } }`). PR body: \"a `_keryx/session_sync` update on the shell profile\". No document describes it: `keryx ctx rg session_sync docs apps` finds it only in apps/desktop sources and tests. Its sibling extension has a section in docs/requirements/keryx-desktop-client/specification.md (`#### 3.9.5c Hub share — `_keryx/hub_share``, which states the payload and the states), and §3.9.6 says \"All new methods join `KERYX_ACP_EXTENSION_METHODS` and appear in `initialize._meta.keryx.extensions`\". That spec is not touched by the diff.",
+      "impact": "A client author (the desktop app, an editor integration) reading the desktop-client spec for the shell-profile wire finds no mention of the update, its states, its once-per-change and re-send-after-load behaviour, or that `message` is for people only.",
+      "suggested_fix": "Add a short section next to 3.9.5c in docs/requirements/keryx-desktop-client/specification.md (or in hub-session-sync specification 7.1 with a link from there) giving the method name, the payload, the seven states, and the send-on-change and re-send-after-`session/load` rules.",
+      "evidence": "src/acp/protocol.ts adds KERYX_SESSION_SYNC_UPDATE and AcpSessionSyncState; docs/requirements/keryx-desktop-client/specification.md:986-1007 documents `_keryx/hub_share` and states the advertising rule; no docs/ hit for session_sync.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:docs:session_sync-wire-undocumented"
+    },
+    {
+      "id": "PC-002",
+      "severity": "minor",
+      "file": "docs/docs/complete-setup-and-agent-workflows.md",
+      "line": null,
+      "quote": "| `keryx sessions export <id>` | Export a transcript as Markdown. |",
+      "problem": "The PR adds `keryx sessions sync [<id>] [--json]` and a SYNC column and updates docs/docs/cli-reference.md, the user guide and the CLI usage text. The command table of docs/docs/complete-setup-and-agent-workflows.md:769-771 lists `sessions list [--json]`, `fork` and `export` only, and describes `list` as \"Sessions for this project, newest first; forks marked `↳`\", with no `sync` row and no SYNC column. The group description in src/cli-registry.ts reads \"List or export per-project shell sessions\" and is also not updated. README.md and docs/docs/onboarding.md name `list|fork|export` as examples, not as a full list, so they are not counted.",
+      "impact": "A reader who works from the setup and workflows page does not learn that `sessions sync` exists or that `sessions list` shows a SYNC column. The command is only found in cli-reference and the guide.",
+      "suggested_fix": "Add a `keryx sessions sync [<id>]` row to the table and mention the SYNC column in the `list` row; optionally widen the `sessions` group line in src/cli-registry.ts.",
+      "evidence": "`keryx ctx rg \"sessions (list|sync)|list\\|fork\" docs README.md` over docs and README; docs/docs/complete-setup-and-agent-workflows.md is not in the diff stat of `docs/`.",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:docs:sessions-sync-command-table"
+    },
+    {
+      "id": "PC-003",
+      "severity": "info",
+      "file": "src/acp/session-sync-status.test.ts",
+      "line": null,
+      "quote": "describe(\"AC16 — the shell profile tells the client how a session's sync stands\", () => {",
+      "problem": "The PR body maps tests to \"Acceptance criteria (specification section 11)\", where AC-16 is \"Import uploads documents of the new kinds\" (docs/requirements/hub-session-sync/specification.md:614). This test is labelled AC16 but covers the flow's own acceptance criterion AC16 (the status notice and update; .metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md:34). The PR body table lists no row for the status indicator, which spec section 7 row 552 names (\"Shell and desktop | ... sync status indicator\"), so the indicator work has no stated acceptance mapping.",
+      "impact": "A reader matching test names against specification section 11 reads this file as a test of import; the indicator criterion is invisible in the PR's acceptance table.",
+      "suggested_fix": "Label the test by the flow's criterion (for example \"flow 531 AC16\") or by its spec row, and add an indicator row to the PR body's table.",
+      "evidence": "specification.md:614 versus session-sync-status.test.ts describe title and flow 531 acceptance-criteria.md:34.",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:ac-label:ac16"
+    }
+  ],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+## Summary
+
+The PR body carries no checklist boxes, so each claim was worked as a row against slice-04 and the documents.
+
+| Claim (quoted) | What slice-04 shows | Result |
+|---|---|---|
+| "`keryx sessions sync [<id>] [--json]` and a `SYNC` column / `sync` field in `keryx sessions list`" | `src/commands/sessions-sync.ts`, `sessions.ts` list column and `--json` `sync` field; help text and USAGE_BODY updated; docs/docs/cli-reference.md matches the exit codes, JSON shape and states | agrees |
+| "one per process in `keryx shell` and `keryx acp`; ... bounded flush on exit" | `startSessionSyncSender` in `commands/shell.ts` and `commands/acp.ts`; flush (3 s) then stop on the TUI, readline, signal and acp exits | agrees |
+| "a `_keryx/session_sync` update on the shell profile" | advertised only in the shell profile list; sent on change and re-sent after `session/load`; pinned by `shell-profile.test.ts` | agrees; wire not documented (PC-001) |
+| "The personal token ... is not written to ... command output" | commands print `tokenEnv` (the name) only; tests assert the token is absent | agrees |
+| "`KERYX_SESSION_SYNC=off` makes the sender inert" | help text and cli-reference describe it for shell and acp | agrees (sender internals are outside this slice) |
+| "Docs — user guide, CLI reference, implementation notes" | guide and cli-reference present; command table in complete-setup page and desktop-client spec not touched | partial (PC-001, PC-002) |
+| "Acceptance criteria (specification section 11)" table | test labelled AC16 uses the flow's numbering | PC-003 |
+
+Not verified: the contents of the other slices (sender, outbox, uploader, connector) and the docs files added in the diff beyond the CLI reference excerpt; no test was run by this lane (exec budget 0). `docs/docs/guides/team-hub-session-sync.md` was found by search and its desktop mentions were read only by line (116, 217).

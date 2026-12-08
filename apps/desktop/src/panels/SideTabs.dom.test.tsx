@@ -99,9 +99,10 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string } = {}) {
+async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView } = {}) {
   const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
-    ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}) };
+    ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
+    ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
     { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
@@ -290,4 +291,25 @@ test("the Team Hub switch and its notice are drawn for a local conversation, and
 test("the Team Hub switch is not drawn for a keryx without the extension", async () => {
   await mount({ extensions: ["_keryx/command"] });
   expect(hubSwitch()).toBeNull();
+});
+
+test("the session sync state is drawn in the title bar beside the Team Hub switch for a local conversation, and not for a remote host or a keryx without the extension", async () => {
+  const sessionSync = { state: "failing" as const, reason: "not-found", message: "Session sync: failing (not-found): The Hub does not know this session." };
+  const SYNC = [...HUB, "_keryx/session_sync"];
+  await mount({ extensions: SYNC, sessionSync });
+  const status = document.querySelector<HTMLElement>(".session-sync-state");
+  expect(status?.textContent).toBe("Hub sync failing");
+  expect(status?.getAttribute("role")).toBe("status");
+  expect(status?.title).toBe("failing (not-found): The Hub does not know this session.");
+  expect(status?.tabIndex).toBe(0);
+  // Beside the share control: the same parent, right after it.
+  const share = document.querySelector(".hub-share");
+  expect(share).not.toBeNull();
+  expect(status?.previousElementSibling).toBe(share);
+  await mount({ extensions: SYNC });
+  expect(document.querySelector(".session-sync-state")).toBeNull();
+  await mount({ extensions: SYNC, sessionSync, host: "ssh-box" });
+  expect(document.querySelector(".session-sync-state")).toBeNull();
+  await mount({ extensions: HUB, sessionSync });
+  expect(document.querySelector(".session-sync-state")).toBeNull();
 });

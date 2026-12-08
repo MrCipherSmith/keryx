@@ -1,0 +1,32 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "Slice-03 holds flow resolved-input JSON, the desktop sync status indicator (reducer, view, CSS, tests), and docs/spec text. No performance finding: the only runtime code is a once-per-update reducer case with an equality guard and a one-span render.",
+  "findings": [],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Performance Review
+
+### Scope
+Slice-03 only (read in full, 2239 lines): flow 531 resolved dispatch JSON (T6-T11, machine-written inputs), desktop `SessionSyncStatus.tsx`, `sessionSync.ts`, the reducer additions, `SessionView.tsx` and `styles.css` changes, tests, and the docs/spec/protocol text. The uploader, outbox, sender and Hub client code are in other slices and were not reviewed here.
+
+### Clean Areas
+- Reducer (`case SESSION_SYNC`): runs once per `_keryx/session_sync` update, which keryx sends on state transitions, not per chunk. `sameSessionSync` returns `false` from the case on an identical report, so a repeated report does not produce a new state object or a re-render. The parse is a 7-element `STATES.find`, constant cost.
+- `shownView`: one more conditional spread per call, same shape as the neighbouring `hubShare` and `telegram` lines; no new loop or allocation of note.
+- `SessionSyncStatus`: renders one span, only when the state is not `none`; no inline object or array props, no effects, no subscriptions or timers (no leak surface).
+- `releaseConversation` clears `sessionSync` along with the other per-hold fields; no unbounded growth (one view object per held conversation).
+- CSS: two plain selectors, no layout-affecting hot-path concern.
+- Tests: `renderToStaticMarkup` and a one-time stylesheet import; no timing or polling.
+- Flow JSON and docs: not executable. The `usedBytes: 0` / `limitBytes` budget fields in the resolved inputs are machine-written records, no defect seen as a gate input.
+
+### Not verified
+- The round's listed tests had not finished when the brief was written; no test output was used.
+- No timing was measured (read-only, exec_budget_s 0). The doc claims about retry delays (5 s doubling to 15 min, jitter) and the 3-second exit drain describe code in other slices and were not checked against it here.
+- No claim about Hub behaviour is made.

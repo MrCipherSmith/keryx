@@ -386,7 +386,7 @@ current state); the setting lives in
 Inspect the append-only agent sessions recorded for the current project.
 
 ```
-keryx sessions list | fork <id> | export <id> | path
+keryx sessions list | fork <id> | export <id> | path | sync [<id>] [--json]
 ```
 
 | Subcommand | Description |
@@ -395,6 +395,39 @@ keryx sessions list | fork <id> | export <id> | path
 | `fork <id>` | Branch a session: a new session with the same history and `parentSessionId` set to the original. `--title "<t>"` names it, `--json` prints the result as JSON. Writing to the fork never touches its source. |
 | `export <id>` | Emit one session in full, for archiving or review. |
 | `path` | Print the directory sessions are stored under. |
+| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit; a session with no record of an interactive turn (never synced and nothing queued) is refused. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. When a session meets something that holds for the whole checkout (the token, the project scope, sync disabled on the Hub), or the Hub gives no usable answer for two sessions in a row, the sessions after it are not tried and a last line says how many; they stay queued, and the sessions with the fewest failed attempts go first on the next run. A `failed` result carries `queued`: `false` means nothing retries it by itself. `--json` prints `{ schemaVersion, project, mode, results, refusal?, notAttempted? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
+
+The `SYNC` column of `list` is the state of the session's copy on the Team Hub:
+blank (never synced), `pending` (history waits to be sent), `synced`, `retrying`
+(a send failed and is tried again), `failing` (it kept failing; still retried,
+more slowly), `blocked` (something on your side or the Hub's must change first)
+or `stopped` (sync of this session ended: it was deleted on the Hub or reached a
+size limit). The column is printed only when at least one listed session has a
+state. A `failing`, `blocked` or `stopped` session has a
+`! sync <state>: <reason>: <last error>` line under its row. In `--json` every
+row carries `sync`: `null`, or `{ state, reason, detail, attempts, at }`.
+
+Session sync has three modes per checkout, set with
+`keryx hub session-sync off|manual|auto`: `off` (the default) records and sends
+nothing, `manual` records which sessions have unsent history and sends only when
+`keryx sessions sync` runs, `auto` also sends in the background after each turn
+and when the shell or the agent server exits. Only interactive sessions are
+sent: a session of an unattended run or of an external agent is refused in every
+mode. The token is read from the environment variable the checkout's Hub binding
+names (`KERYX_HUB_TOKEN` unless `keryx hub connect` was given another name); it
+must be a personal token, and its value is never printed or stored by sync. The
+binding is looked up at the checkout root (the git top level), so run
+`keryx hub connect` there: a connection made only from a subdirectory is not
+used. A running shell also sends history another checkout left queued, but only
+when that checkout is bound to the same Hub address and the same token variable.
+A `keryx shell` run that is not interactive (`--print`, or the line-mode shell
+with input that is not a terminal) and `keryx acp --profile editor` run no sync
+client.
+
+Setting the environment variable `KERYX_SESSION_SYNC=off` turns the background
+sync client off for one process, whatever the checkout's mode: a `keryx shell`
+or `keryx acp` started with it records and sends nothing. `keryx sessions sync`
+is a command you run yourself and is not affected by it.
 
 `session` is accepted as a singular alias. Sessions are per-project — isolated by
 git root, or by absolute cwd outside a repository — so `list` never shows another
@@ -8287,6 +8320,7 @@ Team Hub prototype for canonical project context, immutable code snapshots and h
 ```bash
 keryx hub serve
 keryx hub status
+keryx hub session-sync [off|manual|auto]
 keryx hub update [version] [--check|--dry-run] [--install-dir path] [--yes]
 keryx hub mcp --url https://hub.example.com/mcp [--token-env NAME]
 keryx hub connect --url http://127.0.0.1:7331 --project <id> [--token-env NAME]
@@ -8300,6 +8334,8 @@ keryx hub fetch --delivery <id> [--token-env NAME]
 `serve` uses the `KERYX_HUB_*` server environment. Client credentials use `KERYX_HUB_TOKEN` or the named environment variable; they are never saved in the checkout. `connect` explicitly binds each checkout with a distinct identity and records the authoritative binding in permission-restricted user configuration outside the repository. HTTPS is required for non-loopback URLs.
 
 `status` reads only this checkout's authoritative local binding and prints `url`, `projectId` and `checkoutId`. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+
+`session-sync` shows or sets whether this checkout's interactive sessions sync to the Hub: `off` (the default), `manual` (history is sent only on command) or `auto` (after every completed turn). Without an argument it prints the current mode; with a mode it stores it in the checkout's Hub binding (both copies) and prints it. A binding value that is not exactly `manual` or `auto` counts as `off`. Re-connecting the checkout to the same Hub and project keeps the mode, and a checkout that is not connected refuses the change. For `manual` and `auto` the command also states that synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator, and that it needs a personal token in the environment variable the binding names. The command needs no network and no token, and `status` output is unchanged.
 
 `update` operates on a release-installed Hub on this computer, outside the checkout. Run it on the Hub server, for example through an existing SSH session. The default installation is `~/keryx-team-hub`; choose another with `--install-dir`. An omitted version means the latest stable published release; explicit stable versions accept an optional `v` prefix. `--check` reports release availability and `--dry-run` validates/previews without changing the installation, data or services. Normal update delegates to the installation-owned `hubctl` with its lock, artifact verification, consistent backup, copied-data trial and health checks. It inherits the terminal so the tool can request confirmation; `--yes` is the explicit noninteractive confirmation and cannot be combined with check/dry-run. CI builds the image; the server does not pull source or rebuild a checkout. A legacy source-build installation is refused until migrated. The tool and installation directories must be owned by root or the invoking Unix user and must not be writable by other users; root does not implicitly trust another account's executable. No project binding, Hub bearer or MCP privilege authorizes an update; the operator needs local installation/Docker access. The installed tool's failure status is preserved. Use `keryx hub update --help` for the complete syntax.
 
