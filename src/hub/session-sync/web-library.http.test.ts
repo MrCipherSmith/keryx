@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import type { RemoteSocketData } from "../remote-v2";
 import {
-  EMPTY_ARCHIVE_DIGEST, extendPrefixDigest, syncedSessionAppendPath, syncedSessionArchivePath, syncedSessionContextPath, syncedSessionPath, syncedSessionsPath,
-  syncedSessionVisibilityPath,
-  type AppendRequest, type CreateSyncedSessionRequest, type SessionLine, type SetVisibilityRequest, type SyncedSession, type SyncedSessionMeta,
+  syncedSessionArchivePath, syncedSessionContextPath, syncedSessionPath, syncedSessionsPath, syncedSessionVisibilityPath,
+  type SetVisibilityRequest, type SyncedSession,
 } from "./contract";
 import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "./hub-harness.test-support";
+import { browserCall, cookieCall, onlineMachine as startOnlineMachine, seedSession, type Web } from "./library-harness.test-support";
 
 /**
  * The browser path to synced sessions (hub-session-sync phase 4b): every
@@ -25,12 +24,10 @@ import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from
  */
 
 type Reader = { name: string; call: Web };
-type Web = (path: string, method?: string, body?: unknown) => Promise<Response>;
 type Answer = { status: number; body: { error?: { code: string; message: string }; sessions?: SyncedSession[]; session?: SyncedSession; lines?: unknown[] } };
 
 const CLIENT_HEADERS = { Origin: origin, "X-Requested-With": "XMLHttpRequest" };
 const LIVE_PROJECT = (projectId: string): string => `/hub/v2/projects/${projectId}/live-shells`;
-const INSTALLATION = "installation-one";
 
 let h: SyncHarness;
 let projectId: string;
@@ -42,11 +39,8 @@ let otherWeb: Web;
 let operatorWeb: Web;
 let agentWeb: Web;
 
-/** A request the way the web client sends it: a Hub origin, the CSRF marker, and an Idempotency-Key unless it is a GET. */
-const browser = (headers: Record<string, string>): Web => (path, method = "GET", body) =>
-  h.call(path, method, { ...headers, ...CLIENT_HEADERS, ...(method === "GET" ? {} : { "Idempotency-Key": randomUUID() }) }, body);
-/** The session cookie of the sign-in; the Access edge adds the signed assertion to every request the browser makes, which the Hub checks beside the cookie. */
-const cookieOf = (person: Person): Web => browser({ Cookie: person.cookie, "Cf-Access-Jwt-Assertion": person.jwt });
+const browser = (headers: Record<string, string>): Web => browserCall(h, headers);
+const cookieOf = (person: Person): Web => cookieCall(h, person);
 
 beforeAll(async () => {
   h = createSyncHarness({
@@ -70,31 +64,8 @@ beforeAll(async () => {
 });
 afterAll(() => { h?.close(); });
 
-const meta = (title: string): SyncedSessionMeta => ({
-  title, provider: "fake", model: "fake-model", createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z",
-  messageCounts: { user: 1, assistant: 1 }, compactionCount: 0,
-  git: { remote: "https://git.example/team/repo.git", branch: "main", head: "a".repeat(40), dirty: false },
-});
-const line = (text: string): SessionLine => ({ type: "message", role: "user", content: text, ts: 1_700_000_000_000 });
-
-/** Seeds a session the way a shell syncs it: personal token, create then append two lines with a context window. Private unless asked. */
-async function seed(visibility: "private" | "project" = "private"): Promise<{ id: string; title: string }> {
-  const sync = browser(bearer(ownerToken));
-  const title = `library-${randomUUID()}`;
-  const create: CreateSyncedSessionRequest = {
-    installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "owner laptop", projectPath: "/work/repo", meta: meta(title), visibility,
-  };
-  const created = await sync(syncedSessionsPath(projectId), "POST", create);
-  expect(created.status).toBe(201);
-  const id = ((await created.json()) as { session: SyncedSession }).session.id;
-  const lines = [line("first"), line("second")];
-  const append: AppendRequest = {
-    operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST,
-    lines, resultPrefixDigest: lines.reduce(extendPrefixDigest, EMPTY_ARCHIVE_DIGEST), context: { contextVersion: 1, lines: [line("window")] },
-  };
-  expect((await sync(syncedSessionAppendPath(projectId, id), "POST", append)).status).toBe(200);
-  return { id, title };
-}
+/** Seeds a session the way a shell syncs it: private unless asked. */
+const seed = (visibility: "private" | "project" = "private"): Promise<{ id: string; title: string }> => seedSession(h, projectId, ownerToken, visibility);
 
 async function answer(response: Response): Promise<Answer> {
   const text = await response.text();
@@ -233,49 +204,7 @@ describe("AC5: the bootstrap browser session and an agent token are readers of a
 // AC6
 // ---------------------------------------------------------------------------
 
-const NativeWebSocket = WebSocket as unknown as { new (url: string, options: Bun.WebSocketOptions): WebSocket };
-
-/** Hub in front of the harness application on a real port, only for the machine WebSocket a live share needs; everything else keeps going through the harness. */
-async function onlineMachine(): Promise<{ machineId: string; secret: string; close(): void }> {
-  const app = h.app;
-  const server = Bun.serve<RemoteSocketData>({
-    websocket: app.websocket!, hostname: "127.0.0.1", port: 0,
-    fetch: (request, srv) => new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, srv) : app.fetch(request),
-  });
-  const pairing = await ownerWeb("/hub/v2/machines/pairings", "POST", { displayName: "Share machine", projectIds: [projectId] });
-  expect(pairing.status).toBe(200);
-  const { code: pairingCode } = (await pairing.json()) as { code: string };
-  const enrolled = await h.call("/hub/v2/machines/enroll", "POST", { Origin: origin }, { code: pairingCode, agentVersion: "test-v2", ledgerId: "ledger-1" });
-  expect(enrolled.status).toBe(200);
-  const machine = (await enrolled.json()) as { machineId: string; secret: string };
-
-  const socket = new NativeWebSocket(`${server.url.origin.replace("http", "ws")}/hub/v2/machines/socket`, { protocols: ["keryx.hub.machine.v2"], headers: { Authorization: `Bearer ${machine.secret}` } });
-  const frames: Record<string, unknown>[] = [];
-  const waiters: { type: string; resolve: (frame: Record<string, unknown>) => void }[] = [];
-  socket.addEventListener("message", (event) => {
-    const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
-    const at = waiters.findIndex((waiter) => waiter.type === frame.type);
-    if (at >= 0) waiters.splice(at, 1)[0]!.resolve(frame); else frames.push(frame);
-  });
-  const next = (type: string): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
-    const at = frames.findIndex((frame) => frame.type === type);
-    if (at >= 0) { resolve(frames.splice(at, 1)[0]!); return; }
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 3000);
-    waiters.push({ type, resolve: (frame) => { clearTimeout(timer); resolve(frame); } });
-  });
-  await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new Error("Machine upgrade failed")), { once: true });
-  });
-  let epoch = 0;
-  const send = (type: string, payload: unknown): void => socket.send(JSON.stringify({ v: 2, type, messageId: randomUUID(), epoch, payload }));
-  send("hello", { machineId: machine.machineId, ledgerId: "ledger-1", daemonId: "daemon-1", agentVersion: "test-v2", capabilities: ["keryx-native-v1"], lastHubSequence: 0, runCursors: [], sessionCursors: [] });
-  epoch = (await next("welcome")).epoch as number;
-  send("inventory", { inventoryVersion: 1, checkouts: [{ projectId, checkoutId: "checkout", localBindingId: "binding", label: "Share checkout", headSha: "b".repeat(40), clean: true, available: true, busy: false, agentProfiles: [] }] });
-  send("heartbeat", { daemonId: "daemon-1" });
-  await next("heartbeat-ack");
-  return { ...machine, close: () => { socket.close(); void server.stop(true); } };
-}
+const onlineMachine = (): Promise<{ machineId: string; secret: string; close(): void }> => startOnlineMachine(h, ownerWeb, projectId);
 
 describe("AC6: a stored session is independent of the live shares of its project", () => {
   // This does NOT prove AC-32 (a live-shared session with sync on, once ended, stays readable in the library).

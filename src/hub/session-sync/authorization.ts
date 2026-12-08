@@ -18,6 +18,18 @@ export type SessionTarget =
   | { kind: "session"; ownerId: string; visibility: SessionVisibility; installationId: string }
   | { kind: "tombstone"; ownerId: string };
 
+/** What the store found for a session id, as far as the table needs it. */
+export type SessionLookupFacts =
+  | { kind: "session"; session: { ownerId: string; visibility: SessionVisibility; origin: { installationId: string } } }
+  | { kind: "tombstone"; tombstone: { ownerId: string } };
+
+/** The table's target for a store lookup. One mapping for every caller that decides from a lookup. */
+export function sessionTarget(found: SessionLookupFacts | undefined): SessionTarget {
+  if (!found) return { kind: "none" };
+  if (found.kind === "tombstone") return { kind: "tombstone", ownerId: found.tombstone.ownerId };
+  return { kind: "session", ownerId: found.session.ownerId, visibility: found.session.visibility, installationId: found.session.origin.installationId };
+}
+
 export type Refusal = {
   status: 403 | 404 | 410;
   code: "project-scope-denied" | "personal-identity-required" | "not-found" | "session-deleted" | "not-owner" | "not-origin-installation";

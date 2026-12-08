@@ -453,16 +453,15 @@ What P4b did not deliver.
 - The `keryx hub status` sentence of section 6 and AC-26. P4b delivers the web
   part of AC-26 only; `keryx hub status` does not state it yet, and the sentence
   is assigned to P3 (the restore phase, which owns the client's Hub commands).
-- A link from a live shell to its stored copy. The live-shell summary carries
-  no session identifier, so the page cannot know which stored session a live
-  shell belongs to. AC-32 is NOT proven in P4b: the library reads a stored
-  session independently of live shares, the end-to-end case (a real shell
-  live-sharing with sync on, then ending) was not run, and the link from a live
-  shell to its stored session is left to the phase that gives a live share a Hub
-  session identifier (P6).
+- A link from a live shell to its stored copy. The live-shell summary carried
+  no session identifier, so the page could not know which stored session a live
+  shell belongs to. AC-32 was NOT proven in P4b: the library reads a stored
+  session independently of live shares, and the end-to-end case (a real shell
+  live-sharing with sync on, then ending) was not run. P6b added the link and
+  proves AC-32; see section 9.3.
 - Restore, `keryx sessions list --hub`, `pull`, `share` and `forget`, and the
   "From Hub" picker group (phase P3), Web Push (P5), and the desktop live share
-  and Telegram links (P6).
+  and Telegram links (P6; the Telegram links are P6b, section 9.3).
 - Not verified here: a real device, and a Hub with real data; the browser tests
   run against fixtures.
 
@@ -792,6 +791,111 @@ installation and the live deployment's edge has no WebSocket upgrade.
 - Telegram messages produced by the local `keryx serve` for a session that has
   a Hub session identifier include a link to that session in the Hub web
   application. Telegram behaviour is otherwise unchanged.
+
+Delivery state: phase P6b implements the second item in a pull request into the
+package branch; it is not merged and not released. It delivers AC-25 and proves
+AC-32. What was built:
+
+- Live share and stored session (AC-32). A live share reports the Hub session
+  identifier of the stored copy of its session as `syncedSessionId`
+  (`src/remote-control/live-shell.ts`, `src/lib/hub-machine/live-shell-share.ts`).
+  It does so only to a Hub that announced the capability in a response header,
+  and only for a copy on the same Hub address and the same project as the
+  share's own registration (the two addresses are compared in normalised form,
+  so letter case of the host, an explicit default port and a trailing slash do
+  not matter); an identifier a Hub rejected with 400 is not sent again during
+  that share, while a different identifier later is tried (after 64 refused
+  identifiers in one share none is reported any more). The copy is read from the session directory by one
+  helper (`src/session/sync/stored-copy.ts`), which returns nothing for a
+  session without sync state or whose copy the Hub deleted.
+- The Hub keeps the identifier on the live shell record and returns it on a
+  read only to a reader who may read that stored session: the session exists in
+  the shell's project, is not deleted, and the reader is its owner or the
+  session is visible to the project (`summaryFor` in
+  `src/hub/remote-v2/live-shells.ts`, which decides through the same
+  `decideSessionAccess` read rule as the library routes). For any other reader the key is absent,
+  so the live list does not reveal that a private stored session exists. The
+  Hub does not persist live shares.
+- The live shell view of the Hub web application shows "Open in session
+  library" when the key is present; it opens the stored session in the session
+  library, releasing control of the live shell first if this browser holds it.
+- The Telegram link (AC-25) is the address
+  `<hub base>/?project=<hubProjectId>&view=library&synced=<hubSessionId>`
+  (`src/session/sync/hub-link.ts`). It carries no token or secret: reading the
+  session still needs sign-in on the Hub and the Hub's visibility rules. A Hub
+  served under a path prefix keeps its path. No link is built when the Hub
+  address is not http(s), has user info, or already has a query or a fragment.
+- The shell reports the link to `keryx serve` as `hubLink` with `register` and
+  with every `heartbeat` (`src/remote/client.ts`). A string states the link,
+  `null` states that there is none, and an absent key states nothing and leaves
+  a stored link in place (an older shell). The serve does not trust the shell:
+  it keeps only an address of exactly the library shape (http(s), no user info
+  and no fragment, the query exactly `project`, `view=library` and `synced`,
+  each once, at most 2048 characters, and a link the project's redactor leaves
+  unchanged, a numeric host aside) and treats anything else as none
+  (`parseHubLink` in `src/remote/protocol.ts`, applied again when the registry
+  is loaded from disk). The link is kept on the session record, so a restarted
+  serve does not announce it a second time.
+- Messages that carry it (`src/remote/hub.ts`). When the link first appears or
+  changes, the serve sends one note, "Session history on the Hub:" followed by
+  the link, unless a status note written at the same moment (opening, attached,
+  available again) already carries it; then that note is the only message. The status notes the serve writes to that session's topic end
+  with the line `[Open on the Hub](<address>)`: remote control on, attached,
+  available again, unavailable and archived. The other status note, the
+  overflow of undelivered lines, does not carry it. Replies, approval cards,
+  prompts and reminders never carry it. The link is a text link in the message,
+  not a URL button, because every keyboard in this channel holds callback
+  buttons only.
+- When no link is sent: the session has no stored copy; sync never uploaded it
+  (sync off, or nothing uploaded yet); the Hub deleted the copy; or the Hub
+  address cannot be linked safely. A live share without a stored copy gets
+  neither a link nor an identifier. When a copy later disappears, the shell
+  reports `null`, the link is dropped from the record, and nothing is sent for
+  it.
+- Proof. AC-25 is proven by `src/remote/hub-link.http.test.ts`, which runs the
+  serve against the in-process fake Bot API. AC-32 is proven by two tests.
+  `src/hub/session-sync/live-share-library.http.test.ts` runs the Hub over HTTP
+  with hand-built requests and covers the access cases.
+  `src/session/sync/live-share.network.test.ts` joins the real clients: the
+  sync upload client uploads a session, the live-share client shares it with
+  the stored copy read from the session directory, the share ends, and the
+  transcript is read through the library routes by an allowed reader while
+  another member gets 404. Both run one Hub inside the test process. In the
+  first every request is an in-process call. In the second the upload and the
+  live-share polls cross loopback HTTP, and the reads of the web reader are
+  in-process calls. Neither starts an interactive shell process, and the
+  second calls the upload once by hand before the share: the chain from sync
+  being on to an upload after a turn is not part of it, and the machine side
+  of the Hub connection is driven by the test. The two wiring lines of the
+  desktop server are run by `src/acp/hub-share-stored-copy.network.test.ts`
+  and `src/acp/telegram-hub-link.network.test.ts`; the matching two lines of
+  the terminal shell (`src/tui/tui-shell.ts`) are run by no behaviour test.
+
+Decisions taken where the specification was silent (P6b).
+
+- D-a: which messages carry the link: the opening and the other status notes of
+  the topic and one note when the link appears or changes, not replies,
+  approval cards, prompts or reminders. The reply text is the agent's answer and
+  a link under every answer is noise on a phone. One function in
+  `src/remote/hub.ts` decides which notes carry the line.
+- D-b: a live share without a stored copy gets no link.
+- D-c: a copy the Hub deleted gives no link and no identifier on the share.
+- D-d: the identifier on a live shell is filtered per reader, as above.
+- D-e: the link is a text link in the message, not a URL button.
+
+Not verified in P6b: no run against real Telegram was made (the fake Bot API
+only), no real device was used, the native desktop application was not driven,
+the "Open in session library" control was not run in a browser, and the
+end-to-end case with an interactive shell process against a deployed Hub was
+not run (the joined test drives the same clients in the test process). The host
+of a reported link is not restricted: the serve does not know the Hub address,
+so a holder of the shell token can have the serve post a library-shaped address
+on another host under the fixed label; such a holder can already post any link
+in a reply. Whether to bind the link to a configured Hub host is left open. Known
+limits of the Telegram link: a Hub addressed by an IPv6 literal gets none, and
+so does a Hub whose host name embeds an address or a long run of digits (for
+example a wildcard-DNS name built from an address), because the redactor would
+change such a name.
 
 ## 10. Integration points
 

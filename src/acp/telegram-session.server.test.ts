@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import type { ProviderPort } from "../harness/provider/types";
 import path from "node:path";
+import { sessionDir } from "../session/paths";
 import { openSession } from "../session/store";
+import { writeSessionSyncState, writeSessionSyncStop } from "../session/sync/state";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
 import { harness } from "./server-harness.test-helpers";
 import { ACP_TELEGRAM_SESSION_METHOD } from "./telegram-session";
@@ -328,4 +330,28 @@ test("Desktop opt-in projects only the vetted question and Telegram resolves the
     finish();
     await h.waitFor((f) => f.id === prompt);
   } finally { finish(); await h.end(); }
+});
+
+test("the Telegram client of a desktop session reads the Hub link from that session's own directory, each time it asks", async () => {
+  let reader: (() => string | undefined) | undefined;
+  const h = harness({ profile: "shell", provider: {} as ProviderPort, telegramBindingTestOnly: { create: (input) => {
+    reader = input.hubLink;
+    return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true };
+  } } });
+  try {
+    const sessionId = await open(h);
+    const request = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+    expect((await h.waitFor((frame) => frame.id === request)).result).toEqual({ sessionId, state: "active" });
+    // Nothing is uploaded yet when the topic opens.
+    expect(reader?.()).toBeUndefined();
+
+    const dir = sessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+    const project = "3f2b8c1e-9a4d-4e7b-8c21-5d6f7a8b9c0d";
+    const stored = "b7e1c2d3-4f5a-4b6c-9d7e-8f9a0b1c2d3e";
+    writeSessionSyncState(dir, { hubUrl: "https://hub.example.test", hubProjectId: project, hubSessionId: stored, generation: 1, seq: 1, contextVersion: 1, prefixDigest: "digest" });
+    expect(reader?.()).toBe(`https://hub.example.test/?project=${project}&view=library&synced=${stored}`);
+
+    writeSessionSyncStop(dir, { code: "session-deleted", message: "gone" });
+    expect(reader?.()).toBeUndefined();
+  } finally { await h.end(); }
 });

@@ -651,6 +651,10 @@ window cancels that. A resumed session (`keryx shell --continue`) gets a new top
 `/history` copies the last messages into it. Only **Disconnect** in `/channels` deletes
 topics.
 
+When the session's history is also stored on a Team Hub, the topic's status notes end
+with an **Open on the Hub** link to it, and a note announces the link when it appears outside such a note;
+see [Team Hub session sync](team-hub-session-sync.md).
+
 In the full-screen shell, the `/remote-control` modal has a **Commands** tab with
 the recent commands from the topic, including refused ones and confirmations nobody
 has answered yet. A command that came from Telegram is echoed in the transcript as

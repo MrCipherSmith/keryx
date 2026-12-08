@@ -130,7 +130,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
   path: string;
   onDetach: () => void;
 }) {
-  const { scopeKey } = useHub();
+  const { scopeKey, navigate } = useHub();
   const { t } = useTranslation("remote");
   usePushPresence(projectId, "shell", id);
   const operator = useOperator();
@@ -278,9 +278,12 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
     if (shell?.id) title.current?.focus({ preventScroll: true });
   }, [shell?.id]);
 
-  function detach() {
+  function leave(exit: () => void) {
     if (owns) void control.mutateAsync("release").catch(() => undefined);
-    onDetach();
+    exit();
+  }
+  function detach() {
+    leave(onDetach);
   }
 
   function openCommands(fromSlash = false) {
@@ -374,6 +377,12 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
         </div>
       </header>
       {shell && <div className="session-location"><Monitor size={13} /><span>{shell.machineName}</span><span>/</span><span>{shell.checkoutId}</span></div>}
+      {shell?.syncedSessionId && <div>
+        <Button variant="secondary" disabled={control.isPending}
+          onClick={() => leave(() => navigate({ tab: "library", sessionId: undefined, liveShellId: undefined, syncedSessionId: shell.syncedSessionId }))}>
+          {t("liveShells.openInLibrary")}
+        </Button>
+      </div>}
       {ended ? <Notice>{t("liveShells.ended")}</Notice> : <Feedback query={detail} />}
       {(control.error || renewalError) ? <Notice tone="error">{errorMessage(control.error ?? renewalError, t)}</Notice> : null}
       {shell && <>

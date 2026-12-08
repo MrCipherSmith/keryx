@@ -2,11 +2,14 @@
 //
 // One module both ends import, so the server surface and the client library cannot
 // drift: route paths, body limits, id shapes and the SSE event payloads live here
-// and nowhere else. Nothing in this file does I/O.
+// and nowhere else. Nothing in this file does I/O; the one thing it reaches outside
+// itself for is the redactor, which `parseHubLink` asks whether a link may be shown.
 //
 // Auth is NOT in here. These routes are reached with the local shell token, a
 // secret separate from the serve bearer; see `shell-token.ts` and the header of
 // `lib/serve-server.ts`.
+
+import { redactSensitiveText } from "../security/service";
 
 export const REMOTE_API_PREFIX = "/v1/remote";
 export const REMOTE_SCHEMA_VERSION = "1.0.0";
@@ -357,11 +360,65 @@ export interface RegisterBody {
   sessionId: string;
   project: string;
   name?: string;
+  /** See {@link parseHubLink}. A string states the link, `null` states "none", an absent key states nothing. */
+  hubLink?: string | null;
 }
 
+/** The body of `heartbeat` and `deregister`. Only a heartbeat reads `hubLink`. */
 export interface SessionBody {
   owner?: DesktopOwner;
   sessionId: string;
+  /** As in {@link RegisterBody}: the heartbeat is how a link that appears after registration reaches serve. */
+  hubLink?: string | null;
+}
+
+// ---- the link to the session on the Hub -------------------------------------------------
+//
+// A session whose history is stored on a Team Hub has an address in the Hub web application (its
+// library view). The shell builds that address and reports it with `register` and every
+// `heartbeat`; serve writes it into the topic as a text link. Serve does not trust the shell: only
+// an address of exactly the library shape is kept, and anything else reads as "none".
+
+/** The longest link serve keeps. Longer is refused, not cut. */
+export const MAX_HUB_LINK_CHARS = 2048;
+const HUB_LINK_KEYS = ["project", "view", "synced"] as const;
+/** An IPv4 address as the URL parser writes a host. A bracketed IPv6 host never gets this far: brackets are refused. */
+const NUMERIC_HOST = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/** Characters that could end the link early or start other markup where the link is written into a message. */
+const HUB_LINK_UNSAFE_CHARS = /[\s<>"'`()[\]\\#]/;
+
+/**
+ * Read a reported `hubLink`: the link itself, `null` for a stated "none", `undefined` for anything
+ * that is not a library address. Valid means an http(s) address in the form the URL parser itself
+ * writes it, without user info or a fragment, whose query is exactly `project`, `view=library` and
+ * `synced`, each once and non-empty, within {@link MAX_HUB_LINK_CHARS}, and which the project's
+ * redactor leaves unchanged (a numeric host aside). Serve's registry load, `register` and `heartbeat` all read through here.
+ */
+export function parseHubLink(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_HUB_LINK_CHARS) return undefined;
+  if (HUB_LINK_UNSAFE_CHARS.test(value)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    // Not an absolute address.
+    return undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  if (url.username !== "" || url.password !== "") return undefined;
+  const query = url.searchParams;
+  if ([...query.keys()].length !== HUB_LINK_KEYS.length) return undefined;
+  if (!HUB_LINK_KEYS.every((key) => query.getAll(key).length === 1 && query.get(key) !== "")) return undefined;
+  if (query.get("view") !== "library") return undefined;
+  // Only the form the parser writes back: what is kept is, character for character, what was checked.
+  if (url.href !== value) return undefined;
+  // Like every other shell-supplied text that reaches a topic: a link the redactor would change is not shown.
+  // The whole link is checked, since the redactor reads a query differently inside an address. Only a numeric host
+  // is swapped for a neutral name first: the redactor masks an address, and a Hub reached by one is a normal setup.
+  const checked = NUMERIC_HOST.test(url.hostname) ? `${url.protocol}//hub.invalid${url.pathname}${url.search}` : value;
+  return redactSensitiveText(checked) === checked ? value : undefined;
 }
 
 export interface ReplyButton {

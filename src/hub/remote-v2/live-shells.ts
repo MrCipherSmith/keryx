@@ -14,6 +14,7 @@ import {
 import type { FrameOf } from "../../remote-control/protocol";
 import { fail, sha256 } from "../domain";
 import { operator, scoped } from "./guards";
+import { decideSessionAccess, sessionTarget } from "../session-sync/authorization";
 import type { RemotePorts } from "./index";
 import type { HumanAuthority, MachineRecord, SessionRow } from "./model";
 import { redact } from "./results";
@@ -118,7 +119,7 @@ function parseContext(value: unknown): LiveShellContext {
 }
 
 function parseUpdate(value: unknown): LiveShellUpdate {
-  const raw = record(value, ["projectId", "checkoutId", "title", "busy", "turnId", "preview", "messages", "context", "ack"]);
+  const raw = record(value, ["projectId", "checkoutId", "title", "busy", "turnId", "preview", "messages", "context", "ack", "syncedSessionId"]);
   const projectId = identifier(raw.projectId, bindingId);
   const checkoutId = identifier(raw.checkoutId, bindingId);
   const title = redact(text(raw.title, limits.titleBytes)).trim();
@@ -149,6 +150,8 @@ function parseUpdate(value: unknown): LiveShellUpdate {
     });
   }
   if (raw.context !== undefined) update.context = parseContext(raw.context);
+  // The Hub mints stored session ids as random UUIDs, so only that shape can name one.
+  if (raw.syncedSessionId !== undefined) update.syncedSessionId = identifier(raw.syncedSessionId, uuid);
   if (raw.ack !== undefined) {
     const ack = record(raw.ack, ["id", "status", "output"]);
     if (ack.status !== "applied" && ack.status !== "rejected") {
@@ -173,6 +176,8 @@ type Pending = {
 };
 type LiveShell = {
   summary: LiveShellSummary;
+  /** The stored session the machine says this shell belongs to; never part of `summary`, which every reader gets. */
+  syncedSessionId: string | undefined;
   projectId: string;
   machineId: string;
   heartbeatAt: number;
@@ -407,12 +412,13 @@ export function createLiveShells(
         fail(409, "machine-busy", "A session already uses this checkout");
       }
       if (shells.size >= limits.sessions) fail(429, "quota-exceeded", "Too many shared shells");
-      shell = { summary, projectId: update.projectId, machineId: machine.machineId,
+      shell = { summary, syncedSessionId: update.syncedSessionId, projectId: update.projectId, machineId: machine.machineId,
         heartbeatAt: clock(), turnId: update.turnId, context: update.context, preview: update.preview,
         messages: [], operations: new Map(), outputOperations: [] };
       shells.set(shellId, shell);
     }
     shell.summary = summary;
+    shell.syncedSessionId = update.syncedSessionId;
     shell.turnId = update.turnId;
     shell.preview = update.preview;
     shell.context = update.context;
@@ -446,10 +452,24 @@ export function createLiveShells(
     return { command: pending.command };
   }
 
+  /**
+   * The summary one reader gets. The machine names the stored session and cannot be trusted to name only
+   * its own, so the identifier goes out only when the library would let this reader read that session:
+   * the decision is the library's own read decision, taken on what the store holds for that id in this
+   * project. Otherwise the key is absent, so the answer is the same as for a shell with no stored copy.
+   */
+  function summaryFor(shell: LiveShell, auth: HumanAuthority): LiveShellSummary {
+    const id = shell.syncedSessionId;
+    if (!id) return shell.summary;
+    const target = sessionTarget(ports.store.sessionSync.get(id, shell.projectId));
+    const decision = decideSessionAccess({ principal: auth.actor, projectId: shell.projectId, action: "read", target });
+    return decision.allow ? { ...shell.summary, syncedSessionId: id } : shell.summary;
+  }
+
   function read(projectId: string, shellId: string | undefined, auth: HumanAuthority, operationId: string | null): { shells: LiveShellSummary[] } | LiveShellDetail {
     scoped(auth, projectId, ports.store.load());
     expire();
-    if (!shellId) return { shells: [...shells.values()].filter(shell => visible(shell, projectId)).map(shell => shell.summary) };
+    if (!shellId) return { shells: [...shells.values()].filter(shell => visible(shell, projectId)).map(shell => summaryFor(shell, auth)) };
     const shell = shells.get(shellId);
     if (!shell || !visible(shell, projectId)) fail(404, "not-found", "Live shell not found");
     const actor = actorKey(auth);
@@ -458,7 +478,7 @@ export function createLiveShells(
       : [...shell.operations.values()].reverse().find(operation => operation.actor === actor);
     const delivery = operation?.actor === actor ? operation.delivery : null;
     return {
-      shell: shell.summary, messages: shell.messages, controllerHeld: !!shell.lease, delivery,
+      shell: summaryFor(shell, auth), messages: shell.messages, controllerHeld: !!shell.lease, delivery,
       ...(shell.context === undefined ? {} : { context: shell.context }),
       ...(shell.preview ? { preview: shell.preview } : {}),
     };

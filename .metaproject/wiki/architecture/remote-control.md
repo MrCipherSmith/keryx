@@ -1,6 +1,6 @@
 ---
 Title: Remote Control (Telegram)
-Version: 1.0.0
+Version: 1.1.0
 Type: architecture
 Status: accepted
 Summary: "Remote control mirrors a `keryx shell` session into a Telegram topic through the single poller inside `keryx serve`. Off by default; shells reach it with a local shell token, never with the serve bearer."
@@ -49,7 +49,7 @@ A button press on an approval makes the surface (`http-surface.ts`, `pressApprov
 
 ### Formatting
 
-`format.ts` is the one place a reply is cut for Telegram. The limit is 4096 UTF-16 code units. A longer reply becomes numbered parts `(1/3)`, split at a line break, then a space, then (only for one unbroken run) at the limit; a fenced code block that crosses a cut is closed and reopened with its info string; a surrogate pair is never cut; blank text produces no message. No `parse_mode` is sent, so nothing is escaped. `OutboundQueue.enqueue` calls it, and the keyboard rides on the last part.
+`format.ts` is the one place a reply is cut for Telegram. The limit is 4096 UTF-16 code units. A longer reply becomes numbered parts `(1/3)`, split at a line break, then a space, then (only for one unbroken run) at the limit; a fenced code block that crosses a cut is closed and reopened with its info string; a surrogate pair is never cut; blank text produces no message. `format.ts` only cuts and numbers the text. How a part is written is decided later by the rendering mode (`rendering-mode.ts`, the `rendering` key of the config file): `auto` is the default, and the chain for every part is rich message, then Telegram HTML (`format-html.ts`, `parse_mode` HTML, text outside the generated tags escaped), then plain text (`format-plain.ts`). A step is left only when the Bot API refuses it, and `rendering.ts` records each fallback for `/channels`. `OutboundQueue.enqueue` calls the cutter, and the keyboard rides on the last part.
 
 ### Limits and orphans
 
@@ -58,6 +58,10 @@ A button press on an approval makes the surface (`http-surface.ts`, `pressApprov
 ### Session record (`remote` in the summary)
 
 A session driven from a topic records `remote: { name, intervals: [{ on, off? }] }` in its summary (`src/session/store.ts`). `keryx sessions list` prints a `⇄ remote <topic>` line, `--json` carries the field, and the `keryx shell -r` picker marks the row `⇄ remote`.
+
+### Link to the session on the Hub
+
+A session whose history is stored on a Team Hub (session sync) has an address in the Hub web application: `<hub base>/?project=<hubProjectId>&view=library&synced=<hubSessionId>`, built by `src/session/sync/hub-link.ts` from the stored copy in the session directory. It holds no token; reading the session needs sign-in on the Hub. The shell reports it as `hubLink` with `register` and every `heartbeat` (`client.ts`, read through `shell-bridge.ts`); `null` means none and an absent key means not stated. `parseHubLink` in `protocol.ts` accepts only an address of exactly the library shape which the redactor leaves unchanged (a numeric host aside), and `registry.ts` applies it again when the record is loaded, so a record with a bad link loses it. `hub.ts` keeps the link on the session record, appends a Markdown link labelled `Open on the Hub`, pointing at that address, to the status notes of the topic (on, attached, available again, unavailable, archived) and sends one note when the link first appears or changes, unless a status note written at that moment already carries it. Replies, approval cards, prompts and reminders do not carry it. It is a text link, not a URL button, because the keyboards here are callback buttons only. A session with no stored copy, or one the Hub deleted, gets no link. Delivered in phase P6b of the Hub session sync package (AC-25; the same phase links a live share to its stored session and proves AC-32, see `docs/requirements/hub-session-sync/specification.md` section 9.3). Verified against the fake Bot API only.
 
 ### Restoring the conversation into a topic (`/history`)
 
