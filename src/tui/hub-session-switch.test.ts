@@ -4,13 +4,18 @@
 // The flow runs on the real shell chrome and the real Session Switcher modal, wired the way the shell wires
 // them, against the real Hub application in this process. The stand-ins are named where they are used: a Hub
 // that never answers, and a switcher that answers with a Hub row at once.
+//
+// No test here reads a clock. Every bound a wait has (the picker's wait for the list, a request's timeout) is a
+// signal that never fires, so a wait that ends was ended by what the test did; a wait the code should have ended
+// and did not leaves the test unsettled, and the runner's own limit turns it red. Order is set by gates the test
+// opens. The one timer left is the pause between two redraws in `shows`.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { commandsForMode } from "../commands/agent-commands";
 import { origin } from "../hub/session-sync/hub-harness.test-support";
 import { SESSION_SCHEMA_VERSION, listSessions, type SessionSummary } from "../session/store";
 import type { HubSyncFetch } from "../session/sync/hub-client";
-import type { HubPickerCheckout, HubPickerGroup } from "../session/sync/hub-picker";
+import { HUB_PICKER_WAIT_MS, type HubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
 import { syncWorld, turns, workspace, type SyncWorld, type Workspace } from "../session/sync/sender.test-support";
 import { ensureInstallationId } from "../session/sync/state";
 import { uploadSession } from "../session/sync/uploader";
@@ -49,15 +54,38 @@ function installation(): Workspace {
 }
 
 const direct: HubSyncFetch = (input, init) => w.h.app.fetch(new Request(input, init));
-/** A Hub that never answers: a request ends only when its own signal does, the way a cancelled fetch fails. */
-const silent: HubSyncFetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
-  const signal = init?.signal ?? undefined;
-  if (signal?.aborted === true) reject(signal.reason);
-  else signal?.addEventListener("abort", () => { reject(signal.reason); }, { once: true });
-});
+
+/** Something the test waits for, and the call that lets it through. */
+function gate(): { opened: Promise<void>; open: () => void } {
+  let open = (): void => {};
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  return { opened, open };
+}
+
+/** A bound that never ends a wait: what ends a wait in these tests is the stop or the answer, never a timer. */
+const never = (): AbortSignal => new AbortController().signal;
+
+/** The one request a picker lists with carries the page size; a restore's requests do not. */
+const isListing = (input: Parameters<HubSyncFetch>[0]): boolean => String(input).includes("limit=");
+
+/**
+ * A Hub that never answers: a request ends only when its own signal does, the way a cancelled fetch fails.
+ * `listAsked` and `restoreAsked` open when the first request of each kind is with the Hub.
+ */
+function silentHub(): { fetch: HubSyncFetch; listAsked: Promise<void>; restoreAsked: Promise<void> } {
+  const list = gate();
+  const restore = gate();
+  const fetch: HubSyncFetch = (input, init) => new Promise<Response>((_resolve, reject) => {
+    (isListing(input) ? list : restore).open();
+    const signal = init?.signal ?? undefined;
+    if (signal?.aborted === true) reject(signal.reason);
+    else signal?.addEventListener("abort", () => { reject(signal.reason); }, { once: true });
+  });
+  return { fetch, listAsked: list.opened, restoreAsked: restore.opened };
+}
 
 function checkoutOf(ws: Workspace, overrides: Partial<HubPickerCheckout> = {}): HubPickerCheckout {
-  return { cwd: ws.cwd, dataDir: ws.dataDir, resolveBinding: async () => w.binding("manual"), env: w.env(), fetch: direct, ...overrides };
+  return { cwd: ws.cwd, dataDir: ws.dataDir, resolveBinding: async () => w.binding("manual"), env: w.env(), fetch: direct, timeoutSignal: never, ...overrides };
 }
 
 const summary = (id: string, title: string): SessionSummary => ({
@@ -71,8 +99,6 @@ const hubRowValue = (hubSessionId: string): string => {
   const group: HubPickerGroup = { kind: "rows", rows: [{ hubSessionId, title: "Stored", detail: "", label: "Stored" }], truncated: false };
   return mergeHubPickerOptions([], group)[1]?.value ?? "";
 };
-
-const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
 
 interface Recorded {
   notes: string[];
@@ -94,61 +120,92 @@ function recording(overrides: Pick<ChooseSessionWithHubInput, "checkout" | "loca
   };
 }
 
-describe("a stopped switch", () => {
-  test("ends the wait for the Hub's list at once, and nothing is printed or focused afterwards", async () => {
-    const owner = new SessionSwitchOwner();
-    let closeSwitcher = (): void => {};
-    const { input, seen } = recording({
-      checkout: checkoutOf(installation(), { fetch: silent }),
+describe("the wait for the Hub's list", () => {
+  test("ends at the bound passed in, asked for the picker's own length, and the switcher is told the Hub did not answer", async () => {
+    const hub = silentHub();
+    const bound = new AbortController();
+    const boundsAsked: number[] = [];
+    let list: Promise<HubPickerGroup> | undefined;
+    const { input } = recording({
+      checkout: checkoutOf(installation(), { fetch: hub.fetch }),
       localCount: 1,
-      // The stand-in for the switcher: open until its signal aborts, as the real modal is.
-      openSwitcher: () => new Promise<string | undefined>((resolve) => { closeSwitcher = () => { resolve(undefined); }; }),
+      waitSignal: (milliseconds) => {
+        boundsAsked.push(milliseconds);
+        return bound.signal;
+      },
+      // The stand-in for the switcher: closed by the person once the group is in.
+      openSwitcher: async (group) => {
+        list = group;
+        await group;
+        return undefined;
+      },
     });
-    let listEnded = false;
+
+    const choosing = chooseSessionWithHub(input);
+    await hub.listAsked;
+    expect(boundsAsked).toEqual([HUB_PICKER_WAIT_MS]);
+    bound.abort();
+
+    expect(await choosing).toBeUndefined();
+    expect(await list).toMatchObject({ kind: "unavailable", reason: "no-answer" });
+  });
+});
+
+describe("a stopped switch", () => {
+  test("ends the wait for the Hub's list at the stop, not at a bound, and nothing is printed or focused afterwards", async () => {
+    const owner = new SessionSwitchOwner();
+    const hub = silentHub();
+    let closeSwitcher = (): void => {};
+    let list: Promise<HubPickerGroup> | undefined;
+    const { input, seen } = recording({
+      checkout: checkoutOf(installation(), { fetch: hub.fetch }),
+      localCount: 1,
+      waitSignal: never,
+      // The stand-in for the switcher: open until its signal aborts, as the real modal is.
+      openSwitcher: (group) => {
+        list = group;
+        return new Promise<string | undefined>((resolve) => { closeSwitcher = () => { resolve(undefined); }; });
+      },
+    });
+    const answers: (string | undefined)[] = [];
     const run = owner.run(async (signal) => {
       signal.addEventListener("abort", () => { closeSwitcher(); }, { once: true });
-      await chooseSessionWithHub({
-        ...input,
-        signal,
-        openSwitcher: (hub) => {
-          void hub.then(() => { listEnded = true; });
-          return input.openSwitcher(hub);
-        },
-      });
+      answers.push(await chooseSessionWithHub({ ...input, signal }));
     });
-    await pause(40);
-    expect(listEnded).toBe(false);
+    // The request is with a Hub that never answers, under a wait and a request bound that never end.
+    await hub.listAsked;
 
-    const stopAt = performance.now();
     await owner.stop();
     await run;
-    await pause(0);
 
-    // The wait is bounded at four seconds; the stop does not sit it out.
-    expect(performance.now() - stopAt).toBeLessThan(500);
-    expect(listEnded).toBe(true);
+    // Only the stop could have ended the wait, and the group says it did.
+    expect(await list).toMatchObject({ kind: "unavailable", reason: "cancelled" });
+    expect(answers).toEqual([undefined]);
     expect(seen).toEqual({ notes: [], focused: 0 });
   });
 
-  test("ends a restore that waits for the Hub at once; the outcome is not printed and nothing is kept", async () => {
+  test("ends a restore that waits for the Hub at the stop; the outcome is not printed and nothing is kept", async () => {
     const reader = installation();
     const owner = new SessionSwitchOwner();
+    const hub = silentHub();
     const { input, seen } = recording({
-      // The request bound stands in for the client's thirty seconds.
-      checkout: checkoutOf(reader, { fetch: silent, timeoutSignal: () => AbortSignal.timeout(1500) }),
+      checkout: checkoutOf(reader, { fetch: hub.fetch }),
       localCount: 0,
+      waitSignal: never,
       // The stand-in for the switcher: a Hub row is chosen at once.
       openSwitcher: async () => hubRowValue("any-hub-session"),
     });
-    const run = owner.run((signal) => chooseSessionWithHub({ ...input, signal }).then(() => {}));
-    await pause(40);
+    const answers: (string | undefined)[] = [];
+    const run = owner.run(async (signal) => { answers.push(await chooseSessionWithHub({ ...input, signal })); });
+    // The restore's request is with a Hub that never answers, under a request bound that never ends.
+    await hub.restoreAsked;
     expect(seen).toEqual({ notes: [RESTORING_FROM_HUB_NOTICE], focused: 1 });
 
-    const stopAt = performance.now();
     await owner.stop();
+    // Settles only because the stop ended the restore.
     await run;
 
-    expect(performance.now() - stopAt).toBeLessThan(500);
+    expect(answers).toEqual([undefined]);
     expect(seen).toEqual({ notes: [RESTORING_FROM_HUB_NOTICE], focused: 1 });
     expect(listSessions(reader.cwd, reader.dataDir)).toEqual([]);
   });
@@ -174,19 +231,20 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     return recording({
       checkout,
       localCount: sessions.length,
+      waitSignal: never,
       ...(signal !== undefined ? { signal } : {}),
       openSwitcher: (hub) => chrome.withOverlay(() => pickSessionInTui(core, chrome, sessions, undefined, signal, hub)),
       guard: chrome.withOverlay,
     });
   }
 
-  /** Redraws until the screen holds `text`. */
+  /** Redraws until the screen holds `text`. The pause between two redraws lets the work the screen waits for run; nothing is asserted on it. */
   async function shows(setup: { flush: () => Promise<void>; captureCharFrame: () => string }, text: string): Promise<string> {
     for (let attempt = 0; attempt < 200; attempt += 1) {
       await setup.flush();
       const frame = setup.captureCharFrame();
       if (frame.includes(text)) return frame;
-      await pause(5);
+      await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
     }
     throw new Error(`the screen never showed "${text}":\n${setup.captureCharFrame()}`);
   }
@@ -194,7 +252,7 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
   test("the switcher is open in the same turn as the command, with the local rows and the Hub's list loading; a line typed meanwhile is not sent", async () => {
     const h = await mount();
     const stop = new AbortController();
-    const { input, seen } = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silent }), stop.signal);
+    const { input, seen } = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silentHub().fetch }), stop.signal);
 
     const choosing = chooseSessionWithHub(input);
     // Before anything was awaited: the composer's submit is already held back.
@@ -226,7 +284,7 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
   test("a local row is opened while the Hub does not answer", async () => {
     const h = await mount();
     const stop = new AbortController();
-    const { input, seen } = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silent }), stop.signal);
+    const { input, seen } = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silentHub().fetch }), stop.signal);
 
     const choosing = chooseSessionWithHub(input);
     await h.setup.flush();
@@ -238,22 +296,23 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     stop.abort();
   });
 
-  test("a stopped switch closes the switcher at once and leaves the screen alone", async () => {
+  test("a stopped switch closes the switcher at the stop and leaves the screen alone", async () => {
     const h = await mount();
     const owner = new SessionSwitchOwner();
     let seen: Recorded = { notes: [], focused: 0 };
+    const answers: (string | undefined)[] = [];
     const run = owner.run(async (signal) => {
-      const flow = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silent }), signal);
+      const flow = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silentHub().fetch }), signal);
       seen = flow.seen;
-      await chooseSessionWithHub(flow.input);
+      answers.push(await chooseSessionWithHub(flow.input));
     });
     await shows(h.setup, "loading the sessions on the Hub");
 
-    const stopAt = performance.now();
     await owner.stop();
+    // The Hub never answers and no bound ends the wait: the switch settles only because the stop closed the switcher.
     await run;
 
-    expect(performance.now() - stopAt).toBeLessThan(500);
+    expect(answers).toEqual([undefined]);
     await h.setup.flush();
     expect(h.chrome.overlayActive()).toBe(false);
     expect(seen).toEqual({ notes: [], focused: 0 });
@@ -261,19 +320,19 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
 
   test("no local session and a Hub that answers with nothing to choose while a filter is typed: the switcher stays, and no key typed after the answer reaches the composer", async () => {
     const h = await mount();
-    // The answer comes after the first keys, as from a Hub that takes a round trip to refuse.
-    const { input, seen } = wired(h.chrome, [], checkoutOf(installation(), { resolveBinding: async () => { await pause(120); return undefined; } }));
+    // The answer comes after the first keys, as from a Hub that takes a round trip to refuse: the test lets it through.
+    const answer = gate();
+    const { input, seen } = wired(h.chrome, [], checkoutOf(installation(), { resolveBinding: async () => { await answer.opened; return undefined; } }));
 
     const choosing = chooseSessionWithHub(input);
     let settled = false;
     void choosing.then(() => { settled = true; });
     await shows(h.setup, "loading the sessions on the Hub");
     await h.setup.mockInput.pressKeys([..."fix"]);
-    await pause(200);
-    await h.setup.flush();
+    answer.open();
 
     // The answer is in, and the switcher still owns the keyboard.
-    const answered = h.setup.captureCharFrame();
+    const answered = await shows(h.setup, "not available:");
     expect(h.chrome.overlayActive()).toBe(true);
     expect(settled).toBe(false);
     expect(answered).toContain("Session Switcher");
@@ -329,14 +388,13 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
 
     const reader = installation();
     const h = await mount();
-    let release = (): void => {};
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    let downloads = 0;
+    const downloading = gate();
+    const held = gate();
     // The listing goes straight through; the restore's first request is held until the test has typed.
     const fetch: HubSyncFetch = async (input, init) => {
-      if (!String(input).includes("limit=")) {
-        downloads += 1;
-        await held;
+      if (!isListing(input)) {
+        downloading.open();
+        await held.opened;
       }
       return direct(input, init);
     };
@@ -345,11 +403,7 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     const choosing = chooseSessionWithHub(input);
     await shows(h.setup, "switch stored on the Hub");
     h.setup.mockInput.pressEnter();
-    for (let attempt = 0; attempt < 200 && downloads === 0; attempt += 1) {
-      await h.setup.flush();
-      await pause(5);
-    }
-    expect(downloads).toBeGreaterThan(0);
+    await downloading.opened;
     expect(seen.notes).toEqual([RESTORING_FROM_HUB_NOTICE]);
 
     // The switcher is closed and the session is downloading: a prompt typed now must not start a turn.
@@ -360,7 +414,7 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     await h.setup.flush();
     expect(h.submitted).toEqual([]);
 
-    release();
+    held.open();
     const sessionId = await choosing;
 
     expect(listSessions(reader.cwd, reader.dataDir).map((session) => session.id)).toEqual([sessionId ?? ""]);

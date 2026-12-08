@@ -200,6 +200,22 @@ const silent: HubSyncFetch = (_input, init) => new Promise<Response>((_resolve, 
   else signal?.addEventListener("abort", () => { reject(signal.reason); }, { once: true });
 });
 
+/** The silent Hub, saying when it was first asked and keeping the signal of each request. */
+function silentHub(): { fetch: HubSyncFetch; asked: Promise<void>; signals: AbortSignal[] } {
+  const signals: AbortSignal[] = [];
+  let tell = (): void => {};
+  const asked = new Promise<void>((resolve) => { tell = resolve; });
+  const fetch: HubSyncFetch = (input, init) => {
+    if (init.signal != null) signals.push(init.signal);
+    tell();
+    return silent(input, init);
+  };
+  return { fetch, asked, signals };
+}
+
+/** A bound that never ends: a wait that ended under it was not ended by a timeout. */
+const never = (): AbortSignal => new AbortController().signal;
+
 describe("loadHubPickerGroup: one bounded page", () => {
   let many: SyncWorld;
   const titles = ["paged 0", "paged 1", "paged 2", "paged 3", "paged 4"];
@@ -256,13 +272,30 @@ describe("loadHubPickerGroup: one bounded page", () => {
 
   test("a slow Hub that holds many pages: the page that answered inside the wait is shown, and no further page is asked for", async () => {
     const wire = counted(viaMany);
-    // Each answer comes 40 ms late; five pages of one row would outlast the 150 ms wait, one does not.
+    const wait = new AbortController();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let tellAsked = (): void => {};
+    const asked = new Promise<void>((resolve) => { tellAsked = resolve; });
+    let requests = 0;
+    // The stand-in for a slow Hub: the first page is answered when the test lets it through, and the wait
+    // runs out while the Hub is on a second page.
     const slow: HubSyncFetch = async (input, init) => {
-      await new Promise<void>((resolve) => { setTimeout(resolve, 40); });
+      requests += 1;
+      if (requests > 1) {
+        wire.urls.push(input);
+        wait.abort();
+        return silent(input, init);
+      }
+      tellAsked();
+      await held;
       return wire.fetch(input, init);
     };
 
-    const group = await loadHubPickerGroup(inputFor({ fetch: slow, pageRows: 1, waitMs: 150 }));
+    const pending = loadHubPickerGroup(inputFor({ fetch: slow, pageRows: 1, waitSignal: () => wait.signal }));
+    await asked;
+    release();
+    const group = await pending;
 
     if (group.kind !== "rows") throw new Error(`expected rows, got ${JSON.stringify(group)}`);
     expect(group.rows).toHaveLength(1);
@@ -295,20 +328,18 @@ describe("loadHubPickerGroup: one bounded page", () => {
 });
 
 describe("the caller's signal ends the wait and the restore", () => {
-  const within = async <T>(run: Promise<T>): Promise<{ value: T; elapsed: number }> => {
-    const started = performance.now();
-    const value = await run;
-    return { value, elapsed: performance.now() - started };
-  };
-
-  test("an aborted signal ends the wait for the list at once, long before the bounded wait would", async () => {
+  test("an aborted signal ends the wait for the list, without the bounded wait ending", async () => {
     const caller = new AbortController();
-    setTimeout(() => { caller.abort(); }, 30);
+    const hub = silentHub();
 
-    const { value, elapsed } = await within(loadHubPickerGroup(loadInput(installation(), { fetch: silent, waitMs: 1500, signal: caller.signal })));
+    // The bound never ends and the Hub never answers: only the caller's signal can end this wait.
+    const pending = loadHubPickerGroup(loadInput(installation(), { fetch: hub.fetch, waitSignal: never, signal: caller.signal }));
+    await hub.asked;
+    caller.abort();
 
-    expect(unavailable(value).reason).toBe("cancelled");
-    expect(elapsed).toBeLessThan(700);
+    expect(unavailable(await pending).reason).toBe("cancelled");
+    // The request that was waiting is stopped with it.
+    expect(hub.signals.map((signal) => signal.aborted)).toEqual([true]);
   });
 
   test("a signal that is already aborted asks nothing of the Hub", async () => {
@@ -321,15 +352,28 @@ describe("the caller's signal ends the wait and the restore", () => {
   test("an aborted signal ends a restore that waits for the Hub, and nothing is kept", async () => {
     const reader = installation();
     const caller = new AbortController();
-    setTimeout(() => { caller.abort(); }, 30);
+    const hub = silentHub();
 
-    const { value, elapsed } = await within(restoreFromPicker(restoreInput(reader, randomUUID(), {
-      fetch: silent, timeoutSignal: () => AbortSignal.timeout(1500), signal: caller.signal,
-    })));
+    // No request times out and the Hub never answers: only the caller's signal can end this restore.
+    const pending = restoreFromPicker(restoreInput(reader, randomUUID(), { fetch: hub.fetch, timeoutSignal: never, signal: caller.signal }));
+    await hub.asked;
+    caller.abort();
 
-    expect(value).toMatchObject({ kind: "refused", reason: "cancelled" });
-    expect(elapsed).toBeLessThan(700);
+    expect(await pending).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(hub.signals.map((signal) => signal.aborted)).toEqual([true]);
     expect(existsSync(reader.dataDir)).toBe(false);
+  });
+
+  test("a restore whose signal is already aborted asks nothing of the Hub and keeps nothing", async () => {
+    const source = await uploaded(installation(), "picker stopped before it began");
+    const reader = installation();
+    const wire = syncWire(w.h);
+
+    const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { fetch: wire.fetch, signal: AbortSignal.abort() }));
+
+    expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(wire.log).toEqual([]);
+    expect(sessionsOf(reader)).toEqual([]);
   });
 
   test("a restore whose signal is aborted after the download writes no session", async () => {

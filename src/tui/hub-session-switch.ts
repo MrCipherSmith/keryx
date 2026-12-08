@@ -47,6 +47,11 @@ export interface ChooseSessionWithHubInput {
   notify: (text: string) => void;
   /** The longest the Hub's list is waited for; the picker's own bound when not given. */
   waitMs?: number;
+  /**
+   * The signal that ends the wait for the Hub's list; the picker's own timer when not given. A test passes one it
+   * fires itself, or never fires. The bound of a restore's requests is `checkout.timeoutSignal`.
+   */
+  waitSignal?: (milliseconds: number) => AbortSignal;
 }
 
 /**
@@ -65,6 +70,7 @@ export async function chooseSessionWithHub(input: ChooseSessionWithHubInput): Pr
     ...input.checkout,
     ...(signal !== undefined ? { signal } : {}),
     ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}),
+    ...(input.waitSignal !== undefined ? { waitSignal: input.waitSignal } : {}),
   }).then((loaded) => {
     group = loaded;
     return loaded;
