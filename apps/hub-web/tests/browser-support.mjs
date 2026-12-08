@@ -328,6 +328,17 @@ async function runLibraryFixture() {
       rmSync(directory, { recursive: true, force: true });
     }
   };
+  // Registered as soon as there is something to remove, so a start that is ended early (SIGINT/SIGTERM before the
+  // fixture is ready) still stops what exists by then and removes its files. `release` tolerates a Hub and an edge
+  // that are not created yet.
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void release().then(() => process.exit(0), () => process.exit(1));
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
   try {
     const signing = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const assertion = (subject, email) => {
@@ -420,14 +431,6 @@ async function runLibraryFixture() {
     await release();
     throw error;
   }
-  let stopping = false;
-  const stop = () => {
-    if (stopping) return;
-    stopping = true;
-    void release().then(() => process.exit(0), () => process.exit(1));
-  };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
   await new Promise(() => {});
 }
 

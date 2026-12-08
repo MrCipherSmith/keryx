@@ -18,8 +18,10 @@ import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from
  *
  * AC5: private by default is enforced by the Hub on this path, and a refusal for
  * a private session is the answer for an identifier that does not exist.
- * AC6: a synced session outlives its live share: the live shell leaves the live
- * list, the library still lists the session and still returns its archive.
+ * AC6 (partial): a stored session stays listed and readable regardless of any live
+ * share of the project: the live shell leaves the live list, the library still lists
+ * the session and still returns its archive. AC-32 is not proven here: the live shell
+ * and the stored session are unrelated objects in this phase.
  */
 
 type Reader = { name: string; call: Web };
@@ -103,14 +105,18 @@ const code = (a: Answer): string => `${a.status} ${a.body.error?.code ?? "ok"}`;
 const READ_AND_OWNER_ROUTES = ["list", "get", "archive", "context", "visibility", "delete"] as const;
 type RouteName = (typeof READ_AND_OWNER_ROUTES)[number];
 
-/** One route for one session id, as the library page calls it. `visibility` always asks for the opposite of "private" so a wrongly allowed call would change state. */
-function route(web: Web, name: RouteName, id: string): Promise<Answer> {
+/**
+ * One route for one session id, as the library page calls it. The visibility route asks for `wanted`
+ * ("project" unless told otherwise): a caller that targets a session already shared as "project" passes
+ * "private", so a wrongly allowed call would change state and the `ownerView` check after it would show it.
+ */
+function route(web: Web, name: RouteName, id: string, wanted: "private" | "project" = "project"): Promise<Answer> {
   const path = {
     list: syncedSessionsPath(projectId), get: syncedSessionPath(projectId, id), archive: syncedSessionArchivePath(projectId, id),
     context: syncedSessionContextPath(projectId, id), visibility: syncedSessionVisibilityPath(projectId, id), delete: syncedSessionPath(projectId, id),
   }[name];
   const method = name === "visibility" ? "POST" : name === "delete" ? "DELETE" : "GET";
-  const body = name === "visibility" ? ({ visibility: "project" } satisfies SetVisibilityRequest) : undefined;
+  const body = name === "visibility" ? ({ visibility: wanted } satisfies SetVisibilityRequest) : undefined;
   return web(path, method, body).then(answer);
 }
 const listed = async (web: Web, id: string): Promise<boolean> => (await route(web, "list", id)).body.sessions!.some((session) => session.id === id);
@@ -160,7 +166,7 @@ describe("AC5: another signed-in person on the browser path", () => {
     for (const name of ["get", "archive", "context"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 200 ok`);
     expect((await route(otherWeb, "archive", id)).body.lines).toHaveLength(2);
 
-    for (const name of ["visibility", "delete"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 403 not-owner`);
+    for (const name of ["visibility", "delete"] as const) expect(`${name}: ${code(await route(otherWeb, name, id, "private"))}`).toBe(`${name}: 403 not-owner`);
     // Neither refused call changed anything.
     expect(await ownerView(id)).toEqual({ visibility: "project", archiveLines: 2 });
   });
@@ -180,6 +186,12 @@ describe("AC5: another signed-in person on the browser path", () => {
     expect((await ownerWeb(syncedSessionPath(projectId, id), "DELETE")).status).toBe(200);
     expect(await listed(otherWeb, id)).toBe(false);
     for (const name of ["get", "archive", "context"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 404 not-found`);
+    // The other person's refused delete and visibility change on the tombstone are answered as for a missing identifier ...
+    for (const name of ["delete", "visibility"] as const) expect(`${name}: ${code(await route(otherWeb, name, id, "private"))}`).toBe(`${name}: 404 not-found`);
+    // ... and revive nothing: the owner still reads the tombstone and the session is not listed for the owner.
+    for (const name of ["get", "archive", "context"] as const) expect(`owner ${name}: ${code(await route(ownerWeb, name, id))}`).toBe(`owner ${name}: 410 session-deleted`);
+    expect(await listed(ownerWeb, id)).toBe(false);
+    expect(await listed(otherWeb, id)).toBe(false);
   });
 
   test("a request without the person's cookie is not a reader of a private session either", async () => {
@@ -199,7 +211,7 @@ describe("AC5: the bootstrap browser session and an agent token are readers of a
       expect(await listed(call, id)).toBe(true);
       for (const route_ of ["get", "archive", "context"] as const) expect(`${name} ${route_}: ${code(await route(call, route_, id))}`).toBe(`${name} ${route_}: 200 ok`);
       expect((await route(call, "archive", id)).body.lines).toHaveLength(2);
-      for (const route_ of ["visibility", "delete"] as const) expect(`${name} ${route_}: ${code(await route(call, route_, id))}`).toBe(`${name} ${route_}: 403 not-owner`);
+      for (const route_ of ["visibility", "delete"] as const) expect(`${name} ${route_}: ${code(await route(call, route_, id, "private"))}`).toBe(`${name} ${route_}: 403 not-owner`);
     }
     expect(await ownerView(id)).toEqual({ visibility: "project", archiveLines: 2 });
   });
@@ -265,8 +277,12 @@ async function onlineMachine(): Promise<{ machineId: string; secret: string; clo
   return { ...machine, close: () => { socket.close(); void server.stop(true); } };
 }
 
-describe("AC6: a synced session outlives its live share", () => {
-  test("the live shell is listed while shared and gone once ended, and the synced session is still listed with its archive", async () => {
+describe("AC6: a stored session is independent of the live shares of its project", () => {
+  // This does NOT prove AC-32 (a live-shared session with sync on, once ended, stays readable in the library).
+  // The live shell shared below and the stored session read afterwards are two unrelated objects: no link
+  // between a live shell and its stored copy exists in this phase. Proving AC-32 needs one session that is
+  // both live-shared and synced, end to end (planned with P6, which gives a live share a Hub session id).
+  test("a stored session stays listed and readable whether or not a live shell of the project is shared or ended", async () => {
     const { id } = await seed("project");
     const machine = await onlineMachine();
     try {

@@ -2,7 +2,8 @@
  * catalogs and cannot follow the code by itself, so some of the facts it relies on are pinned
  * here against the running Hub: the roles of people, the identity behind a shared token, and that an agent credential or a
  * bare token gets no session read. What is stored, what a machine credential reads and where a shared shell is held were
- * checked by reading the code and are not pinned. */
+ * checked by reading the code and are not pinned. The synced session library adds pins for who reads a private or a
+ * project-visible synced session and for the stored text of synced history (the last test of this file). */
 import { describe, expect, test } from "bun:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,10 +19,12 @@ import { bearer, createSyncHarness } from "./session-sync/hub-harness.test-suppo
 
 const STATEMENT = "The data access statement of the web application relies on this fact. If the change is intended, correct `dataAccess.statements` in " +
   "apps/hub-web/src/i18n/common.en.ts and apps/hub-web/src/i18n/common.ru.ts first, then this test.";
+const LIBRARY_STATEMENT = "The texts about the synced session library rely on this fact. If the change is intended, correct `dataAccess.statements` in " +
+  "apps/hub-web/src/i18n/common.en.ts and common.ru.ts, `access` and `shareConfirm` in apps/hub-web/src/i18n/library.en.ts and library.ru.ts first, then this test.";
 /** Runs the assertions and, when one fails, says which texts depend on the fact. */
-async function pinned(fact: string, assertions: () => void | Promise<void>): Promise<void> {
+async function pinned(fact: string, assertions: () => void | Promise<void>, statement: string = STATEMENT): Promise<void> {
   try { await assertions(); } catch (cause) {
-    throw new Error(`${fact}\n${STATEMENT}\n${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    throw new Error(`${fact}\n${statement}\n${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
 }
 
@@ -96,6 +99,7 @@ const READERS: readonly Reader[] = ["another person", "shared operator token", "
  * sessions of the owner (one private, one visible to the project) whose lines carry a marker text. */
 async function withSyncedHub(run: (hub: {
   readers: Record<Reader, Record<string, string>>;
+  owner: Record<string, string>;
   read(route: "get" | "archive" | "context", id: string, headers: Record<string, string>): Promise<Response>;
   marker: string;
   sessions: { private: string; project: string };
@@ -145,6 +149,7 @@ async function withSyncedHub(run: (hub: {
     const sessions = { private: await seed("private"), project: await seed("project") };
     const paths = { get: syncedSessionPath, archive: syncedSessionArchivePath, context: syncedSessionContextPath };
     await run({
+      owner: ownerHeaders,
       readers: {
         "another person": bearer(memberToken.value), "shared operator token": bearer(h.config.operatorToken), "shared reviewer token": bearer(reviewerToken),
         "bootstrap agent": bearer(h.config.agentToken), "named agent": bearer(namedAgentToken),
@@ -165,7 +170,14 @@ describe("facts behind the sentences about the synced session library", () => {
           expect([reader, route, response.status]).toEqual([reader, route, 404]);
           expect(text).not.toContain(hub.marker);
         }
-    })));
+      // The owner, with the personal token the sessions were synced with, reads all three and gets the text.
+      for (const route of ["get", "archive", "context"] as const) {
+        const response = await hub.read(route, hub.sessions.private, hub.owner);
+        const text = await response.text();
+        expect(["owner", route, response.status]).toEqual(["owner", route, 200]);
+        if (route !== "get") expect(text).toContain(hub.marker);
+      }
+    }, LIBRARY_STATEMENT)));
 
   test("a project-visible synced session is read by everyone who can open the project, a shared token and an agent included", () =>
     withSyncedHub((hub) => pinned("A synced session visible to the project is readable by another person, shared tokens and agents of that project.", async () => {
@@ -176,12 +188,12 @@ describe("facts behind the sentences about the synced session library", () => {
           expect([reader, route, response.status]).toEqual([reader, route, 200]);
           if (route !== "get") expect(text).toContain(hub.marker);
         }
-    })));
+    }, LIBRARY_STATEMENT)));
 
   test("synced history is stored as plain text in the Hub database, private sessions included", () =>
     withSyncedHub((hub) => pinned("Synced rows are stored without application-level encryption: the Hub database file holds them as readable text.", () => {
       const bytes = hub.databaseBytes();
       expect(bytes).toContain(`private ${hub.marker}`);
       expect(bytes).toContain(`project ${hub.marker}`);
-    })));
+    }, LIBRARY_STATEMENT)));
 });

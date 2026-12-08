@@ -770,7 +770,7 @@ async function runCell(id) {
     const retry = region.getByRole("button", { name: C.retry, exact: true });
     const offered = await retry.waitFor({ timeout: 15000 }).then(() => true, () => false);
     const libraryOfflineText = (await region.textContent()) ?? "";
-    expect("offline, the library says the sessions could not be loaded, names the connection error and offers Retry", offered && libraryOfflineText.includes(Lib.loadFailed) && libraryOfflineText.includes(C.errors["network-error"]), { retryOffered: offered, loadFailed: libraryOfflineText.includes(Lib.loadFailed), connectionError: libraryOfflineText.includes(C.errors["network-error"]), loading: libraryOfflineText.includes(C.loading), online: await view.evaluate(() => window.navigator.onLine) });
+    expect("offline, the library says the sessions could not be loaded, names the connection error and offers Retry", offered && libraryOfflineText.includes(Lib.loadFailed) && libraryOfflineText.includes(Lib.errors["network-error"]), { retryOffered: offered, loadFailed: libraryOfflineText.includes(Lib.loadFailed), connectionError: libraryOfflineText.includes(Lib.errors["network-error"]), loading: libraryOfflineText.includes(C.loading), online: await view.evaluate(() => window.navigator.onLine) });
     check("offline, no session is shown", (await rows.count()) === 0 && Object.values(S).every((session) => !libraryOfflineText.includes(session.title)), await rows.count());
     await libraryScreen("library-offline");
     if (offered) await measured(retry, C.retry);
@@ -779,11 +779,16 @@ async function runCell(id) {
       if (new URL(request.url()).pathname === collection) listRequests.push(Date.now());
     });
     await libraryContext.setOffline(false);
-    // The page may read the list again by itself once it is back online, which takes Retry away before it is pressed.
+    // Decision: the library does not read the list again by itself when the connection returns; Retry does. So a
+    // short wait after the return must show no list request, and the press of Retry must be followed by one.
+    await view.waitForTimeout(1000);
+    const requestsBeforeRetry = listRequests.length;
     const pressedAt = offered && (await retry.click({ timeout: 5000 }).then(() => Date.now(), () => null));
     await rowOf(S.long).waitFor({ timeout: 20000 });
-    cell.measured.library.backOnline = { retryPressed: !!pressedAt, listRequests: listRequests.length, requestsAfterRetry: pressedAt ? listRequests.filter((at) => at >= pressedAt - 50).length : 0 };
-    expect("back online, Retry was pressed and the list was asked for again", !!pressedAt && listRequests.length > 0, cell.measured.library.backOnline);
+    const requestsAfterRetry = listRequests.length - requestsBeforeRetry;
+    cell.measured.library.backOnline = { retryPressed: !!pressedAt, listRequests: listRequests.length, requestsBeforeRetry, requestsAfterRetry };
+    expect("back online, Retry was pressed and the list was asked for after the press", !!pressedAt && requestsAfterRetry > 0, cell.measured.library.backOnline);
+    expect("back online, the list was not asked for again before Retry was pressed", requestsBeforeRetry === 0, cell.measured.library.backOnline);
     check("back online, the list is loaded and the error is gone", (await rows.count()) === 3 && (await retry.count()) === 0, { rows: await rows.count(), retry: await retry.count() });
     await libraryScreen("library-online-again");
     current.status = current.assertions.every((a) => a.ok) ? "passed" : "failed";
