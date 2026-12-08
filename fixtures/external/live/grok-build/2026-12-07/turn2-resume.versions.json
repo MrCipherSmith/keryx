@@ -1,0 +1,17 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "-r",
+    "<session id of turn1-ok>"
+  ],
+  "prompt": "What was the code word I asked you to remember? Do not use any tools. Reply with only the word.",
+  "notes": "Second turn, same directory, resumed with -r: the answer PELICAN shows the first turn is remembered. Exit 0, empty stderr."
+}

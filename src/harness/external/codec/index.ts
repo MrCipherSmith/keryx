@@ -19,6 +19,7 @@ import type { ExternalAgentCodec } from "../types";
 import { antigravityCliCodec } from "./antigravity-cli";
 import { claudeCliCodec } from "./claude-cli";
 import { codexCliCodec } from "./codex-cli";
+import { grokBuildCodec } from "./grok-build";
 
 /**
  * Every shipped codec, in registry order.
@@ -27,7 +28,7 @@ import { codexCliCodec } from "./codex-cli";
  * list available agents, and a test that pins registry/codec agreement, both
  * need the set rather than a lookup.
  */
-export const EXTERNAL_CODECS: readonly ExternalAgentCodec[] = [codexCliCodec, claudeCliCodec, antigravityCliCodec];
+export const EXTERNAL_CODECS: readonly ExternalAgentCodec[] = [codexCliCodec, claudeCliCodec, antigravityCliCodec, grokBuildCodec];
 
 /**
  * The codec for one dispatch id, or `undefined` when no codec ships for it.

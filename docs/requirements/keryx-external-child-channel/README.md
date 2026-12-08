@@ -1,5 +1,5 @@
 # Keryx External Child Channel
-Version: 0.4.1
+Version: 0.6.0
 
 ## Purpose
 
@@ -15,8 +15,8 @@ envelope. keryx continues a healthy child by itself and hands a turn to the
 parent only when the child is done, needs context, is blocked, or shows a
 loop or drift.
 
-Each child runs **headless**, one turn at a time, in **its own git worktree**,
-and its permission requests are decided by **keryx's own gate**. In Keryx
+Each child runs **headless**, one turn at a time, in **its own git worktree**.
+A child makes no commit: **keryx commits its work after every turn**. Its permission requests are decided by **keryx's own gate**. In Keryx
 Desktop a child is shown as a subagent of the session: in the session tree and
 in the Subagents tab, with its feed.
 
@@ -29,20 +29,20 @@ instances across a clone.
 **Draft — not implemented.** Nothing in this package exists in code. Every
 tool, ACP method, config key and limit named here is proposed.
 
-Facts the design depends on that are not verified yet. They are the first
-implementation step (P0 in [specification.md](specification.md) §12):
+The facts the design depends on were checked in the first wave of the
+implementation plan, on the installed CLIs and on `main`:
 
-- whether a headless `claude` can hand its permission requests to keryx;
-- whether `codex mcp-server` can take a second turn in one thread;
-- how a turn that keryx starts by itself (a wake) is begun over ACP;
-- whether a worktree made by the shared mechanism has the project's Metaproject
-  when `.metaproject` is not tracked by git;
-- Grok Build's real headless flags and event format (its own documents
-  disagree, and keryx has no adapter for it);
-- what `agy` can do in a headless turn without an approval;
-- how reliably each agent produces a report that validates, and for which of
-  them the CLI can enforce the schema;
-- which stored review counts as covering merged child work.
+| Agent | Confirmed on | Resumes a session | Tier in this version |
+|---|---|---|---|
+| `claude` | 2.1.332 | yes | gated |
+| `codex` | 0.169.0 | yes | gated over `codex app-server`; read-only until this version is verified for writing |
+| `agy` | 1.5.15 | yes | restricted, with `--mode accept-edits` |
+| Grok Build | 1.0.104 | yes | restricted; a gated path over ACP is planned later |
+
+Still open: what codex 0.169.0's sandbox allows beyond the workspace, whether
+`grok` needs `--trust` in a worktree of this repository, how long `claude` and
+`codex` wait for an unanswered permission request, and whether the project's
+commit hooks run on a turn commit (OQ-13 to OQ-16 of the specification).
 
 ## Document index
 
@@ -77,6 +77,8 @@ In scope for v1:
 - headless turns continued by the vendor's own session resume;
 - a git worktree and branch of its own for every child, made by the shared
   worktree mechanism (`src/worktree/`);
+- one commit by keryx on the child's branch after every turn that changed
+  files, for every agent;
 - a child's permission requests decided by keryx's gate, or a restricted child
   where the agent cannot hand them over;
 - parent to child: follow-up message, stop, list, wait;
@@ -95,6 +97,7 @@ In scope for v1:
 - A second level: a child cannot start children.
 - Input into a running turn. A message starts the next turn.
 - Publishing by a child, in any permission mode.
+- A child committing or changing git history by itself.
 - keryx merging a child's branch by itself, and force-removing a worktree.
 - A money budget for children. Cost is reported where the agent reports it.
 - An OS sandbox around a child's commands in this version.
