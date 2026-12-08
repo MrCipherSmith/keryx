@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
 import { App, queryClient } from "../src/app/App";
 import { navigate } from "../src/app/navigation";
@@ -14,9 +14,11 @@ import {
   deferred,
   failure,
   fakeHub,
+  goOffline,
   mountLibrary,
   owner,
   reply,
+  restoreConnection,
   session,
   shared,
 } from "./session-library-support";
@@ -39,6 +41,7 @@ beforeEach(async () => {
   localStorage.clear();
   await act(() => i18n.changeLanguage("en"));
 });
+afterEach(restoreConnection);
 
 describe("session library: the list", () => {
   test("shows exactly the sessions the Hub lists, each with title, owner, visibility, machine, synced time and git state", async () => {
@@ -569,6 +572,110 @@ describe("session library: owner controls", () => {
         "DELETE /hub/v1/projects/p%2F1/synced-sessions/a%2Fb%20c",
       ]),
     );
+  });
+});
+
+describe("session library: without a connection", () => {
+  const listReads = /synced-sessions\?/;
+  const sessionReads = /synced-sessions\/s-mine$/;
+  const retry = () => screen.getByRole("button", { name: "Retry" });
+
+  test("opened offline, the list shows the connection error with Retry; Retry fails again while offline and loads the list once online", async () => {
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    mountLibrary(owner, { syncedSessionId: "s-theirs" });
+    await screen.findByRole("heading", { level: 1, name: "Release notes" });
+    const backOnline = goOffline(hub);
+    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
+    expect(await screen.findByText(/The sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(screen.queryAllByTestId(/^synced-session-/)).toHaveLength(0);
+    expect(hub.count("GET", listReads)).toBe(1);
+
+    fireEvent.click(retry());
+    await waitFor(() => expect(hub.count("GET", listReads)).toBe(2));
+    await waitFor(() => expect(retry()).toBeEnabled());
+    expect(screen.getByText(/The sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+
+    backOnline();
+    fireEvent.click(retry());
+    expect(await screen.findByRole("button", { name: "Refactor the parser" })).toBeInTheDocument();
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+    expect(hub.count("GET", listReads)).toBe(3);
+  });
+
+  test("offline, a further list page fails beside its control with the loaded rows kept, and loads once online", async () => {
+    const hub = fakeHub({ sessions: [session("a"), session("b"), session("c")], listPage: 2 });
+    mountLibrary(owner);
+    await screen.findByTestId("synced-session-b");
+    const backOnline = goOffline(hub);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findByText(/More sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^synced-session-/)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
+    backOnline();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByTestId("synced-session-c");
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+  });
+
+  test("a session opened offline shows the connection error with Retry; Retry fails again while offline and loads the session once online", async () => {
+    const hub = fakeHub({ sessions: [mine] });
+    mountLibrary(owner);
+    const open = await screen.findByRole("button", { name: "Refactor the parser" });
+    const backOnline = goOffline(hub);
+    fireEvent.click(open);
+    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(hub.count("GET", sessionReads)).toBe(1);
+
+    fireEvent.click(retry());
+    await waitFor(() => expect(hub.count("GET", sessionReads)).toBe(2));
+    await waitFor(() => expect(retry()).toBeEnabled());
+    expect(screen.getByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+
+    backOnline();
+    fireEvent.click(retry());
+    expect(await screen.findByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument());
+  });
+
+  test("a visibility change attempted offline ends as result unknown, with the re-read failing in sight and the control released", async () => {
+    const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    const group = await screen.findByRole("group", { name: "Who can read this session" });
+    const reads = hub.count("GET", sessionReads);
+    goOffline(hub);
+    fireEvent.click(within(group).getByRole("button", { name: "Only me" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/The visibility could not be changed\..*\(network-error\)/);
+    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
+    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(hub.count("GET", sessionReads)).toBe(reads + 1);
+    expect(within(group).getByRole("button", { name: "Project" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "Only me" })).toBeEnabled();
+    await waitFor(() => expect(retry()).toBeEnabled());
+  });
+
+  test("a delete attempted offline ends as result unknown, with the re-read of the session and of the list failing and the control released", async () => {
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    const page = mountLibrary(owner);
+    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
+    const reads = hub.count("GET", sessionReads);
+    const lists = hub.count("GET", listReads);
+    const backOnline = goOffline(hub);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/The session could not be deleted\..*\(network-error\)/);
+    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
+    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(hub.count("GET", sessionReads)).toBe(reads + 1);
+    await waitFor(() => expect(hub.count("GET", listReads)).toBe(lists + 1));
+    expect(page.location().syncedSessionId).toBe("s-mine");
+    expect(screen.getByRole("button", { name: "Delete from the Hub" })).toBeEnabled();
+
+    backOnline();
+    fireEvent.click(retry());
+    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
   });
 });
 

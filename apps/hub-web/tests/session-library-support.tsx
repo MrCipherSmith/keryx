@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { vi } from "vitest";
 import type {
   SessionLine,
@@ -148,6 +148,31 @@ export function fakeHub(seed: {
     return (await hub.intercept?.(call)) ?? answer(call);
   });
   return Object.assign(hub, { spy, answer });
+}
+
+/**
+ * The browser loses its connection, as a mounted page sees it: `navigator.onLine` turns false, the
+ * window hears `offline`, and every request fails the way fetch does without a network. Returns the
+ * way back online. The requests still count in `hub.calls`: they were attempted.
+ */
+export function goOffline(hub: { intercept: Intercept | undefined }) {
+  const onLine = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  const answered = hub.intercept;
+  hub.intercept = () => {
+    throw new TypeError("Failed to fetch");
+  };
+  act(() => void window.dispatchEvent(new Event("offline")));
+  if (onlineManager.isOnline()) throw new Error("no mounted page heard the offline event: mount the library before going offline");
+  return () => {
+    onLine.mockReturnValue(true);
+    hub.intercept = answered;
+    act(() => void window.dispatchEvent(new Event("online")));
+  };
+}
+
+/** The query library keeps the connection state for the whole test file; a test that went offline must not leave it so. */
+export function restoreConnection() {
+  onlineManager.setOnline(true);
 }
 
 /** A reply the test releases later. */

@@ -10,10 +10,20 @@ import { libraryKeys, listSessions, readArchivePage, readSession, type SessionRe
 
 type ListPages = InfiniteData<ListSyncedSessionsResponse, string | undefined>;
 
+/**
+ * Every read of the library sends its request whatever the browser reports about the connection.
+ * By default the query library holds a read back while the browser is offline: it then neither
+ * loads nor fails, and the page has no error and no Retry to show. Sent, the request fails as a
+ * connection error and reaches the states the page has for a failed read. With this mode the query
+ * library also does not read again by itself when the connection returns: Retry does.
+ */
+const ATTEMPT_OFFLINE = { networkMode: "always" } as const;
+
 /** The sessions the Hub lists for the caller in this project, page by page, in the Hub's order. */
 export function useSyncedSessionList(projectId: string) {
   const { scopeKey } = useHub();
   return useInfiniteQuery({
+    ...ATTEMPT_OFFLINE,
     queryKey: libraryKeys.list(scopeKey, projectId),
     queryFn: ({ pageParam, signal }) => listSessions(projectId, pageParam, signal),
     initialPageParam: undefined as string | undefined,
@@ -35,6 +45,7 @@ export function listedSessions(pages: readonly ListSyncedSessionsResponse[]): Sy
 export function useSyncedSession(projectId: string, sessionId: string) {
   const { scopeKey } = useHub();
   return useQuery({
+    ...ATTEMPT_OFFLINE,
     queryKey: libraryKeys.session(scopeKey, projectId, sessionId),
     queryFn: ({ signal }) => readSession(projectId, sessionId, signal),
   });
@@ -46,6 +57,7 @@ export function useSessionArchive(projectId: string, sessionId: string) {
   const client = useQueryClient();
   const queryKey = libraryKeys.archive(scopeKey, projectId, sessionId);
   const query = useInfiniteQuery({
+    ...ATTEMPT_OFFLINE,
     queryKey,
     queryFn: ({ pageParam, signal }) => readArchivePage(projectId, sessionId, pageParam, signal),
     initialPageParam: 0,

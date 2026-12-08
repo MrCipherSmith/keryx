@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
 import { formatDate } from "../src/i18n/format";
 import { resetClient } from "../src/api/client";
@@ -10,9 +10,11 @@ import {
   deferred,
   failure,
   fakeHub,
+  goOffline,
   mountLibrary,
   owner,
   reply,
+  restoreConnection,
   session,
 } from "./session-library-support";
 
@@ -44,6 +46,7 @@ beforeEach(async () => {
   localStorage.clear();
   await act(() => i18n.changeLanguage("en"));
 });
+afterEach(restoreConnection);
 
 describe("stored lines to transcript entries", () => {
   const entries = toTranscriptEntries(3, lines.map((line, seq) => ({ seq, line })));
@@ -241,6 +244,44 @@ describe("session library: the transcript of an open session", () => {
     expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
     expect(hub.calls.filter((call) => call.url.includes("fromSeq=200")).length).toBe(2);
     expect(hub.count("GET", /synced-sessions\/s-open$/)).toBe(1);
+  });
+
+  test("offline, a further archive page fails beside its control with the lines kept; again while still offline, and loads once online", async () => {
+    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(250) } });
+    mountLibrary(owner, { syncedSessionId: "s-open" });
+    await screen.findByText("line 199");
+    const backOnline = goOffline(hub);
+    const pageReads = () => hub.calls.filter((call) => call.url.includes("fromSeq=200")).length;
+    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
+    expect(await screen.findByText(/More of the transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(within(transcript()).getAllByRole("listitem")).toHaveLength(200);
+    expect(pageReads()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
+    await waitFor(() => expect(pageReads()).toBe(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show more lines" })).toBeEnabled());
+    expect(screen.getByText(/More of the transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+
+    backOnline();
+    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
+    await screen.findByText("line 249");
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+    expect(screen.getByText("line 0")).toBeInTheDocument();
+  });
+
+  test("offline, the first archive page of a session that is already read shows the connection error with Retry", async () => {
+    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(2) } });
+    const page = mountLibrary(owner, { syncedSessionId: "s-open" });
+    await screen.findByText("line 1");
+    const backOnline = goOffline(hub);
+    // The transcript's own reload drops the loaded pages and reads from the first line again.
+    await act(() => page.client.resetQueries({ queryKey: [1, "synced-session-archive", "p1", "s-open"] }));
+    expect(await screen.findByText(/The transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(screen.queryByText("line 1")).not.toBeInTheDocument();
+    backOnline();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("line 1")).toBeInTheDocument();
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
   });
 
   test("a failed first archive page shows the cause under the session and retries", async () => {
