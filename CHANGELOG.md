@@ -5,11 +5,35 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.70] - 2026-12-08
+
+**Keryx Desktop 0.2.34** bundles Keryx CLI 0.4.70.
+
+### Added
+
+- **Managed external agents (experimental).** In a Keryx Desktop session the agent can start up to ten external agents (`claude`, `codex`, `agy`, Grok Build) as managed children with `spawn_subagent` and `runtime.managed: true`, keep working while they run, and send each a follow-up (`child_send`), wait for them (`child_wait`), list them (`child_list`) or stop one (`child_stop`). In Keryx Desktop it is on by default: it is off only when `externalAgents.enabled` is set to `false` (`/external-agents off`). A managed start is refused in `ask` mode, so it needs a session in `trust` or `auto`. It has run end to end with real `claude`, `codex` and Grok Build children through a script client; it has not yet been run in the Desktop application, and `agy` has not been run as a child. (#1392, #1401, #1404, #1405, #1409, #1410, #1412)
+- A managed child runs headless, one turn at a time, in its own git worktree and branch. It is started with a structured brief and ends every turn with a structured report; keryx adds what it measured itself and continues a healthy child without involving the parent. A turn reaches the parent when the child is done, has questions, is blocked, failed, changed nothing for several turns, or repeated itself. An idle parent is woken for it, up to the automatic wake limit. (#1392, #1401, #1405)
+- keryx commits a managed child's work after every turn that changed files, one commit per turn on the child's branch, after a secret check. The commit holds only the child's own changes, names no agent, and runs none of the project's commit hooks. The parent merges a child's branch with its own git commands. (#1401, #1410, #1413)
+- A managed child's permission requests are decided by keryx. `claude` and `codex` children ask keryx for each command, and a request that needs you appears in Desktop with the child's name. `agy` and Grok Build children can read and edit files in their worktree and run no command that changes anything. No child can publish (`git push`, releases, package publishing), write git history, or touch a path outside its worktree, in any permission mode. A `codex` child writes its worktree on the write-verified versions and on 0.169.0, and is read-only on any other version. (#1404, #1413)
+- After the parent merges a child's branch, a publish command needs your approval in every permission mode, `auto` included, until a pull-request review covers the merged commits. (#1409)
+- Desktop shows a managed child in the session tree with its name, permission tier and branch state. The Subagents tab shows its brief, its last report as a criteria table, signals, turns and feed, with a message box, a stop button, older feed entries on request and "Continue in terminal" for a stopped child. (#1400, #1411)
+- Grok Build is a registered external agent, `grok-build`. (#1393)
+- `keryx worktree create` and `prepare` bind every worktree to the project's Metaproject. A project that does not track `.metaproject` gets a copy of the main checkout's instructions, refreshed on each `prepare`; working state such as reviews and data is never copied. `keryx worktree create <name> --detach --base <commit>` checks out one commit with no branch. (#1389)
+- `keryx review checkouts` lists what a checkout removal cut off under an earlier version left behind, including one with only a few files or only directories. `--remove --include-remnants` deletes such a remnant; nothing else does. (#1402, #1408)
+
+### Changed
+
+- `spawn_subagent` refuses a `cwd` in a worktree of this repository that has no Metaproject when the project has one, and names the fix. (#1389)
+
 ### Fixed
 
 - A reply that Anthropic cuts off at the output-token limit before any tool call no longer ends the turn as if it were finished. The shell prints `[output limit]` and asks the model to carry on in smaller steps, at most twice in a row. After that a `[warning]` says the reply was not completed and names the setting to raise. At the round limit there is no nudge, only the warning. (#1390, #1395)
 - Claude models with adaptive thinking get room for thinking on top of the output budget, so thinking no longer uses up the budget before the answer starts. The room never raises the request above 24192 output tokens and is not added to a budget of 1024 or less. (#1390, #1395)
 - In `auto` mode, when a question from the model is answered without asking you, the model is told to carry on with that choice instead of repeating the question in its reply, and to name it in its final report as a choice you can overrule. (#1390)
+- A review of a pull request merged at the reviewed commit can be published as a Comment, from Desktop and from the session. Approve and Request changes stay refused there. (#1388)
+- A session's current review round stays pinned while it needs you, the Reviews list no longer shows one round twice, and the managed-review reminder no longer fires for another session's review. (#1388)
+- When a project directory is shared with another machine, the daily checkout removal is no longer run a second time because the first machine's process looked gone. (#1408)
+- The agent no longer refuses to call a tool that takes no input. (#1410)
 
 ## [0.4.69] - 2026-12-05
 
