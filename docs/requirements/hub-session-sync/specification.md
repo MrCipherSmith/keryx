@@ -697,7 +697,15 @@ Known limits.
   one process; two processes were not tried.
 - The origin note of an earlier restore is recognised on replay only when the
   whole line is what this version writes. A note written with other wording is
-  shown as a message of the person.
+  shown as a message of the person; so is a record line whose value sat at the
+  length bound and grew when the upload masked part of it.
+- The check bounds each note line, not how many such lines a restored history
+  holds: many builder-shaped record lines are all kept out of the replay and all
+  sent to the model, quoted as data.
+- A line with the system role that came with a restore is accepted, not shown
+  on replay, and sent to the model as it is. This was run with the fixture
+  provider only. It is the widest open route for text of another member to reach
+  the model unseen, and should be closed before this feature is released.
 - A title the store derives from the first line is cleaned of control and
   format characters. A Hub title the store would replace (`New session`,
   `Untitled session`, a delegate prefix) is not kept: the restored session is
