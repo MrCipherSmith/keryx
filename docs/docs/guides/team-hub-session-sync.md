@@ -198,6 +198,11 @@ the connection names. Run the commands at the top level of the checkout.
    keryx sessions pull <hub-session-id>
    ```
 
+   Instead of a Hub session id you can give a local session of this checkout that
+   was synced: its id, the short form the listing prints, or a unique prefix. An
+   identifier that fits several local sessions is refused, and the message names
+   them; give the full identifier of one.
+
    Keryx downloads the history, checks that it arrived whole, and creates a new
    local session with a new identifier. It prints how many lines came, how many
    tool outputs were withheld, and a comparison of the repository the session
@@ -236,8 +241,13 @@ and the current one, and the recorded repository, branch, commit and
 uncommitted-changes flag beside the current ones. It says that file paths and
 tool outputs of the earlier conversation describe the other machine, that
 withheld outputs and reasoning did not come along, and, when it applies, that
-earlier tool rounds are given as text. Values taken from the Hub are quoted in
-the note and marked as recorded data. Only a turn that you start takes the note;
+earlier tool rounds are given as text. The note is two lines of the history: first
+the Hub's record, with its values quoted and marked as recorded data, then a
+notice written by Keryx that refers back to it. Every text taken from the Hub
+(title, machine label, paths, remote, branch, commit) is reduced to one line of
+printable text of a bounded length when the session is restored, and escaped
+where Keryx prints it. In the desktop application and other agent-server
+clients the note is not replayed as a message of yours. Only a turn that you start takes the note;
 if Keryx stops between taking the note and sending the turn, the note is lost
 and is not repeated.
 
@@ -275,7 +285,8 @@ keryx sessions forget <id>
 It asks first, and says the Hub copy is removed, your local session stays, sync
 stops for it and this cannot be undone. Outside a terminal it needs `--yes`.
 When the local record already says the Hub copy was deleted, the command reports
-`already deleted`.
+`already deleted`. While the session is being uploaded, the command refuses with
+`upload-in-progress` and deletes nothing; try again in a moment.
 
 ### A restored session syncs as a new session
 
@@ -294,12 +305,21 @@ desktop application shows the group below its local groups. Choose a row to
 restore it and continue in the new session. If the repository differs, you are
 asked before anything is created.
 
+A picker asks the Hub for one page of 50 sessions. When the Hub holds more, a
+line under the rows says so and names `keryx sessions list --hub`, which reads
+the whole list. The line-mode shell lists at most 20 Hub rows and ends with a
+line that says how many more there are. The full-screen switcher opens at once
+with your local sessions and a loading line under **From Hub**; the Hub's rows
+join the open switcher when they arrive. The heading and the lines under it are
+never the selected row.
+
 A session you wrote on this machine that is still here is listed as your local
 session, not under **From Hub**. The shell waits at most four seconds for the
 Hub. If the checkout is not connected, the token is missing or the Hub does not
 answer, the group shows one line with the reason and your local sessions stay
-usable. A session you already restored is not recognised: choosing its row again
-makes another local copy.
+usable. In the shells a session you already restored is not recognised:
+choosing its row again makes another local copy. The desktop application opens
+the local copy of a row it restored in the same window.
 
 ### When a command refuses
 
@@ -315,6 +335,7 @@ Every refusal exits with code 1 and prints one line saying what to do. With
 | The upload of the session is still in progress | Wait until the machine that wrote it has finished sending, then pull again. |
 | The session changed while it was downloaded | Pull again. |
 | The downloaded history does not match its digest | Pull again. |
+| `forget`: the session is being uploaded (`upload-in-progress`) | Try again in a moment. Nothing was deleted. |
 | Session not found or not shared with you | Check the id with `keryx sessions list --hub`. A private session of someone else is not visible to you. |
 | Another repository and the question was declined or could not be asked | Confirm it in a terminal, or pass `--yes`. |
 

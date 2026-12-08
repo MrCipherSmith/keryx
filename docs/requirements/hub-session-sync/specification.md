@@ -489,10 +489,13 @@ What is delivered, and where it lives.
   - `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]`
     restores one as a new local session and prints the comparison of the
     recorded repository with the target's and the command that continues it
-    (`keryx shell -r <id>`).
+    (`keryx shell -r <id>`). The identifier may also be a synced local session
+    of the checkout, as `share` and `forget` take it.
   - `keryx sessions share <id> --project | --private` changes visibility.
   - `keryx sessions forget <id> [--yes]` deletes the Hub copy; the local session
-    stays and its sync state records the stop `session-deleted`.
+    stays and its sync state records the stop `session-deleted`. It refuses
+    with the reason `upload-in-progress`, and deletes nothing, while an upload
+    of the session holds its lock.
 - Restore core. `src/session/sync/restore.ts` runs the sequence of section 5.4:
   both bindings are checked before anything is requested; the session record,
   the context and every archive page are read; the record is read again and must
@@ -507,7 +510,13 @@ What is delivered, and where it lives.
 - Origin note. `src/session/sync/restore-note.ts` builds the note of section
   5.4.4. The restore leaves `notePending` in the session's summary, and
   `runAgentTurn` (`src/commands/agent.ts`) adds the note to the history once, as
-  one harness line in the `user` role before the person's message.
+  two harness lines in the `user` role before the person's message: the Hub's
+  record as quoted data, then a notice of the host's own sentences that refers
+  back to it (`restoreOriginNoticeFacts`). The host's envelope goes around the
+  notice only. The strings of the Hub's record (title, provider, model, machine
+  label, paths, remote, branch, commit) are reduced to one line of printable
+  text of a bounded length when the restore reads them
+  (`src/session/sync/hub-text.ts`), and are escaped where they are printed.
 - Provider cases and conversion. `src/harness/provider/restore-replay-cases.ts`
   holds the table of 5.5 per adapter. `src/session/restored-history.ts` converts
   the restored tool rounds into plain-text records on the request only, for a
@@ -528,11 +537,18 @@ What is delivered, and where it lives.
   loads the group with a bounded wait of four seconds (a late answer is
   dropped), leaves out a Hub session written by this installation whose local
   session still exists, turns every failure into one reason line, and restores
-  the chosen row through the restore core. The full-screen shell shows the group
+  the chosen row through the restore core. A picker asks the Hub for one page
+  (`HUB_PICKER_PAGE_ROWS`, 50 rows) and, when the Hub holds more, shows
+  `HUB_PICKER_TRUNCATED_LINE`. The full-screen shell shows the group
   `From Hub` after the local sessions in the `/resume` and `/sessions` modal
-  (`src/tui/hub-session-picker.ts`); the heading, the reason line and the empty
-  line are rows that open nothing. The readline shell offers `/sessions` in
-  agent mode as one numbered list of local sessions and the group
+  (`src/tui/hub-session-picker.ts`, `src/tui/hub-session-switch.ts`). The
+  switcher opens at once with the local rows and a loading row under the
+  heading, and takes the Hub's rows in when they arrive; the heading, the
+  loading row, the reason line and the empty line are never the selected row
+  and open nothing. The readline shell offers `/sessions` in
+  agent mode as one numbered list of local sessions and the group, at most
+  `READLINE_SESSIONS_HUB_LIMIT` (20) Hub rows with a line naming how many more
+  there are and `keryx sessions list --hub`
   (`src/commands/shell-hub-sessions.ts`). A repository mismatch is asked before
   anything is created, in both.
 - Agent server and desktop. Two requests of the shell profile only
@@ -541,10 +557,19 @@ What is delivered, and where it lives.
   `_keryx/hub_session_pull` `{ cwd, hubSessionId, confirmRepositoryMismatch? }`
   answers `{ sessionId }`, `{ confirm: { recorded, current } }` with nothing
   created, or `{ refused: { reason, message } }`. The editor profile neither
-  advertises nor serves them. The desktop sidebar shows the group below the
+  advertises nor serves them. Each request has one deadline for everything it
+  asks the Hub (`HUB_SESSIONS_LIST_DEADLINE_MS`, 20 seconds;
+  `HUB_SESSION_PULL_DEADLINE_MS`, 120 seconds), and the list reads at most
+  `HUB_SESSIONS_LIST_MAX_PAGES` (2) pages. A request ends early, answered with
+  the new reason `cancelled`, when the client cancels it with `$/cancel_request`
+  (handled by the shell profile) or the connection ends; the deadline answers
+  `hub-unreachable`. The desktop sidebar shows the group below the
   local groups when the server advertises both requests
   (`apps/desktop/src/session/hubSessions.ts`, `HubSessionsGroup.tsx`; desktop
-  client specification 3.9.5e).
+  client specification 3.9.5e). The group's state belongs to the window, not to
+  the sidebar group: a restore finishes and opens its session although the group
+  is hidden meanwhile, and a row restored in the window opens the local session
+  it became instead of restoring again.
 - Origin note outside `runAgentTurn`. The agent server takes the note itself
   before the turn, for both profiles, with the session's root as the current
   project path; the chat mode of the readline shell, which builds its own
@@ -600,13 +625,17 @@ Decisions taken where the specification was silent.
 18. The pending flag is cleared before the current git state is collected, so a
     crash loses the note and never repeats it.
 19. Values that come from the Hub are quoted and bounded in the note (200
-    characters, control characters removed) and escaped in terminal output.
+    characters, control characters removed) and escaped in terminal output. The
+    same strings are cleaned and bounded once more where the restore reads the
+    Hub's record.
 20. The picker group waits at most four seconds for the Hub; after that it
-    shows the reason `no-answer` and the local sessions stay usable.
+    shows the reason `no-answer` and the local sessions stay usable. A picker
+    reads one page, so a wait is not spent on pages nobody sees.
 21. The readline shell offers `/sessions` in agent mode only, lists at most 20
-    local sessions, and takes a line that is not a number as a cancel.
+    local and 20 Hub sessions, and takes a line that is not a number as a
+    cancel.
 22. The answer of `_keryx/hub_sessions` has no mark for a list cut at the page
-    bound. A confirmed `_keryx/hub_session_pull` downloads the session a second
+    bound (two pages). A confirmed `_keryx/hub_session_pull` downloads the session a second
     time; nothing is kept between the two requests.
 23. In the desktop group an archived local session counts as local, the sidebar
     search does not filter the group, and a refresh is not offered while a
@@ -649,10 +678,25 @@ Known limits.
   origin note, and it is not given again.
 - A restore into a checkout that is not connected to the Hub is refused.
 - A Hub session that was already restored into this checkout is not recognised
-  as such: its row stays in the group and choosing it again makes another local
-  copy.
-- The full-screen session switcher shows nothing while it waits for the Hub, up
-  to the four seconds of the bound.
+  as such in the shells: its row stays in the group and choosing it again makes
+  another local copy. The desktop window opens the copy it restored itself, for
+  as long as the window lives.
+- A cancel that lands after the last answer of the Hub, but before the session
+  is written locally, does not stop the write.
+- A restore that finished before the switcher was aborted stays as a local
+  session that was not opened.
+- A repository question that arrives while the desktop group is hidden waits
+  until the group is drawn again.
+- The exclusion of `forget` and an upload was tested by forced interleaving in
+  one process; two processes were not tried.
+- A session restored twice shows its first origin note as a message of the
+  person on replay: a line that came with a restore is never taken for the
+  note, whatever it says.
+- The control nonce of a shell can still leave the machine inside uploaded
+  lines. It is scrubbed when such a history comes back into the full-screen
+  shell.
+- The full-screen shell was not booted in a test: the order of the switcher and
+  the restore is tested at the module that holds it.
 - The chat mode of the readline shell sends restored tool rounds structured. It
   sends no tool definitions, so the rule of the one provider mode that requires
   replay data, as read from its adapter, does not apply; this was not tried

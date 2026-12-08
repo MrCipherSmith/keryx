@@ -516,6 +516,24 @@ shell profile lists `_keryx/session_flags` and `_keryx/session_trash` (the
 bundled one does); with an older keryx the list has no menu and no Archived
 view.
 
+### From Hub
+
+When your project is connected to a Team Hub and the keryx the app runs serves
+`_keryx/hub_sessions` and `_keryx/hub_session_pull` (the bundled one does), the
+session list has a group **From Hub** below the day groups. It lists the
+sessions stored on the Hub that you may read, except the ones you wrote on this
+machine that are still in the list as local sessions. Click a row to restore it
+as a new local session of the open project; the app then shows it. If the
+session was recorded in another repository, a dialog asks first, and nothing is
+created until you choose **Restore here**. When the Hub cannot be reached or
+refuses, the group shows one line with the reason.
+
+The group's list and a running restore belong to the window, not to the group on
+screen: if you hide the group while a restore runs, the restore still finishes
+and opens its session. A row you already restored in this window opens that
+local session instead of restoring it again. See
+[Continue a session on another machine](guides/team-hub-session-sync.md#continue-a-session-on-another-machine).
+
 ### Session info
 
 The ⓘ button in the title bar opens a panel on the right with the shown
