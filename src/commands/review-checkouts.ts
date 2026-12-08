@@ -11,9 +11,9 @@ import { deskRunRoot } from "../review/desk-run-store";
 import { findLeftoverCheckouts, removeLeftoverCheckouts, type LeftoverCheckout } from "../review/package-checkouts";
 import { readReviewCheckoutsEntry, readReviewCheckoutsLast, readReviewCheckoutsUnfinished, scheduleReviewCheckouts, unscheduleReviewCheckouts } from "../scheduler/review-checkouts-job";
 
-export const CHECKOUTS_FLAGS = ["--remove", "--include-open", "--idle-days", "--schedule", "--unschedule", "--json", "--help", "-h"] as const;
+export const CHECKOUTS_FLAGS = ["--remove", "--include-open", "--include-remnants", "--idle-days", "--schedule", "--unschedule", "--json", "--help", "-h"] as const;
 
-export const CHECKOUTS_HELP = `keryx review checkouts [--remove] [--include-open] [--idle-days <n>] [--json]
+export const CHECKOUTS_HELP = `keryx review checkouts [--remove] [--include-open] [--include-remnants] [--idle-days <n>] [--json]
 keryx review checkouts --schedule daily [--idle-days <n>] | --unschedule
 
 Lists the scratch checkouts review rounds left behind:
@@ -24,6 +24,11 @@ Lists the scratch checkouts review rounds left behind:
                    The round's report, findings and evidence are files of the package and are not touched.
   --include-open   With --remove: also the checkouts of rounds that are not closed. Such a round may still be
                    reading its checkout; without this flag it is listed and kept.
+  --include-remnants
+                   With --remove: also directories that only look like what is left of a checkout. Git does not
+                   list them and no removal recorded them; they are recognised by holding part of this project's
+                   tree, which is what a removal cut off under an earlier version leaves. Check the listing first.
+                   The daily removal never deletes them.
   --idle-days <n>  With --remove or --schedule: also the checkout of a round that is not closed, once nothing in
                    its package changed for <n> days. Such a round is abandoned; closing a round never reaches it.
   --json           Print the result as JSON.
@@ -60,6 +65,10 @@ function idleDaysOf(args: readonly string[]): number | undefined {
 }
 
 function describe(checkout: LeftoverCheckout, projectRoot: string): string {
+  if (checkout.remnant === true) {
+    const where = checkout.kind === "package" ? path.relative(projectRoot, checkout.path) : `attempt ${checkout.attempt}: ${path.basename(checkout.path)}`;
+    return `${where} (looks like what is left of a checkout; git does not list it)`;
+  }
   const cut = checkout.interrupted === true ? "; its removal was cut off" : "";
   return checkout.kind === "package"
     ? `${path.relative(projectRoot, checkout.path)} (${checkout.closed ? "closed round" : "round not closed"}${cut})`
@@ -80,7 +89,9 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
   const schedule = flagValue(args, "--schedule");
   const unschedule = args.includes("--unschedule");
   const idleDays = idleDaysOf(args);
+  const includeRemnants = args.includes("--include-remnants");
   if (includeOpen && !remove) throw new Error("--include-open only applies with --remove.");
+  if (includeRemnants && !remove) throw new Error("--include-remnants only applies with --remove.");
   if (schedule !== undefined || unschedule) {
     if (remove || (schedule !== undefined && unschedule)) throw new Error("--schedule, --unschedule and --remove cannot be used together.");
     if (unschedule) {
@@ -111,7 +122,7 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
     else {
       log(`review checkouts: ${found.length} left`);
       for (const checkout of found) log(`  ${describe(checkout, projectRoot)}`);
-      log("Remove them with `keryx review checkouts --remove` (add --include-open for rounds that are not closed).");
+      log(`Remove them with \`keryx review checkouts --remove\` (add --include-open for rounds that are not closed${found.some(checkout => checkout.remnant === true) ? ", --include-remnants for what only looks like a checkout" : ""}).`);
     }
     if (entry !== undefined && !args.includes("--json")) {
       const limit = entry.idleDays === undefined ? "" : `, rounds untouched for ${entry.idleDays} day${entry.idleDays === 1 ? "" : "s"} included`;
@@ -122,12 +133,12 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
     }
     return 0;
   }
-  const result = await removeLeftoverCheckouts(projectRoot, found, { attemptsRoot, includeOpen, openIdleDays: idleDays });
+  const result = await removeLeftoverCheckouts(projectRoot, found, { attemptsRoot, includeOpen, includeRemnants, openIdleDays: idleDays });
   if (args.includes("--json")) log(JSON.stringify(result, null, 2));
   else {
     log(`review checkouts: removed ${result.removed.length}, kept ${result.kept.length}, failed ${result.failed.length}`);
     for (const checkout of result.removed) log(`  removed ${describe(checkout, projectRoot)}`);
-    for (const checkout of result.kept) log(`  kept    ${describe(checkout, projectRoot)}: pass --include-open to remove it`);
+    for (const checkout of result.kept) log(`  kept    ${describe(checkout, projectRoot)}: pass ${checkout.remnant === true ? "--include-remnants" : "--include-open"} to remove it`);
     for (const failed of result.failed) log(`  failed  ${describe(failed.checkout, projectRoot)}: ${failed.reason}`);
   }
   return result.failed.length > 0 ? 1 : 0;

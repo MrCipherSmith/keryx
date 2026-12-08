@@ -63,7 +63,7 @@ test("--include-open without --remove is refused, and --help removes nothing", a
   const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
   await expect(runReviewCheckouts(["--include-open"], deps)).rejects.toThrow("--include-open only applies with --remove.");
   expect(await runReviewCheckouts(["--remove", "--help"], deps)).toBe(0);
-  expect(lines.join("\n")).toContain("keryx review checkouts [--remove] [--include-open] [--idle-days <n>] [--json]");
+  expect(lines.join("\n")).toContain("keryx review checkouts [--remove] [--include-open] [--include-remnants] [--idle-days <n>] [--json]");
   expect(existsSync(closed)).toBe(true);
 });
 
@@ -192,4 +192,73 @@ test("an attempt copy that lost its .git entry mid-removal is found through the 
   expect(existsSync(outside) && existsSync(attemptItself) && existsSync(path.join(fixture.main, ".git"))).toBe(true);
   // The forged entries are gone with the finished one.
   expect(existsSync(copiesPending) || existsSync(pendingFile())).toBe(false);
+});
+
+/** Give the fixture project a tree with a recognisable top level, as a real project has. */
+function projectTree(): string[] {
+  const names = ["package.json", "tsconfig.json", "docs", "src", "scripts"];
+  for (const name of names) {
+    if (name.includes(".")) writeFileSync(path.join(fixture.main, name), "{}\n");
+    else { mkdirSync(path.join(fixture.main, name)); for (const file of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(fixture.main, name, file), "a\n"); }
+  }
+  fixtureGit(fixture.base, fixture.main, ["add", "--", ...names]);
+  fixtureGit(fixture.base, fixture.main, ["commit", "-q", "-m", "a project tree"]);
+  return names;
+}
+
+test("what an earlier version's cut-off removal left is listed as a remnant and removed only with --include-remnants", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  projectTree();
+  writeFileSync(path.join(fixture.main, ".gitignore"), "node_modules/\n");
+  fixtureGit(fixture.base, fixture.main, ["add", "--", ".gitignore"]);
+  fixtureGit(fixture.base, fixture.main, ["commit", "-q", "-m", "ignore dependencies"]);
+  // A removal cut off before removals were written down, then a `git worktree prune`: only two of the tree's
+  // top-level entries are left, with installed dependencies beside them; no .git entry, unknown to git, no record.
+  const leftover = round("round-1", "closed");
+  for (const name of [".git", ".gitignore", "package.json", "tsconfig.json", "README.md"]) rmSync(path.join(leftover, name), { force: true });
+  rmSync(path.join(leftover, "docs"), { recursive: true });
+  mkdirSync(path.join(leftover, "node_modules", "dep"), { recursive: true });
+  writeFileSync(path.join(leftover, "node_modules", "dep", "index.js"), "x");
+  fixtureGit(fixture.base, fixture.main, ["worktree", "prune"]);
+  // The same for an attempt copy.
+  const copy = path.join(attempts, "a1", "package", "head-worktree");
+  for (const name of ["src", "scripts"]) { mkdirSync(path.join(copy, name), { recursive: true }); for (const file of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(copy, name, file), "a\n"); }
+  // What a package legitimately holds, and directories that share names with the project without being its tree.
+  const pkg = path.join(fixture.main, ".metaproject", "reviews", "round-1");
+  mkdirSync(path.join(pkg, "raw"));
+  writeFileSync(path.join(pkg, "raw", "reviewer-1.json"), "{}");
+  // Named like the project's directories, but holding other files.
+  for (const name of ["src", "docs", "scripts"]) { mkdirSync(path.join(pkg, "evidence", name), { recursive: true }); for (const file of ["finding-1.md", "finding-2.md"]) writeFileSync(path.join(pkg, "evidence", name, file), "x"); }
+  // A real part of the tree beside files of the package's own: not a checkout.
+  mkdirSync(path.join(pkg, "mixed", "src"), { recursive: true });
+  for (const file of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(pkg, "mixed", "src", file), "a\n");
+  mkdirSync(path.join(pkg, "mixed", "scripts"));
+  for (const file of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(pkg, "mixed", "scripts", file), "a\n");
+  writeFileSync(path.join(pkg, "mixed", "notes.md"), "x");
+  // Too little left to tell: fewer than five files in place.
+  mkdirSync(path.join(pkg, "thin", "src"), { recursive: true });
+  for (const file of ["a.txt", "b.txt"]) writeFileSync(path.join(pkg, "thin", "src", file), "a\n");
+
+  expect(await runReviewCheckouts([], deps)).toBe(0);
+  expect(lines).toEqual([
+    "review checkouts: 2 left",
+    `  ${path.join(".metaproject", "reviews", "round-1", "head-worktree")} (looks like what is left of a checkout; git does not list it)`,
+    "  attempt a1: head-worktree (looks like what is left of a checkout; git does not list it)",
+    "Remove them with `keryx review checkouts --remove` (add --include-open for rounds that are not closed, --include-remnants for what only looks like a checkout).",
+  ]);
+
+  // Neither the plain removal nor every other flag deletes a guess.
+  lines = [];
+  expect(await runReviewCheckouts(["--remove", "--include-open", "--idle-days", "1"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: removed 0, kept 2, failed 0");
+  expect(lines[1]).toContain("pass --include-remnants to remove it");
+  expect(existsSync(leftover) && existsSync(copy)).toBe(true);
+  await expect(runReviewCheckouts(["--include-remnants"], deps)).rejects.toThrow("--include-remnants only applies with --remove.");
+
+  lines = [];
+  expect(await runReviewCheckouts(["--remove", "--include-remnants"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: removed 2, kept 0, failed 0");
+  expect(existsSync(leftover) || existsSync(copy)).toBe(false);
+  expect(existsSync(path.join(pkg, "raw", "reviewer-1.json")) && existsSync(path.join(pkg, "evidence", "src", "finding-1.md")) && existsSync(path.join(pkg, "mixed", "src", "a.txt")) && existsSync(path.join(pkg, "thin", "src", "a.txt"))).toBe(true);
+  expect(existsSync(path.join(pkg, "manifest.json"))).toBe(true);
 });
