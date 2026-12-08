@@ -28,6 +28,8 @@ const row = (id: string, over: Partial<HubSessionRow> = {}): HubSessionRow => ({
 interface Sent {
   method: string;
   params: Record<string, unknown>;
+  /** The wait the caller gave the request; undefined for none. */
+  timeoutMs: number | undefined;
   answer(value: unknown): void;
   fail(error: Error): void;
 }
@@ -39,9 +41,9 @@ function connection(extensions: readonly string[] = [HUB_SESSIONS, HUB_SESSION_P
     sent,
     connection: {
       extensions,
-      request: <T,>(method: string, params?: unknown) =>
+      request: <T,>(method: string, params?: unknown, timeoutMs?: number) =>
         new Promise<T>((resolve, reject) => {
-          sent.push({ method, params: params as Record<string, unknown>, answer: (value) => resolve(value as T), fail: reject });
+          sent.push({ method, params: params as Record<string, unknown>, timeoutMs, answer: (value) => resolve(value as T), fail: reject });
         }),
     },
   };
@@ -52,12 +54,28 @@ interface World {
   states: HubSessionsState[];
   questions: { question: HubRepositoryQuestion; row: HubSessionRow; answer(yes: boolean): void }[];
   opened: string[];
+  /** The waits the holder started: the test is their clock. */
+  timers: Timer[];
+}
+
+interface Timer {
+  ms: number;
+  run(): void;
+  stopped: boolean;
 }
 
 function world(): World {
   const questions: World["questions"] = [];
   const opened: string[] = [];
-  const hub = new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); } });
+  const timers: Timer[] = [];
+  const hub = new HubSessions({
+    opened: async (sessionId) => { opened.push(sessionId); },
+    later: (run, ms) => {
+      const timer: Timer = { ms, run, stopped: false };
+      timers.push(timer);
+      return () => { timer.stopped = true; };
+    },
+  });
   const states: HubSessionsState[] = [];
   hub.subscribe(() => {
     // Each question the holder puts up is kept once, with the way to answer it.
@@ -65,7 +83,7 @@ function world(): World {
     if (asked !== null && states.at(-1)?.question !== asked) questions.push({ ...asked, answer: (yes) => hub.answer(yes) });
     states.push(hub.state);
   });
-  return { hub, states, questions, opened };
+  return { hub, states, questions, opened, timers };
 }
 
 /** Lets the promise chains of the holder run to their next wait. */
@@ -105,7 +123,7 @@ describe("visibleHubRows", () => {
 describe("load", () => {
   test("starts hidden; a connection that does not advertise the requests stays hidden and is asked nothing", async () => {
     const w = world();
-    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, restoringId: null, refusal: null, question: null });
+    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null });
     const c = connection([HUB_SESSIONS]);
     await w.hub.load(c.connection, "/work/here");
     expect(w.hub.state.status).toBe("hidden");
@@ -306,6 +324,127 @@ describe("pull", () => {
     await w.hub.pull(row("a"));
     expect(c.sent).toHaveLength(1);
     expect(w.opened).toEqual(["new-local"]);
+  });
+
+  test("a restored row whose Hub copy has changed since is pulled again, and that version is then the one remembered", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    expect(w.hub.state.restoredIds).toEqual([]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.hub.state.restoredIds).toEqual(["a"]);
+
+    // The list read again: the Hub copy was synced later.
+    const later = row("a", { syncedAt: "2026-12-08T15:30:00.000Z", lineCount: 9 });
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [later, row("b")] });
+    await done;
+    expect(w.hub.state.restoredIds).toEqual([]);
+    const again = w.hub.pull(later);
+    expect(c.sent.slice(1).map((s) => [s.method, s.params])).toEqual([[HUB_SESSION_PULL, { cwd: "/work/here", hubSessionId: "a" }]]);
+    c.sent[1]!.answer({ sessionId: "newer-local" });
+    await again;
+    expect(w.opened).toEqual(["new-local", "newer-local"]);
+    expect(w.hub.state.restoredIds).toEqual(["a"]);
+
+    // Unchanged since that restore: the newer copy is opened, nothing is pulled.
+    await w.hub.pull(later);
+    expect(c.sent).toHaveLength(2);
+    expect(w.opened).toEqual(["new-local", "newer-local", "newer-local"]);
+  });
+
+  test("more lines at the same synced time is a changed Hub copy too", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    const longer = row("a", { lineCount: 5 });
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [longer] });
+    await done;
+    expect(w.hub.state.restoredIds).toEqual([]);
+    const again = w.hub.pull(longer);
+    expect(c.sent).toHaveLength(2);
+    c.sent[1]!.answer({ sessionId: "newer-local" });
+    await again;
+    expect(w.opened).toEqual(["new-local", "newer-local"]);
+  });
+
+  test("a pull keryx has not answered within the wait is still awaited: the row is free for others, choosing it sends nothing, and the late answer opens the session", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    const pulled = w.hub.pull(row("a"));
+    // The request itself has no deadline: one that had would lose the answer that comes after it.
+    expect(w.sent[1]!.timeoutMs).toBeUndefined();
+    expect(w.timers.map((t) => t.ms)).toEqual([180_000]);
+    w.timers[0]!.run();
+    expect(w.hub.state).toMatchObject({ restoringId: null, overdueIds: ["a"], refusal: null });
+
+    await w.hub.pull(row("a"));
+    expect(w.sent).toHaveLength(2);
+    expect(w.hub.state.overdueIds).toEqual(["a"]);
+
+    w.sent[1]!.answer({ sessionId: "late-local" });
+    await pulled;
+    expect(w.opened).toEqual(["late-local"]);
+    expect(w.hub.state).toMatchObject({ restoringId: null, overdueIds: [], restoredIds: ["a"], refusal: null });
+    expect(w.timers[0]!.stopped).toBe(true);
+  });
+
+  test("a late refusal is shown at its row, and leaves the row that is being restored meanwhile busy", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    const slow = w.hub.pull(row("a"));
+    w.timers[0]!.run();
+    const other = w.hub.pull(row("b"));
+    expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "b" });
+    expect(w.hub.state).toMatchObject({ restoringId: "b", overdueIds: ["a"] });
+
+    w.sent[1]!.answer({ refused: { reason: "not-found", message: "Session not found or not shared with you." } });
+    await slow;
+    expect(w.hub.state).toMatchObject({
+      restoringId: "b", overdueIds: [],
+      refusal: { rowId: "a", reason: "not-found", message: "Session not found or not shared with you." },
+    });
+    w.sent[2]!.answer({ sessionId: "b-local" });
+    await other;
+    expect(w.opened).toEqual(["b-local"]);
+    expect(w.hub.state.restoringId).toBeNull();
+  });
+
+  test("an answered pull calls its wait off, and a wait that ends after the list was read again marks nothing", async () => {
+    const w = await loaded([row("a")]);
+    const answered = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ refused: { reason: "not-found", message: "Session not found or not shared with you." } });
+    await answered;
+    expect(w.timers[0]!.stopped).toBe(true);
+
+    const pulled = w.hub.pull(row("a"));
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    w.timers[1]!.run();
+    expect(w.hub.state).toMatchObject({ restoringId: null, overdueIds: [] });
+    w.sent[2]!.fail(new Error("the old connection closed"));
+    await pulled;
+  });
+
+  test("a row whose restore is still on its way after the list was read again says so when chosen, until that restore ends", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    expect(w.hub.state.overdueIds).toEqual([]);
+    await w.hub.pull(row("a"));
+    expect(c.sent).toHaveLength(1);
+    expect(w.hub.state).toMatchObject({ restoringId: null, overdueIds: ["a"] });
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state).toMatchObject({ overdueIds: [], restoredIds: ["a"] });
   });
 
   test("a restored session that can no longer be opened says so, and the next choice restores it anew", async () => {

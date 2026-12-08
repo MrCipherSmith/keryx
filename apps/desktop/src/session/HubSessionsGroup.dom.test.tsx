@@ -66,6 +66,8 @@ interface Keryx {
   access: HubSessionsAccess;
   sent: Sent[];
   opened: string[];
+  /** The waits of the pulls sent, oldest first: calling one is the clock reaching it. */
+  waits: (() => void)[];
   lists(): Sent[];
   pulls(): Sent[];
 }
@@ -74,9 +76,11 @@ interface Keryx {
 function keryx(cwd = "/work/here", extensions: readonly string[] = [HUB_SESSIONS, HUB_SESSION_PULL]): Keryx {
   const sent: Sent[] = [];
   const opened: string[] = [];
+  const waits: (() => void)[] = [];
   return {
     sent,
     opened,
+    waits,
     lists: () => sent.filter((s) => s.method === HUB_SESSIONS),
     pulls: () => sent.filter((s) => s.method === HUB_SESSION_PULL),
     access: {
@@ -86,7 +90,13 @@ function keryx(cwd = "/work/here", extensions: readonly string[] = [HUB_SESSIONS
         new Promise<T>((resolve) => {
           sent.push({ method, params: params as Record<string, unknown>, answer: (value) => act(async () => resolve(value as T)) });
         }),
-      store: new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); } }),
+      store: new HubSessions({
+        opened: async (sessionId) => { opened.push(sessionId); },
+        later: (run) => {
+          waits.push(run);
+          return () => {};
+        },
+      }),
     },
   };
 }
@@ -331,15 +341,54 @@ test("a repository question that arrives while the group is off screen is asked 
   expect(k.opened).toEqual(["restored-after-yes"]);
 });
 
-test("another project: a new request for it, and the answer for the project before is not drawn", async () => {
-  const first = keryx("/work/one");
-  await draw(first);
-  const second = keryx("/work/two");
-  await draw(second);
-  expect(second.sent.map((s) => s.params)).toEqual([{ cwd: "/work/two" }]);
-  await second.sent[0]!.answer({ sessions: [row("two")] });
-  await first.sent[0]!.answer({ sessions: [row("one"), row("one-more")] });
+test("another project in the same window: a new request for it, and the answer for the project before is not drawn", async () => {
+  const k = keryx("/work/one");
+  await draw(k);
+  // The window's one state, drawn for the project it changed to.
+  const moved: Keryx = { ...k, access: { ...k.access, cwd: "/work/two" } };
+  await draw(moved);
+  expect(k.sent.map((s) => s.params)).toEqual([{ cwd: "/work/one" }, { cwd: "/work/two" }]);
+  await k.sent[1]!.answer({ sessions: [row("two")] });
+  await k.sent[0]!.answer({ sessions: [row("one"), row("one-more")] });
   expect(rowTitles()).toEqual(["Title two"]);
+});
+
+test("a restored row says it opens the restored copy; once the Hub copy is newer it says it restores, and choosing it pulls again", async () => {
+  const k = await drawLoaded([row("a")]);
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Restore into this project\. Written on machine-a in \/work\/repo/);
+  await click(rowButton("Title a"));
+  await k.pulls()[0]!.answer({ sessionId: "first-copy" });
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Open the copy restored into this project\. Written on machine-a in \/work\/repo/);
+
+  await click(host.querySelector('[aria-label="Refresh the sessions from the Hub"]') as HTMLElement);
+  await k.lists()[1]!.answer({ sessions: [row("a", { syncedAt: "2026-03-10T12:00:30.000Z", lineCount: 7 })] });
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Restore into this project\./);
+  await click(rowButton("Title a"));
+  expect(k.pulls()).toHaveLength(2);
+  await k.pulls()[1]!.answer({ sessionId: "second-copy" });
+  expect(k.opened).toEqual(["first-copy", "second-copy"]);
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Open the copy restored into this project\./);
+});
+
+test("a pull keryx has not answered within the wait: the row says it is still restoring and sends nothing more, the other rows are free, and the late answer opens the session", async () => {
+  const k = await drawLoaded([row("a"), row("b")]);
+  await click(rowButton("Title a"));
+  expect(k.waits).toHaveLength(1);
+  await act(async () => k.waits[0]!());
+  const note = host.querySelector(".hub-session-note");
+  expect(note?.textContent).toBe("Still restoring: keryx has not answered yet.");
+  expect(note?.getAttribute("role")).toBe("status");
+  expect(note?.closest("li")?.querySelector(".session-item-title")?.textContent).toBe("Title a");
+  expect(rowButton("Title a").getAttribute("aria-busy")).toBe("true");
+  expect(rowButton("Title a").querySelector('[aria-label="Restoring"]')).not.toBeNull();
+  expect(rowButton("Title b").disabled).toBe(false);
+
+  await click(rowButton("Title a"));
+  expect(k.pulls()).toHaveLength(1);
+  await k.pulls()[0]!.answer({ sessionId: "late-copy" });
+  expect(k.opened).toEqual(["late-copy"]);
+  expect(host.querySelector(".hub-session-note")).toBeNull();
+  expect(rowButton("Title a").getAttribute("aria-busy")).toBeNull();
 });
 
 test("Refresh asks again; folding hides the rows and the lines, and asks through onToggle", async () => {

@@ -9,7 +9,10 @@ import { errMessage } from "../lib/format";
 export const HUB_SESSIONS = "_keryx/hub_sessions";
 export const HUB_SESSION_PULL = "_keryx/hub_session_pull";
 
-/** The list reads the Hub once; a restore downloads a whole history, checks it and writes a session. */
+/**
+ * The list reads the Hub once and is given up after `listMs`. A restore downloads a whole history, checks it and
+ * writes a session: after `pullMs` its row stops holding the others back, and its answer is still awaited.
+ */
 export const hubSessionsTimeouts = { listMs: 30_000, pullMs: 180_000 };
 
 /** One stored session, as `_keryx/hub_sessions` lists it. */
@@ -75,6 +78,10 @@ export interface HubSessionsState {
   reason: string | null;
   /** The row being restored; one at a time. */
   restoringId: string | null;
+  /** The rows whose restore keryx has not answered within the wait, or since the list was read again: still awaited. */
+  overdueIds: readonly string[];
+  /** The rows this window restored into the project whose Hub copy is the one it restored: choosing one opens that session. */
+  restoredIds: readonly string[];
   /** Why the last restore did not happen, kept until that row is chosen again or the list is read again. */
   refusal: { rowId: string; reason: string; message: string } | null;
   /** The restore of `row` waits for the person: it was recorded in another repository. `answer` settles it. */
@@ -84,9 +91,13 @@ export interface HubSessionsState {
 export interface HubSessionsDeps {
   /** The session was restored: read the session list again and show it. */
   opened(sessionId: string): Promise<unknown>;
+  /** Runs `run` after `ms`; the function it returns calls that off. The clock when absent. */
+  later?(run: () => void, ms: number): () => void;
 }
 
-const HIDDEN: HubSessionsState = { status: "hidden", rows: [], reason: null, restoringId: null, refusal: null, question: null };
+const HIDDEN: HubSessionsState = {
+  status: "hidden", rows: [], reason: null, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null,
+};
 const UNKNOWN_FORM = "keryx answered in a form this app does not know.";
 
 /** keryx's line as the window shows it: without the backticks that mark a command in a terminal. */
@@ -142,6 +153,17 @@ function readPull(answer: unknown): ReadPull {
 
 type Target = { connection: HubConnection; cwd: string };
 
+/** What the window restored a Hub session into: the local session, and the Hub copy it was made from. */
+type Restored = { sessionId: string; version: string };
+
+/** The fields of a row that change when its Hub copy does. */
+const versionOf = (row: HubSessionRow): string => `${row.syncedAt}\n${row.lineCount}`;
+
+const onTheClock = (run: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+
 /**
  * The "From Hub" group's state for one window. It belongs to the window, not to the group on screen: a restore runs
  * to its end and the list is kept while the group is not drawn. `show` reads the list for a connection and a project
@@ -157,10 +179,13 @@ export class HubSessions {
   private target: Target | null = null;
   /** Settles the question in `state.question`. */
   private decide: ((restore: boolean) => void) | null = null;
-  /** The restores in flight, by project and Hub session: a list read again does not make a row free for a second one. */
+  /**
+   * The restores keryx has not answered, by project and Hub session. Neither a list read again nor a wait that ran
+   * out makes a row free for a second one: keryx may still write the first.
+   */
   private readonly pulling = new Set<string>();
-  /** The local session each restored Hub session became, by project and Hub session, for as long as the window lives. */
-  private readonly restored = new Map<string, string>();
+  /** What each restored Hub session became, by project and Hub session, for as long as the window lives. */
+  private readonly restored = new Map<string, Restored>();
 
   constructor(private readonly deps: HubSessionsDeps) {}
 
@@ -195,7 +220,7 @@ export class HubSessions {
     }
     this.target = { connection, cwd };
     // A restore that was running belongs to the list before this one: its answer is dropped, so it is not shown as busy.
-    this.set({ status: "loading", rows: [], reason: null, restoringId: null, refusal: null, question: null });
+    this.set({ ...HIDDEN, status: "loading" });
     let list: ReadList;
     try {
       list = readList(await connection.request<unknown>(HUB_SESSIONS, { cwd }, hubSessionsTimeouts.listMs));
@@ -209,19 +234,41 @@ export class HubSessions {
 
   /**
    * Restores `row` into the project of the last load and asks the caller to open it. One restore at a time, and one
-   * per row: a row that was restored opens the session it became.
+   * per row: a row that was restored opens the session it became for as long as its Hub copy is the one restored.
    */
   async pull(row: HubSessionRow): Promise<void> {
     const { target, generation } = this;
-    if (target === null || this.current.restoringId !== null) return;
+    if (target === null) return;
     const key = `${target.cwd}\n${row.id}`;
-    if (this.pulling.has(key)) return;
+    if (this.pulling.has(key)) {
+      // Started before the list was read again, or past its wait: nothing is sent, and the row says it still runs.
+      if (this.current.restoringId !== row.id) this.markOverdue(row.id);
+      return;
+    }
+    if (this.current.restoringId !== null) return;
     this.pulling.add(key);
     this.set({ ...this.current, restoringId: row.id, refusal: null });
-    const refusal = await this.restore(target, row, key, () => generation === this.generation);
+    const overdue = (): void => {
+      if (generation === this.generation && this.current.restoringId === row.id) {
+        this.set({ ...this.current, restoringId: null, overdueIds: [...this.current.overdueIds, row.id] });
+      }
+    };
+    const refusal = await this.restore(target, row, key, () => generation === this.generation, overdue);
     this.pulling.delete(key);
-    if (generation !== this.generation) return;
-    this.set({ ...this.current, restoringId: null, refusal: refusal === null ? null : { rowId: row.id, ...refusal } });
+    const overdueIds = this.current.overdueIds.filter((id) => id !== row.id);
+    if (generation !== this.generation) {
+      // The list was read again meanwhile: the row is free again there, and shows what it now opens.
+      if (this.target?.cwd === target.cwd) this.set({ ...this.current, overdueIds });
+      return;
+    }
+    // Past its wait the row gave way to another restore: that one's busy row and reason are not this one's to clear.
+    const held = this.current.restoringId === row.id;
+    this.set({
+      ...this.current,
+      overdueIds,
+      restoringId: held ? null : this.current.restoringId,
+      refusal: refusal !== null ? { rowId: row.id, ...refusal } : held ? null : this.current.refusal,
+    });
   }
 
   /** The person's answer to `state.question`. */
@@ -241,11 +288,13 @@ export class HubSessions {
   }
 
   /** One restore to its end; the reason it did not happen, or null when it did or the person declined. */
-  private async restore(target: Target, row: HubSessionRow, key: string, live: () => boolean): Promise<HubRefusal | null> {
+  private async restore(target: Target, row: HubSessionRow, key: string, live: () => boolean, overdue: () => void): Promise<HubRefusal | null> {
+    const version = versionOf(row);
     const known = this.restored.get(key);
-    if (known !== undefined) {
+    // A Hub copy that changed since is restored anew: the session made from the older one is not what was chosen.
+    if (known !== undefined && known.version === version) {
       try {
-        await this.deps.opened(known);
+        await this.deps.opened(known.sessionId);
         return null;
       } catch (error) {
         // That session may be gone from this machine: the next choice of the row restores it anew.
@@ -255,10 +304,15 @@ export class HubSessions {
     }
     const send = async (confirmed: boolean): Promise<ReadPull> => {
       const params = { cwd: target.cwd, hubSessionId: row.id, ...(confirmed ? { confirmRepositoryMismatch: true } : {}) };
+      // The request has no deadline of its own: one that ran out would drop the answer, and keryx may still write
+      // the session. It ends with the answer or with the connection.
+      const stop = (this.deps.later ?? onTheClock)(overdue, hubSessionsTimeouts.pullMs);
       try {
-        return readPull(await target.connection.request<unknown>(HUB_SESSION_PULL, params, hubSessionsTimeouts.pullMs));
+        return readPull(await target.connection.request<unknown>(HUB_SESSION_PULL, params));
       } catch (error) {
         return { refused: { reason: "request-failed", message: `Could not restore the session: ${errMessage(error)}` } };
+      } finally {
+        stop();
       }
     };
     let answer = await send(false);
@@ -270,7 +324,7 @@ export class HubSessions {
     }
     if ("refused" in answer) return answer.refused;
     // keryx has written the session, whatever became of the list since: the row must not make a second copy.
-    this.restored.set(key, answer.sessionId);
+    this.restored.set(key, { sessionId: answer.sessionId, version });
     if (!live()) return null;
     try {
       await this.deps.opened(answer.sessionId);
@@ -280,8 +334,19 @@ export class HubSessions {
     }
   }
 
+  private markOverdue(rowId: string): void {
+    if (!this.current.overdueIds.includes(rowId)) this.set({ ...this.current, overdueIds: [...this.current.overdueIds, rowId] });
+  }
+
+  /** The rows of `rows` that choosing opens instead of restoring. */
+  private unchangedSinceRestore(rows: readonly HubSessionRow[]): string[] {
+    const cwd = this.target?.cwd;
+    if (cwd === undefined) return [];
+    return rows.filter((row) => this.restored.get(`${cwd}\n${row.id}`)?.version === versionOf(row)).map((row) => row.id);
+  }
+
   private set(next: HubSessionsState): void {
-    this.current = next;
+    this.current = { ...next, restoredIds: this.unchangedSinceRestore(next.rows) };
     for (const listener of [...this.listeners]) listener();
   }
 }

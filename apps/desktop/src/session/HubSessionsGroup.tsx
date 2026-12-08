@@ -31,9 +31,10 @@ interface Props {
   onToggle(): void;
 }
 
-function rowHint(row: HubSessionRow): string {
+/** What choosing the row does: `restored` when this window holds a session made from the Hub copy the row shows. */
+function rowHint(row: HubSessionRow, restored: boolean): string {
   const branch = row.git.branch ? `, branch ${row.git.branch}` : "";
-  return `Restore into this project. Written on ${row.machineLabel} in ${row.projectPath}${branch}; synced ${absoluteTime(row.syncedAt)}`;
+  return `${restored ? "Open the copy restored into this project" : "Restore into this project"}. Written on ${row.machineLabel} in ${row.projectPath}${branch}; synced ${absoluteTime(row.syncedAt)}`;
 }
 
 export function HubSessionsGroup({ hub, localIds, folded, onToggle }: Props) {
@@ -84,11 +85,13 @@ export function HubSessionsGroup({ hub, localIds, folded, onToggle }: Props) {
           {line === null ? (
             <ul className="session-group-list">
               {rows.map((row) => {
-                const busy = state.restoringId === row.id;
+                // Past its wait the restore is still keryx's to finish: the row shows it and lets the others go on.
+                const overdue = state.overdueIds.includes(row.id);
+                const busy = overdue || state.restoringId === row.id;
                 const refusal = state.refusal?.rowId === row.id ? state.refusal : null;
                 return (
                   <li key={row.id} className="session-node">
-                    <button className="session-item hub-session-item" title={rowHint(row)} aria-busy={busy ? "true" : undefined}
+                    <button className="session-item hub-session-item" title={rowHint(row, state.restoredIds.includes(row.id))} aria-busy={busy ? "true" : undefined}
                       disabled={restoring && !busy} onClick={() => void store.pull(row)}>
                       <span className="session-item-title truncate">{row.title}</span>
                       {row.visibility === "project" ? (
@@ -99,6 +102,7 @@ export function HubSessionsGroup({ hub, localIds, folded, onToggle }: Props) {
                       <span className="hub-session-meta truncate">{row.ownerLabel} · {row.machineLabel}</span>
                     </button>
                     {refusal ? <p className="hub-session-note" role="alert">{refusal.message}</p> : null}
+                    {overdue && !refusal ? <p className="hub-session-note" role="status">Still restoring: keryx has not answered yet.</p> : null}
                   </li>
                 );
               })}
