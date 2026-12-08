@@ -37,6 +37,20 @@ and AC-30) and the `keryx hub status` sentence of AC-26 that the paragraph above
 assigns to P3. What it decided where the specification was silent and what it
 did not verify is in specification section 7.3.
 
+Phase P5 (Web Push) is implemented in a pull request into the package branch; it
+is not merged and not released. It delivers AC-21, AC-22 and AC-23: the Hub's
+own key pair and the subscription routes (`/hub/v1/push`, see protocol.md), the
+sender with its endpoint policy, the triggers and the presence hold-back on the
+Hub, the notifications page and presence reports in the Hub web application,
+and the push and notification-click handlers of the service worker. It adds no
+dependency: the Web Push cryptography uses `node:crypto`. The decisions taken
+where the specification was silent are in specification section 9.2. What is not
+proven: delivery to a real phone and to any real push service, because the tests
+call a local push endpoint and never a vendor's service; any browser other than
+Chrome; and the limits P4a recorded, which still hold: a proxy that rewrites
+assets blocks service worker installation, and the live deployment's edge has no
+WebSocket upgrade. The owner trial on a phone (V12) is pending.
+
 ## Order and dependencies
 
 | Phase | Delivers | Depends on | Acceptance criteria |

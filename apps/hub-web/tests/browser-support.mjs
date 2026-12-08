@@ -167,9 +167,12 @@ export function hubRecords(context, origin) {
 /** The message catalogs of one language, so a script finds controls by the words the application shows. */
 export async function dictionaries(lang) {
   const load = async (name) => (await import(path.join(root, `apps/hub-web/src/i18n/${name}.${lang}.ts`))).default;
-  const [remote, common, library] = await Promise.all([load("remote"), load("common"), load("library")]);
-  return { remote, common, library };
+  const [remote, common, library, push] = await Promise.all([load("remote"), load("common"), load("library"), load("push")]);
+  return { remote, common, library, push };
 }
+
+/** The Web Push wire contract of the Hub: its paths, message types and the target of a click. */
+export const pushContract = () => import(path.join(root, "src/hub/push/contract.ts"));
 
 /** A catalog sentence with its `{{name}}` places filled, as the application shows it. */
 export const phrase = (template, values) => template.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name]));

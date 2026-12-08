@@ -115,6 +115,24 @@ describe('data access statement in the signed-in shell', () => {
     expect(ru.statements.agents).toMatch(/видимую проекту/);
   });
 
+  for (const language of ['en', 'ru'] as const)
+    test(`states what a notification carries, who relays it and what the Hub keeps in ${language}`, async () => {
+      await act(() => i18n.changeLanguage(language));
+      expect(dataAccessStatements).toContain('notifications');
+      const sentence = (catalogs[language].statements as Record<string, string>).notifications;
+      expect(sentence).toBeTruthy();
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: catalogs[language].open }));
+      const dialog = screen.getByRole('dialog', { name: catalogs[language].title });
+      expect(dialog).toHaveTextContent(sentence!);
+      // The panel's lead names notifications, so the sentence is not out of place under it.
+      expect(catalogs[language].lead).toMatch(language === 'en' ? /notifications/ : /уведомлени/);
+      const facts = language === 'en'
+        ? [/only the kind of event and the identifiers of the project and the session/, /never a title or any content/, /encrypted for that device/, /push service of the browser.s vendor/, /when and to which device/, /keeps the device.s push address until/]
+        : [/только вид события и идентификаторы проекта и сессии/, /ни заголовка, ни содержимого/, /зашифровано для этого устройства/, /производителя браузера/, /когда и на какое устройство/, /хранит адрес устройства .* пока/];
+      for (const fact of facts) expect(sentence).toMatch(fact);
+    });
+
   test('is reachable from the Hub-wide machines screen, with no project selected', async () => {
     navigate({ projectId: null, tab: 'machines' }, true);
     render(<App />);

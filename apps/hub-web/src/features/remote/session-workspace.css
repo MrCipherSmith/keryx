@@ -175,6 +175,8 @@
   overflow-x: auto;
 }
 .session-tabs button {
+  /* A tab keeps the width of its word: a row too narrow for all of them scrolls, it does not clip them. */
+  flex: none;
   font-size: 11px;
   white-space: nowrap;
   padding: 10px 7px;

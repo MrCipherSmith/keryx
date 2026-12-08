@@ -41,6 +41,7 @@ import {
 import { MessageComposer, QueueControls, messageDraftKey, prepareFlowMessageDraft, type MessageDraft } from "./work";
 import { ForkSession } from "./fork";
 import { LiveShells } from "./live-shells";
+import { usePushPresence } from "../push/presence";
 import { SessionTranscript } from "./session-transcript";
 import { Settings } from "./settings";
 import { historyQueryKey, mergeTimeline, messageDeliveriesKey, observedDeliveries, type CommandEntry, type CommandOutcomeListener } from "./session-timeline";
@@ -309,6 +310,7 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
 export function SessionDetail({ sessionId, onNewSession }: { sessionId: string; onNewSession?: () => void }) {
   const hub = useHub();
   const { t } = useTranslation("remote");
+  usePushPresence(hub.projectId, "session", sessionId);
   const query = useRemoteQuery<Control["SessionRecord"]>(
     ["session", sessionId],
     sessionPath(hub.projectId ?? "", sessionId),

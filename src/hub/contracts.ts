@@ -1,5 +1,6 @@
 import type { Server, WebSocketHandler } from "bun";
 import type { RemoteSocketData } from "./remote-v2";
+import type { HubPush } from "./push";
 /** Team Hub v1 wire contract. IDs are opaque; digests are lowercase SHA256 hex. */
 export type Principal = { id: string; kind: "human" | "agent"; role: "operator" | "reviewer" | "agent"; email?: string; issuer?: string; subject?: string; projectIds?: string[]; readOnly?: boolean };
 export type HubPreferences = { theme: "system" | "light" | "dark" | null; language: "ru" | "en" | null };
@@ -43,4 +44,4 @@ export type GitDeliveryRequest = { dataDir: string; projectId: string; operation
 export type GitDeliveryResult = { status: "published"; branch: string; commitSha: string; treeSha: string; prUrl?: string } | { status: "conflict" | "failed"; error: string };
 export type GitDeliveryAdapter = (request: GitDeliveryRequest) => Promise<GitDeliveryResult>;
 export type HubConfig = { dataDir: string; operatorToken: string; agentToken: string; reviewerToken?: string; agentCredentialsFile?: string; host?: string; port?: number; gitDelivery?: GitDeliveryAdapter };
-export type HubApplication = { fetch(request: Request): Promise<Response>; upgrade?(request: Request, server: Server<RemoteSocketData>): Promise<Response | undefined>; websocket?: WebSocketHandler<RemoteSocketData>; closeTransports?(): void; transportsClosed?(): boolean; settle?(): Promise<void>; close(): void };
+export type HubApplication = { fetch(request: Request): Promise<Response>; upgrade?(request: Request, server: Server<RemoteSocketData>): Promise<Response | undefined>; websocket?: WebSocketHandler<RemoteSocketData>; closeTransports?(): void; transportsClosed?(): boolean; settle?(): Promise<void>; close(): void; /** Web Push: the device routes and the sender. Absent on an application that is not the Hub server. */ push?: HubPush };
