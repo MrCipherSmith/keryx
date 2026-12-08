@@ -175,7 +175,7 @@ keryx hub update <version>
 `upgrade` confirms (`--yes` skips the question), then:
 
 1. downloads the release and verifies it against its `SHA256SUMS`, stages it under `releases/`, validates its compose files and **pulls every image it runs** (the edge, proxy and tunnel images as well as the Hub's), so a registry problem costs nothing;
-2. stops the Hub gracefully (`docker compose stop`; a clean exit checkpoints the write-ahead log) — browser sessions and machine connections drop from here until the Hub is back, about a minute;
+2. stops the Hub gracefully (`docker compose stop`; a clean exit checkpoints the write-ahead log; notifications still waiting for a push service are dropped, not sent) — browser sessions and machine connections drop from here until the Hub is back, about a minute;
 3. takes a **full backup of the data volume**, extracts it and runs `PRAGMA integrity_check` on the copy;
 4. starts the **new image on a copy of the data** in a container with no network, a read-only root and throwaway tokens, and waits for Docker's `healthy` and a `200` from `/healthz`;
 5. switches `current` with an atomic rename, starts the new release and verifies it the same way;
@@ -266,15 +266,15 @@ The Hub can send a notification to the phone or browser of a person who signs in
 
 What it needs:
 
-- An `https` public origin. `KERYX_HUB_PUBLIC_ORIGIN` must be an `https:` origin, which the `https` and `cloudflare` modes set. In `local` mode the origin is empty, and the web application shows that notifications are not available on this Hub.
-- A per-person sign-in. A person enables notifications on the notifications page of the web application after signing in under their own account, which is the Cloudflare SSO overlay above. A sign-in with the operator token or the reviewer token is shared and cannot enable them. Only people whose role in the roles file is operator, and who can open the project, are notified.
+- An `https` public origin. `KERYX_HUB_PUBLIC_ORIGIN` must be an `https:` origin, which the `https` and `cloudflare` modes set. In `local` mode the origin is empty and the only sign-in is the operator token, so the notifications page of the web application says that a per-person sign-in is needed. A per-person sign-in on a Hub without an `https` public origin sees that notifications are not available because no public HTTPS address is configured.
+- A per-person sign-in. A person enables notifications on the notifications page of the web application after signing in under their own account, which is the Cloudflare SSO overlay above. A sign-in with the operator token or the reviewer token is shared and cannot enable them. Only people whose role in the roles file is operator, and who can open the project, are notified; the role is read from the roles file again each time a notification is sent. A person whose role is reviewer sees a notifications page that says the role receives no notifications and offers no Enable, but can still list and remove devices registered earlier.
 - Settings in `secrets/hub.env`, applied with `hubctl up`:
 
 | Variable | Default | Accepted values |
 |---|---|---|
 | `KERYX_HUB_PUSH_ENABLED` | `true` | `true` or `false`. With `false` the Hub sends nothing and accepts no new subscription. |
-| `KERYX_HUB_PUSH_PRESENCE_SECONDS` | `60` | An integer from 0 to 3600. A notification is held back for a session that someone is looking at in the web application, or used at the terminal, within this many seconds. 0 turns the hold-back off. |
-| `KERYX_HUB_PUSH_ENDPOINT_HOSTS` | empty | Comma-separated host names or `*.suffix` entries, added to the built-in list below. A name matches that host and the hosts under it; `*.suffix` matches the hosts under the suffix. |
+| `KERYX_HUB_PUSH_PRESENCE_SECONDS` | `60` | 0, or an integer from 30 to 3600 (the web application reports what a person is looking at every 20 seconds, so a shorter window would lapse between two reports). A notification is held back for a person whose web application showed that session, and for everyone while the session's shell was used at its terminal, within this many seconds. 0 turns the hold-back off. |
+| `KERYX_HUB_PUSH_ENDPOINT_HOSTS` | empty | Comma-separated host names or `*.suffix` entries, added to the built-in list below. A plain name matches that host only; `*.suffix` matches the hosts under the suffix, not the suffix itself. Entries are lower-cased. |
 
 A value the Hub cannot read stops it at start with a message naming the variable.
 
@@ -289,7 +289,7 @@ Add a host with `KERYX_HUB_PUSH_ENDPOINT_HOSTS` when a browser uses another push
 
 **The key pair and backups.** The Hub generates its own key pair the first time the notifications page asks for it, when push is available, and keeps it, with every subscription, in its database. A backup of the database therefore holds the private key and the endpoints; handle it like the other contents of `backups/`. Restoring an older backup, or losing the database, gives the Hub a different key pair or an older list, and the subscriptions on people's devices stop working: each person enables notifications again on the notifications page. A person can also remove a device there at any time, and a push service that reports a subscription gone makes the Hub remove it.
 
-**What a notification contains.** A fixed sentence for its kind (approval waiting, question waiting, turn finished, live share lost) in English or Russian, by the language the device had when it subscribed. It carries no session title, no machine name, no project name and no conversation text; the message itself holds only the kind, the project id and the session id. Opening it leads into the web application, which asks for the person's sign-in; an approval is answered there and never from the notification.
+**What a notification contains.** A fixed sentence for its kind (approval waiting, question waiting, turn finished, live share lost) in English or Russian, by the language of the web application when the person enabled notifications on that device. It carries no session title, no machine name, no project name and no conversation text; the message itself holds only the kind, the project id and the session id. Opening it leads into the web application, which asks for the person's sign-in; an approval is answered there and never from the notification.
 
 **Limits.** Delivery to a real phone through a push service has not been verified by the project's tests, which use a local push endpoint. Only Chrome is covered. A proxy that rewrites assets prevents the service worker from installing, so a browser behind one gets no notifications. Separately, the edge of some deployments does not pass WebSocket upgrades, which affects the live views of the web application.
 

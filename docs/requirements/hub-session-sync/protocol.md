@@ -331,9 +331,23 @@ Synced history is stored without application-level encryption and the Hub operat
 
 ## Push notifications
 
-Routes of phase P5. The wire contract is code: `src/hub/push/contract.ts` holds the types, the limits and the path builders, and imports nothing, so the web application takes its types without the Hub server. Routes and storage are in `src/hub/push/` (`http.ts`, `subscriptions.ts`, `keys.ts`, `sender.ts`, `endpoint-policy.ts`, `web-push.ts`); the environment variables are read in `src/hub/server.ts`. Only a browser can create a subscription, so these routes are used by the Hub web application and by nothing else.
+Routes of phase P5. The wire contract is code: `src/hub/push/contract.ts` holds the types, the limits, the error codes and the path builders, and imports nothing. The web application declares its own copies of the types and paths it uses (`apps/hub-web/src/features/push/api.ts`); the Hub tests and the browser journey use the contract. The modules of `src/hub/push/` are:
 
-Status of this section: the config, subscription and sender parts are written from the code. The presence route and the triggers (what makes the Hub send, to whom, and when it holds a push back) are written from the phase plan; they were being implemented while this section was written and nothing in them is verified here.
+| Module | Role |
+|---|---|
+| `contract.ts` | The wire contract: types, limits, error codes, paths, the click target and the urgency of a message. |
+| `index.ts` | Assembles the Hub side of push (`createHubPush`): the configuration and its validation, availability, the routes, the sender and the notifier. |
+| `http.ts` | The `/hub/v1/push` routes: config, subscriptions, presence. |
+| `subscriptions.ts` | The stored subscriptions: list, save with the device limit, revoke, removal and the delivery time. |
+| `keys.ts` | The Hub's key pair, one row of the Hub database. |
+| `notifier.ts` | Decides who is told about a change of a session: recipients by role and project, presence, and the hold-back at the terminal. |
+| `sender.ts` | The in-memory queue, the requests to push services and their outcomes. |
+| `endpoint-policy.ts` | Which endpoints are accepted, and their stored form. |
+| `web-push.ts` | The token (RFC 8292) and the message encryption (RFC 8291). |
+
+The triggers are called from `src/hub/remote-v2/live-shells.ts` (live shells) and `src/hub/remote-v2/index.ts` (Hub sessions), and the environment variables are read in `src/hub/server.ts`. Only a browser can create a subscription, so these routes are used by the Hub web application and by nothing else.
+
+Status of this section: every part is written from the code as it stands: the routes, the sender, the presence route and the triggers (what makes the Hub send, to whom, and when it holds a push back).
 
 ### Routes
 
@@ -341,7 +355,7 @@ All routes are under `/hub/v1/push`. A cookie mutation must carry an `Origin` eq
 
 | Route | Request body | Success |
 |---|---|---|
-| `GET /push/config` | none | 200 `{ available, reason?, publicKey? }` |
+| `GET /push/config` | none | 200 `{ available, reason?, publicKey?, receives }` |
 | `GET /push/subscriptions` | none | 200 `{ subscriptions }`, newest first |
 | `POST /push/subscriptions` | `{ endpoint, keys: { p256dh, auth }, deviceName, locale }` | 201 `{ subscription }` |
 | `DELETE /push/subscriptions/<id>` | none | 200 `{ subscription }`, the removed device |
@@ -349,17 +363,17 @@ All routes are under `/hub/v1/push`. A cookie mutation must carry an `Origin` eq
 
 Who may call them: only a browser session cookie of a per-person principal (a human with an issuer and a subject). Every path under `/push` answers 403 `individual-account-required` to a bearer credential (a personal token included), to a bootstrap operator or reviewer session and to an agent, before the route is looked at. An unknown route under `/push` is 404 `not-found`; a known route with another method is 405 `method-not-allowed`.
 
-`GET /push/config` returns `{ available: true, publicKey }` when push is enabled and the Hub's public origin is `https:`. `publicKey` is the base64url uncompressed P-256 point the browser passes as `applicationServerKey`. Otherwise it returns `{ available: false, reason }` with `reason` `disabled` (`KERYX_HUB_PUSH_ENABLED` is `false`) or `no-public-origin` (the public origin is missing or not `https:`). The Hub generates its key pair the first time `publicKey` is needed. The list and the revoke route work while push is not available; only create is refused.
+`GET /push/config` returns `{ available: true, publicKey }` when push is enabled and the Hub's public origin is `https:`. `publicKey` is the base64url uncompressed P-256 point the browser passes as `applicationServerKey`. Otherwise it returns `{ available: false, reason }` with `reason` `disabled` (`KERYX_HUB_PUSH_ENABLED` is `false`) or `no-public-origin` (the public origin is missing or not `https:`). The Hub generates its key pair the first time `publicKey` is needed. `receives` says whether the caller's role, read from the roles file at this request, is one the Hub sends pushes to: `true` for an operator, `false` for a reviewer. It is present in every answer, also when push is not available; a client reads a missing field as `true`. The list and the revoke route work while push is not available; only create is refused.
 
-A device is `{ id, deviceName, endpointDigest, locale, createdAt, lastDeliveredAt? }`. `endpointDigest` is the SHA-256 hex of the endpoint URL, so a browser can recognise its own subscription. The endpoint and the keys are never returned. `lastDeliveredAt` is set when a push service accepts a message for the device.
+A device is `{ id, deviceName, endpointDigest, locale, createdAt, lastDeliveredAt? }`. `endpointDigest` is the SHA-256 hex of the endpoint as the Hub stores it (see Create), so a browser can recognise its own subscription. The endpoint and the keys are never returned. `lastDeliveredAt` is set when a push service accepts a message for the device.
 
 ### Create
 
-The body is at most 8 KiB (413 `quota-exceeded` above it). A field that is not listed, also inside `keys`, is 400 `invalid-request`.
+The page sends a create only after a press of Enable; nothing registers a device when the page opens. The body is at most 8 KiB (413 `quota-exceeded` above it). A field that is not listed, also inside `keys`, is 400 `invalid-request`.
 
 | Field | Rule |
 |---|---|
-| `endpoint` | string of 1 to 2048 characters that passes the endpoint policy below, else 400 `push-endpoint-refused` |
+| `endpoint` | string of 1 to 2048 characters that passes the endpoint policy below, else 400 `push-endpoint-refused`; the Hub stores the normalised form (the parsed address without a fragment) and `endpointDigest` is its SHA-256 |
 | `keys.p256dh` | base64url of a 65-byte uncompressed point on the P-256 curve, else 400 `invalid-request` |
 | `keys.auth` | base64url of 16 bytes, else 400 `invalid-request` |
 | `deviceName` | string; after trimming 1 to 100 characters, counted in Unicode code points |
@@ -376,11 +390,11 @@ Create is therefore idempotent for a client that lost the reply: it repeats the 
 
 ### Revoke
 
-`DELETE /push/subscriptions/<id>` removes the device and returns it. An id that is not the caller's, or does not exist, is 404 `not-found`; the answer does not say which. A message already queued for a revoked device is not sent: the subscription is read again when the message is about to go out. Revoking does not unsubscribe the browser; the page does that.
+`DELETE /push/subscriptions/<id>` removes the device and returns it. An id that is not the caller's, or does not exist, is 404 `not-found`; the answer does not say which. A message already queued for a revoked device is not sent: the subscription is read again when the message is about to go out. Revoking does not unsubscribe the browser. Disable on the device itself does that: the page asks the Hub first and the browser second, and a browser that keeps its subscription leaves the device off. Revoke of another device and Disable ask for no confirmation, and the page treats a 404 on revoke as done.
 
 ### Presence
 
-`POST /push/presence` tells the Hub that a signed-in person is looking at one session right now. `kind` is `shell` (a live shell) or `session` (a Hub session) and `id` the live shell id or the Hub session id. The caller must be able to open the project, else 404 `not-found`. The Hub keeps `(person, kind, id)` and the time in memory only; nothing is stored and a restart forgets it. The page reports at once when the session view is shown and the document is visible, again every 20 seconds, and when the document becomes visible again. The window in which a report holds notifications back is `KERYX_HUB_PUSH_PRESENCE_SECONDS`. `projectId` and `id` are strings of 1 to 200 characters; anything else is 400. The Hub does not check that the session exists, and a reviewer may report: a report only holds a notification back and reveals nothing.
+`POST /push/presence` tells the Hub that a signed-in person is looking at one session right now. `kind` is `shell` (a live shell) or `session` (a Hub session) and `id` the live shell id or the Hub session id. The caller must be able to open the project, else 404 `not-found`. The Hub keeps `(person, kind, id)` and the time in memory only; nothing is stored and a restart forgets it. It keeps at most 20 marks for each person; beyond that the person's oldest mark is dropped. The page reports at once when the session view is shown and the document is visible, again every 20 seconds, and when the document becomes visible again. The window in which a report holds notifications back is `KERYX_HUB_PUSH_PRESENCE_SECONDS`: 0, or an integer from 30 to 3600. `projectId` and `id` are strings of 1 to 200 characters; anything else is 400. The Hub does not check that the session exists, and a reviewer may report: a report only holds a notification back and reveals nothing.
 
 ### The push message
 
@@ -398,7 +412,7 @@ The body that a browser's push service delivers is encrypted (`aes128gcm`, RFC 8
 | `id` | the live shell id (`kind` `shell`) or the Hub session id (`kind` `session`) |
 | `lang` | `en` or `ru`, the locale recorded when the device subscribed |
 
-The message carries no title, no session or machine name, no project name and no text of the conversation. The service worker chooses the notification text from `type` and `lang`. A click opens, inside the web application, `/?project=<projectId>&view=sessions&shell=<id>` for a shell, `/?project=<projectId>&view=sessions&session=<id>` for a session, and `/?project=<projectId>&view=sessions` for `share-lost`. An approval or a question is answered only inside the signed-in application, never from the notification.
+The message carries no title, no session or machine name, no project name and no text of the conversation. The service worker chooses the notification text from `type` and `lang`, tags the notification `<type>:<kind>:<id>` (a message that is not exactly this contract gets the generic text and the tag `keryx-hub:generic`) and sets `renotify`, so a repeat of the same event for the same session alerts again. A click opens, inside the web application, `/?project=<projectId>&view=sessions&shell=<id>` for a shell, `/?project=<projectId>&view=sessions&session=<id>` for a session, and `/?project=<projectId>&view=sessions` for `share-lost`. An approval or a question is answered only inside the signed-in application, never from the notification.
 
 ### The request to the push service
 
@@ -430,9 +444,9 @@ A push is a hint; the application shows the state itself. Nothing waits on disk:
 
 ### Endpoint policy
 
-The endpoint comes from a browser, so it is an address the Hub is asked to call. It is accepted only when all of these hold: the scheme is `https`, the port is the default one, there is no user name or password in the URL, and the host name is equal to, or a subdomain of, one of the built-in hosts or an entry the administrator added with `KERYX_HUB_PUSH_ENDPOINT_HOSTS`.
+The endpoint comes from a browser, so it is an address the Hub is asked to call. It is accepted only when all of these hold: the scheme is `https`, the port is the default one, there is no user name or password in the URL, and the host name, compared in lower case, is equal to a built-in host or a subdomain of one, or matches an entry the administrator added with `KERYX_HUB_PUSH_ENDPOINT_HOSTS`. A plain entry matches that host only; an entry `*.suffix` matches every host under the suffix and not the suffix itself. An accepted endpoint is stored in its parsed form without a fragment.
 
-The built-in hosts are `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `notify.windows.com` and `push.apple.com`. An administrator entry is a host name (that host only) or `*.suffix` (any host under the suffix). The policy is applied at subscribe time (400 `push-endpoint-refused`) and again at send time. Redirects are not followed.
+The built-in hosts are `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `notify.windows.com` and `push.apple.com`. An administrator entry is a host name (that host only) or `*.suffix` (any host under the suffix, not the suffix itself); only a built-in host also covers the hosts under it. The policy is applied at subscribe time (400 `push-endpoint-refused`) and again at send time. Redirects are not followed.
 
 ### Errors
 
@@ -442,9 +456,11 @@ The built-in hosts are `fcm.googleapis.com`, `updates.push.services.mozilla.com`
 | `push-endpoint-refused` | 400 | The endpoint is outside the endpoint policy. |
 | `push-unavailable` | 409 | Create while push is disabled or the public origin is not `https:`. |
 | `subscription-limit-reached` | 409 | The person already holds 20 devices. |
-| `invalid-request` | 400 | Malformed body, unknown field, bad key, name or locale. |
+| `invalid-request` | 400 | Malformed body, unknown field, bad key, name or locale; a presence report with a bad project or session id. |
 | `quota-exceeded` | 413 | A push body over 8 KiB. |
 | `not-found` | 404 | An unknown push route, or a device id that is not the caller's; presence for a project the caller cannot open. |
+| `access-denied` | 403 | A create, revoke or presence report whose session is a different person's by the time it is handled. |
+| `method-not-allowed` | 405 | A known push route with another method. |
 
 The Hub's general codes (`origin-denied`, `access-denied`, `method-not-allowed`, `json-required`, `invalid-json`, `hub-busy`, `internal-error` and the rest) apply with the same body shape.
 
@@ -453,12 +469,18 @@ The Hub's general codes (`origin-denied`, `access-denied`, `method-not-allowed`,
 | Variable | Default | Accepted |
 |---|---|---|
 | `KERYX_HUB_PUSH_ENABLED` | `true` | `true` or `false`; anything else stops the Hub at start |
-| `KERYX_HUB_PUSH_PRESENCE_SECONDS` | `60` | an integer from 0 to 3600; 0 turns the hold-back off; an empty or non-integer value stops the Hub at start |
+| `KERYX_HUB_PUSH_PRESENCE_SECONDS` | `60` | 0, or an integer from 30 to 3600 (the page reports every 20 seconds); 0 turns the hold-back off; an empty, non-integer or out-of-range value stops the Hub at start |
 | `KERYX_HUB_PUSH_ENDPOINT_HOSTS` | empty | comma-separated host names or `*.suffix` entries, added to the built-in list; entries are lower-cased and empty ones skipped; a malformed entry stops the Hub at start |
 
 ### What triggers a push
 
-Recipients, the hold-back and the exact triggers are decisions recorded in specification section 9.2. In short: a push goes to every device of each person whose role, read from the roles file at send time, is operator and who can open the project; a live shell or a Hub-started session starts waiting for an approval or a question, a turn finishes, or a busy live share is lost; a person who reported presence for that session, or who was active at the terminal, within the window gets none. Each trigger sends one push per device, and a repeated unchanged update sends nothing. `question-waiting` is sent when a live shell reports that it waits for the person at the machine, which is a question or an approval the terminal did not share with the Hub; the Hub cannot answer it, and the notification says so.
+Recipients, the hold-back and the exact triggers are decisions recorded in specification section 9.2. In short: a push goes to every device of each person whose role, read from the roles file when the trigger fires, is operator and who can open the project; a live shell or a Hub-started session starts waiting for an approval or a question, a turn finishes, or a live share with a running turn (a turn id) is lost; a person who reported presence for that session within the window gets none. A live shell that was used at the terminal within the window is held back for every recipient, not only the person at the terminal. Each trigger sends one push per device, and a repeated unchanged update sends nothing. A person who can no longer sign in is skipped and the person's devices are kept.
+
+`approval-waiting` is sent for an approval the Hub can answer, once for each approval id. `question-waiting` is sent when a live shell reports that it waits for the person at the machine, which is a question or an approval the terminal did not share with the Hub (`canAnswer` false), also once for each approval id; a plain question is one wait from the moment the shell starts waiting until it stops. The Hub cannot answer it, and the notification says so. A Hub-started session sends `approval-waiting` and `turn-finished` only.
+
+An approval or a question that is still waiting when the hold-back at the terminal ends is announced then, once, on the shell's next update. A held-back `turn-finished` or `share-lost` is dropped, and a push held back because the person's own page shows the session is not announced later. A turn is the terminal's turn id: a shell that is busy with no turn id (an open overlay, a queue that is not empty, a held lease) has no turn, and a queued turn that starts with no message sent through the Hub counts as started at the terminal. A shell's own returning poll does not retire it as lost.
+
+A Hub stop drops the messages that wait for a push service and aborts those in flight; it does not wait for a push service.
 
 ### Key storage
 
