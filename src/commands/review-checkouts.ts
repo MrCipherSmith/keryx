@@ -9,7 +9,7 @@ import path from "node:path";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { deskRunRoot } from "../review/desk-run-store";
 import { findLeftoverCheckouts, removeLeftoverCheckouts, type LeftoverCheckout } from "../review/package-checkouts";
-import { readReviewCheckoutsEntry, readReviewCheckoutsLast, scheduleReviewCheckouts, unscheduleReviewCheckouts } from "../scheduler/review-checkouts-job";
+import { readReviewCheckoutsEntry, readReviewCheckoutsLast, readReviewCheckoutsUnfinished, scheduleReviewCheckouts, unscheduleReviewCheckouts } from "../scheduler/review-checkouts-job";
 
 export const CHECKOUTS_FLAGS = ["--remove", "--include-open", "--idle-days", "--schedule", "--unschedule", "--json", "--help", "-h"] as const;
 
@@ -102,7 +102,10 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
   if (!remove) {
     const entry = await readReviewCheckoutsEntry(projectRoot);
     const last = entry === undefined ? undefined : await readReviewCheckoutsLast(projectRoot);
-    if (args.includes("--json")) log(JSON.stringify({ found, ...(entry !== undefined ? { schedule: { ...entry, ...(last !== undefined ? { last } : {}) } } : {}) }, null, 2));
+    if (args.includes("--json")) {
+      const unfinished = entry === undefined ? undefined : await readReviewCheckoutsUnfinished(projectRoot);
+      log(JSON.stringify({ found, ...(entry !== undefined ? { schedule: { ...entry, ...(last !== undefined ? { last } : {}), ...(unfinished !== undefined ? { unfinished } : {}) } } : {}) }, null, 2));
+    }
     else if (found.length === 0) log("review checkouts: none left");
     else {
       log(`review checkouts: ${found.length} left`);
@@ -111,6 +114,8 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
     }
     if (entry !== undefined && !args.includes("--json")) {
       const limit = entry.idleDays === undefined ? "" : `, rounds untouched for ${entry.idleDays} day${entry.idleDays === 1 ? "" : "s"} included`;
+      const unfinished = await readReviewCheckoutsUnfinished(projectRoot);
+      if (unfinished !== undefined) log(`Today's pass started${unfinished.claimedAt === undefined ? "" : ` at ${unfinished.claimedAt}`} and has no result: it is still running, or the keryx serve that ran it died. ${unfinished.retried ? "It was already run again once today; what is left waits for tomorrow's pass or `keryx review checkouts --remove`." : "A serve started after that runs it again, once."}`);
       const ran = last === undefined ? "no pass yet" : `last pass ${last.day}: ${last.ok ? `removed ${last.removed ?? 0}` : `failed (${last.reason ?? "unknown error"})`}`;
       log(`Daily removal is scheduled${limit}; ${ran}. It runs while keryx serve is running.`);
     }

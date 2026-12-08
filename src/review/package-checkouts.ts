@@ -125,11 +125,12 @@ async function packageIdleMs(packageDir: string, now: number): Promise<number | 
  * inside `attemptsRoot`. A checkout of a round that is not closed is left unless `includeOpen`: that round may still
  * be reading it. `openIdleDays` removes such a checkout too once nothing in its package changed for that many days:
  * a round nobody closed and nobody touches is abandoned, and it is the one kind closing a round never cleans.
+ * Once `signal` is aborted no further checkout is started; those not reached are in none of the three lists.
  * Never throws.
  */
 export async function removeLeftoverCheckouts(
   projectRoot: string, checkouts: readonly LeftoverCheckout[],
-  options: { attemptsRoot?: string | undefined; includeOpen?: boolean; openIdleDays?: number | undefined; now?: () => Date } = {},
+  options: { attemptsRoot?: string | undefined; includeOpen?: boolean; openIdleDays?: number | undefined; now?: () => Date; signal?: AbortSignal | undefined } = {},
 ): Promise<{ removed: LeftoverCheckout[]; kept: LeftoverCheckout[]; failed: Array<{ checkout: LeftoverCheckout; reason: string }> }> {
   const result = { removed: [] as LeftoverCheckout[], kept: [] as LeftoverCheckout[], failed: [] as Array<{ checkout: LeftoverCheckout; reason: string }> };
   const attempts = options.attemptsRoot === undefined ? undefined : await canonical(options.attemptsRoot);
@@ -140,6 +141,7 @@ export async function removeLeftoverCheckouts(
     return idle !== undefined && idle >= options.openIdleDays * DAY_MS;
   };
   for (const checkout of checkouts) {
+    if (options.signal?.aborted === true) break;
     try {
       if (checkout.kind === "package") {
         if (!checkout.closed && options.includeOpen !== true && !(await abandoned(checkout.package))) { result.kept.push(checkout); continue; }

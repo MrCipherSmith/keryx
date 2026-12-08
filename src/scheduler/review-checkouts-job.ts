@@ -9,6 +9,12 @@
 // creation before the pass starts. A day whose pass failed is not retried until tomorrow; the reason is in
 // `last.json` and in serve's notice line. Nothing here throws out of the tick.
 //
+// Two ways a pass ends without a result, and what follows:
+// - serve is stopped while it runs (`signal`): the pass ends after the checkout it is on, the claim is given back,
+//   and the next serve the same day runs the rest;
+// - the process dies: the claim stays with no result. A later serve that finds the claimant's process gone runs
+//   the day's pass again, once (a second exclusive file), so a pass that kills its process cannot loop.
+//
 // The entry is only believed when git does not track it (`entryTrusted`, injected): a cloned repository can commit
 // its own entry, and serve must not delete what the operator never asked it to. What a pass removes is the injected
 // `sweep`; this file touches git in no way and starts no process.
@@ -24,6 +30,9 @@ export function reviewCheckoutsDataDir(projectRoot: string): string {
 export const reviewCheckoutsEntryPath = (projectRoot: string): string => path.join(reviewCheckoutsDataDir(projectRoot), "schedule.json");
 export const reviewCheckoutsLastPath = (projectRoot: string): string => path.join(reviewCheckoutsDataDir(projectRoot), "last.json");
 const CLAIM_PREFIX = "claim-";
+const claimPath = (projectRoot: string, day: string): string => path.join(reviewCheckoutsDataDir(projectRoot), `${CLAIM_PREFIX}${day}`);
+/** Taken, exclusively, by the one process that runs a day's pass again after its claimant died. */
+const retryPath = (projectRoot: string, day: string): string => `${claimPath(projectRoot, day)}.retry`;
 /** Deleting a checkout with its installed dependencies takes minutes; no pass may hold serve's drain longer than this. */
 export const REVIEW_CHECKOUTS_DEADLINE_MS = 15 * 60_000;
 
@@ -77,6 +86,44 @@ export async function readReviewCheckoutsLast(projectRoot: string): Promise<Revi
   }
 }
 
+/** A day's pass that was started and has no result: it is still running, or the process that ran it died. */
+export interface ReviewCheckoutsUnfinished {
+  readonly day: string;
+  readonly pid?: number;
+  readonly claimedAt?: string;
+  /** True when the day was already run again once after its first claimant died; it is not run a third time. */
+  readonly retried: boolean;
+}
+
+/** The current UTC day's claim when that day has no result yet; undefined when no pass started or it finished. */
+export async function readReviewCheckoutsUnfinished(projectRoot: string, at: Date = new Date()): Promise<ReviewCheckoutsUnfinished | undefined> {
+  const day = utcDay(at);
+  let text: string;
+  try {
+    text = await readFile(claimPath(projectRoot, day), "utf8");
+  } catch {
+    return undefined;
+  }
+  if ((await readReviewCheckoutsLast(projectRoot))?.day === day) return undefined;
+  const retried = await pathExists(retryPath(projectRoot, day));
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown> | null;
+    return { day, retried, ...(typeof raw?.["pid"] === "number" ? { pid: raw["pid"] } : {}), ...(typeof raw?.["claimedAt"] === "string" ? { claimedAt: raw["claimedAt"] } : {}) };
+  } catch {
+    return { day, retried };
+  }
+}
+
+/** Whether a process with this id exists on this machine. A process of another user counts as alive. */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: unknown }).code === "EPERM";
+  }
+}
+
 /** Make the data directory ignore everything in it, so the entry stays untracked. Idempotent. */
 async function ensureIgnored(projectRoot: string): Promise<void> {
   const dir = reviewCheckoutsDataDir(projectRoot);
@@ -122,20 +169,39 @@ async function claimFiles(projectRoot: string): Promise<string[]> {
 /** Claim the UTC day: the creation is exclusive, so of two processes exactly one gets `true`. Earlier days' claims go. */
 async function claimDay(projectRoot: string, day: string, at: Date): Promise<boolean> {
   try {
-    await writeFile(path.join(reviewCheckoutsDataDir(projectRoot), `${CLAIM_PREFIX}${day}`), `${JSON.stringify({ pid: process.pid, claimedAt: at.toISOString() })}\n`, { flag: "wx" });
+    await writeFile(claimPath(projectRoot, day), `${JSON.stringify({ pid: process.pid, claimedAt: at.toISOString() })}\n`, { flag: "wx" });
   } catch (error) {
     if ((error as { code?: unknown }).code === "EEXIST") return false;
     throw error;
   }
   for (const name of await claimFiles(projectRoot)) {
-    if (name !== `${CLAIM_PREFIX}${day}`) await rm(path.join(reviewCheckoutsDataDir(projectRoot), name), { force: true });
+    if (!name.startsWith(`${CLAIM_PREFIX}${day}`)) await rm(path.join(reviewCheckoutsDataDir(projectRoot), name), { force: true });
   }
+  return true;
+}
+
+/**
+ * Take over a day whose claimant died before writing a result. True for exactly one process, once per day: the
+ * claimant must be gone (a claim with no readable process id is never taken over) and the retry file is created
+ * exclusively. The claim is rewritten so that a third process sees this one as the claimant.
+ */
+async function retryDay(projectRoot: string, day: string, at: Date, alive: (pid: number) => boolean): Promise<boolean> {
+  const unfinished = await readReviewCheckoutsUnfinished(projectRoot, at);
+  if (unfinished?.pid === undefined || unfinished.pid === process.pid || alive(unfinished.pid)) return false;
+  const mine = `${JSON.stringify({ pid: process.pid, claimedAt: at.toISOString() })}\n`;
+  try {
+    await writeFile(retryPath(projectRoot, day), mine, { flag: "wx" });
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "EEXIST") return false;
+    throw error;
+  }
+  await writeFile(claimPath(projectRoot, day), mine, "utf8");
   return true;
 }
 
 export interface ReviewCheckoutsReport {
   readonly root: string;
-  readonly action: "ran" | "failed" | "waiting";
+  readonly action: "ran" | "failed" | "waiting" | "stopped";
   readonly day: string;
   readonly detail?: string;
 }
@@ -143,8 +209,12 @@ export interface ReviewCheckoutsReport {
 export interface ReviewCheckoutsJobDeps {
   /** Project roots that may hold the entry (serve passes its working directory and the registered projects). */
   readonly roots: () => readonly string[];
-  /** The removal itself, for one project, under that project's entry. */
-  readonly sweep: (root: string, entry: ReviewCheckoutsEntry) => Promise<ReviewCheckoutsSweep>;
+  /** The removal itself, for one project, under that project's entry. It ends early once `signal` is aborted. */
+  readonly sweep: (root: string, entry: ReviewCheckoutsEntry, signal?: AbortSignal) => Promise<ReviewCheckoutsSweep>;
+  /** Aborted when serve is stopping: the pass under way ends early and gives its day back. */
+  readonly signal?: AbortSignal;
+  /** Whether a process id is alive on this machine; decides if an unfinished day may be run again. */
+  readonly pidAlive?: (pid: number) => boolean;
   /** True only when the entry file is NOT tracked by git in that project. On any doubt the answer is false. */
   readonly entryTrusted: (root: string) => Promise<boolean>;
   /** Longest one pass may take before it is recorded as failed. Default {@link REVIEW_CHECKOUTS_DEADLINE_MS}. */
@@ -171,14 +241,23 @@ async function passOne(root: string, deps: ReviewCheckoutsJobDeps, now: () => Da
   if (!(await deps.entryTrusted(root).catch(() => false))) return undefined;
   const at = now();
   const day = utcDay(at);
-  if (!(await claimDay(root, day, at))) return { root, action: "waiting", day };
+  if (!(await claimDay(root, day, at))) {
+    if (!(await retryDay(root, day, at, deps.pidAlive ?? pidAlive))) return { root, action: "waiting", day };
+    deps.onNotice?.(`review checkouts of ${root}: today's earlier pass did not finish; running it again`);
+  }
   let swept: ReviewCheckoutsSweep | undefined;
   let reason: string | undefined;
   try {
-    swept = await withDeadline(deps.sweep(root, entry), deps.deadlineMs ?? REVIEW_CHECKOUTS_DEADLINE_MS);
+    swept = await withDeadline(deps.sweep(root, entry, deps.signal), deps.deadlineMs ?? REVIEW_CHECKOUTS_DEADLINE_MS);
     if (swept.failed > 0) reason = `${swept.failed} checkout${swept.failed === 1 ? "" : "s"} could not be removed`;
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error);
+  }
+  if (deps.signal?.aborted === true) {
+    // Serve is stopping and the pass was cut short: give the day back, so the next serve runs what is left.
+    await rm(claimPath(root, day), { force: true }).catch(() => undefined);
+    deps.onNotice?.(`review checkouts of ${root}: stopped after removing ${swept?.removed ?? 0}; the next keryx serve runs the rest`);
+    return { root, action: "stopped", day };
   }
   const ok = reason === undefined;
   if (!ok) deps.onNotice?.(`review checkouts of ${root} not removed: ${reason}`);
@@ -201,6 +280,7 @@ export async function runReviewCheckoutsPass(deps: ReviewCheckoutsJobDeps): Prom
     const root = path.resolve(rootRaw);
     if (seen.has(root)) continue;
     seen.add(root);
+    if (deps.signal?.aborted === true) break;
     try {
       const report = await passOne(root, deps, now);
       if (report !== undefined) reports.push(report);

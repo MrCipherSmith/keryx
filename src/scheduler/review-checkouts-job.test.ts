@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  readReviewCheckoutsEntry, readReviewCheckoutsLast, reviewCheckoutsEntryPath, runReviewCheckoutsPass,
+  readReviewCheckoutsEntry, readReviewCheckoutsLast, readReviewCheckoutsUnfinished, reviewCheckoutsDataDir, reviewCheckoutsEntryPath,
+  reviewCheckoutsLastPath, runReviewCheckoutsPass,
   scheduleReviewCheckouts, unscheduleReviewCheckouts, type ReviewCheckoutsEntry, type ReviewCheckoutsJobDeps,
 } from "./review-checkouts-job";
 
@@ -90,5 +91,52 @@ test("scheduling again replaces the idle limit, a malformed limit is dropped, an
   expect(await unscheduleReviewCheckouts(root)).toEqual({ removed: false });
   // The claim went with the entry: scheduling again the same day runs a pass.
   await scheduleReviewCheckouts(root, {}, clock);
+  expect((await runReviewCheckoutsPass(deps()))[0]?.action).toBe("ran");
+});
+
+const claims = (): string[] => readdirSync(reviewCheckoutsDataDir(root)).filter(name => name.startsWith("claim-")).sort();
+
+test("a day whose claimant died with no result is run again by a later process, once; a live claimant is left alone", async () => {
+  await scheduleReviewCheckouts(root, {}, clock);
+  const claim = path.join(reviewCheckoutsDataDir(root), "claim-2026-12-07");
+  const dead = `${JSON.stringify({ pid: 999_999, claimedAt: "2026-12-07T09:00:00.000Z" })}\n`;
+  writeFileSync(claim, dead);
+  expect(await readReviewCheckoutsUnfinished(root, clock)).toEqual({ day: "2026-12-07", retried: false, pid: 999_999, claimedAt: "2026-12-07T09:00:00.000Z" });
+
+  // The claimant is alive (another serve is in the middle of the pass): nothing to do.
+  expect((await runReviewCheckoutsPass(deps({ pidAlive: () => true })))[0]?.action).toBe("waiting");
+  expect(sweeps).toEqual([]);
+
+  expect((await runReviewCheckoutsPass(deps({ pidAlive: () => false })))[0]?.action).toBe("ran");
+  expect(notices).toEqual([`review checkouts of ${root}: today's earlier pass did not finish; running it again`, `review checkouts of ${root}: removed 2`]);
+  expect(claims()).toEqual(["claim-2026-12-07", "claim-2026-12-07.retry"]);
+  expect(await readReviewCheckoutsUnfinished(root, clock)).toBeUndefined();
+
+  // The retry died too: the day is not taken a third time.
+  rmSync(reviewCheckoutsLastPath(root));
+  writeFileSync(claim, dead);
+  expect((await runReviewCheckoutsPass(deps({ pidAlive: () => false })))[0]?.action).toBe("waiting");
+  expect(sweeps).toHaveLength(1);
+  expect((await readReviewCheckoutsUnfinished(root, clock))?.retried).toBe(true);
+
+  // A claim that names no process is never taken over.
+  rmSync(`${claim}.retry`);
+  writeFileSync(claim, "{}\n");
+  expect((await runReviewCheckoutsPass(deps({ pidAlive: () => false })))[0]?.action).toBe("waiting");
+});
+
+test("a pass cut short because serve is stopping gives the day back, and the next serve runs the rest", async () => {
+  await scheduleReviewCheckouts(root, {}, clock);
+  const stopping = new AbortController();
+  const cut = await runReviewCheckoutsPass(deps({
+    roots: () => [root, path.join(root, "never-reached")],
+    signal: stopping.signal,
+    sweep: async (_root, _entry, signal) => { stopping.abort(); return { removed: signal?.aborted === true ? 1 : 2, kept: 0, failed: 0 }; },
+  }));
+  expect(cut).toEqual([{ root, action: "stopped", day: "2026-12-07" }]);
+  expect(notices).toEqual([`review checkouts of ${root}: stopped after removing 1; the next keryx serve runs the rest`]);
+  expect(claims()).toEqual([]);
+  expect(await readReviewCheckoutsLast(root)).toBeUndefined();
+
   expect((await runReviewCheckoutsPass(deps()))[0]?.action).toBe("ran");
 });

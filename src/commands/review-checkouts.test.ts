@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createFixture, fixtureGit, type Fixture } from "../worktree/test-support";
-import { readReviewCheckoutsEntry } from "../scheduler/review-checkouts-job";
+import { findLeftoverCheckouts, removeLeftoverCheckouts } from "../review/package-checkouts";
+import { readReviewCheckoutsEntry, reviewCheckoutsDataDir } from "../scheduler/review-checkouts-job";
 import { runReviewCheckouts } from "./review-checkouts";
 
 let fixture: Fixture;
@@ -100,4 +101,35 @@ test("schedule flags that contradict each other or carry a bad value are refused
   await expect(runReviewCheckouts(["--idle-days", "7"], deps)).rejects.toThrow("--idle-days only applies with --remove or --schedule.");
   await expect(runReviewCheckouts(["--remove", "--idle-days", "0"], deps)).rejects.toThrow("--idle-days needs a whole number of days from 1");
   expect(await readReviewCheckoutsEntry(fixture.main)).toBeUndefined();
+});
+
+test("the listing says so when today's scheduled pass started and has no result", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  await runReviewCheckouts(["--schedule", "daily"], deps);
+  const day = new Date().toISOString().slice(0, 10);
+  writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}`), JSON.stringify({ pid: 999_999, claimedAt: `${day}T01:02:03.000Z` }));
+
+  lines = [];
+  expect(await runReviewCheckouts([], deps)).toBe(0);
+  expect(lines.at(-2)).toBe(`Today's pass started at ${day}T01:02:03.000Z and has no result: it is still running, or the keryx serve that ran it died. A serve started after that runs it again, once.`);
+  lines = [];
+  await runReviewCheckouts(["--json"], deps);
+  expect((JSON.parse(lines.join("\n")) as { schedule: { unfinished?: unknown } }).schedule.unfinished).toEqual({ day, retried: false, pid: 999_999, claimedAt: `${day}T01:02:03.000Z` });
+
+  writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}.retry`), "{}");
+  lines = [];
+  await runReviewCheckouts([], deps);
+  expect(lines.at(-2)).toContain("It was already run again once today; what is left waits for tomorrow's pass or `keryx review checkouts --remove`.");
+});
+
+test("a removal whose signal is aborted starts no further checkout", async () => {
+  const first = round("round-1", "closed");
+  const second = round("round-2", "closed");
+  const stopping = new AbortController();
+  const found = await findLeftoverCheckouts(fixture.main, attempts);
+  const none = await removeLeftoverCheckouts(fixture.main, found, { attemptsRoot: attempts, signal: AbortSignal.abort() });
+  expect([none.removed, none.kept, none.failed]).toEqual([[], [], []]);
+  expect(existsSync(first) && existsSync(second)).toBe(true);
+  const all = await removeLeftoverCheckouts(fixture.main, found, { attemptsRoot: attempts, signal: stopping.signal });
+  expect(all.removed).toHaveLength(2);
 });

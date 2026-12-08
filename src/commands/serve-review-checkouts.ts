@@ -26,9 +26,11 @@ export async function reviewCheckoutsEntryUntracked(root: string): Promise<boole
 }
 
 /** What a scheduled pass removes: closed rounds' checkouts, attempt copies, and rounds idle past the entry's limit. */
-export async function sweepReviewCheckouts(root: string, entry: ReviewCheckoutsEntry, attemptsRoot: string = path.join(deskRunRoot(), "attempts")): Promise<ReviewCheckoutsSweep> {
+export async function sweepReviewCheckouts(
+  root: string, entry: ReviewCheckoutsEntry, attemptsRoot: string = path.join(deskRunRoot(), "attempts"), signal?: AbortSignal,
+): Promise<ReviewCheckoutsSweep> {
   const found = await findLeftoverCheckouts(root, attemptsRoot);
-  const result = await removeLeftoverCheckouts(root, found, { attemptsRoot, openIdleDays: entry.idleDays });
+  const result = await removeLeftoverCheckouts(root, found, { attemptsRoot, openIdleDays: entry.idleDays, signal });
   return { removed: result.removed.length, kept: result.kept.length, failed: result.failed.length };
 }
 
@@ -52,7 +54,7 @@ export interface ServeReviewCheckouts {
   /** One pass over every project that opted in. Resolves when it is done; never rejects. */
   tick(): Promise<ReviewCheckoutsReport[]>;
   start(): void;
-  /** Stop ticking and wait for a pass in progress. */
+  /** Stop ticking, cut a pass in progress short after the checkout it is on, and wait for it. */
   stop(): Promise<void>;
 }
 
@@ -60,11 +62,14 @@ export function createServeReviewCheckouts(options: ServeReviewCheckoutsOptions 
   const everyMs = options.everyMs ?? SERVE_REVIEW_CHECKOUTS_EVERY_MS;
   let stopTimer: (() => void) | undefined;
   let running: Promise<ReviewCheckoutsReport[]> | undefined;
+  // Aborted by `stop`: removing one checkout with its dependencies takes minutes, and a stop must not wait for all.
+  const stopping = new AbortController();
 
   const pass = (): Promise<ReviewCheckoutsReport[]> =>
     runReviewCheckoutsPass({
       roots: options.roots ?? (() => serveDigestRoots(options.cwd)),
-      sweep: options.sweep ?? ((root, entry) => sweepReviewCheckouts(root, entry)),
+      sweep: options.sweep ?? ((root, entry, signal) => sweepReviewCheckouts(root, entry, undefined, signal)),
+      signal: stopping.signal,
       entryTrusted: options.entryTrusted ?? reviewCheckoutsEntryUntracked,
       ...(options.deadlineMs !== undefined ? { deadlineMs: options.deadlineMs } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
@@ -100,6 +105,7 @@ export function createServeReviewCheckouts(options: ServeReviewCheckoutsOptions 
     async stop(): Promise<void> {
       stopTimer?.();
       stopTimer = undefined;
+      stopping.abort();
       if (running !== undefined) await running.catch(() => undefined);
     },
   };
