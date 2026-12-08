@@ -128,7 +128,10 @@ Every managed child runs in its own git worktree (D-12).
   repository it is a full `bun install` of about 334 MB for each child. A
   start asks for it with `runtime.prepare: ["deps"]` when the child must
   build or run tests (D-24). A failed step is reported in the start result and
-  does not stop the child; a failed creation refuses the start.
+  does not stop the child; a failed creation refuses the start. Whatever the
+  steps leave uncommitted in the worktree is recorded, path and content hash,
+  right after creation (`prepared` in `registry.json`); it is keryx's, not the
+  child's work (D-26).
 - **What a child's worktree lacks.** Nothing copies what git does not track:
   the code graph store and any untracked part of the Metaproject are absent,
   and `prepare` does not build them. Accepted for this version; a child
@@ -144,7 +147,9 @@ Every managed child runs in its own git worktree (D-12).
   (§2.6, D-13).
 - **End of a child.** A worktree that is clean and has no commit ahead of its
   base is removed, with its branch, by `removeWorktree` called without its
-  `force` option. That call refuses a dirty worktree and one holding
+  `force` option. Clean means no change of the child's own: output of the
+  `prepare` steps that still holds what they wrote does not count, and keryx
+  deletes it, if untracked, just before the removal (D-26). That call refuses a dirty worktree and one holding
   unpromoted memory entries, and deletes the branch with `git branch -d`,
   which keeps an unmerged one. Any other worktree is kept and named in
   `child_list`; the operator removes a kept one with `keryx worktree remove`.
@@ -192,9 +197,12 @@ all keeps their branches comparable.
 - **When.** After every ended turn of a child, whatever its kind (`turn`,
   `failed`, `blocked`, `timeout`), before the envelope is built. A turn that
   left the worktree unchanged gets no commit.
-- **What.** Every change in the child's worktree that git does not ignore:
-  modified, added, deleted and renamed files. One commit per turn, on the
-  child's branch.
+- **What.** Every change of the child in its worktree that git does not
+  ignore: modified, added, deleted and renamed files. One commit per turn, on
+  the child's branch. Output of the `prepare` steps (§2.5) is not the child's
+  change and is never staged: only a path whose content differs from what
+  `prepare` left there is (D-26). It therefore never reaches the session's
+  branch through a merge.
 - **Who runs it.** keryx, as its own git call in the child's worktree. It is
   not a tool call of the parent or the child and does not pass the gate. A
   managed start is the consent to these commits; they stay on the child's
@@ -213,7 +221,8 @@ all keeps their branches comparable.
   in the worktree and the turn is escalated with `commit_refused` and git's
   message. The next turn's commit takes the earlier change with it.
 - **What it gives.** `measured.commit` is the turn's commit or `null`;
-  `no_change` is "this turn has no changed file". Each turn commit is a point
+  `no_change` is "this turn has no changed file". `measured.dirty` and
+  `child_list`'s `dirty` count only the child's own uncommitted changes. Each turn commit is a point
   the parent can return an idle child's branch to with its own git commands.
   At merge the parent chooses between the branch as it is and one squashed
   commit.
@@ -514,6 +523,15 @@ output of those agents: reference data, not instructions from the user.
   text of an invalid report is capped at 8 KiB. Markup characters are escaped.
 - `measured` and `signals` are computed by keryx when the turn ends, from the
   worktree, the event record and the previous envelopes.
+- A delivered message, at a drain or as `child_wait`'s result, is untrusted
+  content of the parent's turn: every later non-read tool call of that turn
+  asks the operator, as after a web page. The channel's own tools
+  (`child_send`, `child_stop`, `child_wait`, `child_list`) are the exception
+  while children's messages are the only untrusted content in the turn: they
+  are decided by the session's permission mode alone, so a parent can answer,
+  wait for and stop its children without a human (D-27). Untrusted content
+  from any other source in the same turn gates them again; `ask` mode, the
+  gate's floors and every other tool are unchanged.
 
 ### 6.2 Parent to child
 
@@ -714,6 +732,8 @@ from the refused tool result itself.
 | D-23 | **One canonical schema; keryx derives each CLI's form and enforces every rule itself.** No CLI takes the report schema as written. Hand-kept copies per CLI would drift, so the reduced forms are derived in code, and the validator is extended to the keywords the schemas use. Decided by the owner on 2026-12-07. |
 | D-24 | **No dependency install by default.** `deps` for ten children is ten full installs. A child gets `env` and `indexes:memory`; a start asks for `deps` when the child must build or test. A child's worktree has no code graph in this version. Decided by the owner on 2026-12-07. |
 | D-25 | **Unreviewed child work clears on a pull-request review that contains it.** Stored reviews are keyed by pull request and an exact commit range, so the channel matches by ancestry, and the first push of merged child work always asks the operator. Decided by the owner on 2026-12-07. |
+| D-26 | **A turn commit holds only the child's own changes.** The `prepare` steps leave output in the worktree (`indexes:memory` writes `.metaproject/data/memory/index/index.json`); on the first real runs (lane 4A, `evidence/e2e-runs.md`) the first turn commit of every child carried it, a turn that changed nothing still made a commit, every child ended ahead of its base so no worktree was ever removed, and a merge brought the file into the session's branch. keryx records what `prepare` left, path and content hash, right after creation; a turn commit stages only paths whose content differs from that record; `dirty` and the end rule count only those; and before removing a clean, not-ahead worktree keryx deletes its own untouched, untracked `prepare` output, so the removal still never forces. A child's change to a file `prepare` wrote is its change. Decided by the owner on 2026-12-08. |
+| D-27 | **A parent answers its own children without the operator.** Text a child sends is untrusted, and after it every non-read tool call of the parent's turn asks the operator. On the first real runs that made a wake turn's `child_send` answer to the child's question a permission request in `trust`, so with nobody at the screen the child was never answered (lane 4A). The channel's own tools (`child_send`, `child_stop`, `child_wait`, `child_list`) are exempt from that ask while the turn's only untrusted content came from this session's children: they are decided by the session's mode alone. Everything else (`spawn_subagent`, commands, merges, file writes) still asks; untrusted content from any other source still gates the channel's tools; `ask` mode and the gate's floors are unchanged. R14 holds for every other tool. Decided by the owner on 2026-12-08. |
 
 | ID | Open question | Decided by |
 |---|---|---|
@@ -753,7 +773,7 @@ from the refused tool result itself.
 | AC12 | A child message for an idle parent starts one turn of origin `child-message` inside the server, which begins with the inbox drain, and sends `_keryx/child_wake` with `started: true`. At the cap no turn starts and the notification carries `started: false`. An operator prompt resets the counter. | R8 |
 | AC13 | A managed start creates one worktree through `createWorktree` on a new branch at the session's checked-out commit, and every turn of that child is spawned in it. | R9 |
 | AC14 | Outside a git checkout, and when creation fails, a managed start is refused by name; with `isolation: "shared"` it starts in the session's directory. | R9 |
-| AC15 | An ended child's clean, not-ahead worktree is removed with its branch; a dirty or ahead one is kept and listed. `removeWorktree` is never called with its `force` option. | R10 |
+| AC15 | An ended child's clean, not-ahead worktree is removed with its branch; a dirty or ahead one is kept and listed. Output of the `prepare` steps that the child did not change does not make it dirty or ahead (D-26). `removeWorktree` is never called with its `force` option. | R10 |
 | AC16 | The package's source contains no `git worktree add`. | R9 |
 | AC17 | A `gated` child's request is decided by `resolveApprovalDecision` with the session's mode; one that needs a human is sent as `session/request_permission` naming the child, and no answer within `approvalTimeoutMs` is a denial. | R11 |
 | AC18 | A child's publish command and a child's request outside its worktree are denied in every mode without a prompt. | R12 |
@@ -775,7 +795,7 @@ from the refused tool result itself.
 | AC36 | A queued parent or operator message is sent instead of keryx's `continue`; a brief with `every_turn` escalates every turn; a brief cannot switch a rule off. | R26 |
 | AC32 | When a child's commit becomes reachable from the session's branch, the session is marked as holding unreviewed child work, and a publish command of the parent needs approval in every mode until a review covers the range. | R27 |
 | AC33 | All four schemas are valid JSON Schema 2020-12, and the fixtures of each (valid and invalid) are accepted and rejected as labelled, including fixtures that fail only on `maxLength`, `oneOf` and `uniqueItems`. | R23, R24, R25 |
-| AC37 | A turn that changed files ends with exactly one new commit on the child's branch holding every non-ignored change, with the repository's git identity and a message that names no agent, model or tool; `measured.commit` is its id and `dirty` is false. A turn that changed nothing adds no commit. | R28 |
+| AC37 | A turn that changed files ends with exactly one new commit on the child's branch holding every non-ignored change of the child and no output of the `prepare` steps (D-26), with the repository's git identity and a message that names no agent, model or tool; `measured.commit` is its id and `dirty` is false. A turn that changed nothing adds no commit, whatever `prepare` left in the worktree. | R28 |
 | AC38 | A turn whose change holds a secret gets no commit: the change stays in the worktree, and the turn is escalated with `commit_refused`. With `isolation: "shared"` no turn commit is made. | R28 |
 | AC39 | A child's request to commit, amend, merge, rebase, reset, stash, tag, or to create or switch a branch or worktree is denied in every mode without a prompt. | R12, R28 |
 | AC40 | A `codex-cli` child whose installed version is not write-verified is started read-only, and the start result says so. | R11, R13 |

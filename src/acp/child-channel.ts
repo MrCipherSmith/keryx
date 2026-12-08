@@ -543,6 +543,7 @@ export class ChildChannel {
     let worktreeName: string | null = null;
     let branch: string | null = null;
     let base: string | null = null;
+    let prepared: Record<string, string> | undefined;
     const notes: string[] = [];
 
     if (isolation === "worktree") {
@@ -565,6 +566,8 @@ export class ChildChannel {
         });
         worktree = created.path;
         if (created.prepareErrors.length > 0) notes.push(`prepare reported: ${created.prepareErrors.join("; ")}`);
+        // D-26: what `prepare` left in the worktree is keryx's, not the child's work.
+        prepared = Object.fromEntries(await this.git.snapshot(worktree));
       } catch (cause) {
         this.host.emitFleet({ ...this.upsertShape(runId, name, agentId, adapter.tier, brief.value, branch, "failed", request.parentToolCallId) });
         return fail(refused("worktree-failed", cause instanceof Error ? cause.message : String(cause)));
@@ -594,6 +597,7 @@ export class ChildChannel {
       brief: stamped,
       criteria: [...stamped.acceptance_criteria],
       ...(agentConfig(gate.config, agentId).model ? { model: agentConfig(gate.config, agentId).model as string } : {}),
+      ...(prepared !== undefined ? { prepared } : {}),
     };
     const child: LiveChild = {
       record,
@@ -770,9 +774,12 @@ export class ChildChannel {
 
     // The turn commit (§2.7), before the envelope, whatever the turn's kind.
     const changedPaths = await this.git.changedSince(record.worktree, before);
+    // D-26: only the child's own changes are committed; what `prepare` left is not. A change an earlier turn could
+    // not commit is still the child's, so it goes with this one (§2.7).
+    const own = isolationShared ? [] : await this.git.ownChanges(record.worktree, preparedOf(record));
     let commit: TurnCommit;
     if (isolationShared) commit = { status: "skipped" };
-    else if (!(await this.git.isDirty(record.worktree))) commit = { status: "none" };
+    else if (own.length === 0) commit = { status: "none" };
     else {
       const valid = report?.valid === true ? report.report : undefined;
       commit = await this.git.commitTurn(
@@ -782,10 +789,13 @@ export class ChildChannel {
           turn,
           ...(valid !== undefined ? { summary: valid.summary, done: valid.done } : { ended: endedText(outcome) }),
         }),
+        own,
       );
     }
     const aheadNow = isolationShared || record.base === null ? 0 : await this.git.aheadOf(record.worktree, record.base);
-    const dirtyNow = await this.git.isDirty(record.worktree);
+    const dirtyNow = isolationShared
+      ? await this.git.isDirty(record.worktree)
+      : (await this.git.ownChanges(record.worktree, preparedOf(record))).length > 0;
     this.ahead.set(record.runId, { ahead: aheadNow, dirty: dirtyNow });
     if (commit.status === "refused") await this.note(child, "system", `turn commit refused: ${commit.reason}`);
     // §2.6: remembered for the review floor, so the commit is still found after the parent deletes the branch.
@@ -1003,9 +1013,11 @@ export class ChildChannel {
     }
     child.queue.length = 0;
     if (record.isolation === "worktree" && record.worktreeName !== null && record.base !== null && record.worktreeKept === undefined) {
-      const dirty = await this.git.isDirty(record.worktree);
+      const dirty = (await this.git.ownChanges(record.worktree, preparedOf(record))).length > 0;
       const ahead = await this.git.aheadOf(record.worktree, record.base);
       if (!dirty && ahead === 0) {
+        // D-26: keryx's own `prepare` output would make the removal (which never forces) refuse; it is regenerable.
+        await this.git.discardPrepared(record.worktree, preparedOf(record));
         const root = (await this.git.checkoutRoot(this.host.cwd)) ?? this.host.cwd;
         const removed = await this.worktrees.remove({ root, name: record.worktreeName });
         record.worktreeKept = !removed.removed;
@@ -1356,6 +1368,11 @@ type TurnStart = { readonly kind: "brief" } | { readonly kind: "message"; readon
 function sessionShortId(sessionId: string): string {
   const cleaned = sessionId.replace(/[^A-Za-z0-9]/g, "");
   return (cleaned.length > 0 ? cleaned : randomUUID().replace(/-/g, "")).slice(0, 8).toLowerCase();
+}
+
+/** What the child's `prepare` steps left in its worktree (D-26), empty for a registry written before it. */
+function preparedOf(record: StoredChild): WorktreeSnapshot {
+  return new Map(Object.entries(record.prepared ?? {}));
 }
 
 function endedText(outcome: TurnOutcome): string {

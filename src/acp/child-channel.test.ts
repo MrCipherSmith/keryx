@@ -53,6 +53,21 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return r.stdout.trim();
 }
 
+/**
+ * A worktree port that leaves an untracked file behind, as the `indexes:memory` prepare step does on a real run
+ * (lane 4A: `.metaproject/data/memory/index/index.json` in every child's worktree).
+ */
+const PREPARED_FILE = ".metaproject/data/memory/index/index.json";
+const preparingPort: ChildWorktreePort = {
+  create: async (input) => {
+    const created = await sharedWorktreePort.create(input);
+    await mkdir(path.join(created.path, path.dirname(PREPARED_FILE)), { recursive: true });
+    await writeFile(path.join(created.path, PREPARED_FILE), "{\"entries\":[]}\n");
+    return created;
+  },
+  remove: (input) => sharedWorktreePort.remove(input),
+};
+
 const CLAUDE = { kind: "external", agent: "claude", managed: true } as const;
 let runSeq = 0;
 const start = (h: ReturnType<typeof harness>, over: { brief?: unknown; runtime?: Record<string, unknown> } = {}) =>
@@ -495,6 +510,60 @@ describe("child_list, child_stop and the end of a child (§5.2, §5.5, §2.5)", 
     expect(kept.ahead).toBe(1);
     expect(existsSync(kept.worktree)).toBe(true);
     expect(removes.length).toBe(1);
+  }, T);
+
+  test("AC37 D-26 a turn commit holds only the child's change, never what prepare left in the worktree", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => editTurn(call, "DONE"));
+    const h = harness(root, { spawn, worktrees: preparingPort });
+    await start(h);
+    await h.channel.settled();
+    const wt = path.join(root, ".claude", "worktrees", "child-sess1234-claude-1");
+    expect(await git(wt, "show", "--name-only", "--format=", "HEAD")).toBe("notes.txt");
+    // The prepare output stays in the worktree, uncommitted, and is not the child's uncommitted change.
+    expect(await git(wt, "status", "--porcelain", "--untracked-files=all")).toBe(`?? ${PREPARED_FILE}`);
+    const [envelope] = inboxEnvelopes(h.channel.drain());
+    expect(envelope!.measured.new_commits).toBe(1);
+    expect(envelope!.measured.files_changed).toBe(1);
+    expect(envelope!.measured.commits_ahead).toBe(1);
+    expect(envelope!.measured.dirty).toBe(false);
+    expect((await h.channel.list())[0]!.dirty).toBe(false);
+  }, T);
+
+  test("AC37 AC15 D-26 a turn that changed nothing beside prepare output makes no commit, and the ended child's worktree is removed", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => claudeTurn(claudeSessionOf(call.argv)!, JSON.stringify(report("DONE"))));
+    const removes: { root: string; name: string }[] = [];
+    const worktrees: ChildWorktreePort = { create: preparingPort.create, remove: (i) => (removes.push(i), sharedWorktreePort.remove(i)) };
+    const h = harness(root, { spawn, worktrees });
+    await start(h);
+    await h.channel.settled();
+    const [envelope] = inboxEnvelopes(h.channel.drain());
+    expect(envelope!.measured.commit).toBeNull();
+    expect(envelope!.measured.new_commits).toBe(0);
+    expect(envelope!.measured.commits_ahead).toBe(0);
+    expect(envelope!.measured.dirty).toBe(false);
+    expect(envelope!.signals.no_change).toBe(true);
+    await h.channel.stop("@claude-1");
+    const wt = path.join(root, ".claude", "worktrees", "child-sess1234-claude-1");
+    expect(removes).toEqual([{ root, name: "child-sess1234-claude-1" }]);
+    expect(existsSync(wt)).toBe(false);
+    expect(await git(root, "branch", "--list", "keryx/child/sess1234/claude-1")).toBe("");
+    expect((await h.channel.list())[0]!.worktreeKept).toBe(false);
+  }, T);
+
+  test("D-26 a child's change to a file prepare wrote is the child's: it is committed and keeps the worktree", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => editTurn(call, "DONE", PREPARED_FILE, "{\"changed\":true}\n"));
+    const h = harness(root, { spawn, worktrees: preparingPort });
+    await start(h);
+    await h.channel.settled();
+    const wt = path.join(root, ".claude", "worktrees", "child-sess1234-claude-1");
+    expect(await git(wt, "show", "--name-only", "--format=", "HEAD")).toBe(PREPARED_FILE);
+    await h.channel.stop("@claude-1");
+    const [entry] = await h.channel.list();
+    expect(entry!.worktreeKept).toBe(true);
+    expect(entry!.ahead).toBe(1);
   }, T);
 
   test("AC15 the shared port's removal never forces: a dirty worktree is refused and kept", async () => {

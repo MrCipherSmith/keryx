@@ -28,11 +28,21 @@ function keywords(node: unknown, into = new Set<string>()): Set<string> {
 }
 
 describe("deriveReportSchema (D-23)", () => {
-  test("claude, agy and grok: the canonical schema without its top-level allOf, nothing else changed", async () => {
+  test("claude, agy and grok: the canonical schema without its top-level allOf, $schema and $id, nothing else changed", async () => {
     const canonical = await loadChildSchema("child-report");
-    const { allOf, ...rest } = canonical as Record<string, unknown>;
+    const { allOf, $schema, $id, ...rest } = canonical as Record<string, unknown>;
     expect(allOf).toBeDefined();
+    expect($schema).toBeDefined();
+    expect($id).toBeDefined();
     for (const cli of ["claude", "agy", "grok"] as const) expect(deriveReportSchema(canonical, cli)).toEqual(rest);
+  });
+
+  test("an inline form names no dialect or document id at any level (claude 2.1.332 exits 1 on a root $schema)", async () => {
+    for (const cli of ["claude", "agy", "grok"] as const) {
+      const used = keywords(await reportSchemaFor(cli));
+      expect(used.has("$schema")).toBe(false);
+      expect(used.has("$id")).toBe(false);
+    }
   });
 
   test("codex: strict — every object closed with every property required, and no allOf, pattern or minLength anywhere", async () => {

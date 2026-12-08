@@ -17,6 +17,7 @@ import path from "node:path";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
 import { revisionOperand } from "../lib/git-revision";
 import type { TurnCommit } from "../harness/external/child/envelope";
+import { rm } from "node:fs/promises";
 import { createWorktree, removeWorktree, type PrepareStep } from "../commands/worktree-mechanism";
 
 export interface GitRun {
@@ -75,8 +76,18 @@ export interface ChildGitPort {
   snapshot(cwd: string): Promise<WorktreeSnapshot>;
   /** Paths whose content differs from `before`, sorted. */
   changedSince(cwd: string, before: WorktreeSnapshot): Promise<string[]>;
-  /** The turn commit: stage everything, check for secrets, commit (§2.7). */
-  commitTurn(cwd: string, message: TurnCommitMessage): Promise<TurnCommit>;
+  /**
+   * The child's own uncommitted changes (D-26): every path git reports as changed whose content is not what
+   * the worktree's `prepare` steps left there (`prepared`, the snapshot taken right after creation). Sorted.
+   */
+  ownChanges(cwd: string, prepared: WorktreeSnapshot): Promise<string[]>;
+  /** The turn commit: stage exactly `paths`, check for secrets, commit (§2.7, D-26). */
+  commitTurn(cwd: string, message: TurnCommitMessage, paths: readonly string[]): Promise<TurnCommit>;
+  /**
+   * Delete the untracked files the `prepare` steps left in the worktree that still hold what they held then
+   * (D-26), so that a removal that never forces is not refused for keryx's own output. Anything else stays.
+   */
+  discardPrepared(cwd: string, prepared: WorktreeSnapshot): Promise<void>;
   /** Commits of HEAD that `base` does not have. */
   aheadOf(cwd: string, base: string): Promise<number>;
 }
@@ -135,9 +146,22 @@ export function createChildGitPort(options: { readonly git?: GitRunner; readonly
       for (const rel of before.keys()) if (!now.has(rel)) changed.add(rel);
       return [...changed].sort();
     },
-    async commitTurn(cwd, message) {
-      const added = await git(cwd, ["add", "-A", "--", "."]);
-      if (added.code !== 0) return { status: "refused", reason: `git add failed: ${firstLine(added.stderr || added.stdout)}` };
+    async ownChanges(cwd, prepared) {
+      const now = await snapshot(cwd);
+      return [...now].filter(([rel, hash]) => prepared.get(rel) !== hash).map(([rel]) => rel).sort();
+    },
+    async commitTurn(cwd, message, paths) {
+      if (paths.length === 0) return { status: "none" };
+      // Only the child's own changes (D-26): `prepare` output in the worktree is never staged. Literal pathspecs, so a
+      // file name holding glob characters names itself; chunked to keep the argv bounded.
+      for (let i = 0; i < paths.length; i += 200) {
+        const chunk = paths.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
+        const added = await git(cwd, ["add", "-A", "--", ...chunk]);
+        if (added.code !== 0) {
+          await git(cwd, ["reset", "-q"]);
+          return { status: "refused", reason: `git add failed: ${firstLine(added.stderr || added.stdout)}` };
+        }
+      }
       const staged = await git(cwd, ["diff", "--cached", "--name-only", "-z"]);
       if (staged.code === 0 && staged.stdout.split("\0").every((name) => name.length === 0)) return { status: "none" };
       const diff = await git(cwd, ["diff", "--cached", "--no-color", "--no-ext-diff", "-U0"]);
@@ -167,6 +191,21 @@ export function createChildGitPort(options: { readonly git?: GitRunner; readonly
       }
       const sha = await git(cwd, ["rev-parse", "HEAD"]);
       return { status: "made", sha: sha.stdout.trim() };
+    },
+    async discardPrepared(cwd, prepared) {
+      if (prepared.size === 0) return;
+      const status = await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+      if (status.code !== 0) return;
+      const untracked = new Set(
+        status.stdout
+          .split("\0")
+          .filter((part) => part.startsWith("?? "))
+          .map((part) => part.slice(3)),
+      );
+      for (const [rel, hash] of prepared) {
+        if (!untracked.has(rel) || (await hashOf(cwd, rel)) !== hash) continue;
+        await rm(path.join(cwd, rel), { force: true });
+      }
     },
     async aheadOf(cwd, base) {
       const count = await git(cwd, ["rev-list", "--count", ...revisionOperand(`${base}..HEAD`)]);

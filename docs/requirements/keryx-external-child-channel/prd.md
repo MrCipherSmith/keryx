@@ -105,7 +105,7 @@ It works with `claude`, `codex`, `agy` and Grok Build through one contract.
 
 | ID | Requirement | Verification |
 |---|---|---|
-| R14 | Child text enters the parent's history as tool-provenance content inside an envelope that states it is not an instruction; it is redacted and quarantined first. A child message cannot change the parent's permission mode, approvals or plan state. | Verification: exec `bun test src/acp/child-channel.test.ts` |
+| R14 | Child text enters the parent's history as tool-provenance content inside an envelope that states it is not an instruction; it is redacted and quarantined first. A child message cannot change the parent's permission mode, approvals or plan state: after it, every non-read tool call of the parent's turn asks the operator, except the channel's own tools (`child_send`, `child_stop`, `child_wait`, `child_list`), which the session's mode decides as long as children's messages are the only untrusted content in the turn (D-27 of the specification). | Verification: exec `bun test src/acp/child-channel.test.ts src/acp/child-channel-wiring.test.ts` |
 | R15 | A managed start is refused in `ask` mode, as a model-started external run is today, and is refused for a client that cannot show children. | Verification: exec `bun test src/acp/child-channel.test.ts` |
 | R16 | Cost is bounded by limits on children per session, queued messages per child, the time of one turn, and the shared wake cap, each with a named refusal or message; and by R26, which stops a child for the parent on any sign of a loop or drift and after a configured number of unreviewed turns. | Verification: exec `bun test src/acp/child-channel.test.ts` |
 | R17 | With no managed child in a session, behaviour of `/delegate` and of a model-started run is unchanged. | Verification: invariant `bun test src/acp/shell-delegate-model.test.ts src/acp/shell-delegate-terminal.test.ts` |
@@ -154,7 +154,7 @@ version.
 
 | Risk | Mitigation |
 |---|---|
-| Prompt injection from a child into a parent that holds more rights | R14: redaction, quarantine, envelope with banner, tool provenance. A child message never answers an approval. Managed start only in `trust` or `auto`, which the operator chose. |
+| Prompt injection from a child into a parent that holds more rights | R14: redaction, quarantine, envelope with banner, tool provenance. A child message never answers an approval, and after one every tool call of the parent's turn other than the channel's own four asks the operator (D-27): a child can at most get the parent to message, wait for or stop its children. Managed start only in `trust` or `auto`, which the operator chose. |
 | A child runs a harmful command | R11 and R12: every request of a gated child passes keryx's gate; publishing and paths outside the worktree are always denied; a restricted child has no command that changes anything, and no child can write git history. |
 | A worktree is not a sandbox: an allowed command can still touch files outside it | Stated in the specification (§2.4). Running a child's commands inside keryx's OS sandbox is OQ-7 and is settled before the gate allows commands in `auto`. |
 | The headless path was unproven on real CLIs | Wave 1 recorded real transcripts for all four agents before any channel code (R22). It changed the design in several places; they are decisions D-17 to D-25 of the specification. |
