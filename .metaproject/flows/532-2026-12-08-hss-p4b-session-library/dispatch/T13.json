@@ -1,0 +1,81 @@
+{
+ "contract_version": "1.0.0",
+ "run_id": "532",
+ "dispatch_id": "532-T13",
+ "orchestrator": "flow-orchestrator",
+ "target_skill": "task-implementer",
+ "task": {
+  "title": "Fix: opened offline, the library shows the connection error with Retry",
+  "intent": "fix",
+  "description": "Finding F-001 of the browser run (results/T9.json; evidence /private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/mobile-pwa-evidence.json): with the browser offline after the application shell loaded, opening the session library shows Loading forever, with no connection error and no Retry; step 17 of apps/hub-web/tests/mobile-pwa.e2e.mjs fails on it in all four cells. The reported likely cause, a hypothesis to reproduce first: the query library pauses a query while navigator.onLine is false, so the request never runs and never fails. Required behaviour (plan.md, list row 'first load failed' and the open-session rows; description.md: offline, the page shows a connection error with a retry): every read of the library (list, further list pages, session, archive pages) attempts its request when offline and shows the connection error with Retry; Retry while still offline shows the error again and not an endless loading state; after the connection returns Retry loads the data. A visibility change or delete attempted offline must not hang either: it ends as the 'result unknown' case the page already has, with the re-read failing visibly. Change only the library's own hooks; do not change the application-wide query client defaults, because other views were not examined in this phase (if you see the same defect elsewhere, name the view in your result and leave it). Tests first: Vitest cases that set navigator.onLine to false for list, open session, a further archive page, and a visibility change (each red before the fix for the reason above), then the fix. Then rebuild the bundle with `bun run build:hub-web` and run the browser test `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-375,en-320,ru-375,en-desktop --out=/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2` (in the background; it takes several minutes; it needs openssl on PATH): step 17 and all earlier steps must pass in the four cells, with its assertions unchanged. If step 17's own assertions turn out wrong about the page (not about the defect), say which and why, and change the test only for that. Run the whole web suite and lint before reporting."
+ },
+ "acceptance_criteria": [
+  "AC4: Failure scenarios of the library are visible and lose nothing already shown: first load failed with retry, next page failed with the loaded rows kept, a session that is missing or not shared (404), a deleted session opened by its owner (410 with the deletion time and cause), a refused visibility change or delete with the previous state kept, and a reply lost in transit followed by a re-read. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx tests/session-library-transcript.case.tsx` · sensitive: failure-scenario]",
+  "AC9: At 375 px and 320 px width the library list, an open transcript, the visibility control and delete with its confirmation are usable: no horizontal scroll of the page, and every control of the library is at least the touch size P4a set. [verify: judged]"
+ ],
+ "context_refs": [
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+   "kind": "context",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+   "kind": "plan",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+   "kind": "custom",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json",
+   "kind": "custom",
+   "exists": true
+  }
+ ],
+ "files_to_read": [
+  "apps/hub-web/src/features/session-library/hooks.ts",
+  "apps/hub-web/src/features/session-library/api.ts",
+  "apps/hub-web/src/features/session-library/list.tsx",
+  "apps/hub-web/src/features/session-library/session-view.tsx",
+  "apps/hub-web/src/features/session-library/owner-controls.tsx",
+  "apps/hub-web/tests/session-library-support.tsx",
+  "apps/hub-web/tests/session-library.case.tsx",
+  "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+  ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json"
+ ],
+ "constraints": [
+  "Never edit flow.json.",
+  "Never edit frozen acceptance criteria.",
+  "resolved_context_file: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+  "Return a subagent-result; first line must be STATUS:.",
+  "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+  "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+  "Root: /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e. Before the first write run `cd /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e && pwd && git branch --show-current`; run every git command as `git -C /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e`.",
+  "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+  "Write only these paths: apps/hub-web/src/features/session-library/**, apps/hub-web/tests/session-library*.tsx, apps/hub-web/tests/mobile-pwa.e2e.mjs and apps/hub-web/tests/browser-support.mjs (only as the task allows), and src/hub/web-assets.generated.ts by running the build.",
+  "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`; file reads with your Read tool. A raw cat/find/grep in the shell is refused by a hook.",
+  "The repository is public: no product names of other companies, no secrets, no personal data, no real e-mail addresses in code, tests or texts.",
+  "Do not edit .metaproject/data/**. Rebuild the bundle with `bun run build:hub-web` after the fix and list src/hub/web-assets.generated.ts in changed_files.",
+  "Tests first: write the tests, run them and record that they fail for the intended reason, then make them pass. Report the red and the green run in your result."
+ ],
+ "allowed_actions": [
+  "read",
+  "write",
+  "run-command",
+  "git"
+ ],
+ "output_contract": {
+  "schema": "subagent-result",
+  "artifact_path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md"
+ },
+ "budget": {
+  "max_output_tokens": null
+ },
+ "provenance": {
+  "created_at": "2026-12-08T03:15:00Z",
+  "created_by": "flow-orchestrator"
+ }
+}

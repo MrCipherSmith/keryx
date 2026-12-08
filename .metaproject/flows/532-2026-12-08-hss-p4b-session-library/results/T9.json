@@ -1,0 +1,112 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "532",
+  "dispatch_id": "532-T9",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "The browser test was extended with seven session-library steps (11-17) and run in en-375, en-320, ru-375 and en-desktop on Chrome 158 against real Hub processes serving the embedded bundle. Steps 1-16 pass in all four cells. Step 17 fails in all four cells: opened offline, the library shows 'Loading...' with no connection error and no Retry (a defect outside the stylesheet, reported, not fixed). One overflow defect at 320 px (551 px document width after sharing a session with an unbroken title) was fixed in session-library.css; the bundle was rebuilt and the final run is against the rebuilt bundle. The script exits 1 because of step 17.",
+  "summary_markdown": null,
+  "acceptance": [
+    {
+      "criterion": "AC8: The library writes nothing of a session to localStorage, sessionStorage, IndexedDB or the Cache API, and the service worker still answers no request under /hub/.",
+      "status": "met",
+      "evidence": "Verify command: session-library-storage.case.tsx 2 passed; bun test src/hub/web-pwa.test.ts 50 pass, 0 fail. Browser, step 16, all four cells: 37 cache entries from an installed worker, none under /hub/, none holding a session id, title or stored line; localStorage holds only keryx.hub.locale; sessionStorage empty; no IndexedDB database."
+    },
+    {
+      "criterion": "AC9: At 375 px and 320 px width the library list, an open transcript, the visibility control and delete with its confirmation are usable: no horizontal scroll of the page, and every control of the library is at least the touch size P4a set.",
+      "status": "partial",
+      "evidence": "After the stylesheet fix, en-375, en-320 and ru-375: scrollWidth equals clientWidth on all 14 measured library screens; every button, link, form control and fold summary inside .session-library is at least 44 px high (smallest height 44) and at least 64.48 px wide, against the 44 px read from styles.css. Partial because the offline screen has no Retry to use (step 17), and because the first run found a 551 px wide document at 320 px, fixed in this task."
+    }
+  ],
+  "artifacts": [
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/mobile-pwa-evidence.json", "kind": "report", "exists": true, "summary": "Evidence of the final four-cell run: every assertion with its measurement" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/run.log", "kind": "custom", "exists": true, "summary": "Output of the final run, exit 1" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-375-step11-library-list.png", "kind": "custom", "exists": true, "summary": "List at 375 px, full page" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-375-step12-library-transcript-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 375 px" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-375-step12-library-transcript-folds-open-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 375 px with the tool folds open" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step11-library-list.png", "kind": "custom", "exists": true, "summary": "List at 320 px, full page" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step12-library-transcript-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 320 px" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step12-library-transcript-folds-open-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 320 px with the tool folds open" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step17-library-offline-screen.png", "kind": "custom", "exists": true, "summary": "Defect F-001: the library opened offline shows Loading and no Retry" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-trial/shots/en-320-step13-library-session-shared-screen.png", "kind": "custom", "exists": true, "summary": "Defect F-002 before the fix: the status line runs off the screen at 320 px (first run, old bundle)" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step13-library-session-shared-screen.png", "kind": "custom", "exists": true, "summary": "The same screen after the fix" }
+  ],
+  "changed_files": [
+    { "path": "apps/hub-web/tests/mobile-pwa.e2e.mjs", "change": "Steps 11-17 (session library); the page helpers act on the active page; screen() can save only the visible screen; readCaches takes the page" },
+    { "path": "apps/hub-web/tests/browser-support.mjs", "change": "Session-library fixture (a Hub process with per-person sign-in, seeded sessions, a TLS edge), startLibraryFixture, libraryBrowserArgs, touchSizeOfStylesheet, controlSizes, phrase, the library catalog in dictionaries; startFixture takes readyKind and reports the end of a failed fixture's stderr" },
+    { "path": "apps/hub-web/src/features/session-library/session-library.css", "change": "STYLESHEET FIX: .session-library [role=\"status\"] { min-width: 0; overflow-wrap: anywhere; }" },
+    { "path": "src/hub/web-assets.generated.ts", "change": "Rebuilt with bun run build:hub-web after the stylesheet fix; build-hub-web.ts --check passes" },
+    { "path": "apps/hub-web/README.md", "change": "Browser test section: the seventeen steps and the session-library fixture" }
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "reviewer": "task-implementer",
+      "severity": "major",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "line": null,
+      "symbol": "useSyncedSessionList",
+      "problem": "Opened while the browser is offline, the session library shows 'Loading...' and never the connection error or Retry. No request is made: the list query stays paused while navigator.onLine is false.",
+      "impact": "A person on a phone without a connection sees an endless loading state with nothing to press. The states the list has for a failed load (loadFailed, the error sentence, Retry) are unreachable in this case. When the connection returns the list loads by itself, so no data is lost.",
+      "suggested_fix": "Decide the offline behaviour of the library queries: either run them while offline so the failure reaches the existing error state (networkMode 'always' on the library queries or on the client defaults in app/App.tsx), or show a message with Retry while a query is paused (fetchStatus 'paused'). The open session and the archive queries use the same client and are expected to behave the same; they were not opened offline in this run.",
+      "evidence": "Step 17 in en-375, en-320, ru-375 and en-desktop: {retryOffered:false, loadFailed:false, connectionError:false, loading:true, online:false}; back online {retryPressed:false, listRequests:1}. Screenshot /private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step17-library-offline-screen.png. apps/hub-web/src sets no networkMode anywhere (search returned 0 matches).",
+      "confidence": "high",
+      "class_scope": {
+        "sites": [
+          "apps/hub-web/src/features/session-library/hooks.ts useSyncedSessionList (observed)",
+          "apps/hub-web/src/features/session-library/hooks.ts useSyncedSession (same client, not exercised offline)",
+          "apps/hub-web/src/features/session-library/hooks.ts useSessionArchive (same client, not exercised offline)"
+        ],
+        "enumeration_method": "Read of hooks.ts (the three queries of the library) and keryx ctx rg 'networkMode|onlineManager' over apps/hub-web/src, which found none. Other features of the application use the same query client and were not examined."
+      }
+    },
+    {
+      "id": "F-002",
+      "reviewer": "task-implementer",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/session-library.css",
+      "line": null,
+      "problem": "The status line of the owner's controls ('... is now shared with the project') and of the list ('... was deleted from the Hub') did not wrap a title that is one long unbroken word, so the document scrolled sideways at 320 px.",
+      "impact": "At 320 px the page was 551 px wide after sharing such a session. Fixed in this task.",
+      "suggested_fix": "Done: .session-library [role=\"status\"] { min-width: 0; overflow-wrap: anywhere; }",
+      "evidence": "First run, en-320, old bundle: scrollWidth 551, clientWidth 320, screenshot /private/tmp/claude-502/s/160539317601/scratchpad/p4b-trial/shots/en-320-step13-library-session-shared-screen.png. Final run, rebuilt bundle: scrollWidth equals clientWidth on that screen and on the list after a delete of a session with such a title, in all four cells.",
+      "confidence": "high",
+      "disposition": { "state": "acted-on", "evidence": "Stylesheet rule added and the bundle rebuilt in this task; the final run passes both screens." }
+    }
+  ],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "retries": 0,
+    "browser": "Chrome/158.0.8127.108, headless, channel chrome",
+    "cells": { "en-375": "steps 1-16 passed, 17 failed", "en-320": "steps 1-16 passed, 17 failed", "ru-375": "steps 1-16 passed, 17 failed", "en-desktop": "steps 1-16 passed, 17 failed" },
+    "first_run_failures": [
+      "en-320 step 13: library-session-shared document width 551 against 320 (two assertions): fixed in session-library.css, bundle rebuilt, passes",
+      "step 17 (all cells): no connection error and no Retry offline (three assertions): reported as F-001, assertions kept",
+      "two script errors of my own before the first complete run (a duplicate variable name), no assertion involved"
+    ],
+    "not_exercised": [
+      "A real phone, and any browser other than Chrome 158 (no Safari or iOS engine, no Firefox)",
+      "A real identity provider and its edge: the fixture process signs the per-person assertion itself, answers the Hub's key request from its own key, and its TLS edge adds the assertion; the Hub's verification code and sign-in route are the real ones",
+      "The browser opens https://hub.example mapped to a loopback TLS edge with a certificate made for the run; the Hub itself listens on plain HTTP behind it",
+      "The list's own Show more (needs more than 50 sessions); only the transcript's Show more lines was pressed",
+      "Retry itself: it never appeared, so it was never pressed",
+      "Offline behaviour of an open session and of a transcript page",
+      "An inline link in an assistant line: none was seeded, so link target size inside transcript text was not measured",
+      "The error paths of visibility and delete, a session deleted by retention, an upload in progress, a re-uploaded generation: covered by the Vitest cases, not here",
+      "A shared-token sign-in opening the library in the browser",
+      "The second person's view after the owner's changes (covered by src/hub/session-sync/web-library.http.test.ts)",
+      "The touch size on the desktop cell is recorded, not asserted (controls are 25-32 px high there, as designed for a fine pointer)"
+    ],
+    "project_context_applied": [
+      { "path": ".metaproject/rules/activity/test.mdc", "applied": "Assertions pin what the page shows and what the Hub records; no assertion was loosened; the defect the test found is reported" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "applied": "node: imports, named exports, errors that name what failed, AbortSignal.timeout on fixture calls" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "applied": "Independent sign-ins and catalog loads run with Promise.all; child stderr read as a bounded tail" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "applied": "openssl run with an argument array; no token, cookie or assertion leaves the fixture process or reaches the evidence" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "applied": "Existing script and helper layout kept; each cell builds and removes its own fixtures; waits are on states" },
+      { "path": ".metaproject/rules/core/tdd-workflow.mdc", "applied": "No sleeps or fixed delays added; no failing assertion deleted or skipped; status is not DONE while step 17 fails" },
+      { "path": ".metaproject/rules/core/async-patterns.mdc", "applied": "Anchor: content of apps/hub-web/tests/browser-support.mjs. Every fixture call to the Hub has a 10 s timeout; the edge forwards with the browser's own cancel signal because the application holds requests open" }
+    ]
+  },
+  "timestamp_utc": "2026-12-08T04:20:00Z"
+}
