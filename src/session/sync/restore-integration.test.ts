@@ -14,7 +14,7 @@ import type { ContextResponse, SessionLine, SyncedSession } from "../../hub/sess
 import { origin } from "../../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
 import { redactSensitiveText } from "../../security/redact";
-import { listSessions, loadArchive, loadContext } from "../store";
+import { listSessions, loadArchive, loadContext, persistHistory } from "../store";
 import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine } from "./canonical";
 import { buildSyncFixtureSession } from "./fixture.test-support";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
@@ -248,6 +248,46 @@ describe("two installations and one Hub (AC1)", () => {
     const again = serializeSessionForUpload(result.sessionDir);
     expect(again.archive.prefixDigest).toBe(hub.session.prefixDigest);
     expect(again.context.digest).toBe(hub.session.contextDigest);
+  });
+});
+
+describe("a restored session is uploaded as a new Hub session (AC6)", () => {
+  test("it gets its own id and origin, its record names the session it came from, and the first session is untouched", async () => {
+    const first = installation();
+    const local = first.session({ title: "Restore me" });
+    local.write(turns(5, "origin turn"), turns(5, "origin turn").slice(-2));
+    const originId = await upload(local.dir, first.dataDir);
+    const originBefore = await hubCopy(originId);
+
+    const second = installation();
+    const result = restored(await restoreInto(second, originId, syncWire(w.h)));
+    expect(result.hubSession).toEqual({ id: originId, generation: originBefore.session.generation, seq: originBefore.session.nextSeq });
+    const restoredId = await upload(result.sessionDir, second.dataDir);
+
+    // A second Hub session, with its own id and the restoring installation as origin.
+    expect(restoredId).not.toBe(originId);
+    const restoredCopy = await hubCopy(restoredId);
+    expect(restoredCopy.session.origin.installationId).toBe(ensureInstallationId(second.dataDir));
+    expect(restoredCopy.session.origin.installationId).not.toBe(ensureInstallationId(first.dataDir));
+    expect(restoredCopy.session.restoredFrom).toEqual({ hubSessionId: originId, generation: originBefore.session.generation, seq: originBefore.session.nextSeq });
+    expect(restoredCopy.lines.map(canonicalLine)).toEqual(originBefore.lines.map(canonicalLine));
+    // Only the three fields: nothing of the origin record leaves the restoring machine.
+    expect(Object.keys(restoredCopy.session.restoredFrom ?? {}).sort()).toEqual(["generation", "hubSessionId", "seq"]);
+
+    // The session it was restored from: record, archive and context are what they were.
+    expect(await hubCopy(originId)).toEqual(originBefore);
+    expect("restoredFrom" in originBefore.session).toBe(false);
+
+    // One more local turn, uploaded again: the reference is still there (the Hub replaces `meta` as a whole).
+    const handle = { summary: result.session, dir: result.sessionDir };
+    const archive = [...loadArchive(second.cwd, result.session.id, second.dataDir), ...turns(2, "after restore")];
+    const context = [...loadContext(second.cwd, result.session.id, second.dataDir), ...turns(2, "after restore")];
+    persistHistory(handle, context, { archive });
+    expect(await upload(result.sessionDir, second.dataDir)).toBe(restoredId);
+    const again = await hubCopy(restoredId);
+    expect(again.lines.length).toBe(originBefore.lines.length + 2);
+    expect(again.session.restoredFrom).toEqual({ hubSessionId: originId, generation: originBefore.session.generation, seq: originBefore.session.nextSeq });
+    expect(await hubCopy(originId)).toEqual(originBefore);
   });
 });
 

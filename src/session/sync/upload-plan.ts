@@ -20,6 +20,7 @@ import type {
   SessionSyncLimits,
   SyncContextUpload,
   SyncedSessionMeta,
+  SyncedSessionRestoredFrom,
   SyncLimitDetail,
   SyncLimitKind,
 } from "../../hub/session-sync/contract";
@@ -34,7 +35,7 @@ const DIGEST_PLACEHOLDER = "0".repeat(64);
 /** The protocol's bounds for metadata strings (protocol.md, "Request bodies"). History lines are never clipped. */
 const BOUNDS = {
   title: 2000, provider: 200, model: 200, time: 64, parentSessionId: 200,
-  machineLabel: 500, projectPath: 4096, remote: 2000, branch: 500, head: 200,
+  machineLabel: 500, projectPath: 4096, remote: 2000, branch: 500, head: 200, restoredFromId: 200,
 } as const;
 
 // ── What a plan is made from ────────────────────────────────────────────────
@@ -78,9 +79,24 @@ function toCount(value: number): number {
   return Number.isFinite(value) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value))) : 0;
 }
 
+/**
+ * The reference to the session a restored one came from, when it is one the Hub accepts:
+ * an id of 1 to 200 characters and counts that are non-negative safe integers. A value
+ * outside the bounds is left out, never clipped (a cut id would name another session)
+ * and never refused: it must not stop the upload.
+ */
+function restoredFromOf(value: unknown): SyncedSessionRestoredFrom | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  const { hubSessionId, generation, seq } = value as Record<string, unknown>;
+  const isCount = (count: unknown): count is number => typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+  if (typeof hubSessionId !== "string" || hubSessionId.length < 1 || hubSessionId.length > BOUNDS.restoredFromId) return undefined;
+  return isCount(generation) && isCount(seq) ? { hubSessionId, generation, seq } : undefined;
+}
+
 /** Session metadata in the contract's shape; strings clipped to the protocol's bounds. */
 export function metaOf(upload: SessionUpload, git: CheckoutGitState | undefined, nowIso: string): SyncedSessionMeta {
   const { summary } = upload;
+  const restoredFrom = restoredFromOf(summary.restoredFrom);
   return {
     title: clip(summary.title, BOUNDS.title),
     provider: clip(summary.provider ?? "", BOUNDS.provider),
@@ -90,6 +106,7 @@ export function metaOf(upload: SessionUpload, git: CheckoutGitState | undefined,
     messageCounts: { context: toCount(summary.messageCount), archive: toCount(summary.archiveMessageCount) },
     compactionCount: toCount(summary.compactCount),
     ...(summary.parentSessionId !== undefined ? { parentSessionId: clip(summary.parentSessionId, BOUNDS.parentSessionId) } : {}),
+    ...(restoredFrom !== undefined ? { restoredFrom } : {}),
     git: {
       remote: clip(git?.remote ?? "", BOUNDS.remote),
       branch: clip(git?.branch ?? "", BOUNDS.branch),

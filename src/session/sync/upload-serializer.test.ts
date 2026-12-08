@@ -658,6 +658,42 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     }
   });
 
+  describe("restoredFrom (AC6)", () => {
+    const stored = {
+      hubUrl: "https://hub.example.test", hubSessionId: "hub-session-origin", generation: 2, seq: 14,
+      originMachineLabel: "origin-laptop-label", originProjectPath: "/work/origin-checkout-path",
+      git: { remote: "git.example.test/origin-org/origin-repo", branch: "origin-branch", head: "e".repeat(40), dirty: false },
+      restoredAt: "2026-12-08T12:00:00.000Z", withheldOutputs: 3,
+      repositoryMismatch: { recorded: "git.example.test/recorded-org/recorded-repo", current: "git.example.test/current-org/current-repo", confirmedAt: "2026-12-08T12:00:01.000Z" },
+      notePending: true,
+    };
+    const withRestoredFrom = (value: unknown) => {
+      const dir = plainSession({ summary: null });
+      writeFileSync(
+        path.join(dir, "summary.json"),
+        JSON.stringify({ schemaVersion: 1, id: "sid", projectKey: "%2Fwork%2Fproject", projectPath: "/work/project", title: "t", messageCount: 0, restoredFrom: value }),
+      );
+      return serializeSessionForUpload(dir);
+    };
+
+    test("only the Hub session, the generation and the seq are uploaded; nothing else of the origin record", () => {
+      const upload = withRestoredFrom(stored);
+
+      expect(upload.summary.restoredFrom).toEqual({ hubSessionId: "hub-session-origin", generation: 2, seq: 14 });
+      const serialized = JSON.stringify(upload);
+      for (const absent of [stored.hubUrl, stored.originMachineLabel, stored.originProjectPath, stored.git.remote, stored.git.branch, stored.git.head, stored.restoredAt, "withheldOutputs", "repositoryMismatch", "recorded-org", "notePending"]) {
+        expect({ absent, found: serialized.includes(absent) }).toEqual({ absent, found: false });
+      }
+    });
+
+    test("a session without it has no restoredFrom key; a malformed record is left out", () => {
+      expect("restoredFrom" in withRestoredFrom(undefined).summary).toBe(false);
+      for (const bad of [null, "text", [], {}, { ...stored, hubSessionId: "" }, { ...stored, hubSessionId: 7 }, { ...stored, generation: -1 }, { ...stored, seq: 1.5 }, { ...stored, seq: "3" }]) {
+        expect({ bad, sent: "restoredFrom" in withRestoredFrom(bad).summary }).toEqual({ bad, sent: false });
+      }
+    });
+  });
+
   test("a text the redaction pass needs two rounds for is uploaded fully redacted", () => {
     const value = "hunter2".repeat(2);
     const dir = plainSession({ archive: `${line({ role: "tool", content: `078-05-1120client_secret: ${value}` })}\n` });

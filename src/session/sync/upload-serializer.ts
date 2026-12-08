@@ -112,6 +112,8 @@ export type UploadSummary = {
   archiveMessageCount: number;
   compactCount: number;
   parentSessionId?: string;
+  /** Flow 534: the Hub session this one was restored from; the three fields the Hub records, nothing else of the origin record. */
+  restoredFrom?: { hubSessionId: string; generation: number; seq: number };
 };
 
 export interface SessionUpload {
@@ -242,6 +244,20 @@ const optionalString = (value: unknown): string | undefined => (typeof value ===
 const countOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * The part of a restored session's origin record the Hub takes: its session, generation and seq.
+ * The Hub address, the origin machine and path, the git state, the mismatch record and the pending
+ * note stay on this machine. A record that is not a Hub session reference reads as absent.
+ */
+function toUploadRestoredFrom(value: unknown): UploadSummary["restoredFrom"] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { hubSessionId, generation, seq } = value as Record<string, unknown>;
+  if (typeof hubSessionId !== "string" || hubSessionId.length === 0 || !isCount(generation) || !isCount(seq)) return undefined;
+  return { hubSessionId, generation, seq };
+}
+
 /** The allowed summary fields, with the same defaults the store applies when it reads a summary. */
 function toUploadSummary(fields: Record<string, unknown>, scrub: (text: string) => string): UploadSummary {
   const createdAt = optionalString(fields.createdAt);
@@ -250,6 +266,7 @@ function toUploadSummary(fields: Record<string, unknown>, scrub: (text: string) 
   const model = optionalString(fields.model);
   const parentSessionId = optionalString(fields.parentSessionId);
   const messageCount = countOr(fields.messageCount, 0);
+  const restoredFrom = toUploadRestoredFrom(fields.restoredFrom);
   return {
     title: scrub(optionalString(fields.title) ?? "Untitled"),
     ...(createdAt !== undefined ? { createdAt } : {}),
@@ -260,6 +277,7 @@ function toUploadSummary(fields: Record<string, unknown>, scrub: (text: string) 
     archiveMessageCount: countOr(fields.archiveMessageCount, messageCount),
     compactCount: countOr(fields.compactCount, 0),
     ...(parentSessionId !== undefined ? { parentSessionId } : {}),
+    ...(restoredFrom !== undefined ? { restoredFrom } : {}),
   };
 }
 
