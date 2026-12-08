@@ -11,6 +11,10 @@
 // When the group cannot be loaded it is one line with the reason, and the
 // local rows can be chosen as before.
 //
+// Both parts of the list are capped, so a Hub with many sessions does not push
+// the local rows off the screen; the rest is counted, with the command that
+// lists it.
+//
 // The handler switches nothing itself: the shell does, through its own session
 // switch. The output and the line reader are passed in, and so is everything
 // the group and the restore need (`session/sync/hub-picker.ts`).
@@ -31,6 +35,8 @@ import {
 
 /** Local sessions listed; the newest first. The rest are named by their count. */
 export const READLINE_SESSIONS_LOCAL_LIMIT = 20;
+/** Hub sessions listed, in the Hub's order. The rest are named by their count, as the local ones are. */
+export const READLINE_SESSIONS_HUB_LIMIT = 20;
 
 export interface ReadlineSessionsInput extends HubPickerCheckout {
   /** The session the shell has open; marked in the list, and choosing it switches nowhere. */
@@ -85,12 +91,16 @@ function printList(input: ReadlineSessionsInput, local: readonly SessionSummary[
     input.print(`  ${hubPickerGroupLine(group) ?? ""}\n`);
     return targets;
   }
-  for (const row of group.rows) {
+  const hubListed = group.rows.slice(0, READLINE_SESSIONS_HUB_LIMIT);
+  for (const row of hubListed) {
     targets.push({ kind: "hub", hubSessionId: row.hubSessionId });
     // The row's text is already clean and bounded (`hubPickerRowOf`).
     input.print(`  ${targets.length}. ${row.label}\n`);
   }
-  if (group.truncated) input.print(`  ${HUB_PICKER_TRUNCATED_LINE}\n`);
+  const unlisted = group.rows.length - hubListed.length;
+  // The picker read one page: when the Hub holds more than that page, the count is a lower bound.
+  if (unlisted > 0) input.print(`  … and ${group.truncated ? "at least " : ""}${unlisted} more on the Hub: keryx sessions list --hub\n`);
+  else if (group.truncated) input.print(`  ${HUB_PICKER_TRUNCATED_LINE}\n`);
   return targets;
 }
 

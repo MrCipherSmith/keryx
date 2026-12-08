@@ -12,9 +12,14 @@
 // person can act on; the local sessions stay usable beside it. A restore that
 // cannot complete is `refused` the same way.
 //
+// A picker asks for what it shows: one page of the listing, in one request. A
+// Hub that holds more says so under the rows, and `keryx sessions list --hub`
+// is the full list.
+//
 // The wait for the Hub is bounded. When it ends the request is cancelled and
 // the group is `no-answer`; an answer that still arrives is dropped, and nothing
-// is written for it.
+// is written for it. The caller's own signal ends the wait, and a restore, the
+// same way: a shell that is closing waits for neither.
 //
 // A session this installation uploaded, whose local session is still in the
 // checkout, is not a row: the picker already offers it as the local session.
@@ -40,8 +45,10 @@ import { readInstallationId } from "./state";
 export const HUB_PICKER_HEADING = "From Hub";
 /** How long a picker waits for the Hub's list before it shows the reason line instead. */
 export const HUB_PICKER_WAIT_MS = 4_000;
-/** The line under the rows when the Hub holds more sessions than the listing reads. */
-export const HUB_PICKER_TRUNCATED_LINE = "the Hub holds more sessions than are listed here: keryx sessions list --hub";
+/** Rows a picker asks the Hub for: one page, and no more. The full list is `keryx sessions list --hub`. */
+export const HUB_PICKER_PAGE_ROWS = 50;
+/** The line under the rows when the Hub holds more sessions than the page. Short: a row of the switcher is cut at its width, and the command is the part to keep. */
+export const HUB_PICKER_TRUNCATED_LINE = "the Hub holds more: keryx sessions list --hub";
 
 const MAX_TITLE_CHARS = 56;
 const MAX_NAME_CHARS = 32;
@@ -85,6 +92,10 @@ export interface LoadHubPickerGroupInput extends HubPickerCheckout {
   waitMs?: number;
   /** The signal that ends the wait; `AbortSignal.timeout` when not given. A test passes one it aborts itself. */
   waitSignal?: (milliseconds: number) => AbortSignal;
+  /** Rows asked for, in one request; {@link HUB_PICKER_PAGE_ROWS} when not given. */
+  pageRows?: number;
+  /** The caller's own end of the wait (the picker was closed, the shell is exiting): the group is then `cancelled`. */
+  signal?: AbortSignal;
 }
 
 // ── The group ───────────────────────────────────────────────────────────────
@@ -100,9 +111,10 @@ export interface HubPickerRow {
   label: string;
 }
 
-export type HubPickerUnavailableReason = HubConnectionRefusal["reason"] | HubFailureReason | "no-answer" | "failed";
+export type HubPickerUnavailableReason = HubConnectionRefusal["reason"] | HubFailureReason | "no-answer" | "cancelled" | "failed";
 
 export type HubPickerGroup =
+  /** `truncated`: the Hub holds more than the page. With no row, the page held only sessions listed as local. */
   | { kind: "rows"; rows: HubPickerRow[]; truncated: boolean }
   /** The Hub holds no session to offer; `shownAsLocal` of its sessions are local sessions of this checkout. */
   | { kind: "empty"; shownAsLocal: number }
@@ -137,6 +149,7 @@ const unavailable = (reason: HubPickerUnavailableReason, message: string): HubPi
 const NO_ANSWER = (milliseconds: number): string =>
   `The Hub did not answer within ${Math.max(1, Math.round(milliseconds / 1000))} seconds. Check the connection and open the list again.`;
 const LIST_FAILED = "The sessions on the Hub could not be listed. Run `keryx sessions list --hub` to see why.";
+const LIST_CANCELLED = "The list was closed before the Hub answered.";
 
 /** Resolves when `signal` is aborted; at once when it already is. */
 function aborted(signal: AbortSignal): Promise<"aborted"> {
@@ -149,22 +162,29 @@ function aborted(signal: AbortSignal): Promise<"aborted"> {
 /** The Hub's rows as a group, without the sessions this installation uploaded that are still local sessions of the checkout. */
 function groupOf(rows: readonly HubSessionRow[], truncated: boolean, localSessionIds: ReadonlySet<string>): HubPickerGroup {
   const offered = rows.filter((row) => !(row.fromThisInstallation && localSessionIds.has(row.localSessionId)));
-  if (offered.length === 0) return { kind: "empty", shownAsLocal: rows.length };
+  // A cut page with nothing to offer says nothing about the rest of the Hub: it is not `empty`.
+  if (offered.length === 0 && !truncated) return { kind: "empty", shownAsLocal: rows.length };
   return { kind: "rows", rows: offered.map(hubPickerRowOf), truncated };
+}
+
+/** The group when the wait ended before the Hub answered: the caller ended it, or the bound did. */
+function waitEnded(input: LoadHubPickerGroupInput, waitMs: number): HubPickerGroup {
+  return input.signal?.aborted === true ? unavailable("cancelled", LIST_CANCELLED) : unavailable("no-answer", NO_ANSWER(waitMs));
 }
 
 async function listWithin(connection: HubConnection, input: LoadHubPickerGroupInput, deadline: AbortSignal, waitMs: number): Promise<HubPickerGroup> {
   const requestSignal = connection.target.timeoutSignal ?? ((milliseconds: number) => AbortSignal.timeout(milliseconds));
   const installationId = readInstallationId(input.dataDir);
   const listing = listHubSessions(
-    // Each request ends at its own timeout or at the end of the wait, whichever comes first.
+    // The request ends at its own timeout or at the end of the wait, whichever comes first.
     { ...connection.target, timeoutSignal: (milliseconds) => AbortSignal.any([requestSignal(milliseconds), deadline]) },
-    installationId !== undefined ? { installationId } : {},
+    // One page: a wait spent reading pages nobody sees is how a Hub that answers became `no-answer`.
+    { pageSize: input.pageRows ?? HUB_PICKER_PAGE_ROWS, maxPages: 1, ...(installationId !== undefined ? { installationId } : {}) },
   );
   // After the wait nobody takes the listing's answer; its failure must not surface as an unhandled rejection.
   listing.catch(() => {});
   const first = await Promise.race([listing, aborted(deadline)]);
-  if (first === "aborted" || deadline.aborted) return unavailable("no-answer", NO_ANSWER(waitMs));
+  if (first === "aborted") return waitEnded(input, waitMs);
   const localSessionIds = new Set(listSessions(input.cwd, input.dataDir).map((summary) => summary.id));
   return groupOf(first.rows, first.truncated, localSessionIds);
 }
@@ -178,6 +198,7 @@ export async function loadHubPickerGroup(input: LoadHubPickerGroupInput): Promis
   let tokenEnv: string | undefined;
   let deadline: AbortSignal | undefined;
   const waitMs = input.waitMs ?? HUB_PICKER_WAIT_MS;
+  if (input.signal?.aborted === true) return waitEnded(input, waitMs);
   try {
     const connection = await connectHubLibrary({
       project: resolveProjectRoot(input.cwd),
@@ -188,11 +209,12 @@ export async function loadHubPickerGroup(input: LoadHubPickerGroupInput): Promis
     });
     if ("reason" in connection) return unavailable(connection.reason, connection.message);
     tokenEnv = connection.binding.tokenEnv;
-    deadline = (input.waitSignal ?? ((milliseconds: number) => AbortSignal.timeout(milliseconds)))(waitMs);
+    const bound = (input.waitSignal ?? ((milliseconds: number) => AbortSignal.timeout(milliseconds)))(waitMs);
+    deadline = input.signal !== undefined ? AbortSignal.any([bound, input.signal]) : bound;
     return await listWithin(connection, input, deadline, waitMs);
   } catch (error) {
     // A request cut off by the end of the wait fails as a transport error; it is the wait that ended.
-    if (deadline?.aborted === true) return unavailable("no-answer", NO_ANSWER(waitMs));
+    if (deadline?.aborted === true) return waitEnded(input, waitMs);
     const failure = describeHubFailure(error, tokenEnv !== undefined ? { tokenEnv } : {});
     // Not a failure of the Hub: a defect. A picker still opens; the error's text may hold a path and is not repeated.
     return failure === undefined ? unavailable("failed", LIST_FAILED) : unavailable(failure.reason, failure.message);
@@ -210,9 +232,11 @@ export interface RestoreFromPickerInput extends HubPickerCheckout {
   now?: () => Date;
   /** The real collector when not given. */
   collectGitState?: (projectPath: string) => Promise<CheckoutGitState | undefined>;
+  /** The caller's stop (the shell is exiting): requests end at once, and no session is written after it. */
+  signal?: AbortSignal;
 }
 
-export type RestoreFromPickerRefusalReason = Exclude<RestoreRefusalReason, "repository-mismatch-declined"> | "failed";
+export type RestoreFromPickerRefusalReason = Exclude<RestoreRefusalReason, "repository-mismatch-declined"> | "cancelled" | "failed";
 
 export type RestoreFromPickerResult =
   /** A new local session of the checkout; `title` is clean and bounded. */
@@ -222,6 +246,7 @@ export type RestoreFromPickerResult =
   | { kind: "refused"; reason: RestoreFromPickerRefusalReason; message: string };
 
 const RESTORE_FAILED = "The session could not be restored, and nothing was kept. Run `keryx sessions pull <id>` to see why.";
+const RESTORE_CANCELLED: RestoreFromPickerResult = { kind: "refused", reason: "cancelled", message: "The restore was stopped before it completed, and nothing was kept." };
 
 /** What a person is asked before a session recorded in another repository is restored here. One clean line. */
 export function describeRepositoryMismatch(question: RepositoryMismatchQuestion): string {
@@ -237,6 +262,12 @@ export function describeRepositoryMismatch(question: RepositoryMismatchQuestion)
  * with a reason and one line for the person, and nothing is left behind.
  */
 export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<RestoreFromPickerResult> {
+  const { signal } = input;
+  // Read through a function each time: the signal changes while the restore is awaited.
+  const stopped = (): boolean => signal?.aborted === true;
+  if (stopped()) return RESTORE_CANCELLED;
+  const requestSignal = input.timeoutSignal ?? ((milliseconds: number) => AbortSignal.timeout(milliseconds));
+  const collectGitState = input.collectGitState ?? collectCheckoutGitState;
   try {
     const result = await restoreHubSession({
       hubSessionId: input.hubSessionId,
@@ -245,17 +276,29 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
       resolveBinding: input.resolveBinding,
       env: input.env,
       ...(input.fetch !== undefined ? { fetch: input.fetch } : {}),
-      ...(input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
+      // Each request ends at its own timeout or at the caller's stop, whichever comes first.
+      ...(signal !== undefined
+        ? { timeoutSignal: (milliseconds: number) => AbortSignal.any([requestSignal(milliseconds), signal]) }
+        : input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
       now: input.now ?? (() => new Date()),
-      collectGitState: input.collectGitState ?? collectCheckoutGitState,
+      // The git state is read after the download and before the session is written: the last point where a
+      // stop can still keep the session from being created.
+      collectGitState: async (projectPath) => {
+        const state = await collectGitState(projectPath);
+        signal?.throwIfAborted();
+        return state;
+      },
       confirmRepositoryMismatch: input.confirmRepositoryMismatch,
     });
+    // A session written before the stop exists, and is answered as what it is.
+    if (stopped() && result.kind !== "restored") return RESTORE_CANCELLED;
     if (result.kind === "restored") {
       return { kind: "opened", sessionId: result.session.id, sessionDir: result.sessionDir, title: oneLine(result.session.title, MAX_TITLE_CHARS) || "Untitled session" };
     }
     if (result.reason === "repository-mismatch-declined") return { kind: "declined" };
     return { kind: "refused", reason: result.reason, message: oneLine(result.message, MAX_MESSAGE_CHARS) };
   } catch {
+    if (stopped()) return RESTORE_CANCELLED;
     // `restoreHubSession` throws only for a defect, before the session is written or after its directory was removed.
     // The shell keeps its current session; the error's text may hold a path and is not repeated.
     return { kind: "refused", reason: "failed", message: RESTORE_FAILED };

@@ -13,6 +13,7 @@ import type { CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import { shareHubSession, type HubSessionRow } from "./hub-library";
 import {
+  HUB_PICKER_PAGE_ROWS,
   describeRepositoryMismatch,
   hubPickerGroupLine,
   hubPickerRowOf,
@@ -189,6 +190,161 @@ describe("loadHubPickerGroup: what the group holds", () => {
     } finally {
       fresh.h.close();
     }
+  });
+});
+
+/** A Hub that never answers: a request ends only when its own signal does, the way a cancelled fetch fails. */
+const silent: HubSyncFetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
+  const signal = init?.signal ?? undefined;
+  if (signal?.aborted === true) reject(signal.reason);
+  else signal?.addEventListener("abort", () => { reject(signal.reason); }, { once: true });
+});
+
+describe("loadHubPickerGroup: one bounded page", () => {
+  let many: SyncWorld;
+  const titles = ["paged 0", "paged 1", "paged 2", "paged 3", "paged 4"];
+  const viaMany: HubSyncFetch = (input, init) => many.h.app.fetch(new Request(input, init));
+
+  beforeAll(async () => {
+    many = await syncWorld("hub-picker-paged-");
+    const writer = workspace("keryx-hub-picker-paged-");
+    try {
+      for (const title of titles) {
+        const local = writer.session({ title });
+        local.write(turns(2, title));
+        const outcome = await uploadSession({
+          sessionDir: local.dir, dataDir: writer.dataDir, binding: { url: origin, projectId: many.projectId }, token: () => many.token.value,
+          installationId: ensureInstallationId(writer.dataDir), machineLabel: "origin-machine", fetch: viaMany, now: () => new Date(many.h.now()),
+        });
+        if (outcome.kind !== "synced") throw new Error(`the upload did not complete: ${JSON.stringify(outcome)}`);
+      }
+    } finally {
+      writer.cleanup();
+    }
+  });
+  afterAll(() => many?.h.close());
+
+  /** The listing requests a load made, in order. */
+  function counted(base: HubSyncFetch): { fetch: HubSyncFetch; urls: string[] } {
+    const urls: string[] = [];
+    return { urls, fetch: (input, init) => { urls.push(String(input)); return base(input, init); } };
+  }
+  const inputFor = (overrides: Partial<LoadHubPickerGroupInput>): LoadHubPickerGroupInput => {
+    const reader = installation();
+    return { cwd: reader.cwd, dataDir: reader.dataDir, env: many.env(), resolveBinding: async () => many.binding("manual"), fetch: viaMany, ...overrides };
+  };
+
+  test("one request, for the rows a picker shows; a Hub that holds more is said so", async () => {
+    const wire = counted(viaMany);
+    const whole = await loadHubPickerGroup(inputFor({ fetch: wire.fetch }));
+
+    expect(wire.urls).toHaveLength(1);
+    expect(new URL(wire.urls[0] ?? "").searchParams.get("limit")).toBe(String(HUB_PICKER_PAGE_ROWS));
+    if (whole.kind !== "rows") throw new Error(`expected rows, got ${JSON.stringify(whole)}`);
+    expect(whole.rows.map((row) => row.title).sort()).toEqual(titles);
+    expect(whole.truncated).toBe(false);
+
+    const cut = counted(viaMany);
+    const first = await loadHubPickerGroup(inputFor({ fetch: cut.fetch, pageRows: 2 }));
+
+    expect(cut.urls).toHaveLength(1);
+    expect(new URL(cut.urls[0] ?? "").searchParams.get("limit")).toBe("2");
+    if (first.kind !== "rows") throw new Error(`expected rows, got ${JSON.stringify(first)}`);
+    expect(first.rows).toHaveLength(2);
+    expect(first.truncated).toBe(true);
+  });
+
+  test("a slow Hub that holds many pages: the page that answered inside the wait is shown, and no further page is asked for", async () => {
+    const wire = counted(viaMany);
+    // Each answer comes 40 ms late; five pages of one row would outlast the 150 ms wait, one does not.
+    const slow: HubSyncFetch = async (input, init) => {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 40); });
+      return wire.fetch(input, init);
+    };
+
+    const group = await loadHubPickerGroup(inputFor({ fetch: slow, pageRows: 1, waitMs: 150 }));
+
+    if (group.kind !== "rows") throw new Error(`expected rows, got ${JSON.stringify(group)}`);
+    expect(group.rows).toHaveLength(1);
+    expect(group.truncated).toBe(true);
+    expect(wire.urls).toHaveLength(1);
+  });
+
+  test("a first page that holds only sessions listed as local, with more on the Hub, is not called an empty Hub", async () => {
+    const fresh = await syncWorld("hub-picker-own-page-");
+    try {
+      const home = installation();
+      const viaFresh: HubSyncFetch = (input, init) => fresh.h.app.fetch(new Request(input, init));
+      for (const title of ["own first", "own second"]) {
+        const local = home.session({ title });
+        local.write(turns(2, title));
+        const outcome = await uploadSession({
+          sessionDir: local.dir, dataDir: home.dataDir, binding: { url: origin, projectId: fresh.projectId }, token: () => fresh.token.value,
+          installationId: ensureInstallationId(home.dataDir), machineLabel: "origin-machine", fetch: viaFresh, now: () => new Date(fresh.h.now()),
+        });
+        expect(outcome.kind).toBe("synced");
+      }
+
+      const group = await loadHubPickerGroup({ cwd: home.cwd, dataDir: home.dataDir, env: fresh.env(), resolveBinding: async () => fresh.binding("manual"), fetch: viaFresh, pageRows: 1 });
+
+      expect(group).toEqual({ kind: "rows", rows: [], truncated: true });
+    } finally {
+      fresh.h.close();
+    }
+  });
+});
+
+describe("the caller's signal ends the wait and the restore", () => {
+  const within = async <T>(run: Promise<T>): Promise<{ value: T; elapsed: number }> => {
+    const started = performance.now();
+    const value = await run;
+    return { value, elapsed: performance.now() - started };
+  };
+
+  test("an aborted signal ends the wait for the list at once, long before the bounded wait would", async () => {
+    const caller = new AbortController();
+    setTimeout(() => { caller.abort(); }, 30);
+
+    const { value, elapsed } = await within(loadHubPickerGroup(loadInput(installation(), { fetch: silent, waitMs: 1500, signal: caller.signal })));
+
+    expect(unavailable(value).reason).toBe("cancelled");
+    expect(elapsed).toBeLessThan(700);
+  });
+
+  test("a signal that is already aborted asks nothing of the Hub", async () => {
+    const wire = syncWire(w.h);
+    const group = await loadHubPickerGroup(loadInput(installation(), { fetch: wire.fetch, signal: AbortSignal.abort() }));
+    expect(unavailable(group).reason).toBe("cancelled");
+    expect(wire.log).toEqual([]);
+  });
+
+  test("an aborted signal ends a restore that waits for the Hub, and nothing is kept", async () => {
+    const reader = installation();
+    const caller = new AbortController();
+    setTimeout(() => { caller.abort(); }, 30);
+
+    const { value, elapsed } = await within(restoreFromPicker(restoreInput(reader, randomUUID(), {
+      fetch: silent, timeoutSignal: () => AbortSignal.timeout(1500), signal: caller.signal,
+    })));
+
+    expect(value).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(elapsed).toBeLessThan(700);
+    expect(existsSync(reader.dataDir)).toBe(false);
+  });
+
+  test("a restore whose signal is aborted after the download writes no session", async () => {
+    const source = await uploaded(installation(), "picker stopped before the write");
+    const reader = installation();
+    const caller = new AbortController();
+
+    const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+      signal: caller.signal,
+      // The git state is read after the download and before the write: the caller stops here.
+      collectGitState: async () => { caller.abort(); return undefined; },
+    }));
+
+    expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(sessionsOf(reader)).toEqual([]);
   });
 });
 

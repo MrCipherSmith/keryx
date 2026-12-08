@@ -460,8 +460,10 @@ import { createHerdrCoreReporter, createStatusWriter, type HerdrCoreAttention } 
 import { ASK_USER_CANCEL, type AskUserAnswer } from "../harness/tool/builtin/ask-user-tool";
 import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showComposerChoiceDetailed, type ChoiceOption, type ComposerChoiceRequest, type ComposerChoiceResult } from "./composer-choice";
 import { mountFilterList } from "./filter-list";
-import { RESTORE_ANYWAY_CHOICE, emptySessionPickerNotice, mergeHubPickerOptions, pickedSession, repositoryMismatchChoice, restoreOutcomeNotice } from "./hub-session-picker";
-import { hubPickerCheckout, loadHubPickerGroup, restoreFromPicker, type HubPickerGroup } from "../session/sync/hub-picker";
+import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, firstSessionRow, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
+import { chooseSessionWithHub } from "./hub-session-switch";
+import { mountSessionSwitcherList } from "./session-switcher-list";
+import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
 import { createShellChrome, createShellRenderer, selectThemeColors, SIDEBAR_TEXT_WIDTH, type ShellChrome } from "./shell-chrome";
 import { createSidebarGeometry, type SidebarGeometry } from "./sidebar-geometry";
 import { shellInnerColumns } from "./shell-frame";
@@ -4290,57 +4292,82 @@ export function pickSessionInTui(
   sessions: SessionSummary[],
   leaseState?: LeaseStateLookup,
   signal?: AbortSignal,
-  /** The "From Hub" group shown after the local rows (flow 534); a chosen row is read back with `pickedSession`. */
-  hubGroup?: HubPickerGroup,
+  /**
+   * The "From Hub" group shown after the local rows (flow 534); a chosen row is read back with `pickedSession`.
+   * Given as a promise, the switcher opens at once with a row that says the list is loading, and takes the group
+   * in when it settles. The full-screen overlay (a bare renderer) shows a group only when it is given loaded.
+   */
+  hubGroup?: HubPickerGroup | Promise<HubPickerGroup>,
 ): Promise<string | undefined> {
   if (signal?.aborted === true) return Promise.resolve(undefined);
   const chrome = isModalChrome(rOrChrome) ? rOrChrome : undefined;
   const r = chrome !== undefined ? (chrome.renderer as Renderer) : (rOrChrome as Renderer);
-  const all: SessionPickerOption[] = mergeHubPickerOptions(sessionPickerOptions(sessions, leaseState), hubGroup);
-  const listSpec = {
-    idPrefix: "sp",
-    items: all,
-    toOption: (row: SessionPickerOption) => ({ name: row.label, description: row.description }),
-    matches: (row: SessionPickerOption, q: string) => row.search.includes(q),
-    emptyLabel: "(no match)",
-    filterHint: (filter: string, shown: number) => `filter: ${filter}  (${shown})`,
-    showDescription: true,
-  };
+  const local = sessionPickerOptions(sessions, leaseState);
+  const awaitedGroup = hubGroup instanceof Promise ? hubGroup : undefined;
+  const all: SessionPickerOption[] = mergeHubPickerOptions(local, awaitedGroup !== undefined ? (chrome !== undefined ? HUB_GROUP_PENDING : undefined) : (hubGroup as HubPickerGroup | undefined));
   // A row with its description line takes two rows.
   const ROWS_PER_SESSION = 2;
 
   if (chrome !== undefined) {
     return new Promise((resolve) => {
       let chosen: string | undefined;
+      let closed = false;
+      let replacing = false;
+      let handle: ModalHandle | undefined;
+      let list: ReturnType<typeof mountSessionSwitcherList> | undefined;
       const abort = (): void => { chosen = undefined; handle?.close(); };
-      const handle = openModal(otui, chrome, {
-        title: "Session Switcher",
-        tabs: [{ id: "sessions", label: "Sessions" }],
-        footer: [
-          { key: "↑/↓", label: "select" },
-          { key: "Enter", label: "open" },
-          { key: "esc", label: "cancel" },
-        ],
-        contentRows: 1 + Math.max(1, all.length) * ROWS_PER_SESSION,
-        renderTab: (_tabId, body, ctx) => {
-          const list = mountFilterList(otui, r, body as Box, {
-            ...listSpec,
-            idleHint: "type to filter · title, id, date",
-            width: "100%",
-            height: adaptiveSelectHeight(all.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
-            onPick: (row) => {
-              chosen = row?.value;
-              handle?.close();
-            },
-          });
-          return onKeypress(r, list.onKey);
-        },
-        onClose: () => { signal?.removeEventListener("abort", abort); resolve(chosen); },
-      });
+      const show = (rows: SessionPickerOption[]): void => {
+        // Opening over the open switcher replaces it in place, sized for the new rows; its close is not the person's.
+        replacing = true;
+        handle = openModal(otui, chrome, {
+          title: "Session Switcher",
+          tabs: [{ id: "sessions", label: "Sessions" }],
+          footer: [
+            { key: "↑/↓", label: "select" },
+            { key: "Enter", label: "open" },
+            { key: "esc", label: "cancel" },
+          ],
+          contentRows: 1 + Math.max(1, rows.length) * ROWS_PER_SESSION,
+          renderTab: (_tabId, body, ctx) => {
+            const view = list?.view();
+            list = mountSessionSwitcherList(otui, r, body as Box, {
+              idPrefix: "sp",
+              rows,
+              idleHint: "type to filter · title, id, date",
+              width: "100%",
+              height: adaptiveSelectHeight(rows.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
+              ...(view !== undefined ? { view } : {}),
+              onPick: (row) => {
+                chosen = row?.value;
+                handle?.close();
+              },
+            });
+            return onKeypress(r, list.onKey);
+          },
+          onClose: () => {
+            if (replacing) return;
+            closed = true;
+            signal?.removeEventListener("abort", abort);
+            resolve(chosen);
+          },
+        });
+        replacing = false;
+      };
+      show(all);
       if (handle === undefined) {
         resolve(undefined);
-      } else signal?.addEventListener("abort", abort, { once: true });
+        return;
+      }
+      signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted === true) abort();
+      void awaitedGroup?.then((group) => {
+        // Closed, stopped or torn down while the Hub was asked: nothing is painted.
+        if (closed || signal?.aborted === true || r.isDestroyed) return;
+        const rows = mergeHubPickerOptions(local, group);
+        // No session to choose after all: close, and the caller says why in the transcript.
+        if (firstSessionRow(rows) === undefined) handle?.close();
+        else show(rows);
+      });
     });
   }
 
@@ -4359,8 +4386,9 @@ export function pickSessionInTui(
       r.root.remove(box);
       resolve(row?.value);
     };
-    const list = mountFilterList(otui, r, box, {
-      ...listSpec,
+    const list = mountSessionSwitcherList(otui, r, box, {
+      idPrefix: "sp",
+      rows: all,
       idleHint: "type to filter · ↑/↓ Enter · Esc to cancel",
       width: "100%",
       height: 14,
@@ -7603,39 +7631,22 @@ export async function launchTuiAgentShell(opts: {
 
     const pickRecentSession = async (signal?: AbortSignal): Promise<SessionSummary | undefined> => {
       const rows = listSessions(sessionCwd);
-      // Flow 534 (hub-session-sync specification 5.4.2): the "From Hub" group is loaded before the switcher opens,
-      // with a bounded wait. It never throws: a Hub that cannot be listed is one row with the reason. A switch
-      // aborted during the wait opens no modal: the switcher answers at once for an aborted signal.
-      const hubCheckout = hubPickerCheckout(sessionCwd);
-      const hubGroup = await loadHubPickerGroup(hubCheckout);
-      const nothingToPick = emptySessionPickerNotice(rows.length, hubGroup);
-      if (nothingToPick !== undefined) {
-        io.onSystem?.(nothingToPick);
-        return undefined;
-      }
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-      const picked = pickedSession(await chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal, hubGroup)));
-      if (signal?.aborted === true) return undefined;
-      input.focus();
-      if (picked.kind === "none") {
-        return undefined;
-      }
-      let pickId: string;
-      if (picked.kind === "hub") {
-        // A Hub row is restored as a new local session first; another repository is confirmed before anything is created.
-        const restored = await restoreFromPicker({
-          ...hubCheckout,
-          hubSessionId: picked.hubSessionId,
-          confirmRepositoryMismatch: async (question) =>
-            (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
-        });
-        input.focus();
-        io.onSystem?.(restoreOutcomeNotice(restored));
-        if (restored.kind !== "opened") return undefined;
-        pickId = restored.sessionId;
-      } else {
-        pickId = picked.sessionId;
-      }
+      // Flow 534 (hub-session-sync specification 5.4.2): the switcher opens at once with the local rows, and the
+      // "From Hub" group joins it when the Hub answers; a chosen Hub row is restored as a new local session first.
+      // Nothing is awaited before the switcher is up, and `signal` ends the wait and the restore (`hub-session-switch.ts`).
+      const pickId = await chooseSessionWithHub({
+        checkout: hubPickerCheckout(sessionCwd),
+        localCount: rows.length,
+        ...(signal !== undefined ? { signal } : {}),
+        openSwitcher: (hubGroup) => chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal, hubGroup)),
+        guard: chrome.withOverlay,
+        askRepositoryMismatch: async (question) =>
+          (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
+        focusComposer: () => { input.focus(); },
+        notify: (text) => { io.onSystem?.(text); },
+      });
+      if (pickId === undefined) return undefined;
       const found = findSession(sessionCwd, pickId);
       if (found === undefined) {
         io.onSystem?.("Session not found in this project.\n");

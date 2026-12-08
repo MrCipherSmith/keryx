@@ -27,7 +27,8 @@ import { ensureInstallationId } from "../session/sync/state";
 import { uploadSession } from "../session/sync/uploader";
 import type { AgentDeps } from "./agent";
 import { readlineAgentHelpText, runAgentRepl, runShell } from "./shell";
-import { runReadlineSessions, type ReadlineSessionsChoice, type ReadlineSessionsInput } from "./shell-hub-sessions";
+import { HUB_PICKER_PAGE_ROWS } from "../session/sync/hub-picker";
+import { READLINE_SESSIONS_HUB_LIMIT, runReadlineSessions, type ReadlineSessionsChoice, type ReadlineSessionsInput } from "./shell-hub-sessions";
 import type { ShellDeps } from "./shell-types";
 
 const NOW = "2026-12-08T12:00:00.000Z";
@@ -285,6 +286,54 @@ describe("runReadlineSessions against the Hub", () => {
     expect(run.choice).toEqual(NONE);
   });
 
+  test("the Hub rows are capped like the local rows, with a line that counts the rest and names the command that lists them", async () => {
+    const bulk = await syncWorld("hub-readline-bulk-");
+    const viaBulk: HubSyncFetch = (input, init) => bulk.h.app.fetch(new Request(input, init));
+    const writer = installation();
+    let uploadedSoFar = 0;
+    const uploadUpTo = async (count: number): Promise<void> => {
+      for (; uploadedSoFar < count; uploadedSoFar += 1) {
+        const local = writer.session({ title: `bulk ${uploadedSoFar}` });
+        local.write(turns(2));
+        const outcome = await uploadSession({
+          sessionDir: local.dir, dataDir: writer.dataDir, binding: { url: origin, projectId: bulk.projectId }, token: () => bulk.token.value,
+          installationId: ensureInstallationId(writer.dataDir), machineLabel: "origin-machine", fetch: viaBulk, now: () => new Date(bulk.h.now()),
+        });
+        if (outcome.kind !== "synced") throw new Error(`the upload did not complete: ${JSON.stringify(outcome)}`);
+      }
+    };
+    const hubRowsOf = (printed: string): string[] => {
+      const lines = printed.split("\n");
+      return lines.slice(lines.findIndex((line) => line.startsWith("From Hub")) + 1);
+    };
+    const numbered = (lines: readonly string[]): string[] => lines.filter((line) => /^\s+\d+\. /.test(line));
+    try {
+      const here = installation();
+      const toBulk: Partial<ReadlineSessionsInput> = { env: bulk.env(), resolveBinding: async () => bulk.binding("manual"), fetch: viaBulk };
+
+      await uploadUpTo(READLINE_SESSIONS_HUB_LIMIT + 3);
+      const some = await drive(here, [String(READLINE_SESSIONS_HUB_LIMIT + 1)], toBulk);
+
+      const someRows = hubRowsOf(some.printed);
+      expect(numbered(someRows)).toHaveLength(READLINE_SESSIONS_HUB_LIMIT);
+      expect(someRows[READLINE_SESSIONS_HUB_LIMIT]).toBe("  … and 3 more on the Hub: keryx sessions list --hub");
+      // A number past the listed rows names nothing, so a row that was not shown cannot be restored by guessing.
+      expect(some.printed).toContain("No session has that number");
+      expect(some.choice).toEqual(NONE);
+      expect(existsSync(here.dataDir)).toBe(false);
+
+      // More than one page on the Hub: the picker read one page, so the rest is counted as "at least".
+      await uploadUpTo(HUB_PICKER_PAGE_ROWS + 3);
+      const many = await drive(here, [""], toBulk);
+
+      const manyRows = hubRowsOf(many.printed);
+      expect(numbered(manyRows)).toHaveLength(READLINE_SESSIONS_HUB_LIMIT);
+      expect(manyRows[READLINE_SESSIONS_HUB_LIMIT]).toBe(`  … and at least ${HUB_PICKER_PAGE_ROWS - READLINE_SESSIONS_HUB_LIMIT} more on the Hub: keryx sessions list --hub`);
+    } finally {
+      bulk.h.close();
+    }
+  }, 60_000);
+
   test("nothing local and nothing to choose on the Hub: both are said and no line is read", async () => {
     const run = await drive(installation(), [], { resolveBinding: async () => undefined });
 
@@ -485,7 +534,7 @@ describe("the readline loops", () => {
     expect(first.at(-1)?.content).toBe("Where did we stop?");
     expect(first.at(-2)).toMatchObject({ role: "user", provenance: "harness", injected: true });
     expect(isNote(first.at(-2)?.content ?? "")).toBe(true);
-    expect(first.at(-2)?.content).toContain(`- Origin machine: "origin-machine"`);
+    expect(first.at(-3)?.content).toContain(`- Origin machine: "origin-machine"`);
     expect(first.slice(0, 4).map((message) => message.content)).toEqual(turns(4, "restored line").map((line) => line.content));
     const second = model.requests[1]?.messages ?? [];
     expect(second.filter((message) => isNote(message.content))).toHaveLength(1);

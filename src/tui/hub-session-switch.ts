@@ -1,0 +1,93 @@
+// What `/resume` and the session switcher of the full-screen shell do with the
+// "From Hub" group, from the command to the session to open
+// (hub-session-sync specification 5.4.2).
+//
+// Order is the point of this module. The switcher is opened at once, in the
+// same turn of the event loop as the command, with the local rows; the Hub's
+// list is asked for at the same moment and joins the open switcher when it
+// arrives. Nothing is awaited before the switcher is on screen, so there is no
+// moment in which the composer still takes a line while a switch is under way.
+//
+// A chosen Hub row is restored as a new local session first. The restore runs
+// under the shell's input guard, with a line that says what is happening, so a
+// prompt cannot be sent into the session that is about to be left.
+//
+// The switch's signal ends the wait for the list and the restore. After it,
+// nothing is printed and the composer is not touched: the shell may be gone.
+//
+// The shell passes in everything that draws or reads a key.
+
+import { loadHubPickerGroup, restoreFromPicker, type HubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
+import type { RepositoryMismatchQuestion } from "../session/sync/restore";
+import { emptySessionPickerNotice, pickedSession, restoreOutcomeNotice } from "./hub-session-picker";
+
+/** Printed when a chosen Hub row starts to download. */
+export const RESTORING_FROM_HUB_NOTICE = "Restoring the session from the Hub…\n";
+
+export interface ChooseSessionWithHubInput {
+  /** The checkout the shell runs in, and the way from it to its Hub. */
+  checkout: HubPickerCheckout;
+  /** Local sessions the switcher lists. */
+  localCount: number;
+  /** The switch's own stop: the shell is exiting, or the switch was taken over. */
+  signal?: AbortSignal;
+  /**
+   * Opens the switcher now, with the local rows; `hub` fills the "From Hub" group when it settles. Answers with the
+   * value of the chosen row, or nothing. Called before anything is awaited.
+   */
+  openSwitcher: (hub: Promise<HubPickerGroup>) => Promise<string | undefined>;
+  /** Runs `run` with the composer's submit held back: the shell's overlay guard. */
+  guard: <T>(run: () => Promise<T>) => Promise<T>;
+  /** Asks whether to restore a session recorded in another repository. Anything but a yes is a no. */
+  askRepositoryMismatch: (question: RepositoryMismatchQuestion) => Promise<boolean>;
+  focusComposer: () => void;
+  /** Prints text into the transcript. The text ends its own lines. */
+  notify: (text: string) => void;
+  /** The longest the Hub's list is waited for; the picker's own bound when not given. */
+  waitMs?: number;
+}
+
+/**
+ * The local session the person chose to open: a local row's session, or the
+ * session a chosen Hub row was just restored as. Nothing when the switcher was
+ * cancelled, held no session, the restore did not complete, or the switch was
+ * stopped.
+ */
+export async function chooseSessionWithHub(input: ChooseSessionWithHubInput): Promise<string | undefined> {
+  const { signal } = input;
+  // Read through a function each time: the signal changes while the switcher and the restore are awaited.
+  const stopped = (): boolean => signal?.aborted === true;
+  let group: HubPickerGroup | undefined;
+  // Never rejects: a Hub that cannot be listed is a group with the reason.
+  const loading = loadHubPickerGroup({
+    ...input.checkout,
+    ...(signal !== undefined ? { signal } : {}),
+    ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}),
+  }).then((loaded) => {
+    group = loaded;
+    return loaded;
+  });
+
+  const picked = pickedSession(await input.openSwitcher(loading));
+  if (stopped()) return undefined;
+  input.focusComposer();
+  if (picked.kind === "none") {
+    // The switcher closes itself when the answer leaves it with no session to choose: say why in the transcript.
+    const nothingToPick = group === undefined ? undefined : emptySessionPickerNotice(input.localCount, group);
+    if (nothingToPick !== undefined) input.notify(nothingToPick);
+    return undefined;
+  }
+  if (picked.kind === "local") return picked.sessionId;
+
+  input.notify(RESTORING_FROM_HUB_NOTICE);
+  const restored = await input.guard(() => restoreFromPicker({
+    ...input.checkout,
+    hubSessionId: picked.hubSessionId,
+    ...(signal !== undefined ? { signal } : {}),
+    confirmRepositoryMismatch: input.askRepositoryMismatch,
+  }));
+  if (stopped()) return undefined;
+  input.focusComposer();
+  input.notify(restoreOutcomeNotice(restored));
+  return restored.kind === "opened" ? restored.sessionId : undefined;
+}

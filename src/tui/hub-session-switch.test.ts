@@ -1,0 +1,319 @@
+// `/resume` and the session switcher of the full-screen shell with the "From Hub" group, from the command to
+// the session to open (hub-session-sync specification 5.4.2; flow 534 AC9).
+//
+// The flow runs on the real shell chrome and the real Session Switcher modal, wired the way the shell wires
+// them, against the real Hub application in this process. The stand-ins are named where they are used: a Hub
+// that never answers, and a switcher that answers with a Hub row at once.
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { commandsForMode } from "../commands/agent-commands";
+import { origin } from "../hub/session-sync/hub-harness.test-support";
+import { SESSION_SCHEMA_VERSION, listSessions, type SessionSummary } from "../session/store";
+import type { HubSyncFetch } from "../session/sync/hub-client";
+import type { HubPickerCheckout, HubPickerGroup } from "../session/sync/hub-picker";
+import { syncWorld, turns, workspace, type SyncWorld, type Workspace } from "../session/sync/sender.test-support";
+import { ensureInstallationId } from "../session/sync/state";
+import { uploadSession } from "../session/sync/uploader";
+import { mergeHubPickerOptions } from "./hub-session-picker";
+import { RESTORING_FROM_HUB_NOTICE, chooseSessionWithHub, type ChooseSessionWithHubInput } from "./hub-session-switch";
+import { SessionSwitchOwner } from "./session-switch";
+import { createShellChrome, type ShellChrome } from "./shell-chrome";
+import { pickSessionInTui } from "./tui-shell";
+
+async function loadOpenTui(): Promise<{ core: typeof import("@opentui/core"); testing: typeof import("@opentui/core/testing") } | undefined> {
+  try {
+    return { core: await import("@opentui/core"), testing: await import("@opentui/core/testing") };
+  } catch {
+    return undefined;
+  }
+}
+const OTUI = await loadOpenTui();
+
+let w: SyncWorld;
+const workspaces: Workspace[] = [];
+const closers: (() => void)[] = [];
+
+beforeAll(async () => {
+  w = await syncWorld("hub-session-switch-");
+});
+afterAll(() => w?.h.close());
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+  for (const ws of workspaces.splice(0)) ws.cleanup();
+});
+
+function installation(): Workspace {
+  const ws = workspace("keryx-hub-session-switch-");
+  workspaces.push(ws);
+  return ws;
+}
+
+const direct: HubSyncFetch = (input, init) => w.h.app.fetch(new Request(input, init));
+/** A Hub that never answers: a request ends only when its own signal does, the way a cancelled fetch fails. */
+const silent: HubSyncFetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
+  const signal = init?.signal ?? undefined;
+  if (signal?.aborted === true) reject(signal.reason);
+  else signal?.addEventListener("abort", () => { reject(signal.reason); }, { once: true });
+});
+
+function checkoutOf(ws: Workspace, overrides: Partial<HubPickerCheckout> = {}): HubPickerCheckout {
+  return { cwd: ws.cwd, dataDir: ws.dataDir, resolveBinding: async () => w.binding("manual"), env: w.env(), fetch: direct, ...overrides };
+}
+
+const summary = (id: string, title: string): SessionSummary => ({
+  id, title, projectPath: "/work/repo", projectKey: "fixture-project-key", createdAt: "2026-12-08T10:00:00.000Z", updatedAt: "2026-12-08T11:00:00.000Z",
+  messageCount: 2, archiveMessageCount: 2, compactCount: 0, schemaVersion: SESSION_SCHEMA_VERSION,
+});
+const LOCAL = [summary("sess-local-11111111", "Local parser work")];
+
+/** The value the switcher answers with for a Hub row. */
+const hubRowValue = (hubSessionId: string): string => {
+  const group: HubPickerGroup = { kind: "rows", rows: [{ hubSessionId, title: "Stored", detail: "", label: "Stored" }], truncated: false };
+  return mergeHubPickerOptions([], group)[1]?.value ?? "";
+};
+
+const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
+
+interface Recorded {
+  notes: string[];
+  focused: number;
+}
+
+/** The parts of the flow's input a test does not care about, recording what the flow printed and focused. */
+function recording(overrides: Pick<ChooseSessionWithHubInput, "checkout" | "localCount" | "openSwitcher"> & Partial<ChooseSessionWithHubInput>): { input: ChooseSessionWithHubInput; seen: Recorded } {
+  const seen: Recorded = { notes: [], focused: 0 };
+  return {
+    seen,
+    input: {
+      guard: (run) => run(),
+      askRepositoryMismatch: async () => false,
+      focusComposer: () => { seen.focused += 1; },
+      notify: (text) => { seen.notes.push(text); },
+      ...overrides,
+    },
+  };
+}
+
+describe("a stopped switch", () => {
+  test("ends the wait for the Hub's list at once, and nothing is printed or focused afterwards", async () => {
+    const owner = new SessionSwitchOwner();
+    let closeSwitcher = (): void => {};
+    const { input, seen } = recording({
+      checkout: checkoutOf(installation(), { fetch: silent }),
+      localCount: 1,
+      // The stand-in for the switcher: open until its signal aborts, as the real modal is.
+      openSwitcher: () => new Promise<string | undefined>((resolve) => { closeSwitcher = () => { resolve(undefined); }; }),
+    });
+    let listEnded = false;
+    const run = owner.run(async (signal) => {
+      signal.addEventListener("abort", () => { closeSwitcher(); }, { once: true });
+      await chooseSessionWithHub({
+        ...input,
+        signal,
+        openSwitcher: (hub) => {
+          void hub.then(() => { listEnded = true; });
+          return input.openSwitcher(hub);
+        },
+      });
+    });
+    await pause(40);
+    expect(listEnded).toBe(false);
+
+    const stopAt = performance.now();
+    await owner.stop();
+    await run;
+    await pause(0);
+
+    // The wait is bounded at four seconds; the stop does not sit it out.
+    expect(performance.now() - stopAt).toBeLessThan(500);
+    expect(listEnded).toBe(true);
+    expect(seen).toEqual({ notes: [], focused: 0 });
+  });
+
+  test("ends a restore that waits for the Hub at once; the outcome is not printed and nothing is kept", async () => {
+    const reader = installation();
+    const owner = new SessionSwitchOwner();
+    const { input, seen } = recording({
+      // The request bound stands in for the client's thirty seconds.
+      checkout: checkoutOf(reader, { fetch: silent, timeoutSignal: () => AbortSignal.timeout(1500) }),
+      localCount: 0,
+      // The stand-in for the switcher: a Hub row is chosen at once.
+      openSwitcher: async () => hubRowValue("any-hub-session"),
+    });
+    const run = owner.run((signal) => chooseSessionWithHub({ ...input, signal }).then(() => {}));
+    await pause(40);
+    expect(seen).toEqual({ notes: [RESTORING_FROM_HUB_NOTICE], focused: 1 });
+
+    const stopAt = performance.now();
+    await owner.stop();
+    await run;
+
+    expect(performance.now() - stopAt).toBeLessThan(500);
+    expect(seen).toEqual({ notes: [RESTORING_FROM_HUB_NOTICE], focused: 1 });
+    expect(listSessions(reader.cwd, reader.dataDir)).toEqual([]);
+  });
+});
+
+describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switcher", () => {
+  async function mount(): Promise<{ setup: Awaited<ReturnType<NonNullable<typeof OTUI>["testing"]["createTestRenderer"]>>; chrome: ShellChrome; submitted: string[] }> {
+    if (OTUI === undefined) throw new Error("unreachable: the block is skipped without the terminal UI library");
+    const setup = await OTUI.testing.createTestRenderer({ width: 120, height: 40 });
+    const chrome = await createShellChrome(OTUI.core, setup.renderer, { title: "keryx", status: "s/m", footerHint: "/ commands", placeholder: "ask", commands: commandsForMode("agent") });
+    closers.push(() => { chrome.destroy(); setup.renderer.destroy(); });
+    const submitted: string[] = [];
+    chrome.onSubmit((line) => { submitted.push(line); });
+    chrome.input.focus();
+    await setup.flush();
+    return { setup, chrome, submitted };
+  }
+
+  /** The flow's input wired as the shell wires it: the switcher under the overlay guard, the guard itself, the composer. */
+  function wired(chrome: ShellChrome, sessions: SessionSummary[], checkout: HubPickerCheckout, signal?: AbortSignal): { input: ChooseSessionWithHubInput; seen: Recorded } {
+    if (OTUI === undefined) throw new Error("unreachable: the block is skipped without the terminal UI library");
+    const { core } = OTUI;
+    return recording({
+      checkout,
+      localCount: sessions.length,
+      ...(signal !== undefined ? { signal } : {}),
+      openSwitcher: (hub) => chrome.withOverlay(() => pickSessionInTui(core, chrome, sessions, undefined, signal, hub)),
+      guard: chrome.withOverlay,
+    });
+  }
+
+  /** Redraws until the screen holds `text`. */
+  async function shows(setup: { flush: () => Promise<void>; captureCharFrame: () => string }, text: string): Promise<string> {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      await setup.flush();
+      const frame = setup.captureCharFrame();
+      if (frame.includes(text)) return frame;
+      await pause(5);
+    }
+    throw new Error(`the screen never showed "${text}":\n${setup.captureCharFrame()}`);
+  }
+
+  test("the switcher is open in the same turn as the command, with the local rows and the Hub's list loading; a line typed meanwhile is not sent", async () => {
+    const h = await mount();
+    const stop = new AbortController();
+    const { input, seen } = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silent }), stop.signal);
+
+    const choosing = chooseSessionWithHub(input);
+    // Before anything was awaited: the composer's submit is already held back.
+    expect(h.chrome.overlayActive()).toBe(true);
+    await h.setup.flush();
+    const frame = h.setup.captureCharFrame();
+    expect(frame).toContain("Session Switcher");
+    expect(frame).toContain("Local parser work");
+    expect(frame).toContain("loading the sessions on the Hub");
+
+    await h.setup.mockInput.pressKeys([..."hello"]);
+    await h.setup.flush();
+    h.setup.mockInput.pressEnter();
+    await h.setup.flush();
+
+    expect(h.submitted).toEqual([]);
+    // The typed text filtered the list to nothing, and Enter on that closed the switcher.
+    expect(await choosing).toBeUndefined();
+    expect(seen.notes).toEqual([]);
+    stop.abort();
+  });
+
+  test("a local row is opened while the Hub does not answer", async () => {
+    const h = await mount();
+    const stop = new AbortController();
+    const { input, seen } = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silent }), stop.signal);
+
+    const choosing = chooseSessionWithHub(input);
+    await h.setup.flush();
+    h.setup.mockInput.pressEnter();
+    await h.setup.flush();
+
+    expect(await choosing).toBe("sess-local-11111111");
+    expect(seen).toEqual({ notes: [], focused: 1 });
+    stop.abort();
+  });
+
+  test("a stopped switch closes the switcher at once and leaves the screen alone", async () => {
+    const h = await mount();
+    const owner = new SessionSwitchOwner();
+    let seen: Recorded = { notes: [], focused: 0 };
+    const run = owner.run(async (signal) => {
+      const flow = wired(h.chrome, LOCAL, checkoutOf(installation(), { fetch: silent }), signal);
+      seen = flow.seen;
+      await chooseSessionWithHub(flow.input);
+    });
+    await shows(h.setup, "loading the sessions on the Hub");
+
+    const stopAt = performance.now();
+    await owner.stop();
+    await run;
+
+    expect(performance.now() - stopAt).toBeLessThan(500);
+    await h.setup.flush();
+    expect(h.chrome.overlayActive()).toBe(false);
+    expect(seen).toEqual({ notes: [], focused: 0 });
+  });
+
+  test("no local session and a checkout that is not connected: the switcher closes itself and the transcript says why", async () => {
+    const h = await mount();
+    const { input, seen } = wired(h.chrome, [], checkoutOf(installation(), { resolveBinding: async () => undefined }));
+
+    expect(await chooseSessionWithHub(input)).toBeUndefined();
+
+    expect(seen.notes).toHaveLength(1);
+    expect(seen.notes[0]).toContain("No saved sessions in this project.");
+    expect(seen.notes[0]).toContain("From Hub: not available:");
+    await h.setup.flush();
+    expect(h.chrome.overlayActive()).toBe(false);
+  });
+
+  test("a Hub row is restored as a new local session, with the composer's submit held back while it downloads", async () => {
+    const writer = installation();
+    const stored = writer.session({ title: "switch stored on the Hub" });
+    stored.write(turns(4, "switch stored on the Hub"));
+    const outcome = await uploadSession({
+      sessionDir: stored.dir, dataDir: writer.dataDir, binding: { url: origin, projectId: w.projectId }, token: () => w.token.value,
+      installationId: ensureInstallationId(writer.dataDir), machineLabel: "origin-machine", fetch: direct, now: () => new Date(w.h.now()),
+    });
+    if (outcome.kind !== "synced") throw new Error(`the upload did not complete: ${JSON.stringify(outcome)}`);
+
+    const reader = installation();
+    const h = await mount();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let downloads = 0;
+    // The listing goes straight through; the restore's first request is held until the test has typed.
+    const fetch: HubSyncFetch = async (input, init) => {
+      if (!String(input).includes("limit=")) {
+        downloads += 1;
+        await held;
+      }
+      return direct(input, init);
+    };
+    const { input, seen } = wired(h.chrome, [], checkoutOf(reader, { fetch }));
+
+    const choosing = chooseSessionWithHub(input);
+    await shows(h.setup, "switch stored on the Hub");
+    h.setup.mockInput.pressEnter();
+    for (let attempt = 0; attempt < 200 && downloads === 0; attempt += 1) {
+      await h.setup.flush();
+      await pause(5);
+    }
+    expect(downloads).toBeGreaterThan(0);
+    expect(seen.notes).toEqual([RESTORING_FROM_HUB_NOTICE]);
+
+    // The switcher is closed and the session is downloading: a prompt typed now must not start a turn.
+    expect(h.chrome.overlayActive()).toBe(true);
+    await h.setup.mockInput.pressKeys([..."hello"]);
+    await h.setup.flush();
+    h.setup.mockInput.pressEnter();
+    await h.setup.flush();
+    expect(h.submitted).toEqual([]);
+
+    release();
+    const sessionId = await choosing;
+
+    expect(listSessions(reader.cwd, reader.dataDir).map((session) => session.id)).toEqual([sessionId ?? ""]);
+    expect(seen.notes[1]).toContain("Restored from the Hub as a new local session");
+    expect(h.chrome.overlayActive()).toBe(false);
+  });
+});

@@ -9,9 +9,13 @@ import { SESSION_SCHEMA_VERSION, shortSessionId, type SessionSummary } from "../
 import { createShellChrome } from "./shell-chrome";
 import { pickSessionInTui } from "./tui-shell";
 import {
+  HUB_GROUP_PENDING,
   RESTORE_ANYWAY_CHOICE,
   emptySessionPickerNotice,
+  firstSessionRow,
+  isSessionRow,
   mergeHubPickerOptions,
+  nextSessionRow,
   pickedSession,
   repositoryMismatchChoice,
   restoreOutcomeNotice,
@@ -68,6 +72,24 @@ describe("mergeHubPickerOptions", () => {
     expect(pickedSession(merged[5]?.value)).toEqual({ kind: "none" });
   });
 
+  test("while the Hub's list is awaited the group is the heading and one row that says so; the local rows stay", () => {
+    const merged = mergeHubPickerOptions(LOCALS, HUB_GROUP_PENDING);
+
+    expect(merged.slice(0, 2)).toEqual(LOCALS);
+    expect(merged).toHaveLength(4);
+    expect(merged[2]?.label).toContain("From Hub");
+    expect(merged[3]?.label).toContain("loading the sessions on the Hub");
+    expect(kinds(merged)).toEqual(["local", "local", "none", "none"]);
+  });
+
+  test("a page that held only sessions listed as local, with more on the Hub, is the heading and the row that says so", () => {
+    const merged = mergeHubPickerOptions(LOCALS, { kind: "rows", rows: [], truncated: true });
+
+    expect(merged).toHaveLength(4);
+    expect(merged[3]?.label).toContain("keryx sessions list --hub");
+    expect(kinds(merged)).toEqual(["local", "local", "none", "none"]);
+  });
+
   test("without a group the local rows are returned as they are", () => {
     expect(mergeHubPickerOptions(LOCALS, undefined)).toEqual(LOCALS);
   });
@@ -104,6 +126,39 @@ describe("pickedSession", () => {
   test("a Hub session id is taken whole, whatever characters it holds", () => {
     const [, row] = mergeHubPickerOptions([], { kind: "rows", rows: [hubRow("odd/id @hub/heading", "Odd")], truncated: false });
     expect(pickedSession(row?.value)).toEqual({ kind: "hub", hubSessionId: "odd/id @hub/heading" });
+  });
+});
+
+describe("the selection never rests on a row that is not a session", () => {
+  const merged = mergeHubPickerOptions(LOCALS, { ...ROWS, truncated: true });
+  // local, local, heading, hub, hub, truncated
+
+  test("a session row is a local row or a Hub row, and nothing else", () => {
+    expect(merged.map(isSessionRow)).toEqual([true, true, false, true, true, false]);
+  });
+
+  test("the first session row is the first local row, or the first Hub row when there is no local one", () => {
+    expect(firstSessionRow(merged)).toBe(0);
+    expect(firstSessionRow(mergeHubPickerOptions([], ROWS))).toBe(1);
+    expect(firstSessionRow(mergeHubPickerOptions([], HUB_GROUP_PENDING))).toBeUndefined();
+    expect(firstSessionRow([])).toBeUndefined();
+  });
+
+  test("a step passes over the heading and the closing line, and wraps round the ends", () => {
+    expect(nextSessionRow(merged, 1, 1)).toBe(3);
+    expect(nextSessionRow(merged, 3, -1)).toBe(1);
+    expect(nextSessionRow(merged, 4, 1)).toBe(0);
+    expect(nextSessionRow(merged, 0, -1)).toBe(4);
+    // From a row that is not a session (a list that changed under the selection) the step still lands on one.
+    expect(nextSessionRow(merged, 2, 1)).toBe(3);
+    expect(nextSessionRow(merged, 5, -1)).toBe(4);
+  });
+
+  test("with one session row the step stays on it, and with none there is nowhere to go", () => {
+    const one = mergeHubPickerOptions([], { kind: "rows", rows: [hubRow("hub-a", "Stored one")], truncated: false });
+    expect(nextSessionRow(one, 1, 1)).toBe(1);
+    expect(nextSessionRow(one, 1, -1)).toBe(1);
+    expect(nextSessionRow(mergeHubPickerOptions([], HUB_GROUP_PENDING), 0, 1)).toBeUndefined();
   });
 });
 
@@ -148,14 +203,16 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group",
   });
   const SESSIONS = [summary("sess-local-11111111", "Local parser work")];
 
-  async function open(group: HubPickerGroup) {
+  async function open(group: HubPickerGroup, sessions: SessionSummary[] = SESSIONS) {
     if (OTUI === undefined) throw new Error("unreachable: the block is skipped without the terminal UI library");
     const setup = await OTUI.testing.createTestRenderer({ width: 120, height: 40 });
     const chrome = await createShellChrome(OTUI.core, setup.renderer, { title: "keryx", status: "s/m", footerHint: "/ commands", placeholder: "ask", commands: commandsForMode("agent") });
     await setup.flush();
-    const chosen = pickSessionInTui(OTUI.core, chrome, SESSIONS, undefined, undefined, group);
+    const chosen = pickSessionInTui(OTUI.core, chrome, sessions, undefined, undefined, group);
+    let settled = false;
+    void chosen.then(() => { settled = true; });
     await setup.flush();
-    return { setup, chosen, close: (): void => { chrome.destroy(); setup.renderer.destroy(); } };
+    return { setup, chosen, isSettled: (): boolean => settled, close: (): void => { chrome.destroy(); setup.renderer.destroy(); } };
   }
 
   test("the Hub rows are listed under the heading after the local row, and a chosen one comes back as its Hub session", async () => {
@@ -180,17 +237,68 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group",
     }
   });
 
-  test("Enter on the heading row opens nothing, and the local row above it still opens the local session", async () => {
-    const onHeading = await open(ROWS);
+  test("with no local session the first Hub row is selected: Enter without moving opens it, not the heading", async () => {
+    const h = await open(ROWS, []);
     try {
-      onHeading.setup.mockInput.pressArrow("down");
-      await onHeading.setup.flush();
-      onHeading.setup.mockInput.pressEnter();
-      await onHeading.setup.flush();
-      expect(pickedSession(await onHeading.chosen)).toEqual({ kind: "none" });
+      const frame = h.setup.captureCharFrame();
+      expect(frame).toContain("From Hub");
+      expect(frame).toContain("Stored one");
+
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "hub", hubSessionId: "hub-a" });
     } finally {
-      onHeading.close();
+      h.close();
     }
+  });
+
+  test("Down from the last local row passes over the heading to the first Hub row, and Up from the first row wraps to the last session, not the closing line", async () => {
+    const down = await open({ ...ROWS, truncated: true });
+    try {
+      down.setup.mockInput.pressArrow("down");
+      await down.setup.flush();
+      down.setup.mockInput.pressEnter();
+      await down.setup.flush();
+      expect(pickedSession(await down.chosen)).toEqual({ kind: "hub", hubSessionId: "hub-a" });
+    } finally {
+      down.close();
+    }
+
+    const up = await open({ ...ROWS, truncated: true });
+    try {
+      expect(up.setup.captureCharFrame()).toContain("keryx sessions list --hub");
+      up.setup.mockInput.pressArrow("up");
+      await up.setup.flush();
+      up.setup.mockInput.pressEnter();
+      await up.setup.flush();
+      expect(pickedSession(await up.chosen)).toEqual({ kind: "hub", hubSessionId: "hub-b" });
+    } finally {
+      up.close();
+    }
+  });
+
+  test("with no session to choose Enter answers nothing and the switcher stays; Esc closes it", async () => {
+    const h = await open({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." }, []);
+    try {
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      h.setup.mockInput.pressArrow("down");
+      await h.setup.flush();
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      expect(h.isSettled()).toBe(false);
+      expect(h.setup.captureCharFrame()).toContain("Session Switcher");
+
+      h.setup.mockInput.pressEscape();
+      await h.setup.flush();
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
+    } finally {
+      h.close();
+    }
+  });
+
+  test("the local row above the group still opens the local session", async () => {
 
     const unavailable = await open({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." });
     try {
@@ -206,6 +314,166 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group",
   });
 });
 
+describe.skipIf(OTUI === undefined)("the Session Switcher modal while the Hub's list is awaited", () => {
+  const summary = (id: string, title: string): SessionSummary => ({
+    id, title, projectPath: "/work/repo", projectKey: "fixture-project-key", createdAt: "2026-12-08T10:00:00.000Z", updatedAt: "2026-12-08T11:00:00.000Z",
+    messageCount: 2, archiveMessageCount: 2, compactCount: 0, schemaVersion: SESSION_SCHEMA_VERSION,
+  });
+  const TWO = [summary("sess-local-11111111", "Local parser work"), summary("sess-local-22222222", "Local lexer work")];
+
+  async function open(sessions: SessionSummary[], signal?: AbortSignal) {
+    if (OTUI === undefined) throw new Error("unreachable: the block is skipped without the terminal UI library");
+    const setup = await OTUI.testing.createTestRenderer({ width: 120, height: 40 });
+    const chrome = await createShellChrome(OTUI.core, setup.renderer, { title: "keryx", status: "s/m", footerHint: "/ commands", placeholder: "ask", commands: commandsForMode("agent") });
+    await setup.flush();
+    let resolve = (_group: HubPickerGroup): void => {};
+    const group = new Promise<HubPickerGroup>((done) => { resolve = done; });
+    const chosen = pickSessionInTui(OTUI.core, chrome, sessions, undefined, signal, group);
+    const openAtOnce = chrome.overlayActive();
+    let settled = false;
+    void chosen.then(() => { settled = true; });
+    await setup.flush();
+    return {
+      setup, chrome, chosen, openAtOnce,
+      isSettled: (): boolean => settled,
+      arrive: async (value: HubPickerGroup): Promise<void> => { resolve(value); await group; await setup.flush(); },
+      close: (): void => { chrome.destroy(); setup.renderer.destroy(); },
+    };
+  }
+
+  test("the switcher is open at once with the local rows and a row that says the Hub's list is loading; the rows take its place when they arrive", async () => {
+    const h = await open(TWO);
+    try {
+      expect(h.openAtOnce).toBe(true);
+      const waiting = h.setup.captureCharFrame();
+      expect(waiting).toContain("Session Switcher");
+      expect(waiting).toContain("Local parser work");
+      expect(waiting).toContain("From Hub");
+      expect(waiting).toContain("loading the sessions on the Hub");
+
+      await h.arrive(ROWS);
+
+      const filled = h.setup.captureCharFrame();
+      expect(filled).toContain("Local parser work");
+      expect(filled).toContain("Stored one");
+      expect(filled).toContain("Stored two");
+      expect(filled).not.toContain("loading the sessions on the Hub");
+      expect(h.isSettled()).toBe(false);
+    } finally {
+      h.close();
+    }
+  });
+
+  test("a local row can be opened while the Hub's list is still awaited", async () => {
+    const h = await open(TWO);
+    try {
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "local", sessionId: "sess-local-11111111" });
+    } finally {
+      h.close();
+    }
+  });
+
+  test("the row a person moved to stays selected when the Hub's rows arrive", async () => {
+    const h = await open(TWO);
+    try {
+      h.setup.mockInput.pressArrow("down");
+      await h.setup.flush();
+
+      await h.arrive(ROWS);
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "local", sessionId: "sess-local-22222222" });
+    } finally {
+      h.close();
+    }
+  });
+
+  test("a filter typed during the wait is kept and finds the Hub's rows when they arrive", async () => {
+    const h = await open(TWO);
+    try {
+      await h.setup.mockInput.pressKeys([..."stored two"]);
+      await h.setup.flush();
+      expect(h.setup.captureCharFrame()).toContain("(no match)");
+
+      await h.arrive(ROWS);
+
+      const frame = h.setup.captureCharFrame();
+      expect(frame).toContain("filter: stored two");
+      expect(frame).toContain("Stored two");
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "hub", hubSessionId: "hub-b" });
+    } finally {
+      h.close();
+    }
+  });
+
+  test("with no local session the first Hub row is selected when the rows arrive", async () => {
+    const h = await open([]);
+    try {
+      expect(h.setup.captureCharFrame()).toContain("loading the sessions on the Hub");
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      expect(h.isSettled()).toBe(false);
+
+      await h.arrive(ROWS);
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "hub", hubSessionId: "hub-a" });
+    } finally {
+      h.close();
+    }
+  });
+
+  test("with no local session and no Hub row to choose, the switcher closes itself when the answer arrives", async () => {
+    const h = await open([]);
+    try {
+      await h.arrive({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." });
+
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
+      await h.setup.flush();
+      expect(h.chrome.overlayActive()).toBe(false);
+    } finally {
+      h.close();
+    }
+  });
+
+  test("an aborted switch closes the switcher, and rows that arrive afterwards are not painted", async () => {
+    const stop = new AbortController();
+    const h = await open(TWO, stop.signal);
+    try {
+      stop.abort();
+      expect(await h.chosen).toBeUndefined();
+      await h.setup.flush();
+      expect(h.chrome.overlayActive()).toBe(false);
+
+      await h.arrive(ROWS);
+
+      expect(h.chrome.overlayActive()).toBe(false);
+      expect(h.setup.captureCharFrame()).not.toContain("Stored one");
+    } finally {
+      h.close();
+    }
+  });
+
+  test("rows that arrive after the shell was torn down paint nothing and throw nothing", async () => {
+    const h = await open(TWO);
+    const remounted = h.setup.renderer.root.findDescendantById("sp-sel");
+    h.close();
+
+    // An error thrown while the rows are taken in would fail this test as an unhandled rejection.
+    await h.arrive(ROWS).catch(() => {});
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+
+    expect(remounted).toBeDefined();
+    expect(h.isSettled()).toBe(false);
+  });
+});
+
 describe("emptySessionPickerNotice", () => {
   test("with local sessions, or with Hub rows to choose from, the picker opens", () => {
     expect(emptySessionPickerNotice(2, { kind: "unavailable", reason: "not-connected", message: "Not connected." })).toBeUndefined();
@@ -218,5 +486,7 @@ describe("emptySessionPickerNotice", () => {
     expect(notice).toContain("From Hub: not available: No Hub token found.");
     expect(emptySessionPickerNotice(0, { kind: "empty", shownAsLocal: 0 })).toContain("From Hub: no sessions on the Hub");
     expect(emptySessionPickerNotice(0, undefined)).toBe("No saved sessions in this project.\n");
+    // A cut page with no row to offer is not a session to choose either.
+    expect(emptySessionPickerNotice(0, { kind: "rows", rows: [], truncated: true })).toContain("From Hub: the Hub holds more: keryx sessions list --hub");
   });
 });

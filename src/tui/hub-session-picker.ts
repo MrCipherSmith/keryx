@@ -8,8 +8,9 @@
 //
 // Order: the local rows as they were given, one heading row, then the Hub rows,
 // or one row with the reason the group could not be loaded, or one row saying
-// the Hub holds nothing. The heading and those single rows are not sessions:
-// choosing one opens nothing.
+// the Hub holds nothing, or, while the Hub is still asked, one row saying so.
+// The heading and those single rows are not sessions: they are never the
+// selected row, and choosing one opens nothing.
 //
 // It also words what follows a chosen Hub row: the question about another
 // repository, and the line printed after the restore.
@@ -51,14 +52,22 @@ const TRUNCATED_VALUE = `${HUB_VALUE_PREFIX}truncated`;
 /** A row that is not a session. Its empty `search` keeps it out of a filtered list. */
 const inert = (value: string, label: string): SessionPickerRow => ({ value, label, description: "", search: "" });
 
+/** The group while the Hub's list is awaited: the switcher is open with the local rows meanwhile. */
+export const HUB_GROUP_PENDING = { kind: "pending" } as const;
+/** What the switcher shows under the heading: the loaded group, or that it is still awaited. */
+export type HubGroupView = HubPickerGroup | typeof HUB_GROUP_PENDING;
+
+const PENDING_LINE = "loading the sessions on the Hub…";
+
 /**
  * The switcher's rows: `local` first and unchanged, then the "From Hub" heading
  * and what the group holds. Without a group (the group was not asked for) the
  * local rows are returned as they are.
  */
-export function mergeHubPickerOptions(local: readonly SessionPickerRow[], group: HubPickerGroup | undefined): SessionPickerRow[] {
+export function mergeHubPickerOptions(local: readonly SessionPickerRow[], group: HubGroupView | undefined): SessionPickerRow[] {
   if (group === undefined) return [...local];
   const heading = inert(HEADING_VALUE, `── ${HUB_PICKER_HEADING} ──`);
+  if (group.kind === "pending") return [...local, heading, inert(LINE_VALUE, `   ${PENDING_LINE}`)];
   if (group.kind !== "rows") return [...local, heading, inert(LINE_VALUE, `   ${hubPickerGroupLine(group) ?? ""}`)];
   const rows = group.rows.map((row): SessionPickerRow => ({
     value: `${HUB_SESSION_VALUE_PREFIX}${row.hubSessionId}`,
@@ -78,6 +87,38 @@ export function pickedSession(value: string | undefined): PickedSession {
   }
   if (value.startsWith(HUB_VALUE_PREFIX)) return { kind: "none" };
   return { kind: "local", sessionId: value };
+}
+
+// ── The selection ───────────────────────────────────────────────────────────
+//
+// The list widget highlights one of its rows whatever the row is. A heading
+// that is highlighted reads as a choice, and Enter on it would close the
+// switcher with nothing opened; so the highlight is kept on session rows.
+
+/** A row that opens a session: a local row or a Hub row. */
+export function isSessionRow(row: SessionPickerRow): boolean {
+  return pickedSession(row.value).kind !== "none";
+}
+
+/** The row a list opens on: the first session row; nothing when no row is a session. */
+export function firstSessionRow(rows: readonly SessionPickerRow[]): number | undefined {
+  const index = rows.findIndex(isSessionRow);
+  return index >= 0 ? index : undefined;
+}
+
+/**
+ * The session row one step up (`-1`) or down (`1`) from `from`, passing over
+ * the rows that are not sessions and wrapping round the ends. `from` itself
+ * when it is the only session row; nothing when no row is a session.
+ */
+export function nextSessionRow(rows: readonly SessionPickerRow[], from: number, step: 1 | -1): number | undefined {
+  const count = rows.length;
+  for (let distance = 1; distance <= count; distance += 1) {
+    const index = (((from + step * distance) % count) + count) % count;
+    const row = rows[index];
+    if (row !== undefined && isSessionRow(row)) return index;
+  }
+  return undefined;
 }
 
 // ── A chosen Hub row ────────────────────────────────────────────────────────
@@ -124,7 +165,8 @@ export function restoreOutcomeNotice(result: RestoreFromPickerResult): string {
  * there is a session to choose.
  */
 export function emptySessionPickerNotice(localCount: number, group: HubPickerGroup | undefined): string | undefined {
-  if (localCount > 0 || group?.kind === "rows") return undefined;
-  const line = group === undefined ? undefined : hubPickerGroupLine(group);
+  if (localCount > 0 || (group?.kind === "rows" && group.rows.length > 0)) return undefined;
+  // A group of no rows is a cut page that held only sessions listed as local: the Hub holds more.
+  const line = group === undefined ? undefined : (hubPickerGroupLine(group) ?? HUB_PICKER_TRUNCATED_LINE);
   return `No saved sessions in this project.\n${line === undefined ? "" : `${HUB_PICKER_HEADING}: ${line}\n`}`;
 }
