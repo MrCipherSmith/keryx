@@ -8,6 +8,7 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
 import { emitSessionSyncSignal } from "../session/sync/signal";
+import { hubSessionLinkOf } from "../session/sync/hub-link";
 import { storedCopyOf } from "../session/sync/stored-copy";
 import { sessionSyncNoticesSlot, subscribeSessionSyncNotices } from "../session/sync/status";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
@@ -11937,6 +11938,7 @@ export async function launchTuiAgentShell(opts: {
       host: {
         sessionId: () => liveSession.summary.id,
         project: () => sessionCwd,
+        hubLink: () => hubSessionLinkOf(liveSession.dir),
         isBusy: shellIsBusy,
         // The streaming loop writes the assistant message in place while a turn runs: only then is
         // the newest answer in `history` unfinished. A queued line or another holder of the lease

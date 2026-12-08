@@ -51,6 +51,7 @@ import {
   type RegisterBody,
   type RegisterResponse,
   type ReplyBody,
+  type SessionBody,
   type ReplyButton,
   remoteRoutePath,
   type RemoteRoute,
@@ -128,6 +129,13 @@ export interface RemoteClientOptions {
   isAlive?: (pid: number) => boolean;
   /** How long a decision that beat the question it answers may wait for that question to register (default 2 s). */
   earlyDecisionMs?: number;
+  /**
+   * The address of this session in the Hub web application, when its history is stored on a Hub.
+   * Read at every registration and every heartbeat, never captured: the address appears after the
+   * first upload and changes when the session under the topic does. With this option the client
+   * always states the link or "none"; without it the client states nothing and serve keeps what it has.
+   */
+  hubLink?: () => string | undefined;
 }
 
 /** What came back for one approval (flow 396). `approvalId` is absent when nothing was ever asked. */
@@ -673,7 +681,7 @@ export class RemoteClient {
    * (another program on a freed port, or a serve too old to prove itself) gets nothing
    * acted on. Throws `TransientClientError` on a missing or wrong proof (F-002).
    */
-  private async post(route: RemoteRoute, body: { probeExactOwner: true } | RegisterBody | ReplyBody | ApprovalBody | PromptBody | PromptCloseBody | StateBody | AckBody | ApprovalAckBody | ApprovalResultBody | { sessionId: string; cutoverId?: string }): Promise<Response> {
+  private async post(route: RemoteRoute, body: { probeExactOwner: true } | RegisterBody | ReplyBody | ApprovalBody | PromptBody | PromptCloseBody | StateBody | AckBody | ApprovalAckBody | ApprovalResultBody | SessionBody | { sessionId: string; cutoverId?: string }): Promise<Response> {
     const { url, token } = this.target(route);
     const { nonce, bearer } = shellRequestCredential(token);
     const response = await this.fetchImpl(url, {
@@ -695,7 +703,7 @@ export class RemoteClient {
       return;
     }
     try {
-      const response = await this.post("heartbeat", { sessionId: this.options.sessionId });
+      const response = await this.post("heartbeat", { sessionId: this.options.sessionId, ...this.statedHubLink() });
       if (response.ok) {
         this.lastHeartbeatAt = Date.now();
       }
@@ -705,6 +713,20 @@ export class RemoteClient {
       }
     } catch {
       // Unreachable serve: the stream loop is already dealing with it.
+    }
+  }
+
+  /** What this shell says about the session's Hub link: the link, `null` for none, or nothing when it has no reader. */
+  private statedHubLink(): { hubLink?: string | null } {
+    const read = this.options.hubLink;
+    if (read === undefined) {
+      return {};
+    }
+    try {
+      return { hubLink: read() ?? null };
+    } catch {
+      // The link is optional: a reader that fails means "none", never a missed heartbeat.
+      return { hubLink: null };
     }
   }
 
@@ -857,6 +879,7 @@ export class RemoteClient {
       sessionId: this.options.sessionId,
       project: this.options.project,
       ...(this.assignedName !== undefined ? { name: this.assignedName } : this.options.name === undefined ? {} : { name: this.options.name }),
+      ...this.statedHubLink(),
     };
     const response = await this.post("register", body);
     if (response.ok) {

@@ -119,3 +119,37 @@ test("status is scoped to the bound session and does not start a turn", async ()
   expect(replies).toEqual(["Connected. A turn is running."]);
   expect(admitted).toBe(0);
 });
+
+test("the binding's client reads the Hub link of its own session from the dependencies, each time it asks", async () => {
+  const { TelegramSessionBindings } = await import("./telegram-session");
+  const lease = {};
+  const links = new Map<string, string | undefined>([["s1", "https://hub.example.test/?project=p&view=library&synced=one"], ["s2", "https://hub.example.test/?project=p&view=library&synced=two"]]);
+  const readers = new Map<string, () => string | undefined>();
+  const manager = new TelegramSessionBindings({
+    held: () => ({ project: "/project", lease }), owns: () => true,
+    onStop: () => false, onInput: async () => "accepted", incarnation: "owner1", generation: () => "gen1",
+    hubLink: (sessionId) => links.get(sessionId),
+    create: (input) => { readers.set(input.sessionId, input.hubLink); return { start: async () => ({ ok: true, threadId: 1 }), close: async () => {}, reply: async () => true }; },
+  });
+  await manager.attach("s1");
+  await manager.attach("s2");
+  expect(readers.get("s1")?.()).toBe("https://hub.example.test/?project=p&view=library&synced=one");
+  expect(readers.get("s2")?.()).toBe("https://hub.example.test/?project=p&view=library&synced=two");
+  // The copy appears, changes or is deleted after the topic opened: the reader is asked again, not captured.
+  links.set("s1", undefined);
+  expect(readers.get("s1")?.()).toBeUndefined();
+});
+
+test("without a Hub link dependency the binding's client is told there is no link", async () => {
+  const { TelegramSessionBindings } = await import("./telegram-session");
+  const lease = {};
+  let reader: (() => string | undefined) | undefined;
+  const manager = new TelegramSessionBindings({
+    held: () => ({ project: "/project", lease }), owns: () => true,
+    onStop: () => false, onInput: async () => "accepted", incarnation: "owner1", generation: () => "gen1",
+    create: (input) => { reader = input.hubLink; return { start: async () => ({ ok: true, threadId: 1 }), close: async () => {}, reply: async () => true }; },
+  });
+  await manager.attach("s1");
+  expect(typeof reader).toBe("function");
+  expect(reader?.()).toBeUndefined();
+});

@@ -48,6 +48,7 @@ import {
   type TrashOptions,
 } from "../session/organize";
 import { sessionDir } from "../session/paths";
+import { hubSessionLinkOf } from "../session/sync/hub-link";
 import { storedCopyOf } from "../session/sync/stored-copy";
 import { emitSessionSyncSignal } from "../session/sync/signal";
 
@@ -438,8 +439,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sessionId: input.sessionId, project: input.project, owner: input.owner,
       ...(input.topicName === undefined ? {} : { name: input.topicName }),
       ...(options.shellConfigDir === undefined ? {} : { dir: options.shellConfigDir }),
-      onLine: input.onLine, onStatus: input.onStatus, onChannelRevoked: input.onChannelRevoked,
+      onLine: input.onLine, onStatus: input.onStatus, onChannelRevoked: input.onChannelRevoked, hubLink: input.hubLink,
     })),
+    hubLink: (sessionId) => {
+      const dir = registry.get(sessionId)?.handle.dir;
+      return dir === undefined ? undefined : hubSessionLinkOf(dir);
+    },
     onStop: (sessionId, generation) => stopTelegramTurn(sessionId, generation),
     isBusy: (sessionId) => activeTurns.has(sessionId),
     onInput: async (input) => {

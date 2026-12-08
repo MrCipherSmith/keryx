@@ -357,11 +357,56 @@ export interface RegisterBody {
   sessionId: string;
   project: string;
   name?: string;
+  /** See {@link parseHubLink}. A string states the link, `null` states "none", an absent key states nothing. */
+  hubLink?: string | null;
 }
 
+/** The body of `heartbeat` and `deregister`. Only a heartbeat reads `hubLink`. */
 export interface SessionBody {
   owner?: DesktopOwner;
   sessionId: string;
+  /** As in {@link RegisterBody}: the heartbeat is how a link that appears after registration reaches serve. */
+  hubLink?: string | null;
+}
+
+// ---- the link to the session on the Hub -------------------------------------------------
+//
+// A session whose history is stored on a Team Hub has an address in the Hub web application (its
+// library view). The shell builds that address and reports it with `register` and every
+// `heartbeat`; serve writes it into the topic as a text link. Serve does not trust the shell: only
+// an address of exactly the library shape is kept, and anything else reads as "none".
+
+/** The longest link serve keeps. Longer is refused, not cut. */
+export const MAX_HUB_LINK_CHARS = 2048;
+const HUB_LINK_KEYS = ["project", "view", "synced"] as const;
+/** Characters that could end the link early or start other markup where the link is written into a message. */
+const HUB_LINK_UNSAFE_CHARS = /[\s<>"'`()[\]\\#]/;
+
+/**
+ * Read a reported `hubLink`: the link itself, `null` for a stated "none", `undefined` for anything
+ * that is not a library address. Valid means an http(s) address in the form the URL parser itself
+ * writes it, without user info or a fragment, whose query is exactly `project`, `view=library` and
+ * `synced`, each once and non-empty, within {@link MAX_HUB_LINK_CHARS}.
+ */
+export function parseHubLink(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_HUB_LINK_CHARS) return undefined;
+  if (HUB_LINK_UNSAFE_CHARS.test(value)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    // Not an absolute address.
+    return undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  if (url.username !== "" || url.password !== "") return undefined;
+  const query = url.searchParams;
+  if ([...query.keys()].length !== HUB_LINK_KEYS.length) return undefined;
+  if (!HUB_LINK_KEYS.every((key) => query.getAll(key).length === 1 && query.get(key) !== "")) return undefined;
+  if (query.get("view") !== "library") return undefined;
+  // Only the form the parser writes back: what is kept is, character for character, what was checked.
+  return url.href === value ? value : undefined;
 }
 
 export interface ReplyButton {

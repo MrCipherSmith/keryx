@@ -209,6 +209,25 @@ export const INTAKE_EARLY_ACK_TEXT = "Принято, выполняю…";
 export const INTAKE_HANDLER_TIMEOUT_MS = 180_000;
 const HANDLER_TIMED_OUT = Symbol("handler-timed-out");
 
+/** The status notes serve itself writes into a session's topic. */
+type StatusNote = "opened" | "attached" | "returned" | "unavailable" | "archived" | "inbound-overflow";
+
+/**
+ * The one place that decides which status notes end with the link to the session on the Hub.
+ * Replies, history, progress notes, approvals, prompts and reminders are not status notes and
+ * never carry it.
+ */
+const NOTES_WITH_HUB_LINK: ReadonlySet<StatusNote> = new Set<StatusNote>(["opened", "attached", "returned", "unavailable", "archived"]);
+
+/** A text link, never a URL button: every keyboard in this channel is callback buttons only. */
+function hubLinkLine(link: string): string {
+  return `[Open on the Hub](${link})`;
+}
+
+function statusNoteText(note: StatusNote, text: string, hubLink: string | undefined): string {
+  return hubLink === undefined || !NOTES_WITH_HUB_LINK.has(note) ? text : `${text}\n${hubLinkLine(hubLink)}`;
+}
+
 function describeError(error: unknown): string {
   return redactSensitiveText(error instanceof Error ? error.message : String(error));
 }
@@ -693,20 +712,31 @@ export class RemoteHub {
     );
   }
 
-  heartbeat(sessionId: string, owner?: DesktopOwner): Promise<HeartbeatResult> {
+  /**
+   * `hubLink` is what the shell said about the session's address on the Hub, already validated
+   * by the caller: a link, `null` for none, `undefined` when it said nothing.
+   */
+  heartbeat(sessionId: string, owner?: DesktopOwner, hubLink?: string | null): Promise<HeartbeatResult> {
     return this.serial(async () => {
       const record = this.registry.bySession(sessionId);
       if (record === undefined || !this.matchesOwner(sessionId, owner)) {
         return { ok: false as const, code: "unknown-session" as const, message: "this session is not registered for remote control; register again" };
       }
       record.lastHeartbeat = this.now();
+      const link = this.applyHubLink(record, hubLink);
       if (record.status === "unavailable") {
         this.markLive(record);
         this.registry.save();
         this.event("session-returned", record.name);
-        this.queueStatus(record, "Session available again.");
+        this.queueStatus(record, "returned", "Session available again.");
         await this.flushOutbound();
         void this.dispatch(nameKey(record.name));
+      } else if (link !== "unchanged") {
+        this.registry.save();
+        if (link === "stored") {
+          this.announceHubLink(record);
+          await this.flushOutbound();
+        }
       }
       return { ok: true as const, name: record.name, threadId: record.threadId };
     });
@@ -735,6 +765,7 @@ export class RemoteHub {
           if (now - record.unavailableSince < this.config.orphanMs) {
             this.queueStatus(
               record,
+              "unavailable",
               `Session unavailable: the shell stopped responding. This topic is archived in ${formatDuration(this.config.orphanMs)} unless the session returns.`,
             );
           }
@@ -990,6 +1021,7 @@ export class RemoteHub {
           this.event("delivery-failed", `topic ${record.threadId}: ${count} oldest queued message${count === 1 ? "" : "s"} dropped (cap ${MAX_INBOUND_PER_TOPIC})`);
           this.queueStatus(
             record,
+            "inbound-overflow",
             `This topic already held ${MAX_INBOUND_PER_TOPIC} messages the session has not taken, so the ${count} oldest ${count === 1 ? "was" : "were"} dropped. Send fewer messages, or bring the session back.`,
           );
         }
@@ -1107,8 +1139,35 @@ export class RemoteHub {
     delete record.closing;
   }
 
-  private queueStatus(record: RemoteSessionRecord, text: string): void {
-    this.outbound.enqueue({ chatId: record.chatId, threadId: record.threadId, text });
+  private queueStatus(record: RemoteSessionRecord, note: StatusNote, text: string): void {
+    this.outbound.enqueue({ chatId: record.chatId, threadId: record.threadId, text: statusNoteText(note, text, record.hubLink) });
+  }
+
+  /**
+   * Take what the shell said about the session's Hub link into the record. Does not save and sends
+   * nothing: the caller saves, and announces a `stored` link unless a status note written in the
+   * same step already carries it.
+   */
+  private applyHubLink(record: RemoteSessionRecord, stated: string | null | undefined): "unchanged" | "cleared" | "stored" {
+    if (stated === undefined || stated === record.hubLink) {
+      return "unchanged";
+    }
+    if (stated === null) {
+      if (record.hubLink === undefined) {
+        return "unchanged";
+      }
+      delete record.hubLink;
+      return "cleared";
+    }
+    record.hubLink = stated;
+    return "stored";
+  }
+
+  /** The one message that tells the topic about a link no status note has carried yet. */
+  private announceHubLink(record: RemoteSessionRecord): void {
+    if (record.hubLink !== undefined) {
+      this.outbound.enqueue({ chatId: record.chatId, threadId: record.threadId, text: `Session history on the Hub: ${hubLinkLine(record.hubLink)}` });
+    }
   }
 
   private async doRegister(input: RegisterBody): Promise<RegisterResult> {
@@ -1156,6 +1215,11 @@ export class RemoteHub {
     const holder = this.registry.byNameKey(name);
     if (holder !== undefined) {
       const wasHeld = holder.status === "live" && holder.sessionId === input.sessionId;
+      if (holder.sessionId !== input.sessionId) {
+        // Another session takes the topic: the link the previous one reported is not this one's.
+        delete holder.hubLink;
+      }
+      const link = this.applyHubLink(holder, input.hubLink);
       holder.sessionId = input.sessionId;
       holder.project = input.project;
       holder.lastHeartbeat = now;
@@ -1166,7 +1230,9 @@ export class RemoteHub {
       this.registry.save();
       if (!wasHeld) {
         this.event("topic-reused", holder.name);
-        this.queueStatus(holder, `Remote control attached: ${holder.name}.`);
+        this.queueStatus(holder, "attached", `Remote control attached: ${holder.name}.`);
+      } else if (link === "stored") {
+        this.announceHubLink(holder);
       }
       await this.flushOutbound();
       void this.dispatch(nameKey(holder.name));
@@ -1189,11 +1255,12 @@ export class RemoteHub {
       registeredAt: now,
       lastHeartbeat: now,
       status: "live",
+      ...(typeof input.hubLink === "string" ? { hubLink: input.hubLink } : {}),
     };
     this.registry.put(record);
     this.registry.save();
     this.event("topic-created", name);
-    this.queueStatus(record, `Remote control on: ${name}. Messages here go to the session.`);
+    this.queueStatus(record, "opened", `Remote control on: ${name}. Messages here go to the session.`);
     await this.flushOutbound();
     return { ok: true, name, threadId: record.threadId, reused: false };
   }
@@ -1208,7 +1275,7 @@ export class RemoteHub {
     this.stopTyping(record);
     if (record.closing !== true) {
       record.closing = true;
-      this.queueStatus(record, `${reason} This topic is archived: the history stays here and nothing more will be posted. A new session opens a new topic.`);
+      this.queueStatus(record, "archived", `${reason} This topic is archived: the history stays here and nothing more will be posted. A new session opens a new topic.`);
       this.registry.save();
     }
     await this.flushOutbound();

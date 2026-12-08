@@ -7,6 +7,7 @@
 export * from "./canonical";
 export * from "./git-state";
 export * from "./hub-client";
+export * from "./hub-link";
 export * from "./outbox";
 export * from "./sender";
 export * from "./signal";
