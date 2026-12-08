@@ -334,6 +334,30 @@
             "type": "null"
           }
         }
+      },
+      "else": {
+        "$comment": "report_valid true: the report is there, and the fields that explain an invalid one are not.",
+        "properties": {
+          "report": {
+            "type": "object"
+          }
+        },
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "report_errors"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "raw_text"
+              ]
+            }
+          }
+        ]
       }
     },
     {

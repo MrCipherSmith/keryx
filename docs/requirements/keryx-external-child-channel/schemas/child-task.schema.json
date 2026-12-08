@@ -84,7 +84,7 @@
           }
         },
         "paths_out": {
-          "description": "Paths the child must not change.",
+          "description": "Paths the child must not change. A path names a file, or a directory and everything under it; no globs.",
           "type": "array",
           "maxItems": 50,
           "items": {

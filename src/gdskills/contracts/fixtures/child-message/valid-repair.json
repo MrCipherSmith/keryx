@@ -1,0 +1,7 @@
+{
+  "contract_version": "1.0.0",
+  "kind": "repair",
+  "body": "Your last answer was not a valid report.",
+  "in_reply_to_turn": 4,
+  "origin": "keryx"
+}

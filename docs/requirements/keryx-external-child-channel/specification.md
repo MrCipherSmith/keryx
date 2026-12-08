@@ -457,6 +457,11 @@ Rules:
   out of scope. A parent judges every child by the same fields.
 - **Versioned.** Each document carries `contract_version`. A version keryx
   does not know is refused, not guessed at.
+- **An envelope is consistent with itself.** `report_valid: true` carries the
+  report and neither `report_errors` nor `raw_text`; `report_valid: false`
+  carries `report: null` and the errors. The schema enforces both.
+- **Out of scope is a path prefix.** An entry of `scope.paths_out` names a
+  file, or a directory and everything under it; there are no globs.
 
 ## 6. Delivery
 
