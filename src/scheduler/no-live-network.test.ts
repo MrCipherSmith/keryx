@@ -165,6 +165,7 @@ describe("the digest tests cannot reach GitHub, Telegram or a model", () => {
         "digest-surface.test.ts",
         "digest-tools-readonly.test.ts",
         "research-sync-job.test.ts",
+        "review-checkouts-job.test.ts",
         "scheduled-digest-docs.test.ts",
       ].sort(),
     );

@@ -117,6 +117,7 @@ function reportReviewAgentShutdown(result: Awaited<ReturnType<ReturnType<typeof 
 import { emitBackgroundJob } from "../tui/job-bridge";
 import { emitSubagentFleet } from "../tui/subagent-bridge";
 import { approveExternalSpawn, externalRunBridgeObserver } from "../tui/external-bridge";
+import { callerCatalogueEnv, removeCallerCatalogue, type CatalogueRow } from "../lib/caller-catalogue";
 import { exportCallerSession } from "../lib/caller-session";
 import { collapseHome } from "../lib/statusbar";
 import { metaprojectIncompleteNotice } from "../lib/metaproject-state";
@@ -160,7 +161,7 @@ import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
 import { reviewSourceTool } from "../harness/tool/builtin/read-review-source";
 import { makeDeskReviewProvider } from "./review-desk-provider";
-import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig } from "../lib/shell-config";
+import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { formatReasoningOneLiner, resolveThinkDisplayMode } from "../tui/reasoning-display";
 import { parseShellExecCommand, shellPermissionsFingerprint } from "../lib/shell-permissions";
 import { extractPatchText } from "../lib/patch-risk";
@@ -3518,23 +3519,6 @@ export async function resolveTuiStartup(opts: {
   };
 }
 
-/**
- * Overlay the per-provider endpoints `keryx shell` saved (`baseUrls` in
- * `auth.json` — written by the TUI endpoint picker and by logins that carry a
- * plan-specific endpoint, e.g. github-copilot's `apiBaseUrl`) onto detected
- * providers. Exported so `keryx acp`'s model list builds each provider against
- * the endpoint the shell would use (flow 288), rather than a copy of this rule.
- */
-export function withSavedBaseUrls<T extends { name: string; baseUrl?: string }>(
-  detected: readonly T[],
-  savedCfg: { readonly baseUrls?: Readonly<Record<string, string>> | undefined },
-): T[] {
-  return detected.map((provider) => {
-    const savedBaseUrl = savedCfg.baseUrls?.[provider.name];
-    return typeof savedBaseUrl === "string" && savedBaseUrl.length > 0 ? { ...provider, baseUrl: savedBaseUrl } : provider;
-  });
-}
-
 /** Parsed flags for the interactive shell entrypoint. */
 export interface ShellCliFlags {
   help?: boolean;
@@ -4228,7 +4212,12 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     // `onEvent: emitBackgroundJob` feeds the TUI's Background Jobs sidebar/
     // inspector live (flow 173, AC8) via `job-bridge.ts`'s module-level
     // listener; a safe no-op whenever no TUI is mounted to register one.
-    const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob });
+    // The catalogue this session's dispatcher routes from, handed to each command the session starts so a plan made
+    // there (`keryx review tier`) reads the same list. Set by `makeAgentDeps`, which rebuilds on a model switch.
+    const dispatchCatalogue: { read?: () => readonly CatalogueRow[] } = {};
+    process.once("exit", () => removeCallerCatalogue());
+    const sessionCatalogueEnv = (): Record<string, string> => callerCatalogueEnv(() => dispatchCatalogue.read?.());
+    const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob, childEnv: sessionCatalogueEnv });
     // Flow 347 T17: ONE control-nudge nonce per session, outside
     // `makeAgentDeps` for the same reason as the registry above — a `/model`
     // rebuild must not change the marker nudges already in history carry.
@@ -4325,6 +4314,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // The wiring itself (parent model, provider factory, routing hints, hooks, slate) is
         // `buildSessionSpawnDeps`, shared with `keryx acp --profile shell`; what follows is what is
         // the TUI's own: the module-global fleet bridge, the detected providers, the external runtime.
+        dispatchCatalogue.read = () =>
+          mergeLiveCodexModels(withSessionProvider(sel.provider, tuiDetected), startLiveCodexModels().models(), startLiveCodexModels().observedAt?.());
         const spawnTool = createSpawnSubagentTool(
           buildSessionSpawnDeps({
             cwd,
@@ -4347,8 +4338,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             providerFactory: tuiProviderFactory,
             // The allowlist AND the candidate set for tier resolution: `tuiDetected` with its models
             // carried through (see `withSessionProvider`), the live Codex list merged in.
-            getDetectedProviders: () =>
-              mergeLiveCodexModels(withSessionProvider(sel.provider, tuiDetected), startLiveCodexModels().models(), startLiveCodexModels().observedAt?.()),
+            getDetectedProviders: () => dispatchCatalogue.read!(),
             // Finding 1 fix: the LIVE getter, read at fold time, so a dispatched subagent's Seeds and
             // Anchors fold into this TUI session's slate once it opens.
             getSlateSession,
@@ -4870,7 +4860,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       if (metaprojectNotice !== undefined) {
         console.log(metaprojectNotice);
       }
-      const jobRegistry = createJobRegistry({ cwd: agentCwd });
+      // As in the TUI: each command this session starts is handed the catalogue its dispatcher routes from.
+      const readlineCatalogue: { read?: () => readonly CatalogueRow[] } = {};
+      process.once("exit", () => removeCallerCatalogue());
+      const sessionCatalogueEnv = (): Record<string, string> => callerCatalogueEnv(() => readlineCatalogue.read?.());
+      const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });
       // AC7 (flow 352 audit): reachable from the SIGINT/SIGTERM handler
       // above, same reasoning as `readlineMcp = mcpRuntime;` just below.
       jobRegistryBox.current = jobRegistry;
@@ -4937,6 +4931,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         port: agentProvider, provider, model,
         onReuse: ({ reviewer }) => { if (reviewer) meter?.emit({ type: "desktop_context_reused", reviewer }); },
       }) : undefined;
+      readlineCatalogue.read = () => mergeLiveCodexModels(reviewerProviders, liveReviewModels.models(), liveReviewModels.observedAt?.());
       const spawnTool = createSpawnSubagentTool({
         cwd: agentCwd,
         ...(askReviewerContext ? { askReviewerContext } : {}),
@@ -4956,7 +4951,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           baseFactory(providerId, modelId, childBaseUrl ?? (providerId === provider ? baseUrl : undefined)),
         describeProvider: (providerId, modelId, childBaseUrl) =>
           baseFactory(providerId, modelId, childBaseUrl ?? (providerId === provider ? baseUrl : undefined)).describe(),
-        getDetectedProviders: () => mergeLiveCodexModels(reviewerProviders, liveReviewModels.models(), liveReviewModels.observedAt?.()),
+        getDetectedProviders: () => readlineCatalogue.read!(),
         getRankHints: (providerId) => loadRankHints(providerId),
         // Finding 1 fix (fix round, code review of PR #306): read
         // `slateSessionBox.current` BY REFERENCE, at fold time — same

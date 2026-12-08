@@ -793,6 +793,31 @@ otuiTest("hand-back: never into the composer behind an open modal, even when the
   h.destroy();
 });
 
+otuiTest("hand-back: a modal closed before the ended choice's nodes are destroyed still returns the keyboard to the composer", async () => {
+  const otui = requireOtui();
+  const h = await mountChrome(otui);
+  const ac = new AbortController();
+  const pending = showComposerChoice(otui.core, h.renderer, h.chrome.dock, {
+    title: "Allow shell command?",
+    cancelId: "deny",
+    signal: ac.signal,
+    options: ALLOW_DENY,
+  });
+  await h.flush();
+  const menuList = h.renderer.currentFocusedRenderable;
+  const modal = openModal(otui.core, h.chrome, { title: "Inspector", tabs: [{ id: "info", label: "Info" }], renderTab: () => {} });
+  await h.flush();
+  menuList?.focus();
+  ac.abort();
+  expect(await pending).toBe("deny");
+  // No flush: the choice destroys its nodes on a timer that has not run yet, so the renderer still names the
+  // detached options list as the focus holder.
+  expect(h.renderer.currentFocusedRenderable).toBe(menuList);
+  modal?.close();
+  expect(h.chrome.textarea.focused).toBe(true);
+  h.destroy();
+});
+
 otuiTest("hand-back: a choice raised over an open modal returns the keyboard to the modal, not the composer", async () => {
   const otui = requireOtui();
   const h = await mountChrome(otui);

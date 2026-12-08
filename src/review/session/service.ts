@@ -10,6 +10,8 @@ import { listReviewStates, type ReviewRecord } from "../review-state";
 import { recordMatches, roundAttempts } from "../review-state-rows";
 
 export { hasReadySoloReview, stopManagedReviewRound } from "../review-state";
+// The launch settings a host sends with a session review's turn, for the ACP server that receives and keeps them.
+export { parseDeskReviewOptions, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../desk-run-options";
 
 export type SessionReviewAttempt = { key: DeskRunKey; run: DeskRun };
 const MAX_ATTEMPTS = 10;

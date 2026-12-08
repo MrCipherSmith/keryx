@@ -1587,6 +1587,24 @@ describe("exit is reported only after the process's output has drained", () => {
   }, 60_000);
 });
 
+test("a child context given as a function is read at each spawn, so a later task sees what changed", async () => {
+  let model = "model-a";
+  const jobs = createJobRegistry({ childEnv: () => ({ KERYX_SESSION_MODEL: model }), initialBufferMs: 0 });
+  try {
+    const first = await jobs.start('printf "%s" "$KERYX_SESSION_MODEL"');
+    if (!first.ok) throw new Error("failed to start fixture");
+    await jobs.waitForExit(first.jobId, 5000);
+    model = "model-b";
+    const second = await jobs.start('printf "%s" "$KERYX_SESSION_MODEL"');
+    if (!second.ok) throw new Error("failed to start fixture");
+    await jobs.waitForExit(second.jobId, 5000);
+    const outA = jobs.readOutput(first.jobId), outB = jobs.readOutput(second.jobId);
+    if (!outA.ok || !outB.ok) throw new Error("fixture output unavailable");
+    expect(outA.output).toContain("model-a");
+    expect(outB.output).toContain("model-b");
+  } finally { await jobs.sweepAll(); }
+});
+
 test("per-session child context stays scoped to its supervisor", async () => {
   const a = createJobRegistry({ childEnv: { KERYX_REVIEW_SESSION_ID: "session-a" }, initialBufferMs: 0 });
   const b = createJobRegistry({ childEnv: { KERYX_REVIEW_SESSION_ID: "session-b" }, initialBufferMs: 0 });

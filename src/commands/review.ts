@@ -1,5 +1,5 @@
 import type { DeskReviewModel } from "../review/desk-run-options";
-import { deskReviewRoutingRoot, deskReviewOptions } from "../review/autonomous-profile";
+import { deskReviewRoutingRoot, deskReviewOptions, reviewerDispatchCategory, sessionReviewOptions } from "../review/autonomous-profile";
 import { ACCOUNTS_USAGE, runReviewAccounts } from "./review-accounts";
 import { RULES_USAGE, runReviewRules } from "./review-rules";
 import { runReviewWatch, WATCH_USAGE } from "./review-watch";
@@ -85,6 +85,7 @@ import { defaultBundledReviewRoot, renderSkillDrift, reviewSkillDrift } from "..
 import { buildRunProfile, unattendedStartRefusal, writeRunProfile } from "../review/run-profile";
 import { completeReviewGated } from "../review/complete-gated";
 import { OPERATOR_COMMANDS, printOperatorCommandHelp, runOperatorCommand, type OperatorCommand } from "./review-operator";
+import { CHECKOUTS_FLAGS, CHECKOUTS_HELP, runReviewCheckouts } from "./review-checkouts";
 import { printChunksHelp, printCoverageHelp, runChunks, runCoverage } from "./review-chunks";
 import { ensurePackageLayers, printLayersHelp, resolvePackageDir, runLayers } from "./review-layers";
 import { PackageGraphError, loadPackageGraph, readLayers } from "../review/layers";
@@ -163,7 +164,7 @@ import { contextUnknownLines } from "../harness/routing/context-guidance";
 import { resolveRoutingForRuntime, type RoutingDecisionReceipt } from "../harness/routing/routing-runtime";
 import { buildCatalogRoutingSnapshot, catalogRoutingRevision, estimateModelCostUsd } from "../harness/routing/snapshot-adapter";
 import type { RoutingRequest, RoutingRequirements } from "../harness/routing/routing-request";
-import { modelRefKey, type ModelRef } from "../harness/routing/model-class";
+import { MODEL_CLASSES, isModelClass, modelRefKey, type ModelClass, type ModelRef } from "../harness/routing/model-class";
 import { inspectProviderRoutingFacts, routingPolicyRevision } from "../harness/routing/provider-facts";
 import { RoutingBudgetLedger, type RoutingBudgetReservation } from "../harness/routing/routing-budget";
 import { appendRoutingJournal } from "../harness/routing/routing-journal";
@@ -203,6 +204,9 @@ import { withLiveCodexModels } from "./live-codex-models";
 import { detectProviders } from "./select";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
+import { readCallerCatalogue } from "../lib/caller-catalogue";
+import { providerClass, resolveChildModel } from "../harness/child/model";
+import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
   decideDispatchModel,
   type DiscoveredProvider,
@@ -601,6 +605,7 @@ const BLAST_RADIUS_FLAGS = [
 
 const TIER_FLAGS = [
   "--desk-tier",
+  "--model-class",
   "--help",
   "-h",
   "--scope",
@@ -902,6 +907,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "tier") {
       await runTier(args.slice(1), seams?.tierCatalog);
+      return;
+    }
+    if (command === "checkouts") {
+      rejectReviewFlags(args.slice(1), CHECKOUTS_FLAGS, "checkouts");
+      const code = await runReviewCheckouts(args.slice(1));
+      if (code !== 0) process.exitCode = code;
       return;
     }
     if (command === "comments") {
@@ -1741,6 +1752,11 @@ async function resolveReviewRouting(
   requirements: RoutingRequirements = { capabilities: ["tools"], inputTokensRequired: 4_096, outputTokensReserved: 4_096 },
   sharedBudget?: RoutingBudgetLedger,
   override?: DeskReviewModel,
+  category: "review" | "subagents" = "review",
+  /** The class the plan already assigned this dispatch; with it nothing is classified here. */
+  planned?: ModelClass,
+  /** `catalog` is the session host's own: a provider it lists is one the host can reach, as the dispatcher reads it. */
+  hostCatalogue = false,
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
   const env = envWithSavedApiKeys();
@@ -1774,9 +1790,11 @@ async function resolveReviewRouting(
     target.modelId,
     { fetch, env },
   ).describe());
-  const credentialsAvailable = (target: ModelRef): boolean => hasCredential(target.providerId, env);
+  const listed = new Set(catalog.map(provider => provider.name));
+  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env);
   const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
-  const parentAllowed = (_target: ModelRef): boolean => true;
+  // Planning for a session's dispatcher: a model it would refuse a child is not offered here either.
+  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target);
   const policyRevision = routingPolicyRevision(targets, (target) => ({
     credentialsAvailable: credentialsAvailable(target),
     policyAllowed: policyAllowed(target),
@@ -1786,13 +1804,14 @@ async function resolveReviewRouting(
   const profiles = loadModelProfiles();
   let request: RoutingRequest = {
     requestId: `review:${randomUUID()}`,
-    category: "review",
-    origin: "review",
+    category,
+    origin: category === "review" ? "review" : "subagent",
     baseline,
     requirements,
     ...(override ? { userOverride: { mode: "model" as const, target: { providerId: override.provider, modelId: override.model } } } : {}),
+    ...(planned ? { recommendation: { modelClass: planned, source: "task-signals" as const } } : {}),
   };
-  if (!override && routingConfig.categories.review.mode === "auto") {
+  if (!override && !planned && routingConfig.categories[category].mode === "auto") {
     const budget = sharedBudget ?? new RoutingBudgetLedger({
       configUsd: routingConfig.execution.maxEstimatedCostUsd,
       unknownCost: routingConfig.execution.unknownCost,
@@ -1859,9 +1878,12 @@ async function applyReviewRoutingCategory(
   routingRequirements: RoutingRequirements,
   pool: readonly DeskReviewModel[] = [],
   adaptiveFallback = false,
+  category: "review" | "subagents" = "review",
+  planned?: ModelClass,
+  hostCatalogue = false,
 ): Promise<ReviewRoutingResult> {
   const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
-    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate,
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue,
   );
   let receipt = await resolve(pool[0]);
   for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
@@ -1908,6 +1930,9 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   rejectReviewFlags(args, TIER_FLAGS, "tier");
   const signals = tierSignalsFromArgs(args);
   const { session, source } = sessionModelFromArgs(args);
+  // The model printed here is the one the reviewer is expected to run on, so it is resolved from the category the
+  // dispatcher will resolve for it. Flags that repeat the hosted session still come from that session.
+  const category = reviewerDispatchCategory(source === "env" || resolveCallerSession().source === "env");
   const catalog = await discover(args, session);
   const routingRoot = deskReviewRoutingRoot() ?? process.cwd();
   const settings = readRoutingSettings({ cwd: routingRoot });
@@ -1919,26 +1944,55 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   if (requestedTier !== undefined && (!options || !["deep", "standard", "light"].includes(requestedTier))) {
     throw new Error("--desk-tier requires an active Desktop launch and a registered tier.");
   }
+  // In `auto` the category's model follows a model class. The dispatcher takes that class from the caller
+  // (`spawn_subagent` `model_class`), so a class the plan already assigned (`review next --json` `modelClass`) is
+  // resolved here as given instead of being classified a second time from other inputs.
+  const plannedClass = optionValue(args, "--model-class");
+  if (plannedClass !== undefined && !isModelClass(plannedClass)) {
+    throw new Error(`Invalid --model-class: ${plannedClass}. Expected one of ${MODEL_CLASSES.join(", ")}.`);
+  }
   const tierDecision = decideDispatchModel(session, signals, []);
   const deskTier = requestedTier === "deep" || requestedTier === "standard" || requestedTier === "light" ? requestedTier : undefined;
-  const pool = deskTier && options ? options.modelPools[deskTier === "deep" ? "strong" : deskTier === "standard" ? "middle" : "light"] : [];
+  // A review that runs as a turn in a live session: its host bound the operator's launch settings to this command, and
+  // the pool of the tier computed here is where the model comes from. The caller passes no flag for it and cannot
+  // name a pool of its own.
+  const launch = options ?? (deskTier === undefined ? sessionReviewOptions() : undefined);
+  const poolTier = deskTier ?? (launch ? tierDecision.tier : undefined);
+  const poolName = poolTier === "deep" ? "strong" : poolTier === "standard" ? "middle" : "light";
+  const pool = poolTier && launch ? launch.modelPools[poolName] : [];
 
   const { decision, routed, routingRefused, notices: routeNotices, routing } = await applyReviewRoutingCategory(
-    deskTier ? { ...tierDecision, tier: deskTier, tier_reasons: [options?.adaptive ? "desktop:adaptive" : "desktop:fixed"] } : tierDecision,
+    deskTier ? { ...tierDecision, tier: deskTier, tier_reasons: [options?.adaptive ? "desktop:adaptive" : "desktop:fixed"] }
+      : pool.length ? { ...tierDecision, tier_reasons: [...tierDecision.tier_reasons, `launch-pool:${poolName}`] } : tierDecision,
     routingRoot,
     catalog,
     session,
     routingConfig,
-    JSON.stringify({ category: "review", signals }),
+    JSON.stringify({ category, signals }),
     {
       capabilities: ["tools"],
       inputTokensRequired: Math.max(2_048, parseNonNegativeInteger(optionValue(args, "--input-tokens"), "--input-tokens") ?? (signals.diffLines ?? 128) * 32),
       outputTokensReserved: 4_096,
     },
     pool,
-    options?.adaptive === true,
+    launch?.adaptive === true,
+    category,
+    plannedClass,
+    discover === tierCatalog && readsHostCatalogue(args),
   );
-  const notices = [...settings.notices, ...routeNotices];
+  // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
+  // same one: without it the dispatcher classifies the task text on its own and may pick another model.
+  const modelClass = routed && routing.decision.recommendationSource !== "none" ? routing.decision.requestedClass : undefined;
+  const notices = [...settings.notices, ...routeNotices,
+    // Said only when it changes the answer: the operator set Review apart from Subagents and this review does not use it.
+    ...(category === "subagents" && JSON.stringify(routingConfig.categories.review) !== JSON.stringify(routingConfig.categories.subagents)
+      ? ["this session's reviewers resolve the Subagents category, so the model above is its model. The Review category's own setting applies to a review started from Keryx Desktop, not to one an agent begins in a session."]
+      : []),
+    // Fixed launch settings: the operator asked for this pool and nothing else stands in for it.
+    ...(routingRefused === true && pool.length && deskTier === undefined
+      ? [`the review's ${poolName} pool (${pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use`
+        + (launch?.adaptive ? "" : ", and the launch settings are not adaptive") + ". Report it to the operator."]
+      : [])];
   // AC11(d): a routed pick is NEVER folded into `dispatchModelBlock`'s
   // `pinsModel`-gated provider/model — that path exists for the TIER's own
   // "discovered" resolution. `routed: true` is an ADDITIVE field on top of
@@ -1952,6 +2006,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify({
       model: block,
+      ...(modelClass !== undefined ? { model_class: modelClass } : {}),
       routing,
       ...(notices.length > 0 ? { notices } : {}),
     }, null, 2));
@@ -1975,6 +2030,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     console.log(`provider: ${decision.provider}`);
     console.log(`model: ${decision.model}`);
     console.log(`routed: true (routing decision ${routing.decision.decisionId})`);
+    if (modelClass !== undefined) console.log(`model_class: ${modelClass} (pass it as \`model_class\` on this reviewer's spawn_subagent call)`);
     console.log(`routing_assignment: ${routing.decision.assignmentSource}`);
     console.log(`routing_recommendation: ${routing.decision.recommendationSource}`);
   } else if (routingRefused === true) {
@@ -2077,6 +2133,19 @@ export function sessionModelFromArgs(
     fromShellConfig: args.includes("--from-shell-config"),
     env,
   });
+  // A host that runs this command from a session (keryx shell, the ACP server) names that session in the environment,
+  // and reviewer dispatch routes from the same session. Flags naming another model would produce a block the
+  // dispatcher is certain to refuse: say so here, where the fix is one edit, instead of at the first reviewer.
+  const hosted = resolveCallerSession({ env });
+  if (resolved.source === "flags" && hosted.source === "env" && hosted.providerId !== "" && hosted.modelId !== "" &&
+      (hosted.providerId !== resolved.providerId || hosted.modelId !== resolved.modelId)) {
+    throw new Error(
+      `This session runs on ${hosted.providerId}/${hosted.modelId}, but --session-provider/--session-model name `
+        + `${resolved.providerId || "(none)"}/${resolved.modelId || "(none)"}. Reviewer dispatch routes from the session's own model, `
+        + "so a model block computed for another one is refused when the reviewer starts. Run the command without the two flags. "
+        + "The models a review's launch settings list are not a session model: only the operator switching the session's model changes it.",
+    );
+  }
   return { session: { providerId: resolved.providerId, modelId: resolved.modelId }, source: resolved.source };
 }
 
@@ -2089,6 +2158,29 @@ export function sessionModelFromArgs(
  * anchor whatever the catalogue contains, so a round that cannot use the answer
  * should not pay for the probe.
  */
+/**
+ * Whether a session's dispatcher would let a read-only child run on `target`: the gates `spawn_subagent` applies to
+ * every candidate (`resolveChildModel`), over the same inputs. The provider is one the host lists (the session's own
+ * when it lists none), it is a provider keryx can classify, and the child's read-only policy permits its class.
+ */
+export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef): boolean {
+  return resolveChildModel(
+    session,
+    { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
+    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass },
+  ).ok;
+}
+
+/**
+ * True when this command plans dispatches for a `keryx acp` session and so reads that session's catalogue: the server
+ * routes the session's reviewers from the shared provider catalogue, and a plan built from another one can name a
+ * model the dispatcher will not select. A caller-supplied `--catalog` and a detached Desktop worker keep their own.
+ */
+function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+  return optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot(env) === undefined
+    && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
+}
+
 async function tierCatalog(args: string[], session: SessionModelContext): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
   if (file !== undefined) {
@@ -2135,6 +2227,15 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
   }
   if (session.providerId === "" || session.modelId === "") {
     return [];
+  }
+  // `keryx shell` routes from a list it holds in memory and hands it over as a file (`caller-catalogue.ts`).
+  const handed = optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot() === undefined ? readCallerCatalogue() : undefined;
+  if (handed !== undefined) return handed.map(row => ({ ...row, models: [...(row.models ?? [])] }));
+  if (readsHostCatalogue(args)) {
+    // Loaded on demand: only a command inside a keryx acp session reads the shared catalogue.
+    const { loadRoutingProviders, sessionRoutingCatalogue } = await import("./routing-providers");
+    return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
+      .map(row => ({ ...row, models: [...(row.models ?? [])] }));
   }
   const env = envWithSavedApiKeys();
   const detected = await detectProviders({ fetch, env });
@@ -5311,7 +5412,7 @@ function printTierHelp(): void {
 
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
                     [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
-                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise]
+                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise] [--model-class <class>]
                     [--session-provider <id>] [--session-model <id>]
                     [--from-shell-config] [--catalog <file|->] [--json]
 
@@ -5460,6 +5561,7 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["chunks", printChunksHelp],
   ["coverage", printCoverageHelp],
   ["tier", printTierHelp],
+  ["checkouts", () => console.log(CHECKOUTS_HELP)],
   ["comments", printCommentsHelp],
   ["learn", printLearnHelp],
   ["import", printImportHelp],
@@ -5632,6 +5734,7 @@ Usage:
   keryx review decide-premise --package <dir> --finding <id> --answer uphold|dismiss --reason "<why>"
                                                                      (terminal; card review_decide_premise)
   keryx review verify-run --package <dir> --finding <id> -- <command…>
+  keryx review checkouts [--remove] [--include-open] [--idle-days <n>] [--json] | --schedule daily [--idle-days <n>] | --unschedule
   keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>]
                       [--research <ledger.json>] [--review-id <id>] [--automatic]
                       [--verifications <file|->] [--premises <file|->]... [--verification-mode ${VERIFICATION_MODES.join("|")}]
@@ -5781,7 +5884,7 @@ Usage:
                       [--reviewers a,b] [--parallel <n>] [--outstanding <n>] [--full]
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
                     [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
-                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise]
+                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise] [--model-class <class>]
                     [--session-provider <id>] [--session-model <id>]
                     [--catalog <file|->] [--json]
 ${COMMENTS_USAGE}

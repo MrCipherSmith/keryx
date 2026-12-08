@@ -13,7 +13,7 @@ import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskRe
 import { namedGithubEnvironment, reviewCommandOptions, reviewTool } from "./github-cli";
 import { callGitHub, createGhPort, parseGhJson, renderRoundBlock } from "./pr-comments";
 import { premiseHoldState } from "./premise";
-import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, publicationMarker } from "./publication-guard";
+import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker } from "./publication-guard";
 import { buildRoundBlock, PUBLISHED_BODY_LIMIT, type ReviewEvent } from "./publish";
 import { computeReadiness, failingItems } from "./readiness";
 import { readRoundNumber } from "./round-record";
@@ -126,12 +126,14 @@ async function prepare(input: {
   key: DeskRunKey; auth: GithubConnection; request: Operation; current: boolean; headMoved?: HeadMoved; cache: PreviewCache;
   /** The pull request is open on the reviewed base. */
   open: boolean;
+  /** The pull request was merged at the reviewed commit: the draft is a Comment for it. */
+  merged: boolean;
   /** Earlier-round attempts of the same Review, newest first: an attempt without a draft of its own takes their answers. */
   earlier: readonly string[];
   /** A later round of the same Review exists: this attempt is superseded and is not published as is (T14 B6). */
   newerRound?: NewerRound | undefined;
 }): Promise<Prepared> {
-  const { cwd, directory, run, key, auth, request, current, open, headMoved, cache, earlier, newerRound } = input;
+  const { cwd, directory, run, key, auth, request, current, open, merged, headMoved, cache, earlier, newerRound } = input;
   const packageDir = path.join(directory, "package");
   const target = `https://github.com/${key.repo}/pull/${key.number}`;
   const manifest = await json<ManagedReviewManifest>(directory, "package/manifest.json", 2 * 1024 * 1024);
@@ -195,7 +197,7 @@ async function prepare(input: {
     item.id !== "premise-decisions" || !answered ||
     recorded.records.some(row => premiseHoldState(row, recorded.decisions) === "awaiting" && !Object.hasOwn(answers, text(row.global_id ?? row.id))));
   const complete = run.result?.coverage === "complete" && failing.length === 0;
-  const discussion = overlay?.kind === "slots" && overlay.rereadDiscussion && (current || headMoved) &&
+  const discussion = overlay?.kind === "slots" && overlay.rereadDiscussion && (current || headMoved || merged) &&
     (request.kind === "preview" || request.kind === "submit" || request.kind === "automatic")
     ? cache.discussion ?? await publicationDiscussion(cwd, key, auth) : undefined;
   if (discussion) cache.discussion = discussion;
@@ -203,6 +205,9 @@ async function prepare(input: {
   const settings: PublicationSettings = headMoved
     // The as-is variant is a Comment only, and the current diff cannot place lines on the reviewed commit.
     ? { inline: false, general: saved?.general ?? true, keryxTemplate: true, overlay: !!overlay,
+      verdict: "comment", verdictOverride: "comment", answers }
+    // A merged pull request takes a Comment only; its diff is the reviewed one, so inline comments still place.
+    : merged ? { inline: saved?.inline ?? false, general: saved?.general ?? true, keryxTemplate: true, overlay: !!overlay,
       verdict: "comment", verdictOverride: "comment", answers }
     : { inline: saved?.inline ?? false, general: saved?.general ?? true, keryxTemplate: true,
       overlay: !!overlay, verdict: verdictOverride ?? deskReportRecommendation(complete, publishable), verdictOverride, answers };
@@ -214,7 +219,7 @@ async function prepare(input: {
   const inBody: DeskReportFinding[] = [];
   const revision = { repo: key.repo, head: run.headSha };
   let inlineUnavailable = false;
-  if (settings.inline && current && publishable.some(finding => finding.file && finding.line)) {
+  if (settings.inline && (current || merged) && publishable.some(finding => finding.file && finding.line)) {
     try {
       let hunks: Map<string, Set<number>>;
       if (Array.isArray(cache.placements) && cache.placements.every(entry =>
@@ -274,6 +279,7 @@ async function prepare(input: {
   });
   let body = applyReviewOverlay(summary, overlay);
   if (headMoved) body = `${headMovedLine(headMoved)}\n\n${body}`;
+  else if (merged) body = `${mergedLine(run.headSha)}\n\n${body}`;
   const visibleBody = body;
   const round = buildRoundBlock({ body, round: roundNumber,
     reviewId: manifest.reviewId, reviewedHead: run.headSha, findings: settings.general ? inBody : [] });
@@ -283,16 +289,16 @@ async function prepare(input: {
   const publishedUrl = receipt && (receipt.url ?? await findPreviousPublication(cwd, key, auth, marker));
   // A further push changes the current head, so it must make an earlier as-is preview stale.
   const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion,
-    ...(headMoved ? [headMoved.currentHead] : [])]);
+    ...(headMoved ? [headMoved.currentHead] : []), ...(merged ? ["merged"] : [])]);
   const approval = eventFor[settings.verdict] === "APPROVE";
   const templateChanged = request.kind === "automatic" &&
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
   const blockedReason = publishedUrl ? "This review has already been published."
     : receipt ? "A previous submission has an unknown result. Check the pull request before sending another review."
     // A closed pull request or a changed base comes first: no round of this review can publish then (T16 B2).
-    : !current && (!open || !headMoved && newerRound === undefined)
+    : !current && !merged && (!open || !headMoved && newerRound === undefined)
       ? "The pull request is closed or its revision moved. You can still save this draft locally."
-    : !current && newerRound !== undefined ? supersededReason(newerRound)
+    : !current && !merged && newerRound !== undefined ? supersededReason(newerRound)
     : answerLimitExceeded ? "This review has too many answers to submit together. Split the review into smaller runs."
     : !answered ? "Answer each finding question before publishing."
     : overlay?.kind === "slots" && !settings.general ? "Enable General comment to include the project report overlay."
@@ -313,7 +319,7 @@ async function prepare(input: {
     canSubmit: !blockedReason, digest, ...(blockedReason ? { blockedReason } : {}),
     ...(overlayWarning ? { overlayWarning } : emptyOverlay ? { overlayWarning: "This draft has no project overlay content. Only the Keryx template is shown." } : {}),
     ...(draft ? { savedAt: draft.savedAt } : {}), ...(publishedUrl ? { publishedUrl } : skipped ? { skipped: true } : {}),
-    ...(headMoved && { headMoved }) },
+    ...(headMoved && { headMoved }), ...(merged && { merged: true as const }) },
     comments, publicationBody: body, ...(discussion && { discussion }) };
 }
 
@@ -376,6 +382,10 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   const pr = cache.subject;
   const open = pr.state === "OPEN" && pr.baseRefOid === run.baseSha;
   const current = open && pr.headRefOid === run.headSha;
+  // Merged at the reviewed commit while the round ran: the review still reaches the author, as a Comment only. A round a
+  // later one superseded, or a merge of another commit, stays unpublished.
+  const merged = pr.state === "MERGED" && pr.headRefOid === run.headSha && newerRound === undefined;
+  if (request.kind === "automatic" && merged) throw new Error("configuration: This review needs a publication decision in Desktop.");
   // Automatic publication never posts the as-is variant, so it is refused before any further GitHub read.
   if (request.kind === "automatic" && open && !current) throw new Error("configuration: This review needs a publication decision in Desktop.");
   // Same base, a newer head that still contains the reviewed commit: the draft becomes the as-is Comment for it.
@@ -385,7 +395,18 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     ? { reviewedHead: run.headSha, currentHead: pr.headRefOid } : undefined;
   // The write requires the PR exactly as rendered: the reviewed range, or the as-is variant's current head.
   const expected = headMoved ? { baseSha: run.baseSha, headSha: headMoved.currentHead } : run;
-  const render = () => prepare({ cwd, directory, run, key, auth: connection, request, current, open, ...(headMoved && { headMoved }), cache, earlier, newerRound });
+  const render = () => prepare({ cwd, directory, run, key, auth: connection, request, current, open, merged, ...(headMoved && { headMoved }), cache, earlier, newerRound });
+  // The write requires the PR exactly as rendered. A merged pull request is read again: still merged, at the reviewed commit.
+  const verifySubject = async (auth: GithubConnection) => {
+    if (!merged) {
+      await verifyDeskSubject(cwd, key, expected, auth);
+      return;
+    }
+    const now = await verifyDeskSubject(cwd, key, undefined, auth);
+    if (now.state !== "MERGED" || now.headRefOid !== run.headSha) {
+      throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
+    }
+  };
   if (request.kind === "preview") {
     const { state } = await render();
     verifyGithubBindingUnchanged(connection);
@@ -420,12 +441,12 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       }
     }
     if (request.kind === "submit") await confirmSubmit?.(state);
-    await verifyDeskSubject(cwd, key, expected, connection);
+    await verifySubject(connection);
     // Pin only after independently verifying the active viewer with the default connection.
     const auth: GithubConnection = connection.login ? connection : {
       ...connection, login: key.viewer, env: await namedGithubEnvironment(cwd, key.viewer, connection.env),
     };
-    if (auth !== connection) await verifyDeskSubject(cwd, key, expected, auth);
+    if (auth !== connection) await verifySubject(auth);
     if (discussion && discussion !== await publicationDiscussion(cwd, key, auth)) {
       throw new Error("stale: The pull request discussion changed. Refresh the preview and check the draft before publishing.");
     }

@@ -20,6 +20,8 @@ export interface SessionSpawnDepsInput {
   readonly cwd: string;
   /** The parent's model, read at spawn time: a `/model` switch mid-session is followed. */
   readonly getParentModel: SpawnSubagentToolDeps["getParentModel"];
+  /** The review this session runs, as its host started it; read at each dispatch. */
+  readonly getSessionReview?: SpawnSubagentToolDeps["getSessionReview"];
   /** The host's provider factory; a child on the parent's provider inherits the parent's endpoint. */
   readonly providerFactory: (providerId: string, modelId: string, baseUrl?: string) => ProviderPort;
   /** Credentialed providers a child may route to, with their models (see `getDetectedProviders`). */
@@ -48,6 +50,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     ...(input.hooks !== undefined ? { hooks: input.hooks } : {}),
     ...(input.onLedgerReady !== undefined ? { onLedgerReady: input.onLedgerReady } : {}),
     getParentModel: input.getParentModel,
+    ...(input.getSessionReview !== undefined ? { getSessionReview: input.getSessionReview } : {}),
     makeProvider: (providerId, modelId, childBaseUrl) =>
       input.providerFactory(providerId, modelId, baseUrlFor(providerId, childBaseUrl)),
     describeProvider: (providerId, modelId, childBaseUrl) =>

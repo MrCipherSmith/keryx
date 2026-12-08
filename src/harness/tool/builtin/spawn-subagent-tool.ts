@@ -1,4 +1,4 @@
-import type { DeskReviewOptions } from "../../../review/desk-run-options";
+import { DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../review/desk-run-options";
 import { DESK_REVIEW_HEAD } from "../../../review/autonomous-profile";
 import { reviewSourceTool } from "./read-review-source";
 import { applyPatchTool } from "./apply-patch-tool";
@@ -708,6 +708,12 @@ export interface SpawnSubagentToolDeps {
   routingProjectRoot?: string;
   /** Immutable operator options supplied by the Desktop worker, never by tool input. */
   deskOptions?: DeskReviewOptions;
+  /**
+   * The review a live session runs, as its host said when it sent the review's turn: `undefined` when the host started
+   * none, `options` when it sent launch settings with it. Read at each dispatch (a review opens after the session does),
+   * and never from tool input or from a file the agent writes.
+   */
+  getSessionReview?: () => { readonly options?: DeskReviewOptions } | undefined;
   /** Isolated Desktop workers dispatch only assignments from their active review plan. */
   preparedReviewOnly?: boolean;
   /** Parent provider/model (inherited by child unless MAE resolves otherwise). */
@@ -1097,6 +1103,25 @@ const childReadOnlyPolicy = shellChildReadOnlyProfile;
  * turns already spent. A caller that never invokes it keeps a single pool for
  * the tool instance's whole lifetime, same as before.
  */
+/**
+ * The operator pool that holds exactly the provider and model a reviewer call names, with that entry: the first pool in
+ * strong, middle, light order when several hold it. `undefined` for anything that is not an exact member.
+ */
+export function reviewPoolOf(
+  options: DeskReviewOptions, expected: unknown,
+): { tier: DeskReviewPool; pool: readonly DeskReviewModel[]; model: DeskReviewModel } | undefined {
+  if (!expected || typeof expected !== "object") return undefined;
+  const provider: unknown = Reflect.get(expected, "provider");
+  const model: unknown = Reflect.get(expected, "model");
+  if (typeof provider !== "string" || typeof model !== "string") return undefined;
+  for (const tier of DESK_REVIEW_POOLS) {
+    const pool = options.modelPools[tier];
+    const found = pool.find(candidate => candidate.provider === provider && candidate.model === model);
+    if (found !== undefined) return { tier, pool, model: found };
+  }
+  return undefined;
+}
+
 export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubagentTool {
   const idSeq = deps.idSeq ?? (() => randomUUID());
   const clock = deps.clock ?? (() => new Date().toISOString());
@@ -1587,10 +1612,25 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       if (deps.preparedReviewOnly && !desktopReviewer) {
         return { status: "Denied", isError: true, output: "The prepared reviewer assignment changed or its review wave is no longer active. Refresh the plan." };
       }
-      const category = desktopReviewer ? "review" : "subagents";
+      // A review that runs as a turn in a live session has no host-prepared queue: what stands behind it is the host's
+      // word that it started a review in this session. With it, a native read-only reviewer of an active wave is the
+      // review pipeline's own dispatch and resolves the Review category, the one `keryx review tier` printed its model
+      // from; one that names an exact member of an operator pool runs on that model. The model's own fields still
+      // select nothing: with no review from the host this stays an ordinary subagent dispatch.
+      const sessionReview = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
+        ? undefined : deps.getSessionReview?.();
+      const sessionPool = sessionReview?.options === undefined ? undefined : reviewPoolOf(sessionReview.options, input.expected_model);
+      const reviewRoute = desktopReviewer || sessionReview !== undefined;
+      const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionReview?.options;
+      const category = reviewRoute ? "review" : "subagents";
       const assignment = routingConfig.categories[category];
       let deskOverride: ModelRef | undefined;
       let deskAlternatives: ModelRef[] = [];
+      if (sessionPool !== undefined) {
+        deskOverride = { providerId: sessionPool.model.provider, modelId: sessionPool.model.model };
+        deskAlternatives = sessionPool.pool.filter(candidate => candidate !== sessionPool.model)
+          .map(candidate => ({ providerId: candidate.provider, modelId: candidate.model }));
+      }
       if (desktopReviewer) {
         const expected = input.expected_model;
         const options = deps.deskOptions;
@@ -1721,7 +1761,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         let request: RoutingRequest = {
           requestId: `subagent:${workerId}:${randomUUID()}`,
           category,
-          origin: desktopReviewer ? "review" : "subagent",
+          origin: reviewRoute ? "review" : "subagent",
           ...(deskOverride ? { userOverride: { mode: "model", target: deskOverride } } : {}),
           baseline: session,
           requirements: {
@@ -1808,7 +1848,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           routingReceipt = route({ ...request, requestId: `subagent:${workerId}:${randomUUID()}`,
             userOverride: { mode: "model", target: candidate } });
         }
-        if (desktopReviewer && deskOverride && deps.deskOptions?.adaptive && unavailable(routingReceipt)) {
+        if (reviewRoute && deskOverride && reviewOptions?.adaptive && unavailable(routingReceipt)) {
           const { userOverride: _override, ...fallbackRequest } = request;
           const fallback = route({ ...fallbackRequest, requestId: `subagent:${workerId}:${randomUUID()}` });
           if (fallback.decision.status === "selected") {
@@ -1828,7 +1868,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           });
           return {
             status: "Denied",
-            output: `spawn_subagent denied by routing: ${reason} (decision ${decision.decisionId})`,
+            output: `spawn_subagent denied by routing: ${reason} (decision ${decision.decisionId})${sessionPool === undefined ? ""
+              // Fixed launch settings: the operator asked for this pool and nothing else, so no other model stands in for it.
+              : `. The review's ${sessionPool.tier} pool (${sessionPool.pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use, and the launch settings are not adaptive. Report it to the operator: this is not yours to route around.`}`,
             isError: true,
           };
         }
@@ -1990,7 +2032,12 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}`,
+          )}${spawned.kind === "model-mismatch" && !desktopReviewer
+            // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
+            // "saved" for the operator to restore. Name the one step that makes the two agree.
+            ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +
+              "run `keryx review tier` without --session-provider/--session-model and pass the provider and model it prints, or leave expected_model out. This is not a routing fault to hand to the operator."
+            : ""}`,
           isError: true,
         };
       }
