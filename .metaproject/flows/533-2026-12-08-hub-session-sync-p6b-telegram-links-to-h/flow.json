@@ -1,0 +1,330 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "533",
+  "slug": "hub-session-sync-p6b-telegram-links-to-h",
+  "title": "Hub session sync P6b: Telegram links to Hub sessions and the live-share link to the stored session (AC-25, AC-32)",
+  "status": "in-progress",
+  "createdAt": "2026-12-08T06:40:50.418Z",
+  "updatedAt": "2026-12-08T06:48:25.924Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:fc3bbae1a38627118845930fd9009c08e00f19e3903e21d182b80ebac9fb6fbc",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "docs/hub-session-sync",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the phase tasks T5-T11"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the phase tasks T5-T11"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the phase tasks T5-T11"
+    },
+    {
+      "id": "T5",
+      "title": "Live share reports the stored session identifier: contract, client transport, stored-copy helper, terminal and desktop wiring (tests first)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:48:25.924Z",
+            "outcome": "started",
+            "detail": "533-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T6",
+      "title": "Hub accepts and filters syncedSessionId on live shells; AC-32 end-to-end HTTP test (tests first)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T7",
+      "title": "Web live shell view: Open in library; rebuild embedded bundle (tests first)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T8",
+      "title": "Telegram link to the Hub session: builder, client, serve record, status notes, terminal and desktop wiring (tests first)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T9",
+      "title": "Plan, specification, wiki and guide name P6b for AC-25 and AC-32",
+      "kind": "docs",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "Whole-project typecheck, lint, related tests, web bundle check, native coverage inventory",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "Review round on the PR, fix round, independent delta review",
+      "kind": "review",
+      "status": "todo",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-08T06:40:50.418Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-08T06:48:16.210Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-08T06:48:16.506Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-08T06:48:16.847Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-08T06:48:17.168Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-08T06:48:17.464Z",
+      "event": "task-added",
+      "detail": "T5: Live share reports the stored session identifier: contract, client transport, stored-copy helper, terminal and desktop wiring (tests first)"
+    },
+    {
+      "at": "2026-12-08T06:48:17.755Z",
+      "event": "task-added",
+      "detail": "T6: Hub accepts and filters syncedSessionId on live shells; AC-32 end-to-end HTTP test (tests first)"
+    },
+    {
+      "at": "2026-12-08T06:48:18.057Z",
+      "event": "task-added",
+      "detail": "T7: Web live shell view: Open in library; rebuild embedded bundle (tests first)"
+    },
+    {
+      "at": "2026-12-08T06:48:18.359Z",
+      "event": "task-added",
+      "detail": "T8: Telegram link to the Hub session: builder, client, serve record, status notes, terminal and desktop wiring (tests first)"
+    },
+    {
+      "at": "2026-12-08T06:48:18.674Z",
+      "event": "task-added",
+      "detail": "T9: Plan, specification, wiki and guide name P6b for AC-25 and AC-32"
+    },
+    {
+      "at": "2026-12-08T06:48:18.972Z",
+      "event": "task-added",
+      "detail": "T10: Whole-project typecheck, lint, related tests, web bundle check, native coverage inventory"
+    },
+    {
+      "at": "2026-12-08T06:48:19.269Z",
+      "event": "task-added",
+      "detail": "T11: Review round on the PR, fix round, independent delta review"
+    },
+    {
+      "at": "2026-12-08T06:48:19.875Z",
+      "event": "frozen",
+      "detail": "10 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-08T06:48:20.168Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-08T06:48:25.924Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 533-T5"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/remote/hub-link.http.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/remote/hub-link.http.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/hub-link.test.ts src/remote/hub-link.http.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/hub/session-sync/live-share-library.http.test.ts && bun run --cwd apps/hub-web test navigation"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/lib/hub-machine/live-shell-share.test.ts src/session/sync/stored-copy.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/hub/session-sync/live-share-library.http.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/hub/session-sync/live-share-library.http.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun run --cwd apps/hub-web test live-shells && bun scripts/build-hub-web.ts --check"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/stored-copy.test.ts src/acp/hub-share.test.ts src/acp/telegram-session.test.ts src/shell-source-audits.test.ts"
+    },
+    "AC10": {
+      "kind": "judged"
+    }
+  }
+}
