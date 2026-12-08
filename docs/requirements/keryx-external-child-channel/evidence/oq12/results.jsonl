@@ -1,0 +1,24 @@
+{"turn":"oq12-claude-prompt-t1","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true},"structured":null}
+{"turn":"oq12-claude-prompt-t2","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true},"structured":null}
+{"turn":"oq12-claude-prompt-t3","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true},"structured":null}
+{"turn":"oq12-claude-cli-t1","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true},"structured":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true}}
+{"turn":"oq12-claude-cli-t2","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true},"structured":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true}}
+{"turn":"oq12-claude-cli-t3","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true},"structured":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-agy-cli-t1","exit":0,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":true},"structured":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-agy-cli-t2","exit":0,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":true},"structured":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-agy-cli-t3","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true},"structured":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-agy-prompt-stall-t1","exit":1,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":false},"structured":null}
+{"turn":"oq12-agy-prompt-stall-t2","exit":1,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":false},"structured":null}
+{"turn":"oq12-agy-prompt-stall-t3","exit":1,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":false},"structured":null}
+{"turn":"oq12-agy-prompt-t1","exit":0,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":true},"structured":null}
+{"turn":"oq12-agy-prompt-t2","exit":0,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":true},"structured":null}
+{"turn":"oq12-agy-prompt-t3","exit":0,"final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true},"structured":null}
+{"turn":"oq12-codex-cli-t1","final":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true}}
+{"turn":"oq12-codex-cli-t2","final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-codex-cli-t3","final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-codex-prompt-t1","final":{"parsed":true,"valid":true,"errors":[],"status":"IN_PROGRESS","lenientValid":true}}
+{"turn":"oq12-codex-prompt-t2","final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-codex-prompt-t3","final":{"parsed":true,"valid":true,"errors":[],"status":"DONE","lenientValid":true}}
+{"turn":"oq12-claude-cli-allof-t1","exit":1,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":false},"structured":null,"note":"--json-schema with the full report schema: API 400, input_schema does not support allOf at the top level"}
+{"turn":"oq12-claude-cli-allof-t2","exit":1,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":false},"structured":null,"note":"--json-schema with the full report schema: API 400, input_schema does not support allOf at the top level"}
+{"turn":"oq12-claude-cli-allof-t3","exit":1,"final":{"parsed":false,"valid":false,"errors":[],"lenientValid":false},"structured":null,"note":"--json-schema with the full report schema: API 400, input_schema does not support allOf at the top level"}
