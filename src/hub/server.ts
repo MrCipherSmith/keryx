@@ -15,9 +15,12 @@ import { openHubStore } from "./store";
 import { webAssets } from "./web";
 import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREFIX, SESSION_SYNC_LIMIT_ENV, type SessionSyncLimits } from "./session-sync/contract";
 import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
+import { createHubPush, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
+import { PUSH_PRESENCE_SECONDS_MAX } from "./push/contract";
+import { parseEndpointHosts } from "./push/endpoint-policy";
 import { createSessionSyncHttp } from "./session-sync/http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
-export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets>; sessionSync?: Partial<SessionSyncLimits> };
+export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets>; sessionSync?: Partial<SessionSyncLimits>; push?: Partial<PushConfig>; pushDependencies?: PushDependencies };
 const MAX_BODY = HUB_MAX_REQUEST_BYTES;
 function json(value: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers); h.set("Content-Type", "application/json; charset=utf-8"); h.set("Cache-Control", "no-store");
@@ -60,6 +63,7 @@ function sessionSyncLimits(config: HubServerConfig): SessionSyncLimits {
 }
 function validateConfig(config: HubServerConfig) {
   sessionSyncLimits(config);
+  validatePushConfig(config.push);
   remoteBudgets(config.remoteBudgets);
   if(config.workManagement?.repositories!==undefined)validateWorkRepositories(config.workManagement.repositories);
   const tokens = [config.operatorToken, config.agentToken, ...(config.reviewerToken ? [config.reviewerToken] : [])];
@@ -164,6 +168,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   }, 60 * 60 * 1000);
   retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
+  const push = createHubPush({ keys: store.push.keys, subscriptions: store.push.subscriptions, config: resolvePushConfig(config.push), publicOrigin: config.publicOrigin, dependencies: config.pushDependencies, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
   async function externalDelivery(request: Request, path: string[], body: unknown, key: string, digest: string): Promise<Response> {
     const actor = (await authenticate(request)).actor;
@@ -266,6 +271,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       fail(405, "method-not-allowed", "Unsupported method");
     }
     const personalTokensResponse = await personalTokens.handle(request, path, identity); if (personalTokensResponse) return personalTokensResponse;
+    const pushResponse = await push.handle(request, path, identity); if (pushResponse) return pushResponse;
     if (path.length === 1 && path[0] === "preferences") {
       if (!identity.cookie || identity.actor.kind !== "human" || !identity.actor.issuer || !identity.actor.subject)
         fail(403, "individual-account-required", "Personal settings require an individual sign-in");
@@ -417,8 +423,9 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     websocket: remote.websocket,
     closeTransports() { remote.close(); },
     transportsClosed() { return remote.transportsClosed(); },
-    async settle() { await mutationQueue.settle(); await deliveries.settle(); await mutationQueue.settle(); },
-    close() { if (!closed) { closed = true; clearInterval(retentionTimer); mutationQueue.close(); work.close(); remote.close(); store.close(); } },
+    async settle() { await mutationQueue.settle(); await deliveries.settle(); await push.settle(); await mutationQueue.settle(); },
+    close() { if (!closed) { closed = true; clearInterval(retentionTimer); push.stop(); mutationQueue.close(); work.close(); remote.close(); store.close(); } },
+    push,
   };
   return application;
 }
@@ -436,6 +443,12 @@ export function loadHubConfig(env: Record<string, string | undefined> = process.
   if (env.KERYX_HUB_ACCESS_ENABLED !== undefined && env.KERYX_HUB_ACCESS_ENABLED !== "true" && env.KERYX_HUB_ACCESS_ENABLED !== "false") throw new Error("Invalid KERYX_HUB_ACCESS_ENABLED; expected true or false");
   if (env.KERYX_HUB_ACCESS_ENABLED === "true") config.cloudflareAccess = { issuer: env.KERYX_HUB_ACCESS_ISSUER ?? "", audience: env.KERYX_HUB_ACCESS_AUDIENCE ?? "", rolesFile: env.KERYX_HUB_ACCESS_ROLES_FILE ?? "" };
   if (env.KERYX_HUB_ACCESS_SESSION_SECONDS !== undefined) config.accessSessionSeconds = Number(env.KERYX_HUB_ACCESS_SESSION_SECONDS);
+  if (env.KERYX_HUB_PUSH_ENABLED !== undefined && env.KERYX_HUB_PUSH_ENABLED !== "true" && env.KERYX_HUB_PUSH_ENABLED !== "false") throw new Error("Invalid KERYX_HUB_PUSH_ENABLED; expected true or false");
+  const presenceRaw = env.KERYX_HUB_PUSH_PRESENCE_SECONDS; const presenceSeconds = Number(presenceRaw);
+  if (presenceRaw !== undefined && (presenceRaw.trim() === "" || !Number.isSafeInteger(presenceSeconds) || presenceSeconds < 0 || presenceSeconds > PUSH_PRESENCE_SECONDS_MAX)) throw new Error(`Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected an integer between 0 and ${PUSH_PRESENCE_SECONDS_MAX}`);
+  let endpointHosts: string[];
+  try { endpointHosts = parseEndpointHosts(env.KERYX_HUB_PUSH_ENDPOINT_HOSTS ?? ""); } catch (error) { throw new Error("Invalid KERYX_HUB_PUSH_ENDPOINT_HOSTS; expected comma-separated host names or *.suffix entries", { cause: error }); }
+  config.push = resolvePushConfig({ enabled: env.KERYX_HUB_PUSH_ENABLED !== "false", ...(presenceRaw === undefined ? {} : { presenceSeconds }), endpointHosts });
   const sessionSyncOverrides: Partial<SessionSyncLimits> = {};
   for (const key of Object.keys(SESSION_SYNC_LIMIT_ENV) as (keyof SessionSyncLimits)[]) {
     const raw = env[SESSION_SYNC_LIMIT_ENV[key]];
