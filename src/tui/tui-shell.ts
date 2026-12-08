@@ -463,7 +463,7 @@ import { createHerdrCoreReporter, createStatusWriter, type HerdrCoreAttention } 
 import { ASK_USER_CANCEL, type AskUserAnswer } from "../harness/tool/builtin/ask-user-tool";
 import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showComposerChoiceDetailed, type ChoiceOption, type ComposerChoiceRequest, type ComposerChoiceResult } from "./composer-choice";
 import { mountFilterList } from "./filter-list";
-import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, firstSessionRow, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
+import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
 import { chooseSessionWithHub } from "./hub-session-switch";
 import { mountSessionSwitcherList } from "./session-switcher-list";
 import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
@@ -4319,9 +4319,7 @@ export function pickSessionInTui(
       let handle: ModalHandle | undefined;
       let list: ReturnType<typeof mountSessionSwitcherList> | undefined;
       const abort = (): void => { chosen = undefined; handle?.close(); };
-      const show = (rows: SessionPickerOption[]): void => {
-        // Opening over the open switcher replaces it in place, sized for the new rows; its close is not the person's.
-        replacing = true;
+      const mount = (rows: SessionPickerOption[]): void => {
         handle = openModal(otui, chrome, {
           title: "Session Switcher",
           tabs: [{ id: "sessions", label: "Sessions" }],
@@ -4354,7 +4352,16 @@ export function pickSessionInTui(
             resolve(chosen);
           },
         });
-        replacing = false;
+      };
+      const show = (rows: SessionPickerOption[]): void => {
+        // Opening over the open switcher replaces it in place, sized for the new rows; its close is not the person's.
+        // The mark is dropped even when the mount throws: left set, no later close would ever answer.
+        replacing = true;
+        try {
+          mount(rows);
+        } finally {
+          replacing = false;
+        }
       };
       show(all);
       if (handle === undefined) {
@@ -4366,10 +4373,8 @@ export function pickSessionInTui(
       void awaitedGroup?.then((group) => {
         // Closed, stopped or torn down while the Hub was asked: nothing is painted.
         if (closed || signal?.aborted === true || r.isDestroyed) return;
-        const rows = mergeHubPickerOptions(local, group);
-        // No session to choose after all: close, and the caller says why in the transcript.
-        if (firstSessionRow(rows) === undefined) handle?.close();
-        else show(rows);
+        // Whatever the answer, the switcher stays: with nothing to choose it shows why, and the person closes it.
+        show(mergeHubPickerOptions(local, group));
       });
     });
   }

@@ -211,8 +211,14 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     await h.setup.flush();
 
     expect(h.submitted).toEqual([]);
-    // The typed text filtered the list to nothing, and Enter on that closed the switcher.
+    // The typed text filtered the list to nothing; the Hub may still bring a match, so Enter closed nothing.
+    expect(h.chrome.overlayActive()).toBe(true);
+    expect(h.setup.captureCharFrame()).toContain("loading the sessions on the Hub");
+
+    h.setup.mockInput.pressEscape();
+    await h.setup.flush();
     expect(await choosing).toBeUndefined();
+    expect(h.submitted).toEqual([]);
     expect(seen.notes).toEqual([]);
     stop.abort();
   });
@@ -253,16 +259,61 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     expect(seen).toEqual({ notes: [], focused: 0 });
   });
 
-  test("no local session and a checkout that is not connected: the switcher closes itself and the transcript says why", async () => {
+  test("no local session and a Hub that answers with nothing to choose while a filter is typed: the switcher stays, and no key typed after the answer reaches the composer", async () => {
     const h = await mount();
-    const { input, seen } = wired(h.chrome, [], checkoutOf(installation(), { resolveBinding: async () => undefined }));
+    // The answer comes after the first keys, as from a Hub that takes a round trip to refuse.
+    const { input, seen } = wired(h.chrome, [], checkoutOf(installation(), { resolveBinding: async () => { await pause(120); return undefined; } }));
 
-    expect(await chooseSessionWithHub(input)).toBeUndefined();
+    const choosing = chooseSessionWithHub(input);
+    let settled = false;
+    void choosing.then(() => { settled = true; });
+    await shows(h.setup, "loading the sessions on the Hub");
+    await h.setup.mockInput.pressKeys([..."fix"]);
+    await pause(200);
+    await h.setup.flush();
 
+    // The answer is in, and the switcher still owns the keyboard.
+    const answered = h.setup.captureCharFrame();
+    expect(h.chrome.overlayActive()).toBe(true);
+    expect(settled).toBe(false);
+    expect(answered).toContain("Session Switcher");
+    expect(answered).toContain("not available:");
+    expect(answered).not.toContain("loading the sessions on the Hub");
+    expect(seen.notes).toEqual([]);
+
+    // The rest of the word goes into the filter, and Enter on a list with no match closes the switcher: the person's own close.
+    await h.setup.mockInput.pressKeys([..." parser"]);
+    await h.setup.flush();
+    expect(h.setup.captureCharFrame()).toContain("filter: fix parser");
+    h.setup.mockInput.pressEnter();
+    await h.setup.flush();
+
+    expect(await choosing).toBeUndefined();
+    expect(h.submitted).toEqual([]);
+    expect(h.chrome.input.value).toBe("");
     expect(seen.notes).toHaveLength(1);
     expect(seen.notes[0]).toContain("No saved sessions in this project.");
     expect(seen.notes[0]).toContain("From Hub: not available:");
+    expect(h.chrome.overlayActive()).toBe(false);
+  });
+
+  test("no local session and a checkout that is not connected: the reason is on screen until Esc, and the transcript keeps it", async () => {
+    const h = await mount();
+    const { input, seen } = wired(h.chrome, [], checkoutOf(installation(), { resolveBinding: async () => undefined }));
+
+    const choosing = chooseSessionWithHub(input);
+    const frame = await shows(h.setup, "not available:");
+    expect(frame).toContain("No saved sessions in this project.");
+    expect(h.chrome.overlayActive()).toBe(true);
+    expect(seen.notes).toEqual([]);
+
+    h.setup.mockInput.pressEscape();
     await h.setup.flush();
+
+    expect(await choosing).toBeUndefined();
+    expect(seen.notes).toHaveLength(1);
+    expect(seen.notes[0]).toContain("No saved sessions in this project.");
+    expect(seen.notes[0]).toContain("From Hub: not available:");
     expect(h.chrome.overlayActive()).toBe(false);
   });
 

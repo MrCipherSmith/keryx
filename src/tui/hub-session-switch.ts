@@ -7,6 +7,8 @@
 // list is asked for at the same moment and joins the open switcher when it
 // arrives. Nothing is awaited before the switcher is on screen, so there is no
 // moment in which the composer still takes a line while a switch is under way.
+// The switcher is closed by the person only, never by the Hub's answer: keys
+// typed while it is open would otherwise land in the composer mid-word.
 //
 // A chosen Hub row is restored as a new local session first. The restore runs
 // under the shell's input guard, with a line that says what is happening, so a
@@ -72,7 +74,7 @@ export async function chooseSessionWithHub(input: ChooseSessionWithHubInput): Pr
   if (stopped()) return undefined;
   input.focusComposer();
   if (picked.kind === "none") {
-    // The switcher closes itself when the answer leaves it with no session to choose: say why in the transcript.
+    // A switcher that held no session to choose showed why; the transcript keeps that once it is closed.
     const nothingToPick = group === undefined ? undefined : emptySessionPickerNotice(input.localCount, group);
     if (nothingToPick !== undefined) input.notify(nothingToPick);
     return undefined;

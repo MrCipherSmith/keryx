@@ -13,12 +13,14 @@ import {
   RESTORE_ANYWAY_CHOICE,
   emptySessionPickerNotice,
   firstSessionRow,
+  isHubGroupAwaited,
   isSessionRow,
   mergeHubPickerOptions,
   nextSessionRow,
   pickedSession,
   repositoryMismatchChoice,
   restoreOutcomeNotice,
+  staysUnderFilter,
   type SessionPickerRow,
 } from "./hub-session-picker";
 
@@ -88,6 +90,39 @@ describe("mergeHubPickerOptions", () => {
     expect(merged).toHaveLength(4);
     expect(merged[3]?.label).toContain("keryx sessions list --hub");
     expect(kinds(merged)).toEqual(["local", "local", "none", "none"]);
+  });
+
+  test("with no local session and no Hub row to choose, the first row says no session is saved and the reason follows the heading", () => {
+    const labels = (group: HubPickerGroup): string[] => mergeHubPickerOptions([], group).map((option) => option.label.trim());
+
+    expect(labels({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." })).toEqual([
+      "No saved sessions in this project.", "── From Hub ──", "not available: This checkout is not connected to a Team Hub.",
+    ]);
+    expect(labels({ kind: "empty", shownAsLocal: 0 })[0]).toBe("No saved sessions in this project.");
+    expect(labels({ kind: "rows", rows: [], truncated: true })[0]).toBe("No saved sessions in this project.");
+    expect(kinds(mergeHubPickerOptions([], { kind: "empty", shownAsLocal: 0 }))).toEqual(["none", "none", "none"]);
+    // Not while the list is awaited, and not when there is a session to choose.
+    expect(mergeHubPickerOptions([], HUB_GROUP_PENDING)[0]?.label).toContain("From Hub");
+    expect(labels(ROWS)[0]).toBe("── From Hub ──");
+    expect(mergeHubPickerOptions(LOCALS, { kind: "empty", shownAsLocal: 0 }).slice(0, 2)).toEqual(LOCALS);
+  });
+
+  test("the rows that say what state the Hub's list is in stay under a filter; the heading and the sessions do not", () => {
+    const kept = (group: Parameters<typeof mergeHubPickerOptions>[1]): string[] => mergeHubPickerOptions(LOCALS, group).filter(staysUnderFilter).map((option) => option.label.trim());
+
+    expect(kept(HUB_GROUP_PENDING)).toEqual(["loading the sessions on the Hub…"]);
+    expect(kept({ ...ROWS, truncated: true })).toHaveLength(1);
+    expect(kept({ ...ROWS, truncated: true })[0]).toContain("keryx sessions list --hub");
+    expect(kept({ kind: "unavailable", reason: "token-missing", message: "No Hub token found." })).toEqual(["not available: No Hub token found."]);
+    expect(kept(ROWS)).toEqual([]);
+    expect(kept(undefined)).toEqual([]);
+  });
+
+  test("the list is awaited only while the group is pending", () => {
+    expect(isHubGroupAwaited(mergeHubPickerOptions(LOCALS, HUB_GROUP_PENDING))).toBe(true);
+    expect(isHubGroupAwaited(mergeHubPickerOptions(LOCALS, ROWS))).toBe(false);
+    expect(isHubGroupAwaited(mergeHubPickerOptions(LOCALS, { kind: "unavailable", reason: "not-connected", message: "Not connected." }))).toBe(false);
+    expect(isHubGroupAwaited(LOCALS)).toBe(false);
   });
 
   test("without a group the local rows are returned as they are", () => {
@@ -298,6 +333,31 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group",
     }
   });
 
+  test("a filter keeps the line that says the Hub holds more, and Enter on the placeholder of a loaded list closes the switcher", async () => {
+    const h = await open({ ...ROWS, truncated: true });
+    try {
+      await h.setup.mockInput.pressKeys([..."stored two"]);
+      await h.setup.flush();
+      const found = h.setup.captureCharFrame();
+      expect(found).toContain("Stored two");
+      expect(found).toContain("keryx sessions list --hub");
+
+      await h.setup.mockInput.pressKeys([..."zzz"]);
+      await h.setup.flush();
+      const missed = h.setup.captureCharFrame();
+      expect(missed).toContain("(no match)");
+      expect(missed).toContain("keryx sessions list --hub");
+      expect(missed).toContain("filter: stored twozzz  (0)");
+
+      // The list is complete: nothing more can arrive, so Enter on the placeholder is a cancel, as without the group.
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
+    } finally {
+      h.close();
+    }
+  });
+
   test("the local row above the group still opens the local session", async () => {
 
     const unavailable = await open({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." });
@@ -429,14 +489,79 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal while the Hub's 
     }
   });
 
-  test("with no local session and no Hub row to choose, the switcher closes itself when the answer arrives", async () => {
+  const NOT_CONNECTED: HubPickerGroup = { kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." };
+
+  test("with no local session and no Hub row to choose, the switcher stays open with the reason in place of the loading row; only the person closes it", async () => {
     const h = await open([]);
     try {
-      await h.arrive({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." });
+      await h.arrive(NOT_CONNECTED);
 
-      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
+      expect(h.isSettled()).toBe(false);
+      expect(h.chrome.overlayActive()).toBe(true);
+      const frame = h.setup.captureCharFrame();
+      expect(frame).toContain("Session Switcher");
+      expect(frame).toContain("No saved sessions in this project.");
+      expect(frame).toContain("not available: This checkout is not connected to a Team Hub.");
+      expect(frame).not.toContain("loading the sessions on the Hub");
+
+      h.setup.mockInput.pressEnter();
       await h.setup.flush();
+      expect(h.isSettled()).toBe(false);
+      expect(h.chrome.overlayActive()).toBe(true);
+
+      h.setup.mockInput.pressEscape();
+      await h.setup.flush();
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
       expect(h.chrome.overlayActive()).toBe(false);
+    } finally {
+      h.close();
+    }
+  });
+
+  test("a group that leaves nothing to choose looks the same whether it was given loaded or arrived later", async () => {
+    if (OTUI === undefined) throw new Error("unreachable: the block is skipped without the terminal UI library");
+    const later = await open([]);
+    const setup = await OTUI.testing.createTestRenderer({ width: 120, height: 40 });
+    const chrome = await createShellChrome(OTUI.core, setup.renderer, { title: "keryx", status: "s/m", footerHint: "/ commands", placeholder: "ask", commands: commandsForMode("agent") });
+    try {
+      await later.arrive(NOT_CONNECTED);
+      await setup.flush();
+      void pickSessionInTui(OTUI.core, chrome, [], undefined, undefined, NOT_CONNECTED);
+      await setup.flush();
+
+      expect(later.setup.captureCharFrame()).toBe(setup.captureCharFrame());
+    } finally {
+      later.close();
+      chrome.destroy();
+      setup.renderer.destroy();
+    }
+  });
+
+  test("a filter typed during the wait keeps the loading row in sight, and Enter on the placeholder does not close the switcher", async () => {
+    const h = await open(TWO);
+    try {
+      await h.setup.mockInput.pressKeys([..."lexer"]);
+      await h.setup.flush();
+      const found = h.setup.captureCharFrame();
+      expect(found).toContain("Local lexer work");
+      expect(found).not.toContain("Local parser work");
+      expect(found).toContain("loading the sessions on the Hub");
+      expect(found).toContain("filter: lexer  (1)");
+
+      await h.setup.mockInput.pressKeys([..." stored"]);
+      await h.setup.flush();
+      const missed = h.setup.captureCharFrame();
+      expect(missed).toContain("(no match)");
+      expect(missed).toContain("loading the sessions on the Hub");
+
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+      expect(h.isSettled()).toBe(false);
+      expect(h.chrome.overlayActive()).toBe(true);
+
+      h.setup.mockInput.pressEscape();
+      await h.setup.flush();
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
     } finally {
       h.close();
     }

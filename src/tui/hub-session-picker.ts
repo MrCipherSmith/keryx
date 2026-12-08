@@ -10,7 +10,8 @@
 // or one row with the reason the group could not be loaded, or one row saying
 // the Hub holds nothing, or, while the Hub is still asked, one row saying so.
 // The heading and those single rows are not sessions: they are never the
-// selected row, and choosing one opens nothing.
+// selected row, and choosing one opens nothing. When the loaded group leaves
+// no session at all to choose, a first row says that no session is saved here.
 //
 // It also words what follows a chosen Hub row: the question about another
 // repository, and the line printed after the restore.
@@ -46,10 +47,16 @@ export type PickedSession = { kind: "local"; sessionId: string } | { kind: "hub"
 const HUB_VALUE_PREFIX = "@hub/";
 const HUB_SESSION_VALUE_PREFIX = `${HUB_VALUE_PREFIX}session/`;
 const HEADING_VALUE = `${HUB_VALUE_PREFIX}heading`;
+const PENDING_VALUE = `${HUB_VALUE_PREFIX}pending`;
 const LINE_VALUE = `${HUB_VALUE_PREFIX}line`;
 const TRUNCATED_VALUE = `${HUB_VALUE_PREFIX}truncated`;
+const NO_LOCAL_VALUE = `${HUB_VALUE_PREFIX}no-local`;
+/** The rows that say what state the Hub's list is in. */
+const STATE_VALUES: ReadonlySet<string> = new Set([PENDING_VALUE, LINE_VALUE, TRUNCATED_VALUE]);
 
-/** A row that is not a session. Its empty `search` keeps it out of a filtered list. */
+const NO_SAVED_SESSIONS = "No saved sessions in this project.";
+
+/** A row that is not a session. Its empty `search` matches no typed filter. */
 const inert = (value: string, label: string): SessionPickerRow => ({ value, label, description: "", search: "" });
 
 /** The group while the Hub's list is awaited: the switcher is open with the local rows meanwhile. */
@@ -67,15 +74,31 @@ const PENDING_LINE = "loading the sessions on the Hub…";
 export function mergeHubPickerOptions(local: readonly SessionPickerRow[], group: HubGroupView | undefined): SessionPickerRow[] {
   if (group === undefined) return [...local];
   const heading = inert(HEADING_VALUE, `── ${HUB_PICKER_HEADING} ──`);
-  if (group.kind === "pending") return [...local, heading, inert(LINE_VALUE, `   ${PENDING_LINE}`)];
-  if (group.kind !== "rows") return [...local, heading, inert(LINE_VALUE, `   ${hubPickerGroupLine(group) ?? ""}`)];
+  if (group.kind === "pending") return [...local, heading, inert(PENDING_VALUE, `   ${PENDING_LINE}`)];
+  // Nothing to choose, here or on the Hub: the list says so itself, in the words of `emptySessionPickerNotice`.
+  const nothing = local.length === 0 && (group.kind !== "rows" || group.rows.length === 0) ? [inert(NO_LOCAL_VALUE, NO_SAVED_SESSIONS)] : [];
+  if (group.kind !== "rows") return [...nothing, ...local, heading, inert(LINE_VALUE, `   ${hubPickerGroupLine(group) ?? ""}`)];
   const rows = group.rows.map((row): SessionPickerRow => ({
     value: `${HUB_SESSION_VALUE_PREFIX}${row.hubSessionId}`,
     label: row.title,
     description: row.detail,
     search: `${HUB_PICKER_HEADING} ${row.label}`.toLowerCase(),
   }));
-  return [...local, heading, ...rows, ...(group.truncated ? [inert(TRUNCATED_VALUE, `   ${HUB_PICKER_TRUNCATED_LINE}`)] : [])];
+  return [...nothing, ...local, heading, ...rows, ...(group.truncated ? [inert(TRUNCATED_VALUE, `   ${HUB_PICKER_TRUNCATED_LINE}`)] : [])];
+}
+
+/**
+ * A row a typed filter does not hide: the one that says the Hub's list is
+ * loading, could not be loaded, is empty, or holds more than is listed. Without
+ * it a filter that finds nothing reads as "no such session anywhere".
+ */
+export function staysUnderFilter(row: SessionPickerRow): boolean {
+  return STATE_VALUES.has(row.value);
+}
+
+/** Whether the Hub's rows may still join these rows. */
+export function isHubGroupAwaited(rows: readonly SessionPickerRow[]): boolean {
+  return rows.some((row) => row.value === PENDING_VALUE);
 }
 
 /** The session a chosen value stands for; `none` for a cancelled picker, the heading and the rows that are not sessions. */
@@ -160,13 +183,13 @@ export function restoreOutcomeNotice(result: RestoreFromPickerResult): string {
 }
 
 /**
- * What the shell says instead of opening the switcher when it would hold no
- * session at all: no local session, and no Hub row to choose. Nothing when
- * there is a session to choose.
+ * What the shell prints after a switcher that held no session at all was
+ * closed: no local session, and no Hub row to choose. Nothing when there was a
+ * session to choose.
  */
 export function emptySessionPickerNotice(localCount: number, group: HubPickerGroup | undefined): string | undefined {
   if (localCount > 0 || (group?.kind === "rows" && group.rows.length > 0)) return undefined;
   // A group of no rows is a cut page that held only sessions listed as local: the Hub holds more.
   const line = group === undefined ? undefined : (hubPickerGroupLine(group) ?? HUB_PICKER_TRUNCATED_LINE);
-  return `No saved sessions in this project.\n${line === undefined ? "" : `${HUB_PICKER_HEADING}: ${line}\n`}`;
+  return `${NO_SAVED_SESSIONS}\n${line === undefined ? "" : `${HUB_PICKER_HEADING}: ${line}\n`}`;
 }

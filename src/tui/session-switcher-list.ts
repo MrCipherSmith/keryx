@@ -9,6 +9,10 @@
 // pass over the others. When no row is a session the highlight has nowhere
 // else to be, and Enter answers nothing.
 //
+// A typed filter lists the sessions it matches and keeps the rows that say what
+// state the Hub's list is in. While that list is awaited, Enter on "(no match)"
+// answers nothing: the rows that may match have not arrived yet.
+//
 // The list can be mounted again without losing the person's place. The Hub's
 // rows arrive while the switcher is already open, and the switcher mounts the
 // list anew with them; `view()` of the old list, given to the new one, keeps
@@ -17,7 +21,7 @@
 // Esc belongs to the host, as in `filter-list.ts`.
 
 import type { KeypressEvent } from "./filter-list";
-import { firstSessionRow, isSessionRow, nextSessionRow, type SessionPickerRow } from "./hub-session-picker";
+import { firstSessionRow, isHubGroupAwaited, isSessionRow, nextSessionRow, staysUnderFilter, type SessionPickerRow } from "./hub-session-picker";
 import { selectThemeColors } from "./shell-chrome";
 import { getTheme } from "./theme";
 import { dimChunk } from "./theme-text";
@@ -42,9 +46,15 @@ export interface SessionSwitcherListSpec {
   height: number;
   /** The place to open on, from the list this one replaces. */
   view?: SessionSwitcherView;
-  /** Enter on a session row: the row. Enter on the "(no match)" placeholder: `undefined`. Never a row that is not a session. */
+  /**
+   * Enter on a session row: the row. Enter on the "(no match)" placeholder: `undefined`, unless the Hub's list is
+   * still awaited. Never a row that is not a session.
+   */
   onPick: (row: SessionPickerRow | undefined) => void;
 }
+
+/** Listed first when a filter matches no session. Its empty value is not a session. */
+const NO_MATCH: SessionPickerRow = { value: "", label: "(no match)", description: "", search: "" };
 
 export function mountSessionSwitcherList(
   otui: OpenTui,
@@ -87,14 +97,19 @@ export function mountSessionSwitcherList(
   /** Lists the rows the filter leaves. `keep` holds the selected session when it is still listed. */
   const apply = (keep: boolean): void => {
     const q = filter.trim().toLowerCase();
-    // A row that is not a session has an empty `search`, so a typed filter lists sessions only.
-    shown = q.length > 0 ? spec.rows.filter((row) => row.search.includes(q)) : spec.rows;
-    sel.options = shown.length > 0
-      ? shown.map((row) => ({ name: row.label, description: row.description }))
-      : [{ name: "(no match)", description: "" }];
+    let matches = 0;
+    if (q.length === 0) {
+      shown = spec.rows;
+    } else {
+      // A row that is not a session has an empty `search` and matches nothing; the Hub's state rows are kept by name.
+      const listed = spec.rows.filter((row) => row.search.includes(q) || staysUnderFilter(row));
+      matches = listed.filter(isSessionRow).length;
+      shown = matches > 0 ? listed : [NO_MATCH, ...listed];
+    }
+    sel.options = shown.map((row) => ({ name: row.label, description: row.description }));
     const kept = keep && selectedValue !== undefined ? shown.findIndex((row) => row.value === selectedValue) : -1;
     select(kept >= 0 ? kept : (firstSessionRow(shown) ?? 0));
-    filterLine.content = otui.t`${dimChunk(otui, q.length > 0 ? `filter: ${filter}  (${shown.length})` : spec.idleHint)}`;
+    filterLine.content = otui.t`${dimChunk(otui, q.length > 0 ? `filter: ${filter}  (${matches})` : spec.idleHint)}`;
   };
   apply(true);
 
@@ -117,11 +132,11 @@ export function mountSessionSwitcherList(
   });
 
   sel.on(otui.SelectRenderableEvents.ITEM_SELECTED, () => {
-    if (shown.length === 0) {
-      spec.onPick(undefined);
+    const row = shown[sel.getSelectedIndex()];
+    if (row === NO_MATCH) {
+      if (!isHubGroupAwaited(spec.rows)) spec.onPick(undefined);
       return;
     }
-    const row = shown[sel.getSelectedIndex()];
     if (row !== undefined && isSessionRow(row)) spec.onPick(row);
   });
 
