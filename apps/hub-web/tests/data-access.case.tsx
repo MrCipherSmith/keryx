@@ -76,6 +76,45 @@ describe('data access statement in the signed-in shell', () => {
     await act(() => i18n.changeLanguage('en'));
   });
 
+  for (const language of ['en', 'ru'] as const)
+    test(`states who can read synced session history in ${language}`, async () => {
+      await act(() => i18n.changeLanguage(language));
+      const text = catalogs[language].statements;
+      // The same keys in both languages, and no sentence without a key.
+      expect(Object.keys(commonEn.dataAccess.statements).sort()).toEqual([...dataAccessStatements].sort());
+      expect(Object.keys(commonRu.dataAccess.statements).sort()).toEqual([...dataAccessStatements].sort());
+      expect(dataAccessStatements).toEqual(expect.arrayContaining(['syncedStored', 'syncedPrivate', 'syncedProject', 'syncedHost']));
+      render(<App />);
+      const trigger = await screen.findByRole('button', { name: catalogs[language].open });
+      fireEvent.click(trigger);
+      const dialog = screen.getByRole('dialog', { name: catalogs[language].title });
+      for (const key of ['syncedStored', 'syncedPrivate', 'syncedProject', 'syncedHost'] as const) {
+        expect(text[key]).toBeTruthy();
+        expect(dialog).toHaveTextContent(text[key]);
+      }
+    });
+
+  test('the synced history sentences say what is stored, who reads private and project sessions, and the host', () => {
+    const en = commonEn.dataAccess;
+    expect(en.lead).toContain('session library');
+    expect(en.statements.syncedStored).toMatch(/without .*encryption/);
+    expect(en.statements.syncedPrivate).toMatch(/only (by )?its owner|only the owner/);
+    expect(en.statements.syncedProject).toMatch(/shared access token/);
+    expect(en.statements.syncedProject).toMatch(/agent/);
+    expect(en.statements.syncedHost).toMatch(/Whoever runs the Hub/);
+    // The agents sentence stays true: no read of Sessions or running shells, a read of a project-visible stored session.
+    expect(en.statements.agents).toMatch(/cannot read/);
+    expect(en.statements.agents).toMatch(/visible to the project/);
+    const ru = commonRu.dataAccess;
+    expect(ru.lead).toContain('библиотек');
+    expect(ru.statements.syncedStored).toMatch(/шифрован/);
+    expect(ru.statements.syncedPrivate).toMatch(/только владелец/);
+    expect(ru.statements.syncedProject).toMatch(/общий токен доступа/);
+    expect(ru.statements.syncedProject).toMatch(/агент/);
+    expect(ru.statements.syncedHost).toMatch(/Тот, кто запускает сервер Hub/);
+    expect(ru.statements.agents).toMatch(/видимую проекту/);
+  });
+
   test('is reachable from the Hub-wide machines screen, with no project selected', async () => {
     navigate({ projectId: null, tab: 'machines' }, true);
     render(<App />);

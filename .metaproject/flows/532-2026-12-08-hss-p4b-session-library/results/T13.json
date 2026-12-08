@@ -1,0 +1,85 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "532",
+  "dispatch_id": "532-T13",
+  "status": "DONE",
+  "summary": "F-001 is fixed in the library's own hooks: the three reads of the library (list, session, archive) now use networkMode 'always', so a request is sent while the browser is offline, fails as a connection error and reaches the error states with Retry the page already had. The hypothesis was reproduced first: seven new Vitest cases were red because the query stayed paused and no error text appeared, and are green after the fix. The whole web suite (565 tests) and lint pass; the bundle was rebuilt and its check passes; the browser test passes steps 1-17 in all four cells against the rebuilt bundle with exit code 0 and no assertion changed.",
+  "summary_markdown": null,
+  "acceptance": [
+    {
+      "criterion": "AC4: Failure scenarios of the library are visible and lose nothing already shown: first load failed with retry, next page failed with the loaded rows kept, a session that is missing or not shared (404), a deleted session opened by its owner (410 with the deletion time and cause), a refused visibility change or delete with the previous state kept, and a reply lost in transit followed by a re-read.",
+      "status": "met",
+      "evidence": "Verify command `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx tests/session-library-transcript.case.tsx`: 72 passed (65 existing and 7 new offline cases). Red run before the fix: 7 failed, 65 passed; each failure was the missing error text ('Unable to find an element with the text: /... could not be loaded\\..*\\(network-error\\)/'), the visibility and delete cases failing at the session re-read error after the 'result unknown' alert had appeared."
+    },
+    {
+      "criterion": "AC9: At 375 px and 320 px width the library list, an open transcript, the visibility control and delete with its confirmation are usable: no horizontal scroll of the page, and every control of the library is at least the touch size P4a set.",
+      "status": "met",
+      "evidence": "Browser run, exit 0, steps 1-17 passed in en-375, en-320, ru-375 and en-desktop. Step 17 in every cell: {retryOffered:true, loadFailed:true, connectionError:true, loading:false, online:false}; back online {retryPressed:true, listRequests:1, requestsAfterRetry:1}; rows 3, Retry gone. On the offline screen at 375 and 320 px scrollWidth equals clientWidth and Retry is 55.88 by 44 px (89.19 by 44 in Russian). Judged criterion: the judgement itself is the orchestrator's."
+    }
+  ],
+  "artifacts": [
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2/mobile-pwa-evidence.json", "kind": "report", "exists": true, "summary": "Evidence of the four-cell run against the rebuilt bundle: every assertion with its measurement" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2/run.log", "kind": "custom", "exists": true, "summary": "Output of the run, last line exit=0" },
+    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2/shots", "kind": "custom", "exists": true, "summary": "Screenshots of the run, the library-offline and library-online-again screens included" }
+  ],
+  "changed_files": [
+    { "path": "apps/hub-web/src/features/session-library/hooks.ts", "change": "ATTEMPT_OFFLINE = { networkMode: \"always\" } spread into useSyncedSessionList, useSyncedSession and useSessionArchive, with a comment that says why" },
+    { "path": "apps/hub-web/tests/session-library-support.tsx", "change": "goOffline(hub): navigator.onLine false, the window's offline event, every request rejected as fetch does without a network; it throws if no mounted page heard the event. restoreConnection() for afterEach" },
+    { "path": "apps/hub-web/tests/session-library.case.tsx", "change": "New block 'session library: without a connection', 5 cases: list opened offline (Retry offline fails again, Retry online loads), further list page, session opened offline, visibility change offline, delete offline. afterEach(restoreConnection)" },
+    { "path": "apps/hub-web/tests/session-library-transcript.case.tsx", "change": "2 cases: a further archive page offline (again while offline, then online), and the first archive page read again offline. afterEach(restoreConnection)" },
+    { "path": "src/hub/web-assets.generated.ts", "change": "Rebuilt with bun run build:hub-web; bun scripts/build-hub-web.ts --check passes (input 614e590f...97d962)" }
+  ],
+  "findings": [
+    {
+      "id": "F-003",
+      "reviewer": "task-implementer",
+      "severity": "info",
+      "file": "apps/hub-web/src/app/App.tsx",
+      "line": 149,
+      "problem": "The same mechanism applies to every other view: the application's query client sets no networkMode, and no file under apps/hub-web/src other than the library's hooks sets one, so any query first read while the browser is offline stays paused with neither data nor error.",
+      "impact": "Not observed in a browser in this task; inferred from the client defaults. Which views show an endless loading state offline was not examined, as the dispatch directs.",
+      "suggested_fix": "Decide per view or for the client defaults in a separate task; left unchanged here.",
+      "evidence": "keryx ctx rg 'networkMode|onlineManager|new QueryClient' apps/hub-web/src before the fix: one match, the client in app/App.tsx with retry, refetchOnWindowFocus and staleTime only.",
+      "confidence": "medium"
+    }
+  ],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "retries": 0,
+    "tests_written": 7,
+    "tests_passing": 7,
+    "tests_failing": 0,
+    "coverage_notes": "AC4 offline forms: first list load, further list page, session read, further archive page, first archive page read again, visibility change and delete with their re-reads. AC9: step 17 of the browser test.",
+    "red_run": "Before the fix: tests/session-library.case.tsx 5 failed of 45, tests/session-library-transcript.case.tsx 2 failed of 27; all 7 for the absent connection error, the query being paused.",
+    "green_run": "After the fix: the two files 72 passed. Whole web suite: 65 files, 565 tests passed. Lint: clean. Typecheck: only the base error src/review/board-badges.ts(62,5) TS2698.",
+    "browser": "Chrome, channel chrome, headless; exit code 0; cells en-375, en-320, ru-375, en-desktop: steps 1-17 passed",
+    "behaviour_notes": [
+      "With networkMode 'always' the query library does not read again by itself when the connection returns (its default for that mode); the person presses Retry. The browser run shows one list request after reconnect, the one Retry made.",
+      "The visibility change and delete requests were never paused (they are plain requests, not query-library mutations); what hung offline was their re-read, now failing visibly as 'The session could not be loaded' with Retry beside the 'result unknown' alert."
+    ],
+    "not_exercised": [
+      "In the browser: an open session, a transcript page, a visibility change and a delete while offline; only the list is opened offline there (step 17). Those are covered by the Vitest cases",
+      "The first archive page offline at first open of a session: the Vitest case reaches it through a reset of the archive query on an open session, not through a first open",
+      "The library's Retry pressed while still offline in the browser (Vitest only)",
+      "Other views of the application offline (see F-003)",
+      "A real phone and any browser other than Chrome; a real offline network as opposed to the browser's offline emulation",
+      "mobile-pwa.e2e.mjs and browser-support.mjs were not changed: step 17's assertions held as written"
+    ],
+    "project_context_applied": [
+      { "path": ".metaproject/rules/activity/implement.mdc", "applied": "Read the named files first; red, then green, then the full suite; change kept to the library's hooks and its tests" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "applied": "No any, no non-null assertion added in source; a module constant in UPPER_SNAKE_CASE; named exports" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "applied": "The option is a shared constant spread into the three queries, not three copies of a literal" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "applied": "Nothing in the change builds a command, path or outbound target; no payload is logged" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "applied": "Mocked at the boundary (fetch, navigator.onLine, the window event); each test restores the connection state; regression tests fail before the fix" },
+      { "path": ".metaproject/rules/core/tdd-workflow.mdc", "applied": "Failing tests before the fix; no sleep or fixed delay, waits are on states; no test deleted or weakened" },
+      { "path": ".metaproject/rules/core/error-handling.mdc", "applied": "The defect was a failure that was not observable; the read now fails visibly with its cause (network-error)" },
+      { "path": ".metaproject/rules/core/solid-principles.mdc", "applied": "No threshold crossed; hooks keep one job each" },
+      { "path": ".metaproject/rules/core/security-baseline.mdc", "applied": "Anchor: apps/hub-web/src/features/session-library/hooks.ts. No credential, query or new dependency; test fixtures use example.test addresses already present" },
+      { "path": ".metaproject/rules/core/async-patterns.mdc", "applied": "Anchor: task text 'retry'. Retry is the person's action, no automatic retry loop was added; requests keep the query's abort signal" },
+      { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "applied": "Anchor: content of apps/hub-web/tests/mobile-pwa.e2e.mjs. That file was not changed; nothing in this change touches shared state files, locks or child processes" }
+    ]
+  },
+  "timestamp_utc": "2026-12-08T04:20:00Z"
+}

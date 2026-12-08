@@ -1,12 +1,24 @@
 # Hub session sync, shared metaproject and phone client — implementation plan
-Version: 0.2.1
+Version: 0.2.2
 
 Status: spec ready; implementation started 2026-12-07. Each phase is its own
 Flow, initialized when it starts, and lands as its own pull request into the
 package branch.
 
-Phase P2b (outbox, sender, commands and client reactions) is implemented in a
-pull request into the package branch; it is not merged and not released.
+Phase P2b (outbox, sender, commands and client reactions) is merged into the
+package branch `docs/hub-session-sync` (pull request 1396, merge commit
+f6c2e822a); it is not released.
+
+Phase P4b (session library and visibility control in the Hub web application) is
+implemented in a pull request into the package branch; it is not merged and not
+released. Of AC-31 and AC-26 it delivers the library and the web part of AC-26,
+the statement in the web application. The `keryx hub status` sentence of AC-26
+is not delivered in P4b: it is assigned to P3, which owns the client's Hub
+commands. AC-32 is not proven in P4b: the library reads a stored session
+independently of live shares, the end-to-end case (a real shell live-sharing
+with sync on, then ending) was not run, and the link from a live shell to its
+stored session is left to the phase that gives a live share a Hub session
+identifier (P6). See specification section 7.2.
 
 ## Order and dependencies
 
@@ -31,7 +43,8 @@ Delivery splits, so that work not blocked by P1 starts early:
   sender, commands and client reactions, after P1.
 - P4a — manifest, service worker and mobile layouts of the existing live views
   (AC-19, AC-20, the existing part of AC-26); P4b — session library and
-  visibility control (AC-31, AC-32, the rest of AC-26), after P2b.
+  visibility control (AC-31 and the web part of AC-26; AC-32 is not proven in
+  it), after P2b. The `keryx hub status` sentence of AC-26 belongs to P3.
 - P6a — desktop live share (AC-24); P6b — Telegram links (AC-25), after P4b.
 
 ## Phase notes

@@ -1,0 +1,61 @@
+STATUS: DONE
+
+Checklist form: pr-context.md carries no checklist boxes (no "Documentation needed", "Tests updated", "Breaking change" or "Screenshots" line). Claims were worked as rows instead.
+
+| Claim (quoted) | State | What the diff / documents show | Expectation |
+|---|---|---|---|
+| "Data access panel — four sentences on who can read synced history" | claim | common.en.ts also rewrites `lead` and `agents` (commit 31571dc90, `agents: "An agent credential cannot read the sessions listed under “Sessions” or the shared running shells. It can read a stored session in the session library that is visible to the project."`) | six sentences changed, body names four: FILED (PC-001) |
+| "every control at least 44 px high in the phone cells" | claim | mobile-pwa.e2e.mjs measures against `TOUCH_SIZE = touchSizeOfStylesheet()`; styles.css:748 sets `.hub-button { min-width: 44px; min-height: 44px; }` | consistent, nothing filed |
+| "list pages of 50 and archive pages of 200" | claim | api.ts:15-16 `LIST_PAGE_SIZE = 50`, `ARCHIVE_PAGE_SIZE = 200`; e2e `ARCHIVE_PAGE = 200`, `?limit=50` | consistent |
+| "Whole suite 65 files, 565 tests pass" | claim | verify-tests-to-run-1.txt: `Test Files 65 passed (65)`, `Tests 565 passed (565)` | consistent |
+| "Steps 1–17 pass in all four cells" | claim | e2e defines steps 1-17, README says "seventeen steps", header says seventeen | step list consistent; the run itself is not in the package: unverified (PC-002) |
+| apps/hub-web/README.md description of the e2e (steps 11-17, openssl, fixture) | doc, in the PR | README:44 matches the code: three owner sessions, 450 lines, three archive pages, touch size read from styles.css | consistent |
+
+Documentation outside the diff: `keryx ctx rg` for the old agents sentence and old lead ("cannot read these sessions", "This is about the sessions listed") over docs, src, apps, README.md found only apps/hub-web/src/i18n/common.en.ts. No stale document names the old text. Not read: the Russian catalog lines for `lead`/`agents` (common.ru.ts, outside this slice).
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "slices": ["slice-04"],
+  "summary": "Slice 04 (browser-support.mjs, e2e script, client/data-access/localization/navigation/storage/transcript tests and support) set against the PR body. No checklist boxes exist in the body. Claims about page sizes, the 44 px touch size, the 65-file/565-test run and the README description of steps 11-17 agree with the code. Two items: the body undercounts the data-access sentences it changed, and the browser run it cites is not in the package.",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "repo": "MrCipherSmith/keryx",
+      "file": "apps/hub-web/src/i18n/common.en.ts",
+      "line": null,
+      "quote": "agents: \"An agent credential cannot read the sessions listed under “Sessions” or the shared running shells. It can read a stored session in the session library that is visible to the project.\"",
+      "problem": "The body says \"Data access panel — four sentences on who can read synced history\". The diff adds four (`syncedStored`, `syncedPrivate`, `syncedProject`, `syncedHost`) and also rewrites two existing, user-visible ones: `lead` (\"…and the session library of synced sessions.\") and `agents`, whose old text \"An agent credential cannot read these sessions or shared running shells.\" now ends with a new permission, that an agent can read a project-visible stored session. The data-access.case.tsx test pins the changed agents sentence (`toMatch(/visible to the project/)`), so the change is deliberate; the body does not list it.",
+      "impact": "A reader of the body takes the panel change for four additions. The agents sentence is a security statement that changed meaning for an existing reader; it is the one a reviewer of access wording most needs to see named.",
+      "suggested_fix": "Name the changed `lead` and `agents` sentences in the Data access panel bullet of the body.",
+      "evidence": "git show of commit 31571dc90 on common.en.ts; data-access.case.tsx 'The agents sentence stays true' assertions; keryx ctx rg for the old sentences over docs, src, apps, README.md finds no other document quoting them.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "evidence_kind": "base-diff",
+      "location_class": "pr-process"
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "repo": "MrCipherSmith/keryx",
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "line": null,
+      "quote": "Steps 1–17 pass in all four cells:",
+      "problem": "Unverified from this lane. The body claims the real-browser run passes steps 1-17 in four cells (en-375, en-320, ru-375, en-desktop). The package holds the Vitest and bun test output (verify-tests-to-run-1.txt) but no output or evidence file of the browser run, and this dispatch runs nothing (exec_budget_s: 0). The script and the README agree on the step list and the checks.",
+      "impact": "The browser-run claim rests on the author's word; the e2e is the only proof in a real browser of the cache contents, the offline Retry and the touch sizes.",
+      "suggested_fix": "Attach the `mobile-pwa-evidence.json` of the four cells, or state in the body that the run is not reproducible from the package. To settle: the evidence file written under --out for the four cells.",
+      "evidence": "pr-context.md 'Browser run' bullet; research-evidence/ holds only verify-tests-to-run-1.txt.",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "location_class": "pr-process"
+    }
+  ],
+  "needs_context": [],
+  "stats": {"blocker": 0, "major": 0, "minor": 1, "info": 1}
+}
+```
+
+Summary: two findings, none blocking. Not read: Russian common catalog, session-sync docs and CONTRACTS.md (outside slice 04). Routing: ctx_used yes (keryx ctx rg/read/run), raw_rg_used no.

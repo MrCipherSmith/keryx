@@ -3,7 +3,7 @@ export default {
  dataAccess: {
   open: "Who can read session data",
   title: "Who can read session data",
-  lead: "This is about the sessions listed under “Sessions” and the running shells shared with a project.",
+  lead: "This is about the sessions listed under “Sessions”, the running shells shared with a project, and the session library of synced sessions.",
   close: "Close",
   statements: {
    stored: "For each session listed under “Sessions” the Hub stores, in its own database, the session record, the message history, run events and approvals.",
@@ -12,8 +12,12 @@ export default {
    readers: "Anyone signed in to this Hub as a person, with the operator or reviewer role, can read the sessions and the shared running shells of the projects they can open.",
    shared: "A shared access token is one identity for everyone who holds it: the Hub cannot tell those people apart, and each of them can read what any signed-in person can read.",
    machines: "The credential of an enrolled machine can read the session record and the operation receipts of the sessions that machine hosts. It cannot read their message history from the Hub, nor the sessions of other machines.",
-   agents: "An agent credential cannot read these sessions or shared running shells.",
+   agents: "An agent credential cannot read the sessions listed under “Sessions” or the shared running shells. It can read a stored session in the session library that is visible to the project.",
    host: "Whoever runs the Hub server, the person or organisation that can reach its database and backups, can read everything it stores, with or without a Hub account.",
+   syncedStored: "A synced session in the session library is stored by the Hub as its message history and context, without application-level encryption.",
+   syncedPrivate: "A private synced session can be read only by its owner. Another person of the project, a shared access token and an agent credential cannot read it.",
+   syncedProject: "A synced session visible to the project can be read by everyone who can open the project, a shared access token and an agent credential included.",
+   syncedHost: "Whoever runs the Hub server can read all synced sessions, private ones too.",
   },
  },
  draftPreserved:'Saved the submitted version. Your newer draft has been kept.',appName:'Team Hub',tagline:'Shared context. Human decisions.',projects:'Projects',project:'Project',selectProject:'Select a project',loading:'Loading…',retry:'Retry',refresh:'Refresh',save:'Save',cancel:'Cancel',error:'Error',empty:'Nothing here yet',required:'Complete all required fields.',close:'Close',search:'Search',unknown:'Unknown',signOut:'Sign out',language:'Interface language',tokenIdentity:'Token access · shared principal',verifiedIdentity:'Verified identity',reviewOnly:'Review only',human:'Human',agent:'Agent',operator:'Operator',reviewer:'Reviewer',back:'Back',details:'Details',version:'Version',source:'Source',statusLabel:'Status',createdAt:'Created',noProject:'Choose a project to open its shared workspace.',

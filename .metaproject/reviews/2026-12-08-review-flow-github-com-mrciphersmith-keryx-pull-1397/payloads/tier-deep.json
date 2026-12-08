@@ -1,0 +1,39 @@
+{
+  "model": {
+    "tier": "deep",
+    "tier_reasons": [
+      "base:standard",
+      "floor:blast-radius",
+      "resolve:ranking-refused"
+    ],
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "tier_resolution": "session-fallback",
+    "model_discovery": {
+      "provider": "anthropic",
+      "candidates": [],
+      "ranked": [],
+      "session_rank": null,
+      "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+    },
+    "routed": true
+  },
+  "routing": {
+    "receiptId": "e56b3ca260ffafa397b4ad1e7c7fa8dbaf0490aef2d4703a6b1cbe3929b1c67c",
+    "decision": {
+      "schemaVersion": 2,
+      "decisionId": "e56b3ca260ffafa397b4ad1e7c7fa8dbaf0490aef2d4703a6b1cbe3929b1c67c",
+      "requestId": "review:3748ce18-3ab2-4cac-9260-e33f6d797a13",
+      "configDigest": "8ffad3e3b7bfa552a169a1aabdb80e777accbff5f5ae903dd30b54fe43b34977",
+      "snapshotDigest": "aee6d4aa293e627ea4d9b5d1aed3526a650075e603491b9b59fe2e00e518fd44",
+      "assignmentSource": "user",
+      "recommendationSource": "none",
+      "exclusions": [],
+      "status": "selected",
+      "selection": {
+        "providerId": "anthropic",
+        "modelId": "claude-opus-5-5"
+      }
+    }
+  }
+}

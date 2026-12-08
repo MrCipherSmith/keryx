@@ -1,0 +1,44 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-pr-contract",
+  "summary": "pr-context.md carries no checklist boxes (no Documentation needed, Tests updated, Breaking change or screenshots box); each prose claim of the body was worked as a row. Settled with no disagreement: 'Hub: no production change' (the name-status of the head against base lists only src/hub/data-access-statement.test.ts, src/hub/session-sync/web-library.http.test.ts and src/hub/web-assets.generated.ts under src/hub), 'whole suite 65 files, 565 tests' (verify-tests-to-run-1.txt: Test Files 65 passed, Tests 565 passed), the files named under Documentation (all five are in the diff), the AC verify commands of acceptance-criteria.md (every test file they name exists). Two disagreements found, both about the delivery state of phase P2b: the requirements package the PR edits and the flow records both still say pull request 1396 is not merged, while the base commit f6c2e822a is its merge. Not verified: docs:check and the rendered docs sidebar label (the journal says the worker did not run them); the 'Hub tests 645, 0 fail' line of the body (no output of that run in the package).",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "docs/requirements/hub-session-sync/README.md",
+      "line": 5,
+      "quote": "Phase P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch; it is not merged and not released.",
+      "problem": "The PR body lists the requirements package under Documentation and edits its delivery state: README.md is bumped from 0.3.1 to 0.3.2 and gains a P4b status sentence on line 6, and implementation-plan.md is bumped to 0.2.2 and gains a P4b paragraph at line 11. The P2b sentence directly above the new one is left as it was and still says P2b is 'not merged'. The base commit of this PR, f6c2e822a, is 'Merge pull request #1396 from MrCipherSmith/feat-/hss-p2b-uploader-30adea', and the flow journal records '## 2026-12-08 — base moved ... phase P2b (pull request 1396) is merged into `docs/hub-session-sync` (`f6c2e822a`)'. The same stale claim is in implementation-plan.md lines 8-9 ('pull request into the package branch; it is not merged and not released') and 12 of the base text, and README.md line 3 still says 'implementation started, nothing merged yet'. Both files now state two phases as in-flight pull requests when one of them is already in the branch this PR targets.",
+      "impact": "A reader of the delivery-state paragraph, the one place the package says what exists, is told the uploader is not in the package branch and may conclude the library has no upload side to read from. The paragraph is the one this PR chose to update, so it is the one a reader trusts as current. No runtime effect.",
+      "suggested_fix": "In README.md (line 3 and line 5) and implementation-plan.md (lines 8-9), say that P2b is merged into the package branch (pull request 1396, f6c2e822a) and not released, and keep the P4b sentence as it is.",
+      "evidence": "git show f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d:docs/requirements/hub-session-sync/README.md shows the P2b sentence unchanged at base; git diff of the head against base for README.md and implementation-plan.md shows only the version line and the P4b sentences changed; keryx ctx rg for 'P2b|not merged' in the package prints implementation-plan.md 8:7, 9:45, 12:62 and README.md 5:7; journal.md in slice-01 carries the 'base moved' entry; git merge-base --is-ancestor f6c2e822a HEAD returns 0.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "docs-hub-session-sync-p2b-recorded-not-merged",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "PC-002",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+      "line": 119,
+      "quote": "Sibling phases: P2b (client uploader, pull request 1396) is not merged; nothing here depends on it.",
+      "problem": "The flow's own journal records that P2b was merged into the branch and into this one before the bundle rebuild ('The parent session reported that phase P2b (pull request 1396) is merged into `docs/hub-session-sync` (`f6c2e822a`). Merged into this branch after the T6 boundary commit'). context.md still says it is not merged, and description.md gives that as the reason the `keryx hub status` sentence is out of scope: 'it lives in `src/commands`, which P2b is changing in an open pull request.' Its Outcome criteria line has the same premise: 'a feature whose upload side (P2b) is not merged yet'. The PR body states the out-of-scope reason differently ('it lives in `src/commands`, outside this phase's paths'), so the record and the body now give two reasons, and only the body's is still true.",
+      "impact": "The flow package is the record a later reader uses to decide whether the `keryx hub status` sentence can now be done: description.md tells them it waits for an open P2b pull request, which no longer exists, so the item can look blocked when it is not. The 'not measured' outcome line also reads as if there is still no upload side to observe.",
+      "suggested_fix": "Update context.md (the Sibling phases line) and description.md (Out of Scope and Outcome criteria) to say P2b is merged (1396, f6c2e822a) and that the status sentence is left because `src/commands` is outside this phase's paths, matching the PR body.",
+      "evidence": "journal.md in slice-01 holds the 'base moved' entry; context.md line 119 and description.md lines 30, 38-39 of the diff slice carry the 'not merged' premise; the PR body 'Open' section gives the other reason; git log shows f6c2e822a as the merge of #1396.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "flow-532-p2b-recorded-not-merged",
+      "location_class": "pr-process"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 0 }
+}
+```

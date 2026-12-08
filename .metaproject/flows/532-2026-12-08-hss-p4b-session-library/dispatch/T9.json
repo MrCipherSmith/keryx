@@ -1,0 +1,81 @@
+{
+ "contract_version": "1.0.0",
+ "run_id": "532",
+ "dispatch_id": "532-T9",
+ "orchestrator": "flow-orchestrator",
+ "target_skill": "task-implementer",
+ "task": {
+  "title": "Browser run of the session library at 375 px and 320 px",
+  "intent": "test",
+  "description": "Extend the existing browser test apps/hub-web/tests/mobile-pwa.e2e.mjs (helpers in browser-support.mjs; read how it starts a real Hub process, signs in and picks cells) with a library journey and run it. The journey runs against a real Hub process serving the built bundle that is committed (src/hub/web-assets.generated.ts is current; do not rebuild it), with synced sessions seeded through the P1 routes of docs/requirements/hub-session-sync/protocol.md: at least one private and one project-visible session of the signed-in person and one project-visible session of another person, one of them with a long archive (more than one page of 200 lines), long unbroken text, a tool call, a tool result, a withheld output and a compaction line. If the test's existing sign-in is a shared bootstrap token, which cannot own a session, add the per-person sign-in the Hub tests use (src/hub/session-sync/hub-harness.test-support.ts shows the assertion header, roles file and keys) or, if the Hub process cannot be configured for that from the browser test, say exactly what blocks it and run what can run. In each of the cells en-375, en-320, ru-375 and en-desktop assert: the Session library tab opens from the navigation; the list shows the rows; the document has no horizontal scroll (scrollWidth <= clientWidth) on the list and on an open transcript; every button, link and form control inside the library region measures at least the touch size P4a's stylesheet sets under `@media (max-width: 767px), (pointer: coarse)` in the phone cells (read the value from the stylesheet; do not invent one); Show more loads the next archive page; the owner changes visibility to Project through the confirmation and back to Only me, and the list reflects it; the owner deletes a session through the confirmation and the row is gone; the other person's session shows no visibility control and no delete; the open transcript has no composer. Also assert offline behaviour once: with the browser context set offline after the shell loaded, opening the library shows the connection error with Retry, and after going online Retry loads the list; and that Cache Storage holds no entry whose URL is under /hub/. Save screenshots of the list and an open transcript at 375 and 320 px to the --out directory, inside the scratch directory /private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser (create it), not inside the repository. Run: KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-375,en-320,ru-375,en-desktop --out=<that directory>. The existing journeys of the file must still pass. A defect of the library you find (overflow, a control below the touch size, a broken flow) is reported with the measurement and the screenshot path, and fixed only when the fix is a stylesheet rule in apps/hub-web/src/features/session-library/session-library.css; any other defect is reported, not fixed. If you change that stylesheet, say so prominently: the orchestrator must rebuild the bundle and the run must be repeated against the rebuilt bundle (you may run `bun run build:hub-web` yourself in that case, and list src/hub/web-assets.generated.ts in changed_files)."
+ },
+ "acceptance_criteria": [
+  "AC8: The library writes nothing of a session to `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and the service worker still answers no request under `/hub/`. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-storage.case.tsx && bun test src/hub/web-pwa.test.ts`]",
+  "AC9: At 375 px and 320 px width the library list, an open transcript, the visibility control and delete with its confirmation are usable: no horizontal scroll of the page, and every control of the library is at least the touch size P4a set. [verify: judged]"
+ ],
+ "context_refs": [
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+   "kind": "context",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+   "kind": "plan",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+   "kind": "custom",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T9.test.json",
+   "kind": "custom",
+   "exists": true
+  }
+ ],
+ "files_to_read": [
+  "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+  "apps/hub-web/tests/browser-support.mjs",
+  "apps/hub-web/README.md",
+  "apps/hub-web/src/features/session-library/session-library.css",
+  "apps/hub-web/src/styles.css",
+  "docs/requirements/hub-session-sync/protocol.md",
+  "src/hub/session-sync/hub-harness.test-support.ts",
+  "src/hub/session-sync/web-library.http.test.ts",
+  "apps/hub-web/src/i18n/library.en.ts"
+ ],
+ "constraints": [
+  "Never edit flow.json.",
+  "Never edit frozen acceptance criteria.",
+  "resolved_context_file: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T9.test.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+  "Return a subagent-result; first line must be STATUS:.",
+  "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+  "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+  "Root: /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e. Before the first write run `cd /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e && pwd && git branch --show-current`; run every git command as `git -C /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e`.",
+  "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+  "Write only these paths: apps/hub-web/tests/mobile-pwa.e2e.mjs, apps/hub-web/tests/browser-support.mjs, apps/hub-web/src/features/session-library/session-library.css (stylesheet fixes only), apps/hub-web/README.md (the Browser test section only), and src/hub/web-assets.generated.ts only by running the build after a stylesheet change.",
+  "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`; file reads with your Read tool. A raw cat/find/grep in the shell is refused by a hook.",
+  "The repository is public: no product names of other companies, no secrets, no personal data, no real e-mail addresses in code, tests or texts.",
+  "Do not edit .metaproject/data/**. Rebuild the bundle only after a stylesheet change, as the task says.",
+  "This is a verification task: report every assertion that failed on its first run and what you did about it; never weaken an assertion to make it pass."
+ ],
+ "allowed_actions": [
+  "read",
+  "write",
+  "run-command",
+  "git"
+ ],
+ "output_contract": {
+  "schema": "subagent-result",
+  "artifact_path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md"
+ },
+ "budget": {
+  "max_output_tokens": null
+ },
+ "provenance": {
+  "created_at": "2026-12-08T03:15:00Z",
+  "created_by": "flow-orchestrator"
+ }
+}

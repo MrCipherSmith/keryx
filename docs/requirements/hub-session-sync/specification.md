@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.3.2
+Version: 0.3.3
 
 Status: spec ready; implementation started 2026-12-07. Every surface below is
 planned until the phase that delivers it is merged. Statements about
@@ -116,8 +116,9 @@ files, delegate and remote-turn logs.
 Delivery state: phase P2b implements the client upload of sections 3.2 to 7 —
 the outbox, the sender, `keryx sessions sync`, the `SYNC` column of
 `keryx sessions list` and the client's reaction to limits, deletion and refusals —
-in a pull request into the package branch. It is not merged and not released;
-until it is, the rule in the header applies. The source paths are
+and is merged into the package branch (pull request 1396, merge commit
+f6c2e822a). It is not released; until it is, the rule in the header applies. The
+source paths are
 `src/session/sync/` (`sender.ts`, `uploader.ts`, `upload-plan.ts`,
 `hub-client.ts`, `outbox.ts`, `state.ts`, `status.ts`), `src/commands/sessions-sync.ts`,
 `src/commands/sessions.ts`, `src/hub/connector.ts` and `src/hub/client-command.ts`.
@@ -344,13 +345,15 @@ they do not change a requirement or an acceptance criterion in section 11.
   `keryx sessions sync [<id>]` is delivered, together with the `SYNC` column and
   the `sync` field of `keryx sessions list --json`. `keryx sessions list --hub`,
   `pull`, `share`, `forget` and the "From Hub" picker group belong to phase P3,
-  and the session library of the Hub web application to phase P4b; none of them
-  exists yet, so a Hub copy cannot be restored, shared or deleted from a client.
+  and the session library of the Hub web application to phase P4b; at the time
+  of P2b none of them existed, so a Hub copy could not be restored, shared or
+  deleted from a client. Section 7.2 records what P4b then delivered.
 - Statement on stored history. `keryx hub session-sync manual` and `auto` print
   that synced history is private to its author by default, is stored without
   application-level encryption and can be read by the Hub operator. `keryx hub
-  status` and the Hub web application do not state it yet, so the part of
-  section 6 and AC-26 that names them is not delivered by this phase.
+  status` and the Hub web application did not state it at the time of P2b, so
+  the part of section 6 and AC-26 that names them was not delivered by that
+  phase. Section 7.2 records what P4b changed.
 - Whose entries a process sends. The outbox stays one per installation
   (section 3.2), but a sender acts only on the entries of its own checkouts
   (the one the shell runs in, and each checkout a turn was signalled for) and of
@@ -390,6 +393,78 @@ they do not change a requirement or an acceptance criterion in section 11.
   session is still tried. The background sender applies the same rule per Hub
   within one pass. Both take the sessions with the fewest failed attempts
   first.
+
+### 7.2 Delivery state, phase P4b
+
+Delivery state: phase P4b implements the last row of the table in section 7, the
+session library of the Hub web application, in a pull request into the package
+branch. It is not merged and not released; until it is, the rule in the header
+applies. It changes nothing on the Hub: the page reads and writes through the
+routes of [protocol.md](protocol.md), and the Hub tests of this phase only prove
+through the browser path (session cookie, Hub origin) what the page relies on
+(`src/hub/session-sync/web-library.http.test.ts`). The source is
+`apps/hub-web/src/features/session-library/`; the texts are
+`apps/hub-web/src/i18n/library.en.ts` and `library.ru.ts`. These notes describe
+the code; they do not change a requirement or an acceptance criterion in
+section 11.
+
+What the page does.
+
+- Place and address. A project tab `library` after `sessions`. An open session
+  is addressed by `?project=<id>&view=library&synced=<hubSessionId>`; the
+  separate parameter keeps a live `session` id from being read as a stored one.
+  Every principal that can open the project sees the tab. A shared sign-in sees
+  the sessions shared with the project and one sentence that its own sessions
+  need a per-person sign-in.
+- List. Pages of 50 through `limit` and `cursor`, in the Hub's order, "Show
+  more" while `nextCursor` is present. A row shows the title (or a placeholder),
+  owner label, visibility, origin machine label, synced time, and branch with
+  short commit; the caller's own sessions are marked.
+- Transcript. Archive pages of 200 lines from `fromSeq`, "Show more" while
+  `hasMore`. Roles are labelled, a tool call shows its name with arguments
+  folded, a tool result is folded, a line with withheld output says that the
+  full output stayed on the origin machine, a compaction line is labelled as a
+  summary, and a line of unknown shape is shown as folded text and not dropped.
+  While `uploadComplete` is false a notice says the upload is still in progress.
+  Nothing on the page continues or restores a session.
+- Owner controls. Only the owner (`session.ownerId` equal to the principal id)
+  sees them. Visibility has two choices; moving to `project` asks for
+  confirmation in place and names who will be able to read, moving back to
+  `private` is immediate. Delete asks for confirmation that says the Hub copy is
+  removed, the local session stays, sync stops for it and this cannot be undone.
+  A refusal the Hub still returns (`not-owner`, `not-found`, `session-deleted`)
+  is shown as its own message; a lost reply is reported as an unknown result and
+  the session is read again.
+- Deleted sessions. The owner who opens a deleted session sees when and by whom
+  (owner or retention) it was deleted; anyone else sees "not found or not shared
+  with you".
+- Nothing of a session is written to `localStorage`, `sessionStorage`, IndexedDB
+  or the Cache API; the data lives in the in-memory query cache and is dropped
+  with the client scope on sign-out.
+- Statement on stored history (AC-26, web part). The page repeats above the
+  list, and the data access panel states, that synced history is stored without
+  application-level encryption, who can read a `private` and a `project`
+  session (agents and shared tokens included for the latter), and that whoever
+  runs the Hub can read all of it. The sentences are pinned against the Hub's
+  behaviour in `src/hub/data-access-statement.test.ts`.
+
+What P4b did not deliver.
+
+- The `keryx hub status` sentence of section 6 and AC-26. P4b delivers the web
+  part of AC-26 only; `keryx hub status` does not state it yet, and the sentence
+  is assigned to P3 (the restore phase, which owns the client's Hub commands).
+- A link from a live shell to its stored copy. The live-shell summary carries
+  no session identifier, so the page cannot know which stored session a live
+  shell belongs to. AC-32 is NOT proven in P4b: the library reads a stored
+  session independently of live shares, the end-to-end case (a real shell
+  live-sharing with sync on, then ending) was not run, and the link from a live
+  shell to its stored session is left to the phase that gives a live share a Hub
+  session identifier (P6).
+- Restore, `keryx sessions list --hub`, `pull`, `share` and `forget`, and the
+  "From Hub" picker group (phase P3), Web Push (P5), and the desktop live share
+  and Telegram links (P6).
+- Not verified here: a real device, and a Hub with real data; the browser tests
+  run against fixtures.
 
 ## 8. Shared metaproject kinds
 
