@@ -62,6 +62,7 @@ import {
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "../commands/agent";
 import { runModelTurn } from "../harness/provider/single-turn";
 import { buildNextStepPrompt, NextStepSuggestionGate, sanitizeNextStepSuggestion } from "./next-step-suggestion";
@@ -7618,6 +7619,10 @@ export async function launchTuiAgentShell(opts: {
       resetOperatorDenials();
       history = opened.history;
       archive = opened.archive.length > 0 ? [...opened.archive] : [...opened.history];
+      // A history that enters this running shell may carry the shell's own control nonce (it leaves the
+      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model.
+      history = scrubControlNonceFromHistory(history, deps.controlNonce);
+      archive = scrubControlNonceFromHistory(archive, deps.controlNonce);
       nextArchiveIndex = history.length;
       refreshRewindSidebar();
       // Flow 273 (specification §6.2, AC8): every path that lands here — the
