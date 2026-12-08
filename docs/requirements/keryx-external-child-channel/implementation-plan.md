@@ -1,5 +1,5 @@
 # Implementation Plan: Keryx External Child Channel
-Version: 0.2.0
+Version: 0.3.0
 
 Status: **plan — nothing implemented.** A box is ticked only when its work is
 merged and its acceptance criteria pass in CI.
@@ -27,7 +27,7 @@ two pieces never edit the same file at once.
 - [x] README, PRD, specification, four schemas (this package, version 0.4.0).
 - [x] Roadmap entry.
 
-## Wave 1 — three lanes in parallel, one blocked
+## Wave 1 — four lanes in parallel
 
 No lane depends on another. Their files do not overlap.
 
@@ -44,6 +44,7 @@ Pure code, no process, no ACP. Owns new files only:
 - [ ] Envelope builder: `measured` and `signals` from injected worktree and event facts (AC30).
 - [ ] Escalation rules: one function from an envelope and the child's history to a decision with reasons (AC34, AC35, AC36 rule half).
 - [ ] Config shape `externalAgents.managed` with defaults and validation.
+- [ ] Follow-up for package 0.6.0: `validateJson` extended with `maxLength`, `oneOf`, `uniqueItems` and `format` (AC33); the derived schema form for each CLI (D-23, AC28); config keys `managed.prepare` and `escalation.blockedTurns`; the `blocked` rule after `blockedTurns` denial-ended turns (AC41).
 - [ ] Follow-up for package 0.5.0 (D-17): `commits` out of the report schema; `measured.commit` and the `commit_refused` reason in the envelope schema, fixtures and escalation rules.
 
 ### 1B — Real-CLI evidence: `claude`, `codex`, `agy`
@@ -68,7 +69,7 @@ Investigation, read-only on source. Owns
 - [ ] What the review process stores and how a review can be matched to a commit range (OQ-11).
 - [ ] Which `prepare` steps a child's worktree needs and how long they take here (OQ-8).
 
-### 1D — Grok Build evidence and adapter — blocked
+### 1D — Grok Build evidence and adapter
 
 `grok` is not installed on this machine. The adapter is written from a
 recorded transcript, not from the vendor's documents, so it cannot start.
@@ -89,8 +90,9 @@ Owns `src/acp/child-channel*.ts`, the wiring in `src/acp/server.ts` and
 branch of `src/harness/tool/builtin/spawn-subagent-tool.ts`.
 
 - [ ] Registry and storage under the session directory; restore on load (AC24).
-- [ ] Adapter contract, with `claude-cli` and `antigravity-cli` adapters (AC20 for these two).
-- [ ] Managed start with a brief; worktree per child through `src/worktree/` (AC1–AC3, AC13, AC14, AC16).
+- [ ] Adapter contract, with `claude-cli`, `antigravity-cli` (`--mode accept-edits`) and `grok-build` print-mode adapters as restricted children (AC19, AC20 for these three).
+- [ ] Managed start with a brief; worktree per child through `src/worktree/`, session commit as `base`, `prepare` steps without `deps` by default (AC1–AC3, AC13, AC14, AC16, AC42).
+- [ ] The child inbox wired into ACP turn dependencies; a turn-start drain branch for origin `child-message`.
 - [ ] `child_list`, `child_stop`, end-of-child worktree rule (AC4, AC8, AC15).
 - [ ] Turn loop: report validation, `repair`, envelope, escalation, automatic `continue` (AC29, AC31, AC36).
 - [ ] Turn commit by keryx after every turn that changed files: secret check, message, `commit_refused` (AC37, AC38).
@@ -118,7 +120,9 @@ left one seam for each; otherwise 3C follows 3A. 3B follows 3A.
 
 ### 3A — The gate (P3)
 
-- [ ] `codex-cli` adapter over `codex mcp-server` (AC20 for codex).
+- [ ] `claude-cli` on the streaming argv with keryx answering permission requests on stdin (D-19).
+- [ ] `codex-cli` adapter over `codex app-server`; read-only on a version that is not write-verified (D-18, AC20 for codex, AC40).
+- [ ] codex 0.169.0 confinement measured, for write admission (OQ-14).
 - [ ] A child's requests through `resolveApprovalDecision`; human requests to the client with the child's name; timeout as denial (AC17).
 - [ ] Publish and out-of-worktree requests denied in every mode (AC18).
 - [ ] Git-history requests of a child denied in every mode (AC39).
@@ -127,17 +131,23 @@ left one seam for each; otherwise 3C follows 3A. 3B follows 3A.
 ### 3B — Review floor
 
 - [ ] Unreviewed-child-work record when a child's commit reaches the session's branch (AC32).
-- [ ] Publish floor while the record stands; cleared by a covering review.
+- [ ] Publish floor while the record stands, set by the channel; cleared by a pull-request review that contains the merged commits (AC43).
 
 ### 3C — Idle wake (P5, server and client)
 
-- [ ] `_keryx/child_wake`, the client's empty prompt of origin `child-message`, the cap (AC12).
+- [ ] A per-session wake counter in the ACP server; wake turns of origin `child-message` started by the server; `_keryx/child_wake` as the notice to the client (AC12).
 
 ## Wave 4 — evidence and close
 
 - [ ] End-to-end runs of the PRD's release criteria, recorded.
 - [ ] Thresholds of the escalation rules tuned on those runs.
 - [ ] Wiki page; README and roadmap status.
+
+## Later, outside this version
+
+- [ ] A resumable ACP adapter, and Grok Build as a gated child over it (D-21).
+- [ ] `agy acp` as a gated path (OQ-17).
+- [ ] The existing `antigravity-cli` codec corrected so a non-child run does not execute commands unasked (D-20); a change of its own.
 
 ## Dependency map
 
@@ -148,5 +158,5 @@ left one seam for each; otherwise 3C follows 3A. 3B follows 3A.
                                       │
             specification §7 ──> 2B Desktop surface ─────────────┐
                                                                   ├──> 4 evidence
-1D Grok Build (blocked) ──> joins after 2A ──────────────────────┘
+1D Grok Build ────────────> joins after 2A ──────────────────────┘
 ```

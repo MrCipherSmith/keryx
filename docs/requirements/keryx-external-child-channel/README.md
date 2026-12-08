@@ -1,5 +1,5 @@
 # Keryx External Child Channel
-Version: 0.5.0
+Version: 0.6.0
 
 ## Purpose
 
@@ -29,20 +29,20 @@ instances across a clone.
 **Draft — not implemented.** Nothing in this package exists in code. Every
 tool, ACP method, config key and limit named here is proposed.
 
-Facts the design depends on that are not verified yet. They are the first
-implementation step (P0 in [specification.md](specification.md) §12):
+The facts the design depends on were checked in the first wave of the
+implementation plan, on the installed CLIs and on `main`:
 
-- whether a headless `claude` can hand its permission requests to keryx;
-- whether `codex mcp-server` can take a second turn in one thread;
-- how a turn that keryx starts by itself (a wake) is begun over ACP;
-- whether a worktree made by the shared mechanism has the project's Metaproject
-  when `.metaproject` is not tracked by git;
-- Grok Build's real headless flags and event format (its own documents
-  disagree, and keryx has no adapter for it);
-- what `agy` can do in a headless turn without an approval;
-- how reliably each agent produces a report that validates, and for which of
-  them the CLI can enforce the schema;
-- which stored review counts as covering merged child work.
+| Agent | Confirmed on | Resumes a session | Tier in this version |
+|---|---|---|---|
+| `claude` | 2.1.332 | yes | gated |
+| `codex` | 0.169.0 | yes | gated over `codex app-server`; read-only until this version is verified for writing |
+| `agy` | 1.5.15 | yes | restricted, with `--mode accept-edits` |
+| Grok Build | 1.0.104 | yes | restricted; a gated path over ACP is planned later |
+
+Still open: what codex 0.169.0's sandbox allows beyond the workspace, whether
+`grok` needs `--trust` in a worktree of this repository, how long `claude` and
+`codex` wait for an unanswered permission request, and whether the project's
+commit hooks run on a turn commit (OQ-13 to OQ-16 of the specification).
 
 ## Document index
 
