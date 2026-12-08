@@ -485,6 +485,13 @@ describe("the serve does not trust the link a shell reports", () => {
     // The redactor masks a numeric address, but the host is not what the check is for: a Hub reached by one keeps its link.
     const byAddress = `http://127.0.0.1:8787/team/hub/?project=${PROJECT}&view=library&synced=${SESSION}`;
     expect(parseHubLink(byAddress)).toBe(byAddress);
+    // The same check still covers the rest of such a link, a host that is itself credential-shaped, and a value the
+    // redactor only masks inside an address.
+    expect(parseHubLink(`http://127.0.0.1:8787/?project=ghp_abcdefghijklmnopqrstuvwxyz0123456789&view=library&synced=${SESSION}`)).toBeUndefined();
+    expect(parseHubLink(`https://ghp_abcdefghijklmnopqrstuvwxyz0123456789.hub.example/?project=${PROJECT}&view=library&synced=${SESSION}`)).toBeUndefined();
+    const inAddressOnly = `https://hub.example/?project=00d1a4b06f8049c3ac01c615512efe03&view=library&synced=${SESSION}`;
+    expect(redactSensitiveText(inAddressOnly)).not.toBe(inAddressOnly);
+    expect(parseHubLink(inAddressOnly)).toBeUndefined();
     expect(parseHubLink(null)).toBeNull();
     expect(TOO_LONG.length).toBeGreaterThan(MAX_HUB_LINK_CHARS);
     for (const [, value] of refused) {
