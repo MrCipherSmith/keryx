@@ -186,9 +186,9 @@ describe("managed start (§5.1)", () => {
     const dir = import.meta.dir;
     for (const file of readdirSync(dir).filter((f) => f.startsWith("child-channel") && !f.includes(".test"))) {
       const source = readFileSync(path.join(dir, file), "utf8");
-      // AC16 is about code: the one comment that names the rule is the only mention.
-      const code = source.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
-      expect(code).not.toMatch(/worktree["',\s]+add/);
+      // AC16 is about code: comments that name the rule are not code.
+      const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+      expect(code).not.toMatch(/["'`]worktree["'`]\s*,\s*["'`]add["'`]|git worktree add/);
     }
   });
 
@@ -535,6 +535,7 @@ describe("child_send and the queue (§5.3)", () => {
     );
     const h = harness(root, { spawn });
     await start(h);
+    await until(() => spawn.calls.length === 1);
     expect(await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "first message" }, "parent")).toEqual({ queued: true, position: 1 });
     expect(await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "second message" }, "operator")).toEqual({ queued: true, position: 2 });
     expect(spawn.calls.length).toBe(1);

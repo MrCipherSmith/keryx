@@ -15,6 +15,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
+import { revisionOperand } from "../lib/git-revision";
 import type { TurnCommit } from "../harness/external/child/envelope";
 import { createWorktree, removeWorktree, type PrepareStep } from "../commands/worktree-mechanism";
 
@@ -168,7 +169,7 @@ export function createChildGitPort(options: { readonly git?: GitRunner; readonly
       return { status: "made", sha: sha.stdout.trim() };
     },
     async aheadOf(cwd, base) {
-      const count = await git(cwd, ["rev-list", "--count", `${base}..HEAD`]);
+      const count = await git(cwd, ["rev-list", "--count", ...revisionOperand(`${base}..HEAD`)]);
       const n = Number.parseInt(count.stdout.trim(), 10);
       return count.code === 0 && Number.isFinite(n) ? n : 0;
     },

@@ -63,11 +63,18 @@ export class ChildStore {
   private queue: Promise<unknown> = Promise.resolve();
   private lastDir: string | undefined;
 
-  constructor(private readonly sessionDir: () => string | undefined) {}
+  /**
+   * @param baseDir the session's own directory, read on every write (a session's handle can move)
+   * @param onError where a write that failed is reported; a write never rejects, so a background append cannot crash
+   */
+  constructor(
+    private readonly baseDir: () => string | undefined,
+    private readonly onError: (message: string) => void = () => undefined,
+  ) {}
 
   /** The children directory, or undefined for a session that has no directory yet. */
   dir(): string | undefined {
-    const dir = this.sessionDir();
+    const dir = this.baseDir();
     if (dir !== undefined) this.lastDir = dir;
     // After a release the registry still goes to the directory the session had.
     const base = dir ?? this.lastDir;
@@ -75,8 +82,10 @@ export class ChildStore {
   }
 
   private enqueue(work: () => Promise<void>): Promise<void> {
-    const next = this.queue.then(work, work);
-    this.queue = next.catch(() => undefined);
+    const next = this.queue.then(work, work).catch((cause: unknown) => {
+      this.onError(`child record write failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    });
+    this.queue = next;
     return next;
   }
 

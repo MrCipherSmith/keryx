@@ -361,7 +361,7 @@ export class ChildChannel {
     private readonly host: ChildChannelHost,
     private readonly deps: ChildChannelDeps = {},
   ) {
-    this.store = new ChildStore(host.sessionDir);
+    this.store = new ChildStore(host.sessionDir, (message) => host.logError?.(message));
     this.git = deps.git ?? createChildGitPort();
     this.worktrees = deps.worktrees ?? sharedWorktreePort;
     this.now = deps.now ?? (() => new Date());
@@ -953,8 +953,9 @@ export class ChildChannel {
     const gate = await (this.deps.gate ?? this.defaultGate)(record.agent);
     if (!gate.ok) return refused("external-agent-refused", gate.reason);
     this.applyCriteria(child, message);
+    const turn = record.turns + 1;
     this.launchLoop(child, { kind: "message", message }, gate.config, managedChildrenConfig(gate.config));
-    return { started: true, turn: record.turns + 1 };
+    return { started: true, turn };
   }
 
   /** The operator's text from the client (`_keryx/child_send`) as a `continue` message of origin `operator`. */
