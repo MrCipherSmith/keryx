@@ -30,7 +30,7 @@ import path from "node:path";
 import { writeFileAtomic } from "../lib/fs";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
-import { listReviewStates } from "../review/review-state";
+import { listReviewStates } from "../review/session/service";
 
 /** A child whose branch can carry work into the session's branch. */
 export interface ChildWorkSource {
