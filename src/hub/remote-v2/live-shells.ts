@@ -185,12 +185,12 @@ type LiveShell = {
   outputOperations: Operation[];
   pending?: Pending;
   /**
-   * A message sent through the Hub was applied and the turn it starts has not
-   * been seen yet: the next turn to start is the Hub's. The mark is for that
-   * one turn: it goes when a turn is seen to start, and when the shell is seen
-   * idle, because the turn is then already over.
+   * When a message sent through the Hub was applied and the turn it starts has
+   * not been seen yet. The mark is for that one turn and for a short time: it
+   * goes when a turn is seen to start, when the shell is seen idle (the turn is
+   * then already over), and one heartbeat interval after the acknowledgement.
    */
-  hubMessageApplied?: boolean;
+  hubMessageAppliedAt?: number;
   /** The approval the last applied answer sent through the Hub was for. */
   hubAnsweredApprovalId?: string;
   /** A stop sent through the Hub was applied: an approval that goes away with the turn was not answered at the terminal. */
@@ -215,10 +215,11 @@ export type LiveShellTransitionOutcome = "offered" | "held-at-terminal";
 export type LiveShellObserver = {
   /**
    * The shell started waiting for an approval or a question, its turn finished, or its share was lost while a turn ran.
+   * A turn that ended is reported before the activity of a turn that replaced it in the same update.
    * A waiting state that was held at the terminal is offered again on the shell's later updates while it lasts.
    */
   transition(event: LiveShellTransition): LiveShellTransitionOutcome;
-  /** A turn started or an approval was answered with nothing sent through the Hub: somebody is at the terminal. */
+  /** A turn started with no Hub message acknowledged just before it, or an approval was answered with nothing sent through the Hub: somebody is at the terminal. */
   localActivity(event: { projectId: string; shellId: string }): void;
 };
 /** What the shell waits for: an approval the Hub can answer, or an answer only the person at the machine can give. */
@@ -337,25 +338,33 @@ export function createLiveShells(
     const target = { projectId: shell.projectId, shellId };
     const turnStarted = after.turnId !== undefined && after.turnId !== before?.turnId;
     const turnFinished = before?.turnId !== undefined && before.turnId !== after.turnId;
-    if (applied?.delivery.kind === "message") shell.hubMessageApplied = true;
     if (applied?.approvalId !== undefined) shell.hubAnsweredApprovalId = applied.approvalId;
     if (applied?.delivery.kind === "stop") shell.hubStopApplied = true;
-    const startedLocally = before !== undefined && turnStarted && !shell.hubMessageApplied;
-    // The mark does not outlive its turn: an idle shell means that turn is over, even when no poll ever showed it.
-    if (turnStarted || !after.busy) shell.hubMessageApplied = false;
+    // A terminal may take a message and name its turn one update later, so the acknowledgement marks the next turn
+    // as the Hub's. The mark is bounded three ways so that it cannot pass to a turn typed at the terminal after the
+    // Hub's turn came and went unseen: a turn seen to start uses it up, an idle shell ends it, and it lasts one
+    // heartbeat interval. Inside that interval the two cases cannot be told apart, and the turn is taken for the Hub's.
+    if (applied?.delivery.kind === "message") shell.hubMessageAppliedAt = clock();
+    const hubStarted = shell.hubMessageAppliedAt !== undefined && clock() - shell.hubMessageAppliedAt <= limits.heartbeatMs;
+    const startedLocally = before !== undefined && turnStarted && !hubStarted;
+    if (turnStarted || !after.busy) delete shell.hubMessageAppliedAt;
     const answeredLocally = before?.approvalId !== undefined && before.approvalId !== after.approvalId && shell.hubAnsweredApprovalId !== before.approvalId && !shell.hubStopApplied;
     if (turnFinished || before?.approvalId !== after.approvalId) shell.hubStopApplied = false;
-    // First: what follows in this update is then already known to happen in front of somebody.
-    if (startedLocally || answeredLocally) observer.localActivity(target);
+    // The order is the order things happened in. An approval answered at the terminal belongs to the turn that
+    // was running, so it is marked before that turn's finish is offered. A turn that starts in this update started
+    // after the one it replaced ended, so its mark comes after that finish and before what the new turn waits for.
+    if (answeredLocally) observer.localActivity(target);
+    if (turnFinished) observer.transition({ type: "turn-finished", ...target });
+    if (startedLocally) observer.localActivity(target);
     const waiting = after.waiting;
-    // An approval is one wait per id. A question is one wait from the moment the shell starts waiting until it stops.
-    const waitingStarted = waiting !== undefined && (before?.waiting === undefined || (waiting.key !== QUESTION && waiting.key !== before.waiting.key));
+    // Each wait is announced once: an approval by its id, a question from the moment the shell starts waiting for
+    // one until it stops. A wait that follows another directly is a new wait, with a hold-back of its own.
+    const waitingStarted = waiting !== undefined && waiting.key !== before?.waiting?.key;
     if (waiting !== undefined && (waitingStarted || shell.heldWaiting === waiting.key)) {
       // Held at the terminal: nobody was told, so the same wait is offered again on the next update. Offered: nobody is told twice.
       if (observer.transition({ type: waiting.type, ...target }) === "held-at-terminal") shell.heldWaiting = waiting.key;
       else delete shell.heldWaiting;
     } else delete shell.heldWaiting;
-    if (turnFinished) observer.transition({ type: "turn-finished", ...target });
   }
 
   function forMachine(machine: MachineRecord, shellId: string, method: string, input: unknown): LiveShellReply {
