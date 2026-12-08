@@ -702,10 +702,21 @@ Known limits.
 - The check bounds each note line, not how many such lines a restored history
   holds: many builder-shaped record lines are all kept out of the replay and all
   sent to the model, quoted as data.
-- A line with the system role that came with a restore is accepted, not shown
-  on replay, and sent to the model as it is. This was run with the fixture
-  provider only. It is the widest open route for text of another member to reach
-  the model unseen, and should be closed before this feature is released.
+- A line with the system role that came with a restore is kept as stored, so
+  the digests still equal the Hub's, and is never sent to a provider as a system
+  message. Where history is handed to a provider (the agent loop and chat mode)
+  it goes as a line of the user role: one fixed header saying that another
+  machine recorded it with the system role, then the text as a JSON string, cut
+  at 2000 characters. The agent server shows that line on replay; the shells do
+  not show it. Run with scripted providers only; the wrap-up request after a
+  stall and the last request of a subagent share the same builder and were not
+  driven with such a line.
+- The JSON string of such a line escapes a line feed and the other C0 controls;
+  U+2028, U+2029, U+0085, direction overrides and zero-width characters stay as
+  they are inside the quotes. The desktop application joins the replayed line to
+  the neighbouring message of the person with no separator.
+- Lines of the other roles that came with a restore are sent as they are. The
+  provenance a stored line carries is not sent to a provider.
 - A title the store derives from the first line is cleaned of control and
   format characters. A Hub title the store would replace (`New session`,
   `Untitled session`, a delegate prefix) is not kept: the restored session is
