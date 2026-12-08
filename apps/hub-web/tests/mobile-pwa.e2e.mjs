@@ -2,14 +2,19 @@
  * Real-browser test of the installable application and of the live remote-session views at phone width, against the
  * embedded web build and the deterministic two-process serve fixture. Not a Vitest case; run it with Bun:
  *
- *   KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs [--cells=en-375,en-320,ru-375,en-desktop] [--out=<dir>] [--shots=<dir>]
+ *   KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs [--cells=en-375,en-320,ru-375,ru-320,en-desktop] [--out=<dir>] [--shots=<dir>]
  *
  * Cells are <language>-<size>: en or ru, and 320 (320x568, touch), 375 (375x812, touch) or desktop (1366x900); the
- * default is en-375. Each cell gets its own fixtures and browser profiles and runs the same seventeen steps (the last
- * seven are the session library, on a second Hub process with per-person sign-in); a control is
+ * default is en-375. Each cell gets its own fixtures and browser profiles and runs the same twenty-three steps (steps
+ * 11 to 17 are the session library and steps 18 to 23 the notifications page and the push handlers of the service
+ * worker, both on a second Hub process with per-person sign-in); a control is
  * found by the words of the cell's language. Every step is checked against Hub records, files and processes of the
  * fixture machine, not only against the page. The script prints one JSON line per cell and exits non-zero when any
  * assertion fails.
+ *
+ * Step 20 asks the browser's own push service for a subscription, so it needs that service to be reachable. Where it
+ * is not, and for what no script can do (a real click on a system notification, a hidden page in a headless browser),
+ * the cell records the fact under `notProven` with the reason and does not fail.
  *
  * Evidence and screenshots go to --out / --shots; without --out a new temporary directory is made and its path is
  * printed. Nothing printed, and nothing in the evidence file or the screenshots, holds a token, a cookie or an
@@ -33,7 +38,9 @@ import {
   parseOptions,
   phrase,
   processesWith,
+  pushContract,
   releaseEach,
+  root,
   signIn,
   startFixture,
   startLibraryFixture,
@@ -53,6 +60,15 @@ const ARCHIVE_PAGE = 200;
 /** The least width at which the project name in the header still tells projects apart. */
 const MIN_PROJECT_NAME = 60;
 const PROFILE = "remote-restricted";
+/** The page reports presence this often (PRESENCE_INTERVAL_MS in src/features/push/presence.ts). */
+const PRESENCE_INTERVAL = 20000;
+/** The fixed texts of the service worker template, by language and message type: what a notification may show. */
+const WORKER_TEXTS = (() => {
+  const template = readFileSync(path.join(root, "apps/hub-web/public/sw.js"), "utf8");
+  const table = /^const TEXTS = (\{\n[\s\S]*?\n\});$/m.exec(template);
+  if (!table) throw new Error("apps/hub-web/public/sw.js holds no TEXTS table");
+  return new Function(`return (${table[1]});`)();
+})();
 /** The navigation toggle is labelled in the component, not in a catalog (apps/hub-web/src/app/App.tsx). */
 const OPEN_NAVIGATION = { en: "Open navigation", ru: "Открыть навигацию" };
 /** A document long enough to scroll its reader on every viewport of this script. */
@@ -87,6 +103,12 @@ const STEPS = [
   [15, "Session library: another person's session has no visibility control and no delete"],
   [16, "Session library: no cache entry is under /hub/ and no browser store holds a session"],
   [17, "Session library: opened offline it shows the connection error with Retry, and Retry loads the list once online"],
+  [18, "Notifications: the page opens from the menu without asking for the permission, and its off state fits the screen"],
+  [19, "Notifications: with the permission denied the page says so and offers no Enable"],
+  [20, "Notifications: Enable subscribes this browser and the Hub lists the device; another device is revoked; Disable removes this one from the Hub and the browser"],
+  [21, "Notifications: a push delivered to the installed worker shows the fixed text of its type and language, with its tag and target"],
+  [22, "Notifications: a click leads the page to the target, and presence is reported only while a live view is open"],
+  [23, "Notifications: the caches still hold only the shell, and no cache or browser store holds anything of a subscription"],
 ];
 
 class StepFailure extends Error {}
@@ -96,8 +118,9 @@ async function runCell(id) {
   const viewport = viewports[size];
   if (!Object.hasOwn(OPEN_NAVIGATION, lang) || !viewport) throw new Error(`unknown cell ${id}: expected <en|ru>-<320|375|desktop>, for example en-375`);
   const narrow = size !== "desktop";
-  const { remote: L, common: C, library: Lib } = await dictionaries(lang);
-  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: { library: {} }, consoleErrors: [], refusals: [], notReleased: [] };
+  const { remote: L, common: C, library: Lib, push: P } = await dictionaries(lang);
+  const { PUSH_MESSAGE_TYPES, pushClickTarget, pushConfigPath, pushPresencePath, pushSubscriptionsPath } = await pushContract();
+  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: { library: {}, push: {} }, notProven: [], consoleErrors: [], refusals: [], notReleased: [] };
   const steps = new Map(STEPS.map(([n, title]) => [n, { step: n, title, status: "not-run", assertions: [], screenshots: [] }]));
   cell.steps = [...steps.values()];
   let current = steps.get(1);
@@ -110,6 +133,11 @@ async function runCell(id) {
   /** A layout or size assertion: its failure fails the step and the cell, and the behaviour is still exercised. */
   const expect = (name, ok, detail) => {
     current.assertions.push({ name, ok: !!ok, ...(detail === undefined ? {} : { detail }) });
+  };
+  /** What this run could not show, with the reason: recorded, printed, and not a failure. */
+  const notProven = (what, reason) => {
+    cell.notProven.push({ step: current.step, what, reason });
+    console.error(`[${id}] step ${current.step}: NOT PROVEN: ${what}: ${reason}`);
   };
 
   // Acquired inside the try, one after another: whatever was acquired when a later step throws is released below.
@@ -137,7 +165,13 @@ async function runCell(id) {
     const projectPath = `/hub/v2/projects/${fixture.projectId}`;
     const page = context.pages()[0] ?? (await context.newPage());
     const anonymous = (url) => new URL(url).pathname.replace(/[0-9a-f-]{36}|[0-9a-f]{64}/g, ":id");
-    const watch = (watched) => {
+    /** Every presence report a page sent, by the sign-in of its Hub: [milliseconds since the cell started, body]. */
+    const presence = { shared: [], personal: [] };
+    const cellStart = Date.now();
+    const watch = (watched, signIn) => {
+      watched.on("request", (request) => {
+        if (new URL(request.url()).pathname === pushPresencePath()) presence[signIn].push({ at: Date.now() - cellStart, body: request.postData() });
+      });
       watched.on("pageerror", (error) => cell.consoleErrors.push(String(error).slice(0, 200)));
       watched.on("console", (message) => {
         if (message.type() === "error") cell.consoleErrors.push(message.text().slice(0, 200));
@@ -146,7 +180,7 @@ async function runCell(id) {
         if (response.status() >= 400) cell.refusals.push({ path: anonymous(response.url()), method: response.request().method(), status: response.status() });
       });
     };
-    watch(page);
+    watch(page, "shared");
     activePage = page;
 
     /** Every pointer and keyboard action goes through here: the control is measured before it is used. */
@@ -557,7 +591,7 @@ async function runCell(id) {
     libraryContext = await library.chromium.launchPersistentContext(libraryProfileDir, { ...library.launchOptions, ...device, args: libraryBrowserArgs(libraryFixture) });
     await libraryContext.addInitScript(setLocale, lang);
     const view = libraryContext.pages()[0] ?? (await libraryContext.newPage());
-    watch(view);
+    watch(view, "personal");
     activePage = view;
     const S = libraryFixture.sessions;
     const collection = `/hub/v1/projects/${libraryFixture.projectId}/synced-sessions`;
@@ -593,17 +627,21 @@ async function runCell(id) {
       fields: await openSession.locator("textarea, input, select, [contenteditable]:not([contenteditable=false])").count(),
       send: await openSession.getByRole("button", { name: L.send, exact: true }).count(),
     });
-    /** A library screen: no horizontal scroll of the document, every control at the touch size, then the pictures. */
-    const libraryScreen = async (name, options) => {
+    /**
+     * A screen of one region of the page: no horizontal scroll of the document, every control of the region at the
+     * touch size, then the pictures. `noun` names the region in the assertions and `measures` receives the numbers.
+     */
+    const regionScreen = (region, noun, measures) => async (name, options) => {
       const scroll = await view.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
       expect(`${name}: the document has no horizontal scroll (scrollWidth <= clientWidth)`, scroll.scrollWidth <= scroll.clientWidth, scroll);
-      const sizes = await controlSizes(view, ".session-library");
+      const sizes = await controlSizes(view, region);
       const small = sizes.filter((size) => size.width < TOUCH_SIZE || size.height < TOUCH_SIZE);
-      cell.measured.library[name] = { ...scroll, controls: sizes.length, smallestWidth: Math.min(...sizes.map((size) => size.width)), smallestHeight: Math.min(...sizes.map((size) => size.height)), touchSize: TOUCH_SIZE };
-      expect(`${name}: the library shows controls to measure`, sizes.length > 0, sizes.length);
-      if (narrow) expect(`${name}: every button, link, form control and fold of the library is at least ${TOUCH_SIZE} by ${TOUCH_SIZE} CSS pixels`, small.length === 0, small.slice(0, 8));
+      measures[name] = { ...scroll, controls: sizes.length, smallestWidth: Math.min(...sizes.map((size) => size.width)), smallestHeight: Math.min(...sizes.map((size) => size.height)), touchSize: TOUCH_SIZE };
+      expect(`${name}: ${noun} shows controls to measure`, sizes.length > 0, sizes.length);
+      if (narrow) expect(`${name}: every button, link, form control and fold of ${noun} is at least ${TOUCH_SIZE} by ${TOUCH_SIZE} CSS pixels`, small.length === 0, small.slice(0, 8));
       await screen(name, options);
     };
+    const libraryScreen = regionScreen(".session-library", "the library", cell.measured.library);
 
     await view.goto(libraryFixture.origin + "/");
     await view.locator("#hub-sidebar").waitFor({ state: "attached", timeout: 30000 });
@@ -791,6 +829,286 @@ async function runCell(id) {
     expect("back online, the list was not asked for again before Retry was pressed", requestsBeforeRetry === 0, cell.measured.library.backOnline);
     check("back online, the list is loaded and the error is gone", (await rows.count()) === 3 && (await retry.count()) === 0, { rows: await rows.count(), retry: await retry.count() });
     await libraryScreen("library-online-again");
+
+    // Steps 18 to 23: notifications. They need a person's own sign-in on an HTTPS origin, so they stay on the library
+    // Hub, which has push available by default: an HTTPS public origin and the built-in list of push services.
+    begin(18);
+    const origin = libraryFixture.origin;
+    const pushRegion = view.getByTestId("push-settings");
+    const pushHeading = pushRegion.getByRole("heading", { level: 1, name: P.title, exact: true });
+    const pushAnnouncer = view.getByTestId("push-announcer");
+    const enableButton = pushRegion.getByRole("button", { name: P.enable, exact: true });
+    const nameField = pushRegion.getByLabel(P.deviceName);
+    const pushScreen = regionScreen("[data-testid=push-settings]", "the notifications page", cell.measured.push);
+    const permissionNow = () => view.evaluate(() => window.Notification.permission);
+    const devicesOnHub = async () => (await stored(pushSubscriptionsPath())).body.subscriptions;
+    /** What the browser holds: the origin and digest of its subscription for the evidence, the rest for this script only. */
+    const browserSubscription = () => view.evaluate(async () => {
+      const subscription = await (await window.navigator.serviceWorker.getRegistration()).pushManager.getSubscription();
+      if (!subscription) return null;
+      const hash = await window.crypto.subtle.digest("SHA-256", new window.TextEncoder().encode(subscription.endpoint));
+      const keys = subscription.toJSON().keys ?? {};
+      return { serviceOrigin: new URL(subscription.endpoint).origin, digest: Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join(""), secrets: [subscription.endpoint, keys.p256dh, keys.auth].filter(Boolean) };
+    });
+    const openNotifications = async () => {
+      const menu = view.locator("details.workspace-preferences");
+      await ui.click(menu.locator("summary"), C.interfaceSettings);
+      await ui.click(menu.getByRole("button", { name: P.menu, exact: true }), `menu: ${P.menu}`);
+      await pushHeading.waitFor({ timeout: 20000 });
+    };
+    const reloadNotifications = async () => {
+      await view.reload({ waitUntil: "load" });
+      await pushHeading.waitFor({ timeout: 30000 });
+    };
+    // Counted in this script, not in the page: the count survives a reload and no browser store is written for it.
+    let permissionRequests = 0;
+    await libraryContext.exposeBinding("keryxJourneyPermissionRequested", () => { permissionRequests += 1; });
+    await libraryContext.addInitScript(() => {
+      const ask = window.Notification?.requestPermission;
+      if (!ask) return;
+      window.Notification.requestPermission = function requestPermission(...parameters) {
+        void window.keryxJourneyPermissionRequested();
+        return ask.apply(this, parameters);
+      };
+    });
+    await view.reload({ waitUntil: "load" });
+    await view.locator("#hub-sidebar").waitFor({ state: "attached", timeout: 30000 });
+    const browserCdp = await libraryContext.newCDPSession(view);
+    const setPermission = (setting) => browserCdp.send("Browser.setPermission", { permission: { name: "notifications" }, setting, origin });
+
+    await openNotifications();
+    const notificationsAddress = new URL(view.url());
+    check("the address names the notifications view", notificationsAddress.origin === origin && notificationsAddress.pathname === "/" && notificationsAddress.searchParams.get("view") === "notifications", { path: notificationsAddress.pathname, view: notificationsAddress.searchParams.get("view") });
+    const pushConfig = (await stored(pushConfigPath())).body;
+    cell.measured.push.config = { available: pushConfig.available, reason: pushConfig.reason ?? null, publicKey: typeof pushConfig.publicKey === "string" };
+    check("the Hub of the fixture has notifications available and gives its public key", pushConfig.available === true && typeof pushConfig.publicKey === "string", cell.measured.push.config);
+    await enableButton.waitFor({ timeout: 20000 });
+    cell.measured.push.permissionAtOpen = await permissionNow();
+    check("opening the page asked for no permission: the browser still reports `default` and nothing called the prompt", cell.measured.push.permissionAtOpen === "default" && permissionRequests === 0, { permission: cell.measured.push.permissionAtOpen, permissionRequests });
+    check("the off state says the device is off, names the device and offers Enable", (await pushRegion.getByText(P.off, { exact: true }).isVisible()) && (await nameField.isVisible()) && (await enableButton.isEnabled()));
+    check("no device is listed, on the page and on the Hub", (await pushRegion.getByText(P.empty, { exact: true }).isVisible()) && (await devicesOnHub()).length === 0 && (await browserSubscription()) === null);
+    await pushScreen("notifications-off");
+
+    // Step 19: the permission denied for the origin.
+    begin(19);
+    await setPermission("denied");
+    await reloadNotifications();
+    check("the browser reports the permission as denied", (await permissionNow()) === "denied", await permissionNow());
+    await pushRegion.getByText(P.denied, { exact: true }).waitFor({ timeout: 20000 });
+    check("the page says notifications are blocked in the browser and offers neither Enable nor a device name", (await enableButton.count()) === 0 && (await nameField.count()) === 0, { enable: await enableButton.count(), name: await nameField.count() });
+    check("the denied state asked for no permission and registered nothing", permissionRequests === 0 && (await devicesOnHub()).length === 0, { permissionRequests });
+    await screen("notifications-denied");
+
+    // Step 20: the permission granted for the origin, then Enable for real.
+    begin(20);
+    await setPermission("granted");
+    await reloadNotifications();
+    await enableButton.waitFor({ timeout: 20000 });
+    const deviceName = `Journey device ${id}`;
+    const otherName = `Other device ${"with_an_unbroken_name_".repeat(5)}`.slice(0, 100);
+    const pushNeedles = [deviceName, otherName];
+    await ui.fill(nameField, P.deviceName, deviceName);
+    check("nothing asked for the permission before Enable is pressed", permissionRequests === 0, permissionRequests);
+    await ui.click(enableButton, P.enable);
+    const failures = [P.enableBrowserFailed, P.enableFailed, P.endpointRefused, P.limitReached, P.pushUnavailable, P.individualRequired, P.permissionDismissed, P.denied];
+    const enabled = await until(async () => {
+      if ((await pushAnnouncer.textContent()) === P.enabledNotice) return { on: true };
+      const text = (await pushRegion.textContent()) ?? "";
+      const shown = failures.find((sentence) => text.includes(sentence));
+      return shown ? { on: false, shown } : null;
+    }, Boolean, 60000, "Enable finished");
+    check("pressing Enable asked the browser for the permission exactly once", permissionRequests === 1, permissionRequests);
+    cell.measured.push.enabled = enabled.on;
+    if (enabled.on) {
+      const held = await browserSubscription();
+      check("the browser holds a push subscription", !!held);
+      pushNeedles.push(...held.secrets, held.digest);
+      cell.measured.push.pushService = held.serviceOrigin;
+      const listedDevices = await stored(pushSubscriptionsPath());
+      const [device] = listedDevices.body.subscriptions;
+      check("the Hub lists one device: this browser's subscription, with the name and the language of the page", listedDevices.body.subscriptions.length === 1 && device.deviceName === deviceName && device.endpointDigest === held.digest && device.locale === lang, { devices: listedDevices.body.subscriptions.length, locale: device?.locale });
+      check("the Hub's list returns neither the endpoint nor a key of the subscription", held.secrets.every((secret) => !JSON.stringify(listedDevices.body).includes(secret)));
+      const ownRow = view.getByTestId(`push-device-${device.id}`);
+      const disableButton = ownRow.getByRole("button", { name: P.disable, exact: true });
+      await ownRow.waitFor({ timeout: 20000 });
+      check("the page lists the device, marked as this device, and says notifications are on", (await ownRow.textContent()).includes(deviceName) && (await ownRow.getByText(P.thisDevice, { exact: true }).isVisible()) && (await disableButton.isVisible()) && (await pushRegion.getByText(P.on, { exact: true }).isVisible()) && (await enableButton.count()) === 0);
+      await pushScreen("notifications-on");
+
+      // A second device of the same person, registered through the Hub route on the push service this browser uses.
+      const added = await view.evaluate(async ({ route, serviceOrigin, name, locale }) => {
+        const text = (bytes) => window.btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        const pair = await window.crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+        const body = { endpoint: `${serviceOrigin}/journey-other-device/${window.crypto.randomUUID()}`, keys: { p256dh: text(await window.crypto.subtle.exportKey("raw", pair.publicKey)), auth: text(window.crypto.getRandomValues(new Uint8Array(16))) }, deviceName: name, locale };
+        const response = await window.fetch(route, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest", "Content-Type": "application/json", "Idempotency-Key": window.crypto.randomUUID() }, body: JSON.stringify(body) });
+        return { status: response.status, id: (await response.json()).subscription?.id };
+      }, { route: pushSubscriptionsPath(), serviceOrigin: held.serviceOrigin, name: otherName, locale: lang });
+      check("the Hub registered a second device of the person", added.status === 201 && !!added.id, added.status);
+      await reloadNotifications();
+      const otherRow = view.getByTestId(`push-device-${added.id}`);
+      await otherRow.waitFor({ timeout: 20000 });
+      await ownRow.waitFor({ timeout: 20000 });
+      const revokeButton = otherRow.getByRole("button", { name: `${P.revoke}: ${otherName}`, exact: true });
+      check("after a reload this browser's device is still the one marked, and the other device has Revoke named for it", (await ownRow.getByText(P.thisDevice, { exact: true }).count()) === 1 && (await otherRow.getByText(P.thisDevice, { exact: true }).count()) === 0 && (await revokeButton.count()) === 1 && (await pushRegion.getByText(P.on, { exact: true }).isVisible()));
+      check("the reload asked for no permission and registered no further device", permissionRequests === 1 && (await devicesOnHub()).length === 2, { permissionRequests });
+      await pushScreen("notifications-two-devices");
+      await ui.click(revokeButton, P.revoke);
+      await until(() => pushAnnouncer.textContent(), (text) => text === phrase(P.revokedNotice, { name: otherName }), 20000, "the page says the other device was revoked");
+      await until(() => otherRow.count(), (count) => count === 0, 20000, "the row of the revoked device is gone");
+      const afterRevoke = await devicesOnHub();
+      check("Revoke removed the other device from the Hub and kept this one, in the Hub and in the browser", afterRevoke.length === 1 && afterRevoke[0].id === device.id && (await browserSubscription())?.digest === held.digest, afterRevoke.length);
+
+      await ui.click(disableButton, P.disable);
+      await until(() => pushAnnouncer.textContent(), (text) => text === P.disabledNotice, 20000, "the page says notifications are off");
+      check("Disable removed the device from the Hub", (await devicesOnHub()).length === 0, (await devicesOnHub()).length);
+      check("Disable removed the subscription from the browser", (await browserSubscription()) === null);
+      await enableButton.waitFor({ timeout: 20000 });
+      check("the page is back in the off state with no device listed", (await pushRegion.getByText(P.off, { exact: true }).isVisible()) && (await pushRegion.getByText(P.empty, { exact: true }).isVisible()) && (await ownRow.count()) === 0);
+      await pushScreen("notifications-off-again");
+      await reloadNotifications();
+      await enableButton.waitFor({ timeout: 20000 });
+      check("after a reload the device is still off: nothing subscribed or registered it again", (await devicesOnHub()).length === 0 && (await browserSubscription()) === null && permissionRequests === 1, { permissionRequests });
+    } else {
+      check("Enable failed in the browser, not at the Hub", enabled.shown === P.enableBrowserFailed, enabled.shown);
+      // The page shows a sentence, not the browser's error: the same call is made once more to read the error itself.
+      const refusal = await view.evaluate(async (publicKey) => {
+        const base64 = publicKey.replace(/-/g, "+").replace(/_/g, "/");
+        const key = Uint8Array.from(window.atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4)), (character) => character.charCodeAt(0));
+        const registration = await window.navigator.serviceWorker.getRegistration();
+        try {
+          await (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })).unsubscribe();
+          return "the second call succeeded";
+        } catch (error) {
+          return `${error.name}: ${error.message}`;
+        }
+      }, pushConfig.publicKey);
+      notProven("a real push subscription, the device in the list, Revoke and Disable", `the browser could not subscribe with its push service: ${refusal}`);
+      check("a failed Enable leaves the device off: Enable is offered again, the Hub lists nothing and the browser holds nothing", (await enableButton.isEnabled()) && (await devicesOnHub()).length === 0 && (await browserSubscription()) === null);
+      await pushScreen("notifications-enable-failed");
+    }
+
+    // Step 21: push messages delivered to the installed worker by the browser itself, with no push service involved.
+    begin(21);
+    const registrations = [];
+    browserCdp.on("ServiceWorker.workerRegistrationUpdated", (event) => registrations.push(...event.registrations));
+    await browserCdp.send("ServiceWorker.enable");
+    const registration = await until(() => registrations.findLast((entry) => entry.scopeURL === origin + "/" && !entry.isDeleted), Boolean, 15000, "the browser names the worker registration of the origin");
+    const shownNotifications = () => view.evaluate(async () => (await (await window.navigator.serviceWorker.getRegistration()).getNotifications()).map((notification) => ({ title: notification.title, body: notification.body, tag: notification.tag, renotify: notification.renotify, data: notification.data, icon: notification.icon })));
+    const closeNotifications = async () => {
+      await view.evaluate(async () => { for (const notification of await (await window.navigator.serviceWorker.getRegistration()).getNotifications()) notification.close(); });
+      await until(shownNotifications, (list) => list.length === 0, 10000, "no notification is shown");
+    };
+    /** Delivers one push message and resolves with every notification the worker shows for it. */
+    const deliver = async (data) => {
+      await closeNotifications();
+      await browserCdp.send("ServiceWorker.deliverPushMessage", { origin, registrationId: registration.registrationId, data });
+      await until(shownNotifications, (list) => list.length > 0, 15000, "the worker showed a notification");
+      // A second notification for the same message would come right after the first.
+      await view.waitForTimeout(300);
+      return shownNotifications();
+    };
+    check("the permission is granted, so the worker may show a notification", (await permissionNow()) === "granted", await permissionNow());
+    cell.measured.push.notifications = [];
+    const pushMessages = PUSH_MESSAGE_TYPES.map((type, index) => {
+      const kind = index % 2 === 0 ? "shell" : "session";
+      return { v: 1, type, kind, projectId: libraryFixture.projectId, id: `journey-${kind}-${index + 1}`, lang };
+    });
+    pushNeedles.push(...pushMessages.map((message) => message.id));
+    for (const message of pushMessages) {
+      const shown = await deliver(JSON.stringify(message));
+      const [title, body] = WORKER_TEXTS[lang][message.type];
+      const [first] = shown;
+      cell.measured.push.notifications.push({ type: message.type, shown: shown.length, title: first.title, body: first.body, tag: first.tag });
+      expect(`${message.type}: one notification with the title and body of the worker's table for ${lang}`, shown.length === 1 && first.title === title && first.body === body, { shown: shown.length, title: first.title, body: first.body });
+      expect(`${message.type}: the tag names the type, the kind and the session, and the icon is the application's`, first.tag === `${message.type}:${message.kind}:${message.id}` && first.icon === origin + "/icon-192.png", { tag: first.tag, icon: first.icon && new URL(first.icon).pathname });
+      expect(`${message.type}: a repeat with the same tag alerts again (renotify)`, first.renotify === true, first.renotify);
+      expect(`${message.type}: the click target is the one the contract gives`, first.data === pushClickTarget(message), first.data);
+      expect(`${message.type}: neither the title nor the body holds an identifier of the message`, [message.projectId, message.id].every((identifier) => !(first.title + first.body).includes(identifier)));
+    }
+    expect("the four types show four different titles and four different bodies", new Set(cell.measured.push.notifications.map((entry) => entry.title)).size === 4 && new Set(cell.measured.push.notifications.map((entry) => entry.body)).size === 4);
+    const malformed = [
+      ["a message that is not JSON", "not json {", "en"],
+      ["a message with a path-like session id", JSON.stringify({ ...pushMessages[0], id: "../journey" }), lang],
+    ];
+    for (const [label, data, language] of malformed) {
+      const shown = await deliver(data);
+      const [title, body] = WORKER_TEXTS[language].generic;
+      const [first] = shown;
+      cell.measured.push.notifications.push({ type: label, shown: shown.length, title: first.title, body: first.body, tag: first.tag });
+      expect(`${label} shows one generic notification that opens the root`, shown.length === 1 && first.title === title && first.body === body && first.tag === "keryx-hub:generic" && first.data === "/", first);
+    }
+    await closeNotifications();
+
+    // Step 22: the click, then presence. A click on a system notification is outside what a script can reach.
+    begin(22);
+    const clickMessage = { v: 1, type: "question-waiting", kind: "shell", projectId: libraryFixture.projectId, id: "journey-shell-click", lang };
+    pushNeedles.push(clickMessage.id);
+    const clickTarget = pushClickTarget(clickMessage);
+    const [toClick] = await deliver(JSON.stringify(clickMessage));
+    const reportsBeforeLiveView = presence.personal.length;
+    expect("through the library and the notifications page, the per-person page reported no presence", reportsBeforeLiveView === 0, presence.personal.slice(0, 3));
+    expect("the page of the shared sign-in reported no presence, with a session open for minutes", presence.shared.length === 0, presence.shared.length);
+    const installedWorker = libraryContext.serviceWorkers().find((entry) => entry.url() === origin + "/sw.js");
+    let landed = false;
+    if (installedWorker) {
+      const dispatched = await installedWorker.evaluate(async (tag) => {
+        const [notification] = await globalThis.registration.getNotifications({ tag });
+        if (!notification) return { found: false };
+        const event = new globalThis.NotificationEvent("notificationclick", { notification });
+        // The browser refuses waitUntil on an event a script made, so the handler's promise is kept here instead.
+        const waited = [];
+        event.waitUntil = (promise) => { waited.push(promise); };
+        globalThis.dispatchEvent(event);
+        const [outcome] = await Promise.allSettled(waited);
+        return { found: true, trusted: event.isTrusted, handled: waited.length, outcome: outcome?.status ?? null, reason: outcome?.status === "rejected" ? String(outcome.reason).slice(0, 200) : null };
+      }, toClick.tag);
+      cell.measured.push.click = dispatched;
+      landed = await until(() => view.url(), (url) => url === origin + clickTarget, 15000, "the page went to the click target").then(() => true, () => false);
+      expect("a notificationclick made by a script in the worker is handled once and the open page ends at the click target", dispatched.found && dispatched.handled === 1 && landed, { ...dispatched, landed });
+      expect("the clicked notification is closed", (await shownNotifications().catch(() => [{ tag: toClick.tag }])).every((notification) => notification.tag !== toClick.tag));
+      notProven("a real click on a system notification", `no automation interface dispatches a trusted notificationclick, so the event was made by a script in the worker (isTrusted ${dispatched.trusted}); the handler closed the notification and navigated the open page, and its promise ended ${dispatched.outcome}${dispatched.reason ? ` (${dispatched.reason})` : ""}: focusing a window and opening a new one need a real click and are covered by src/hub/push/service-worker.test.ts only`);
+    } else {
+      notProven("the click on a notification", "the browser library holds no handle of the service worker to dispatch an event in; covered by src/hub/push/service-worker.test.ts only");
+    }
+    if (!landed) await view.goto(origin + clickTarget);
+    // The target is the view of a live shell. The fixture has no machine, so the shell is not there, and the view
+    // that would show it is still the open view: it is what reports presence.
+    const firstReport = await until(() => presence.personal[reportsBeforeLiveView], Boolean, 15000, "the live shell view reported presence");
+    expect("the open live shell view reports presence for its project and shell", JSON.stringify(JSON.parse(firstReport.body)) === JSON.stringify({ projectId: clickMessage.projectId, kind: "shell", id: clickMessage.id }));
+    await view.waitForTimeout(500);
+    expect("the Hub accepted the presence report", cell.refusals.every((refusal) => refusal.path !== pushPresencePath()), cell.refusals.filter((refusal) => refusal.path === pushPresencePath()));
+    await screen("notification-target-live-shell", { fullPage: false });
+    await ui.click(view.getByRole("button", { name: L.chatBackToSessions }), L.chatBackToSessions);
+    await until(() => new URL(view.url()).searchParams.get("shell"), (shell) => shell === null, 15000, "the live shell view closed");
+    const reportsWhenLeft = presence.personal.length;
+    await view.waitForTimeout(PRESENCE_INTERVAL + 2000);
+    cell.measured.push.presence = { beforeLiveView: reportsBeforeLiveView, whileOpen: reportsWhenLeft - reportsBeforeLiveView, afterLeaving: presence.personal.length - reportsWhenLeft, waitedAfterLeaving: PRESENCE_INTERVAL + 2000, sharedSignIn: presence.shared.length };
+    expect(`after the live shell view closed, no presence is reported for longer than one interval (${PRESENCE_INTERVAL / 1000} s)`, presence.personal.length === reportsWhenLeft, cell.measured.push.presence);
+    notProven("presence stops while the page is hidden", `the headless browser keeps every page visible (document.visibilityState is ${await view.evaluate(() => document.visibilityState)}; another tab in front or a minimised window does not change it); covered by tests/push-presence.case.tsx only`);
+    notProven("presence from the view of a Hub-started session under a per-person sign-in", "neither fixture has a per-person sign-in together with a machine; covered by tests/push-presence.case.tsx only");
+
+    // Step 23: what the browser keeps after the push steps.
+    begin(23);
+    await openNotifications();
+    await enableButton.waitFor({ timeout: 20000 });
+    const servedByLibrary = await view.evaluate(async () => (await window.fetch("/sw.js", { cache: "no-store" })).text());
+    const libraryShell = Object.fromEntries(JSON.parse(/^const SHELL = (\[.*\]);$/m.exec(servedByLibrary)[1]));
+    const pushCaches = await readCaches([...pushNeedles, ...libraryTexts], view);
+    check("one cache holds exactly the paths of the shell list", new Set(pushCaches.map((entry) => entry.cache)).size === 1 && pushCaches.length === Object.keys(libraryShell).length && pushCaches.every((entry) => entry.origin && Object.hasOwn(libraryShell, entry.path)), { entries: pushCaches.length, shell: Object.keys(libraryShell).length });
+    check("every cached body has the content digest the worker script names for its path", pushCaches.every((entry) => entry.digest === libraryShell[entry.path]), pushCaches.filter((entry) => entry.digest !== libraryShell[entry.path]).map((entry) => entry.path));
+    check("no cache entry is under /hub/", pushCaches.every((entry) => !entry.path.startsWith("/hub/")));
+    check("no cached body holds a subscription endpoint or key, a device name, an identifier of a push message or session text", pushCaches.every((entry) => entry.found === 0), pushCaches.filter((entry) => entry.found).map((entry) => entry.path));
+    const pushStores = await view.evaluate(async (texts) => {
+      const dump = (storage) => Object.keys(storage).map((key) => key + "\n" + storage.getItem(key)).join("\n");
+      const kept = dump(window.localStorage) + "\n" + dump(window.sessionStorage);
+      return { localKeys: Object.keys(window.localStorage), sessionKeys: Object.keys(window.sessionStorage), found: texts.filter((text) => kept.includes(text)).length, databases: (await window.indexedDB.databases()).map((database) => database.name) };
+    }, pushNeedles);
+    check("localStorage and sessionStorage hold nothing of a subscription, a device or a push message", pushStores.found === 0 && [...pushStores.localKeys, ...pushStores.sessionKeys].every((key) => !/push|subscri|notif|device/i.test(key)), { localKeys: pushStores.localKeys, sessionKeys: pushStores.sessionKeys });
+    check("the page opened no IndexedDB database", pushStores.databases.length === 0, pushStores.databases);
+    await closeNotifications();
+    check("at the end no device is registered, the browser holds no subscription and no notification is shown", (await devicesOnHub()).length === 0 && (await browserSubscription()) === null && (await shownNotifications()).length === 0);
+    cell.measured.push.stores = { cacheEntries: pushCaches.length, needles: pushNeedles.length, localKeys: pushStores.localKeys, sessionKeys: pushStores.sessionKeys, databases: pushStores.databases };
+    cell.measured.push.permissionRequests = permissionRequests;
+    await browserCdp.detach();
     current.status = current.assertions.every((a) => a.ok) ? "passed" : "failed";
   } catch (error) {
     current.status = "failed";
@@ -836,6 +1154,7 @@ for (const id of cellIds) {
     steps: cell.steps.map((step) => [step.step, step.status, ...(step.status === "passed" ? [] : [step.error ?? step.assertions.filter((a) => !a.ok).map((a) => a.name).join("; ")])]),
     smallestTarget: cell.smallestTarget,
     measured: cell.measured,
+    notProven: cell.notProven,
     cacheEntries: cell.cacheEntries ?? null,
     notReleased: cell.notReleased,
   }));

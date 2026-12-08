@@ -5,7 +5,11 @@
  * Policy: an allowlist. The worker only ever answers a same-origin GET for a path of the
  * application shell it was built with, and it writes to a cache only while installing.
  * Every other request (API, MCP, health, WebSocket, any other method or origin, any other
- * path) is not answered here and goes to the network exactly as without a worker. */
+ * path) is not answered here and goes to the network exactly as without a worker.
+ *
+ * Push: a message is only ever a pointer ({ v, type, kind, projectId, id, lang }). The text shown comes
+ * from the fixed table below, never from the message; the identifiers only build the tag and the
+ * same-origin target. The push and click handlers make no request and use no storage. */
 const CACHE_NAME = "__CACHE_NAME__";
 // The shell of this build: [path, SHA-256 (hex) of the bytes the Hub serves at that path].
 const SHELL = "__SHELL_ASSETS__";
@@ -74,5 +78,110 @@ self.addEventListener("fetch", (event) => {
   }
   event.respondWith(
     (async () => (await fromCache()) || fetch(request))(),
+  );
+});
+
+// Fixed notification texts: [title, body] per language and message type. Nothing from a message is shown.
+const TEXTS = {
+  en: {
+    "approval-waiting": ["Approval needed", "A session is waiting for your approval"],
+    "question-waiting": ["Answer needed", "A session is waiting for your answer at the machine"],
+    "turn-finished": ["Turn finished", "A session has finished its turn"],
+    "share-lost": ["Share lost", "A shared session lost its connection to the Hub"],
+    generic: ["Keryx Hub", "Open the Hub to see what needs attention"],
+  },
+  ru: {
+    "approval-waiting": ["Нужно подтверждение", "Сессия ждёт вашего подтверждения"],
+    "question-waiting": ["Нужен ответ", "Сессия ждёт вашего ответа на машине"],
+    "turn-finished": ["Ход завершён", "Сессия завершила ход"],
+    "share-lost": ["Связь потеряна", "Общая сессия потеряла связь с Hub"],
+    generic: ["Keryx Hub", "Откройте Hub, чтобы увидеть, что требует внимания"],
+  },
+};
+const ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
+const isId = (value) => typeof value === "string" && ID_PATTERN.test(value);
+const hasText = (lang, type) => Object.prototype.hasOwnProperty.call(TEXTS[lang], type) && type !== "generic";
+
+// The notification for a push message; any message that is not exactly the contract gives the generic one.
+function describePush(message) {
+  const lang = message && message.lang === "ru" ? "ru" : "en";
+  const generic = { texts: TEXTS[lang].generic, tag: "keryx-hub:generic", target: "/" };
+  if (!message || typeof message !== "object" || message.v !== 1) return generic;
+  const { type, kind, projectId, id } = message;
+  if (typeof type !== "string" || !hasText(lang, type)) return generic;
+  if ((kind !== "shell" && kind !== "session") || !isId(projectId) || !isId(id)) return generic;
+  const base = "/?project=" + encodeURIComponent(projectId) + "&view=sessions";
+  const target = type === "share-lost" ? base : base + "&" + kind + "=" + encodeURIComponent(id);
+  return { texts: TEXTS[lang][type], tag: type + ":" + kind + ":" + id, target };
+}
+
+self.addEventListener("push", (event) => {
+  let shown;
+  try {
+    shown = describePush(event.data ? event.data.json() : null);
+  } catch {
+    shown = describePush(null);
+  }
+  event.waitUntil(
+    // The tag keeps one entry per event and session in the tray. Without renotify a repeat of the same
+    // event would replace that entry with no sound or vibration, so the person would not learn of it.
+    self.registration.showNotification(shown.texts[0], { body: shown.texts[1], tag: shown.tag, renotify: true, data: shown.target, icon: "/icon-192.png" }),
+  );
+});
+
+// The path the application is served under: the scope of this worker's registration.
+function basePath() {
+  try {
+    return new URL(self.registration.scope).pathname;
+  } catch {
+    return "/";
+  }
+}
+
+// A target is an address of the application on this worker's origin; anything else opens the application's root.
+// The decision is made on the parsed address: a parser drops tabs and line breaks and reads a backslash as a
+// slash, so the text alone does not say where an address leads. What is returned is a whole address with the
+// origin in it, because a window parses its target again and would read a bare path that begins with two
+// slashes as another site. Such a path is refused as well.
+function safeTarget(data) {
+  const origin = self.location.origin;
+  const base = basePath();
+  const root = origin + base;
+  if (typeof data !== "string") return root;
+  try {
+    const url = new URL(data, origin);
+    if (url.origin !== origin || !url.pathname.startsWith(base) || url.pathname.startsWith("//")) return root;
+    return origin + url.pathname + url.search;
+  } catch {
+    return root;
+  }
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = safeTarget(event.notification.data);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const own = windows.find((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch {
+          return false;
+        }
+      });
+      // Only a window that can be navigated can show the target. One that cannot, or that refuses the
+      // navigation or the focus, is left as it is and not brought forward: the target opens in a new window.
+      if (own && typeof own.navigate === "function") {
+        try {
+          await own.navigate(target);
+          await own.focus();
+          return;
+        } catch {
+          // Falls through to a new window.
+        }
+      }
+      await self.clients.openWindow(target);
+    })(),
   );
 });

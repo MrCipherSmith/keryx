@@ -646,6 +646,144 @@ them from the cache must require `approval` to be `accepted`.
 - Answering an approval always happens inside the authenticated application,
   never from a notification action.
 
+Delivery state: phase P5 implements this section in a pull request into the
+package branch. It is not merged and not released. The wire contract is in
+[protocol.md](protocol.md), section "Push notifications". The requirements above
+and AC-21 to AC-23 are unchanged. The decisions below fill what the section left
+open; they describe what P5 does.
+
+- Recipients. A live shell has no owner in the Hub, so "a session the principal
+  may control" is read as: every person who holds a subscription, whose role,
+  read from the roles file each time a trigger fires, is operator, and who can
+  open the project. A reviewer, a person removed from the roles file, a shared
+  token and an agent receive nothing. The rows of a person who can no longer sign
+  in are skipped at that moment and are not removed. Narrowing a push to the owner of the
+  session needs the link between a live shell and its Hub session that P6b
+  builds.
+- Endpoint policy. The endpoint comes from the browser, so it is an address the
+  Hub is asked to call. Only `https`, the default port, no user information, and
+  an allowed host are accepted, at subscribe time and again at send time. A known
+  push service host is allowed with every host under it. An entry the
+  administrator added is allowed as that host only when it is a plain name, and
+  as every host under the suffix, not the suffix itself, when it is written
+  `*.suffix`. An endpoint is at most 2048 characters (`PUSH_ENDPOINT_MAX_LENGTH`);
+  a longer one is refused like any other address outside the policy. The Hub
+  stores the endpoint in its parsed form without a fragment, and `endpointDigest`
+  is the SHA-256 of that form, so one address is one subscription. Redirects are
+  not followed.
+- Local activity. The live-share protocol carries no input time, so the Hub
+  infers it. A turn is the terminal's turn id. A turn that starts with no
+  Hub-delivered message waiting to start it, and an approval that disappears with
+  no Hub-delivered answer, were done at the terminal. A queued turn that starts
+  with no such message counts as started at the terminal; the turn it replaced
+  ended first, so that turn's `turn-finished` is sent before the mark, unless its
+  approval was answered at the terminal in the same update. A shell that is busy
+  with no turn id (an open overlay, a queue that is not empty, a held lease) has
+  no turn and is not activity at the terminal. Either kind of activity marks the
+  shell as locally active at that moment and holds back pushes for that shell,
+  for every recipient, until the window ends; the Hub cannot tell who sat at the
+  terminal. The mark of a message sent through the Hub ends when the turn it
+  starts is seen to start, when the shell is seen idle, and 15 seconds (one
+  heartbeat interval) after the terminal took the message; a terminal may name
+  the turn one update after it takes the message. Inside that time a turn typed
+  at the terminal after an unseen Hub turn, in a shell that stayed busy, is taken
+  for the Hub's. A stop sent through the
+  Hub that ends a pending approval counts as a Hub-delivered answer, not as
+  activity at the terminal. A session started from the Hub has no terminal.
+- Hold-back and what follows it. An approval or a question that is still waiting
+  when the hold-back at the terminal ends is announced then, once, on the shell's
+  next update. A wait that directly follows a held one is a new wait with a
+  hold-back of its own, and the held one is not announced. A `turn-finished` or
+  `share-lost` held back at the terminal is dropped. A push held back because a person's own page shows the session is not
+  announced to that person later.
+- Presence in a Hub page. The page reports presence only while a session view is
+  mounted and the document is visible: at once, then every 20 seconds, and again
+  when the document becomes visible. The Hub keeps it in memory, at most 20 marks
+  for each person (beyond that the person's oldest mark is dropped). A presence
+  project id and session id are strings of 1 to 200 characters, the Hub does not
+  check that the session exists, and a reviewer may report presence.
+- Window. The hold-back window is 60 seconds by default
+  (`KERYX_HUB_PUSH_PRESENCE_SECONDS`). The accepted values are 0 and the integers
+  from 30 to 3600: the page reports every 20 seconds, so a shorter window would
+  lapse between two reports. 0 turns the hold-back off and every trigger
+  notifies.
+- One push per trigger means one per subscribed device of each recipient. An
+  unchanged repeat of a machine update sends nothing. An approval is identified by
+  its id; a shell whose first update already carries an approval counts as having
+  started waiting. When one update starts both an approval and a question, the
+  approval push is sent. An approval the Hub can answer sends `approval-waiting`
+  and one the terminal did not share (`canAnswer` false) sends `question-waiting`,
+  each once for each approval id. A plain question is one wait, from the moment
+  the shell starts waiting for it until it stops. Each wait is announced once,
+  also when it follows another wait with no other update between them (a question
+  after an approval, an approval after a question, one approval after another).
+- Question. A live shell reports one state for "waiting for the person at the
+  machine": a question, or an approval the terminal did not share with the Hub.
+  Both send `question-waiting`, and its text says the answer is needed at the
+  machine, because the Hub cannot give it.
+- Share lost. A live shell with a running turn (a turn id) that the Hub removes
+  because its heartbeat expired. A shell that is busy with no turn id, and one
+  the terminal removes itself, are not a loss. A shell's own returning poll does
+  not retire it, however long it was silent. Shells held in memory when the Hub
+  restarts are gone without a push.
+- Sessions started from the Hub. An approval request that arrives with status
+  waiting sends `approval-waiting`. A run that reaches `succeeded`, `failed` or
+  `cancelled` through a machine event sends `turn-finished`. Replayed events and
+  endings decided by the Hub send nothing.
+- No retry. A failed delivery is counted and not repeated, and nothing is kept on
+  disk; a push is a hint and the application shows the state. At most 256
+  messages wait in memory, and beyond that the oldest is dropped. At most 10
+  requests to push services are in flight at once. A subscription the push
+  service reports gone (404 or 410) is removed. A Hub stop drops the messages that
+  wait and aborts those in flight, and does not wait for a push service.
+- Key storage. The Hub's key pair is a row in the Hub database, like the
+  existing generated secret, so a Hub backup holds it. It is generated the first
+  time it is needed. Restoring an older backup, or losing the database, makes
+  every subscription useless and people enable notifications again.
+- Notification text. Fixed for each type, in English or Russian by the locale the
+  device recorded when it subscribed. That locale is the language of the web
+  application when the person pressed Enable. It has no title taken from a
+  session, no machine name and no project name. The service worker tags a
+  notification `<type>:<kind>:<id>` and sets `renotify`, so a repeat of the same
+  event for the same session alerts again instead of replacing the earlier
+  notification silently.
+- Sign-out. An explicit sign-out removes the subscription of the device first,
+  as far as the request succeeds, and waits for that at most 2 seconds. An
+  expired sign-in does not: the phone would stop notifying every 12 hours.
+- Subscription rotation. There is no `pushsubscriptionchange` handler, and
+  nothing is registered when the page opens. A browser subscription the Hub does
+  not list for this person is not shown as off: the page says the browser already
+  holds a subscription that is not registered for this account, and that
+  notifications for another account, or for a registration removed elsewhere, may
+  still arrive. It offers "Remove from this browser", which unsubscribes the
+  browser and calls no Hub route. Enable in that state does not register the held
+  subscription: the page unsubscribes it, subscribes anew and registers the new
+  one, so an endpoint never moves between people from this page. A failed Enable
+  releases only the subscription that press created. A device subscribes only
+  after a press of Enable.
+- Notifications page. A browser without the application's service worker gets a
+  sentence saying so and no Enable, before any permission prompt. The worker is
+  registered only after the page has loaded, so the page waits up to 3 seconds
+  for it before it shows the sentence, and replaces the sentence with the form
+  when a worker becomes active later. A per-person
+  sign-in whose role the Hub does not notify (a reviewer) sees one sentence
+  saying so and no Enable, and can still list and remove devices registered
+  earlier; when the browser holds a subscription the Hub does not list for that
+  person, the reviewer is told so and gets "Remove from this browser" as well.
+  Disable on the device asks the Hub first and the browser second; a browser that
+  keeps its subscription leaves the device off, and the page then shows it as a
+  subscription the browser holds. When the device list cannot be loaded and the
+  browser holds a subscription, the page says the state is not known and offers
+  "Check this device again"; the outcome is announced. Revoke and Disable
+  ask for no confirmation, and on this page a 404 on revoke is treated as done.
+
+Not proven in P5: delivery to a real phone and through any real push service,
+since the Hub tests call a local push endpoint and the browser run only
+subscribed at a real one; a real click on a system notification; any browser
+other than Chrome; and the
+limits recorded for P4a, a proxy that rewrites assets blocks service worker
+installation and the live deployment's edge has no WebSocket upgrade.
+
 ### 9.3 Desktop sessions and Telegram
 
 - The shell-profile agent server gains the same opt-in live share to the Hub

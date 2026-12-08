@@ -28,6 +28,7 @@ async function include(directory: string, allowed: (name: string) => boolean) {
 }
 const productionSource = (name: string) => name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".test-support.ts");
 await include("src/hub", productionSource);
+await include("src/hub/push", productionSource);
 await include("src/hub/remote-v2", productionSource);
 await include("src/hub/session-sync", productionSource);
 await include("src/hub/work", productionSource);

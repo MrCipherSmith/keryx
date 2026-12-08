@@ -15,6 +15,7 @@ import { useHub } from "../../app/hub-context";
 import { Markdown } from "../../components/Markdown";
 import { Button, Field, Input, Notice, Panel, Textarea } from "../../components/ui";
 import { useDraft } from "../../state/drafts";
+import { usePushPresence } from "../push/presence";
 import { Feedback, useOperator } from "./shared";
 import { ChatAction, ChatComposerFrame, ChatConversation, ChatModelPicker, ChatToolbar, ChatUsage } from "./chat-composer";
 import { ChatTranscript, type ChatTranscriptEntry } from "./session-transcript";
@@ -131,6 +132,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
 }) {
   const { scopeKey, navigate } = useHub();
   const { t } = useTranslation("remote");
+  usePushPresence(projectId, "shell", id);
   const operator = useOperator();
   const [initialDraft] = useState<LiveDraft>(() => ({ text: "", clientId: crypto.randomUUID(), attempt: null }));
   const [draft, setDraft] = useDraft(`live-shell:${scopeKey}:${projectId}:${id}`, initialDraft);

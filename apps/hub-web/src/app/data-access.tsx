@@ -7,7 +7,7 @@ import { Button } from "../components/ui";
  * src/hub/data-access-statement.test.ts pins the roles, the shared identities, that an agent credential and a bare
  * token get no session read, and the four synced* sentences (private and project-visible reads, plain-text storage);
  * the other sentences were checked by reading the Hub code and have no test. */
-export const dataAccessStatements = ["stored", "queued", "readers", "shells", "shared", "machines", "agents", "host", "syncedStored", "syncedPrivate", "syncedProject", "syncedHost"] as const;
+export const dataAccessStatements = ["stored", "queued", "readers", "shells", "shared", "machines", "agents", "host", "syncedStored", "syncedPrivate", "syncedProject", "syncedHost", "notifications"] as const;
 
 export function DataAccessStatement() {
   const { t } = useTranslation("common");

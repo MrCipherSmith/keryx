@@ -1,0 +1,496 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "535",
+  "slug": "hub-session-sync-p5-web-push-hub-keys-su",
+  "title": "Hub session sync P5: Web Push (Hub keys, subscriptions, triggers, presence suppression, service worker handlers)",
+  "status": "in-progress",
+  "createdAt": "2026-12-08T06:41:03.874Z",
+  "updatedAt": "2026-12-08T09:50:12.650Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:3ce95ffa5b8d5e5544f51333c31fb21085ae9b871416e5c51acb3d0b31ba30c0",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "docs/hub-session-sync",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the phase tasks T5-T12"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the phase tasks T5-T12"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the phase tasks T5-T12"
+    },
+    {
+      "id": "T5",
+      "title": "Hub push core: contract, Web Push crypto, keys, subscriptions, routes, sender, endpoint policy, config, packaging (AC1-AC5, AC14), tests first",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:50:26.425Z",
+            "outcome": "started",
+            "detail": "535-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Hub triggers and presence: live shells, Hub-started sessions, recipients, suppression (AC6-AC8), tests first",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:11:14.670Z",
+            "outcome": "started",
+            "detail": "535-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Service worker push and notification-click handlers (AC9), tests first",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:50:26.737Z",
+            "outcome": "started",
+            "detail": "535-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Web notifications page, presence reporting, catalogs, data access statement (AC10-AC12), tests first",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T06:50:27.091Z",
+            "outcome": "started",
+            "detail": "535-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Browser journey at 320 and 375 px in both languages; push delivered to the real worker (AC13)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Protocol, specification status, implementation plan and deployment document for P5",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Whole-project typecheck, lint, hub-web suite, bundle check, packaging test",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Review round on the pull request, fix round, independent delta review",
+      "kind": "review",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Fix: an applied Hub stop counts as a Hub answer for local-activity inference; stale test comments",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Fix: notification click opens a window when the open one cannot be focused",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-08T07:59:53.594Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-08T06:41:03.874Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-08T06:50:11.315Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-08T06:50:11.620Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-08T06:50:11.969Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-08T06:50:12.284Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-08T06:50:12.579Z",
+      "event": "task-added",
+      "detail": "T5: Hub push core: contract, Web Push crypto, keys, subscriptions, routes, sender, endpoint policy, config, packaging (AC1-AC5, AC14), tests first"
+    },
+    {
+      "at": "2026-12-08T06:50:12.872Z",
+      "event": "task-added",
+      "detail": "T6: Hub triggers and presence: live shells, Hub-started sessions, recipients, suppression (AC6-AC8), tests first"
+    },
+    {
+      "at": "2026-12-08T06:50:13.176Z",
+      "event": "task-added",
+      "detail": "T7: Service worker push and notification-click handlers (AC9), tests first"
+    },
+    {
+      "at": "2026-12-08T06:50:13.470Z",
+      "event": "task-added",
+      "detail": "T8: Web notifications page, presence reporting, catalogs, data access statement (AC10-AC12), tests first"
+    },
+    {
+      "at": "2026-12-08T06:50:13.766Z",
+      "event": "task-added",
+      "detail": "T9: Browser journey at 320 and 375 px in both languages; push delivered to the real worker (AC13)"
+    },
+    {
+      "at": "2026-12-08T06:50:14.066Z",
+      "event": "task-added",
+      "detail": "T10: Protocol, specification status, implementation plan and deployment document for P5"
+    },
+    {
+      "at": "2026-12-08T06:50:14.398Z",
+      "event": "task-added",
+      "detail": "T11: Whole-project typecheck, lint, hub-web suite, bundle check, packaging test"
+    },
+    {
+      "at": "2026-12-08T06:50:14.709Z",
+      "event": "task-added",
+      "detail": "T12: Review round on the pull request, fix round, independent delta review"
+    },
+    {
+      "at": "2026-12-08T06:50:15.322Z",
+      "event": "frozen",
+      "detail": "14 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-08T06:50:15.612Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-08T06:50:26.425Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 535-T5"
+    },
+    {
+      "at": "2026-12-08T06:50:26.737Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 535-T7"
+    },
+    {
+      "at": "2026-12-08T06:50:27.091Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 535-T8"
+    },
+    {
+      "at": "2026-12-08T06:54:32.401Z",
+      "event": "task-done",
+      "detail": "T7: Service worker push and notification-click handlers (AC9), tests first"
+    },
+    {
+      "at": "2026-12-08T07:08:41.215Z",
+      "event": "task-done",
+      "detail": "T8: Web notifications page, presence reporting, catalogs, data access statement (AC10-AC12), tests first"
+    },
+    {
+      "at": "2026-12-08T07:11:14.027Z",
+      "event": "task-done",
+      "detail": "T5: Hub push core: contract, Web Push crypto, keys, subscriptions, routes, sender, endpoint policy, config, packaging (AC1-AC5, AC14), tests first"
+    },
+    {
+      "at": "2026-12-08T07:11:14.670Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 535-T6"
+    },
+    {
+      "at": "2026-12-08T07:16:21.414Z",
+      "event": "task-done",
+      "detail": "T10: Protocol, specification status, implementation plan and deployment document for P5"
+    },
+    {
+      "at": "2026-12-08T07:33:31.658Z",
+      "event": "task-done",
+      "detail": "T6: Hub triggers and presence: live shells, Hub-started sessions, recipients, suppression (AC6-AC8), tests first"
+    },
+    {
+      "at": "2026-12-08T07:33:32.014Z",
+      "event": "ac-updated",
+      "detail": "AC6: \"For a live shell each trigger of specification section 9.2 — starts waiting for an approval, starts waiting for a question, a turn finishes, the share is lost by heartbeat expiry while a turn is running — produces exactly one push per subscribed device of every person who may control the session, and none for a reviewer, a person removed from the roles file or a person of another project scope; an unchanged repeated update, a shell the terminal removes itself and an idle shell that expires produce none; the decrypted payload has exactly the keys `v`, `type`, `kind`, `projectId`, `id`, `lang` and contains neither the session title nor any message, preview, approval or machine text of the fixture (specification AC-22). [verify: exec `bun test src/hub/push/live-shell-triggers.http.test.ts`]\" -> \"For a live shell each trigger of specification section 9.2 — starts waiting for an approval, starts waiting for a question, a turn finishes, the share is lost by heartbeat expiry while a turn is running — produces exactly one push per subscribed device of every person who may control the session, and none for a reviewer or a person removed from the roles file; a person whose principal carries a project list without the project gets none, proven on the recipient rule alone because a per-person sign-in in this Hub never carries a project list; an unchanged repeated update, a shell the terminal removes itself and an idle shell that expires produce none; the decrypted payload has exactly the keys `v`, `type`, `kind`, `projectId`, `id`, `lang` and contains neither the session title nor any message, preview, approval or machine text of the fixture (specification AC-22). [verify: exec `bun test src/hub/push/live-shell-triggers.http.test.ts src/hub/push/notifier.test.ts`]\" (A per-person sign-in cannot be narrowed to a project list in this Hub, so the project-scope clause has no end-to-end path; it is proven on the recipient rule)"
+    },
+    {
+      "at": "2026-12-08T07:33:32.443Z",
+      "event": "task-added",
+      "detail": "T13: Fix: an applied Hub stop counts as a Hub answer for local-activity inference; stale test comments"
+    },
+    {
+      "at": "2026-12-08T07:36:34.832Z",
+      "event": "task-done",
+      "detail": "T13: Fix: an applied Hub stop counts as a Hub answer for local-activity inference; stale test comments"
+    },
+    {
+      "at": "2026-12-08T07:58:28.309Z",
+      "event": "task-done",
+      "detail": "T9: Browser journey at 320 and 375 px in both languages; push delivered to the real worker (AC13)"
+    },
+    {
+      "at": "2026-12-08T07:58:28.629Z",
+      "event": "task-added",
+      "detail": "T14: Fix: notification click opens a window when the open one cannot be focused"
+    },
+    {
+      "at": "2026-12-08T07:59:53.594Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-08T08:00:40.761Z",
+      "event": "task-done",
+      "detail": "T14: Fix: notification click opens a window when the open one cannot be focused"
+    },
+    {
+      "at": "2026-12-08T08:12:08.319Z",
+      "event": "task-done",
+      "detail": "T11: Whole-project typecheck, lint, hub-web suite, bundle check, packaging test"
+    },
+    {
+      "at": "2026-12-08T09:50:12.650Z",
+      "event": "task-done",
+      "detail": "T12: Review round on the pull request, fix round, independent delta review"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/subscriptions.http.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/delivery.http.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/keys.http.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/web-push.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/endpoint-policy.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/live-shell-triggers.http.test.ts src/hub/push/notifier.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/session-triggers.network.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/hub/push/presence.http.test.ts"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/hub/web-pwa.test.ts src/hub/push/service-worker.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun run --cwd apps/hub-web test -- tests/push-settings.case.tsx tests/push-settings-shell.case.tsx"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "bun run --cwd apps/hub-web test -- tests/push-presence.case.tsx"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "bun run --cwd apps/hub-web test -- tests/localization.case.ts tests/data-access.case.tsx && bun scripts/build-hub-web.ts --check"
+    },
+    "AC13": {
+      "kind": "judged"
+    },
+    "AC14": {
+      "kind": "exec",
+      "check": "bun test scripts/package-team-hub.test.ts src/hub/session-sync/migration.test.ts src/hub/push/config.test.ts"
+    }
+  }
+}

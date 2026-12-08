@@ -12,7 +12,8 @@ export type Tab =
   | "library"
   | "runs"
   | "work"
-  | "tokens";
+  | "tokens"
+  | "notifications";
 export type HubLocation = {
   projectId: string | null;
   tab: Tab;
@@ -43,7 +44,7 @@ export const tabs: Tab[] = [
   "work",
 ];
 /** Pages reached from the person's settings menu, not from the sidebar list. */
-const menuTabs: Tab[] = ["tokens"];
+const menuTabs: Tab[] = ["tokens", "notifications"];
 function read(): HubLocation {
   const p = new URLSearchParams(window.location.search);
   const candidate = p.get("view");
