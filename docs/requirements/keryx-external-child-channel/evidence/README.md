@@ -14,6 +14,7 @@ this lane.
 | [oq12/](oq12/) | The brief, the two messages and the three rendered prompts, every turn's final text, and `results.jsonl`. |
 | [probe/](probe/) | The probe drivers, with paths replaced by placeholders. They are not part of the build. |
 | [codex-oq14.md](codex-oq14.md) | Lane 3A: OQ-14, codex 0.169.0's sandbox beyond the workspace under `workspace-write` and `read-only`; wires in [oq14/](oq14/). |
+| [e2e-runs.md](e2e-runs.md) | Lane 4A: the first end-to-end runs of the channel with real agents and a real parent model, over an ACP driver; transcripts in [e2e/](e2e/), driver in `probe/e2e-*.ts`. |
 
 Transcripts are pinned, redacted, under
 `fixtures/external/live/<agent>/2026-12-07/`. The argv and a note for each
