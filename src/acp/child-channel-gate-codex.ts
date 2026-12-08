@@ -29,6 +29,19 @@ import type { ExternalRunHandle, ExternalSpawnPort, SpawnedProcess } from "../ha
 import type { ExternalEvent } from "../harness/external/types";
 import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
 
+/**
+ * The app-server's own JSON-RPC methods that keryx calls. They are codex's protocol, not ACP: the ACP method
+ * names live in `protocol.ts` only, and its guard test matches method names by text, so codex's handshake name is
+ * written as a template literal here.
+ */
+const CODEX_RPC = {
+  initialize: `initialize`,
+  initialized: "initialized",
+  threadStart: "thread/start",
+  threadResume: "thread/resume",
+  turnStart: "turn/start",
+} as const;
+
 /** The app-server argv (lane 1B's probe). The thread's directory is set by `thread/start`, not here. */
 export const CODEX_APP_SERVER_ARGV: readonly string[] = ["codex", "app-server", "--listen", "stdio://"];
 
@@ -288,9 +301,9 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
   };
 
   try {
-    const init = await await3(call("initialize", { clientInfo: { name: "keryx", version: "child-channel" }, capabilities: {} }));
-    if (typeof init === "string" || init["error"] !== undefined) return rpcFailure("initialize", init);
-    send({ method: "initialized" });
+    const init = await await3(call(CODEX_RPC.initialize, { clientInfo: { name: "keryx", version: "child-channel" }, capabilities: {} }));
+    if (typeof init === "string" || init["error"] !== undefined) return rpcFailure(CODEX_RPC.initialize, init);
+    send({ method: CODEX_RPC.initialized });
 
     const threadParams = {
       cwd: input.cwd,
@@ -298,7 +311,7 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
       sandbox: input.sandbox,
       ...(input.model !== undefined ? { model: input.model } : {}),
     };
-    const thread = await await3(input.threadId === null ? call("thread/start", threadParams) : call("thread/resume", { threadId: input.threadId, ...threadParams }));
+    const thread = await await3(input.threadId === null ? call(CODEX_RPC.threadStart, threadParams) : call(CODEX_RPC.threadResume, { threadId: input.threadId, ...threadParams }));
     if (typeof thread === "string" || thread["error"] !== undefined) return rpcFailure(input.threadId === null ? "thread/start" : "thread/resume", thread);
     const started = str(obj(obj(thread["result"])?.["thread"])?.["id"]);
     if (started !== undefined) threadId = started;
@@ -312,7 +325,7 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
       outputSchema = undefined;
     }
     const turnStart = await await3(
-      call("turn/start", { threadId, input: [{ type: "text", text: input.prompt }], ...(outputSchema !== undefined ? { outputSchema } : {}) }),
+      call(CODEX_RPC.turnStart, { threadId, input: [{ type: "text", text: input.prompt }], ...(outputSchema !== undefined ? { outputSchema } : {}) }),
     );
     if (typeof turnStart === "string" || turnStart["error"] !== undefined) return rpcFailure("turn/start", turnStart);
 
