@@ -84,13 +84,26 @@ async function sampleFiles(base: string, dir: string, limit: number, into: strin
   return into;
 }
 
+/** `dir` and the directories under it, up to `limit`, as paths relative to `base`. Symbolic links are not followed. */
+async function sampleDirectories(base: string, dir: string, limit: number, into: string[]): Promise<string[]> {
+  if (into.length >= limit) return into;
+  into.push(path.relative(base, dir).split(path.sep).join("/"));
+  for (const name of (await readdir(dir).catch(() => [] as string[])).sort()) {
+    const target = path.join(dir, name);
+    if (await isDirectory(target)) await sampleDirectories(base, target, limit, into);
+  }
+  return into;
+}
+
 /**
  * Whether a directory reads as what is left of a checkout of this project. All three must hold:
  * - it has entries named like the top of the project's committed tree;
  * - every other entry is something the project's ignore rules cover (installed dependencies, build output), so a
  *   directory with files of its own is never one;
  * - of the files sampled under the entries it shares with the project, at least {@link REMNANT_MIN_FILES}, and at
- *   least half, sit exactly where the committed tree has a file.
+ *   least half, sit exactly where the committed tree has a file. A removal cut off late leaves less than that, so
+ *   two thinner shapes count too: a few files that ALL sit where the committed tree has them, or no file at all and
+ *   only directories that the committed tree has.
  * A review package's own directories hold files named after findings and tools, which the second rule excludes; one
  * that mirrors project paths (a copy of the reviewed files) can still pass, which is why a remnant is only listed and
  * never removed unless asked for.
@@ -117,12 +130,21 @@ async function looksLikeCheckout(projectRoot: string, dir: string, tracked: Read
     if (stats?.isDirectory() === true) await sampleFiles(dir, target, REMNANT_SAMPLE, files);
     else if (stats?.isFile() === true) files.push(name);
   }
-  if (files.length < REMNANT_MIN_FILES) return false;
   const listed = await runGit(projectRoot, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...known]).catch(() => undefined);
   if (listed === undefined || listed.code !== 0) return false;
-  const committed = new Set(listed.stdout.split("\0"));
+  const committed = new Set(listed.stdout.split("\0").filter(file => file !== ""));
   const placed = files.filter(file => committed.has(file)).length;
-  return placed >= REMNANT_MIN_FILES && placed * 2 >= files.length;
+  if (placed >= REMNANT_MIN_FILES && placed * 2 >= files.length) return true;
+  // Little is left. Every file must then be in its committed place (one file of the directory's own is enough to
+  // say it is something else), and one of them inside a directory: a lone README.md or package.json is what many
+  // directories hold.
+  if (files.length > 0) return placed === files.length && files.some(file => file.includes("/"));
+  // Nothing but directories: each must be a directory of the committed tree, and there must be one.
+  const trees = new Set<string>();
+  for (const file of committed) for (let cut = file.lastIndexOf("/"); cut > 0; cut = file.lastIndexOf("/", cut - 1)) trees.add(file.slice(0, cut));
+  const dirs: string[] = [];
+  for (const name of known) if (await isDirectory(path.join(dir, name))) await sampleDirectories(dir, path.join(dir, name), REMNANT_SAMPLE, dirs);
+  return dirs.length > 0 && dirs.length < REMNANT_SAMPLE && dirs.every(entry => trees.has(entry)) && known.every(name => trees.has(name));
 }
 
 // Removals that were started and not finished.

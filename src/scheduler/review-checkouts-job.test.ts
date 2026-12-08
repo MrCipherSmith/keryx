@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import {
   readReviewCheckoutsEntry, readReviewCheckoutsLast, readReviewCheckoutsUnfinished, reviewCheckoutsDataDir, reviewCheckoutsEntryPath,
@@ -99,9 +99,9 @@ const claims = (): string[] => readdirSync(reviewCheckoutsDataDir(root)).filter(
 test("a day whose claimant died with no result is run again by a later process, once; a live claimant is left alone", async () => {
   await scheduleReviewCheckouts(root, {}, clock);
   const claim = path.join(reviewCheckoutsDataDir(root), "claim-2026-12-07");
-  const dead = `${JSON.stringify({ pid: 999_999, claimedAt: "2026-12-07T09:00:00.000Z" })}\n`;
+  const dead = `${JSON.stringify({ pid: 999_999, host: hostname(), claimedAt: "2026-12-07T09:00:00.000Z" })}\n`;
   writeFileSync(claim, dead);
-  expect(await readReviewCheckoutsUnfinished(root, clock)).toEqual({ day: "2026-12-07", retried: false, pid: 999_999, claimedAt: "2026-12-07T09:00:00.000Z" });
+  expect(await readReviewCheckoutsUnfinished(root, clock)).toEqual({ day: "2026-12-07", retried: false, pid: 999_999, host: hostname(), claimedAt: "2026-12-07T09:00:00.000Z" });
 
   // The claimant is alive (another serve is in the middle of the pass): nothing to do.
   expect((await runReviewCheckoutsPass(deps({ pidAlive: () => true })))[0]?.action).toBe("waiting");
@@ -119,10 +119,15 @@ test("a day whose claimant died with no result is run again by a later process, 
   expect(sweeps).toHaveLength(1);
   expect((await readReviewCheckoutsUnfinished(root, clock))?.retried).toBe(true);
 
-  // A claim that names no process is never taken over.
+  // A claim that names no process is never taken over. Nor is one from another machine, or one that names no
+  // machine: a process id says nothing about a process somewhere else.
   rmSync(`${claim}.retry`);
-  writeFileSync(claim, "{}\n");
-  expect((await runReviewCheckoutsPass(deps({ pidAlive: () => false })))[0]?.action).toBe("waiting");
+  for (const other of ["{}", JSON.stringify({ pid: 999_999, host: "another-machine" }), JSON.stringify({ pid: 999_999 })]) {
+    writeFileSync(claim, `${other}\n`);
+    expect((await runReviewCheckoutsPass(deps({ pidAlive: () => false })))[0]?.action).toBe("waiting");
+  }
+  expect(sweeps).toHaveLength(1);
+  expect(existsSync(`${claim}.retry`)).toBe(false);
 });
 
 test("a pass cut short because serve is stopping gives the day back, and the next serve runs the rest", async () => {

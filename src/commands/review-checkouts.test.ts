@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import { createFixture, fixtureGit, type Fixture } from "../worktree/test-support";
 import { findLeftoverCheckouts, removeLeftoverCheckouts } from "../review/package-checkouts";
@@ -107,14 +108,20 @@ test("the listing says so when today's scheduled pass started and has no result"
   const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
   await runReviewCheckouts(["--schedule", "daily"], deps);
   const day = new Date().toISOString().slice(0, 10);
-  writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}`), JSON.stringify({ pid: 999_999, claimedAt: `${day}T01:02:03.000Z` }));
+  writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}`), JSON.stringify({ pid: 999_999, host: hostname(), claimedAt: `${day}T01:02:03.000Z` }));
 
   lines = [];
   expect(await runReviewCheckouts([], deps)).toBe(0);
   expect(lines.at(-2)).toBe(`Today's pass started at ${day}T01:02:03.000Z and has no result: it is still running, or the keryx serve that ran it died. A serve started after that runs it again, once.`);
   lines = [];
   await runReviewCheckouts(["--json"], deps);
-  expect((JSON.parse(lines.join("\n")) as { schedule: { unfinished?: unknown } }).schedule.unfinished).toEqual({ day, retried: false, pid: 999_999, claimedAt: `${day}T01:02:03.000Z` });
+  expect((JSON.parse(lines.join("\n")) as { schedule: { unfinished?: unknown } }).schedule.unfinished).toEqual({ day, retried: false, pid: 999_999, host: hostname(), claimedAt: `${day}T01:02:03.000Z` });
+
+  writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}`), JSON.stringify({ pid: 999_999, host: "another-machine", claimedAt: `${day}T01:02:03.000Z` }));
+  lines = [];
+  await runReviewCheckouts([], deps);
+  expect(lines.at(-2)).toContain("It was started on another machine (another-machine), so a serve here cannot tell and does not run it again");
+  writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}`), JSON.stringify({ pid: 999_999, host: hostname(), claimedAt: `${day}T01:02:03.000Z` }));
 
   writeFileSync(path.join(reviewCheckoutsDataDir(fixture.main), `claim-${day}.retry`), "{}");
   lines = [];
@@ -235,9 +242,12 @@ test("what an earlier version's cut-off removal left is listed as a remnant and 
   mkdirSync(path.join(pkg, "mixed", "scripts"));
   for (const file of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(pkg, "mixed", "scripts", file), "a\n");
   writeFileSync(path.join(pkg, "mixed", "notes.md"), "x");
-  // Too little left to tell: fewer than five files in place.
+  // A few files, one of them the directory's own: something else.
   mkdirSync(path.join(pkg, "thin", "src"), { recursive: true });
-  for (const file of ["a.txt", "b.txt"]) writeFileSync(path.join(pkg, "thin", "src", file), "a\n");
+  for (const file of ["a.txt", "b.txt", "note.md"]) writeFileSync(path.join(pkg, "thin", "src", file), "a\n");
+  // Only a top-level file many directories hold.
+  mkdirSync(path.join(pkg, "lone"));
+  writeFileSync(path.join(pkg, "lone", "package.json"), "{}\n");
 
   expect(await runReviewCheckouts([], deps)).toBe(0);
   expect(lines).toEqual([
@@ -259,6 +269,34 @@ test("what an earlier version's cut-off removal left is listed as a remnant and 
   expect(await runReviewCheckouts(["--remove", "--include-remnants"], deps)).toBe(0);
   expect(lines[0]).toBe("review checkouts: removed 2, kept 0, failed 0");
   expect(existsSync(leftover) || existsSync(copy)).toBe(false);
-  expect(existsSync(path.join(pkg, "raw", "reviewer-1.json")) && existsSync(path.join(pkg, "evidence", "src", "finding-1.md")) && existsSync(path.join(pkg, "mixed", "src", "a.txt")) && existsSync(path.join(pkg, "thin", "src", "a.txt"))).toBe(true);
+  expect(existsSync(path.join(pkg, "raw", "reviewer-1.json")) && existsSync(path.join(pkg, "evidence", "src", "finding-1.md")) && existsSync(path.join(pkg, "mixed", "src", "a.txt")) && existsSync(path.join(pkg, "thin", "src", "a.txt")) && existsSync(path.join(pkg, "lone", "package.json"))).toBe(true);
   expect(existsSync(path.join(pkg, "manifest.json"))).toBe(true);
+});
+
+test("a removal cut off late leaves little, and that is still listed as a remnant", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  projectTree();
+  const pkg = path.join(fixture.main, ".metaproject", "reviews", "round-1");
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(path.join(pkg, "manifest.json"), JSON.stringify({ status: "closed" }));
+  // Two files, both where the committed tree has them.
+  mkdirSync(path.join(pkg, "few", "src"), { recursive: true });
+  for (const file of ["a.txt", "b.txt"]) writeFileSync(path.join(pkg, "few", "src", file), "a\n");
+  // No file at all: only directories of the committed tree.
+  mkdirSync(path.join(pkg, "bare", "src"), { recursive: true });
+  mkdirSync(path.join(pkg, "bare", "docs"), { recursive: true });
+  // Empty directories that are not all the project's.
+  mkdirSync(path.join(pkg, "other", "src", "findings"), { recursive: true });
+  // An empty directory.
+  mkdirSync(path.join(pkg, "empty"));
+
+  expect(await runReviewCheckouts([], deps)).toBe(0);
+  const rel = (name: string): string => `  ${path.join(".metaproject", "reviews", "round-1", name)} (looks like what is left of a checkout; git does not list it)`;
+  expect(lines.slice(0, 3)).toEqual(["review checkouts: 2 left", rel("bare"), rel("few")]);
+
+  lines = [];
+  expect(await runReviewCheckouts(["--remove", "--include-remnants"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: removed 2, kept 0, failed 0");
+  expect(existsSync(path.join(pkg, "few")) || existsSync(path.join(pkg, "bare"))).toBe(false);
+  expect(existsSync(path.join(pkg, "other", "src", "findings")) && existsSync(path.join(pkg, "empty")) && existsSync(path.join(pkg, "manifest.json"))).toBe(true);
 });

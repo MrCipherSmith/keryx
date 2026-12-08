@@ -13,13 +13,17 @@
 // - serve is stopped while it runs (`signal`): the pass ends after the checkout it is on, the claim is given back,
 //   and the next serve the same day runs the rest;
 // - the process dies: the claim stays with no result. A later serve that finds the claimant's process gone runs
-//   the day's pass again, once (a second exclusive file), so a pass that kills its process cannot loop.
+//   the day's pass again, once (a second exclusive file), so a pass that kills its process cannot loop. A process
+//   id only means something on the machine that gave it, so the claim names its machine and only a serve on that
+//   machine may conclude the claimant is gone: a project directory shared with another machine or a container is
+//   never swept twice at once.
 //
 // The entry is only believed when git does not track it (`entryTrusted`, injected): a cloned repository can commit
 // its own entry, and serve must not delete what the operator never asked it to. What a pass removes is the injected
 // `sweep`; this file touches git in no way and starts no process.
 
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import { isNotFound, pathExists, writeFileAtomic } from "../lib/fs";
 
@@ -90,6 +94,8 @@ export async function readReviewCheckoutsLast(projectRoot: string): Promise<Revi
 export interface ReviewCheckoutsUnfinished {
   readonly day: string;
   readonly pid?: number;
+  /** The machine the claimant ran on; absent in a claim written before claims named it. */
+  readonly host?: string;
   readonly claimedAt?: string;
   /** True when the day was already run again once after its first claimant died; it is not run a third time. */
   readonly retried: boolean;
@@ -108,7 +114,7 @@ export async function readReviewCheckoutsUnfinished(projectRoot: string, at: Dat
   const retried = await pathExists(retryPath(projectRoot, day));
   try {
     const raw = JSON.parse(text) as Record<string, unknown> | null;
-    return { day, retried, ...(typeof raw?.["pid"] === "number" ? { pid: raw["pid"] } : {}), ...(typeof raw?.["claimedAt"] === "string" ? { claimedAt: raw["claimedAt"] } : {}) };
+    return { day, retried, ...(typeof raw?.["pid"] === "number" ? { pid: raw["pid"] } : {}), ...(typeof raw?.["host"] === "string" ? { host: raw["host"] } : {}), ...(typeof raw?.["claimedAt"] === "string" ? { claimedAt: raw["claimedAt"] } : {}) };
   } catch {
     return { day, retried };
   }
@@ -166,10 +172,13 @@ async function claimFiles(projectRoot: string): Promise<string[]> {
   }
 }
 
+/** What a claim holds: who took the day, on which machine, and when. */
+const claimText = (at: Date): string => `${JSON.stringify({ pid: process.pid, host: hostname(), claimedAt: at.toISOString() })}\n`;
+
 /** Claim the UTC day: the creation is exclusive, so of two processes exactly one gets `true`. Earlier days' claims go. */
 async function claimDay(projectRoot: string, day: string, at: Date): Promise<boolean> {
   try {
-    await writeFile(claimPath(projectRoot, day), `${JSON.stringify({ pid: process.pid, claimedAt: at.toISOString() })}\n`, { flag: "wx" });
+    await writeFile(claimPath(projectRoot, day), claimText(at), { flag: "wx" });
   } catch (error) {
     if ((error as { code?: unknown }).code === "EEXIST") return false;
     throw error;
@@ -182,13 +191,13 @@ async function claimDay(projectRoot: string, day: string, at: Date): Promise<boo
 
 /**
  * Take over a day whose claimant died before writing a result. True for exactly one process, once per day: the
- * claimant must be gone (a claim with no readable process id is never taken over) and the retry file is created
- * exclusively. The claim is rewritten so that a third process sees this one as the claimant.
+ * claimant must be gone, which only its own machine can tell (a claim with no readable process id, from another
+ * machine, or naming no machine is never taken over), and the retry file is created exclusively. The claim is rewritten so that a third process sees this one as the claimant.
  */
 async function retryDay(projectRoot: string, day: string, at: Date, alive: (pid: number) => boolean): Promise<boolean> {
   const unfinished = await readReviewCheckoutsUnfinished(projectRoot, at);
-  if (unfinished?.pid === undefined || unfinished.pid === process.pid || alive(unfinished.pid)) return false;
-  const mine = `${JSON.stringify({ pid: process.pid, claimedAt: at.toISOString() })}\n`;
+  if (unfinished?.pid === undefined || unfinished.host !== hostname() || unfinished.pid === process.pid || alive(unfinished.pid)) return false;
+  const mine = claimText(at);
   try {
     await writeFile(retryPath(projectRoot, day), mine, { flag: "wx" });
   } catch (error) {
