@@ -6,6 +6,7 @@ import { resetClient } from "../src/api/client";
 import { HubContext, type HubContextValue } from "../src/app/hub-context";
 import { LiveShells } from "../src/features/remote/live-shells";
 import i18n from "../src/i18n";
+import { navigate, resetNavigation, useLocation } from "../src/app/navigation";
 import { useDraftStore } from "../src/state/drafts";
 import { renderHub } from "./hub-render";
 
@@ -284,4 +285,42 @@ test("the pending shell approval sits above the composer and answers the exact q
   expect(chatOperations).toEqual([{
     route: "answer-approval", payload: { clientId: expect.any(String), approvalId: "approval-A", decision: "allow" },
   }]);
+});
+
+function AddressedBrowser() {
+  const location = useLocation();
+  return <HubContext.Provider value={{ ...context, location, navigate }}>
+    <LiveShells projectId={projectId} />
+  </HubContext.Provider>;
+}
+
+async function openAddressed() {
+  window.history.replaceState({}, "", "/?project=p&view=sessions&shell=shell");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  renderHub(<AddressedBrowser />, context);
+  expect(await screen.findByText("Already said in the terminal")).toBeInTheDocument();
+}
+
+test("a shell that carries a stored copy offers Open in library, which opens that session in the library", async () => {
+  detail.shell = { ...shell, syncedSessionId: "hub-session-9" };
+  await openAddressed();
+  fireEvent.click(await screen.findByRole("button", { name: "Open in library" }));
+  expect(window.location.search).toBe("?project=p&view=library&synced=hub-session-9");
+  expect(window.location.search).not.toContain("shell=");
+  resetNavigation();
+});
+
+test("a shell without a stored copy offers no Open in library", async () => {
+  await openAddressed();
+  expect(screen.queryByText("Open in library")).not.toBeInTheDocument();
+  resetNavigation();
+});
+
+test("Open in library disappears when a later read no longer carries the stored copy", async () => {
+  detail.shell = { ...shell, syncedSessionId: "hub-session-9" };
+  await openAddressed();
+  expect(await screen.findByRole("button", { name: "Open in library" })).toBeInTheDocument();
+  detail.shell = shell;
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open in library" })).not.toBeInTheDocument(), { timeout: 2_500 });
+  resetNavigation();
 });

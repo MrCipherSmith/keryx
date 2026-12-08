@@ -89,3 +89,19 @@ test('a synced session id is never put into the address without a project, even 
   act(() => navigate({ tab: 'library', syncedSessionId: 'hub-session-1' }));
   expect(window.location.search).toBe('?view=library');
 });
+
+test('the address a Telegram message carries opens the library view of that stored session', () => {
+  render(<Probe />);
+  const address = new URL('https://hub.example');
+  address.searchParams.set('project', 'p1');
+  address.searchParams.set('view', 'library');
+  address.searchParams.set('synced', 'hub-session-7');
+  act(() => {
+    window.history.replaceState({}, '', address.pathname + address.search);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(address.search).toBe('?project=p1&view=library&synced=hub-session-7');
+  expect(JSON.parse(screen.getByRole('status').textContent ?? '{}')).toMatchObject({
+    projectId: 'p1', tab: 'library', syncedSessionId: 'hub-session-7',
+  });
+});

@@ -129,7 +129,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
   path: string;
   onDetach: () => void;
 }) {
-  const { scopeKey } = useHub();
+  const { scopeKey, navigate } = useHub();
   const { t } = useTranslation("remote");
   const operator = useOperator();
   const [initialDraft] = useState<LiveDraft>(() => ({ text: "", clientId: crypto.randomUUID(), attempt: null }));
@@ -372,6 +372,12 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
         </div>
       </header>
       {shell && <div className="session-location"><Monitor size={13} /><span>{shell.machineName}</span><span>/</span><span>{shell.checkoutId}</span></div>}
+      {shell?.syncedSessionId && <div>
+        <Button variant="secondary"
+          onClick={() => navigate({ tab: "library", sessionId: undefined, liveShellId: undefined, syncedSessionId: shell.syncedSessionId })}>
+          {t("liveShells.openInLibrary")}
+        </Button>
+      </div>}
       {ended ? <Notice>{t("liveShells.ended")}</Notice> : <Feedback query={detail} />}
       {(control.error || renewalError) ? <Notice tone="error">{errorMessage(control.error ?? renewalError, t)}</Notice> : null}
       {shell && <>
