@@ -94,3 +94,4 @@ Two tests added first (red: 2 fail), then the handler: a navigated window that r
 ## 2026-12-08 T11 verification
 
 Whole-project typecheck and lint: clean. bun test src/hub scripts/package-team-hub.test.ts: 1576 pass, 0 fail. Guard tests: 177 pass. hub-web lint clean, 652 of 652 tests pass, bundle check verified. hub-web typecheck stops on src/review/board-badges.ts(62,5), a file this branch does not touch. bun test src/lib: 65 failures, all from fixture commits refused by the local git template hook (author email), none in files of this branch.
+- 2026-12-08T09:50:12.650Z - task-done: T12: Review round on the pull request, fix round, independent delta review

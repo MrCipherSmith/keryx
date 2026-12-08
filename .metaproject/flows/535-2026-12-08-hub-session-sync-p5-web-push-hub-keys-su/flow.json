@@ -11,7 +11,7 @@
   "title": "Hub session sync P5: Web Push (Hub keys, subscriptions, triggers, presence suppression, service worker handlers)",
   "status": "in-progress",
   "createdAt": "2026-12-08T06:41:03.874Z",
-  "updatedAt": "2026-12-08T08:12:08.319Z",
+  "updatedAt": "2026-12-08T09:50:12.650Z",
   "source": {
     "type": "description",
     "ref": null
@@ -224,7 +224,7 @@
       "id": "T12",
       "title": "Review round on the pull request, fix round, independent delta review",
       "kind": "review",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -232,7 +232,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T13",
@@ -428,6 +429,11 @@
       "at": "2026-12-08T08:12:08.319Z",
       "event": "task-done",
       "detail": "T11: Whole-project typecheck, lint, hub-web suite, bundle check, packaging test"
+    },
+    {
+      "at": "2026-12-08T09:50:12.650Z",
+      "event": "task-done",
+      "detail": "T12: Review round on the pull request, fix round, independent delta review"
     }
   ],
   "acKinds": {
