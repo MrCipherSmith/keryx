@@ -319,7 +319,17 @@ Hub. If the checkout is not connected, the token is missing or the Hub does not
 answer, the group shows one line with the reason and your local sessions stay
 usable. In the shells a session you already restored is not recognised:
 choosing its row again makes another local copy. The desktop application opens
-the local copy of a row it restored in the same window.
+the local copy of a row it restored in the same window, until the Hub copy
+changes; then the row restores again.
+
+With no local session and nothing to choose from the Hub, the full-screen
+switcher stays open and shows "No saved sessions in this project." with the
+reason under **From Hub**; close it with Esc. A typed filter keeps the loading
+line and the line that says the Hub holds more.
+
+A restored session keeps the Hub's title unless that title is a placeholder
+(`New session`, `Untitled session`); then it is titled from its first line, or
+`Restored session`.
 
 ### When a command refuses
 

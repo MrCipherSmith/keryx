@@ -680,7 +680,13 @@ Known limits.
 - A Hub session that was already restored into this checkout is not recognised
   as such in the shells: its row stays in the group and choosing it again makes
   another local copy. The desktop window opens the copy it restored itself, for
-  as long as the window lives.
+  as long as the window lives and the Hub copy is unchanged; once the listed
+  synced time or line count differs, choosing the row restores again and the
+  older local copy stays in the session list.
+- The desktop window sends a pull without a request deadline and waits 180
+  seconds itself. A pull that has not answered by then stays marked as still
+  restoring until its answer, a refresh or a new connection; other rows can be
+  restored meanwhile.
 - A cancel that lands after the last answer of the Hub, but before the session
   is written locally, does not stop the write.
 - A restore that finished before the switcher was aborted stays as a local
@@ -689,9 +695,14 @@ Known limits.
   until the group is drawn again.
 - The exclusion of `forget` and an upload was tested by forced interleaving in
   one process; two processes were not tried.
-- A session restored twice shows its first origin note as a message of the
-  person on replay: a line that came with a restore is never taken for the
-  note, whatever it says.
+- The origin note of an earlier restore is recognised on replay only when the
+  whole line is what this version writes. A note written with other wording is
+  shown as a message of the person.
+- A title the store derives from the first line is cleaned of control and
+  format characters. A Hub title the store would replace (`New session`,
+  `Untitled session`, a delegate prefix) is not kept: the restored session is
+  titled from its cleaned first line, or `Restored session`. The full-screen
+  shell and the bus do not escape a title themselves and rely on this cleaning.
 - The control nonce of a shell can still leave the machine inside uploaded
   lines. It is scrubbed when such a history comes back into the full-screen
   shell.

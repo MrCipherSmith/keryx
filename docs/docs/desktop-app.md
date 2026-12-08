@@ -531,7 +531,12 @@ refuses, the group shows one line with the reason.
 The group's list and a running restore belong to the window, not to the group on
 screen: if you hide the group while a restore runs, the restore still finishes
 and opens its session. A row you already restored in this window opens that
-local session instead of restoring it again. See
+local session instead of restoring it again, and its hint says so. Once the
+Hub copy has changed, the row restores again as a new local session; the older
+copy stays in the list. A restore keryx has not answered within three minutes
+keeps its spinner and the note "Still restoring: keryx has not answered yet.";
+you can restore another row meanwhile, and the late answer still opens its
+session. See
 [Continue a session on another machine](guides/team-hub-session-sync.md#continue-a-session-on-another-machine).
 
 ### Session info
