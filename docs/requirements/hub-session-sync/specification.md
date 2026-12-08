@@ -116,8 +116,9 @@ files, delegate and remote-turn logs.
 Delivery state: phase P2b implements the client upload of sections 3.2 to 7 —
 the outbox, the sender, `keryx sessions sync`, the `SYNC` column of
 `keryx sessions list` and the client's reaction to limits, deletion and refusals —
-in a pull request into the package branch. It is not merged and not released;
-until it is, the rule in the header applies. The source paths are
+and is merged into the package branch (pull request 1396, merge commit
+f6c2e822a). It is not released; until it is, the rule in the header applies. The
+source paths are
 `src/session/sync/` (`sender.ts`, `uploader.ts`, `upload-plan.ts`,
 `hub-client.ts`, `outbox.ts`, `state.ts`, `status.ts`), `src/commands/sessions-sync.ts`,
 `src/commands/sessions.ts`, `src/hub/connector.ts` and `src/hub/client-command.ts`.
@@ -449,12 +450,16 @@ What the page does.
 
 What P4b did not deliver.
 
-- The `keryx hub status` sentence of section 6 and AC-26. The statement is in
-  the Hub web application only; `keryx hub status` does not state it yet.
+- The `keryx hub status` sentence of section 6 and AC-26. P4b delivers the web
+  part of AC-26 only; `keryx hub status` does not state it yet, and the sentence
+  is assigned to P3 (the restore phase, which owns the client's Hub commands).
 - A link from a live shell to its stored copy. The live-shell summary carries
   no session identifier, so the page cannot know which stored session a live
-  shell belongs to; AC-32 is met by the library listing the stored session once
-  the live share has ended, not by a link between the two views.
+  shell belongs to. AC-32 is NOT proven in P4b: the library reads a stored
+  session independently of live shares, the end-to-end case (a real shell
+  live-sharing with sync on, then ending) was not run, and the link from a live
+  shell to its stored session is left to the phase that gives a live share a Hub
+  session identifier (P6).
 - Restore, `keryx sessions list --hub`, `pull`, `share` and `forget`, and the
   "From Hub" picker group (phase P3), Web Push (P5), and the desktop live share
   and Telegram links (P6).
