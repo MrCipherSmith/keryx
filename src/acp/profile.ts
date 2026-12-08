@@ -118,7 +118,11 @@ export const KERYX_ACP_EXTENSION_METHODS = {
   childStop: "_keryx/child_stop",
   childLog: "_keryx/child_log",
   childResumeCommand: "_keryx/child_resume_command",
-  /** Agent → client notification (§6.3, lane 3C): `{ sessionId, pending, started }`. Not sent yet. */
+  /**
+   * Agent → client notification (§6.3, §7.3): `{ sessionId, pending, started, finished? }`, sent by
+   * `ChildWakeController` (child-channel-wake.ts): `started: true` when a wake turn starts, the same with
+   * `finished: true` when it ends, `started: false` at the cap.
+   */
   childWake: "_keryx/child_wake",
 } as const;
 

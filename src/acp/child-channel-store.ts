@@ -62,6 +62,8 @@ const REGISTRY_VERSION = 1;
 export class ChildStore {
   private queue: Promise<unknown> = Promise.resolve();
   private lastDir: string | undefined;
+  /** Lines in each `events.jsonl` this store has written to or counted, by file path: the next line's `seq`. */
+  private readonly lineCounts = new Map<string, number>();
 
   /**
    * @param baseDir the session's own directory, read on every write (a session's handle can move)
@@ -103,15 +105,27 @@ export class ChildStore {
     });
   }
 
-  append(runId: string, line: ChildRecordLine): Promise<void> {
+  /**
+   * Appends one line to the child's record. Resolves with the line's `seq` (its 0-based line number, the one
+   * {@link readRecord} gives it), or undefined when nothing was written (no session directory, a failed write).
+   */
+  append(runId: string, line: ChildRecordLine): Promise<number | undefined> {
     const text = `${JSON.stringify(line)}\n`;
+    let seq: number | undefined;
     return this.enqueue(async () => {
       const dir = this.dir();
       if (dir === undefined) return;
       const childDir = path.join(dir, safeSegment(runId));
+      const file = path.join(childDir, "events.jsonl");
       await mkdir(childDir, { recursive: true });
-      await appendFile(path.join(childDir, "events.jsonl"), text, "utf8");
-    });
+      let count = this.lineCounts.get(file);
+      if (count === undefined) count = existsSync(file) ? countLines(await readFile(file, "utf8")) : 0;
+      // Forgotten until it is written, so a failed append is counted again from the file next time.
+      this.lineCounts.delete(file);
+      await appendFile(file, text, "utf8");
+      this.lineCounts.set(file, count + 1);
+      seq = count;
+    }).then(() => seq);
   }
 
   async readRegistry(): Promise<StoredChild[]> {
@@ -147,6 +161,16 @@ export class ChildStore {
     }
     return out;
   }
+}
+
+/**
+ * The `seq` the next appended line gets, as {@link ChildStore.readRecord} numbers lines: the count of `\n`. After a
+ * torn tail (a crash mid-write) the next text continues that line, which does not parse and is skipped.
+ */
+function countLines(text: string): number {
+  let n = 0;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) n += 1;
+  return n;
 }
 
 function safeSegment(id: string): string {

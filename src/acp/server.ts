@@ -543,6 +543,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     send: (message) => {
       options.write(encodeAcpMessage(message));
     },
+    // `withdraw`'s `$/cancel_request` (a child's permission request, external child channel §7.3).
+    notify: (message) => writeMessage(message),
     idSeq,
   });
 
@@ -2558,8 +2560,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             const result = outcome.result;
             return typeof result === "object" && result !== null && !Array.isArray(result) ? (result as AcpRequestPermissionResponse) : undefined;
           },
+          // §7.3: the withdrawal reaches the client as `$/cancel_request`, so the dialog closes with it.
           withdraw: (requestId, reason) => {
-            clientRequests.cancel(requestId, reason);
+            clientRequests.withdraw(requestId, reason);
           },
         }),
         ...(options.childChannelDeps ?? {}),

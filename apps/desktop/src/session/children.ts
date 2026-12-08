@@ -196,23 +196,43 @@ export function signalLines(env: ChildEnvelope): string[] {
 export function sendOutcome(r: unknown): { ok: boolean; text: string } {
   if (isObj(r) && r.started === true) return { ok: true, text: int(r.turn) !== undefined ? `Sent: turn ${r.turn} started.` : "Sent: a turn started." };
   if (isObj(r) && r.queued === true) return { ok: true, text: int(r.position) !== undefined ? `Queued at position ${r.position}.` : "Queued: it starts when the current turn ends." };
-  if (isObj(r) && r.refused !== undefined) {
-    const why = typeof r.refused === "string" ? r.refused : isObj(r.refused) ? (str(r.refused.message) ?? str(r.refused.reason) ?? "") : "";
-    return { ok: false, text: `Refused${why ? `: ${REFUSALS[why] ?? why}` : "."}` };
-  }
+  const refusal = refusalText(r);
+  if (refusal !== undefined) return { ok: false, text: refusal };
   return { ok: false, text: "keryx gave no usable answer." };
 }
 
-/** The refusal names of spec §9 that a send or stop can meet. */
+/** The refusal names of spec §9 that a client request can meet, for an answer that carries no message. */
 const REFUSALS: Record<string, string> = {
   "unknown-child": "keryx does not know this child.",
   "child-ended": "the child has ended.",
   "queue-full": "too many messages already wait for this child.",
   "invalid-message": "the message is not valid.",
+  "agent-not-resumable": "the child has no session to resume.",
+  "worktree-removed": "the child's worktree was removed when it ended.",
 };
 
-export function stopOutcome(r: unknown): string | undefined {
-  return isObj(r) ? str(r.state) : undefined;
+/**
+ * `Refused: <why>` for a `{ refused, message? }` answer (§9), undefined for anything else. keryx's own
+ * `message` is shown when it sends one; the client's sentence for the name otherwise.
+ */
+function refusalText(r: unknown): string | undefined {
+  if (!isObj(r) || r.refused === undefined) return undefined;
+  const name = typeof r.refused === "string" ? r.refused : isObj(r.refused) ? (str(r.refused.reason) ?? "") : "";
+  const message = str(r.message)?.trim() || (isObj(r.refused) ? str(r.refused.message)?.trim() : undefined);
+  const why = message || (name ? (REFUSALS[name] ?? name) : "");
+  return `Refused${why ? `: ${why}` : "."}`;
+}
+
+/** What `_keryx/child_stop` answered: `{ state }`, or a refusal with keryx's reason. */
+export function stopOutcome(r: unknown): { ok: boolean; text: string } {
+  const state = isObj(r) ? str(r.state) : undefined;
+  if (state) return { ok: true, text: `Stopped (${state}).` };
+  return { ok: false, text: refusalText(r) ?? "keryx gave no usable answer." };
+}
+
+/** Why `_keryx/child_resume_command` gave no command, when keryx refused it (§9); undefined otherwise. */
+export function resumeRefusal(r: unknown): string | undefined {
+  return refusalText(r);
 }
 
 export function readChildLog(r: unknown): ChildLogResult {
@@ -224,14 +244,29 @@ export function readChildLog(r: unknown): ChildLogResult {
 }
 
 /**
+ * The `before` of the first `_keryx/child_log` page: the live feed's oldest `seq` (keryx numbers its live
+ * entries by their line in `events.jsonl`), so the page ends where the live feed starts. Undefined when the
+ * live feed carries no `seq` (an older keryx).
+ */
+export function liveLogStart(live: readonly SubagentEntry[]): number | undefined {
+  let min: number | undefined;
+  for (const e of live) if (e.seq !== undefined && (min === undefined || e.seq < min)) min = e.seq;
+  return min;
+}
+
+/**
  * Older entries joined to the ones already loaded: `page` goes before `held`, oldest first, no `seq` twice.
- * The first page is the end of the record, which the live feed also holds: its trailing entries that equal
- * the live feed's first ones are dropped so the join does not show them twice.
+ * The first page is the end of the record, which the live feed also holds. When the live entries carry their
+ * `seq`, every page entry at or after the live feed's first one is dropped; without it (an older keryx), the
+ * page's trailing entries that equal the live feed's first ones are dropped so the join does not show them twice.
  */
 export function prependChildLog(held: readonly ChildLogEntry[], page: readonly ChildLogEntry[], live: readonly SubagentEntry[] = []): ChildLogEntry[] {
   const seen = new Set(held.map((e) => e.seq));
   let fresh = page.filter((e) => !seen.has(e.seq));
-  if (held.length === 0 && live.length > 0) {
+  const liveStart = liveLogStart(live);
+  if (liveStart !== undefined) {
+    fresh = fresh.filter((e) => e.seq < liveStart);
+  } else if (held.length === 0 && live.length > 0) {
     // The longest tail of the page that is a prefix of the live feed.
     for (let k = Math.min(fresh.length, live.length); k > 0; k--) {
       const tail = fresh.slice(fresh.length - k);
@@ -274,4 +309,10 @@ export function childPermission(req: Pick<PermissionRequest, "toolCall">): Child
   const raw = req.toolCall.rawInput;
   if (!isObj(raw) || typeof raw.child !== "string" || !raw.child.trim()) return null;
   return { child: raw.child.replace(/^@/, ""), ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}), request: raw.request };
+}
+
+/** Whether the params of a request keryx sent are a managed child's permission request (§2.4, §7.2). */
+export function isChildPermissionParams(params: unknown): boolean {
+  if (!isObj(params) || !isObj(params.toolCall)) return false;
+  return childPermission({ toolCall: params.toolCall as unknown as PermissionRequest["toolCall"] }) !== null;
 }

@@ -94,7 +94,9 @@ export type ChildRefusal =
   | "invalid-brief"
   | "invalid-message"
   | "queue-full"
-  /** Not a §9 name: the existing capability, per-agent and vendor gates refused (§4, §5.1). */
+  /** §9: `child_resume_command` for a stopped child whose clean worktree was removed at its end (§2.5). */
+  | "worktree-removed"
+  /** §9: the existing capability, per-agent and vendor gates refused a managed start (§4, §5.1). */
   | "external-agent-refused";
 
 export interface Refused {
@@ -142,7 +144,12 @@ export type ChildFleetEvent =
       /** Not in §7.2; lane 2B's client shows the last report and signals from it (§8). */
       readonly envelope?: ChildEnvelope;
     }
-  | { readonly kind: "log"; readonly id: string; readonly entry: { readonly kind: string; readonly text: string } };
+  | {
+      readonly kind: "log";
+      readonly id: string;
+      /** `seq`: the entry's line in the child's `events.jsonl`, as `_keryx/child_log` numbers it (absent when nothing was written). */
+      readonly entry: { readonly kind: string; readonly text: string; readonly seq?: number };
+    };
 
 /** §2.3: the state as the client's fleet status. */
 export function fleetStatusOf(state: ChildState): { status: ChildFleetStatus; detail?: string } {
@@ -693,8 +700,8 @@ export class ChildChannel {
     } else {
       prompt = renderFollowUpPrompt(start.message, record.criteria);
       startedBy = start.message.kind;
-      await this.store.append(record.runId, { t: "message", turn, at: this.stamp(), message: start.message });
-      this.host.emitFleet({ kind: "log", id: record.runId, entry: { kind: "system", text: `message sent (${start.message.kind}, ${start.message.origin ?? "parent"}): ${start.message.body}` } });
+      const seq = await this.store.append(record.runId, { t: "message", turn, at: this.stamp(), message: start.message });
+      this.emitLog(child, { kind: "system", text: `message sent (${start.message.kind}, ${start.message.origin ?? "parent"}): ${start.message.body}` }, seq);
     }
 
     const isolationShared = record.isolation === "shared";
@@ -908,18 +915,24 @@ export class ChildChannel {
 
   private onEvent(child: LiveChild, turn: number, event: ExternalEvent): void {
     const redacted = redactEvent(event);
-    void this.store.append(child.record.runId, { t: "event", turn, at: this.stamp(), event: redacted });
+    const written = this.store.append(child.record.runId, { t: "event", turn, at: this.stamp(), event: redacted });
     const entry = logEntryFor(redacted);
-    if (entry !== undefined) this.host.emitFleet({ kind: "log", id: child.record.runId, entry });
+    // Sent once the line is written, with its `seq`: the store writes in call order, so the feed keeps it too.
+    if (entry !== undefined) void written.then((seq) => this.emitLog(child, entry, seq));
+  }
+
+  /** One live feed entry (§7.2), numbered by its line in `events.jsonl` so the client joins it to `_keryx/child_log`. */
+  private emitLog(child: LiveChild, entry: { readonly kind: string; readonly text: string }, seq: number | undefined): void {
+    this.host.emitFleet({ kind: "log", id: child.record.runId, entry: seq === undefined ? entry : { ...entry, seq } });
   }
 
   private async recordEnvelope(child: LiveChild, envelope: ChildEnvelope): Promise<void> {
     child.envelopes.push(envelope);
     child.lastEnvelope = envelope;
-    await this.store.append(child.record.runId, { t: "envelope", turn: envelope.turn, at: this.stamp(), envelope });
+    const seq = await this.store.append(child.record.runId, { t: "envelope", turn: envelope.turn, at: this.stamp(), envelope });
     const status = envelope.report?.status ?? envelope.kind;
     const why = envelope.escalation.escalated ? `escalated: ${envelope.escalation.reasons.join(", ")}` : "continued by keryx";
-    this.host.emitFleet({ kind: "log", id: child.record.runId, entry: { kind: "result", text: `turn ${envelope.turn} ended (${status}); ${why}` } });
+    this.emitLog(child, { kind: "result", text: `turn ${envelope.turn} ended (${status}); ${why}` }, seq);
   }
 
   private deliver(child: LiveChild, envelope: ChildEnvelope): void {
@@ -933,8 +946,8 @@ export class ChildChannel {
   }
 
   private async note(child: LiveChild, kind: "system" | "result", text: string): Promise<void> {
-    await this.store.append(child.record.runId, { t: "note", turn: child.record.turns, at: this.stamp(), kind, text });
-    this.host.emitFleet({ kind: "log", id: child.record.runId, entry: { kind, text } });
+    const seq = await this.store.append(child.record.runId, { t: "note", turn: child.record.turns, at: this.stamp(), kind, text });
+    this.emitLog(child, { kind, text }, seq);
   }
 
   // ---- end of a child (§2.5) -------------------------------------------------
@@ -1192,6 +1205,12 @@ export class ChildChannel {
     if (child === undefined) return refused("unknown-child", `no child ${runId} in this session`);
     if (child.record.state !== "stopped") return refused("child-ended", `@${child.record.name} is ${child.record.state}; the command is given only for a stopped child`);
     if (child.record.sessionRef === null || child.adapter === undefined) return refused("agent-not-resumable", `@${child.record.name} has no session to resume`);
+    // §2.5, §8: a clean worktree is removed at the child's end. A vendor session is tied to the directory it ran
+    // in (claude keys its sessions by it), and another directory would be the session's own checkout, so the
+    // command is refused rather than given a directory the child never worked in.
+    if (child.record.isolation === "worktree" && (child.record.worktreeKept === false || !existsSync(child.record.worktree))) {
+      return refused("worktree-removed", `@${child.record.name}'s worktree was removed when it stopped (it was clean, with no commit ahead of its base); there is no work of it to continue`);
+    }
     return { argv: [...child.adapter.resumeCommand(child.record.sessionRef)], cwd: child.record.worktree };
   }
 

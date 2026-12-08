@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { applySubagentEvent, type Subagent } from "./activity";
-import { CHILD_EXTENSIONS, CHILD_PERMISSION, childLog, childRecord, childUpserts, envelope, fakeChildServer, stoppedUpsert } from "./childChannel.fixture";
+import { CHILD_EXTENSIONS, CHILD_PERMISSION, childLog, childRecord, childUpserts, envelope, fakeChildServer, refusal, stoppedUpsert } from "./childChannel.fixture";
 import type { SessionMark } from "./reducer";
 import type { PermissionOutcome } from "../acp/types";
 import { registerDom, unregisterDom } from "../test/dom";
@@ -211,5 +211,30 @@ test("a child's permission request is shown with the child's name and its own re
   // The command shown is the child's request, not the wrapper's fields.
   expect(document.body.textContent).toContain("bun test src/lib/fetch.test.ts");
   expect(document.body.textContent).not.toContain('"child"');
+  // keryx marks every child request untrusted; the child's own banner is the one shown.
+  expect(document.querySelectorAll(".approval-content .inline-banner")).toHaveLength(1);
+  expect(document.body.textContent).not.toContain("untrusted source");
   await act(() => root.render(null));
+});
+
+test("a refused stop says keryx's reason, not that a stop was sent", async () => {
+  handler = fakeChildServer([], { stopAnswer: refusal("unknown-child", "no child run-1 in this session") });
+  await renderDetail(fold(...childUpserts()));
+  await click(button("Stop")!);
+  await click(Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent === "Stop")!);
+  await flush();
+  const alert = host.querySelector("[data-child-controls] [role='alert']")!;
+  expect(alert.textContent).toBe("Refused: unknown-child: no child run-1 in this session");
+  expect(host.querySelector("[data-child-controls]")!.textContent).not.toContain("Stop sent");
+});
+
+test("with live entries numbered by keryx, the first page ends where the live feed starts", async () => {
+  // The live feed holds lines 248 and 249; their texts need not match the record's for the join to hold.
+  await renderDetail(fold(...childUpserts(), childLog("run-1", "Bash: bun test", 248), childLog("run-1", "Bash: ls", 249)));
+  await click(button("Load older entries")!);
+  await flush();
+  expect(calls[0]).toEqual({ method: "_keryx/child_log", params: { sessionId: "s1", runId: "run-1", limit: 100, before: 248 } });
+  const seqs = Array.from(host.querySelectorAll("[data-child-older] [data-seq]")).map((e) => Number(e.getAttribute("data-seq")));
+  expect(seqs[0]).toBe(148);
+  expect(seqs.at(-1)).toBe(247);
 });

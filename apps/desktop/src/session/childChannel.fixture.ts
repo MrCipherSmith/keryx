@@ -1,7 +1,8 @@
-// Dev fixture for the External Child Channel's Desktop surface (lane 2B). keryx's server side does not exist
-// yet, so the views are driven from here: messages in the shapes of spec keryx-external-child-channel §7 and
-// of its four schemas (docs/requirements/keryx-external-child-channel/schemas/). Imported by tests only; no
-// production module imports it.
+// Dev fixture for the External Child Channel's Desktop surface. The messages are in the shapes keryx's server
+// sends (src/acp/child-channel.ts `emitUpsert`, src/acp/child-channel-gate.ts `askHuman`, server.ts
+// `handleChild*`), which follow spec keryx-external-child-channel §7 and its four schemas
+// (docs/requirements/keryx-external-child-channel/schemas/). Imported by tests only; no production module
+// imports it.
 
 import {
   CHILD_LOG,
@@ -75,33 +76,43 @@ export function envelope(over: { turn?: number; report?: unknown; escalated?: bo
   };
 }
 
-/** `_keryx/subagent` upserts of a managed child, in the order keryx would send them (§2.3, §7.2). */
+/**
+ * `_keryx/subagent` upserts of a managed child, in the order keryx sends them (§2.3, §7.2). Every upsert is the
+ * child's whole state; `detail` is present only when the state has one (`starting` → "preparing worktree").
+ */
 export function childUpserts(runId = "run-1") {
-  const base = { kind: "upsert", id: runId, label: "claude-1", runtime: "external", agentId: "claude-cli", parentToolCallId: "call-7" };
+  const base = {
+    kind: "upsert", id: runId, label: "claude-1", task: BRIEF.title, runtime: "external", agentId: "claude-cli", parentToolCallId: "call-7",
+    managed: true, name: "claude-1", tier: "gated", parent: "session", branch: "keryx/child/ab12/claude-1", dirty: false, queued: 0, brief: BRIEF,
+  };
   return [
-    { ...base, status: "running", detail: "preparing worktree", managed: true, name: "claude-1", tier: "gated", parent: "session", branch: "keryx/child/ab12/claude-1", ahead: 0, dirty: false, turns: 0, queued: 0, cost: null, brief: BRIEF, task: BRIEF.title },
-    { ...base, status: "running", turns: 1 },
-    { ...base, status: "approval", detail: "Bash: bun test" },
+    { ...base, status: "running", detail: "preparing worktree", ahead: 0, turns: 0, cost: null },
+    { ...base, status: "running", ahead: 0, turns: 1, cost: null },
+    { ...base, status: "approval", ahead: 0, turns: 1, cost: null },
     { ...base, status: "idle", ahead: 2, turns: 2, cost: 0.42, envelope: envelope() },
   ];
 }
 
-export const childLog = (runId: string, text: string) => ({ kind: "log", id: runId, entry: { kind: "tool", text } });
+/** A live feed entry of a managed child; keryx numbers it by its line in `events.jsonl` (`seq`). */
+export const childLog = (runId: string, text: string, seq?: number) => ({ kind: "log", id: runId, entry: { kind: "tool", text, ...(seq !== undefined ? { seq } : {}) } });
 
-/** A stopped child: fleet status `done`, detail `stopped` (§2.3). */
-export const stoppedUpsert = (runId = "run-1") => ({ kind: "upsert", id: runId, status: "done", detail: "stopped" });
+/** A stopped child: fleet status `done`, detail `stopped` (§2.3), the rest of the upsert as keryx sends it. */
+export const stoppedUpsert = (runId = "run-1") => ({ ...childUpserts(runId).at(-1)!, status: "done", detail: "stopped" });
 
 /** The record `events.jsonl` holds for the child, `seq` 0..n-1; `_keryx/child_log` pages it from the end. */
 export function childRecord(n: number): ChildLogEntry[] {
   return Array.from({ length: n }, (_, seq) => ({ seq, kind: "tool", text: `event ${seq}` }));
 }
 
-/** A fake keryx for the three client requests, answering in the shapes of §7.3. */
-export function fakeChildServer(record: ChildLogEntry[], opts: { sendAnswer?: unknown; cwd?: string } = {}) {
+/** A refusal as keryx sends it (§9): the name, and a message that starts with it. */
+export const refusal = (name: string, why: string) => ({ refused: name, message: `${name}: ${why}` });
+
+/** A fake keryx for the four client requests, answering in the shapes of §7.3. */
+export function fakeChildServer(record: ChildLogEntry[], opts: { sendAnswer?: unknown; stopAnswer?: unknown; resumeAnswer?: unknown; cwd?: string } = {}) {
   return (method: string, params: Record<string, unknown>): unknown => {
     if (method === CHILD_SEND) return opts.sendAnswer ?? { queued: true, position: 1 };
-    if (method === CHILD_STOP) return { state: "stopped" };
-    if (method === CHILD_RESUME_COMMAND) return { argv: ["claude", "--resume", "c0ffee00-0000-4000-8000-000000000001"], cwd: opts.cwd ?? "/repo/.keryx/worktrees/child-ab12-claude-1" };
+    if (method === CHILD_STOP) return opts.stopAnswer ?? { state: "stopped" };
+    if (method === CHILD_RESUME_COMMAND) return opts.resumeAnswer ?? { argv: ["claude", "--resume", "c0ffee00-0000-4000-8000-000000000001"], cwd: opts.cwd ?? "/repo/.keryx/worktrees/child-ab12-claude-1" };
     if (method === CHILD_LOG) {
       const before = typeof params.before === "number" ? params.before : record.length;
       const limit = typeof params.limit === "number" ? params.limit : 100;
@@ -114,20 +125,29 @@ export function fakeChildServer(record: ChildLogEntry[], opts: { sendAnswer?: un
   };
 }
 
-/** A gated child's request that needs a human (§2.4, §7.2): titled with the child's name. */
+/** A gated child's request that needs a human (§2.4, §7.2), as the gate sends it: titled `@<name>: <what>`. */
 export const CHILD_PERMISSION: PermissionRequest = {
   sessionId: "s1",
   toolCall: {
-    toolCallId: "child:run-1:req-1",
-    title: "claude-1: Bash bun test src/lib/fetch.test.ts",
+    toolCallId: "child-run-1-1",
+    title: "@claude-1: run bun test src/lib/fetch.test.ts",
     kind: "execute",
+    status: "pending",
     rawInput: { child: "claude-1", agent: "claude-cli", request: { command: "bun test src/lib/fetch.test.ts", description: "run the tests" } },
+    _meta: {
+      keryx: {
+        child: { name: "claude-1", runId: "run-1", agent: "claude-cli" },
+        reasons: { untrustedOrigin: true },
+        notes: [],
+      },
+    },
   },
   options: [
-    { optionId: "allow", name: "Allow once", kind: "allow_once" },
-    { optionId: "reject", name: "Reject", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
   ],
 };
 
-/** `_keryx/child_wake` (§6.3). */
+/** `_keryx/child_wake` (§6.3): `started: true` opens a wake turn, the same with `finished: true` ends it. */
 export const wake = (started: boolean, pending = 2) => ({ sessionId: "s1", pending, started });
+export const wakeFinished = (pending = 0) => ({ sessionId: "s1", pending, started: true, finished: true });

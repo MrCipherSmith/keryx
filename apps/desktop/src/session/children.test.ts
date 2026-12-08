@@ -8,16 +8,19 @@ import {
   formatCost,
   isMessageableChild,
   isStoppedChild,
+  liveLogStart,
   prependChildLog,
   readBrief,
   readChildLog,
   readChildWake,
   readEnvelope,
   readResumeCommand,
+  resumeRefusal,
   sendOutcome,
   signalLines,
+  stopOutcome,
 } from "./children";
-import { BRIEF, CHILD_PERMISSION, childRecord, childUpserts, envelope, fakeChildServer, REPORT, stoppedUpsert, wake } from "./childChannel.fixture";
+import { BRIEF, CHILD_PERMISSION, childLog, childRecord, childUpserts, envelope, fakeChildServer, refusal, REPORT, stoppedUpsert, wake } from "./childChannel.fixture";
 import { initialState, reducer, sessionMarks, type Action, type WindowState } from "./reducer";
 
 const fold = (...events: unknown[]) => events.reduce<readonly Subagent[]>((l, e) => applySubagentEvent(l, e), []);
@@ -213,4 +216,52 @@ describe("_keryx/child_wake (§6.3)", () => {
 
 test("the fixture's report is the one the envelope carries", () => {
   expect(readEnvelope(envelope())!.report!.summary).toBe(REPORT.summary);
+});
+
+describe("the server's real shapes (fixes after the first server/client comparison)", () => {
+  test("a managed child's detail goes when an upsert leaves it out: \"preparing worktree\" does not stick", () => {
+    const [starting] = fold(childUpserts()[0]);
+    expect(starting!.detail).toBe("preparing worktree");
+    const [working] = fold(...childUpserts().slice(0, 2));
+    expect(working!.detail).toBeUndefined();
+    const [stopped] = fold(...childUpserts(), stoppedUpsert());
+    expect(stopped!.detail).toBe("stopped");
+  });
+
+  test("a subagent that is not managed keeps its last detail, as before", () => {
+    const [run] = fold(
+      { kind: "upsert", id: "ext:1", label: "Claude", status: "running", runtime: "external", detail: "terminal" },
+      { kind: "upsert", id: "ext:1", status: "idle" },
+    );
+    expect(run!.detail).toBe("terminal");
+  });
+
+  test("a refusal shows keryx's message; a bare name falls back to the client's sentence", () => {
+    expect(sendOutcome(refusal("child-ended", "@claude-1 is stopped"))).toEqual({ ok: false, text: "Refused: child-ended: @claude-1 is stopped" });
+    expect(sendOutcome({ refused: "child-ended" })).toEqual({ ok: false, text: "Refused: the child has ended." });
+  });
+
+  test("child_stop: a state is a stop, a refusal says why, and nothing usable is not called a stop", () => {
+    expect(stopOutcome({ state: "stopped" })).toEqual({ ok: true, text: "Stopped (stopped)." });
+    expect(stopOutcome(refusal("unknown-child", "no child run-9 in this session"))).toEqual({ ok: false, text: "Refused: unknown-child: no child run-9 in this session" });
+    expect(stopOutcome({})).toEqual({ ok: false, text: "keryx gave no usable answer." });
+  });
+
+  test("child_resume_command: a refusal is not a command, and its reason is kept", () => {
+    const answer = refusal("worktree-removed", "@claude-1's worktree was removed when it stopped");
+    expect(readResumeCommand(answer)).toBeUndefined();
+    expect(resumeRefusal(answer)).toBe("Refused: worktree-removed: @claude-1's worktree was removed when it stopped");
+    expect(resumeRefusal({ refused: "worktree-removed" })).toBe("Refused: the child's worktree was removed when it ended.");
+    expect(resumeRefusal({ argv: ["claude"], cwd: "/x" })).toBeUndefined();
+  });
+
+  test("a live entry keeps its seq; the first page stops where the live feed starts, whatever the texts", () => {
+    const [child] = fold(...childUpserts(), childLog("run-1", "event 3", 3), childLog("run-1", "event 4", 4));
+    expect(child!.entries.map((e) => e.seq)).toEqual([3, 4]);
+    expect(liveLogStart(child!.entries)).toBe(3);
+    expect(liveLogStart([{ kind: "tool", text: "x" }])).toBeUndefined();
+    // The page overlaps the live feed by seq (texts differ, as a replaced text entry's would): the overlap goes.
+    const page = childRecord(5);
+    expect(prependChildLog([], page, child!.entries).map((e) => e.seq)).toEqual([0, 1, 2]);
+  });
 });

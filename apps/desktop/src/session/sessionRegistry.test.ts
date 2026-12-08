@@ -206,3 +206,53 @@ describe("admitting keryx's requests", () => {
     expect(r.commands.size).toBe(0);
   });
 });
+
+describe("child channel: a child's request and a wake turn (§2.4, §6.3)", () => {
+  const childAsk = (sessionId: string) => ({
+    sessionId,
+    toolCall: { toolCallId: "child-run-1-1", title: "@claude-1: run ls", rawInput: { child: "claude-1", agent: "claude-cli", request: { command: "ls" } } },
+    options: [],
+  });
+
+  test("a managed child's permission request is admitted for a held session with no turn running", () => {
+    const r = holding();
+    expect(r.admit({ sessionId: "a" })).toBeNull();
+    expect(r.admit(childAsk("a"))).toBe("a");
+    // Still only for a session this window holds.
+    expect(r.admit(childAsk("zzz"))).toBeNull();
+    r.release("a");
+    expect(r.admit(childAsk("a"))).toBeNull();
+  });
+
+  test("a request whose rawInput names no child still needs a turn", () => {
+    const r = holding();
+    expect(r.admit({ sessionId: "a", toolCall: { toolCallId: "t", rawInput: { child: " " } } })).toBeNull();
+    expect(r.admit({ sessionId: "a", toolCall: { toolCallId: "t", rawInput: { command: "ls" } } })).toBeNull();
+  });
+
+  test("a started wake turn admits the parent's own requests until keryx says it finished", () => {
+    const r = holding();
+    expect(r.childWake({ sessionId: "a", started: true })).toBe(false);
+    expect(r.hasTurn("a")).toBe(true);
+    expect(r.admit({ sessionId: "a" })).toBe("a");
+    expect(r.childWake({ sessionId: "a", started: true, finished: true })).toBe(true);
+    expect(r.admit({ sessionId: "a" })).toBeNull();
+    // A finished notice for no wake turn ends nothing; the cap's notice starts none.
+    expect(r.childWake({ sessionId: "a", started: true, finished: true })).toBe(false);
+    r.childWake({ sessionId: "a", started: false });
+    expect(r.admit({ sessionId: "a" })).toBeNull();
+  });
+
+  test("a wake for a session the window does not hold is not a turn; release and reset forget a wake turn", () => {
+    const r = holding();
+    r.childWake({ sessionId: "zzz", started: true });
+    expect(r.hasTurn("zzz")).toBe(false);
+    r.childWake({ sessionId: "a", started: true });
+    r.release("a");
+    expect(r.hasTurn("a")).toBe(false);
+    r.held.add("b");
+    r.childWake({ sessionId: "b", started: true });
+    r.reset();
+    expect(r.wakeTurns.size).toBe(0);
+  });
+});
