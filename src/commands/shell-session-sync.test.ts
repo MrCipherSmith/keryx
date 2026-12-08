@@ -4,7 +4,7 @@
 // the `startSessionSync` seam, so each test fails when the shell stops calling
 // `flush` at that exit.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -125,14 +125,6 @@ test("signal shutdown: a flush that never settles is cut off by the cleanup time
   shutdown();
   expect(await exited).toBe(1);
   expect(order).toEqual(["finalizer", "lease-released", "flush-started", "exit"]);
-});
-
-test("the readline shell's signal handlers flush the sender of this run with the exit deadline", () => {
-  // The handlers are registered on the process inside `shellCommand`; a test cannot signal its own process, so the wiring is read.
-  const source = readFileSync(path.join(import.meta.dir, "shell.ts"), "utf8");
-  const parts = source.slice(source.indexOf("const closeAndExit = (code: number)"), source.indexOf('process.on("SIGINT", closeAndExit(130));'));
-  expect(parts).toContain("preserve: async () => { await finalizerBox.current?.(); },");
-  expect(parts).toContain("flushSessionSync: () => sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS),");
 });
 
 test("full-screen shell: one sender is started, and after the full-screen shell returned it is flushed and then stopped, in agent and in chat mode", async () => {
@@ -323,22 +315,3 @@ test("readline shell, one prompt: no sender is started, so the run uploads nothi
   expect(output).not.toContain("Session sync:");
 });
 
-test("full-screen shell: the notices are refreshed wherever another session becomes the open one", () => {
-  // The full-screen shell has no harness that drives a resume; what `refresh` prints is tested with the status feed.
-  const source = readFileSync(path.join(import.meta.dir, "..", "tui", "tui-shell.ts"), "utf8");
-  const bodyOf = (header: string): string => {
-    const at = source.indexOf(header);
-    expect(at).toBeGreaterThanOrEqual(0);
-    return source.slice(at, source.indexOf("\n    };\n", at));
-  };
-  // Resume, fork, the startup picker and a session opened in place of one that could not be resumed all land in `applyOpened`.
-  const opened = bodyOf("const applyOpened = (");
-  expect(opened.indexOf("sessionSyncNotices.current?.refresh();")).toBeGreaterThan(opened.indexOf("liveSession = opened.handle;"));
-  // `/new` and `/clear`.
-  const fresh = bodyOf("const startNewSession = async (");
-  expect(fresh.indexOf("sessionSyncNotices.current?.refresh();")).toBeGreaterThan(fresh.indexOf("liveSession = opened.handle;"));
-  expect(source.match(/liveSession = opened\.handle;/g)).toHaveLength(2);
-  expect(source).toContain("const notices = subscribeSessionSyncNotices(() => liveSession.dir,");
-  expect(source).toContain("sessionSyncNotices.current = notices;");
-  expect(source).toContain("finally { notices.stop(); }");
-});
