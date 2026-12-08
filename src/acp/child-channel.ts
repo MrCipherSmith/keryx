@@ -73,6 +73,7 @@ import {
   type ChildWorktreePort,
   type WorktreeSnapshot,
 } from "./child-channel-git";
+import { ChildReviewFloor, type ReviewedRangeSource, type ReviewGitRunner } from "./child-channel-review";
 import { ChildStore, type ChildRecordLine, type ChildState, type StoredChild } from "./child-channel-store";
 import { logEntryFor } from "./shell-delegate";
 
@@ -206,6 +207,9 @@ export interface ChildChannelDeps {
    * child. Absent, a gated child's every request is denied.
    */
   readonly permissions?: ChildPermissionGate;
+  /** The review floor (lane 3B, §2.6): the stored pull-request reviews, and its git (tests). */
+  readonly reviews?: ReviewedRangeSource;
+  readonly reviewGit?: ReviewGitRunner;
   readonly now?: () => Date;
   /** The parent process environment the child's is built from. */
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -374,6 +378,41 @@ export class ChildChannel {
     this.git = deps.git ?? createChildGitPort();
     this.worktrees = deps.worktrees ?? sharedWorktreePort;
     this.now = deps.now ?? (() => new Date());
+    this.review = new ChildReviewFloor({
+      cwd: host.cwd,
+      dir: () => this.store.dir(),
+      children: () =>
+        [...this.children.values()]
+          .filter((child) => child.record.isolation === "worktree")
+          .map((child) => ({ name: child.record.name, branch: child.record.branch, base: child.record.base })),
+      ...(deps.reviewGit !== undefined ? { git: deps.reviewGit } : {}),
+      ...(deps.reviews !== undefined ? { reviews: deps.reviews } : {}),
+      now: this.now,
+      ...(host.logError !== undefined ? { logError: host.logError } : {}),
+    });
+  }
+
+  /** The unreviewed-child-work record of the session and its floor on the session's publish (§2.6). */
+  readonly review: ChildReviewFloor;
+
+  /**
+   * The floor on a publish command of the parent (§2.6, AC32): what stands
+   * unreviewed and how to clear it, or undefined. Read by the session's publish
+   * path (`AgentDeps.publishFloor`) for every `isPublishCommand`.
+   */
+  async publishFloor(): Promise<string | undefined> {
+    await this.restore();
+    return await this.review.publishFloor();
+  }
+
+  /** Records child work that reached the session's branch since the last look; never throws. */
+  async scanReview(): Promise<void> {
+    try {
+      await this.restore();
+      await this.review.scan();
+    } catch (cause) {
+      this.host.logError?.(`child review scan failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
   }
 
   private get spawn(): ExternalSpawnPort {
@@ -416,6 +455,8 @@ export class ChildChannel {
       this.emitUpsert(child);
     }
     if (stored.length > 0) await this.persist();
+    // §2.6: the unreviewed-child-work record is the session's too.
+    await this.review.load();
   }
 
   // ---- managed start (§5.1) -------------------------------------------------
@@ -740,6 +781,8 @@ export class ChildChannel {
     const dirtyNow = await this.git.isDirty(record.worktree);
     this.ahead.set(record.runId, { ahead: aheadNow, dirty: dirtyNow });
     if (commit.status === "refused") await this.note(child, "system", `turn commit refused: ${commit.reason}`);
+    // §2.6: remembered for the review floor, so the commit is still found after the parent deletes the branch.
+    if (commit.status === "made") await this.review.noteChildCommit({ name: record.name, branch: record.branch, base: record.base }, commit.sha);
 
     const facts = {
       worktree: { commit, commitsAhead: aheadNow, changedPaths, dirty: dirtyNow },
