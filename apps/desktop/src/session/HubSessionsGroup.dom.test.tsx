@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { SessionInfo } from "../acp/types";
 import { registerDom, unregisterDom } from "../test/dom";
-import { HUB_SESSION_PULL, HUB_SESSIONS, type HubSessionRow } from "./hubSessions";
+import { HUB_SESSION_PULL, HUB_SESSIONS, HubSessions, type HubSessionRow } from "./hubSessions";
 import type { HubSessionsAccess } from "./HubSessionsGroup";
 
 let root: Root;
@@ -12,7 +12,13 @@ let HubSessionsGroup: typeof import("./HubSessionsGroup").HubSessionsGroup;
 let SessionSidebar: typeof import("./SessionSidebar").SessionSidebar;
 let createElement: typeof import("react").createElement;
 
+// One instant for the fixtures and for the clock the rows are drawn against: "just now" and "Today" do not depend
+// on how long the run takes or on the day it runs.
+const NOW = new Date("2026-03-10T12:00:00.000Z");
+const now = NOW.toISOString();
+
 beforeAll(async () => {
+  setSystemTime(NOW);
   registerDom();
   const React = await import("react");
   const client = await import("react-dom/client");
@@ -28,6 +34,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await act(() => root.unmount());
   await unregisterDom();
+  setSystemTime();
 });
 
 beforeEach(async () => {
@@ -35,7 +42,6 @@ beforeEach(async () => {
   await act(() => root.render(createElement("div")));
 });
 
-const now = new Date().toISOString();
 const row = (id: string, over: Partial<HubSessionRow> = {}): HubSessionRow => ({
   id,
   title: `Title ${id}`,
@@ -60,6 +66,7 @@ interface Keryx {
   access: HubSessionsAccess;
   sent: Sent[];
   opened: string[];
+  lists(): Sent[];
   pulls(): Sent[];
 }
 
@@ -70,6 +77,7 @@ function keryx(cwd = "/work/here", extensions: readonly string[] = [HUB_SESSIONS
   return {
     sent,
     opened,
+    lists: () => sent.filter((s) => s.method === HUB_SESSIONS),
     pulls: () => sent.filter((s) => s.method === HUB_SESSION_PULL),
     access: {
       extensions,
@@ -78,7 +86,7 @@ function keryx(cwd = "/work/here", extensions: readonly string[] = [HUB_SESSIONS
         new Promise<T>((resolve) => {
           sent.push({ method, params: params as Record<string, unknown>, answer: (value) => act(async () => resolve(value as T)) });
         }),
-      open: async (sessionId) => { opened.push(sessionId); },
+      store: new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); } }),
     },
   };
 }
@@ -119,6 +127,7 @@ const dialog = (): HTMLElement | null => host.querySelector('[role="dialog"]');
 const buttonByText = (within: ParentNode, text: string): HTMLButtonElement =>
   Array.from(within.querySelectorAll("button")).find((b) => b.textContent?.trim() === text) as HTMLButtonElement;
 const click = (button: HTMLElement): Promise<void> => act(async () => button.click());
+const unmount = (): Promise<void> => act(() => root.render(createElement("div")));
 
 test("hidden when keryx does not advertise both requests, or when there is no connection: nothing is drawn and nothing is asked", async () => {
   const onlyList = keryx("/work/here", [HUB_SESSIONS]);
@@ -265,6 +274,63 @@ test("a refused restore shows its reason at the row and opens nothing; choosing 
   expect(k.opened).toEqual(["second-try"]);
 });
 
+test("a pull answered while the group is off screen still opens the session; drawn again, the list is not asked for again and the row does not pull a second copy", async () => {
+  const k = await drawLoaded([row("a"), row("b")]);
+  await click(rowButton("Title a"));
+  await unmount();
+  await k.pulls()[0]!.answer({ sessionId: "restored-local-id" });
+  expect(k.opened).toEqual(["restored-local-id"]);
+
+  await draw(k);
+  expect(k.lists()).toHaveLength(1);
+  expect(rowTitles()).toEqual(["Title a", "Title b"]);
+  expect(rowButton("Title a").getAttribute("aria-busy")).toBeNull();
+  await click(rowButton("Title a"));
+  expect(k.pulls()).toHaveLength(1);
+  // Choosing it again shows the session that was restored.
+  expect(k.opened).toEqual(["restored-local-id", "restored-local-id"]);
+  expect(host.querySelector(".hub-session-note")).toBeNull();
+});
+
+test("drawn again while the pull is still in flight: the row is busy, choosing it sends nothing, and the answer opens the session", async () => {
+  const k = await drawLoaded([row("a"), row("b")]);
+  await click(rowButton("Title a"));
+  await unmount();
+  await draw(k);
+  expect(k.lists()).toHaveLength(1);
+  expect(rowButton("Title a").getAttribute("aria-busy")).toBe("true");
+  expect(rowButton("Title b").disabled).toBe(true);
+  await click(rowButton("Title a"));
+  expect(k.pulls()).toHaveLength(1);
+  await k.pulls()[0]!.answer({ sessionId: "restored-local-id" });
+  expect(k.opened).toEqual(["restored-local-id"]);
+  expect(rowButton("Title a").getAttribute("aria-busy")).toBeNull();
+});
+
+test("a refusal that arrives while the group is off screen is shown at its row when the group is drawn again", async () => {
+  const k = await drawLoaded([row("a")]);
+  await click(rowButton("Title a"));
+  await unmount();
+  await k.pulls()[0]!.answer({ refused: { reason: "not-found", message: "Session not found or not shared with you." } });
+  await draw(k);
+  expect(host.querySelector(".hub-session-note")?.textContent).toBe("Session not found or not shared with you.");
+  expect(k.lists()).toHaveLength(1);
+  expect(k.opened).toEqual([]);
+});
+
+test("a repository question that arrives while the group is off screen is asked when the group is drawn again", async () => {
+  const k = await drawLoaded([row("a")]);
+  await click(rowButton("Title a"));
+  await unmount();
+  await k.pulls()[0]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } });
+  expect(k.pulls()).toHaveLength(1);
+  await draw(k);
+  expect(dialog()?.textContent).toContain("git.example.test/team/repo");
+  await click(buttonByText(dialog()!, "Restore here"));
+  await k.pulls()[1]!.answer({ sessionId: "restored-after-yes" });
+  expect(k.opened).toEqual(["restored-after-yes"]);
+});
+
 test("another project: a new request for it, and the answer for the project before is not drawn", async () => {
   const first = keryx("/work/one");
   await draw(first);
@@ -328,6 +394,14 @@ test("in the sidebar the group comes after the local groups, in the active view 
   await click(heading()!);
   expect(rowTitles()).toEqual(["Title theirs"]);
 
-  await click(Array.from(host.querySelectorAll<HTMLElement>('[role="radio"]')).find((b) => b.textContent?.startsWith("Archived")) as HTMLElement);
+  // A pull in flight outlives the switch to the Archived view, and the list is still there on the way back.
+  const view = (name: string) => Array.from(host.querySelectorAll<HTMLElement>('[role="radio"]')).find((b) => b.textContent?.startsWith(name)) as HTMLElement;
+  await click(rowButton("Title theirs"));
+  await click(view("Archived"));
   expect(group()).toBeNull();
+  await k.pulls()[0]!.answer({ sessionId: "restored-in-sidebar" });
+  expect(k.opened).toEqual(["restored-in-sidebar"]);
+  await click(view("Active"));
+  expect(rowTitles()).toEqual(["Title theirs"]);
+  expect(k.lists()).toHaveLength(1);
 });

@@ -2,24 +2,24 @@
 // already list as local ones. Choosing a row restores it into the open project and shows it. The state and the
 // wire live in hubSessions.ts; this file only draws them.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { Icon } from "../components/Icon";
 import { Dialog, Spinner } from "../components/ui";
 import { absoluteTime, relativeTime } from "../lib/format";
-import { HubSessions, visibleHubRows, type HubRepositoryQuestion, type HubSessionRow } from "./hubSessions";
+import { visibleHubRows, type HubSessions, type HubSessionRow } from "./hubSessions";
 
 /** The group's name, also the key it is folded under in the stored set of folded groups. */
 export const HUB_GROUP_LABEL = "From Hub";
 
-/** What the group needs of the window: one keryx connection, the open project, and a way to show a session. */
+/** What the group needs of the window: the state it draws, one keryx connection and the open project. */
 export interface HubSessionsAccess {
+  /** Owned by the window, so the list and a restore in flight outlive the group on screen. */
+  readonly store: HubSessions;
   /** `initialize._meta.keryx.extensions` of the connection; a new connection is a new array. */
   readonly extensions: readonly string[];
   /** The open project's folder. */
   readonly cwd: string;
   request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
-  /** Reads the local session list again and shows the restored session; rejects when it could not be shown. */
-  open(sessionId: string): Promise<unknown>;
 }
 
 interface Props {
@@ -31,31 +31,15 @@ interface Props {
   onToggle(): void;
 }
 
-interface Asked {
-  question: HubRepositoryQuestion;
-  row: HubSessionRow;
-  answer(restore: boolean): void;
-}
-
 function rowHint(row: HubSessionRow): string {
   const branch = row.git.branch ? `, branch ${row.git.branch}` : "";
   return `Restore into this project. Written on ${row.machineLabel} in ${row.projectPath}${branch}; synced ${absoluteTime(row.syncedAt)}`;
 }
 
 export function HubSessionsGroup({ hub, localIds, folded, onToggle }: Props) {
-  const [asked, setAsked] = useState<Asked | null>(null);
-  const open = useRef(hub?.open);
-  open.current = hub?.open;
-  const [store] = useState(() => new HubSessions({
-    confirm: (question, row) => new Promise<boolean>((resolve) => {
-      setAsked({ question, row, answer: (restore) => { setAsked(null); resolve(restore); } });
-    }),
-    opened: async (sessionId) => {
-      if (!open.current) throw new Error("keryx is not running");
-      await open.current(sessionId);
-    },
-  }));
-  const state = useSyncExternalStore((listener) => store.subscribe(listener), () => store.state);
+  const store = hub?.store ?? null;
+  const subscribe = useCallback((listener: () => void) => store?.subscribe(listener) ?? (() => {}), [store]);
+  const state = useSyncExternalStore(subscribe, () => store?.state ?? null);
 
   const extensions = hub?.extensions;
   const request = hub?.request;
@@ -64,19 +48,15 @@ export function HubSessionsGroup({ hub, localIds, folded, onToggle }: Props) {
     () => (extensions !== undefined && request !== undefined ? { extensions, request } : null),
     [extensions, request],
   );
+  // Drawn again for the list the window already holds: nothing is asked. Nothing is undone when the group leaves.
   useEffect(() => {
-    void store.load(connection, cwd ?? "");
+    void store?.show(connection, cwd ?? "");
   }, [store, connection, cwd]);
-  // Gone from the screen: an answer still on its way opens nothing, and an open question is a no.
-  const pending = useRef(asked);
-  pending.current = asked;
-  useEffect(() => () => {
-    pending.current?.answer(false);
-    void store.load(null, "");
-  }, [store]);
 
-  const rows = useMemo(() => visibleHubRows(state.rows, new Set(localIds)), [state.rows, localIds]);
-  if (state.status === "hidden") return null;
+  const held = state?.rows;
+  const rows = useMemo(() => visibleHubRows(held ?? [], new Set(localIds)), [held, localIds]);
+  if (store === null || state === null || state.status === "hidden") return null;
+  const asked = state.question;
 
   const line = state.status === "loading" ? "Loading sessions from the Hub…"
     : state.status === "unavailable" ? state.reason
@@ -127,11 +107,11 @@ export function HubSessionsGroup({ hub, localIds, folded, onToggle }: Props) {
         </>
       )}
       {asked ? (
-        <Dialog title="Restore into another repository?" icon="alert" tone="warn" onClose={() => asked.answer(false)}
+        <Dialog title="Restore into another repository?" icon="alert" tone="warn" onClose={() => store.answer(false)}
           footer={
             <>
-              <button className="btn" onClick={() => asked.answer(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={() => asked.answer(true)}>Restore here</button>
+              <button className="btn" onClick={() => store.answer(false)}>Cancel</button>
+              <button className="btn btn-primary" onClick={() => store.answer(true)}>Restore here</button>
             </>
           }>
           <p>

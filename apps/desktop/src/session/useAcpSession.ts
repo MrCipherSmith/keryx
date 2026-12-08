@@ -60,6 +60,7 @@ import { retentionDays } from "../lib/retention";
 import { idleSessions, pickStartSession } from "./startup";
 import { readTelegramAttachment, TELEGRAM_SESSION } from "./telegramSession";
 import { HubShareCommands, hubShareAnswer, hubShareArgs, hubShareTimeouts, readHubShareState, supportsHubShare } from "./hubShare";
+import { HubSessions } from "./hubSessions";
 import { readRemoteTurn, sameRemoteTurn } from "./remoteTurn";
 import { PendingSubjects } from "./subjectBinding";
 
@@ -1254,16 +1255,20 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     const client = live.current.client;
     return client ? client.request<T>(method, params, timeoutMs) : Promise.reject(new Error("keryx is not running"));
   }, []);
-  /** What the sidebar's "From Hub" group needs: this connection, this project, and a way to show a restored session. */
-  const hubSessions = useMemo(() => ({
-    extensions,
-    cwd,
-    request: rpc,
-    open: async (sessionId: string): Promise<void> => {
-      await refreshSessions();
-      if (!(await loadSession(sessionId))) throw new Error("keryx could not load it. Open it from the session list.");
-    },
-  }), [extensions, cwd, rpc, refreshSessions, loadSession]);
+  /**
+   * The sidebar's "From Hub" list and its restore in flight. Held here, not in the group: a restore that was started
+   * ends by showing its session, and the list is kept, while the sidebar or the group is off screen.
+   */
+  const openRestored = useRef<(sessionId: string) => Promise<void>>(() => Promise.resolve());
+  openRestored.current = async (sessionId) => {
+    await refreshSessions();
+    if (!(await loadSession(sessionId))) throw new Error("keryx could not load it. Open it from the session list.");
+  };
+  const [hubStore] = useState(() => new HubSessions({ opened: (sessionId) => openRestored.current(sessionId) }));
+  // Another connection or project, or the window closing: what was listed and asked for the one before is void.
+  useEffect(() => () => { void hubStore.load(null, ""); }, [hubStore, extensions, cwd]);
+  /** What the group needs: that state, this connection and this project. */
+  const hubSessions = useMemo(() => ({ store: hubStore, extensions, cwd, request: rpc }), [hubStore, extensions, cwd, rpc]);
   const telegramSession = useCallback(async (sessionId: string, operation: "status" | "attach" | "detach", topicName?: string) => {
     const l = live.current;
     const client = l.client;

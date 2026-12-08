@@ -57,12 +57,14 @@ interface World {
 function world(): World {
   const questions: World["questions"] = [];
   const opened: string[] = [];
-  const hub = new HubSessions({
-    confirm: (question, asked) => new Promise<boolean>((resolve) => questions.push({ question, row: asked, answer: resolve })),
-    opened: async (sessionId) => { opened.push(sessionId); },
-  });
+  const hub = new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); } });
   const states: HubSessionsState[] = [];
-  hub.subscribe(() => states.push(hub.state));
+  hub.subscribe(() => {
+    // Each question the holder puts up is kept once, with the way to answer it.
+    const asked = hub.state.question;
+    if (asked !== null && states.at(-1)?.question !== asked) questions.push({ ...asked, answer: (yes) => hub.answer(yes) });
+    states.push(hub.state);
+  });
   return { hub, states, questions, opened };
 }
 
@@ -103,7 +105,7 @@ describe("visibleHubRows", () => {
 describe("load", () => {
   test("starts hidden; a connection that does not advertise the requests stays hidden and is asked nothing", async () => {
     const w = world();
-    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, restoringId: null, refusal: null });
+    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, restoringId: null, refusal: null, question: null });
     const c = connection([HUB_SESSIONS]);
     await w.hub.load(c.connection, "/work/here");
     expect(w.hub.state.status).toBe("hidden");
@@ -195,6 +197,28 @@ describe("load", () => {
     expect(w.hub.state.status).toBe("empty");
   });
 
+  test("show reads the list once for a connection and a project, keeps it when asked again, and reads for another project", async () => {
+    const w = world();
+    const c = connection();
+    const done = w.hub.show(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    // The same connection given as another object, as a view drawn again gives it.
+    await w.hub.show({ extensions: c.connection.extensions, request: c.connection.request }, "/work/here");
+    expect(c.sent).toHaveLength(1);
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["a"]);
+
+    const other = w.hub.show(c.connection, "/work/elsewhere");
+    expect(c.sent.map((s) => s.params)).toEqual([{ cwd: "/work/here" }, { cwd: "/work/elsewhere" }]);
+    c.sent[1]!.answer({ sessions: [] });
+    await other;
+    const next = connection();
+    const again = w.hub.show(next.connection, "/work/elsewhere");
+    expect(next.sent).toHaveLength(1);
+    next.sent[0]!.answer({ sessions: [] });
+    await again;
+  });
+
   test("a new load forgets the refusal of the list before it", async () => {
     const w = await loaded([row("a")]);
     const pulled = w.hub.pull(row("a"));
@@ -225,7 +249,7 @@ describe("pull", () => {
   test("the row stays busy until the caller has opened the session", async () => {
     const c = connection();
     let release: () => void = () => undefined;
-    const hub = new HubSessions({ confirm: async () => false, opened: () => new Promise<void>((resolve) => { release = resolve; }) });
+    const hub = new HubSessions({ opened: () => new Promise<void>((resolve) => { release = resolve; }) });
     const done = hub.load(c.connection, "/work/here");
     c.sent[0]!.answer({ sessions: [row("a")] });
     await done;
@@ -248,6 +272,65 @@ describe("pull", () => {
     await first;
   });
 
+  test("a row that was restored is not pulled again: choosing it shows the session it became, also after the list is read again", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    await w.hub.pull(row("a"));
+    expect(w.sent).toHaveLength(2);
+    expect(w.opened).toEqual(["new-local", "new-local"]);
+
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    await w.hub.pull(row("a"));
+    expect(c.sent).toHaveLength(1);
+    expect(w.opened).toEqual(["new-local", "new-local", "new-local"]);
+  });
+
+  test("a restore answered after the list was read again opens nothing then, and the row shows that session instead of pulling a second copy", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    // The first restore is still on its way: the row does not start another.
+    await w.hub.pull(row("a"));
+    expect(c.sent).toHaveLength(1);
+    w.sent[1]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual([]);
+    await w.hub.pull(row("a"));
+    expect(c.sent).toHaveLength(1);
+    expect(w.opened).toEqual(["new-local"]);
+  });
+
+  test("a restored session that can no longer be opened says so, and the next choice restores it anew", async () => {
+    const c = connection();
+    const opened: string[] = [];
+    let gone = false;
+    const hub = new HubSessions({ opened: async (sessionId) => { if (gone) throw new Error("no such session"); opened.push(sessionId); } });
+    const done = hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await done;
+    const first = hub.pull(row("a"));
+    c.sent[1]!.answer({ sessionId: "new-local" });
+    await first;
+    gone = true;
+    await hub.pull(row("a"));
+    expect(c.sent).toHaveLength(2);
+    expect(hub.state.refusal).toEqual({ rowId: "a", reason: "open-failed", message: "The restored session could not be opened; choose it again to restore it anew: no such session" });
+    gone = false;
+    const second = hub.pull(row("a"));
+    expect(c.sent).toHaveLength(3);
+    c.sent[2]!.answer({ sessionId: "newer-local" });
+    await second;
+    expect(opened).toEqual(["new-local", "newer-local"]);
+  });
+
   test("confirm, yes: the person is asked with both repositories and the pull is sent again, confirmed", async () => {
     const w = await loaded([row("a")]);
     const pulled = w.hub.pull(row("a"));
@@ -259,6 +342,7 @@ describe("pull", () => {
     expect(w.sent).toHaveLength(2);
     expect(w.hub.state.restoringId).toBe("a");
     w.questions[0]!.answer(true);
+    expect(w.hub.state.question).toBeNull();
     await settle();
     expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: true });
     w.sent[2]!.answer({ sessionId: "new-local" });
@@ -327,7 +411,7 @@ describe("pull", () => {
 
   test("a session that was restored but could not be opened says so", async () => {
     const c = connection();
-    const hub = new HubSessions({ confirm: async () => false, opened: async () => { throw new Error("could not load"); } });
+    const hub = new HubSessions({ opened: async () => { throw new Error("could not load"); } });
     const done = hub.load(c.connection, "/work/here");
     c.sent[0]!.answer({ sessions: [row("a")] });
     await done;
@@ -357,6 +441,7 @@ describe("pull", () => {
     again.sent[1]!.answer({ confirm: { recorded: "one", current: "two" } });
     await settle();
     await again.hub.load(null, "/work/here");
+    expect(again.hub.state.question).toBeNull();
     again.questions[0]!.answer(true);
     await asked;
     expect(again.sent).toHaveLength(2);
@@ -372,7 +457,7 @@ describe("pull", () => {
   });
 
   test("an unsubscribed listener hears nothing more", async () => {
-    const hub = new HubSessions({ confirm: async () => false, opened: async () => undefined });
+    const hub = new HubSessions({ opened: async () => undefined });
     let heard = 0;
     const off = hub.subscribe(() => { heard += 1; });
     await hub.load(null, "/work/here");

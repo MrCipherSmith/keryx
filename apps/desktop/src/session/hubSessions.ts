@@ -77,16 +77,16 @@ export interface HubSessionsState {
   restoringId: string | null;
   /** Why the last restore did not happen, kept until that row is chosen again or the list is read again. */
   refusal: { rowId: string; reason: string; message: string } | null;
+  /** The restore of `row` waits for the person: it was recorded in another repository. `answer` settles it. */
+  question: { row: HubSessionRow; question: HubRepositoryQuestion } | null;
 }
 
 export interface HubSessionsDeps {
-  /** Asks the person whether to restore into another repository than the recorded one. */
-  confirm(question: HubRepositoryQuestion, row: HubSessionRow): Promise<boolean>;
   /** The session was restored: read the session list again and show it. */
   opened(sessionId: string): Promise<unknown>;
 }
 
-const HIDDEN: HubSessionsState = { status: "hidden", rows: [], reason: null, restoringId: null, refusal: null };
+const HIDDEN: HubSessionsState = { status: "hidden", rows: [], reason: null, restoringId: null, refusal: null, question: null };
 const UNKNOWN_FORM = "keryx answered in a form this app does not know.";
 
 /** keryx's line as the window shows it: without the backticks that mark a command in a terminal. */
@@ -140,17 +140,27 @@ function readPull(answer: unknown): ReadPull {
   return refused === null ? unknownForm : { refused };
 }
 
+type Target = { connection: HubConnection; cwd: string };
+
 /**
- * The "From Hub" group's state for one window. `load` reads the list for a connection and a project; `pull`
- * restores one row into that project. Every answer is checked against the load it belongs to: once the project or
- * the connection changed, an answer still on its way changes nothing and opens nothing.
+ * The "From Hub" group's state for one window. It belongs to the window, not to the group on screen: a restore runs
+ * to its end and the list is kept while the group is not drawn. `show` reads the list for a connection and a project
+ * once, `load` reads it again; `pull` restores one row into that project. Every answer is checked against the load
+ * it belongs to: once the project or the connection changed, an answer still on its way draws nothing and opens
+ * nothing.
  */
 export class HubSessions {
   private current: HubSessionsState = HIDDEN;
   private readonly listeners = new Set<() => void>();
   /** Counts loads: an answer belongs to the load whose number it captured. */
   private generation = 0;
-  private target: { connection: HubConnection; cwd: string } | null = null;
+  private target: Target | null = null;
+  /** Settles the question in `state.question`. */
+  private decide: ((restore: boolean) => void) | null = null;
+  /** The restores in flight, by project and Hub session: a list read again does not make a row free for a second one. */
+  private readonly pulling = new Set<string>();
+  /** The local session each restored Hub session became, by project and Hub session, for as long as the window lives. */
+  private readonly restored = new Map<string, string>();
 
   constructor(private readonly deps: HubSessionsDeps) {}
 
@@ -163,9 +173,21 @@ export class HubSessions {
     return () => { this.listeners.delete(listener); };
   }
 
+  /** The list for `cwd` over `connection`: kept when it is the one already held, read otherwise. */
+  show(connection: HubConnection | null, cwd: string): Promise<void> {
+    const held = this.target;
+    const same = held !== null && connection !== null && held.cwd === cwd
+      && held.connection.request === connection.request && held.connection.extensions === connection.extensions;
+    return same ? Promise.resolve() : this.load(connection, cwd);
+  }
+
   /** Reads the list for `cwd` over `connection`; hidden when there is none or it does not serve the two requests. */
   async load(connection: HubConnection | null, cwd: string): Promise<void> {
     const generation = (this.generation += 1);
+    // A question of the list before this one is a no: nothing was created for it.
+    const decide = this.decide;
+    this.decide = null;
+    decide?.(false);
     if (connection === null || !supportsHubSessions(connection.extensions)) {
       this.target = null;
       this.set(HIDDEN);
@@ -173,7 +195,7 @@ export class HubSessions {
     }
     this.target = { connection, cwd };
     // A restore that was running belongs to the list before this one: its answer is dropped, so it is not shown as busy.
-    this.set({ status: "loading", rows: [], reason: null, restoringId: null, refusal: null });
+    this.set({ status: "loading", rows: [], reason: null, restoringId: null, refusal: null, question: null });
     let list: ReadList;
     try {
       list = readList(await connection.request<unknown>(HUB_SESSIONS, { cwd }, hubSessionsTimeouts.listMs));
@@ -185,18 +207,52 @@ export class HubSessions {
     else this.set({ ...this.current, status: list.rows.length > 0 ? "loaded" : "empty", rows: list.rows, reason: null });
   }
 
-  /** Restores `row` into the project of the last load and asks the caller to open it. One restore at a time. */
+  /**
+   * Restores `row` into the project of the last load and asks the caller to open it. One restore at a time, and one
+   * per row: a row that was restored opens the session it became.
+   */
   async pull(row: HubSessionRow): Promise<void> {
     const { target, generation } = this;
     if (target === null || this.current.restoringId !== null) return;
+    const key = `${target.cwd}\n${row.id}`;
+    if (this.pulling.has(key)) return;
+    this.pulling.add(key);
     this.set({ ...this.current, restoringId: row.id, refusal: null });
-    const refusal = await this.restore(target, row, () => generation === this.generation);
+    const refusal = await this.restore(target, row, key, () => generation === this.generation);
+    this.pulling.delete(key);
     if (generation !== this.generation) return;
     this.set({ ...this.current, restoringId: null, refusal: refusal === null ? null : { rowId: row.id, ...refusal } });
   }
 
+  /** The person's answer to `state.question`. */
+  answer(restore: boolean): void {
+    const decide = this.decide;
+    if (decide === null) return;
+    this.decide = null;
+    this.set({ ...this.current, question: null });
+    decide(restore);
+  }
+
+  private ask(question: HubRepositoryQuestion, row: HubSessionRow): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      this.decide = resolve;
+      this.set({ ...this.current, question: { row, question } });
+    });
+  }
+
   /** One restore to its end; the reason it did not happen, or null when it did or the person declined. */
-  private async restore(target: { connection: HubConnection; cwd: string }, row: HubSessionRow, live: () => boolean): Promise<HubRefusal | null> {
+  private async restore(target: Target, row: HubSessionRow, key: string, live: () => boolean): Promise<HubRefusal | null> {
+    const known = this.restored.get(key);
+    if (known !== undefined) {
+      try {
+        await this.deps.opened(known);
+        return null;
+      } catch (error) {
+        // That session may be gone from this machine: the next choice of the row restores it anew.
+        this.restored.delete(key);
+        return { reason: "open-failed", message: `The restored session could not be opened; choose it again to restore it anew: ${errMessage(error)}` };
+      }
+    }
     const send = async (confirmed: boolean): Promise<ReadPull> => {
       const params = { cwd: target.cwd, hubSessionId: row.id, ...(confirmed ? { confirmRepositoryMismatch: true } : {}) };
       try {
@@ -208,11 +264,13 @@ export class HubSessions {
     let answer = await send(false);
     if ("confirm" in answer) {
       // Nothing was created yet. Only a yes, for the list the row was chosen from, sends the pull again.
-      if (!live() || !(await this.deps.confirm(answer.confirm, row)) || !live()) return null;
+      if (!live() || !(await this.ask(answer.confirm, row)) || !live()) return null;
       answer = await send(true);
       if ("confirm" in answer) answer = { refused: { reason: "invalid-answer", message: `Could not restore the session: ${UNKNOWN_FORM}` } };
     }
     if ("refused" in answer) return answer.refused;
+    // keryx has written the session, whatever became of the list since: the row must not make a second copy.
+    this.restored.set(key, answer.sessionId);
     if (!live()) return null;
     try {
       await this.deps.opened(answer.sessionId);
