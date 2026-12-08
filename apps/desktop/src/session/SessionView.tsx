@@ -40,7 +40,8 @@ import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
 import { TelegramSessionDialog } from "./TelegramSessionDialog";
 import { TELEGRAM_SESSION } from "./telegramSession";
 import { HubShareControl, HubShareNotice } from "./HubShareControl";
-import { SessionSyncStatus } from "./SessionSyncStatus";
+import { HubRestoreQuestion } from "./HubRestoreQuestion";
+import { SessionSyncNotice, SessionSyncStatus } from "./SessionSyncStatus";
 
 type Session = ReturnType<typeof useAcpSession>;
 
@@ -376,6 +377,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           {visible && !host && ready ? <HubShareControl s={s} /> : null}
           {visible && !host && ready ? <SessionSyncStatus s={s} /> : null}
         </>, sessionControls)}
+        {/* Not in the sidebar: the restore asks after its download, when the sidebar may be off screen. */}
+        {visible && !host ? <HubRestoreQuestion store={s.hubSessions.store} /> : null}
         {visible && ready && telegramDialog !== null && telegramDialog === state.sessionId && (
           <TelegramSessionDialog key={telegramDialog} supported={s.extensions.includes(TELEGRAM_SESSION)} attachment={state.telegram}
             onControl={(operation, name) => s.telegramSession(telegramDialog, operation, name)}
@@ -396,6 +399,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           </div>
         ) : null}
         {!host && ready ? <HubShareNotice s={s} /> : null}
+        {!host && ready ? <SessionSyncNotice s={s} /> : null}
         {state.phase === "exited" ? <ExitBanner host={host} exit={state.exit} onRestart={s.restart} /> : null}
         {state.interrupted && !state.pendingIssuePreparation && (
           <div className="session-banners">

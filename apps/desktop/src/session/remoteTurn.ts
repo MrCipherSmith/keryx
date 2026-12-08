@@ -38,6 +38,11 @@ const SOURCE_MARK: Readonly<Record<RemoteTurn["source"], string>> = {
   hub: "Via Team Hub",
 };
 
+/** Whether a value keryx stored with a message names a source this window has a mark for. */
+export function isRemoteSource(value: unknown): value is RemoteTurn["source"] {
+  return typeof value === "string" && Object.hasOwn(SOURCE_MARK, value);
+}
+
 /** The mark of a message another side sent; none for no source or one this window does not know. */
 export function sourceMark(source: string | undefined): string | null {
   return source !== undefined && Object.hasOwn(SOURCE_MARK, source) ? SOURCE_MARK[source as RemoteTurn["source"]] : null;

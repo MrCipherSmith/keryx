@@ -8,9 +8,11 @@ import type { HubSessionsAccess } from "./HubSessionsGroup";
 let root: Root;
 let host: HTMLElement;
 let act: (fn: () => void | Promise<void>) => Promise<void>;
-let HubSessionsGroup: typeof import("./HubSessionsGroup").HubSessionsGroup;
+let groupModule: typeof import("./HubSessionsGroup");
+let HubRestoreQuestion: typeof import("./HubRestoreQuestion").HubRestoreQuestion;
 let SessionSidebar: typeof import("./SessionSidebar").SessionSidebar;
 let createElement: typeof import("react").createElement;
+let useState: typeof import("react").useState;
 
 // One instant for the fixtures and for the clock the rows are drawn against: "just now" and "Today" do not depend
 // on how long the run takes or on the day it runs.
@@ -24,7 +26,9 @@ beforeAll(async () => {
   const client = await import("react-dom/client");
   act = React.act as unknown as typeof act;
   createElement = React.createElement;
-  HubSessionsGroup = (await import("./HubSessionsGroup")).HubSessionsGroup;
+  useState = React.useState;
+  groupModule = await import("./HubSessionsGroup");
+  HubRestoreQuestion = (await import("./HubRestoreQuestion")).HubRestoreQuestion;
   SessionSidebar = (await import("./SessionSidebar")).SessionSidebar;
   host = document.createElement("div");
   document.body.append(host);
@@ -64,6 +68,8 @@ interface Sent {
 
 interface Keryx {
   access: HubSessionsAccess;
+  /** Points the window's store at another project over the same connection, as the session hook does. */
+  moveTo(cwd: string): Promise<void>;
   sent: Sent[];
   opened: string[];
   /** The waits of the pulls sent, oldest first: calling one is the clock reaching it. */
@@ -77,45 +83,62 @@ function keryx(cwd = "/work/here", extensions: readonly string[] = [HUB_SESSIONS
   const sent: Sent[] = [];
   const opened: string[] = [];
   const waits: (() => void)[] = [];
+  const connection = {
+    extensions,
+    request: <T,>(method: string, params?: unknown) =>
+      new Promise<T>((resolve) => {
+        sent.push({ method, params: params as Record<string, unknown>, answer: (value) => act(async () => resolve(value as T)) });
+      }),
+  };
+  const store = new HubSessions({
+    opened: async (sessionId) => { opened.push(sessionId); },
+    later: (run) => {
+      waits.push(run);
+      return () => {};
+    },
+  });
+  // The window's owner points the store; the group only says when it is on screen.
+  store.point(connection, cwd);
   return {
     sent,
     opened,
     waits,
     lists: () => sent.filter((s) => s.method === HUB_SESSIONS),
     pulls: () => sent.filter((s) => s.method === HUB_SESSION_PULL),
-    access: {
-      extensions,
-      cwd,
-      request: <T,>(method: string, params?: unknown) =>
-        new Promise<T>((resolve) => {
-          sent.push({ method, params: params as Record<string, unknown>, answer: (value) => act(async () => resolve(value as T)) });
-        }),
-      store: new HubSessions({
-        opened: async (sessionId) => { opened.push(sessionId); },
-        later: (run) => {
-          waits.push(run);
-          return () => {};
-        },
-      }),
-    },
+    moveTo: (next) => act(async () => store.point(connection, next)),
+    access: { store },
   };
 }
 
 interface Draw {
   localIds?: readonly string[];
+  /** The sidebar's search text. */
+  query?: string;
   folded?: boolean;
   onToggle?: () => void;
+  /** False draws the window without its sidebar: the question alone. */
+  group?: boolean;
 }
 
+/** The group as the sidebar draws it: the rows that are not local and match the search. */
+function Group({ k, extra }: { k: Keryx | null; extra: Draw }) {
+  const store = k?.access.store ?? null;
+  const [localIds] = useState(() => new Set(extra.localIds ?? []));
+  const needle = (extra.query ?? "").trim().toLowerCase();
+  const rows = groupModule.matchingHubRows(groupModule.useHubRows(store, localIds), needle);
+  return createElement(groupModule.HubSessionsGroup, {
+    hub: k?.access ?? null, rows, searching: needle.length > 0, folded: extra.folded ?? false, onToggle: extra.onToggle ?? (() => {}),
+  });
+}
+
+/** The window: its sidebar's group (unless `group` is false) and the restore question it draws outside the sidebar. */
 const draw = (k: Keryx | null, extra: Draw = {}): Promise<void> =>
   act(() =>
     root.render(
-      createElement("ul", null, createElement(HubSessionsGroup, {
-        hub: k?.access ?? null,
-        localIds: extra.localIds ?? [],
-        folded: extra.folded ?? false,
-        onToggle: extra.onToggle ?? (() => {}),
-      })),
+      createElement("div", null,
+        extra.group === false ? null : createElement("ul", null, createElement(Group, { key: (extra.localIds ?? []).join(","), k, extra })),
+        k === null ? null : createElement(HubRestoreQuestion, { store: k.access.store }),
+      ),
     ),
   );
 
@@ -132,7 +155,10 @@ const heading = (): HTMLButtonElement | null => host.querySelector(".hub-session
 const rowTitles = (): string[] => Array.from(host.querySelectorAll(".hub-session-item .session-item-title")).map((e) => e.textContent ?? "");
 const rowButton = (title: string): HTMLButtonElement =>
   Array.from(host.querySelectorAll<HTMLButtonElement>(".hub-session-item")).find((b) => b.textContent?.includes(title)) as HTMLButtonElement;
-const line = (): string | null => host.querySelector(".hub-sessions-line")?.textContent ?? null;
+/** The group's line on screen; null beside the rows and when folded, where the status is for a screen reader only. */
+const line = (): string | null => host.querySelector(".hub-sessions-line:not(.is-quiet)")?.textContent ?? null;
+const status = (): HTMLElement | null => host.querySelector('.hub-sessions [role="status"].hub-sessions-line');
+const refresh = (): HTMLElement => host.querySelector('[aria-label="Refresh the sessions from the Hub"]') as HTMLElement;
 const dialog = (): HTMLElement | null => host.querySelector('[role="dialog"]');
 const buttonByText = (within: ParentNode, text: string): HTMLButtonElement =>
   Array.from(within.querySelectorAll("button")).find((b) => b.textContent?.trim() === text) as HTMLButtonElement;
@@ -160,16 +186,26 @@ test("loading: the heading and one line while the list is asked for", async () =
 });
 
 test("rows: title, owner, origin machine, synced time, and a marker on the shared one only", async () => {
-  await drawLoaded([row("a"), row("b", { visibility: "project", syncedAt: "2020-01-02T03:04:05.000Z" })]);
+  await drawLoaded([row("a"), row("b", { visibility: "project", syncedAt: "2020-01-02T03:04:05.000Z" }), row("c", { syncedAt: "2026-03-10T09:00:00.000Z", git: { remote: "", branch: "", head: "", dirty: false } })]);
   expect(line()).toBeNull();
-  expect(rowTitles()).toEqual(["Title a", "Title b"]);
+  expect(rowTitles()).toEqual(["Title a", "Title b", "Title c"]);
   const a = rowButton("Title a");
   const b = rowButton("Title b");
-  expect(a.querySelector(".hub-session-meta")?.textContent).toBe("Owner of a · machine-a");
-  expect(b.querySelector(".hub-session-meta")?.textContent).toBe("Owner of b · machine-b");
+  const c = rowButton("Title c");
+  expect(c.querySelector(".hub-session-meta")?.textContent).toBe("Owner of c · machine-c");
+  // The branch is on the row, not only in its tooltip.
+  expect(a.querySelector(".hub-session-meta")?.textContent).toBe("Owner of a · machine-a · trunk");
+  expect(b.querySelector(".hub-session-meta")?.textContent).toBe("Owner of b · machine-b · trunk");
   expect(a.querySelector(".session-item-time")?.textContent).toBe("just now");
-  expect(b.querySelector(".session-item-time")?.textContent).not.toBe("just now");
-  expect(b.querySelector(".session-item-time")?.textContent?.length).toBeGreaterThan(0);
+  // An old row shows its date, a recent one how long ago, in the words the local rows use.
+  expect(b.querySelector(".session-item-time")?.textContent).toBe(new Date("2020-01-02T03:04:05.000Z").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+  expect(b.querySelector(".session-item-time")?.textContent).toContain("2020");
+  expect(c.querySelector(".session-item-time")?.textContent).toBe(new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" }).format(-3, "hour"));
+  expect(c.querySelector(".session-item-time")?.textContent).toContain("3");
+  // The marks sit on the second line, which has the row's full width, so the title keeps the first.
+  expect(b.querySelector(".hub-session-second .hub-session-shared")).not.toBeNull();
+  // The tooltip names the session too: a narrow sidebar cuts the title.
+  expect(a.getAttribute("title")).toMatch(/^Title a\. Restore into this project\./);
   expect(a.querySelector(".hub-session-shared")).toBeNull();
   expect(b.querySelector(".hub-session-shared")?.textContent).toBe("shared");
   expect(b.querySelector(".hub-session-shared")?.getAttribute("title")).toBe("Shared with everyone who has access to the project");
@@ -272,6 +308,7 @@ test("a refused restore shows its reason at the row and opens nothing; choosing 
   const note = host.querySelector(".hub-session-note");
   expect(note?.textContent).toBe("Session not found or not shared with you.");
   expect(note?.getAttribute("role")).toBe("alert");
+  expect(note?.classList.contains("is-progress")).toBe(false);
   expect(note?.closest("li")?.querySelector(".session-item-title")?.textContent).toBe("Title a");
   expect(host.querySelectorAll(".hub-session-note")).toHaveLength(1);
   expect(k.opened).toEqual([]);
@@ -328,25 +365,128 @@ test("a refusal that arrives while the group is off screen is shown at its row w
   expect(k.opened).toEqual([]);
 });
 
-test("a repository question that arrives while the group is off screen is asked when the group is drawn again", async () => {
+test("FRONTEND-W13-001: a repository question that arrives while the sidebar is off screen is asked at once, and answered, without the group", async () => {
   const k = await drawLoaded([row("a")]);
   await click(rowButton("Title a"));
-  await unmount();
+  // The sidebar leaves (collapsed, the floating one the pointer left, or switched to Archived); the window stays.
+  await draw(k, { group: false });
+  expect(group()).toBeNull();
   await k.pulls()[0]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } });
   expect(k.pulls()).toHaveLength(1);
-  await draw(k);
+  expect(dialog()?.textContent).toContain("Title a");
   expect(dialog()?.textContent).toContain("git.example.test/team/repo");
   await click(buttonByText(dialog()!, "Restore here"));
+  expect(dialog()).toBeNull();
   await k.pulls()[1]!.answer({ sessionId: "restored-after-yes" });
   expect(k.opened).toEqual(["restored-after-yes"]);
+  expect(k.lists()).toHaveLength(1);
+});
+
+test("the group draws no dialog of its own: the question is the window's", async () => {
+  const k = await drawLoaded([row("a")]);
+  await click(rowButton("Title a"));
+  await k.pulls()[0]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } });
+  expect(dialog()).not.toBeNull();
+  expect(group()?.querySelector('[role="dialog"]')).toBeNull();
+  await click(buttonByText(dialog()!, "Cancel"));
+});
+
+test("a project that is not connected to a Team Hub has no group, and drawing the sidebar again does not ask again", async () => {
+  const k = keryx();
+  await draw(k);
+  await k.sent[0]!.answer({ unavailable: { reason: "not-connected", message: "This checkout (/work/here) is not connected to a Team Hub. Connect it with `keryx hub connect`." } });
+  expect(group()).toBeNull();
+  expect(host.textContent).toBe("");
+  await unmount();
+  await draw(k);
+  expect(group()).toBeNull();
+  expect(k.lists()).toHaveLength(1);
+});
+
+test("the end of a read is announced: one status region lives through loading, the rows, a refusal and a folded group", async () => {
+  const k = keryx();
+  await draw(k);
+  const region = status();
+  expect(region?.textContent).toBe("Loading sessions from the Hub…");
+  await k.sent[0]!.answer({ sessions: [row("a"), row("b")] });
+  // The same element, so a screen reader hears the change; beside the rows it is not drawn for the eye.
+  expect(status()).toBe(region);
+  expect(region?.textContent).toBe("2 sessions from the Hub");
+  expect(region?.classList.contains("is-quiet")).toBe(true);
+  await click(refresh());
+  expect(status()).toBe(region);
+  expect(region?.textContent).toBe("Loading sessions from the Hub…");
+  expect(region?.classList.contains("is-quiet")).toBe(false);
+  await k.sent[1]!.answer({ unavailable: { reason: "hub-unreachable", message: "The Hub did not answer." } });
+  expect(status()).toBe(region);
+  expect(region?.textContent).toBe("The Hub did not answer.");
+  await draw(k, { folded: true });
+  expect(status()?.textContent).toBe("The Hub did not answer.");
+  expect(status()?.classList.contains("is-quiet")).toBe(true);
+});
+
+test("Refresh keeps keyboard focus while the list is read: it is aria-disabled, not disabled, and a second press asks nothing", async () => {
+  const k = keryx();
+  await draw(k);
+  expect((refresh() as HTMLButtonElement).disabled).toBe(false);
+  expect(refresh().getAttribute("aria-disabled")).toBe("true");
+  await click(refresh());
+  expect(k.lists()).toHaveLength(1);
+  await k.sent[0]!.answer({ sessions: [row("a")] });
+  expect(refresh().getAttribute("aria-disabled")).toBe("false");
+  // Refresh and the fold button are siblings in one row, so neither lies on the other.
+  expect(refresh().parentElement).toBe(heading()!.parentElement);
+  expect(refresh().parentElement?.className).toBe("hub-sessions-head");
+  await click(rowButton("Title a"));
+  expect(refresh().getAttribute("aria-disabled")).toBe("true");
+  await click(refresh());
+  expect(k.lists()).toHaveLength(1);
+  await k.pulls()[0]!.answer({ sessionId: "restored" });
+});
+
+test("a restored row carries a visible mark, and loses it when its Hub copy is newer", async () => {
+  const k = await drawLoaded([row("a"), row("b")]);
+  expect(host.querySelector(".hub-session-restored")).toBeNull();
+  await click(rowButton("Title a"));
+  await k.pulls()[0]!.answer({ sessionId: "first-copy" });
+  expect(rowButton("Title a").querySelector(".hub-session-restored")?.textContent).toBe("restored");
+  expect(rowButton("Title b").querySelector(".hub-session-restored")).toBeNull();
+  await click(refresh());
+  await k.lists()[1]!.answer({ sessions: [row("a", { lineCount: 9 }), row("b")] });
+  expect(host.querySelector(".hub-session-restored")).toBeNull();
+});
+
+test("a list the Hub cut short, and rows this app could not read, are said under the rows", async () => {
+  const k = keryx();
+  await draw(k);
+  await k.sent[0]!.answer({ sessions: [row("a"), { id: "unreadable" }], truncated: true });
+  expect(Array.from(host.querySelectorAll(".hub-sessions-more")).map((e) => e.textContent)).toEqual([
+    "The Hub holds more sessions than are listed here. See them all with keryx sessions list --hub.",
+    "1 session on the Hub could not be read by this version of the app.",
+  ]);
+  await click(refresh());
+  await k.lists()[1]!.answer({ sessions: [row("a")] });
+  expect(host.querySelector(".hub-sessions-more")).toBeNull();
+});
+
+test("the search narrows the rows by title, owner or machine; a group with no match is not drawn", async () => {
+  const k = await drawLoaded([row("a", { title: "Parser rewrite" }), row("b", { ownerLabel: "Parsival" }), row("c", { machineLabel: "build-box" })]);
+  await draw(k, { query: "PARS" });
+  expect(rowTitles()).toEqual(["Parser rewrite", "Title b"]);
+  await draw(k, { query: "build", folded: true });
+  expect(host.querySelector(".hub-sessions .session-bucket-count")?.textContent).toBe("1");
+  await draw(k, { query: "nothing like it" });
+  expect(group()).toBeNull();
+  await draw(k, { query: " " });
+  expect(rowTitles()).toEqual(["Parser rewrite", "Title b", "Title c"]);
+  expect(k.lists()).toHaveLength(1);
 });
 
 test("another project in the same window: a new request for it, and the answer for the project before is not drawn", async () => {
   const k = keryx("/work/one");
   await draw(k);
-  // The window's one state, drawn for the project it changed to.
-  const moved: Keryx = { ...k, access: { ...k.access, cwd: "/work/two" } };
-  await draw(moved);
+  // The window's one state, pointed by its owner at the project it changed to.
+  await k.moveTo("/work/two");
   expect(k.sent.map((s) => s.params)).toEqual([{ cwd: "/work/one" }, { cwd: "/work/two" }]);
   await k.sent[1]!.answer({ sessions: [row("two")] });
   await k.sent[0]!.answer({ sessions: [row("one"), row("one-more")] });
@@ -355,19 +495,19 @@ test("another project in the same window: a new request for it, and the answer f
 
 test("a restored row says it opens the restored copy; once the Hub copy is newer it says it restores, and choosing it pulls again", async () => {
   const k = await drawLoaded([row("a")]);
-  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Restore into this project\. Written on machine-a in \/work\/repo/);
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Title a\. Restore into this project\. Written on machine-a in \/work\/repo/);
   await click(rowButton("Title a"));
   await k.pulls()[0]!.answer({ sessionId: "first-copy" });
-  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Open the copy restored into this project\. Written on machine-a in \/work\/repo/);
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Title a\. Open the copy restored into this project\. Written on machine-a in \/work\/repo/);
 
   await click(host.querySelector('[aria-label="Refresh the sessions from the Hub"]') as HTMLElement);
   await k.lists()[1]!.answer({ sessions: [row("a", { syncedAt: "2026-03-10T12:00:30.000Z", lineCount: 7 })] });
-  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Restore into this project\./);
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Title a\. Restore into this project\./);
   await click(rowButton("Title a"));
   expect(k.pulls()).toHaveLength(2);
   await k.pulls()[1]!.answer({ sessionId: "second-copy" });
   expect(k.opened).toEqual(["first-copy", "second-copy"]);
-  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Open the copy restored into this project\./);
+  expect(rowButton("Title a").getAttribute("title")).toMatch(/^Title a\. Open the copy restored into this project\./);
 });
 
 test("a pull keryx has not answered within the wait: the row says it is still restoring and sends nothing more, the other rows are free, and the late answer opens the session", async () => {
@@ -378,6 +518,8 @@ test("a pull keryx has not answered within the wait: the row says it is still re
   const note = host.querySelector(".hub-session-note");
   expect(note?.textContent).toBe("Still restoring: keryx has not answered yet.");
   expect(note?.getAttribute("role")).toBe("status");
+  // Still running is not drawn as the failure a refusal is.
+  expect(note?.classList.contains("is-progress")).toBe(true);
   expect(note?.closest("li")?.querySelector(".session-item-title")?.textContent).toBe("Title a");
   expect(rowButton("Title a").getAttribute("aria-busy")).toBe("true");
   expect(rowButton("Title a").querySelector('[aria-label="Restoring"]')).not.toBeNull();
@@ -431,7 +573,7 @@ test("in the sidebar the group comes after the local groups, in the active view 
   const k = keryx();
   await act(() => root.render(sidebar(k.access)));
   await k.sent[0]!.answer({ sessions: [row("mine", { fromThisInstallation: true, localSessionId: "local-1" }), row("theirs")] });
-  const buckets = Array.from(host.querySelectorAll(".session-list > li > .session-bucket")).map((e) => e.textContent);
+  const buckets = Array.from(host.querySelectorAll(".session-list > li .session-bucket")).map((e) => e.textContent);
   expect(buckets).toEqual(["Today", "From Hub"]);
   // The local session is a local row; its Hub copy is not a second one.
   expect(Array.from(host.querySelectorAll(".session-item-title")).map((e) => e.textContent)).toEqual(["Local one", "Title theirs"]);
@@ -452,5 +594,54 @@ test("in the sidebar the group comes after the local groups, in the active view 
   expect(k.opened).toEqual(["restored-in-sidebar"]);
   await click(view("Active"));
   expect(rowTitles()).toEqual(["Title theirs"]);
+  expect(k.lists()).toHaveLength(1);
+});
+
+test("UIUX-W1-001: the sidebar's search narrows the Hub rows too, is offered for a machine with few local sessions and many Hub ones, and says no match only when nothing is listed", async () => {
+  const sessions: SessionInfo[] = [{ sessionId: "local-1", cwd: "/work/here", title: "Local parser", updatedAt: now }];
+  const sidebar = (hub: HubSessionsAccess) =>
+    createElement(SessionSidebar, {
+      sessions, marks: {}, loadingIds: [], currentId: "local-1", ready: true, canOrganize: true, hub,
+      onNew: () => {}, onLoad: () => {}, onShowSubagent: () => {}, onOpenArchive: () => {}, onCollapse: () => {}, onSetFlags: () => {}, onTrash: async () => true,
+    });
+  localStorage.removeItem("keryx.prefs.v1");
+  const { setPrefs } = await import("../lib/prefs");
+  await act(async () => setPrefs({ collapsedGroups: [] }));
+  const search = (): HTMLInputElement | null => host.querySelector('input[aria-label="Search sessions"]');
+  const type = (text: string): Promise<void> => act(async () => {
+    const input = search()!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const titles = (): string[] => Array.from(host.querySelectorAll(".session-item-title")).map((e) => e.textContent ?? "");
+  const empty = (): string[] => Array.from(host.querySelectorAll(".sidebar-empty")).map((e) => e.textContent ?? "");
+
+  const k = keryx();
+  await act(() => root.render(sidebar(k.access)));
+  // One local session and no Hub rows yet: no search box.
+  expect(search()).toBeNull();
+  await k.sent[0]!.answer({ sessions: [
+    row("h1", { title: "Hub parser" }), row("h2", { title: "Hub lexer" }), row("h3"), row("h4"), row("h5"), row("h6", { ownerLabel: "Lexington" }),
+  ] });
+  // One local and six on the Hub: the box is there, though the local list alone would not show it.
+  expect(search()).not.toBeNull();
+
+  await type("parser");
+  expect(titles()).toEqual(["Local parser", "Hub parser"]);
+  expect(empty()).toEqual([]);
+
+  // No local match: the Hub rows that match are listed, and nothing claims there is no match.
+  await type("LEX");
+  expect(titles()).toEqual(["Hub lexer", "Title h6"]);
+  expect(empty()).toEqual([]);
+
+  // Nothing matches anywhere: the line stands alone, not under a list of Hub sessions.
+  await type("zzz");
+  expect(titles()).toEqual([]);
+  expect(group()).toBeNull();
+  expect(empty()).toEqual(["No session matches “zzz”."]);
+
+  await type("");
+  expect(titles()).toHaveLength(7);
   expect(k.lists()).toHaveLength(1);
 });

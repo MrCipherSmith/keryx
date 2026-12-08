@@ -1,7 +1,8 @@
 // The sessions stored on the Team Hub, as the window sees them: keryx's `_keryx/hub_sessions` list and
 // `_keryx/hub_session_pull` restore. Mirrors `KERYX_ACP_EXTENSION_METHODS.hubSessions` / `.hubSessionPull` and the
-// answer shapes of src/acp/hub-sessions.ts (the wire is the contract, so these are copies, not imports). The window
-// talks to keryx only; it never calls the Hub itself. No React here.
+// answer shapes of src/acp/hub-sessions.ts (the wire is the contract, so these are copies, not imports;
+// hubContract.test.ts holds the copies to keryx's own names). The window talks to keryx only; it never calls the Hub
+// itself. No React here.
 
 import { errMessage } from "../lib/format";
 
@@ -47,10 +48,11 @@ export interface HubRepositoryQuestion {
   current: string | null;
 }
 
-export type HubSessionsAnswer = { sessions: HubSessionRow[] } | { unavailable: HubRefusal };
+/** `truncated` is true when the Hub holds more sessions than keryx listed. */
+export type HubSessionsAnswer = { sessions: HubSessionRow[]; truncated?: boolean } | { unavailable: HubRefusal };
 export type HubSessionPullAnswer = { sessionId: string } | { confirm: HubRepositoryQuestion } | { refused: HubRefusal };
 
-/** What the group needs of one keryx connection. A new connection is a new object. */
+/** What the list and the restore need of one keryx connection. A new connection is a new `extensions` array. */
 export interface HubConnection {
   /** `initialize._meta.keryx.extensions` of this connection. */
   readonly extensions: readonly string[];
@@ -76,6 +78,10 @@ export interface HubSessionsState {
   rows: readonly HubSessionRow[];
   /** Why the list is unavailable, in words; null in every other status. */
   reason: string | null;
+  /** The Hub holds more sessions than `rows` lists. */
+  truncated: boolean;
+  /** How many listed sessions this app could not read, so they are not in `rows`. */
+  skipped: number;
   /** The row being restored; one at a time. */
   restoringId: string | null;
   /** The rows whose restore keryx has not answered within the wait, or since the list was read again: still awaited. */
@@ -84,7 +90,10 @@ export interface HubSessionsState {
   restoredIds: readonly string[];
   /** Why the last restore did not happen, kept until that row is chosen again or the list is read again. */
   refusal: { rowId: string; reason: string; message: string } | null;
-  /** The restore of `row` waits for the person: it was recorded in another repository. `answer` settles it. */
+  /**
+   * The restore of `row` waits for the person: it was recorded in another repository. `answer` settles it. When two
+   * restores wait, this is the earlier one; the other is asked once this one is answered.
+   */
   question: { row: HubSessionRow; question: HubRepositoryQuestion } | null;
 }
 
@@ -96,12 +105,34 @@ export interface HubSessionsDeps {
 }
 
 const HIDDEN: HubSessionsState = {
-  status: "hidden", rows: [], reason: null, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null,
+  status: "hidden", rows: [], reason: null, truncated: false, skipped: 0, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null,
 };
 const UNKNOWN_FORM = "keryx answered in a form this app does not know.";
 
-/** keryx's line as the window shows it: without the backticks that mark a command in a terminal. */
-const plain = (line: string): string => line.replaceAll("`", "");
+/** The reason keryx gives for a project that has no Team Hub: not a fault, so the group is not drawn for it. */
+const NOT_CONNECTED = "not-connected";
+
+/** Control and format characters, and the line and paragraph separators: what a value could break a line or hide text with. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+
+/**
+ * Text another person or machine wrote (a title, a label, a path, a branch, a repository), as the window shows it:
+ * on one line, with no control or format character (a bidirectional override among them) and at most `maxChars`
+ * characters. The same cleaning keryx's terminal picker does (`oneLineText` in src/lib/printable-text.ts).
+ */
+export function shownText(value: string, maxChars: number): string {
+  const clean = value.replace(UNPRINTABLE, " ").replace(/\s+/g, " ").trim();
+  const characters = Array.from(clean);
+  return characters.length > maxChars ? `${characters.slice(0, maxChars - 1).join("")}…` : clean;
+}
+
+const MAX_TITLE = 200;
+const MAX_NAME = 80;
+const MAX_PATH = 240;
+const MAX_MESSAGE = 400;
+
+/** keryx's line as the window shows it: cleaned, and without the backticks that mark a command in a terminal. */
+const plain = (line: string): string => shownText(line.replaceAll("`", ""), MAX_MESSAGE);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -120,21 +151,27 @@ function readRow(value: unknown): HubSessionRow | null {
   if (visibility !== "private" && visibility !== "project") return null;
   if (!isText(remote) || !isText(branch) || !isText(head) || typeof dirty !== "boolean") return null;
   if (typeof lineCount !== "number" || typeof fromThisInstallation !== "boolean") return null;
+  // The id and the synced time are keryx's own values and go back to it as they came; the rest is drawn.
   return {
-    id, title, ownerLabel, visibility, machineLabel, projectPath, syncedAt, lineCount, fromThisInstallation,
-    git: { remote, branch, head, dirty },
+    id, visibility, syncedAt, lineCount, fromThisInstallation,
+    title: shownText(title, MAX_TITLE) || "Untitled session",
+    ownerLabel: shownText(ownerLabel, MAX_NAME) || "unknown owner",
+    machineLabel: shownText(machineLabel, MAX_NAME) || "unknown machine",
+    projectPath: shownText(projectPath, MAX_PATH),
+    git: { remote: shownText(remote, MAX_PATH), branch: shownText(branch, MAX_NAME), head, dirty },
     ...(isText(localSessionId) && localSessionId.length > 0 ? { localSessionId } : {}),
   };
 }
 
-type ReadList = { rows: HubSessionRow[] } | { unavailable: string };
+type ReadList = { rows: HubSessionRow[]; truncated: boolean; skipped: number } | { unavailable: HubRefusal };
 
 function readList(answer: unknown): ReadList {
   if (isRecord(answer) && Array.isArray(answer.sessions)) {
-    return { rows: answer.sessions.map(readRow).filter((row): row is HubSessionRow => row !== null) };
+    const rows = answer.sessions.map(readRow).filter((row): row is HubSessionRow => row !== null);
+    return { rows, truncated: answer.truncated === true, skipped: answer.sessions.length - rows.length };
   }
   const refusal = isRecord(answer) ? readRefusal(answer.unavailable) : null;
-  return { unavailable: refusal?.message ?? `Could not read the sessions on the Hub: ${UNKNOWN_FORM}` };
+  return { unavailable: refusal ?? { reason: "invalid-answer", message: `Could not read the sessions on the Hub: ${UNKNOWN_FORM}` } };
 }
 
 type ReadPull = { sessionId: string } | { confirm: HubRepositoryQuestion } | { refused: HubRefusal };
@@ -145,13 +182,20 @@ function readPull(answer: unknown): ReadPull {
   if (isText(answer.sessionId) && answer.sessionId.length > 0) return { sessionId: answer.sessionId };
   const { confirm } = answer;
   if (isRecord(confirm) && isText(confirm.recorded) && (confirm.current === null || isText(confirm.current))) {
-    return { confirm: { recorded: confirm.recorded, current: confirm.current } };
+    return { confirm: { recorded: shownText(confirm.recorded, MAX_PATH), current: confirm.current === null ? null : shownText(confirm.current, MAX_PATH) } };
   }
   const refused = readRefusal(answer.refused);
   return refused === null ? unknownForm : { refused };
 }
 
 type Target = { connection: HubConnection; cwd: string };
+
+const sameTarget = (a: Target | null, b: Target | null): boolean =>
+  a === b || (a !== null && b !== null && a.cwd === b.cwd
+    && a.connection.request === b.connection.request && a.connection.extensions === b.connection.extensions);
+
+/** One restore's question to the person, with the way to settle it. */
+type Asked = { row: HubSessionRow; question: HubRepositoryQuestion; resolve(restore: boolean): void };
 
 /** What the window restored a Hub session into: the local session, and the Hub copy it was made from. */
 type Restored = { sessionId: string; version: string };
@@ -166,19 +210,27 @@ const onTheClock = (run: () => void, ms: number): (() => void) => {
 
 /**
  * The "From Hub" group's state for one window. It belongs to the window, not to the group on screen: a restore runs
- * to its end and the list is kept while the group is not drawn. `show` reads the list for a connection and a project
- * once, `load` reads it again; `pull` restores one row into that project. Every answer is checked against the load
- * it belongs to: once the project or the connection changed, an answer still on its way draws nothing and opens
- * nothing.
+ * to its end and the list is kept while the group is not drawn.
+ *
+ * The window's owner names the connection and the project (`point`); the group only says that it is on screen
+ * (`present`) and asks for the list again (`reload`). The Hub is asked only while the group is on screen, and that
+ * rule lives here. `show` and `load` are what those three are made of. `pull` restores one row into the project.
+ * Every answer is checked against the load it belongs to: once the project or the connection changed, an answer
+ * still on its way draws nothing and opens nothing.
  */
 export class HubSessions {
   private current: HubSessionsState = HIDDEN;
   private readonly listeners = new Set<() => void>();
   /** Counts loads: an answer belongs to the load whose number it captured. */
   private generation = 0;
+  /** What the list in `state` was read for. */
   private target: Target | null = null;
-  /** Settles the question in `state.question`. */
-  private decide: ((restore: boolean) => void) | null = null;
+  /** What the owner pointed the store at; read when the group is on screen. */
+  private aimed: Target | null = null;
+  /** How many groups are on screen. */
+  private shown = 0;
+  /** The questions of the restores that wait for the person, oldest first; `state.question` is the first. */
+  private readonly asking: Asked[] = [];
   /**
    * The restores keryx has not answered, by project and Hub session. Neither a list read again nor a wait that ran
    * out makes a row free for a second one: keryx may still write the first.
@@ -198,21 +250,46 @@ export class HubSessions {
     return () => { this.listeners.delete(listener); };
   }
 
+  /**
+   * The owner's connection and project; null for none. Another one voids what was listed and asked for the one
+   * before. The new list is read now when the group is on screen, and when it next is otherwise.
+   */
+  point(connection: HubConnection | null, cwd: string): void {
+    const next = connection === null ? null : { connection, cwd };
+    if (sameTarget(this.aimed, next)) return;
+    this.aimed = next;
+    if (next !== null && this.shown > 0) void this.load(next.connection, next.cwd);
+    else void this.load(null, "");
+  }
+
+  /** The group is on screen: the list is read unless it is the one held. The function it returns says the group left. */
+  present(): () => void {
+    this.shown += 1;
+    void this.show(this.aimed?.connection ?? null, this.aimed?.cwd ?? "");
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      this.shown -= 1;
+    };
+  }
+
+  /** Reads the list again for what the owner pointed at. */
+  reload(): Promise<void> {
+    return this.load(this.aimed?.connection ?? null, this.aimed?.cwd ?? "");
+  }
+
   /** The list for `cwd` over `connection`: kept when it is the one already held, read otherwise. */
   show(connection: HubConnection | null, cwd: string): Promise<void> {
-    const held = this.target;
-    const same = held !== null && connection !== null && held.cwd === cwd
-      && held.connection.request === connection.request && held.connection.extensions === connection.extensions;
+    const same = connection !== null && sameTarget(this.target, { connection, cwd });
     return same ? Promise.resolve() : this.load(connection, cwd);
   }
 
   /** Reads the list for `cwd` over `connection`; hidden when there is none or it does not serve the two requests. */
   async load(connection: HubConnection | null, cwd: string): Promise<void> {
     const generation = (this.generation += 1);
-    // A question of the list before this one is a no: nothing was created for it.
-    const decide = this.decide;
-    this.decide = null;
-    decide?.(false);
+    // The questions of the list before this one are a no: nothing was created for them.
+    for (const asked of this.asking.splice(0)) asked.resolve(false);
     if (connection === null || !supportsHubSessions(connection.extensions)) {
       this.target = null;
       this.set(HIDDEN);
@@ -225,11 +302,14 @@ export class HubSessions {
     try {
       list = readList(await connection.request<unknown>(HUB_SESSIONS, { cwd }, hubSessionsTimeouts.listMs));
     } catch (error) {
-      list = { unavailable: `Could not read the sessions on the Hub: ${errMessage(error)}` };
+      list = { unavailable: { reason: "request-failed", message: `Could not read the sessions on the Hub: ${errMessage(error)}` } };
     }
     if (generation !== this.generation) return;
-    if ("unavailable" in list) this.set({ ...this.current, status: "unavailable", rows: [], reason: list.unavailable });
-    else this.set({ ...this.current, status: list.rows.length > 0 ? "loaded" : "empty", rows: list.rows, reason: null });
+    const none = { rows: [], truncated: false, skipped: 0 };
+    // A project with no Team Hub has no group: the list stays held, so it is not asked for again at each draw.
+    if ("unavailable" in list && list.unavailable.reason === NOT_CONNECTED) this.set({ ...this.current, ...none, status: "hidden", reason: null });
+    else if ("unavailable" in list) this.set({ ...this.current, ...none, status: "unavailable", reason: list.unavailable.message });
+    else this.set({ ...this.current, ...list, status: list.rows.length > 0 ? "loaded" : "empty", reason: null });
   }
 
   /**
@@ -271,20 +351,28 @@ export class HubSessions {
     });
   }
 
-  /** The person's answer to `state.question`. */
+  /** The person's answer to `state.question`; the next restore that waits is asked then. */
   answer(restore: boolean): void {
-    const decide = this.decide;
-    if (decide === null) return;
-    this.decide = null;
-    this.set({ ...this.current, question: null });
-    decide(restore);
+    const asked = this.asking.shift();
+    if (asked === undefined) return;
+    this.set({ ...this.current, question: this.firstQuestion() });
+    asked.resolve(restore);
   }
 
+  /**
+   * Two restores can wait at once: one past its wait lets another row start. Each keeps its own question, and they
+   * are asked one after another, so the one on screen never changes under the person and none is left unsettled.
+   */
   private ask(question: HubRepositoryQuestion, row: HubSessionRow): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
-      this.decide = resolve;
-      this.set({ ...this.current, question: { row, question } });
+      this.asking.push({ row, question, resolve });
+      if (this.asking.length === 1) this.set({ ...this.current, question: this.firstQuestion() });
     });
+  }
+
+  private firstQuestion(): HubSessionsState["question"] {
+    const first = this.asking[0];
+    return first === undefined ? null : { row: first.row, question: first.question };
   }
 
   /** One restore to its end; the reason it did not happen, or null when it did or the person declined. */

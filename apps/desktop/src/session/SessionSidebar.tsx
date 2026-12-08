@@ -12,7 +12,7 @@ import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from
 import { branchState, childHandle } from "./children";
 import { TierBadge } from "./ChildPanel";
 import { lostText, type SessionMark } from "./reducer";
-import { HUB_GROUP_LABEL, HubSessionsGroup, type HubSessionsAccess } from "./HubSessionsGroup";
+import { HUB_GROUP_LABEL, HubSessionsGroup, matchingHubRows, useHubRows, type HubSessionsAccess } from "./HubSessionsGroup";
 
 const NO_KIDS: readonly Subagent[] = [];
 import { countViews, depthOf, groupSessions, sessionListTitle, type SidebarView } from "./sessionGroups";
@@ -145,22 +145,29 @@ export const SessionSidebar = memo(function SessionSidebar({
     setPrefs({ subagentTree: { ...prefs.subagentTree, [sid]: !open } });
 
   const counts = useMemo(() => countViews(sessions), [sessions]);
+  const needle = q.trim().toLowerCase();
   const groups = useMemo(() => {
-    const needle = q.trim().toLowerCase();
     const list = needle
       ? sessions.filter((s) => (s.title ?? "").toLowerCase().includes(needle))
       : sessions;
     return groupSessions(list, view);
-  }, [sessions, q, view]);
+  }, [sessions, needle, view]);
   // Sessions the window has that keryx has not listed yet (a new one, before its first save).
   const unlisted = useMemo(() => {
     const listed = new Set(sessions.map((s) => s.sessionId));
     return Object.entries(marks).filter(([sid]) => !listed.has(sid));
   }, [sessions, marks]);
   const loading = useMemo(() => new Set(loadingIds), [loadingIds]);
-  // Archived sessions count too: a Hub session whose local one is archived is still that local session.
-  const localIds = useMemo(() => sessions.map((s) => s.sessionId), [sessions]);
-  const shownCount = groups.reduce((n, g) => n + g.sessions.length, 0);
+  // Archived sessions count too: a Hub session whose local one is archived is still that local session. The set
+  // keeps its identity while the ids do: `sessions` is a new array at each render of the window, and the Hub rows
+  // must not be filtered and drawn again for that alone.
+  const localKey = sessions.map((s) => s.sessionId).join("\n");
+  const localIds = useMemo(() => new Set(localKey.length > 0 ? localKey.split("\n") : []), [localKey]);
+  // The Hub rows are sessions of the Active view, and the search narrows them as it narrows the local ones.
+  const hubListed = useHubRows(hub?.store ?? null, localIds);
+  const hubRows = useMemo(() => matchingHubRows(hubListed, needle), [hubListed, needle]);
+  const hubCount = view === "active" ? hubListed.length : 0;
+  const shownCount = groups.reduce((n, g) => n + g.sessions.length, 0) + (view === "active" ? hubRows.length : 0);
 
   const menuSession = menu
     ? sessions.find((s) => s.sessionId === menu.id)
@@ -268,7 +275,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           ))}
         </div>
       ) : null}
-      {sessions.length > 6 || q.length > 0 ? (
+      {sessions.length + hubCount > 6 || q.length > 0 ? (
         <div className="sidebar-search">
           <Icon name="search" size={13} />
           <input
@@ -423,7 +430,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           );
         })}
         {view === "active" ? (
-          <HubSessionsGroup hub={hub ?? null} localIds={localIds} folded={collapsed.has(HUB_GROUP_LABEL)} onToggle={() => toggleGroup(HUB_GROUP_LABEL)} />
+          <HubSessionsGroup hub={hub ?? null} rows={hubRows} searching={needle.length > 0} folded={collapsed.has(HUB_GROUP_LABEL)} onToggle={toggleGroup} />
         ) : null}
         {view === "active" && sessions.length === 0 && unlisted.length === 0 ? (
           <li className="sidebar-empty">
@@ -435,7 +442,7 @@ export const SessionSidebar = memo(function SessionSidebar({
             No archived sessions. Archive one from its ⋯ menu.
           </li>
         ) : null}
-        {q.trim() && shownCount === 0 && counts[view] > 0 ? (
+        {needle && shownCount === 0 && counts[view] + hubCount > 0 ? (
           <li className="sidebar-empty">No session matches “{q}”.</li>
         ) : null}
       </ul>
