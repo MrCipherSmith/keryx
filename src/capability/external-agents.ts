@@ -169,7 +169,7 @@ export interface ManagedChildrenConfig {
   readonly approvalTimeoutMs: number;
   /**
    * The `prepare` steps of the worktree mechanism run for every child (D-24):
-   * a step of `src/worktree/prepare.ts` (`env`, `deps`, `ports`, `indexes`), or
+   * a step of `src/worktree/prepare.ts` (`metaproject`, `env`, `deps`, `ports`, `indexes`), or
    * `indexes:<name>` for one index. A start can add steps.
    */
   readonly prepare: readonly string[];
@@ -177,7 +177,7 @@ export interface ManagedChildrenConfig {
 }
 
 /** The worktree mechanism's step names (`PREPARE_STEPS` of `src/worktree/prepare.ts`; a test keeps the two equal). */
-export const MANAGED_PREPARE_STEPS: readonly string[] = ["env", "deps", "ports", "indexes"];
+export const MANAGED_PREPARE_STEPS: readonly string[] = ["metaproject", "env", "deps", "ports", "indexes"];
 
 /** Whether `step` names a worktree prepare step: a step name, or `indexes:<name>`. */
 export function isManagedPrepareStep(step: unknown): step is string {
