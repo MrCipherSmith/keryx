@@ -26,13 +26,31 @@ export type ReportSchemaCli = "claude" | "agy" | "grok" | "codex";
 export const REPORT_SCHEMA_CLIS: readonly ReportSchemaCli[] = ["claude", "agy", "grok", "codex"];
 
 /**
+ * Keys naming a dialect or a document identity, dropped at every level of an
+ * inline form. claude 2.1.332 refuses a `--json-schema` whose root declares
+ * `$schema` ("no schema with key or ref …draft/2020-12/schema"): its validator
+ * has no dialect registry, and the turn exits 1 before any model call (lane
+ * 4A, `evidence/e2e-runs.md`). Wave 1 measured the inline forms without them
+ * (`evidence/probe/oq12.ts`), as `prepareInlineSchema` of `runtime.ts` does.
+ */
+const INLINE_DROPPED_KEYS: ReadonlySet<string> = new Set(["$schema", "$id"]);
+
+function withoutDialectKeys(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(withoutDialectKeys);
+  if (typeof node !== "object" || node === null) return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) if (!INLINE_DROPPED_KEYS.has(key)) out[key] = withoutDialectKeys(value);
+  return out;
+}
+
+/**
  * Derive one CLI's form from the canonical report schema. Pure; never mutates
  * `canonical`.
  */
 export function deriveReportSchema(canonical: JsonSchema, cli: ReportSchemaCli): Record<string, unknown> {
   if (cli === "codex") return toStrictOutputSchema(canonical);
   const { allOf: _dropped, ...rest } = canonical as Record<string, unknown>;
-  return structuredClone(rest);
+  return withoutDialectKeys(rest) as Record<string, unknown>;
 }
 
 /** The shipped canonical report schema in one CLI's form. */
