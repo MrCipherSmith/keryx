@@ -233,13 +233,17 @@ describe("AC6: the live shell carries the stored identifier only for a reader of
   });
 
   test("a malformed identifier is refused as invalid arguments and changes nothing", async () => {
+    // A stored session, so the pointer is visible to a reader and a refused update that cleared or replaced it would show.
+    const { id } = await seed();
     await withMachine(async (machine) => {
       const shell = shellOf(machine);
-      expect((await shell.update({ syncedSessionId: randomUUID() })).status).toBe(200);
+      expect((await shell.update({ syncedSessionId: id })).status).toBe(200);
+      expect(await keyFor(ownerWeb, shell.id)).toBe(id);
       for (const bad of ["", "not-an-id", "../etc", 7, null, ["x"], "A".repeat(500)]) {
         const refused = await shell.update({ syncedSessionId: bad });
         expect(refused.status).toBe(400);
         expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("invalid-arguments");
+        expect(await keyFor(ownerWeb, shell.id)).toBe(id);
       }
       expect((await liveList(ownerWeb)).map((entry) => entry.id)).toContain(shell.id);
       expect((await shell.end()).status).toBe(200);

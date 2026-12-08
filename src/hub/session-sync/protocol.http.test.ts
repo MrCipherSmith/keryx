@@ -741,6 +741,8 @@ describe("settings", () => {
     await owner.append([line("before")]);
     const sibling = client(ctx);
     expect((await disable()).status).toBe(200);
+    // The Hub is shared by every test of this group: whatever fails below, sync is enabled again for the next one.
+    try {
     const refusedWith = (answered: { status: number; body: Body }) => {
       expect(answered.status).toBe(403);
       expect(answered.body.error!.code).toBe("session-sync-disabled");
@@ -758,15 +760,19 @@ describe("settings", () => {
     const shared = await parse(await owner.call(syncedSessionVisibilityPath(ctx.projectId, owner.state.id), "POST", { visibility: "project" }));
     expect(shared.body.session!.visibility).toBe("project");
     expect((await parse(await owner.call(syncedSessionVisibilityPath(ctx.projectId, owner.state.id), "POST", { visibility: "private" }))).status).toBe(200);
-
-    expect((await enable()).status).toBe(200);
+    } finally {
+      expect((await enable()).status).toBe(200);
+    }
     expect((await owner.append([line("after")])).status).toBe(200);
     expect((await sibling.create()).status).toBe(201);
     expect((await owner.archive()).body.lines.map((entry) => entry.line.content)).toEqual(["before", "after"]);
 
     expect((await disable()).status).toBe(200);
-    expect((await owner.remove()).status).toBe(200);
-    expect((await enable()).status).toBe(200);
+    try {
+      expect((await owner.remove()).status).toBe(200);
+    } finally {
+      expect((await enable()).status).toBe(200);
+    }
   }
 
   test("a Hub-wide disable refuses create, append, replace and context upload; list, download, visibility and delete still work; re-enabling restores uploads", async () => {
@@ -906,11 +912,10 @@ describe("list pages", () => {
       const answered = await listOf(ctx.owner, bad);
       expect([JSON.stringify(bad), answered.status, answered.body.error?.code]).toEqual([JSON.stringify(bad), 400, "invalid-request"]);
     }
-    const repeated = await ctx.h.call(`${syncedSessionsPath(ctx.projectId)}?limit=1&limit=2`, "GET", ctx.owner);
-    expect(repeated.status).toBe(400);
   });
 
-  test("a limit above the maximum is served as the maximum", async () => {
+  // That such a limit is served as the maximum is shown where a project holds more sessions than the maximum, in "list page sizes and visibility".
+  test("a limit above the maximum is accepted, not refused", async () => {
     const answered = await listOf(ctx.owner, { limit: 100_000 });
     expect(answered.status).toBe(200);
   });
@@ -923,13 +928,17 @@ describe("list pages", () => {
       expect([query, answered.status, ((await answered.json()) as Body).error?.code]).toEqual([query, 400, "invalid-request"]);
     }
     const repeated = await ctx.h.call(`${syncedSessionsPath(ctx.projectId)}?limit=1&limit=2`, "GET", ctx.owner);
-    expect(((await repeated.json()) as Body).error?.code).toBe("invalid-request");
+    expect([repeated.status, ((await repeated.json()) as Body).error?.code]).toEqual([400, "invalid-request"]);
   });
 });
 
 describe("list page sizes and visibility", () => {
   let ctx: Context;
-  beforeAll(async () => { ctx = await setup("hub-session-list-size-"); });
+  // Both tests read the shared rows, so the group seeds them: either test passes alone.
+  beforeAll(async () => {
+    ctx = await setup("hub-session-list-size-");
+    seed(SESSION_LIST_MAX_LIMIT + 1, "project", ctx.ownerPerson.principalId);
+  });
   afterAll(() => ctx?.h.close());
 
   const listOf = async (headers: Record<string, string>, query: { limit?: number } = {}) => {
@@ -953,7 +962,6 @@ describe("list page sizes and visibility", () => {
   }
 
   test("the default page holds the default size and a limit above the maximum holds the maximum, each with a cursor", async () => {
-    seed(SESSION_LIST_MAX_LIMIT + 1, "project", ctx.ownerPerson.principalId);
     const byDefault = await listOf(ctx.owner);
     expect(byDefault.body.sessions).toHaveLength(SESSION_LIST_DEFAULT_LIMIT);
     expect(byDefault.body.nextCursor).toBeDefined();
@@ -963,7 +971,7 @@ describe("list page sizes and visibility", () => {
   });
 
   test("private sessions in front of an older shared one never shorten the viewer's page", async () => {
-    // Newest first: three private sessions of the owner sit ahead of everything seeded above.
+    // Newest first: three private sessions of the owner sit ahead of the shared ones the group seeded.
     seed(3, "private", ctx.ownerPerson.principalId, 10_000);
     const member = await listOf(ctx.member, { limit: 1 });
     expect(member.body.sessions).toHaveLength(1);

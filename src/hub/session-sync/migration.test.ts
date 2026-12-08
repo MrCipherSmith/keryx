@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openHubStore } from "../store";
 import { PRE_SESSION_SYNC_DATA, PRE_SESSION_SYNC_SCHEMA, type FrozenValue } from "../fixtures/pre-session-sync.test-support";
 
-const NEW_TABLES = ["hub_personal_token", "hub_push_key", "hub_push_subscription", "synced_session", "synced_session_context", "synced_session_entry", "synced_session_operation", "synced_session_setting"];
+const NEW_TABLES = ["hub_personal_token", "hub_push_key", "hub_push_subscription", "synced_session", "synced_session_context", "synced_session_entry", "synced_session_operation", "synced_session_purge", "synced_session_setting"];
 
 type Snapshot = { master: { type: string; name: string; sql: string | null }[]; rows: Record<string, unknown[][]> };
 
