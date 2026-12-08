@@ -163,6 +163,18 @@ const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose"
  */
 export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_send", "child_stop", "child_wait", "child_list"]);
 
+/**
+ * What the model reads when a call was held back by untrusted content in the turn. The text names the source: a
+ * web page or tool output, or, when that is all the turn holds, a message of one of the session's managed children
+ * (keryx-external-child-channel §6.1).
+ */
+export function untrustedDenialText(source: "external" | "child-message", unattended = false): string {
+  const what = source === "child-message" ? "a managed child's message" : "external web content";
+  return unattended
+    ? `tool blocked: ${what} cannot authorize further tool calls in this turn`
+    : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
+}
+
 /** What the shell prints when the operator interrupts a model turn. */
 const TURN_INTERRUPTED_LINE = "\n[stopped] Model turn interrupted by user.\n";
 
@@ -4805,12 +4817,19 @@ async function runAgentTurnCore(
         !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
+      // What the latch holds: only what this session's managed children said, or anything else as well.
+      const untrustedSource = untrustedFromOtherSources ? "external" : "child-message";
       if (untrustedOrigin && deps.unattended === true) {
         const result: InteractiveToolResult = {
-          output: "tool blocked: external web content cannot authorize further tool calls in this turn",
+          output: untrustedDenialText(untrustedSource, true),
           isError: true,
         };
-        io.onUnattendedDenial?.(call.name, "untrusted external content in this turn cannot authorize the call");
+        io.onUnattendedDenial?.(
+          call.name,
+          untrustedSource === "child-message"
+            ? "a managed child's message in this turn cannot authorize the call"
+            : "untrusted external content in this turn cannot authorize the call",
+        );
         io.onToolResult?.(call.name, result);
         history.push({ role: "tool", content: withBudgetWarning(result.output), provenance: "tool", toolCallId: call.id, ts: now() });
         io.onHistoryChange?.("tool");
@@ -4904,6 +4923,7 @@ async function runAgentTurnCore(
             desktopQuestion ? undefined : reviewRun,
             io.mcpGrantsApply?.() === false ? undefined : (io.hcLaunchGrants ??= new Set<string>()),
             deps.publishFloor,
+            untrustedSource,
           );
         } catch (err) {
           // AC4 (flow 354, L-12): same posture as the concurrent path's own
@@ -6083,6 +6103,8 @@ async function executeCallUnbounded(
   hcLaunchGrants?: Set<string>,
   // keryx-external-child-channel §2.6: the child channel's publish floor (`AgentDeps.publishFloor`).
   publishFloor?: AgentDeps["publishFloor"],
+  // What `untrustedOrigin` stands for, so the denial names it: a managed child's message when that is all the turn holds.
+  untrustedSource: "external" | "child-message" = "external",
 ): Promise<InteractiveToolResult> {
   const mark = (name: string): void => {
     if (stage !== undefined) stage.current = name;
@@ -6173,7 +6195,7 @@ async function executeCallUnbounded(
     }
   }
   const mode: PermissionMode = permissionMode?.() ?? DEFAULT_PERMISSION_MODE;
-  const untrustedDenial = "tool blocked: external web content cannot authorize this call, and the user did not authorize it either";
+  const untrustedDenial = untrustedDenialText(untrustedSource);
   const isReadOnly = readOnly?.() ?? false;
   // Flow 306 (W6 T9): fired ONCE per call, after schema validation/capacity/
   // hardDeny and BEFORE every risk-gate branch below consults it — never
@@ -6420,6 +6442,10 @@ async function executeCallUnbounded(
         isError: true,
       };
     }
+    // A start the tool already knows it will refuse (a managed child in `ask`, D-11) is refused here: the operator
+    // is not asked to approve what cannot run.
+    const refusedBeforeApproval = tool.refuseBeforeApproval?.(input);
+    if (refusedBeforeApproval !== undefined) return refusedBeforeApproval;
     if (gated.decision === "auto" && !untrustedOrigin) {
       review?.record("automatic", call.name, `approved by mode ${mode}`);
       onAutoApproved?.(call.name, call.input, { destructive: false, credentials: false });

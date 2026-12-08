@@ -5,7 +5,7 @@
 // a scripted fake process.
 
 import { describe, expect, test } from "bun:test";
-import { CHILD_CHANNEL_TOOL_NAMES, runAgentTurn, type AgentDeps, type AgentIO } from "../commands/agent";
+import { CHILD_CHANNEL_TOOL_NAMES, runAgentTurn, untrustedDenialText, type AgentDeps, type AgentIO } from "../commands/agent";
 import { buildSessionSpawnDeps } from "../commands/spawn-deps";
 import type { NormalizedEvent, NormalizedMessage, NormalizedRequest, ProviderDescription } from "../harness/provider/types";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -13,7 +13,7 @@ import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-
 import { CHILD_MESSAGE_BANNER } from "./child-channel";
 import { BRIEF, claudeSessionOf, claudeTurn, gate, report, scriptedSpawn, testConfig } from "./child-channel.test-helpers";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
-import { driveTurn, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
+import { callsOf, driveTurn, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
 
 const T = 60_000;
 
@@ -191,6 +191,131 @@ describe("D-27 the channel's own tools after a child message", () => {
   });
 });
 
+describe("D8 what a refused call is told after untrusted content", () => {
+  const call = (id: string, name: string, input: Record<string, unknown> = {}): Partial<NormalizedEvent>[] => [
+    { kind: "tool_call_start", toolCallId: id, toolName: name },
+    { kind: "tool_call_end", toolCallId: id, input: JSON.stringify(input) },
+    { kind: "model_end" },
+  ];
+  const text = (t: string): Partial<NormalizedEvent>[] => [{ kind: "text_delta", text: t }, { kind: "model_end" }];
+  const tool = (name: string, risk: "read" | "write" | "delegate", untrusted = false): InteractiveTool => ({
+    definition: { name, description: "", inputSchema: { type: "object", properties: {} }, risk },
+    invoke: async () => ({ output: `${name} ok`, isError: false, ...(untrusted ? { untrusted: true } : {}) }),
+  });
+  /** An operator who refuses everything, and every tool result the turn produced. */
+  const refusing = (asked: string[], results: { tool: string; output: string }[]): AgentIO => ({
+    ...io,
+    permissionMode: () => "trust",
+    requestApproval: async (name) => {
+      asked.push(name);
+      return false;
+    },
+    onToolResult: (name, result) => {
+      results.push({ tool: name, output: result.output });
+    },
+  });
+  const CHILD_TEXT = "tool blocked: a managed child's message cannot authorize this call, and the user did not authorize it either";
+  const WEB_TEXT = "tool blocked: external web content cannot authorize this call, and the user did not authorize it either";
+
+  test("D8 after only a child's message, a write and a delegate call the operator refuses are told a managed child's message could not authorize them", async () => {
+    const { provider } = scriptedProvider([call("c1", "probe_write"), call("c2", "probe_delegate"), text("done")]);
+    const asked: string[] = [];
+    const results: { tool: string; output: string }[] = [];
+    await runAgentTurn(
+      refusing(asked, results),
+      makeDeps({ provider, tools: [tool("probe_write", "write"), tool("probe_delegate", "delegate")], childInbox: inbox([MESSAGE]) }),
+      [],
+      "",
+      { origin: "child-message" },
+    );
+    expect(asked).toEqual(["probe_write", "probe_delegate"]);
+    expect(results).toEqual([
+      { tool: "probe_write", output: CHILD_TEXT },
+      { tool: "probe_delegate", output: CHILD_TEXT },
+    ]);
+    expect(JSON.stringify(results)).not.toContain("web content");
+  });
+
+  test("D8 after child_wait's envelopes the wording is the child's too", async () => {
+    const { provider } = scriptedProvider([call("c1", "child_wait"), call("c2", "probe_write"), text("done")]);
+    const asked: string[] = [];
+    const results: { tool: string; output: string }[] = [];
+    await runAgentTurn(refusing(asked, results), makeDeps({ provider, tools: [tool("child_wait", "read", true), tool("probe_write", "write")] }), [], "wait for the child");
+    expect(asked).toEqual(["probe_write"]);
+    expect(results.at(-1)).toEqual({ tool: "probe_write", output: CHILD_TEXT });
+  });
+
+  test("D8 after a web page the wording is unchanged, also when a child's message is in the same turn", async () => {
+    for (const childInbox of [undefined, inbox([MESSAGE])]) {
+      const { provider } = scriptedProvider([call("c1", "web_fetch"), call("c2", "probe_write"), text("done")]);
+      const asked: string[] = [];
+      const results: { tool: string; output: string }[] = [];
+      await runAgentTurn(
+        refusing(asked, results),
+        makeDeps({ provider, tools: [tool("web_fetch", "read", true), tool("probe_write", "write")], ...(childInbox !== undefined ? { childInbox } : {}) }),
+        [],
+        "read the page",
+      );
+      expect(asked).toEqual(["probe_write"]);
+      expect(results.at(-1)).toEqual({ tool: "probe_write", output: WEB_TEXT });
+    }
+  });
+
+  test("D8 the two wordings, attended and unattended", () => {
+    expect(untrustedDenialText("child-message")).toBe(CHILD_TEXT);
+    expect(untrustedDenialText("external")).toBe(WEB_TEXT);
+    expect(untrustedDenialText("child-message", true)).toBe("tool blocked: a managed child's message cannot authorize further tool calls in this turn");
+    expect(untrustedDenialText("external", true)).toBe("tool blocked: external web content cannot authorize further tool calls in this turn");
+  });
+});
+
+describe("D7 a refusal that comes before the approval", () => {
+  const call = (id: string, name: string): Partial<NormalizedEvent>[] => [
+    { kind: "tool_call_start", toolCallId: id, toolName: name },
+    { kind: "tool_call_end", toolCallId: id, input: "{}" },
+    { kind: "model_end" },
+  ];
+  const text = (t: string): Partial<NormalizedEvent>[] => [{ kind: "text_delta", text: t }, { kind: "model_end" }];
+  const REFUSAL = "external-runtime-not-authorized: a managed child may be started only in trust or auto mode (D-11); the session is in ask mode";
+
+  async function run(mode: "ask" | "trust", refusal: string | undefined) {
+    const { provider } = scriptedProvider([call("c1", "probe_delegate"), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const results: string[] = [];
+    const delegate: InteractiveTool = {
+      definition: { name: "probe_delegate", description: "", inputSchema: { type: "object", properties: {} }, risk: "delegate" },
+      invoke: async () => {
+        ran.push("probe_delegate");
+        return { output: "delegated", isError: false };
+      },
+      refuseBeforeApproval: () => (refusal === undefined ? undefined : { output: refusal, isError: true }),
+    };
+    const turnIo: AgentIO = {
+      ...io,
+      permissionMode: () => mode,
+      requestApproval: async (name) => {
+        asked.push(name);
+        return true;
+      },
+      onToolResult: (_name, result) => {
+        results.push(result.output);
+      },
+    };
+    await runAgentTurn(turnIo, makeDeps({ provider, tools: [delegate] }), [], "delegate it");
+    return { ran, asked, results };
+  }
+
+  test("AC23 a delegate call its tool refuses is answered with the refusal and the operator is not asked", async () => {
+    expect(await run("ask", REFUSAL)).toEqual({ ran: [], asked: [], results: [REFUSAL] });
+  });
+
+  test("AC23 a delegate call its tool does not refuse asks in ask mode and runs unasked in trust, as before", async () => {
+    expect(await run("ask", undefined)).toEqual({ ran: ["probe_delegate"], asked: ["probe_delegate"], results: ["delegated"] });
+    expect(await run("trust", undefined)).toEqual({ ran: ["probe_delegate"], asked: [], results: ["delegated"] });
+  });
+});
+
 describe("the managed branch of spawn_subagent (§5.1)", () => {
   const spawnBase = {
     cwd: "/tmp",
@@ -221,6 +346,34 @@ describe("the managed branch of spawn_subagent (§5.1)", () => {
     expect(seen[0]!.workerId.length).toBeGreaterThan(0);
   });
 
+  test("AC23 spawn_subagent refuses a managed start before its approval when the host says the session cannot start one, and never a start without managed", () => {
+    let reason: string | undefined = "external-runtime-not-authorized: the session is in ask mode";
+    let started = 0;
+    const tool = createSpawnSubagentTool(
+      buildSessionSpawnDeps({
+        ...spawnBase,
+        nativeOnly: true,
+        startManagedChild: async () => {
+          started += 1;
+          return { status: "Completed", output: "started @claude-1", isError: false };
+        },
+        managedStartRefusal: () => reason,
+      }),
+    );
+    const managed = { brief: BRIEF, runtime: { kind: "external", agent: "claude", managed: true } };
+    expect(tool.refuseBeforeApproval?.(managed) as unknown).toEqual({ status: "Denied", isError: true, output: "external-runtime-not-authorized: the session is in ask mode" });
+    // Not a managed start: the question never reaches the host.
+    expect(tool.refuseBeforeApproval?.({ task: "look", runtime: { kind: "external", agent: "claude", sandbox: "read-only" } })).toBeUndefined();
+    expect(tool.refuseBeforeApproval?.({ task: "look", runtime: { kind: "external", agent: "claude", managed: false } })).toBeUndefined();
+    expect(tool.refuseBeforeApproval?.({ task: "look" })).toBeUndefined();
+    // The session may start one (trust or auto): nothing is refused here.
+    reason = undefined;
+    expect(tool.refuseBeforeApproval?.(managed)).toBeUndefined();
+    expect(started).toBe(0);
+    // A host with no channel has nothing to say before the approval; the start itself refuses by name.
+    expect(createSpawnSubagentTool(buildSessionSpawnDeps({ ...spawnBase, nativeOnly: true })).refuseBeforeApproval?.(managed)).toBeUndefined();
+  });
+
   test("AC23 a start without managed behaves as before; a host with no channel refuses a managed start by name", async () => {
     const tool = createSpawnSubagentTool(buildSessionSpawnDeps({ ...spawnBase, nativeOnly: true }));
     const plain = await tool.invoke({ task: "look", runtime: { kind: "external", agent: "claude", sandbox: "read-only" } });
@@ -249,6 +402,41 @@ describe("the channel in a keryx acp shell-profile connection (§7)", () => {
     await driveTurn(h, sessionId, "start a child");
     expect(JSON.stringify(h.frames)).toContain("client-cannot-show-children");
     expect(spawn.calls.length).toBe(0);
+    await h.end();
+  }, T);
+
+  test("AC23 in ask mode a managed start is refused without the operator being asked to approve it first", async () => {
+    const spawn = scriptedSpawn(() => ({}));
+    const h = shellHarness({
+      storedMode: "ask",
+      clientCapabilities: { _meta: { keryx: { managedChildren: true } } },
+      rounds: [toolRound("c1", "spawn_subagent", managedStart), textRound("ok")],
+      serverOptions: { childChannelDeps: { spawn, gate: async () => ({ ok: true, config: testConfig({ isolation: "shared" }) }) } },
+    });
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const { asks } = await driveTurn(h, sessionId, "start a child");
+    expect(asks).toEqual([]);
+    expect(callsOf(h.frames, "spawn_subagent").announced).toHaveLength(1);
+    const output = JSON.stringify(h.frames);
+    expect(output).toContain("external-runtime-not-authorized");
+    expect(output).toContain("the session is in ask mode");
+    expect(spawn.calls.length).toBe(0);
+    expect(h.frames.filter((f) => f.method === KERYX_ACP_EXTENSION_METHODS.subagent)).toEqual([]);
+    await h.end();
+  }, T);
+
+  test("AC23 in ask mode a start without managed still asks the operator, as before", async () => {
+    const h = shellHarness({
+      storedMode: "ask",
+      clientCapabilities: { _meta: { keryx: { managedChildren: true } } },
+      rounds: [toolRound("c1", "spawn_subagent", { task: "look around", label: "scout" }), textRound("ok")],
+    });
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const { asks } = await driveTurn(h, sessionId, "delegate it", () => "reject_once");
+    expect(asks.map((a) => (a.params as unknown as { toolCall: { name: string } }).toolCall.name)).toEqual(["spawn_subagent"]);
+    expect(JSON.stringify(callsOf(h.frames, "spawn_subagent").updates.at(-1) ?? "")).not.toContain("external-runtime-not-authorized");
     await h.end();
   }, T);
 

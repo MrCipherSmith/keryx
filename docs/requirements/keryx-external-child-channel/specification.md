@@ -1,8 +1,11 @@
 # Specification: Keryx External Child Channel
-Version: 0.6.0
+Version: 0.7.0
 
-Status: **draft — not implemented**. Every name below is proposed unless the
-text says it exists today and cites the file. Code facts were re-checked on
+Status: **implemented on `main`, not yet run in Keryx Desktop**. The package
+is implemented in `src/harness/external/child/`, `src/acp/child-channel*.ts`
+and `apps/desktop/src/session/`, and was first run with real agents through a
+script client ([evidence/e2e-runs.md](evidence/e2e-runs.md)). Where this text
+and the code differ, one of them has a defect. Code facts were re-checked on
 `main` at ba4a0285a and the four CLIs were run for real in wave 1; the
 evidence files of lanes 1B, 1C and 1D are the source of every "today"
 statement here.

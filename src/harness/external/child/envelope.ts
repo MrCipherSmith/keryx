@@ -86,8 +86,11 @@ export function commitRefused(facts: Pick<TurnFactsPort, "worktree">): boolean {
 /** How the turn ended (§6.1 message kinds). */
 export type TurnOutcome =
   | { readonly kind: "turn"; readonly report: ReportResult }
-  /** Ended without an answer: the adapter's failure class and the partial text. */
-  | { readonly kind: "failed"; readonly failureClass: string; readonly partialText?: string }
+  /**
+   * Ended without an answer: the adapter's failure class and the partial text. `stderrTail` is the end of the
+   * process's stderr, already redacted and bounded by the caller; its last lines are named in `report_errors`.
+   */
+  | { readonly kind: "failed"; readonly failureClass: string; readonly partialText?: string; readonly stderrTail?: string }
   /** The turn ended because an action was denied (D-22). A report, when the turn still produced one. */
   | { readonly kind: "blocked"; readonly detail: string; readonly report?: ReportResult }
   /** Killed at its time limit. */
@@ -186,7 +189,7 @@ function describeOutcome(outcome: TurnOutcome): {
     case "failed":
       return {
         reportResult: undefined,
-        kindErrors: [`the turn ended without an answer (${outcome.failureClass})`],
+        kindErrors: [`the turn ended without an answer (${outcome.failureClass})`, ...stderrErrors(outcome.stderrTail)],
         partial: outcome.partialText,
       };
     case "blocked":
@@ -204,6 +207,16 @@ function describeOutcome(outcome: TurnOutcome): {
         partial: undefined,
       };
   }
+}
+
+/** How many of the last stderr lines of a failed turn the envelope names. */
+export const STDERR_ERROR_LINES_MAX = 6;
+
+/** The last non-empty stderr lines of a failed turn, one error each; `capReportErrors` cuts each to its limit. */
+function stderrErrors(tail: string | undefined): string[] {
+  if (tail === undefined) return [];
+  const lines = tail.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  return lines.slice(-STDERR_ERROR_LINES_MAX).map((line) => `stderr: ${line}`);
 }
 
 function measure(facts: TurnFactsPort, outcome: TurnOutcome): EnvelopeMeasured {
