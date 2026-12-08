@@ -2959,6 +2959,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin
       // `child-message`, round boundary, after a plain-text answer).
       ...(shellProfile ? { childInbox: { drain: () => sessionChildChannels.get(sessionId)?.drain() } } : {}),
+      // keryx-external-child-channel §2.6 (lane 3B): while unreviewed child work is merged into the session's branch,
+      // a publish command asks in every mode. The channel is built on demand: its record is read from the session.
+      ...(shellProfile ? { publishFloor: () => childChannelFor(sessionId, state).publishFloor() } : {}),
       // Flow 306 (W6, T15): this session's own `HookRuntime` (built at
       // `session/new`/`session/load`, `ensureShellHooksAndFireStart` above),
       // absent only when `KERYX_HOOKS=off` — every existing PreToolUse/
@@ -3251,6 +3254,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // §6.3: a wake turn is announced finished; an envelope that came after this turn's last drain wakes the
         // session now, unless the operator cancelled the turn.
         if (shellProfile) childWakes.turnEnded(sessionId, { wake: wake !== undefined, cancelled: turn.cancelled });
+        // §2.6 (lane 3B): child work the turn merged is recorded now, not only at the next publish.
+        const children = shellProfile ? sessionChildChannels.get(sessionId) : undefined;
+        if (children !== undefined) {
+          const scan = children.scanReview();
+          inflight.add(scan);
+          void scan.finally(() => inflight.delete(scan));
+        }
       }
       touch(sessionId);
     }

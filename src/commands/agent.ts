@@ -821,6 +821,14 @@ export interface AgentDeps {
     heldBy?(scope: "turns" | "git-publish" | "advisory"): { name: string; reason: string } | undefined;
   };
   /**
+   * keryx-external-child-channel §2.6 (D-13, D-25): the sibling of a `git-publish` lease that the session's child
+   * channel sets while unreviewed child work is merged into the session's branch. Asked only for a command
+   * `isPublishCommand` matches, at the shell branch of `executeCall`; a string is the floor's detail (what is
+   * unreviewed and how to clear it), undefined means no floor. It sets `publishLease` exactly as a lease does: asks
+   * in every mode, `auto` included, and never denies by itself. A refused publish tells the model the detail.
+   */
+  publishFloor?: (command: string) => Promise<string | undefined>;
+  /**
    * Flow 265: how a finished task reaches this session.
    *
    * `"wake"` — the shell is interactive and can start a turn of its own when a
@@ -4875,6 +4883,7 @@ async function runAgentTurnCore(
             untrustedContentSeen,
             desktopQuestion ? undefined : reviewRun,
             io.mcpGrantsApply?.() === false ? undefined : (io.hcLaunchGrants ??= new Set<string>()),
+            deps.publishFloor,
           );
         } catch (err) {
           // AC4 (flow 354, L-12): same posture as the concurrent path's own
@@ -6049,6 +6058,8 @@ async function executeCallUnbounded(
   review?: AutomaticReviewRun,
   // Flow 486: the session's `hc run` agent grants; absent (a Telegram turn) means every launch asks and none is recorded.
   hcLaunchGrants?: Set<string>,
+  // keryx-external-child-channel §2.6: the child channel's publish floor (`AgentDeps.publishFloor`).
+  publishFloor?: AgentDeps["publishFloor"],
 ): Promise<InteractiveToolResult> {
   const mark = (name: string): void => {
     if (stage !== undefined) stage.current = name;
@@ -6209,12 +6220,28 @@ async function executeCallUnbounded(
     // (`ApprovalMeta.publishLease`, `evaluateShellApproval`'s exclusion). Read
     // ONLY here — `isPublishCommand` knows nothing about the bus, and
     // `busLeases` is consulted nowhere else in this function.
-    const publishLease = isPublishCommand(command) && (busLeases?.appliesToMe("git-publish") ?? false);
+    const publishes = isPublishCommand(command);
+    const leaseApplies = publishes && (busLeases?.appliesToMe("git-publish") ?? false);
+    // keryx-external-child-channel §2.6: unreviewed child work in the session's branch is the same kind of floor.
+    // A floor that cannot be read asks rather than lifts.
+    let childWorkFloor: string | undefined;
+    if (publishes && publishFloor !== undefined) {
+      try {
+        childWorkFloor = await publishFloor(command);
+      } catch (cause) {
+        childWorkFloor = `keryx could not check for unreviewed child work (${cause instanceof Error ? cause.message : String(cause)}); this publish asks the operator.`;
+      }
+    }
+    const publishLease = leaseApplies || childWorkFloor !== undefined;
     // Flow 486: `hc run <agent>` starts another agent outside keryx's limits. Asks in every mode until the operator
     // has approved that agent in this session. Inspects the command line only: a script that calls hc is not seen.
     const hcPending = hcAgentLaunchesOf(command).filter((agent) => hcLaunchGrants?.has(agent) !== true);
     const hcLaunch = hcPending.length > 0 ? hcPending.join(", ") : undefined;
-    const publishLeaseHolder = publishLease ? busLeases?.heldBy?.("git-publish") : undefined;
+    const publishLeaseHolder = leaseApplies ? busLeases?.heldBy?.("git-publish") : undefined;
+    const publishLeaseDetail = [
+      ...(publishLeaseHolder !== undefined ? [`held by @${publishLeaseHolder.name} — "${publishLeaseHolder.reason}"`] : []),
+      ...(childWorkFloor !== undefined ? [childWorkFloor] : []),
+    ].join("; ");
     const rawDecision = resolveApprovalDecision({
       mode,
       risk,
@@ -6298,9 +6325,7 @@ async function executeCallUnbounded(
               destructive,
               ...(credentials ? { credentials } : {}),
               ...(publishLease ? { publishLease } : {}),
-              ...(publishLease && publishLeaseHolder !== undefined
-                ? { publishLeaseDetail: `held by @${publishLeaseHolder.name} — "${publishLeaseHolder.reason}"` }
-                : {}),
+              ...(publishLease && publishLeaseDetail.length > 0 ? { publishLeaseDetail } : {}),
               ...(hcLaunch !== undefined ? { hcLaunch } : {}),
               ...(sacReviewConfirmation ? { alwaysAsk: true } : {}),
               ...(gated.hookAsked ? { hookAsk: true } : {}),
@@ -6326,7 +6351,9 @@ async function executeCallUnbounded(
             });
       review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}: ${command}`);
       if (!isApprovalFor(response, fingerprint)) {
-        return { output: denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed"), isError: true };
+        const refused = denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed");
+        // §2.6: a refused publish under the child-work floor says what is unreviewed and how to clear it.
+        return { output: childWorkFloor !== undefined ? `${refused}\n${childWorkFloor}` : refused, isError: true };
       }
       // An approval grants these agents for the rest of the session; a denial returned above and grants nothing. Only a
       // launch the command itself makes is kept: a quoted argument that reads like one asked, but started nothing.
