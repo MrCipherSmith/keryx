@@ -106,7 +106,29 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * first turn is returned (`_keryx/delegate_result` with `autoClose`) or the process exits.
    */
   delegateTerminal: "_keryx/delegate_terminal",
+  /**
+   * keryx-external-child-channel §7.3, shell profile, for a client that declared
+   * `_meta.keryx.managedChildren`. Client → agent requests: `_keryx/child_send`
+   * `{ sessionId, runId, text }` → `{ started, turn } | { queued, position } | { refused, message }`;
+   * `_keryx/child_stop` `{ sessionId, runId }` → `{ state }`; `_keryx/child_log`
+   * `{ sessionId, runId, before?, limit? }` → `{ entries: [{ seq, kind, text }], more }`;
+   * `_keryx/child_resume_command` `{ sessionId, runId }` → `{ argv, cwd }` for a stopped child.
+   */
+  childSend: "_keryx/child_send",
+  childStop: "_keryx/child_stop",
+  childLog: "_keryx/child_log",
+  childResumeCommand: "_keryx/child_resume_command",
+  /** Agent → client notification (§6.3, lane 3C): `{ sessionId, pending, started }`. Not sent yet. */
+  childWake: "_keryx/child_wake",
 } as const;
+
+/** The child-channel requests a client that declared `managedChildren` is told about. */
+export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
+  KERYX_ACP_EXTENSION_METHODS.childSend,
+  KERYX_ACP_EXTENSION_METHODS.childStop,
+  KERYX_ACP_EXTENSION_METHODS.childLog,
+  KERYX_ACP_EXTENSION_METHODS.childResumeCommand,
+];
 
 /** The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them. */
 export function acpProfileExtensions(profile: AcpProfile): string[] {
@@ -167,19 +189,23 @@ export interface KeryxAcpInfo extends KeryxAcpProfileMeta {
   readonly version: string;
 }
 
-export function keryxAcpProfileMeta(profile: AcpProfile, prepareReview = false): KeryxAcpProfileMeta {
+export function keryxAcpProfileMeta(profile: AcpProfile, prepareReview = false, managedChildren = false): KeryxAcpProfileMeta {
   return {
     profile,
     profiles: [...ACP_PROFILES],
-    extensions: [...acpProfileExtensions(profile), ...(profile === "shell" && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : [])],
+    extensions: [
+      ...acpProfileExtensions(profile),
+      ...(profile === "shell" && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : []),
+      ...(profile === "shell" && managedChildren ? CHILD_CHANNEL_EXTENSIONS : []),
+    ],
     ...(profile === "shell"
       ? { liveSessions: true as const, issuePreparation: true as const, minDesktopVersion: MIN_DESKTOP_VERSION, terminalResults: true as const, reviewDeadline: true as const }
       : {}),
   };
 }
 
-export function keryxAcpInfo(version: string, profile: AcpProfile, prepareReview = false): KeryxAcpInfo {
-  return { version, ...keryxAcpProfileMeta(profile, prepareReview) };
+export function keryxAcpInfo(version: string, profile: AcpProfile, prepareReview = false, managedChildren = false): KeryxAcpInfo {
+  return { version, ...keryxAcpProfileMeta(profile, prepareReview, managedChildren) };
 }
 
 /** The shell's three postures, as ACP session modes (`.metaproject/wiki/architecture/permission-modes.md`). */

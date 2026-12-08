@@ -841,6 +841,20 @@ export interface SpawnSubagentToolDeps {
     readonly label: string;
   }) => Promise<StructuredSubagentResult>;
   /**
+   * keryx-external-child-channel §5.1: a MANAGED start — `runtime.kind:
+   * "external"` with `runtime.managed: true` and a `brief` instead of a free
+   * `task`. The host's channel validates, gates and starts the child, and
+   * answers without waiting for its first turn (D-03). Absent (every host but
+   * `keryx acp --profile shell`): a managed start is refused by name. A
+   * dispatch without `managed` never reaches this hook.
+   */
+  startManagedChild?: (request: {
+    readonly runtime: Record<string, unknown>;
+    readonly brief: unknown;
+    readonly workerId: string;
+    readonly parentToolCallId?: string;
+  }) => Promise<StructuredSubagentResult>;
+  /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
    * fires, for either the external (`deps.runExternal`) or native/internal
@@ -890,6 +904,12 @@ function readExternalRuntimeRequest(input: Record<string, unknown>): Record<stri
   if (typeof block.agent !== "string") return block;
   const agent = canonicalExternalAgentId(block.agent);
   return agent === block.agent ? block : { ...block, agent };
+}
+
+/** The dispatch's external runtime block when it asks for a MANAGED child (§5.1), else undefined. */
+function readManagedRuntimeRequest(input: Record<string, unknown>): Record<string, unknown> | undefined {
+  const block = readExternalRuntimeRequest(input);
+  return block !== undefined && block.managed === true ? block : undefined;
 }
 
 function sha256(text: string): string {
@@ -1192,6 +1212,13 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         type: "object",
         properties: {
           task: { type: "string" },
+          brief: {
+            type: "object",
+            description:
+              "Managed external child only (runtime.managed: true): the brief, a child-task document " +
+              "(contract_version '1.0.0', role, title, objective, acceptance_criteria [{id,text}], deliverable {kind}, reporting {checkpoint}, …). " +
+              "Pass any short text as 'task' alongside it.",
+          },
           mode: { type: "string", enum: ["read_only", "general"] },
           label: { type: "string" },
           timeout_ms: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
@@ -1337,6 +1364,17 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               model: { type: ["string", "null"] },
               timeoutMs: { type: "number" },
               maxCostUnits: { type: "number" },
+              managed: {
+                type: "boolean",
+                description:
+                  "true starts a MANAGED child (claude-cli, antigravity-cli, grok-build): it takes 'brief' instead of 'task', " +
+                  "runs in its own worktree and branch, and answers later as child messages (child_list, child_send, child_wait, child_stop).",
+              },
+              prepare: {
+                type: "array",
+                items: { type: "string" },
+                description: "Managed only: extra worktree prepare steps, such as [\"deps\"] when the child must build or run tests.",
+              },
             },
             required: ["kind"],
             additionalProperties: false,
@@ -1352,6 +1390,20 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       const parentToolCallId = toolCtx?.toolCallId;
       const emitFleetEvent = (event: SpawnSubagentFleetEvent): void =>
         emitHostFleetEvent(parentToolCallId === undefined || event.kind !== "upsert" ? event : { ...event, parentToolCallId });
+      // A managed child (keryx-external-child-channel §5.1) is the host channel's, not a spawn of this tool:
+      // no task, no admission ledger (the channel has its own `maxChildren`), and no terminal capability needed.
+      const managedRuntime = readManagedRuntimeRequest(input);
+      if (managedRuntime !== undefined) {
+        if (deps.startManagedChild === undefined) {
+          return { status: "Denied", isError: true, output: "external-runtime-not-authorized: managed children exist only in a keryx acp shell-profile session" };
+        }
+        return deps.startManagedChild({
+          runtime: managedRuntime,
+          brief: input.brief,
+          workerId: idSeq(),
+          ...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
+        });
+      }
       if (deps.nativeOnly === true && readExternalRuntimeRequest(input) !== undefined) return { status: "Denied", isError: true, output: "external-runtime-not-authorized: this host supports native children only" };
       const taskText = typeof input.task === "string" ? input.task.trim() : "";
       if (taskText.length === 0) {
