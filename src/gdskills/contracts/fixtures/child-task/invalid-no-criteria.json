@@ -1,0 +1,13 @@
+{
+  "contract_version": "1.0.0",
+  "role": "implementer",
+  "title": "Add a flag",
+  "objective": "The CLI accepts --dry-run and prints the plan without writing.",
+  "acceptance_criteria": [],
+  "deliverable": {
+    "kind": "branch"
+  },
+  "reporting": {
+    "checkpoint": "per_criterion"
+  }
+}

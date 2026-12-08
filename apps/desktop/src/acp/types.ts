@@ -359,6 +359,132 @@ export function canOrganizeSessions(init: InitializeResult): boolean {
   return ext.includes(SESSION_FLAGS) && ext.includes(SESSION_TRASH);
 }
 
+// ---- External Child Channel (keryx-external-child-channel spec §7) -------------------------------
+
+/** Notification from keryx (§6.3): it started a wake turn for child messages, or did not because of the cap. */
+export const CHILD_WAKE = "_keryx/child_wake";
+/** Request to keryx: the operator's message to a managed child; it takes the same queue as the parent's. */
+export const CHILD_SEND = "_keryx/child_send";
+/** Request to keryx: the operator stops a managed child. */
+export const CHILD_STOP = "_keryx/child_stop";
+/** Request to keryx: older feed entries of a managed child, from its `events.jsonl`. */
+export const CHILD_LOG = "_keryx/child_log";
+/** Request to keryx: the vendor command that continues a stopped child's session by hand. */
+export const CHILD_RESUME_COMMAND = "_keryx/child_resume_command";
+/**
+ * Notification from keryx, ACP's own: it withdrew a request it sent this client and still waited on
+ * (`{ requestId }`, the JSON-RPC id of that request). keryx sends it for a child's permission request that
+ * timed out or whose child was stopped (§7.3); the dialog it raised closes.
+ */
+export const CANCEL_REQUEST = "$/cancel_request";
+
+export type ChildTier = "gated" | "restricted";
+
+/**
+ * `_keryx/child_wake` (§6.3, §7.3). `started: true` opens a wake turn keryx runs by itself; the notice with
+ * `finished: true` ends it. Between the two the session has a running turn.
+ */
+export interface ChildWakeParams {
+  sessionId: string;
+  pending: number;
+  started: boolean;
+  finished?: boolean;
+}
+
+/** A refusal of a child request (§9): its name, and keryx's sentence for the operator. */
+export interface ChildRefused { refused: string; message?: string }
+
+export interface ChildSendParams { sessionId: string; runId: string; text: string }
+/** `{ started }`, `{ queued }` or a refusal; §5.3 adds `turn` and `position`, §9 names the refusals. */
+export type ChildSendResult =
+  | { started: true; turn?: number }
+  | { queued: true; position?: number }
+  | ChildRefused;
+
+export interface ChildStopParams { sessionId: string; runId: string }
+export type ChildStopResult = { state: string } | ChildRefused;
+
+export interface ChildLogParams { sessionId: string; runId: string; before?: number; limit?: number }
+/** One entry of a child's record: a feed entry with its line number (`seq`) in `events.jsonl`. */
+export interface ChildLogEntry { seq: number; kind: string; text: string }
+export interface ChildLogResult { entries: ChildLogEntry[]; more: boolean }
+
+export interface ChildResumeCommandParams { sessionId: string; runId: string }
+export interface ChildResumeCommandResult { argv: string[]; cwd: string }
+export type ChildResumeCommandAnswer = ChildResumeCommandResult | ChildRefused;
+
+/** `child-task.schema.json`: the brief a managed child is started with. Only what the client shows is typed. */
+export interface ChildBrief {
+  contract_version: string;
+  role: "implementer" | "reviewer" | "investigator" | "tester" | (string & {});
+  title: string;
+  objective: string;
+  acceptance_criteria: Array<{ id: string; text: string; check?: string }>;
+  scope?: { paths_in?: string[]; paths_out?: string[] };
+  constraints?: string[];
+  deliverable: { kind: string; description?: string };
+  verification?: Array<{ command: string; required?: boolean }>;
+  reporting: { checkpoint: string; escalation?: { every_turn?: boolean; max_auto_turns?: number } };
+}
+
+export type ChildReportStatus = "IN_PROGRESS" | "NEEDS_CONTEXT" | "BLOCKED" | "DONE" | "DONE_WITH_CONCERNS" | "FAILED";
+export type CriterionStatus = "met" | "partial" | "not_met" | "not_applicable" | "not_started";
+
+/** `child-report.schema.json`: the child's own claim at the end of a turn. */
+export interface ChildReport {
+  contract_version: string;
+  status: ChildReportStatus | (string & {});
+  summary: string;
+  acceptance: Array<{ id: string; status: CriterionStatus | (string & {}); evidence?: string }>;
+  done: string[];
+  next: string[];
+  changed_files: Array<{ path: string; change: string; why?: string }>;
+  verification: Array<{ command: string; outcome: string; exit_code?: number | null; detail?: string }>;
+  findings: Array<{ id: string; severity: string; title: string; detail: string; file?: string; line?: number }>;
+  questions: Array<{ id: string; question: string; why: string }>;
+  blockers: Array<{ type: string; message: string }>;
+}
+
+/** `child-envelope.schema.json`: keryx's record of one ended turn: the report plus what keryx measured. */
+export interface ChildEnvelope {
+  contract_version: string;
+  child: { name: string; run_id: string; agent: string; tier: ChildTier; branch: string | null };
+  turn: number;
+  kind: "turn" | "failed" | "blocked" | "timeout" | "undelivered" | (string & {});
+  report_valid: boolean;
+  report: ChildReport | null;
+  report_errors?: string[];
+  raw_text?: string;
+  measured: {
+    duration_ms: number;
+    tool_calls: number;
+    new_commits: number;
+    commit: string | null;
+    commits_ahead: number;
+    files_changed: number;
+    dirty: boolean;
+    permission_requests: number;
+    permission_denials: number;
+    cost_usd: number | null;
+    undelivered?: number;
+  };
+  signals: {
+    no_change: boolean;
+    consecutive_no_change: number;
+    repeated_report: boolean;
+    acceptance_regressed: string[];
+    claims_mismatch: string[];
+    out_of_scope_paths: string[];
+  };
+  escalation: {
+    escalated: boolean;
+    reasons: string[];
+    auto_continued_turns: number;
+    since_last_escalation?: { new_commits: number; files_changed: number; duration_ms: number; cost_usd: number | null };
+  };
+  timestamp_utc: string;
+}
+
 export interface NewSessionResult {
   sessionId: string;
   modes?: SessionModeState | null;

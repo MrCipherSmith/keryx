@@ -1,0 +1,17 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<brief>",
+    "--json-schema",
+    "<child-report.schema.json, inline>",
+    "--output-format",
+    "stream-json"
+  ],
+  "prompt": "Brief: read README.md and report its first line (AC1). End with the structured report.",
+  "notes": "Three turns with the report schema enforced by --json-schema. The output stays stream-json; the result line carries structured_output. 3 of 3 validate."
+}

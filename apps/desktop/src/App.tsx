@@ -837,7 +837,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         checkAccount();
         return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }) });
       }, deadline,
-        { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha });
+        { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options);
       // The prompt was accepted. Update the board before a slower status read or a tab switch.
       const accepted: NonNullable<DeskRunSnapshot["review"]> = {
         baseSha: revision.baseSha, headSha: revision.headSha, number: key.number, open: true,

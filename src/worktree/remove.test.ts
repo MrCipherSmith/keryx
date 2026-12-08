@@ -40,6 +40,22 @@ function journal(): string {
 const branches = (): string[] => fixtureGit(project.base, project.main, ["branch", "--format=%(refname:short)"]).trim().split("\n");
 
 describe("remove", () => {
+  test("a worktree whose .git entry is gone (a removal cut off half way) is refused without --force and deleted with it", async () => {
+    const created = await create("wt-broken");
+    const dir = path.join(project.base, "wt-broken");
+    rmSync(path.join(dir, ".git"));
+    expect(existsSync(path.join(dir, "README.md")) || existsSync(dir)).toBe(true);
+
+    await expect(removeWorktree({ cwd: project.main, name: dir, env: { KERYX_HOME: project.userHome } })).rejects.toThrow("is not a working tree any more");
+    expect(existsSync(dir)).toBe(true);
+
+    const result = await removeWorktree({ cwd: project.main, name: dir, force: true, env: { KERYX_HOME: project.userHome } });
+    expect(existsSync(dir)).toBe(false);
+    expect(fixtureGit(project.base, project.main, ["worktree", "list"])).not.toContain("wt-broken");
+    expect(result.portsReleased).toBe(true);
+    expect(journal()).not.toContain(created.prepare.checkoutId);
+  });
+
   test("removes a clean worktree, frees its ports and deletes the merged branch", async () => {
     const created = await create("wt-clean");
     expect(journal()).toContain(created.prepare.checkoutId);

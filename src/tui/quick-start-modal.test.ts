@@ -629,16 +629,22 @@ test("pending: editing after a lost connection keeps the unresolved operation's 
 test("size: a body the Hub would refuse is stopped in the form, with the Hub's own reason, and nothing is sent", async () => {
   const { send, calls } = fakeSender(ACCEPTED);
   const form = createQuickStartForm({ send, onAccepted: () => {}, newOperationId: mintIds() });
-  filled(form, "x".repeat(10001));
+  // One over the cap, pasted as one key: typing it a character at a time is 10001 key events, each comparing the
+  // whole form state, and with the 9996 deletions that followed it ran past the test deadline on a slow runner.
+  form.handleKey(ENTER);
+  form.handleKey(key("x", "x".repeat(10001)));
+  expect(form.state().description).toHaveLength(10001);
   await submitViaKeys(form);
   expect(calls).toHaveLength(0);
   expect(form.state().phase).toBe("editing");
   expect(form.state().error).toMatchObject({ kind: "rejected", retry: false });
   expect(form.state().error?.message).toContain("10000");
   expect(form.pendingOperation()).toBeUndefined();
-  // Shortening the text lets it through, on a fresh id.
+  // Shortening the text lets it through, on a fresh id. The cap counts the description together with the text the
+  // request composes around it, so the text is cut well below the cap rather than by one character.
   while (form.state().focus !== "description") form.handleKey(key("up"));
-  for (let i = 0; i < 10001 - 5; i++) form.handleKey(BACKSPACE);
+  for (let i = 0; i < 1001; i++) form.handleKey(BACKSPACE);
+  expect(form.state().description).toHaveLength(9000);
   await submitViaKeys(form);
   expect(calls).toHaveLength(1);
 });

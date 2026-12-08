@@ -122,6 +122,13 @@ export interface InteractiveTool {
   >;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
+  /**
+   * A refusal the tool can state from the call's input and the session's state alone, before anyone is asked to
+   * approve the call: the driver returns it as the call's result and does not ask. Undefined when the call may go
+   * on to its approval. Read only for a `delegate`-risk tool (`spawn_subagent`'s managed start in `ask` mode,
+   * keryx-external-child-channel D-11); synchronous, with no side effect.
+   */
+  refuseBeforeApproval?: (input: Record<string, unknown>) => InteractiveToolResult | undefined;
 }
 
 /** Read-file output cap so a tool result stays modest. */

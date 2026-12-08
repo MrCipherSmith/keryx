@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/child-task.schema.json",
+  "title": "Managed Child Task Brief",
+  "description": "What a parent gives a managed external child when it starts it. keryx validates it, then renders it together with the report contract into the child's first prompt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "role",
+    "title",
+    "objective",
+    "acceptance_criteria",
+    "deliverable",
+    "reporting"
+  ],
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "role": {
+      "description": "What kind of work the child does. It decides which report sections are required.",
+      "type": "string",
+      "enum": [
+        "implementer",
+        "reviewer",
+        "investigator",
+        "tester"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "objective": {
+      "description": "The outcome wanted, stated as a result and not as steps.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "acceptance_criteria": {
+      "description": "Checkable conditions. Every report answers each of them by id.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^AC[0-9]+$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          },
+          "check": {
+            "description": "A command whose exit code decides this criterion, when one exists.",
+            "type": "string",
+            "maxLength": 400
+          }
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths_in": {
+          "description": "Paths, relative to the worktree, the child is expected to work in.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "paths_out": {
+          "description": "Paths the child must not change. A path names a file, or a directory and everything under it; no globs.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files_to_read": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "notes": {
+          "description": "Facts the parent already established, so the child does not re-derive them.",
+          "type": "string",
+          "maxLength": 4000
+        },
+        "base_commit": {
+          "description": "Filled by keryx: the commit the child's worktree starts from.",
+          "type": "string"
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 400
+      }
+    },
+    "deliverable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "description": "branch: committed changes on the child's branch. findings: a list of findings. answer: a written answer. report: a written report with evidence.",
+          "type": "string",
+          "enum": [
+            "branch",
+            "findings",
+            "answer",
+            "report"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        }
+      }
+    },
+    "verification": {
+      "description": "Commands the child runs before it reports DONE. A restricted child cannot run them and reports them as not run.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "required": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    },
+    "reporting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkpoint"
+      ],
+      "properties": {
+        "checkpoint": {
+          "description": "When the child ends a turn and reports. on_completion: only when done or stuck. per_criterion: after each acceptance criterion it finishes. per_step: after each step of its own plan. A checkpoint is recorded and checked by keryx; it reaches the parent only when an escalation rule fires.",
+          "type": "string",
+          "enum": [
+            "on_completion",
+            "per_criterion",
+            "per_step"
+          ]
+        },
+        "escalation": {
+          "description": "Overrides of the session's escalation rules for this child.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "every_turn": {
+              "description": "Send every turn to the parent. For work the parent wants to supervise step by step.",
+              "type": "boolean",
+              "default": false
+            },
+            "max_auto_turns": {
+              "description": "Turns keryx may continue by itself before a progress check goes to the parent.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    }
+  }
+}

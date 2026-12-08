@@ -70,4 +70,6 @@ test("create, prepare, status, promote and remove never run stash, add, commit o
   for (const forbidden of FORBIDDEN_GIT_SUBCOMMANDS) {
     expect(subcommands).not.toContain(forbidden);
   }
-});
+  // The whole life of a worktree runs here: create, prepare, status, promote and remove, each with its git calls. That
+  // takes 4.5 to 5.3 seconds, so the default 5 second limit failed it whenever the machine was busy.
+}, 30_000);

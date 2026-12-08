@@ -587,6 +587,33 @@ test("T14 B6: an attempt superseded by a newer round of its Review is not offere
 const answeredComment = { inline: false, general: true, keryxTemplate: true, overlay: true, verdict: "comment" as const,
   verdictOverride: "comment" as const, answers: { "fixture#F-002": "dismiss" as const } };
 
+test("a pull request merged at the reviewed commit publishes as a Comment only", async () => {
+  setPull({ state: "MERGED" });
+  // The saved verdict is ignored: Approve decides nothing on merged code.
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, refresh: true,
+    settings: { ...answeredComment, verdict: "approve", verdictOverride: "approve" } });
+  expect(preview.blockedReason).toBeUndefined();
+  expect(preview.canSubmit).toBe(true);
+  expect(preview.merged).toBe(true);
+  expect(preview.settings).toMatchObject({ verdict: "comment", verdictOverride: "comment" });
+  const published = await requestDeskPublication(project, key,
+    { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
+  expect(published.publishedUrl).toContain("#pullrequestreview-");
+  const sent = posted();
+  expect(sent).toMatchObject({ event: "COMMENT", commit_id: revision.headSha });
+  expect(sent.body.split("\n")[0]).toBe(
+    `Reviewed commit \`${revision.headSha}\`. The pull request was merged at this commit before the review was published; this is a post-merge comment.`);
+});
+
+test("a pull request merged at another commit, or closed without a merge, stays unpublished", async () => {
+  for (const pull of [{ state: "MERGED", headRefOid: movedHead }, { state: "CLOSED" }]) {
+    setPull(pull);
+    const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
+    expect(preview.merged).toBeUndefined();
+    expect(preview.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
+  }
+});
+
 /** Round 2 of the same Review on `movedHead`, left in `state` (queued when only requested). */
 function newerRound(state: "queued" | "failed" | "cancelled"): string {
   const store = new DeskRunStore();
@@ -945,6 +972,28 @@ test("flow 521 round 3: a decided session Attempt keeps its copy; layers and pay
   writeFileSync(path.join(pkg, "report.md"), "Rewritten after the decision.\n");
   expect(await registerSessionPackage({ cwd: project, packageDir: pkg, resolveKey })).toEqual({ record: first.record });
   expect(readFileSync(path.join(attemptDir, "package", "report.md"), "utf8")).not.toContain("Rewritten after the decision.");
+});
+
+test("a checkout the round keeps inside its package, and installed dependencies, are not copied into the Attempt", async () => {
+  const pkg = symbolicSessionPackage("session-worktree");
+  // The head worktree of a round, under whatever name the session gave it: a directory with a `.git` entry.
+  const worktree = path.join(pkg, "head-worktree");
+  mkdirSync(path.join(worktree, "src"), { recursive: true });
+  writeFileSync(path.join(worktree, ".git"), "gitdir: /elsewhere/.git/worktrees/head-worktree\n");
+  writeFileSync(path.join(worktree, "src", "a.ts"), "export const a = 1;\n");
+  mkdirSync(path.join(pkg, "tools", "node_modules", "dep"), { recursive: true });
+  writeFileSync(path.join(pkg, "tools", "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+  mkdirSync(path.join(pkg, "research-evidence"), { recursive: true });
+  writeFileSync(path.join(pkg, "research-evidence", "tests-head.txt"), "ok\n");
+  const registered = await registerSessionPackage({ cwd: project, packageDir: pkg, resolveKey: async () => ({ ...key, baseRefOid: revision.baseSha }) });
+  if (!("record" in registered)) throw new Error(registered.skipped);
+  const copy = (() => { const store = new DeskRunStore(); try { return path.join(store.directory(registered.record.attemptId), "package"); } finally { store.close(); } })();
+  expect(existsSync(path.join(copy, "head-worktree"))).toBe(false);
+  expect(existsSync(path.join(copy, "tools", "node_modules"))).toBe(false);
+  // The evidence beside them is still copied, and the session's own package keeps its worktree.
+  expect(existsSync(path.join(copy, "report.md"))).toBe(true);
+  expect(existsSync(path.join(copy, "research-evidence", "tests-head.txt"))).toBe(true);
+  expect(existsSync(path.join(worktree, "src", "a.ts"))).toBe(true);
 });
 
 test("flow 521 round 3: a desk-attempt.json is trusted only with a UUID for the package's own pull request", async () => {

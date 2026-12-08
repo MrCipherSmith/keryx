@@ -110,7 +110,12 @@ export function selfAnswerAskUser(request: AskUserRequest): { question: string; 
     question: request.question,
     option,
     result: {
-      output: `[auto mode] chose this without asking the user: id="${option.id}" label="${option.label}"${option.recommended === true ? " (recommended)" : ""}. The user did not answer this question.`,
+      // The last two sentences are what keep `auto` from interrupting anyway: told only that the user did not
+      // answer, the model put the same question to them again in prose, once per question.
+      output:
+        `[auto mode] chose this without asking the user: id="${option.id}" label="${option.label}"${option.recommended === true ? " (recommended)" : ""}. The user did not answer this question. ` +
+        "Carry on with this choice and do not put the same question to the user again in your reply. " +
+        "In your final report, name it as a choice made for them that they can overrule.",
       isError: false,
     },
   };

@@ -1,3 +1,4 @@
+import { parseDeskReviewOptions, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
@@ -25,7 +26,10 @@ import { createDelegateTerminals, type DelegateLaunch } from "./delegateTerminal
 import { createTerminalRuns, newRunId, type DeliveryOutcome, type TerminalResultEntry } from "./terminalRuns";
 import { setTerminalRunApi } from "./terminalRunBus";
 import {
+  CANCEL_REQUEST,
   canOrganizeSessions,
+  CHILD_RESUME_COMMAND,
+  CHILD_WAKE,
   hasLiveSessions,
   DELEGATE_EXITED,
   DELEGATE_RESULT,
@@ -63,6 +67,7 @@ import { HubShareCommands, hubShareAnswer, hubShareArgs, hubShareTimeouts, readH
 import { HubSessions } from "./hubSessions";
 import { readRemoteTurn, sameRemoteTurn } from "./remoteTurn";
 import { PendingSubjects } from "./subjectBinding";
+import { readChildWake, readResumeCommand, resumeRefusal } from "./children";
 
 export type { PendingAsk, PendingPermission } from "./dialogQueue";
 
@@ -358,7 +363,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const client = l.client;
       if (!client || !l.usable || !l.extensions.includes(SESSION_FLAGS)) return;
-      const keep = new Set<string>([...(l.reg.shown ? [l.reg.shown] : []), ...l.reg.turns.keys(), ...l.reg.remoteTurns.keys()]);
+      const keep = new Set<string>([...(l.reg.shown ? [l.reg.shown] : []), ...l.reg.turns.keys(), ...l.reg.remoteTurns.keys(), ...l.reg.wakeTurns]);
       const ids = idleSessions(sessions, Date.now(), retentionDays(), keep);
       for (const sessionId of ids) {
         try {
@@ -410,7 +415,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (remoteTurn.phase === "finished" && current && sameRemoteTurn(current, remoteTurn.turn)) {
           reg.remoteTurns.delete(u.sessionId);
           notifyWorktreeChanged(cwd);
-          dialogs.dropSession(u.sessionId);
+          dialogs.dropTurn(u.sessionId);
         }
       }
       const hubShare = readHubShareState(u.update);
@@ -497,7 +502,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           if (l.reg.turns.get(sessionId) === turn) l.reg.turns.delete(sessionId);
           if (l.client === client) {
             // keryx sends no request for a turn after its prompt reply: anything still queued is stale.
-            if (!busyRefusal) dialogs.dropSession(sessionId);
+            if (!busyRefusal) dialogs.dropTurn(sessionId);
             dispatch({ t: "busy", sessionId, busy: false });
             notifyWorktreeChanged(cwd);
             // One flags write at a time: the flow link first, then the subject binding.
@@ -512,7 +517,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -873,6 +878,22 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               autoClose: true,
             });
           }
+        } else if (method === CHILD_WAKE) {
+          // keryx started a turn for child messages by itself, or did not because of its cap (child channel §6.3).
+          const w = readChildWake(params);
+          if (w) {
+            // A started wake turn is a running turn of the session until keryx says it finished: the parent's own
+            // permission and ask_user requests during it are admitted (sessionRegistry `admit`).
+            if (l.reg.childWake(w)) {
+              notifyWorktreeChanged(cwd);
+              if (!l.reg.hasTurn(w.sessionId)) dialogs.dropTurn(w.sessionId);
+            }
+            dispatch({ t: "childWake", ...w });
+          }
+        } else if (method === CANCEL_REQUEST) {
+          // keryx withdrew a request it sent (a child's permission request that timed out, or whose child stopped).
+          const id = (params as { requestId?: unknown } | null)?.requestId;
+          if (typeof id === "string" || typeof id === "number") dialogs.dropRequestId(id);
         } else if (method === DELEGATE_RESULT) {
           const p = params as Partial<DelegateResultParams> | null;
           if (typeof p?.sessionId === "string" && typeof p.runId === "string" && typeof p.text === "string") {
@@ -937,6 +958,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             // (flow 523); keryx gives the Run guidance and takes results only from a client that says so.
             _meta: { keryx: {
               askUser: true, operatorCards: true,
+              // Child channel §7.1: this client shows managed children, their feed and their permission requests.
+              managedChildren: true,
               ...(referenceFolders?.length ? { referenceFolders } : {}),
               prepareReview: true,
               ...(isTauri() && { terminalResults: true }),
@@ -1082,7 +1105,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     if (!client || !sessionId || !l.reg.held.has(sessionId)) return;
     if (pauseQueue && winRef.current.convs[sessionId]?.queue.length) dispatch({ t: "queuePause", sessionId, paused: true });
     client.notify("session/cancel", { sessionId });
-    dialogs.dropSession(sessionId);
+    dialogs.dropTurn(sessionId);
   }, [dialogs, dispatch]);
   const cancel = useCallback(() => interruptShown(true), [interruptShown]);
 
@@ -1335,6 +1358,17 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const dismissHubShareNote = useCallback((sessionId: string) => {
     dispatch({ t: "hubShareNoteDismissed", sessionId });
   }, [dispatch]);
+  /**
+   * "Continue in terminal" for a stopped managed child (child channel §8): asks keryx for the vendor command
+   * that resumes the child's session and opens it in a terminal tab. Local app only; throws with the reason.
+   */
+  const continueChildInTerminal = useCallback(async (sessionId: string, runId: string, title: string): Promise<void> => {
+    if (remote || !isTauri()) throw new Error("A terminal tab opens only in the desktop app on this machine.");
+    const answer = await rpc<unknown>(CHILD_RESUME_COMMAND, { sessionId, runId });
+    const launch = readResumeCommand(answer);
+    if (!launch) throw new Error(resumeRefusal(answer) ?? "keryx did not give a command to resume this child.");
+    showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24));
+  }, [remote, rpc]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {
     challengeListeners.current.add(f);
     return () => void challengeListeners.current.delete(f);
@@ -1476,10 +1510,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
-    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number) => {
+    // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
+    // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
+    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {
       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
       if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
-      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }) });
+      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }),
+        ...(options && { reviewOptions: parseDeskReviewOptions(options) }) });
     },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");
@@ -1509,6 +1546,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       void refreshSessions();
     },
     runCommand,
+    continueChildInTerminal,
+    /** Whether "Continue in terminal" can open a tab here. */
+    canOpenChildTerminal: !remote && isTauri(),
     /** Show a `/delegate` run's terminal tab; false when it is closed (or not a terminal run). */
     focusDelegateTerminal: (runId: string): boolean => delegates.focus(runId),
     rpc,

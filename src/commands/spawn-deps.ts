@@ -20,6 +20,8 @@ export interface SessionSpawnDepsInput {
   readonly cwd: string;
   /** The parent's model, read at spawn time: a `/model` switch mid-session is followed. */
   readonly getParentModel: SpawnSubagentToolDeps["getParentModel"];
+  /** The review this session runs, as its host started it; read at each dispatch. */
+  readonly getSessionReview?: SpawnSubagentToolDeps["getSessionReview"];
   /** The host's provider factory; a child on the parent's provider inherits the parent's endpoint. */
   readonly providerFactory: (providerId: string, modelId: string, baseUrl?: string) => ProviderPort;
   /** Credentialed providers a child may route to, with their models (see `getDetectedProviders`). */
@@ -33,6 +35,10 @@ export interface SessionSpawnDepsInput {
   readonly runExternal?: SpawnSubagentToolDeps["runExternal"];
   /** A host with no external runtime says so; the tool then refuses `runtime.kind: "external"` by name. */
   readonly nativeOnly?: boolean;
+  /** keryx-external-child-channel §5.1: the session's channel, for `runtime.managed: true`. Absent: refused by name. */
+  readonly startManagedChild?: SpawnSubagentToolDeps["startManagedChild"];
+  /** D-11: why a managed start cannot run now, read before its approval. */
+  readonly managedStartRefusal?: SpawnSubagentToolDeps["managedStartRefusal"];
 }
 
 /** The `SpawnSubagentToolDeps` for one session. */
@@ -48,6 +54,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     ...(input.hooks !== undefined ? { hooks: input.hooks } : {}),
     ...(input.onLedgerReady !== undefined ? { onLedgerReady: input.onLedgerReady } : {}),
     getParentModel: input.getParentModel,
+    ...(input.getSessionReview !== undefined ? { getSessionReview: input.getSessionReview } : {}),
     makeProvider: (providerId, modelId, childBaseUrl) =>
       input.providerFactory(providerId, modelId, baseUrlFor(providerId, childBaseUrl)),
     describeProvider: (providerId, modelId, childBaseUrl) =>
@@ -60,6 +67,8 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     tierRank: createTierRankHost(),
     ...(input.getSlateSession !== undefined ? { getSlateSession: input.getSlateSession } : {}),
     ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : {}),
+    ...(input.startManagedChild !== undefined ? { startManagedChild: input.startManagedChild } : {}),
+    ...(input.managedStartRefusal !== undefined ? { managedStartRefusal: input.managedStartRefusal } : {}),
   };
 }
 

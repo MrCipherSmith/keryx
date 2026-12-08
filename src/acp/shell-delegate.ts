@@ -164,8 +164,8 @@ const APPROVAL_OPTIONS: readonly AcpPermissionOption[] = [
   { optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce, name: "Do not run", kind: "reject_once" },
 ];
 
-/** One external event as the Subagents tab's log entry, or `undefined` when it adds nothing to read. */
-function logEntryFor(event: ExternalEvent): { kind: "text" | "reasoning" | "tool" | "result" | "system"; text: string } | undefined {
+/** One external event as the Subagents tab's log entry, or `undefined` when it adds nothing to read. Shared with the child channel (§7.2). */
+export function logEntryFor(event: ExternalEvent): { kind: "text" | "reasoning" | "tool" | "result" | "system"; text: string } | undefined {
   switch (event.kind) {
     case "assistant_text":
       return { kind: "text", text: event.text };

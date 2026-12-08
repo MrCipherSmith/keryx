@@ -1394,7 +1394,7 @@ describe("flow 163 AC8 — shell.ts's REPL never triggers the wrap-up composer (
 // PINNED SHAPE (task-implementer builds exactly this):
 //   1. `import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";`
 //      added to this file's imports.
-//   2. `const jobRegistry = createJobRegistry({ cwd: agentCwd });` declared in
+//   2. `const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });` declared in
 //      the `if (agentMode) {` branch, alongside `slateSessionBox` (same
 //      session-scoped-closure idiom, same declaration neighborhood) —
 //      BEFORE the readline `tools: buildInteractiveAgentTools({...})` call.
@@ -1438,7 +1438,7 @@ describe("flow 173 AC7 — shellCommand's readline jobRegistry session-scope wir
 
   test("a session-scoped jobRegistry is declared in the readline agent-mode branch before buildInteractiveAgentTools is called", () => {
     expect(agentModeBranchEndAc7).toBeGreaterThan(agentModeBranchStartAc7);
-    const jobRegistryIndex = agentModeBranchAc7.indexOf("const jobRegistry = createJobRegistry({ cwd: agentCwd });");
+    const jobRegistryIndex = agentModeBranchAc7.indexOf("const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });");
     const toolsCallIndex = agentModeBranchAc7.indexOf("tools: buildInteractiveAgentTools({");
     expect(jobRegistryIndex).toBeGreaterThanOrEqual(0);
     expect(toolsCallIndex).toBeGreaterThan(jobRegistryIndex);
@@ -1501,7 +1501,7 @@ describe("flow 173 AC7 — shell.ts TUI makeAgentDeps jobRegistry session-scope 
     // the invariant this test guards (declared once, outside makeAgentDeps)
     // is unaffected, so the assertion targets the stable prefix rather than
     // the exact full call.
-    expect(tuiPreamble).toContain("const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob });");
+    expect(tuiPreamble).toContain("const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob, childEnv: sessionCatalogueEnv });");
   });
 
   test("the TUI buildInteractiveAgentTools call (inside makeAgentDeps) threads the outer jobRegistry through", () => {

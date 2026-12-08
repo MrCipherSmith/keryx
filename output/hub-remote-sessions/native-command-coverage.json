@@ -768,7 +768,7 @@
         },
         {
           "path": "src/harness/tool/builtin/background-job-registry.ts",
-          "sha256": "8a10caa554dda618a423705225d423f952da6a2083bc1400e297c9f943dbd243",
+          "sha256": "09f83f50eeafd13b915d61f71b8d69f47151b1c09d06f0c5a084f208c4c8efea",
           "anchor": "line:1"
         },
         {
@@ -13411,7 +13411,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "273c1d574f977baaf3bb5762c2205524a0c421a788ee284b20d51d5d5489f5d2"
+      "receiptDigest": "2334b10d690ba3bda73ac6d0365eea3180ad6a4c61912fa1934e5decddae7d3b"
     },
     {
       "variantId": "setup.init",
@@ -13419,7 +13419,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2da3b69b53787651c4cee2a7215fc0ce704a61c4721fe1275cdd0b5c0e6b6cb8"
+      "receiptDigest": "29f03708aa2eaf66e629dbc48607d92dd4bc94942079a01297b50ce250a80863"
     },
     {
       "variantId": "setup.refresh",
@@ -13427,7 +13427,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1a227a5a058ff4a10db9bf6e765bece1983297964e89d486e2009f8fc21434eb"
+      "receiptDigest": "ab22f9b38f3f628a16b8293ead7a5248480a9e6ef3acc3a09edd9520a394a2ea"
     },
     {
       "variantId": "setup.repair",
@@ -13435,7 +13435,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1d5f0bcc58ef2ad909142ec7dcd91d8b7cac7e8191a2fa40dd8f9b9c200875da"
+      "receiptDigest": "14e561a682c2a88c6b67d5ae4a718d75819f55154e8f80e570a152e74feb8588"
     },
     {
       "variantId": "ac.cached",
@@ -13619,7 +13619,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "17432e233da98a6f7686ef10761a9f4196020f37f336de997a4e5492d60d416f"
+      "receiptDigest": "af21b06afa47a198b02ab0bb9cd0e995964df08e260e5f22b9c0fcba78318078"
     },
     {
       "variantId": "intake.list",
@@ -13627,7 +13627,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "42d0690dde19c1ce2681373eeaaeac096d626c6b18c422ffdefc1afcf16cc441"
+      "receiptDigest": "ec174cf67f34ff0ca274fe901d1b94a763fd809bbb335b37dff63b622adc1321"
     },
     {
       "variantId": "intake.pause",
@@ -14763,7 +14763,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f9c39cc26e52e496e169125b6fd349c802ec2cf180e6adff48cfe66a8c51497e"
+      "receiptDigest": "95f9384ec5563f46fc96f588d6111e4554aee322cf5d2fd89d3955d2d0c6e75c"
     },
     {
       "variantId": "bus.modal",
@@ -14771,7 +14771,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "08e600f8e81f62f114c572775683b7629fabbbbbdbf745540bd22cfd11de1a74"
+      "receiptDigest": "0df51852b129fc5a1ef4384d966b3b0f2d796410d85465351ba386e26ba0b348"
     },
     {
       "variantId": "bus.-name-text",
@@ -15259,7 +15259,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e4dde106096fe9cb7bbf2fcc71ce5c4d7179c1f9726e028bb82178b8029f1ab9"
+      "receiptDigest": "f5501ee02385eb65c88b0942de00fa5ae61749b8b4c3ae8dfe22c4309b68b9ca"
     },
     {
       "variantId": "add-ref.folder",

@@ -4,7 +4,8 @@
 // Pure: the caller reads the records (`listReviewStates`) and the stored rows (`readReviewRows`).
 import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
 import { deskOptionsKey, readDeskOptionsJson } from "./desk-run-options";
-import type { DeskRunState } from "./desk-run-types";
+import type { DeskRun, DeskRunState } from "./desk-run-types";
+import type { ReviewRunUsage } from "./run-usage";
 import type { ReviewAttemptSummary, ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound, RoundState } from "./review-state";
 
@@ -115,6 +116,78 @@ function chronologicalRounds(stored: readonly ReviewAttemptSummary[], session: r
   return output.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/**
+ * A round's package, once ingested, is registered as a `session` attempt of runs.sqlite (session-attempt.ts): the same
+ * round, not a second attempt. That attempt holds the report and coverage; review.json holds the verdict and the
+ * tokens. Each round joins the stored `session` attempt of its range, oldest first on both sides, so a retry of the
+ * same range joins the attempt its own package made; a round with no such attempt stays an attempt of its own.
+ */
+function joinSessionAttempts(stored: readonly ReviewAttemptSummary[], records: readonly ReviewRecord[]): { stored: ReviewAttemptSummary[]; session: ReviewAttemptSummary[] } {
+  const output = [...stored];
+  const session: ReviewAttemptSummary[] = [];
+  const taken = new Set<string>();
+  for (const record of records) {
+    const rounds = [...record.rounds].sort((a, b) => a.number - b.number);
+    for (const [index, attempt] of roundAttempts(record).entries()) {
+      const at = output.findIndex(candidate => candidate.source === "session" && !taken.has(candidate.id) && sameRange(candidate, attempt));
+      if (at < 0) {
+        session.push(attempt);
+        continue;
+      }
+      taken.add(output[at]!.id);
+      output[at] = joinSessionAttempt(output[at]!, rounds[index]!, attempt);
+    }
+  }
+  return { stored: output, session };
+}
+
+/**
+ * A stored `session` attempt with what review.json alone records of its round: the verdict, the tokens, a publication,
+ * and that the session resumed the round after the attempt was settled (a turn that ended before ingest).
+ */
+function joinSessionAttempt(stored: ReviewAttemptSummary, round: ReviewRound, attempt: ReviewAttemptSummary): ReviewAttemptSummary {
+  const resumed = attempt.state === "running" && stored.state !== "running" && stored.finishedAt !== null && round.updatedAt > stored.finishedAt;
+  return {
+    ...stored,
+    ...(stored.sessionId === undefined && attempt.sessionId !== undefined && { sessionId: attempt.sessionId }),
+    ...(resumed && { state: "running" as const, finishedAt: null }),
+    findings: stored.findings ?? attempt.findings,
+    verdict: stored.verdict ?? attempt.verdict,
+    tokens: stored.tokens ?? attempt.tokens,
+    publication: attempt.publication === "published" ? "published" : stored.publication ?? attempt.publication,
+  };
+}
+
+/**
+ * The attempts of one PR as `desk-run status` lists them, each `session` attempt carrying what review.json alone
+ * records of its round: the verdict the session set and the tokens it reported. The attempt is built from the package
+ * (session-attempt.ts), which holds neither, so without this the card of a finished round shows no verdict and no usage.
+ * A round of the attempt's own session wins over another session's round on the same range; then the latest one.
+ */
+export function withSessionRounds<T extends DeskRun>(runs: readonly T[], records: readonly ReviewRecord[]): T[] {
+  const rounds = records.flatMap(record => record.rounds);
+  if (!rounds.length) return [...runs];
+  return runs.map(run => {
+    if (run.source !== "session") return run;
+    const matching = rounds.filter(round => sameRange(round, run)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    const round = matching.filter(item => item.sessionId !== null && item.sessionId === run.sessionId).at(-1) ?? matching.at(-1);
+    if (!round) return run;
+    const verdict = run.result && run.result.verdict === null && round.verdict ? { result: { ...run.result, verdict: round.verdict } } : {};
+    const usage = !run.usage && round.usage.tokens > 0 ? { usage: sessionUsage(round) } : {};
+    return { ...run, ...verdict, ...usage };
+  });
+}
+
+/** The one total a session reports with `keryx review state round --usage`: no split by agent, so it reads partial. */
+function sessionUsage(round: ReviewRound): ReviewRunUsage {
+  return {
+    total: { totalTokens: round.usage.tokens, ...(round.usage.costUsd !== null && { cost: { amount: round.usage.costUsd, currency: "USD" } }) },
+    coordinator: {},
+    reviewers: [],
+    partial: true,
+  };
+}
+
 /** The stored rows with their project's matching review.json rounds added. */
 export function mergeReviewStateRows(rows: readonly ReviewRow[], records: readonly ReviewRecord[], repositoryId: string, viewer: string): ReviewRow[] {
   const byNumber = new Map(rows.map(row => [row.number, row]));
@@ -130,7 +203,8 @@ export function mergeReviewStateRows(rows: readonly ReviewRow[], records: readon
     const row = byNumber.get(number) ?? {
       id: first.id, repositoryId, number, viewer, closedAt: null, onHeadMove: first.onHeadMove, attempts: [],
     };
-    const attempts = chronologicalRounds(row.attempts, group.flatMap(roundAttempts));
+    const joined = joinSessionAttempts(row.attempts, group);
+    const attempts = chronologicalRounds(joined.stored, joined.session);
     // A round started after a local close reopens the Review.
     const lastStart = attempts[attempts.length - 1]!.createdAt;
     const closed = group.find(record => record.state === "closed" && record.updatedAt >= lastStart);

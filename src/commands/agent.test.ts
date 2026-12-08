@@ -2908,6 +2908,10 @@ test("buildAgentSystemInstruction routes wiki enrich intents to keryx wiki enric
   expect(instr).toMatch(/обогати вики|обогатить вики/i);
   expect(instr).toContain("keryx wiki enrich --all --provider zai-coding --model glm-5.2");
   expect(instr).toMatch(/required field|pattern|Never call a tool with an empty object/i);
+  // A tool with no input fields (child_list) must stay callable: a blanket "never call a tool with an empty
+  // object" made a real parent model refuse child_list on every attempt (child channel lane 4A).
+  expect(instr).not.toContain("Never call a tool with an empty object.");
+  expect(instr).toContain("a tool whose input has no fields at all (get_cwd, child_list) is called with `{}`");
   expect(instr).toMatch(/shell_exec/);
   expect(instr).toMatch(/ask_user/);
   expect(instr).toMatch(/recommended/);

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AvailableCommand, PermissionRequest } from "../acp/types";
 import { answerAgentRequest } from "./agentRequests";
+import { CHILD_PERMISSION } from "./childChannel.fixture";
 import { runCommandLine, type RunDeps } from "./commandRunner";
 import { DialogQueue } from "./dialogQueue";
 import { initialState, reducer } from "./reducer";
@@ -118,4 +119,35 @@ test("a typed review request is validated, admitted to its originating session a
   expect(await refusal({ sessionId: "s1", flowId: "../other" })).toContain("numeric Flow ID");
   expect(await send({ sessionId: "s1", target: "7", flowId: "505" })).toEqual({ prepared: true });
   expect(opened).toEqual([{ sessionId: "s1", target: "#7", flowId: "505" }]);
+});
+
+describe("a managed child's permission request (child channel §2.4)", () => {
+  test("becomes a dialog while the parent session is idle, and the operator's answer goes back", async () => {
+    const reg = new SessionRegistry();
+    reg.held.add("s1");
+    const dialogs = new DialogQueue();
+    const answer = answerAgentRequest("session/request_permission", CHILD_PERMISSION, reg, dialogs, undefined, "acp-agent-7");
+    const { permissions } = dialogs.forSession("s1");
+    expect(permissions).toHaveLength(1);
+    dialogs.answerPermission(permissions[0]!, { outcome: "selected", optionId: "allow_once" });
+    expect(await answer).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+  });
+
+  test("the parent's own request while it is idle is still cancelled", async () => {
+    const reg = new SessionRegistry();
+    reg.held.add("s1");
+    const dialogs = new DialogQueue();
+    expect(await answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs)).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  test("the parent's own request during a wake turn keryx started is a dialog", async () => {
+    const reg = new SessionRegistry();
+    reg.held.add("s1");
+    const dialogs = new DialogQueue();
+    reg.childWake({ sessionId: "s1", started: true });
+    void answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs);
+    void answerAgentRequest("_keryx/ask_user", { sessionId: "s1", question: "ok?" }, reg, dialogs);
+    expect(dialogs.forSession("s1").permissions).toHaveLength(1);
+    expect(dialogs.forSession("s1").asks).toHaveLength(1);
+  });
 });

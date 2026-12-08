@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { DEFAULT_BASE_CANDIDATES, defaultGitRunner, emptyRangeWarning, resolveBase } from "./git-base";
+import { DEFAULT_BASE_CANDIDATES, defaultGitRunner, emptyRangeWarning, mergeBaseOf, resolveBase, type GitRunner } from "./git-base";
 import { notReviewPackagesAt } from "./round-record";
 import { asRecord } from "./record";
 import { extractStackRequiresField, parseStackRequires, scopeReviewerByStack, detectProjectStack } from "./stack";
@@ -607,24 +607,47 @@ async function readPackageTarget(packageDir: string): Promise<PackageTarget> {
 // read as it stood at the first computation (a successful result is remembered only briefly, see processCache).
 const packageDiffStatsCached = processCache(diffOfTarget, (value) => !("error" in value), (request: DiffRequest) => JSON.stringify([request.packageDir, request.root, request.target]));
 
+const REMOTE_DEFAULT_REF = /^origin\/[A-Za-z0-9._/-]+$/;
+
+/**
+ * The branch the remote names as its default (`refs/remotes/origin/HEAD`, e.g. `origin/develop`) and its merge-base with
+ * `head`; null when the clone records none. Unlike `resolveBase`'s main/master guess it does not yield to another branch
+ * on an empty range: a head already merged into the default branch has no wider diff to measure.
+ */
+async function remoteDefaultBase(git: GitRunner, head: string): Promise<{ ref: string; sha: string } | null> {
+  const named = await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  const ref = named.stdout.trim();
+  if (named.exitCode !== 0 || !REMOTE_DEFAULT_REF.test(ref)) return null;
+  const sha = await mergeBaseOf(git, ref, head);
+  return sha === null ? null : { ref, sha };
+}
+
 /**
  * The bases the diff runs against, in order of preference: the recorded base (or, without one, the pull request's own
- * base, then the default base) first; then the pull request's base and the default base when they resolve to another
- * merge-base, so the widest is measured — a `--base` the starter chose cannot narrow the diff, even in a repository with
- * no main/master ref. An empty range on the first is a refusal.
+ * base, then the default base) first; then the pull request's base when it resolves to another merge-base, or, for a
+ * package that records no pull request base, the default branch (the remote's own default, else the main/master guess),
+ * so the widest is measured — a `--base` the starter chose cannot narrow the diff, even in a repository with no
+ * main/master ref. An empty range on the first is a refusal.
  */
 async function resolveDiffBases(cwd: string, target: DiffRequest["target"]): Promise<{ bases: string[] } | { error: string }> {
   const git = defaultGitRunner(cwd, { timeoutMs: GIT_TIMEOUT_MS });
   // resolveBase falls back to the defaults when the given base does not resolve: only the given base itself counts here.
   const exactly = (base: string | undefined) => (base === undefined ? Promise.resolve(null) : resolveBase(git, { base }, target.head).then((found) => (found?.ref === base ? found : null)));
-  const [recorded, prBase, fallback] = await Promise.all([exactly(target.recordedBase), exactly(target.prBase), resolveBase(git, {}, target.head)]);
+  const [recorded, prBase, fallback, remoteDefault] = await Promise.all([
+    exactly(target.recordedBase), exactly(target.prBase), resolveBase(git, {}, target.head), remoteDefaultBase(git, target.head),
+  ]);
   const primary = recorded ?? prBase ?? fallback;
   if (primary === null) return { error: `no base resolves (tried ${[target.recordedBase, target.prBase, ...DEFAULT_BASE_CANDIDATES].filter(Boolean).join(", ")})` };
   const empty = emptyRangeWarning(primary, target.head);
   if (empty !== undefined) return { error: empty };
   const seen = new Set([primary.sha]);
   const wider: string[] = [];
-  for (const other of [prBase, fallback]) {
+  // The default branch stands in for the pull request's base only while that base is unknown. A package that records the
+  // pull request's own base is measured against it: a guessed main/master may be a branch the repository does not merge
+  // into (a release branch far behind `develop`), and its diff counts every commit between the two as this change.
+  // Without a recorded pull request base, the branch the remote names as its default comes before that guess.
+  const guessed = prBase !== null ? null : remoteDefault ?? fallback;
+  for (const other of [prBase, guessed]) {
     if (other === null || seen.has(other.sha) || emptyRangeWarning(other, target.head) !== undefined) continue;
     seen.add(other.sha);
     wider.push(other.ref);
