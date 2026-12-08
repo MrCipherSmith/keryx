@@ -4,10 +4,12 @@
  * probes. Nothing here prints a token, a cookie or an Authorization header, and none goes into what a script writes as
  * evidence. The session cookie of a sign-in lives in the browser context it was made for and nowhere else.
  */
+import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { X509Certificate, createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 export const root = path.resolve(import.meta.dirname, "../../..");
@@ -66,12 +68,15 @@ function killGroups(text) {
 /**
  * Starts the fixture as its own process and resolves with what it printed when ready, its pid and a `stop`.
  * A fixture that is not ready in time is ended before the rejection, so a failed start leaves no process behind.
- * `command` and `readyMs` exist for the check of that path; a script calls it without arguments.
+ * `command` and `readyMs` exist for the check of that path; a script calls it without arguments. `readyKind` is the
+ * `kind` of the JSON line the process prints when it is ready.
  */
-export async function startFixture({ command = [bun, "--no-env-file", "--config=/dev/null", path.join(root, "src/lib/hub-machine/trial.test-support.ts")], readyMs = 90000 } = {}) {
+export async function startFixture({ command = [bun, "--no-env-file", "--config=/dev/null", path.join(root, "src/lib/hub-machine/trial.test-support.ts")], readyMs = 90000, readyKind = "trial-ready" } = {}) {
   const child = spawn(command[0], command.slice(1), { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: gitEnv });
   let buffer = "";
-  child.stderr.resume();
+  // The end of what the fixture wrote to stderr: the reason of a start that failed.
+  let complaint = "";
+  child.stderr.on("data", (chunk) => { complaint = (complaint + chunk.toString()).slice(-600); });
   const ready = await new Promise((resolve, reject) => {
     let late = false;
     const timer = setTimeout(() => {
@@ -86,7 +91,7 @@ export async function startFixture({ command = [bun, "--no-env-file", "--config=
         if (!line.startsWith("{")) continue;
         try {
           const value = JSON.parse(line);
-          if (value.kind === "trial-ready") {
+          if (value.kind === readyKind) {
             clearTimeout(timer);
             resolve(value);
           }
@@ -97,7 +102,7 @@ export async function startFixture({ command = [bun, "--no-env-file", "--config=
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(late ? `fixture-not-ready after ${readyMs / 1000} s; its process was ended` : `fixture exited with code ${code} before it was ready`));
+      reject(new Error(late ? `fixture-not-ready after ${readyMs / 1000} s; its process was ended` : `fixture exited with code ${code} before it was ready${complaint ? `: ${complaint.trim()}` : ""}`));
     });
   });
   const exited = new Promise((resolve) => child.on("exit", resolve));
@@ -106,7 +111,7 @@ export async function startFixture({ command = [bun, "--no-env-file", "--config=
     pid: child.pid,
     async stop() {
       const failures = await releaseEach([
-        ["supervised children", () => { for (const target of ready.targets) killGroups(supervisedMarker(child.pid, target.machine, "")); }],
+        ["supervised children", () => { for (const target of ready.targets ?? []) killGroups(supervisedMarker(child.pid, target.machine, "")); }],
         ["fixture process", async () => {
           child.kill("SIGTERM");
           const forced = setTimeout(() => child.kill("SIGKILL"), 30000);
@@ -162,8 +167,12 @@ export function hubRecords(context, origin) {
 /** The message catalogs of one language, so a script finds controls by the words the application shows. */
 export async function dictionaries(lang) {
   const load = async (name) => (await import(path.join(root, `apps/hub-web/src/i18n/${name}.${lang}.ts`))).default;
-  return { remote: await load("remote"), common: await load("common") };
+  const [remote, common, library] = await Promise.all([load("remote"), load("common"), load("library")]);
+  return { remote, common, library };
 }
+
+/** A catalog sentence with its `{{name}}` places filled, as the application shows it. */
+export const phrase = (template, values) => template.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name]));
 
 /**
  * The layout of the current screen: the document width against the viewport, every button, link, field, label and
@@ -206,3 +215,220 @@ export async function targetBox(locator) {
   if (!box) throw new Error("the control has no box: it is not rendered");
   return { width: Math.round(box.width * 100) / 100, height: Math.round(box.height * 100) / 100 };
 }
+
+/**
+ * The touch size, in CSS pixels, that the global stylesheet gives `.hub-button` under its phone-or-coarse-pointer
+ * condition. Read from the stylesheet so a script measures against the value the application sets, not a copy of it.
+ */
+export function touchSizeOfStylesheet() {
+  const css = readFileSync(path.join(root, "apps/hub-web/src/styles.css"), "utf8");
+  const rule = /@media \(max-width: 767px\), \(pointer: coarse\) \{[^@]*?\.hub-button[^{]*\{([^}]*)\}/.exec(css);
+  const sizes = rule && ["min-width", "min-height"].map((property) => new RegExp(`${property}:\\s*(\\d+)px`).exec(rule[1])?.[1]);
+  if (!sizes || !sizes[0] || sizes[0] !== sizes[1]) throw new Error("styles.css sets no single touch size for .hub-button under (max-width: 767px), (pointer: coarse)");
+  return Number(sizes[0]);
+}
+
+/** Every rendered button, link, form control and fold summary inside `region`, with its box in CSS pixels. */
+export function controlSizes(page, region) {
+  return page.evaluate((selector) => {
+    const round = (value) => Math.round(value * 100) / 100;
+    return [...document.querySelectorAll(selector)]
+      .flatMap((area) => [...area.querySelectorAll("button,a[href],input,select,textarea,summary,[role=button],[role=link]")])
+      .filter((element) => element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== "hidden")
+      .map((element) => {
+        const box = element.getBoundingClientRect();
+        return { control: `${element.tagName.toLowerCase()} ${(element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 40)}`, width: round(box.width), height: round(box.height) };
+      });
+  }, region);
+}
+
+// The session-library fixture: a Hub process with per-person sign-in, synced sessions of two people, and an edge in
+// front of it. The Hub accepts per-person sign-in only behind an HTTPS public origin and only with an assertion signed
+// by its identity provider, so the fixture process holds a signing key, answers the Hub's key request from it instead
+// of from the provider's network address, and runs a TLS edge that adds the owner's assertion to every request, as
+// the access edge of a deployment does. No key, assertion, cookie or token leaves that process.
+
+/** The origin the browser opens; `libraryBrowserArgs` points it at the fixture's edge on loopback. */
+export const LIBRARY_ORIGIN = "https://hub.example";
+/** Lines of the long session: more than two archive pages of the page. */
+export const LIBRARY_ARCHIVE_LINES = 450;
+/** Stored texts a script looks for in the transcript of the long session. */
+export const LIBRARY_TEXT = {
+  first: "Find where the transcript layout of the session library is defined.",
+  unbroken: `transcript_layout_${"0123456789abcdef".repeat(40)}`,
+  toolName: "read_file",
+  toolArguments: JSON.stringify({ path: `apps/hub-web/src/features/${"session-library-".repeat(20)}layout.css` }),
+  toolOutput: `/* ${"minified-rule;".repeat(60)} */`,
+  withheld: "First lines of an output whose rest stayed on the machine.",
+  compaction: "Earlier turns were summarised: the layout work started in the session library.",
+  last: `Last line of the archive, number ${LIBRARY_ARCHIVE_LINES}.`,
+};
+const LIBRARY_FIXTURE_FLAG = "--session-library-fixture";
+const LIBRARY_READY = "library-ready";
+const LIBRARY_PEOPLE = { owner: "owner@example.com", member: "member@example.com" };
+// The Hub accepts only an issuer of this form; nothing is ever sent to it.
+const LIBRARY_ISSUER = "https://team.cloudflareaccess.com";
+const LIBRARY_AUDIENCE = "session-library-fixture";
+
+/** Starts the session-library fixture as its own process; resolves as `startFixture` does. */
+export function startLibraryFixture() {
+  return startFixture({ command: [bun, "--no-env-file", "--config=/dev/null", import.meta.filename, LIBRARY_FIXTURE_FLAG], readyKind: LIBRARY_READY });
+}
+
+/** Browser arguments that put the fixture's origin on its loopback edge and accept that edge's certificate and no other. */
+export function libraryBrowserArgs(fixture) {
+  return [`--host-resolver-rules=MAP ${new URL(fixture.origin).hostname}:443 127.0.0.1:${fixture.edgePort}`, `--ignore-certificate-errors-spki-list=${fixture.certificateKeyDigest}`];
+}
+
+/** The lines of the long session: every shape the transcript shows, then plain turns up to LIBRARY_ARCHIVE_LINES. */
+function longArchive() {
+  const at = (minute) => new Date(Date.UTC(2026, 11, 6, 10, minute)).toISOString();
+  const shapes = [
+    { role: "user", content: LIBRARY_TEXT.first, ts: at(0) },
+    { role: "assistant", content: "", toolCalls: [{ id: "call-1", name: LIBRARY_TEXT.toolName, arguments: LIBRARY_TEXT.toolArguments }], ts: at(1) },
+    { role: "tool", toolCallId: "call-1", content: LIBRARY_TEXT.toolOutput, ts: at(2) },
+    { role: "tool", toolCallId: "call-2", content: LIBRARY_TEXT.withheld, outputWithheld: true, ts: at(3) },
+    { role: "assistant", content: `The layout is in one stylesheet, ${LIBRARY_TEXT.unbroken}.\n\n\`\`\`css\n.session-library-transcript .session-message-content, .session-library-transcript .markdown { min-width: 0; overflow-wrap: anywhere; }\n\`\`\`\n`, ts: at(4) },
+    { role: "user", content: `Check ${LIBRARY_TEXT.unbroken.toUpperCase()} as well.`, ts: at(5) },
+    { role: "system", kind: "compaction", content: LIBRARY_TEXT.compaction, ts: at(6) },
+    { type: "fixture-note", payload: { reason: "a line of a shape the page does not know", detail: "x".repeat(300) } },
+  ];
+  const plain = Array.from({ length: LIBRARY_ARCHIVE_LINES - shapes.length - 1 }, (_, index) => ({
+    role: index % 2 === 0 ? "user" : "assistant",
+    content: `Plain turn ${shapes.length + index + 1} of the long archive.`,
+    ts: at(7 + index),
+  }));
+  return [...shapes, ...plain, { role: "assistant", content: LIBRARY_TEXT.last, ts: at(7 + plain.length) }];
+}
+
+/** A certificate for `host` that only this fixture holds, and the digest of its public key for the browser. */
+function edgeCertificate(directory, host) {
+  const keyFile = path.join(directory, "edge-key.pem");
+  const certFile = path.join(directory, "edge-cert.pem");
+  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyFile, "-out", certFile, "-days", "2", "-subj", `/CN=${host}`, "-addext", `subjectAltName=DNS:${host}`], { stdio: ["ignore", "ignore", "pipe"], timeout: 30000 });
+  if (made.status !== 0) throw new Error(`openssl made no certificate for the fixture edge (status ${made.status}): ${String(made.error ?? made.stderr).slice(-300)}`);
+  const cert = readFileSync(certFile, "utf8");
+  const keyDigest = createHash("sha256").update(new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" })).digest("base64");
+  return { cert, key: readFileSync(keyFile, "utf8"), keyDigest };
+}
+
+/** The fixture process: runs until SIGTERM or SIGINT, then stops the edge and the Hub and removes its files. */
+async function runLibraryFixture() {
+  const { startHub } = await import(path.join(root, "src/hub/server.ts"));
+  const sync = await import(path.join(root, "src/hub/session-sync/contract.ts"));
+  const { serve } = await import("bun");
+  const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "keryx-library-fixture-"));
+  let hub;
+  let edge;
+  const release = async () => {
+    try {
+      await edge?.stop(true);
+      await hub?.stop(true);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+  try {
+    const signing = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const assertion = (subject, email) => {
+      const claims = { iss: LIBRARY_ISSUER, aud: [LIBRARY_AUDIENCE], sub: subject, email, exp: Math.floor(Date.now() / 1000) + 7200 };
+      const unsigned = [{ alg: "RS256", kid: "key" }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+      return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), signing.privateKey).toString("base64url")}`;
+    };
+    const rolesFile = path.join(directory, "roles.json");
+    writeFileSync(rolesFile, JSON.stringify(Object.values(LIBRARY_PEOPLE).map((email) => ({ email, role: "operator" }))));
+    hub = startHub({
+      host: "127.0.0.1",
+      port: 0,
+      dataDir: path.join(directory, "hub"),
+      operatorToken: `library-operator-${randomBytes(32).toString("base64url")}`,
+      agentToken: `library-agent-${randomBytes(32).toString("base64url")}`,
+      publicOrigin: LIBRARY_ORIGIN,
+      cloudflareAccess: { issuer: LIBRARY_ISSUER, audience: LIBRARY_AUDIENCE, rolesFile },
+      accessDependencies: { fetch: async () => Response.json({ keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "key", alg: "RS256" }] }) },
+    });
+    const hubOrigin = hub.url.origin;
+    const call = async (route, { method = "GET", headers = {}, body } = {}) => {
+      const response = await fetch(hubOrigin + route, {
+        method,
+        headers: { ...headers, ...(method === "GET" ? {} : { "Idempotency-Key": randomUUID() }), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error(`library fixture: ${method} ${route} answered ${response.status}`);
+      return response;
+    };
+    /** One person: the assertion their edge would add, their browser sign-in, and a personal token to sync with. */
+    const person = async (subject, email) => {
+      const jwt = assertion(subject, email);
+      const edgeHeaders = { Origin: LIBRARY_ORIGIN, "Cf-Access-Jwt-Assertion": jwt };
+      const signedIn = await call("/hub/v1/session/cloudflare", { method: "POST", headers: edgeHeaders, body: {} });
+      const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0];
+      if (!cookie) throw new Error("library fixture: the per-person sign-in set no session cookie");
+      const created = await (await call(sync.personalTokensPath(), { method: "POST", headers: { ...edgeHeaders, Cookie: cookie }, body: { name: "library fixture" } })).json();
+      return { jwt, browser: { ...edgeHeaders, Cookie: cookie }, bearer: { Authorization: `Bearer ${created.value}` } };
+    };
+    const [owner, member] = await Promise.all([person("library-owner", LIBRARY_PEOPLE.owner), person("library-member", LIBRARY_PEOPLE.member)]);
+    const projectName = "Session library fixture";
+    const project = await (await call("/hub/v1/projects", { method: "POST", headers: owner.browser, body: { name: projectName } })).json();
+
+    /** Seeds one session through the sync routes as a shell does: create, then one append of all its lines. */
+    const seed = async (who, ownedBy, title, visibility, lines) => {
+      const installationId = `installation-${ownedBy}`;
+      const meta = {
+        title,
+        provider: "fixture",
+        model: "fixture-model",
+        createdAt: "2026-12-06T10:00:00.000Z",
+        updatedAt: "2026-12-06T18:00:00.000Z",
+        messageCounts: { user: lines.filter((line) => line.role === "user").length, assistant: lines.filter((line) => line.role === "assistant").length },
+        compactionCount: lines.filter((line) => line.kind === "compaction").length,
+        git: { remote: "https://git.example/team/keryx.git", branch: "feature/session-library-browser-run", head: "c".repeat(40), dirty: false },
+      };
+      const created = await (await call(sync.syncedSessionsPath(project.id), { method: "POST", headers: who.bearer, body: { installationId, localSessionId: randomUUID(), machineLabel: `${ownedBy} laptop`, projectPath: "/work/keryx", meta, visibility } })).json();
+      const append = { operationId: randomUUID(), installationId, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: sync.EMPTY_ARCHIVE_DIGEST, lines, resultPrefixDigest: lines.reduce((digest, line) => sync.extendPrefixDigest(digest, line), sync.EMPTY_ARCHIVE_DIGEST) };
+      await call(sync.syncedSessionAppendPath(project.id, created.session.id), { method: "POST", headers: who.bearer, body: append });
+      return { id: created.session.id, title, visibility, ownedBy, lines: lines.length };
+    };
+    const short = (topic) => [{ role: "user", content: `A question about ${topic}.`, ts: "2026-12-06T11:00:00.000Z" }, { role: "assistant", content: `An answer about ${topic}.`, ts: "2026-12-06T11:01:00.000Z" }];
+    // One after another: the Hub lists by sync time, and each session gets its own.
+    const sessions = {
+      long: await seed(owner, "owner", "Long private session with_an_unbroken_identifier_that_is_wider_than_a_phone_screen_0123456789", "private", longArchive()),
+      shared: await seed(owner, "owner", "Session the owner shared with the project", "project", short("sharing")),
+      doomed: await seed(owner, "owner", "Session the owner deletes, with_an_unbroken_identifier_that_is_wider_than_a_phone_screen_9876543210", "private", short("deleting")),
+      member: await seed(member, "member", "Session another person shared", "project", short("reading another person's session")),
+      memberPrivate: await seed(member, "member", "Session another person kept private", "private", short("privacy")),
+    };
+
+    const tls = edgeCertificate(directory, new URL(LIBRARY_ORIGIN).hostname);
+    edge = serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: tls.cert, key: tls.key },
+      fetch(request) {
+        const url = new URL(request.url);
+        const headers = new Headers(request.headers);
+        headers.delete("host");
+        // What the browser sent under this name is dropped: the edge alone says who the person is.
+        headers.set("Cf-Access-Jwt-Assertion", owner.jwt);
+        // No timeout of its own: the application holds some requests open, and the browser's own cancel ends this one.
+        return fetch(hubOrigin + url.pathname + url.search, { method: request.method, headers, body: request.body, redirect: "manual", decompress: false, signal: request.signal });
+      },
+    });
+    console.log(JSON.stringify({ kind: LIBRARY_READY, root: directory, origin: LIBRARY_ORIGIN, edgePort: edge.port, certificateKeyDigest: tls.keyDigest, projectId: project.id, projectName, people: LIBRARY_PEOPLE, sessions }));
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void release().then(() => process.exit(0), () => process.exit(1));
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  await new Promise(() => {});
+}
+
+if (import.meta.main && process.argv.includes(LIBRARY_FIXTURE_FLAG)) await runLibraryFixture();

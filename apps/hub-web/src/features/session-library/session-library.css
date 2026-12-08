@@ -111,6 +111,11 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+/* A status line names the session, and a title can be one long unbroken word. */
+.session-library [role="status"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .session-library-error,
 .session-library-more > [role="alert"] {
   font-size: 13px;

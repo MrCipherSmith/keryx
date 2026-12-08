@@ -5,7 +5,8 @@
  *   KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs [--cells=en-375,en-320,ru-375,en-desktop] [--out=<dir>] [--shots=<dir>]
  *
  * Cells are <language>-<size>: en or ru, and 320 (320x568, touch), 375 (375x812, touch) or desktop (1366x900); the
- * default is en-375. Each cell gets its own fixture and browser profile and runs the same ten steps; a control is
+ * default is en-375. Each cell gets its own fixtures and browser profiles and runs the same seventeen steps (the last
+ * seven are the session library, on a second Hub process with per-person sign-in); a control is
  * found by the words of the cell's language. Every step is checked against Hub records, files and processes of the
  * fixture machine, not only against the page. The script prints one JSON line per cell and exits non-zero when any
  * assertion fails.
@@ -20,24 +21,35 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
+  LIBRARY_ARCHIVE_LINES,
+  LIBRARY_TEXT,
   TRIAL_REPLY,
+  controlSizes,
   dictionaries,
   hubRecords,
   layoutProbe,
+  libraryBrowserArgs,
   loadBrowserLibrary,
   parseOptions,
+  phrase,
   processesWith,
   releaseEach,
   signIn,
   startFixture,
+  startLibraryFixture,
   supervisedMarker,
   targetBox,
+  touchSizeOfStylesheet,
   trialTurn,
   until,
   viewports,
 } from "./browser-support.mjs";
 
 const MIN_TARGET = 44;
+/** The touch size the library's controls are measured against: the one the global stylesheet sets. */
+const TOUCH_SIZE = touchSizeOfStylesheet();
+/** Lines the library asks per archive page (ARCHIVE_PAGE_SIZE in src/features/session-library/api.ts). */
+const ARCHIVE_PAGE = 200;
 /** The least width at which the project name in the header still tells projects apart. */
 const MIN_PROJECT_NAME = 60;
 const PROFILE = "remote-restricted";
@@ -68,6 +80,13 @@ const STEPS = [
   [8, "The data access statement opens from the header and closes"],
   [9, "Caches hold only shell paths, nothing under /hub/ and no session text of this run"],
   [10, "Offline, a reload still renders the application shell; back online the application works"],
+  [11, "Session library: with a per-person sign-in the tab opens from the navigation and lists the sessions the person may see"],
+  [12, "Session library: an open session shows every line shape, pages its archive with Show more and has no composer"],
+  [13, "Session library: the owner shares a session through the confirmation and makes it private again, and the list follows"],
+  [14, "Session library: the owner deletes a session through the confirmation and its row is gone"],
+  [15, "Session library: another person's session has no visibility control and no delete"],
+  [16, "Session library: no cache entry is under /hub/ and no browser store holds a session"],
+  [17, "Session library: opened offline it shows the connection error with Retry, and Retry loads the list once online"],
 ];
 
 class StepFailure extends Error {}
@@ -77,8 +96,8 @@ async function runCell(id) {
   const viewport = viewports[size];
   if (!Object.hasOwn(OPEN_NAVIGATION, lang) || !viewport) throw new Error(`unknown cell ${id}: expected <en|ru>-<320|375|desktop>, for example en-375`);
   const narrow = size !== "desktop";
-  const { remote: L, common: C } = await dictionaries(lang);
-  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: {}, consoleErrors: [], refusals: [], notReleased: [] };
+  const { remote: L, common: C, library: Lib } = await dictionaries(lang);
+  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: { library: {} }, consoleErrors: [], refusals: [], notReleased: [] };
   const steps = new Map(STEPS.map(([n, title]) => [n, { step: n, title, status: "not-run", assertions: [], screenshots: [] }]));
   cell.steps = [...steps.values()];
   let current = steps.get(1);
@@ -97,31 +116,38 @@ async function runCell(id) {
   let fixture;
   let profileDir;
   let context;
+  let libraryFixture;
+  let libraryProfileDir;
+  let libraryContext;
+  /** The page the helpers below act on and the failure screenshot is taken of: the first Hub's, then the library Hub's. */
+  let activePage;
   cell.browser = { version: null, channel: library.channel ?? null };
   try {
     fixture = await startFixture();
     profileDir = mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-profile-"));
+    const device = { viewport, ...(narrow ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) };
     // A persistent profile: the browser's installability check refuses a private (incognito) context outright.
-    context = await library.chromium.launchPersistentContext(profileDir, {
-      ...library.launchOptions,
-      viewport,
-      ...(narrow ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
-    });
+    context = await library.chromium.launchPersistentContext(profileDir, { ...library.launchOptions, ...device });
     await signIn(context, fixture);
     // The interface language is the cell's precondition; the application reads it from its own preference key.
-    await context.addInitScript((locale) => window.localStorage.setItem("keryx.hub.locale", locale), lang);
+    const setLocale = (locale) => window.localStorage.setItem("keryx.hub.locale", locale);
+    await context.addInitScript(setLocale, lang);
     const hub = hubRecords(context, fixture.origin);
     const [machine] = fixture.targets;
     const projectPath = `/hub/v2/projects/${fixture.projectId}`;
     const page = context.pages()[0] ?? (await context.newPage());
-    page.on("pageerror", (error) => cell.consoleErrors.push(String(error).slice(0, 200)));
-    page.on("console", (message) => {
-      if (message.type() === "error") cell.consoleErrors.push(message.text().slice(0, 200));
-    });
     const anonymous = (url) => new URL(url).pathname.replace(/[0-9a-f-]{36}|[0-9a-f]{64}/g, ":id");
-    page.on("response", (response) => {
-      if (response.status() >= 400) cell.refusals.push({ path: anonymous(response.url()), method: response.request().method(), status: response.status() });
-    });
+    const watch = (watched) => {
+      watched.on("pageerror", (error) => cell.consoleErrors.push(String(error).slice(0, 200)));
+      watched.on("console", (message) => {
+        if (message.type() === "error") cell.consoleErrors.push(message.text().slice(0, 200));
+      });
+      watched.on("response", (response) => {
+        if (response.status() >= 400) cell.refusals.push({ path: anonymous(response.url()), method: response.request().method(), status: response.status() });
+      });
+    };
+    watch(page);
+    activePage = page;
 
     /** Every pointer and keyboard action goes through here: the control is measured before it is used. */
     const measured = async (locator, label) => {
@@ -142,18 +168,22 @@ async function runCell(id) {
         await locator.fill(text);
       },
     };
-    const screen = async (name) => {
-      const layout = await layoutProbe(page);
+    /** `fullPage: false` is for a page too tall for one picture (a long transcript): only what the screen shows is saved. */
+    const screen = async (name, { fullPage = true } = {}) => {
+      const layout = await layoutProbe(activePage);
       expect(`${name}: the document does not scroll sideways`, layout.documentWidth <= viewport.width, { documentWidth: layout.documentWidth, viewport: viewport.width, innerWidth: layout.viewport });
       expect(`${name}: no control, label or heading leaves the viewport`, layout.outside.length === 0, layout.outside);
       expect(`${name}: no button text is clipped`, layout.clipped.length === 0, layout.clipped);
       mkdirSync(shotsDir, { recursive: true });
       const file = path.join(shotsDir, `${id}-step${String(current.step).padStart(2, "0")}-${name}.png`);
-      await page.screenshot({ path: file, fullPage: true });
+      if (fullPage) {
+        await activePage.screenshot({ path: file, fullPage: true });
+        current.screenshots.push(file);
+      }
       // The full page shows every control; the second picture is what the screen shows at this moment.
       const seen = file.replace(/\.png$/, "-screen.png");
-      await page.screenshot({ path: seen });
-      current.screenshots.push(file, seen);
+      await activePage.screenshot({ path: seen });
+      current.screenshots.push(seen);
     };
     const begin = (n) => {
       if (current.status === "running") current.status = current.assertions.every((a) => a.ok) ? "passed" : "failed";
@@ -186,12 +216,12 @@ async function runCell(id) {
     // Page controls of the current views.
     const sidebar = page.locator("#hub-sidebar");
     const openMenu = async () => {
-      const toggle = page.getByRole("button", { name: OPEN_NAVIGATION[lang], exact: true });
+      const toggle = activePage.getByRole("button", { name: OPEN_NAVIGATION[lang], exact: true });
       if (narrow && (await toggle.getAttribute("aria-expanded")) !== "true") await ui.click(toggle, OPEN_NAVIGATION[lang]);
     };
     const goTo = async (label) => {
       await openMenu();
-      await ui.click(sidebar.getByRole("navigation", { name: C.appName }).getByRole("button", { name: label, exact: true }), `navigation: ${label}`);
+      await ui.click(activePage.locator("#hub-sidebar").getByRole("navigation", { name: C.appName }).getByRole("button", { name: label, exact: true }), `navigation: ${label}`);
     };
     const sessionCard = page.locator("section.hub-panel").filter({ has: page.getByRole("heading", { name: sessionTitle, exact: true }) });
     const workbench = page.locator(".session-workbench");
@@ -470,7 +500,7 @@ async function runCell(id) {
     const shell = shellEntries.map(([entryPath]) => entryPath);
     const shellDigests = Object.fromEntries(shellEntries);
     check("the shell list names the page and its assets", shell.includes("/") && new Set(shell).size === shell.length, shell.length);
-    const readCaches = () => page.evaluate(async (texts) => {
+    const readCaches = (wanted, from = page) => from.evaluate(async (texts) => {
       const entries = [];
       for (const name of await window.caches.keys()) {
         const cache = await window.caches.open(name);
@@ -483,9 +513,9 @@ async function runCell(id) {
         }
       }
       return entries;
-    }, needles);
+    }, wanted);
     const checkCaches = async (when) => {
-      const entries = await readCaches();
+      const entries = await readCaches(needles);
       check(`${when}: one cache holds the whole shell`, new Set(entries.map((entry) => entry.cache)).size === 1 && entries.length === shell.length, { caches: [...new Set(entries.map((entry) => entry.cache))].length, entries: entries.length, shell: shell.length });
       check(`${when}: every cache entry is a path of the shell list`, entries.every((entry) => entry.origin && shell.includes(entry.path)), entries.filter((entry) => !entry.origin || !shell.includes(entry.path)).map((entry) => entry.path));
       check(`${when}: every cached body has the content digest the worker script names for its path`, entries.every((entry) => entry.digest === shellDigests[entry.path]), entries.filter((entry) => entry.digest !== shellDigests[entry.path]).map((entry) => entry.path));
@@ -517,6 +547,245 @@ async function runCell(id) {
     check("back online, the page shows the session from Hub again", (await sessionRecord()).sessionId === sessionId);
     check("back online, the worker still controls the page", await page.evaluate(() => window.navigator.serviceWorker.controller !== null));
     await checkCaches("after the offline reload");
+
+    // Steps 11 to 17: the session library. Only a person can own a synced session, and the fixture above signs in with
+    // a shared token, so these steps run against a second Hub process that has per-person sign-in: the page is signed
+    // in as the owner of three of its sessions, and a second person owns two more.
+    begin(11);
+    libraryFixture = await startLibraryFixture();
+    libraryProfileDir = mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-library-profile-"));
+    libraryContext = await library.chromium.launchPersistentContext(libraryProfileDir, { ...library.launchOptions, ...device, args: libraryBrowserArgs(libraryFixture) });
+    await libraryContext.addInitScript(setLocale, lang);
+    const view = libraryContext.pages()[0] ?? (await libraryContext.newPage());
+    watch(view);
+    activePage = view;
+    const S = libraryFixture.sessions;
+    const collection = `/hub/v1/projects/${libraryFixture.projectId}/synced-sessions`;
+    /** What the Hub answers the signed-in person for a route, asked from the page as the application asks. */
+    const stored = (route) => view.evaluate(async (target) => {
+      const response = await window.fetch(target, { headers: { "X-Requested-With": "XMLHttpRequest" }, cache: "no-store" });
+      return { status: response.status, body: await response.json() };
+    }, route);
+    const visibilityOnHub = async (session) => (await stored(`${collection}/${session.id}`)).body.session?.visibility;
+    const region = view.locator(".session-library");
+    const openSession = view.locator(".session-library-session");
+    const rows = view.locator(".session-library-row");
+    const rowOf = (session) => view.getByTestId(`synced-session-${session.id}`);
+    const rowVisibility = (session) => rowOf(session).locator(".session-library-visibility").textContent();
+    const transcript = view.locator(".session-library-transcript");
+    const lines = transcript.locator("li.session-message");
+    const controls = openSession.locator(".session-library-controls");
+    const choice = (visibility) => controls.getByRole("group", { name: Lib.visibilityLabel }).getByRole("button", { name: Lib.visibilityChoice[visibility], exact: true });
+    const confirmation = controls.locator(".session-library-confirm");
+    const sessionAnnouncer = view.getByTestId("synced-session-announcer");
+    const listHeading = region.getByRole("heading", { level: 1, name: Lib.title, exact: true });
+    const openFromList = async (session, label) => {
+      await ui.click(rowOf(session).locator(".session-library-open"), label);
+      await openSession.getByRole("heading", { level: 1, name: session.title, exact: true }).waitFor({ timeout: 20000 });
+    };
+    const backToList = async () => {
+      await ui.click(openSession.getByRole("button", { name: Lib.back }), Lib.back);
+      await listHeading.waitFor({ timeout: 20000 });
+    };
+    /** No field to write in and no send control anywhere in the open session. */
+    const composerParts = async () => ({
+      composer: await view.locator(".session-composer").count(),
+      fields: await openSession.locator("textarea, input, select, [contenteditable]:not([contenteditable=false])").count(),
+      send: await openSession.getByRole("button", { name: L.send, exact: true }).count(),
+    });
+    /** A library screen: no horizontal scroll of the document, every control at the touch size, then the pictures. */
+    const libraryScreen = async (name, options) => {
+      const scroll = await view.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+      expect(`${name}: the document has no horizontal scroll (scrollWidth <= clientWidth)`, scroll.scrollWidth <= scroll.clientWidth, scroll);
+      const sizes = await controlSizes(view, ".session-library");
+      const small = sizes.filter((size) => size.width < TOUCH_SIZE || size.height < TOUCH_SIZE);
+      cell.measured.library[name] = { ...scroll, controls: sizes.length, smallestWidth: Math.min(...sizes.map((size) => size.width)), smallestHeight: Math.min(...sizes.map((size) => size.height)), touchSize: TOUCH_SIZE };
+      expect(`${name}: the library shows controls to measure`, sizes.length > 0, sizes.length);
+      if (narrow) expect(`${name}: every button, link, form control and fold of the library is at least ${TOUCH_SIZE} by ${TOUCH_SIZE} CSS pixels`, small.length === 0, small.slice(0, 8));
+      await screen(name, options);
+    };
+
+    await view.goto(libraryFixture.origin + "/");
+    await view.locator("#hub-sidebar").waitFor({ state: "attached", timeout: 30000 });
+    const principal = (await stored("/hub/v1/session")).body.principal;
+    check("the page is signed in as one person, not with a shared token", principal?.kind === "human" && !!principal.subject && principal.email === libraryFixture.people.owner, { kind: principal?.kind, role: principal?.role, perPerson: !!principal?.subject });
+    // The worker is waited for here so that what step 16 reads from Cache Storage is what an installed worker stored.
+    await until(
+      () => view.evaluate(async () => (await window.navigator.serviceWorker.getRegistrations()).map((registration) => registration.active?.state ?? "not active")),
+      (states) => states.length === 1 && states[0] === "activated",
+      30000,
+      "the service worker of the library Hub is activated",
+    );
+    await openMenu();
+    await ui.click(view.locator("#hub-sidebar .sidebar-projects").getByRole("button", { name: libraryFixture.projectName, exact: true }), "library project in the navigation");
+    await goTo(Lib.nav);
+    await listHeading.waitFor({ timeout: 20000 });
+    await rowOf(S.long).waitFor({ timeout: 20000 });
+    const readRows = () => rows.evaluateAll((items) => items.map((item) => ({
+      id: item.dataset.testid.replace("synced-session-", ""),
+      title: item.querySelector(".session-library-open").textContent,
+      yours: item.querySelector(".session-library-badge")?.textContent ?? null,
+      visibility: item.querySelector(".session-library-visibility").textContent,
+    })));
+    const listedOnHub = async () => (await stored(`${collection}?limit=50`)).body.sessions.map((session) => session.id);
+    const firstRows = await readRows();
+    const visible = [S.long, S.shared, S.doomed, S.member];
+    check("the list shows exactly the sessions the Hub lists for this person, in the Hub's order", JSON.stringify(firstRows.map((row) => row.id)) === JSON.stringify(await listedOnHub()), firstRows.map((row) => row.title));
+    check("the list holds the person's private and shared sessions and the other person's shared one", firstRows.length === visible.length && visible.every((session) => firstRows.some((row) => row.id === session.id && row.title === session.title)), firstRows.length);
+    check("another person's private session is not listed", !firstRows.some((row) => row.id === S.memberPrivate.id) && !(await region.textContent()).includes(S.memberPrivate.title));
+    check("each row names who can read the session and marks the person's own", visible.every((session) => {
+      const row = firstRows.find((entry) => entry.id === session.id);
+      return row.visibility === Lib.visibilityShown[session.visibility] && row.yours === (session.ownedBy === "owner" ? Lib.yours : null);
+    }), firstRows.map((row) => [row.visibility, row.yours]));
+    check("a per-person sign-in is not told that it is a shared one", !(await region.textContent()).includes(Lib.sharedSignIn));
+    await libraryScreen("library-list");
+
+    // Step 12: the long session.
+    begin(12);
+    await openFromList(S.long, "session row in the library");
+    const address = new URL(view.url()).searchParams;
+    check("the address names the library view and the stored session", address.get("view") === "library" && address.get("synced") === S.long.id, { view: address.get("view") });
+    await until(() => lines.count(), (count) => count >= ARCHIVE_PAGE, 20000, "the first archive page is shown");
+    check(`the first archive page shows ${ARCHIVE_PAGE} lines of the ${LIBRARY_ARCHIVE_LINES} the Hub holds`, (await lines.count()) === ARCHIVE_PAGE && (await stored(`${collection}/${S.long.id}`)).body.session.nextSeq === LIBRARY_ARCHIVE_LINES, await lines.count());
+    check("the open transcript has no composer", Object.values(await composerParts()).every((count) => count === 0), await composerParts());
+    await libraryScreen("library-session-opened", { fullPage: false });
+    const headings = (text) => transcript.locator(".session-message-header strong", { hasText: text });
+    const fold = (label) => transcript.locator("details.session-library-fold").filter({ has: view.locator("summary", { hasText: label }) });
+    const transcriptText = await transcript.textContent();
+    check("the transcript starts with the first stored line", (await lines.first().textContent()).includes(LIBRARY_TEXT.first));
+    check("long unbroken text of a user and of an assistant line is shown whole", transcriptText.includes(LIBRARY_TEXT.unbroken) && transcriptText.includes(LIBRARY_TEXT.unbroken.toUpperCase()));
+    const callFold = fold(phrase(Lib.toolCall, { name: LIBRARY_TEXT.toolName }));
+    check("the tool call is shown as a fold named for its tool", (await callFold.count()) === 1, await callFold.count());
+    const outputFolds = fold(Lib.toolOutput);
+    check("both tool results are shown, each with its output folded", (await headings(Lib.toolResult).count()) === 2 && (await outputFolds.count()) === 2, { headings: await headings(Lib.toolResult).count(), folds: await outputFolds.count() });
+    const withheld = transcript.locator(".session-library-withheld");
+    check("the withheld output says that the rest stayed on the origin machine", (await withheld.count()) === 1 && (await withheld.textContent()) === Lib.outputWithheld, await withheld.count());
+    check("the compaction line is shown as a summary of earlier history", (await headings(Lib.compaction).count()) === 1 && transcriptText.includes(LIBRARY_TEXT.compaction), await headings(Lib.compaction).count());
+    check("a line of an unknown shape is kept as folded text", (await fold(Lib.unknownLine).count()) === 1, await fold(Lib.unknownLine).count());
+    await transcript.getByRole("heading", { level: 2, name: Lib.transcript, exact: true }).scrollIntoViewIfNeeded();
+    await libraryScreen("library-transcript", { fullPage: false });
+    await ui.click(callFold.locator("summary"), "tool call fold");
+    check("the opened tool call shows its arguments", (await callFold.locator("pre").textContent()) === LIBRARY_TEXT.toolArguments && (await callFold.locator("pre").isVisible()));
+    await ui.click(outputFolds.first().locator("summary"), "tool output fold");
+    check("the opened tool result shows its output", (await outputFolds.first().locator("pre").textContent()) === LIBRARY_TEXT.toolOutput && (await outputFolds.first().locator("pre").isVisible()));
+    await libraryScreen("library-transcript-folds-open", { fullPage: false });
+    const moreLines = transcript.getByRole("button", { name: Lib.showMoreLines, exact: true });
+    await ui.click(moreLines, Lib.showMoreLines);
+    await until(() => lines.count(), (count) => count > ARCHIVE_PAGE, 20000, "Show more added the second archive page");
+    check("Show more loads the next archive page below the first", (await lines.count()) === 2 * ARCHIVE_PAGE && (await lines.first().textContent()).includes(LIBRARY_TEXT.first), await lines.count());
+    await ui.click(moreLines, Lib.showMoreLines);
+    await until(() => lines.count(), (count) => count > 2 * ARCHIVE_PAGE, 20000, "Show more added the last archive page");
+    check("the last page ends with the last stored line, and Show more is gone", (await lines.count()) === LIBRARY_ARCHIVE_LINES && (await lines.last().textContent()).includes(LIBRARY_TEXT.last) && (await moreLines.count()) === 0, { lines: await lines.count(), showMore: await moreLines.count() });
+    await libraryScreen("library-transcript-end", { fullPage: false });
+
+    // Step 13: who can read the session.
+    begin(13);
+    const pressed = async () => ({ private: await choice("private").getAttribute("aria-pressed"), project: await choice("project").getAttribute("aria-pressed") });
+    check("the session starts private, on the page and on the Hub", (await pressed()).private === "true" && (await pressed()).project === "false" && (await visibilityOnHub(S.long)) === "private", await pressed());
+    await ui.click(choice("project"), Lib.visibilityChoice.project);
+    await confirmation.waitFor({ timeout: 10000 });
+    check("sharing asks first and names the session and who will read it", (await confirmation.locator("p").textContent()) === phrase(Lib.shareConfirm, { title: S.long.title }));
+    check("nothing is shared before the confirmation", (await visibilityOnHub(S.long)) === "private");
+    await libraryScreen("library-share-confirmation", { fullPage: false });
+    await ui.click(confirmation.getByRole("button", { name: Lib.cancel, exact: true }), `${Lib.cancel} (sharing)`);
+    await confirmation.waitFor({ state: "detached", timeout: 10000 });
+    check("a cancelled confirmation shares nothing", (await visibilityOnHub(S.long)) === "private" && (await pressed()).private === "true");
+    await ui.click(choice("project"), Lib.visibilityChoice.project);
+    await ui.click(confirmation.getByRole("button", { name: Lib.shareConfirmAction, exact: true }), Lib.shareConfirmAction);
+    await until(() => sessionAnnouncer.textContent(), (text) => text === phrase(Lib.visibilityChanged.project, { title: S.long.title }), 20000, "the page says the session is shared");
+    check("the Hub records the session as shared with the project", (await visibilityOnHub(S.long)) === "project");
+    check("the control and the facts of the open session show the new visibility", (await pressed()).project === "true" && (await pressed()).private === "false" && (await openSession.locator(".hub-page-heading .session-library-visibility").textContent()) === Lib.visibilityShown.project && (await confirmation.count()) === 0, await pressed());
+    await libraryScreen("library-session-shared", { fullPage: false });
+    await backToList();
+    await until(() => rowVisibility(S.long), (text) => text === Lib.visibilityShown.project, 20000, "the list shows the session as shared");
+    check("the list shows the session as shared with the project", (await rowVisibility(S.long)) === Lib.visibilityShown.project);
+    await libraryScreen("library-list-after-sharing");
+    await openFromList(S.long, "session row in the library");
+    await ui.click(choice("private"), Lib.visibilityChoice.private);
+    await until(() => sessionAnnouncer.textContent(), (text) => text === phrase(Lib.visibilityChanged.private, { title: S.long.title }), 20000, "the page says only the owner can read the session");
+    check("making a session private asks nothing and the Hub records it", (await confirmation.count()) === 0 && (await visibilityOnHub(S.long)) === "private" && (await pressed()).private === "true", await pressed());
+    await backToList();
+    await until(() => rowVisibility(S.long), (text) => text === Lib.visibilityShown.private, 20000, "the list shows the session as private");
+    check("the list shows the session as private again", (await rowVisibility(S.long)) === Lib.visibilityShown.private);
+    await libraryScreen("library-list-private-again");
+
+    // Step 14: delete.
+    begin(14);
+    await openFromList(S.doomed, "row of the session to delete");
+    await ui.click(controls.getByRole("button", { name: Lib.delete, exact: true }), Lib.delete);
+    await confirmation.waitFor({ timeout: 10000 });
+    check("deleting asks first and says what is removed and what stays", (await confirmation.locator("p").textContent()) === phrase(Lib.deleteConfirm, { title: S.doomed.title }));
+    check("nothing is deleted before the confirmation", (await stored(`${collection}/${S.doomed.id}`)).status === 200);
+    await libraryScreen("library-delete-confirmation", { fullPage: false });
+    await ui.click(confirmation.getByRole("button", { name: Lib.deleteConfirmAction, exact: true }), Lib.deleteConfirmAction);
+    await listHeading.waitFor({ timeout: 20000 });
+    await until(() => view.getByTestId("session-library-announcer").textContent(), (text) => text === phrase(Lib.deletedNotice, { title: S.doomed.title }), 20000, "the list says the session was deleted");
+    await until(() => rowOf(S.doomed).count(), (count) => count === 0, 20000, "the row of the deleted session is gone");
+    const deleted = await stored(`${collection}/${S.doomed.id}`);
+    check("the Hub holds a tombstone of the owner's delete in place of the session", deleted.status === 410 && deleted.body.error?.code === "session-deleted" && deleted.body.error.tombstone?.deletedBy === "owner", { status: deleted.status, code: deleted.body.error?.code });
+    const rowsAfterDelete = await readRows();
+    check("the row is gone and the other three sessions are still listed, as on the Hub", rowsAfterDelete.length === 3 && !rowsAfterDelete.some((row) => row.id === S.doomed.id) && JSON.stringify(rowsAfterDelete.map((row) => row.id)) === JSON.stringify(await listedOnHub()), rowsAfterDelete.map((row) => row.title));
+    await libraryScreen("library-list-after-delete");
+
+    // Step 15: a session of another person.
+    begin(15);
+    await openFromList(S.member, "row of another person's session");
+    await until(() => lines.count(), (count) => count === S.member.lines, 20000, "the transcript of the other person's session is shown");
+    check("the session names its owner, who is not the signed-in person", (await openSession.locator(".hub-page-heading .session-library-facts").textContent()).includes(phrase(Lib.owner, { owner: libraryFixture.people.member })));
+    const ownerParts = {
+      panel: await controls.count(),
+      heading: await openSession.getByRole("heading", { name: Lib.controlsTitle, exact: true }).count(),
+      visibility: await openSession.getByRole("group", { name: Lib.visibilityLabel }).count(),
+      choices: await openSession.getByRole("button", { name: new RegExp(`^(${Lib.visibilityChoice.private}|${Lib.visibilityChoice.project})$`) }).count(),
+      delete: await openSession.getByRole("button", { name: Lib.delete, exact: true }).count(),
+    };
+    check("another person's session shows no visibility control and no delete", Object.values(ownerParts).every((count) => count === 0), ownerParts);
+    check("another person's session has no composer either", Object.values(await composerParts()).every((count) => count === 0), await composerParts());
+    await libraryScreen("library-other-persons-session");
+    await backToList();
+
+    // Step 16: what the browser keeps of the library.
+    begin(16);
+    const libraryTexts = [...Object.values(S).flatMap((session) => [session.id, session.title]), LIBRARY_TEXT.first, LIBRARY_TEXT.unbroken, LIBRARY_TEXT.compaction, LIBRARY_TEXT.last];
+    const libraryCaches = await readCaches(libraryTexts, view);
+    check("the installed worker filled a cache, so the next two assertions read real entries", libraryCaches.length > 1 && libraryCaches.some((entry) => entry.path === "/"), libraryCaches.length);
+    check("no cache entry is under /hub/", libraryCaches.every((entry) => entry.origin && !entry.path.startsWith("/hub/")), libraryCaches.filter((entry) => !entry.origin || entry.path.startsWith("/hub/")).map((entry) => entry.path));
+    check("no cached body holds a session id, a session title or a stored line", libraryCaches.every((entry) => entry.found === 0), libraryCaches.filter((entry) => entry.found).map((entry) => entry.path));
+    const stores = await view.evaluate(async (texts) => {
+      const dump = (storage) => Object.keys(storage).map((key) => key + "\n" + storage.getItem(key)).join("\n");
+      const kept = dump(window.localStorage) + "\n" + dump(window.sessionStorage);
+      return { localKeys: Object.keys(window.localStorage), sessionKeys: Object.keys(window.sessionStorage), found: texts.filter((text) => kept.includes(text)).length, databases: (await window.indexedDB.databases()).map((database) => database.name) };
+    }, libraryTexts);
+    check("localStorage and sessionStorage hold nothing of a session", stores.found === 0, { localKeys: stores.localKeys, sessionKeys: stores.sessionKeys });
+    check("the page opened no IndexedDB database", stores.databases.length === 0, stores.databases);
+    cell.measured.library.stores = { cacheEntries: libraryCaches.length, localKeys: stores.localKeys, sessionKeys: stores.sessionKeys, databases: stores.databases };
+
+    // Step 17: the library opened without a connection. The shell is loaded first, with no library data in the page.
+    begin(17);
+    await view.goto(`${libraryFixture.origin}/?project=${libraryFixture.projectId}`);
+    await view.locator(".project-overview").waitFor({ timeout: 30000 });
+    await libraryContext.setOffline(true);
+    await goTo(Lib.nav);
+    await listHeading.waitFor({ timeout: 20000 });
+    const retry = region.getByRole("button", { name: C.retry, exact: true });
+    const offered = await retry.waitFor({ timeout: 15000 }).then(() => true, () => false);
+    const libraryOfflineText = (await region.textContent()) ?? "";
+    expect("offline, the library says the sessions could not be loaded, names the connection error and offers Retry", offered && libraryOfflineText.includes(Lib.loadFailed) && libraryOfflineText.includes(C.errors["network-error"]), { retryOffered: offered, loadFailed: libraryOfflineText.includes(Lib.loadFailed), connectionError: libraryOfflineText.includes(C.errors["network-error"]), loading: libraryOfflineText.includes(C.loading), online: await view.evaluate(() => window.navigator.onLine) });
+    check("offline, no session is shown", (await rows.count()) === 0 && Object.values(S).every((session) => !libraryOfflineText.includes(session.title)), await rows.count());
+    await libraryScreen("library-offline");
+    if (offered) await measured(retry, C.retry);
+    const listRequests = [];
+    view.on("request", (request) => {
+      if (new URL(request.url()).pathname === collection) listRequests.push(Date.now());
+    });
+    await libraryContext.setOffline(false);
+    // The page may read the list again by itself once it is back online, which takes Retry away before it is pressed.
+    const pressedAt = offered && (await retry.click({ timeout: 5000 }).then(() => Date.now(), () => null));
+    await rowOf(S.long).waitFor({ timeout: 20000 });
+    cell.measured.library.backOnline = { retryPressed: !!pressedAt, listRequests: listRequests.length, requestsAfterRetry: pressedAt ? listRequests.filter((at) => at >= pressedAt - 50).length : 0 };
+    expect("back online, Retry was pressed and the list was asked for again", !!pressedAt && listRequests.length > 0, cell.measured.library.backOnline);
+    check("back online, the list is loaded and the error is gone", (await rows.count()) === 3 && (await retry.count()) === 0, { rows: await rows.count(), retry: await retry.count() });
+    await libraryScreen("library-online-again");
     current.status = current.assertions.every((a) => a.ok) ? "passed" : "failed";
   } catch (error) {
     current.status = "failed";
@@ -525,9 +794,9 @@ async function runCell(id) {
     try {
       mkdirSync(shotsDir, { recursive: true });
       const file = path.join(shotsDir, `${id}-step${String(current.step).padStart(2, "0")}-FAILED.png`);
-      const page = context?.pages()[0];
-      if (page) {
-        await page.screenshot({ path: file, fullPage: true });
+      if (activePage) {
+        // Of the library only what the screen showed: a long transcript is too tall for one picture.
+        await activePage.screenshot({ path: file, fullPage: !libraryContext });
         current.screenshots.push(file);
       }
     } catch {
@@ -540,6 +809,9 @@ async function runCell(id) {
       ["the browser context", async () => { await context?.close(); }],
       ["the fixture", async () => { await fixture?.stop(); }],
       ["the browser profile", () => { if (profileDir) rmSync(profileDir, { recursive: true, force: true }); }],
+      ["the library browser context", async () => { await libraryContext?.close(); }],
+      ["the library fixture", async () => { await libraryFixture?.stop(); }],
+      ["the library browser profile", () => { if (libraryProfileDir) rmSync(libraryProfileDir, { recursive: true, force: true }); }],
     ]);
     for (const line of cell.notReleased) console.error(`[${id}] ${line}`);
     cell.endedAt = new Date().toISOString();
