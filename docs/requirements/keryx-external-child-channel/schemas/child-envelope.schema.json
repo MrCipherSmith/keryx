@@ -1,0 +1,364 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/child-envelope.schema.json",
+  "title": "Managed Child Envelope",
+  "description": "What keryx records for every ended turn of a managed child, and delivers to the parent when the turn is escalated: who it is from, how the turn ended, the child's own report when it is valid, what keryx itself measured, and why it was escalated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "child",
+    "turn",
+    "kind",
+    "report_valid",
+    "report",
+    "measured",
+    "signals",
+    "escalation",
+    "timestamp_utc"
+  ],
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "child": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "run_id",
+        "agent",
+        "tier",
+        "branch"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "gated",
+            "restricted"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "turn": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "description": "turn: the turn ended with an answer. failed: it ended without one. blocked: a restricted child needed a permission it cannot get. timeout: the turn was killed at its time limit. undelivered: the child ended with messages still queued.",
+      "type": "string",
+      "enum": [
+        "turn",
+        "failed",
+        "blocked",
+        "timeout",
+        "undelivered"
+      ]
+    },
+    "report_valid": {
+      "description": "True when the child's answer validated against child-report.schema.json.",
+      "type": "boolean"
+    },
+    "report": {
+      "description": "The child's report, redacted and quarantined field by field. Null when it did not validate.",
+      "oneOf": [
+        {
+          "$ref": "child-report.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "report_errors": {
+      "description": "Why the answer did not validate. Present when report_valid is false.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "maxLength": 300
+      }
+    },
+    "raw_text": {
+      "description": "The child's answer as text, capped, redacted and quarantined. Present only when report_valid is false.",
+      "type": "string",
+      "maxLength": 8192
+    },
+    "measured": {
+      "description": "Facts keryx observed itself. They do not depend on what the child says.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duration_ms",
+        "tool_calls",
+        "new_commits",
+        "commit",
+        "commits_ahead",
+        "files_changed",
+        "dirty",
+        "permission_requests",
+        "permission_denials",
+        "cost_usd"
+      ],
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tool_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_commits": {
+          "description": "Commits keryx added on the child's branch for this turn: 1 when the turn changed files and the turn commit was made, else 0.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "commit": {
+          "description": "The turn commit keryx made, or null when the turn changed nothing or the commit was refused.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "commits_ahead": {
+          "description": "Commits on the child's branch ahead of its base.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_changed": {
+          "description": "Files whose content differs from the end of the previous turn.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "dirty": {
+          "description": "The worktree has uncommitted changes after the turn. True only when the turn commit was refused or failed.",
+          "type": "boolean"
+        },
+        "permission_requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "permission_denials": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost_usd": {
+          "description": "Null when the agent does not report a cost. Never zero for unknown.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "undelivered": {
+          "description": "With kind undelivered: how many queued messages were dropped.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "signals": {
+      "description": "Loop and drift indicators computed by keryx from the measured facts and the previous turns.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "no_change",
+        "consecutive_no_change",
+        "repeated_report",
+        "acceptance_regressed",
+        "claims_mismatch",
+        "out_of_scope_paths"
+      ],
+      "properties": {
+        "no_change": {
+          "description": "This turn changed no file.",
+          "type": "boolean"
+        },
+        "consecutive_no_change": {
+          "description": "How many turns in a row, this one included, had no_change.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "repeated_report": {
+          "description": "The report's summary, done and next are the same as in the previous turn.",
+          "type": "boolean"
+        },
+        "acceptance_regressed": {
+          "description": "Ids of criteria whose status is worse than in the previous report.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^AC[0-9]+$"
+          }
+        },
+        "claims_mismatch": {
+          "description": "Where the report disagrees with what keryx measured: files it names that do not exist, or changes it does not name.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "out_of_scope_paths": {
+          "description": "Changed paths that the brief listed in scope.paths_out.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "escalation": {
+      "description": "keryx's decision for this turn. An envelope reaches the parent only when escalated is true; otherwise keryx tells the child to continue and keeps the envelope in the child's record.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "escalated",
+        "reasons",
+        "auto_continued_turns"
+      ],
+      "properties": {
+        "escalated": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "description": "Why the turn went to the parent. Empty when escalated is false.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "final",
+              "needs_context",
+              "blocked",
+              "turn_failed",
+              "turn_timeout",
+              "invalid_report",
+              "no_change",
+              "repeated_report",
+              "acceptance_regressed",
+              "claims_mismatch",
+              "commit_refused",
+              "out_of_scope",
+              "permission_denials",
+              "auto_turn_cap",
+              "every_turn",
+              "undelivered"
+            ]
+          }
+        },
+        "auto_continued_turns": {
+          "description": "How many turns of this child keryx continued by itself since the last envelope the parent received.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "since_last_escalation": {
+          "description": "Totals over those auto-continued turns, so the parent sees what it did not review.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "new_commits",
+            "files_changed",
+            "duration_ms",
+            "cost_usd"
+          ],
+          "properties": {
+            "new_commits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files_changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cost_usd": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "report_valid": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "report_errors"
+        ],
+        "properties": {
+          "report": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "escalation": {
+            "properties": {
+              "escalated": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "escalation": {
+            "properties": {
+              "reasons": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
