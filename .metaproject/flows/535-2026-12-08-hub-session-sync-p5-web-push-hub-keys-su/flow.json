@@ -11,7 +11,7 @@
   "title": "Hub session sync P5: Web Push (Hub keys, subscriptions, triggers, presence suppression, service worker handlers)",
   "status": "in-progress",
   "createdAt": "2026-12-08T06:41:03.874Z",
-  "updatedAt": "2026-12-08T08:00:40.761Z",
+  "updatedAt": "2026-12-08T08:12:08.319Z",
   "source": {
     "type": "description",
     "ref": null
@@ -209,7 +209,7 @@
       "id": "T11",
       "title": "Whole-project typecheck, lint, hub-web suite, bundle check, packaging test",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -217,7 +217,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T12",
@@ -422,6 +423,11 @@
       "at": "2026-12-08T08:00:40.761Z",
       "event": "task-done",
       "detail": "T14: Fix: notification click opens a window when the open one cannot be focused"
+    },
+    {
+      "at": "2026-12-08T08:12:08.319Z",
+      "event": "task-done",
+      "detail": "T11: Whole-project typecheck, lint, hub-web suite, bundle check, packaging test"
     }
   ],
   "acKinds": {

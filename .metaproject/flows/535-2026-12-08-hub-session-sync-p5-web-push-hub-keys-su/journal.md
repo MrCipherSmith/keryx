@@ -89,3 +89,8 @@ Concerns recorded:
 ## 2026-12-08 T14 done
 
 Two tests added first (red: 2 fail), then the handler: a navigated window that refuses focus, and a window without navigate that refuses focus, both end with the target opened in a new window; focus is attempted once. Bundle rebuilt.
+- 2026-12-08T08:12:08.319Z - task-done: T11: Whole-project typecheck, lint, hub-web suite, bundle check, packaging test
+
+## 2026-12-08 T11 verification
+
+Whole-project typecheck and lint: clean. bun test src/hub scripts/package-team-hub.test.ts: 1576 pass, 0 fail. Guard tests: 177 pass. hub-web lint clean, 652 of 652 tests pass, bundle check verified. hub-web typecheck stops on src/review/board-badges.ts(62,5), a file this branch does not touch. bun test src/lib: 65 failures, all from fixture commits refused by the local git template hook (author email), none in files of this branch.
