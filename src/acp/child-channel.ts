@@ -32,7 +32,7 @@ import {
   resolveExternalAgentsCapability,
   type ExternalAgentsConfig,
   type ManagedChildrenConfig,
-} from "../capability/external-agents";
+} from "../commands/external-agent-gates";
 import type { PermissionMode } from "../commands/permission-mode";
 import { quarantineChildSummary } from "../harness/child/quarantine";
 import { renderFirstPrompt, stampBaseCommit, validateBrief } from "../harness/external/child/brief";
@@ -54,7 +54,7 @@ import { buildExternalChildEnv, ENV_EXTERNAL_DEPTH } from "../harness/external/e
 import { canonicalExternalAgentId, getExternalAgent } from "../harness/external/registry";
 import type { ExternalRunHandle, ExternalSpawnPort } from "../harness/external/supervise";
 import type { ExternalEvent } from "../harness/external/types";
-import { redactSensitiveText } from "../security/redact";
+import { redactSensitiveText } from "../security/service";
 import {
   childAdapterFor,
   managedAdapterRefusal,

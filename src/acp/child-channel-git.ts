@@ -16,9 +16,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
 import type { TurnCommit } from "../harness/external/child/envelope";
-import { createWorktree } from "../worktree/create";
-import type { PrepareStep } from "../worktree/prepare";
-import { removeWorktree } from "../worktree/remove";
+import { createWorktree, removeWorktree, type PrepareStep } from "../commands/worktree-mechanism";
 
 export interface GitRun {
   readonly code: number;

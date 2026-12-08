@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { MANAGED_CHILDREN_DEFAULTS } from "../capability/external-agents";
+import { MANAGED_CHILDREN_DEFAULTS } from "../commands/external-agent-gates";
 import type { ChildEnvelope } from "../harness/external/child/contract";
 import { CHILD_MESSAGE_BANNER, type ChildListEntry, type WaitResult } from "./child-channel";
 import { childPrepareSteps, runChildGit, sharedWorktreePort, type ChildWorktreePort } from "./child-channel-git";

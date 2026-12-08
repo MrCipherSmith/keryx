@@ -6,7 +6,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { EXTERNAL_AGENTS_DEFAULTS, MANAGED_CHILDREN_DEFAULTS, type ExternalAgentsConfig, type ManagedChildrenConfig } from "../capability/external-agents";
+import { EXTERNAL_AGENTS_DEFAULTS, MANAGED_CHILDREN_DEFAULTS, type ExternalAgentsConfig, type ManagedChildrenConfig } from "../commands/external-agent-gates";
 import type { ExternalSpawnOptions, ExternalSpawnPort, SpawnedProcess } from "../harness/external/supervise";
 import type { PermissionMode } from "../commands/permission-mode";
 import { ChildChannel, type ChildChannelDeps, type ChildChannelHost, type ChildFleetEvent } from "./child-channel";
