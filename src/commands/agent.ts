@@ -108,6 +108,7 @@ import {
   type PruneResult,
 } from "../session/prune";
 import { simplifyRestoredToolRounds } from "../session/restored-history";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
   cachedPriceRatio,
@@ -2523,6 +2524,20 @@ export async function runAgentTurn(
   // `runConcurrentSpawnBatch`), read back here once the core settles,
   // regardless of which internal `return` fired.
   const caughtToolErrors: CaughtToolError[] = [];
+  // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session
+  // is told once where the conversation came from, in the shell's own envelope, before their message. The
+  // readline shell, the full-screen shell and the agent server all run their turns through here; a turn with
+  // no session directory (a subagent, an unattended run) and a session that was not restored get nothing.
+  if ((options.origin ?? "operator") === "operator" && deps.subagentBudget === undefined && await addRestoreOriginNote({
+    history,
+    sessionDir: liveSessionDir(options) ?? options.planDir?.(),
+    cwd: deps.cwd ?? process.cwd(),
+    requiresToolReplay: deps.provider.describe().requiresToolReplay === true,
+    envelope: (text) => wrapHarnessNudge(text, controlNonce),
+    now: deps.now ?? (() => new Date().toISOString()),
+  })) {
+    io.onHistoryChange?.("user");
+  }
   const automaticReview = asksForAutomaticReview(deps, options, userLine);
   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
   const turnOptions: RunAgentTurnOptions =

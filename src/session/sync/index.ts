@@ -11,6 +11,7 @@ export * from "./hub-library";
 export * from "./outbox";
 export * from "./restore";
 export * from "./restore-lines";
+export * from "./restore-note";
 export * from "./sender";
 export * from "./signal";
 export * from "./state";
