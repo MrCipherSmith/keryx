@@ -3,7 +3,8 @@
  * here against the running Hub: the roles of people, the identity behind a shared token, and that an agent credential or a
  * bare token gets no session read. What is stored, what a machine credential reads and where a shared shell is held were
  * checked by reading the code and are not pinned. The synced session library adds pins for who reads a private or a
- * project-visible synced session and for the stored text of synced history (the last test of this file). */
+ * project-visible synced session and for the stored text of synced history (the last test of this file).
+ * The sentence `keryx hub status` prints about synced history is the constant in src/hub/session-history-statement.ts; it rests on the same facts. */
 import { describe, expect, test } from "bun:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ import { bearer, createSyncHarness } from "./session-sync/hub-harness.test-suppo
 const STATEMENT = "The data access statement of the web application relies on this fact. If the change is intended, correct `dataAccess.statements` in " +
   "apps/hub-web/src/i18n/common.en.ts and apps/hub-web/src/i18n/common.ru.ts first, then this test.";
 const LIBRARY_STATEMENT = "The texts about the synced session library rely on this fact. If the change is intended, correct `dataAccess.statements` in " +
-  "apps/hub-web/src/i18n/common.en.ts and common.ru.ts, `access` and `shareConfirm` in apps/hub-web/src/i18n/library.en.ts and library.ru.ts first, then this test.";
+  "apps/hub-web/src/i18n/common.en.ts and common.ru.ts, `access` and `shareConfirm` in apps/hub-web/src/i18n/library.en.ts and library.ru.ts and `SYNCED_HISTORY_STATEMENT` in src/hub/session-history-statement.ts first, then this test.";
 /** Runs the assertions and, when one fails, says which texts depend on the fact. */
 async function pinned(fact: string, assertions: () => void | Promise<void>, statement: string = STATEMENT): Promise<void> {
   try { await assertions(); } catch (cause) {

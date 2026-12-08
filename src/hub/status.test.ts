@@ -4,6 +4,9 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+const connection = (value: typeof binding) => ({ url: value.url, projectId: value.projectId, checkoutId: value.checkoutId });
+/** The facts the statement must hold, as the distinguishing phrases of the sentence. */
+const STATEMENT_PHRASES = ["private to its author by default", "shared with the project", "without application-level encryption", "whoever runs the Hub can read all of it"];
 const client = resolve(import.meta.dir, "client-main.ts");
 const command = resolve(import.meta.dir, "../commands/hub.ts");
 const binding = {
@@ -47,9 +50,12 @@ describe("hub status", () => {
             const result = cli(cwd, env);
             expect(result.exitCode).toBe(0);
             expect(result.stderr.toString()).toBe("");
-            expect(JSON.parse(result.stdout.toString())).toEqual({ url: binding.url, projectId: binding.projectId, checkoutId: binding.checkoutId });
-            expect(result.stdout.toString()).not.toContain("private");
-            expect(result.stdout.toString()).not.toContain("fixture-secret");
+            const printed = JSON.parse(result.stdout.toString()) as Record<string, unknown>;
+            expect(Object.keys(printed)).toEqual(["url", "projectId", "checkoutId", "syncedHistory"]);
+            expect(printed).toEqual({ ...connection(binding), syncedHistory: expect.any(String) });
+            // The word "private" may appear in the statement; what must never appear is a value of the binding that is not a connection key.
+            for (const hidden of [binding.token, binding.tokenEnv, binding.gitCommonDir, binding.lastRevisionId])
+                expect(result.stdout.toString()).not.toContain(hidden);
             expect(await snapshot(root)).toEqual(before);
         });
     });
@@ -69,8 +75,31 @@ describe("hub status", () => {
             const script = `globalThis.fetch = () => { throw Error('NETWORK_WAS_CALLED'); }; const {hubCommand} = await import(${JSON.stringify(command)}); await hubCommand(['status']);`;
             const result = Bun.spawnSync([process.execPath, "--no-env-file", "--config=/dev/null", "-e", script], { cwd, env: { ...env, KERYX_HUB_TOKEN: "unused-fixture-token" }, stdout: "pipe", stderr: "pipe" });
             expect(result.exitCode).toBe(0);
-            expect(JSON.parse(result.stdout.toString())).toEqual({ url: binding.url, projectId: binding.projectId, checkoutId: binding.checkoutId });
+            expect(JSON.parse(result.stdout.toString())).toEqual({ ...connection(binding), syncedHistory: expect.any(String) });
             expect(result.stderr.toString()).toBe("");
+        });
+    });
+    test("states who can read synced history, the same sentence whatever the session sync mode", async () => {
+        const statements: string[] = [];
+        for (const sessionSync of [undefined, "off", "manual", "auto"]) {
+            await fixture(async ({ cwd, trustedPath, env }) => {
+                await writeFile(trustedPath, JSON.stringify({ ...binding, ...(sessionSync ? { sessionSync } : {}) }));
+                const result = cli(cwd, env);
+                expect(result.exitCode).toBe(0);
+                expect(result.stderr.toString()).toBe("");
+                const printed = JSON.parse(result.stdout.toString()) as { syncedHistory: string };
+                for (const phrase of STATEMENT_PHRASES) expect(printed.syncedHistory).toContain(phrase);
+                expect(printed.syncedHistory).toContain("everyone with access to the project");
+                expect(printed.syncedHistory).toContain("agents and shared tokens included");
+                statements.push(printed.syncedHistory);
+            });
+        }
+        expect(new Set(statements).size).toBe(1);
+    });
+    test("the statement is not printed for an unconnected checkout", async () => {
+        await fixture(async ({ cwd, env }) => {
+            const result = cli(cwd, env);
+            expect(result.stdout.toString().trim().split("\n")).toEqual(["This checkout is not connected to Team Hub."]);
         });
     });
     test("invalid JSON fails without disclosing file content or location", async () => {
