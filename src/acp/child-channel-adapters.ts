@@ -1,41 +1,50 @@
 // The adapter contract of the external child channel (keryx-external-child-channel
-// specification §5.6, D-14) and the three adapters of lane 2A: `claude-cli`,
-// `antigravity-cli` and `grok-build`, each as a `restricted` child.
+// specification §5.6, D-14) and its four adapters.
 //
 // An adapter turns "run one turn of this child on this prompt" into one vendor
-// process, through `superviseExternalRun`, and reads what came back as one
-// `AdapterTurnEnd`: an answer, a turn ended by a denied action, a failure, or a
-// timeout. The channel (`child-channel.ts`) knows nothing else about a vendor.
+// process and reads what came back as one `AdapterTurnEnd`: an answer, a turn
+// ended by a denied action, a failure, or a timeout. The channel
+// (`child-channel.ts`) knows nothing else about a vendor.
 //
-// Lane 2A ships no `gated` adapter. The gate (lane 3A) adds the permission path
-// (`AdapterPermissionPort` below is its seam) and moves `claude-cli` onto the
-// streaming argv; `codex-cli` needs a new adapter over `codex app-server` and is
-// refused here with a reason until then.
-//
-// What each adapter does to stay `restricted` (§2.4, AC19):
-//   claude   the write roster (Read, Grep, Glob, Edit, Write) with
-//            `--permission-mode acceptEdits --permission-prompts none`: no Bash,
-//            and any other question is refused by the CLI itself.
-//   agy      `--mode accept-edits` (D-20): edits run, every command is denied
-//            and ends the turn with `denied_actions`.
-//   grok     `--allow Edit --allow Write` only (D-21): anything else stops the
-//            turn with exit 0 and no `result` line.
-// None of them passes a flag that skips or auto-approves permissions.
+// Two tiers (§2.4):
+//   gated       the adapter hands every permission request of the CLI to
+//               keryx's gate (`AdapterPermissionPort`, decided by
+//               `child-channel-gate.ts`) and waits for the answer.
+//     claude    the streaming argv with `--permission-prompts host
+//               --permission-prompt-tool stdio`, `--safe-mode` kept; keryx
+//               answers each `can_use_tool` on stdin (D-19,
+//               `child-channel-gate-claude.ts`).
+//     codex     `codex app-server`: each approval request is decided by the
+//               gate (D-18, `child-channel-gate-codex.ts`); `read-only` sandbox
+//               on a version outside `CODEC_WRITE_VERIFIED_VERSIONS` (AC40).
+//   restricted  the adapter has no request path; the vendor's own flags confine
+//               the child to reading and editing its worktree (AC19):
+//     agy       `--mode accept-edits` (D-20): edits run, every command is denied
+//               and ends the turn with `denied_actions`.
+//     grok      `--allow Edit --allow Write` only (D-21): anything else stops the
+//               turn with exit 0 and no `result` line.
+// No adapter passes a flag that skips or auto-approves permissions.
 
 import { randomUUID } from "node:crypto";
+import { createVersionProbe } from "../harness/external-agent-probe";
 import { buildAntigravityArgv, buildAntigravityResumeArgv } from "../harness/external/codec/antigravity-cli";
-import { buildClaudeArgv, buildClaudeResumeArgv } from "../harness/external/codec/claude-cli";
+import { encodeClaudeStdinMessage } from "../harness/external/codec/claude-cli";
 import { buildGrokBuildArgv, buildGrokBuildResumeArgv } from "../harness/external/codec/grok-build";
 import { getExternalCodec } from "../harness/external/codec/index";
 import type { ReportSchemaCli } from "../harness/external/child/report-forms";
-import { getExternalAgent } from "../harness/external/registry";
+import { codecWriteVersionRefusal } from "../harness/external/dispatch";
+import { getExternalAgent, parseAgentVersion } from "../harness/external/registry";
 import {
   superviseExternalRun,
   type ExternalRunHandle,
   type ExternalSpawnPort,
+  type SpawnedProcess,
   type SupervisedOutcome,
 } from "../harness/external/supervise";
 import type { ExternalAgentCodec, ExternalEvent, ExternalRunInput } from "../harness/external/types";
+import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
+import { buildGatedClaudeArgv, claudeControlError, claudePermissionResponse, claudeRequestOf, parseClaudeControlRequest } from "./child-channel-gate-claude";
+import { CODEX_APP_SERVER_ARGV, runCodexAppServerTurn } from "./child-channel-gate-codex";
 
 export type ChildTierName = "gated" | "restricted";
 
@@ -77,12 +86,20 @@ export interface AdapterTurnResult {
 }
 
 /**
- * The seam of the gate (lane 3A): a `gated` adapter hands each permission
- * request here and waits for the answer. No adapter of lane 2A has one.
+ * The gate as one turn of one child sees it (§2.4): a `gated` adapter hands
+ * each permission request here, normalized, and waits for the verdict. The
+ * channel binds it to the child (name, worktree, mode, timeout, stop signal).
  */
 export interface AdapterPermissionPort {
-  decide(request: { readonly tool: string; readonly input: unknown }): Promise<"allow" | "deny">;
+  decide(request: ChildPermissionRequest): Promise<ChildGateVerdict>;
 }
+
+/** The verdict an adapter uses when no gate is wired: every request is denied (fail closed). */
+export const NO_GATE_VERDICT: ChildGateVerdict = {
+  allow: false,
+  by: "unanswerable",
+  message: "keryx denied this request: no permission gate is wired for this child. Do not retry it.",
+};
 
 /** What an adapter needs to run a turn. */
 export interface AdapterRunDeps {
@@ -110,6 +127,18 @@ export interface ChildAdapter {
   runTurn(input: AdapterTurnInput, deps: AdapterRunDeps): Promise<AdapterTurnResult>;
   /** The vendor command that continues the child's session by hand (`_keryx/child_resume_command`). */
   resumeCommand(sessionRef: string): readonly string[];
+  /**
+   * A line for the start result, read once at a managed start: a limit the
+   * child runs under (codex read-only on a version not verified for writing,
+   * AC40). Undefined when there is nothing to say.
+   */
+  startNote?(): Promise<string | undefined>;
+}
+
+/** What an adapter factory may be given (tests). */
+export interface ChildAdapterOptions {
+  /** The installed codex version (`codex --version`), for write admission. Default: the registry's own probe. */
+  readonly codexVersion?: () => Promise<string | undefined>;
 }
 
 /** Why an agent cannot be a managed child, in words for the refusal `agent-not-resumable`. */
@@ -117,17 +146,14 @@ export function managedAdapterRefusal(agentId: string): string | undefined {
   const entry = getExternalAgent(agentId);
   if (entry === undefined) return `unknown external agent "${agentId}"`;
   if (!entry.resumable) return `${agentId} cannot resume a session, so it cannot be a managed child`;
-  if (agentId === "codex-cli") {
-    return "codex-cli as a managed child needs the gated adapter over `codex app-server`, which is not built yet (lane 3A); start claude-cli, antigravity-cli or grok-build instead";
-  }
   if (!(agentId in ADAPTER_FACTORIES)) return `${agentId} has no managed-child adapter`;
   return undefined;
 }
 
 /** The adapter of `agentId`, or undefined when it has none (see {@link managedAdapterRefusal}). */
-export function childAdapterFor(agentId: string): ChildAdapter | undefined {
+export function childAdapterFor(agentId: string, options: ChildAdapterOptions = {}): ChildAdapter | undefined {
   if (managedAdapterRefusal(agentId) !== undefined) return undefined;
-  return ADAPTER_FACTORIES[agentId]?.();
+  return ADAPTER_FACTORIES[agentId]?.(options);
 }
 
 // ---------------------------------------------------------------------------
@@ -277,20 +303,194 @@ export function readTurn(codec: ExternalAgentCodec, outcome: SupervisedOutcome, 
 }
 
 // ---------------------------------------------------------------------------
-// The three restricted adapters
+// The gated adapters (lane 3A)
 // ---------------------------------------------------------------------------
 
-const ADAPTER_FACTORIES: Readonly<Record<string, () => ChildAdapter>> = {
-  "claude-cli": () =>
-    lineStreamAdapter({
-      agent: "claude-cli",
-      schemaCli: "claude",
-      assignsSessionRef: true,
-      schemaInCodec: true,
-      launch: buildClaudeArgv,
-      resume: buildClaudeResumeArgv,
-      byHand: (ref) => ["claude", "--resume", ref],
-    }),
+/** A spawn port whose processes hand every stdout line to `onLine` (with the process, to answer on stdin) before the supervisor reads it. */
+function tappedSpawn(spawn: ExternalSpawnPort, onLine: (line: string, proc: SpawnedProcess) => void): ExternalSpawnPort {
+  return {
+    spawn(argv, opts) {
+      const proc = spawn.spawn(argv, opts);
+      async function* tap(): AsyncGenerator<string> {
+        for await (const line of proc.stdout) {
+          onLine(line, proc);
+          yield line;
+        }
+      }
+      return { stdout: tap(), stderr: proc.stderr, writeStdin: (text) => proc.writeStdin(text), kill: () => proc.kill(), exited: proc.exited };
+    },
+  };
+}
+
+/** Write to a process that may have gone: a closed pipe is not the turn's failure. */
+function writeQuietly(proc: SpawnedProcess, text: string): void {
+  try {
+    proc.writeStdin(text);
+  } catch {
+    // the process ended; its answer has nowhere to go
+  }
+}
+
+/** Ask the gate, and treat a gate that throws as a denial. */
+async function decideSafely(permissions: AdapterPermissionPort | undefined, request: ChildPermissionRequest): Promise<ChildGateVerdict> {
+  if (permissions === undefined) return NO_GATE_VERDICT;
+  try {
+    return await permissions.decide(request);
+  } catch (cause) {
+    return { allow: false, by: "unanswerable", message: `keryx denied this request: the gate failed (${cause instanceof Error ? cause.message : String(cause)}).` };
+  }
+}
+
+/** `claude-cli`, gated on the streaming argv (D-19). */
+function gatedClaudeAdapter(): ChildAdapter {
+  const agent = "claude-cli";
+  const codec = getExternalCodec(agent) as ExternalAgentCodec;
+  const run = (input: AdapterTurnInput): ExternalRunInput => ({
+    prompt: input.prompt,
+    cwd: input.cwd,
+    sandbox: "worktree-write",
+    ...(input.model !== undefined ? { model: input.model } : {}),
+    ...(input.sessionRef === null && input.assignedSessionRef !== undefined ? { sessionId: input.assignedSessionRef } : {}),
+    resultSchema: input.reportSchema,
+  });
+  const argvFor = (input: AdapterTurnInput): readonly string[] => buildGatedClaudeArgv(run(input), input.sessionRef);
+  return {
+    agent,
+    tier: "gated",
+    schemaCli: "claude",
+    assignSessionRef: () => randomUUID(),
+    argvFor,
+    resumeCommand: (ref) => ["claude", "--resume", ref],
+    async runTurn(input, deps) {
+      let requests = 0;
+      let denials = 0;
+      const answered: Promise<void>[] = [];
+      const spawn = tappedSpawn(deps.spawn, (line, proc) => {
+        const request = parseClaudeControlRequest(line);
+        if (request === undefined) return;
+        if (request.subtype !== "can_use_tool") {
+          writeQuietly(proc, claudeControlError(request));
+          return;
+        }
+        requests += 1;
+        answered.push(
+          decideSafely(deps.permissions, claudeRequestOf(request)).then((verdict) => {
+            if (!verdict.allow) denials += 1;
+            writeQuietly(proc, claudePermissionResponse(request, verdict));
+          }),
+        );
+      });
+      const outcome = await superviseExternalRun(
+        {
+          argv: argvFor(input),
+          cwd: input.cwd,
+          env: input.env,
+          prompt: input.prompt,
+          timeoutMs: input.timeoutMs,
+          stdin: "pipe",
+          initialStdin: [encodeClaudeStdinMessage(input.prompt)],
+        },
+        {
+          spawn,
+          codec,
+          ...(deps.onEvent !== undefined ? { onEvent: deps.onEvent } : {}),
+          ...(deps.onSpawned !== undefined ? { onSpawned: deps.onSpawned } : {}),
+        },
+      );
+      await Promise.allSettled(answered);
+      const turn = readTurn(codec, outcome, input);
+      return { ...turn, permissionRequests: requests, permissionDenials: denials };
+    },
+  };
+}
+
+/** The installed codex version, read with the registry's own `--version` probe. */
+async function installedCodexVersion(): Promise<string | undefined> {
+  const entry = getExternalAgent("codex-cli");
+  if (entry === undefined) return undefined;
+  const outcome = await createVersionProbe()(entry.binary, entry.detect);
+  return outcome.binaryFound && outcome.detectOutput !== undefined ? parseAgentVersion(entry, outcome.detectOutput) : undefined;
+}
+
+/** How a codex child may touch its worktree, decided once per adapter (D-18, AC40). */
+export interface CodexWriteMode {
+  readonly sandbox: "workspace-write" | "read-only";
+  readonly version: string | undefined;
+  /** Set when the child is held read-only: why, for the start result. */
+  readonly note?: string;
+}
+
+/** Write admission for a codex child: `workspace-write` only on a version in `CODEC_WRITE_VERIFIED_VERSIONS`. Pure. */
+export function codexWriteMode(version: string | undefined): CodexWriteMode {
+  const entry = getExternalAgent("codex-cli");
+  const refusal = entry === undefined ? "codex-cli is not in the registry" : codecWriteVersionRefusal(entry, version);
+  if (refusal === undefined) return { sandbox: "workspace-write", version };
+  return {
+    sandbox: "read-only",
+    version,
+    note:
+      `read-only: codex ${version ?? "(version unreadable)"} is not among the versions whose sandbox was measured for writing ` +
+      "(CODEC_WRITE_VERIFIED_VERSIONS); the child can read and answer but cannot change its worktree",
+  };
+}
+
+/** `codex-cli`, gated over `codex app-server` (D-18). */
+function codexAdapter(options: ChildAdapterOptions): ChildAdapter {
+  let mode: Promise<CodexWriteMode> | undefined;
+  const writeMode = (): Promise<CodexWriteMode> => {
+    mode ??= (options.codexVersion ?? installedCodexVersion)()
+      .catch(() => undefined)
+      .then(codexWriteMode);
+    return mode;
+  };
+  return {
+    agent: "codex-cli",
+    tier: "gated",
+    schemaCli: "codex",
+    // codex assigns the thread id; it is read from `thread/start`.
+    assignSessionRef: () => undefined,
+    argvFor: () => [...CODEX_APP_SERVER_ARGV],
+    resumeCommand: (ref) => ["codex", "resume", ref],
+    startNote: async () => (await writeMode()).note,
+    async runTurn(input, deps) {
+      const { sandbox } = await writeMode();
+      const result = await runCodexAppServerTurn(
+        {
+          cwd: input.cwd,
+          prompt: input.prompt,
+          threadId: input.sessionRef,
+          outputSchema: input.reportSchema,
+          timeoutMs: input.timeoutMs,
+          env: input.env,
+          sandbox,
+          ...(input.model !== undefined ? { model: input.model } : {}),
+        },
+        {
+          spawn: deps.spawn,
+          ...(deps.onEvent !== undefined ? { onEvent: deps.onEvent } : {}),
+          ...(deps.onSpawned !== undefined ? { onSpawned: deps.onSpawned } : {}),
+          decide: (request) => decideSafely(deps.permissions, request),
+        },
+      );
+      return {
+        end: result.end,
+        sessionRef: result.threadId,
+        toolCalls: result.toolCalls,
+        permissionRequests: result.permissionRequests,
+        permissionDenials: result.permissionDenials,
+        costUsd: null,
+      };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The adapters
+// ---------------------------------------------------------------------------
+
+const ADAPTER_FACTORIES: Readonly<Record<string, (options: ChildAdapterOptions) => ChildAdapter>> = {
+  "claude-cli": () => gatedClaudeAdapter(),
+  "codex-cli": (options) => codexAdapter(options),
   "antigravity-cli": () =>
     lineStreamAdapter({
       agent: "antigravity-cli",
@@ -316,5 +516,5 @@ const ADAPTER_FACTORIES: Readonly<Record<string, () => ChildAdapter>> = {
     }),
 };
 
-/** Agents that have a managed-child adapter in this lane. */
+/** Agents that have a managed-child adapter. */
 export const MANAGED_CHILD_AGENTS: readonly string[] = Object.keys(ADAPTER_FACTORIES);

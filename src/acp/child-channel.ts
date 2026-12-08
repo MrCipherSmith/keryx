@@ -14,9 +14,10 @@
 // used as they are. This module is the state and the I/O around them.
 //
 // Seams left for later lanes:
-//   - the gate (3A): `ChildChannelDeps.permissions` reaches a gated adapter's
-//     permission requests; no adapter of this lane asks, and the `approval`
-//     state is never entered yet.
+//   - the gate (3A): `ChildChannelDeps.permissions` (`child-channel-gate.ts`)
+//     decides every permission request of a gated child; the channel binds it
+//     to the child, keeps the child in `approval` while a human is asked, and
+//     withdraws a pending question when the child is stopped.
 //   - the idle wake (3C): `ChildChannelHost.onInboxMessage` is called each time
 //     an escalated envelope enters the inbox; the server decides whether to
 //     start a wake turn.
@@ -62,6 +63,7 @@ import {
   type AdapterTurnResult,
   type ChildAdapter,
 } from "./child-channel-adapters";
+import type { ChildPermissionGate } from "./child-channel-gate";
 import {
   childPrepareSteps,
   createChildGitPort,
@@ -199,8 +201,11 @@ export interface ChildChannelDeps {
   readonly adapterFor?: (agentId: string) => ChildAdapter | undefined;
   /** The capability, per-agent and vendor gates for one agent. Default: `src/capability/external-agents.ts`. */
   readonly gate?: (agentId: string) => Promise<ChildGateResult>;
-  /** Seam of the gate (lane 3A). */
-  readonly permissions?: AdapterPermissionPort;
+  /**
+   * The gate (lane 3A, §2.4): decides each permission request of a `gated`
+   * child. Absent, a gated child's every request is denied.
+   */
+  readonly permissions?: ChildPermissionGate;
   readonly now?: () => Date;
   /** The parent process environment the child's is built from. */
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -298,6 +303,10 @@ interface LiveChild {
   released?: boolean;
   parentToolCallId?: string;
   lastEnvelope?: ChildEnvelope;
+  /** Aborted by `child_stop` and a release: withdraws a permission question still open (§5.5). */
+  turnAbort?: AbortController;
+  /** Permission questions of the running turn now waiting for a human (§2.3 `approval`). */
+  humanWaits?: number;
 }
 
 export interface ManagedStartRequest {
@@ -514,6 +523,9 @@ export class ChildChannel {
       }
       if (await this.git.isDirty(root)) notes.push("uncommitted changes of the session are not in the child's worktree");
     }
+    // A limit the child runs under, said in the start result (AC40: a codex child held read-only).
+    const startNote = await adapter.startNote?.().catch(() => undefined);
+    if (startNote !== undefined) notes.push(`@${name} runs ${startNote}`);
 
     const stamped = stampBaseCommit(brief.value, base);
     const record: StoredChild = {
@@ -649,6 +661,9 @@ export class ChildChannel {
     const startedAt = this.now().getTime();
     const assigned = record.sessionRef === null ? adapter.assignSessionRef() : undefined;
     const reportSchema = JSON.stringify(deriveReportSchema(await loadChildSchema("child-report"), adapter.schemaCli));
+    const turnAbort = new AbortController();
+    child.turnAbort = turnAbort;
+    const permissions = adapter.tier === "gated" ? this.permissionsFor(child, managed, turnAbort.signal) : undefined;
     const result: AdapterTurnResult = await adapter.runTurn(
       {
         cwd: record.worktree,
@@ -667,10 +682,12 @@ export class ChildChannel {
           child.handle = handle;
           if (child.stopReason !== undefined || child.released === true) handle.kill();
         },
-        ...(this.deps.permissions !== undefined ? { permissions: this.deps.permissions } : {}),
+        ...(permissions !== undefined ? { permissions } : {}),
       },
     );
     delete child.handle;
+    delete child.turnAbort;
+    child.humanWaits = 0;
     const durationMs = this.now().getTime() - startedAt;
     if (result.sessionRef !== null) record.sessionRef = result.sessionRef;
     if (result.costUsd !== null) record.cost = (record.cost ?? 0) + result.costUsd;
@@ -796,6 +813,47 @@ export class ChildChannel {
       case "wait":
         return this.settleIdle(child);
     }
+  }
+
+  /**
+   * The gate bound to one turn of one child (§2.4): the session's mode is read
+   * when each request arrives; a question to a human puts the child in
+   * `approval` until it is settled; every decision is noted in the child's
+   * record, redacted.
+   */
+  private permissionsFor(child: LiveChild, managed: ManagedChildrenConfig, signal: AbortSignal): AdapterPermissionPort | undefined {
+    const gate = this.deps.permissions;
+    if (gate === undefined) return undefined;
+    const record = child.record;
+    return {
+      decide: async (request) => {
+        const verdict = await gate.decide(request, {
+          name: record.name,
+          runId: record.runId,
+          agent: record.agent,
+          worktree: record.worktree,
+          mode: this.host.permissionMode(),
+          approvalTimeoutMs: managed.approvalTimeoutMs,
+          signal,
+          onHumanWait: (waiting) => this.humanWait(child, waiting),
+        });
+        const what = request.command ?? (request.paths.length > 0 ? request.paths.join(", ") : request.tool);
+        await this.note(child, "system", redactSensitiveText(`permission ${verdict.allow ? "allowed" : "denied"} (${verdict.by}): ${request.tool} ${what}`));
+        return verdict;
+      },
+    };
+  }
+
+  /** §2.3: `approval` while a question of the running turn waits for a human, `working` again when none does. */
+  private humanWait(child: LiveChild, waiting: boolean): void {
+    child.humanWaits = Math.max(0, (child.humanWaits ?? 0) + (waiting ? 1 : -1));
+    const state = child.record.state;
+    if (state !== "working" && state !== "approval") return;
+    const next: ChildState = child.humanWaits > 0 ? "approval" : "working";
+    if (next === state) return;
+    child.record.state = next;
+    this.emitUpsert(child);
+    void this.persist();
   }
 
   private async settleIdle(child: LiveChild): Promise<undefined> {
@@ -976,10 +1034,9 @@ export class ChildChannel {
   // ---- child_stop (§5.5) ----------------------------------------------------
 
   /**
-   * Stop a child: kill its running turn, drop its queue, set `stopped`, apply
-   * the end rule. A pending permission request would be withdrawn here; no
-   * adapter of this lane makes one (lane 3A). Stopping an ended child reports
-   * its state.
+   * Stop a child: withdraw a pending permission request, kill its running
+   * turn, drop its queue, set `stopped`, apply the end rule. Stopping an ended
+   * child reports its state.
    */
   async stop(to: string, reason = "stopped by the parent"): Promise<{ readonly state: ChildState } | Refused> {
     await this.restore();
@@ -989,6 +1046,7 @@ export class ChildChannel {
     child.queue.length = 0;
     if (child.loop !== undefined) {
       child.stopReason = reason;
+      child.turnAbort?.abort();
       child.handle?.kill();
       await child.loop;
       return { state: child.record.state };
@@ -1102,6 +1160,7 @@ export class ChildChannel {
     for (const child of this.children.values()) {
       if (child.loop === undefined) continue;
       child.released = true;
+      child.turnAbort?.abort();
       child.handle?.kill();
       loops.push(child.loop);
     }

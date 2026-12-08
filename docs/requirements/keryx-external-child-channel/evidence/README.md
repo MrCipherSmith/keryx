@@ -13,6 +13,7 @@ this lane.
 | [antigravity-cli.md](antigravity-cli.md) | Turn, resume, OQ-6, OQ-12, a stalled run, a read-only gap in today's code. |
 | [oq12/](oq12/) | The brief, the two messages and the three rendered prompts, every turn's final text, and `results.jsonl`. |
 | [probe/](probe/) | The probe drivers, with paths replaced by placeholders. They are not part of the build. |
+| [codex-oq14.md](codex-oq14.md) | Lane 3A: OQ-14, codex 0.169.0's sandbox beyond the workspace under `workspace-write` and `read-only`; wires in [oq14/](oq14/). |
 
 Transcripts are pinned, redacted, under
 `fixtures/external/live/<agent>/2026-12-07/`. The argv and a note for each

@@ -167,6 +167,7 @@ import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSI
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
+import { createChildPermissionGate } from "./child-channel-gate";
 import { childChannelTools } from "./child-channel-tools";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
@@ -2497,7 +2498,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /**
    * keryx-external-child-channel: the managed children of one session. Two seams are left here for the next lanes:
-   * the gate (3A) passes `permissions` in the channel's deps, and the idle wake (3C) fills `onInboxMessage`.
+   * the gate (3A) passes `permissions` in the channel's deps (wired below), and the idle wake (3C) fills `onInboxMessage`.
    */
   function childChannelFor(sessionId: string, state: AcpSessionState): ChildChannel {
     const held = sessionChildChannels.get(sessionId);
@@ -2519,7 +2520,24 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(options.externalGateEnv !== undefined ? { gateEnv: options.externalGateEnv } : {}),
         logError: (message) => options.logError(`acp: ${message}`),
       },
-      options.childChannelDeps ?? {},
+      {
+        // Seam of lane 3A (§2.4): a gated child's permission requests are decided by keryx's gate; one that needs a
+        // human is a `session/request_permission` naming the child, withdrawn when the child is stopped.
+        permissions: createChildPermissionGate({
+          sessionId,
+          ask: async (request, onSent) => {
+            if (!clientAnswersPermissions || stopping) return undefined;
+            const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, request, onSent);
+            if (outcome.kind !== "result") return undefined;
+            const result = outcome.result;
+            return typeof result === "object" && result !== null && !Array.isArray(result) ? (result as AcpRequestPermissionResponse) : undefined;
+          },
+          withdraw: (requestId, reason) => {
+            clientRequests.cancel(requestId, reason);
+          },
+        }),
+        ...(options.childChannelDeps ?? {}),
+      },
     );
     sessionChildChannels.set(sessionId, created);
     return created;

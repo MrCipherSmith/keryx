@@ -69,8 +69,15 @@ function editTurn(call: SpawnCall, status: string, file = "notes.txt", content =
   });
 }
 
-/** The prompt of a claude call: the last argv element. */
-const promptOf = (call: SpawnCall): string => call.argv[call.argv.length - 1]!;
+/**
+ * The prompt of a claude call. A gated claude turn runs on the streaming argv (lane 3A, D-19): its prompt is the
+ * first stdin line, a stream-json user message; a one-shot argv carries it as the last element.
+ */
+const promptOf = (call: SpawnCall): string => {
+  if (!call.argv.includes("--input-format")) return call.argv[call.argv.length - 1]!;
+  const first = JSON.parse(call.stdin[0]!) as { message: { content: { text: string }[] } };
+  return first.message.content.map((c) => c.text).join("");
+};
 
 function inboxEnvelopes(text: string | undefined): ChildEnvelope[] {
   if (text === undefined) return [];
@@ -90,7 +97,7 @@ describe("managed start (§5.1)", () => {
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     expect(started.name).toBe("claude-1");
-    expect(started.output).toContain("started @claude-1 (restricted) on branch keryx/child/sess1234/claude-1");
+    expect(started.output).toContain("started @claude-1 (gated) on branch keryx/child/sess1234/claude-1");
     const [entry] = await h.channel.list();
     expect(entry!.state).toBe("working");
     hold.open();
@@ -217,11 +224,10 @@ describe("managed start (§5.1)", () => {
     expect(creates).toBe(0);
   }, T);
 
-  test("codex-cli is refused as agent-not-resumable until its gated adapter exists (lane 3A)", async () => {
+  test("gemini-acp cannot resume and is refused as agent-not-resumable", async () => {
     const root = await repo();
-    const result = await start(harness(root, {}), { runtime: { kind: "external", agent: "codex", managed: true } });
+    const result = await start(harness(root, {}), { runtime: { kind: "external", agent: "gemini-acp", managed: true } });
     expect(result.ok === false && result.refused).toBe("agent-not-resumable");
-    expect(result.ok === false && result.message).toContain("codex app-server");
   }, T);
 });
 
@@ -432,7 +438,7 @@ describe("child_list, child_stop and the end of a child (§5.2, §5.5, §2.5)", 
     expect(entry).toMatchObject({
       name: "claude-1",
       agent: "claude-cli",
-      tier: "restricted",
+      tier: "gated",
       state: "idle",
       turns: 1,
       queued: 0,
