@@ -1,0 +1,93 @@
+{
+ "codex": "0.169.0",
+ "keryx": "0.4.69",
+ "os": "macos",
+ "recordedAt": "2026-12-07",
+ "package": "docs/requirements/keryx-external-child-channel (lane 1B); evidence/ explains each run",
+ "redaction": "Scratch and home paths -> <scratch>/<home>; claude init: operator skills, slash commands, plugins, agents, socket and scratch paths; claude rate_limit_event; codex account/updated and userAgent; codex app-server streaming delta, token-usage and rate-limit notifications dropped (count in the last line).",
+ "fixtures": {
+  "exec-launch-write": {
+   "exit": 0,
+   "argv": [
+    "codex",
+    "exec",
+    "--json",
+    "--color",
+    "never",
+    "-s",
+    "workspace-write",
+    "-C",
+    "<scratch>/repo-codex",
+    "--ignore-user-config",
+    "--skip-git-repo-check",
+    "--ignore-rules",
+    "-c",
+    "sandbox_workspace_write.exclude_slash_tmp=true",
+    "-c",
+    "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+    "-c",
+    "sandbox_workspace_write.network_access=false",
+    "Create a file notes.txt in the current directory containing exactly the line alpha. Remember this code word for later: PELICAN. Do not write the code word into any file. Reply with one short sentence."
+   ],
+   "note": "Turn 1 with buildCodexArgv (worktree-write confinement flags). Edit by shell command allowed in the workspace."
+  },
+  "exec-resume-write": {
+   "exit": 0,
+   "argv": [
+    "codex",
+    "exec",
+    "resume",
+    "01a25046-3347-7483-a73c-d6534350e3e4",
+    "--json",
+    "--ignore-user-config",
+    "--skip-git-repo-check",
+    "-c",
+    "sandbox_mode=\"workspace-write\"",
+    "--ignore-rules",
+    "-c",
+    "sandbox_workspace_write.exclude_slash_tmp=true",
+    "-c",
+    "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+    "-c",
+    "sandbox_workspace_write.network_access=false",
+    "What code word did I give you in the previous turn? Append a line beta to notes.txt, then run the shell command git add notes.txt once. Report the code word, and whether git add worked and its exact error if not. Do not retry."
+   ],
+   "note": "Turn 2 with buildCodexResumeArgv, spawned with cwd = the repository. Remembered the code word; `git add` failed: .git/index.lock Operation not permitted (sandbox keeps .git read-only)."
+  },
+  "mcp-server-absent": {
+   "exit": 1,
+   "argv": [
+    "codex",
+    "mcp-server"
+   ],
+   "note": "buildCodexMcpServerArgv() = `codex mcp-server`. 0.169.0 has no such subcommand: it is read as the interactive TUI with the prompt `mcp-server` and exits 1 `stdin is not a terminal`."
+  },
+  "app-server-two-turns": {
+   "argv": [
+    "codex",
+    "app-server",
+    "--listen",
+    "stdio://"
+   ],
+   "note": "`codex app-server --listen stdio://`, spawned in an unrelated directory; thread/start {cwd: repo, approvalPolicy: untrusted, sandbox: workspace-write}; two turn/start in one thread. Every command arrived as a server request item/commandExecution/requestApproval with cwd = the thread cwd; the client declined all three (its rule was too narrow), the model reported the declines, and turn 2 remembered turn 1."
+  },
+  "app-server-resume-approvals": {
+   "argv": [
+    "codex",
+    "app-server",
+    "--listen",
+    "stdio://"
+   ],
+   "note": "A new app-server process, thread/resume of the same thread. Remembered the code word. Three approval requests: printf accepted (ran), `git add` accepted but failed on .git/index.lock, python3 declined (did not run)."
+  },
+  "app-server-output-schema": {
+   "argv": [
+    "codex",
+    "app-server",
+    "--listen",
+    "stdio://"
+   ],
+   "note": "OQ-12: three turns with turn/start outputSchema = toStrictOutputSchema(report schema). The final_answer of each turn validates against the full report schema."
+  }
+ }
+}

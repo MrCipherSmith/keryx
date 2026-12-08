@@ -1,20 +1,20 @@
 # PRD: Keryx External Child Channel
-Version: 0.4.0
+Version: 0.6.0
 
 ## Problem
 
 A keryx session in Keryx Desktop can start an external agent, and then has no
 way to work with it.
 
-Verified against `feat-release-0.4.61` at e9fea7c3b:
+Verified against `main` at ba4a0285a (lane 1C of the implementation plan):
 
-- **One answer, then the run is gone.** A run the model starts returns its first
-  turn as the `spawn_subagent` result, and the client closes the tab and kills
-  the process (`startForModel` in `src/acp/shell-delegate.ts`, `finish` in
-  `apps/desktop/src/session/delegateTerminals.ts`). The parent cannot ask a
-  follow-up or correct the child.
+- **One answer, then the run is gone.** A run the model starts is headless and
+  read-only, through `runExternalChild` (`startForModel` in
+  `src/acp/shell-delegate.ts`). It returns one answer as the `spawn_subagent`
+  result, and nothing is left to continue. The parent cannot ask a follow-up
+  or correct the child, and the child cannot change a file.
 - **The parent waits on one child at a time.** `startForModel` resolves only
-  when the first turn arrives, the process exits or the timeout fires.
+  when the whole run has ended or the timeout fires.
 - **A later answer does not continue the parent.** A turn of an operator's
   `/delegate` run is put in the parent's history as a note, and no turn starts
   (`handOffDelegateResult` in `src/acp/server.ts`).
@@ -86,17 +86,18 @@ It works with `claude`, `codex`, `agy` and Grok Build through one contract.
 | R5 | The parent stops one named child: a running turn is killed, a pending permission request is withdrawn, and the queue is dropped. | Verification: exec `bun test src/acp/child-channel.test.ts` |
 | R6 | Every ended turn of a managed child reaches the parent agent as one message naming the child and saying how the turn ended, at the next drain point of a running turn. | Verification: exec `bun test src/acp/child-channel.test.ts` |
 | R7 | The parent can wait, inside a turn, for the next message from any child or from named children, with a timeout. | Verification: exec `bun test src/acp/child-channel.test.ts` |
-| R8 | A child message that arrives while the parent is idle starts a parent turn, counted against the automatic-wake cap. At the cap the message is shown to the operator and waits for the next turn. | Verification: exec `bun test src/acp/server-child-wake.test.ts` |
-| R9 | Every managed child runs in its own git worktree on its own branch, created through the shared worktree mechanism of `src/worktree/` from the session's checked-out commit. Without a git checkout, or when creation fails, the start is refused; there is no silent fallback. | Verification: exec `bun test src/acp/child-channel-worktree.test.ts` |
+| R8 | A child message that arrives while the parent is idle starts a parent turn, started by keryx and announced to the client, counted against a per-session automatic-wake cap. At the cap the message is shown to the operator and waits for the next turn. | Verification: exec `bun test src/acp/server-child-wake.test.ts` |
+| R9 | Every managed child runs in its own git worktree on its own branch, created through the shared worktree mechanism of `src/worktree/` from the session's checked-out commit, with the configured `prepare` steps and no dependency install unless the start asks for one. Without a git checkout, or when creation fails, the start is refused; there is no silent fallback. | Verification: exec `bun test src/acp/child-channel-worktree.test.ts` |
 | R10 | The parent is told each child's branch, commits ahead and uncommitted state with every message. A child's worktree is removed at its end only when clean and not ahead; otherwise it is kept and listed, never force-removed. | Verification: exec `bun test src/acp/child-channel-worktree.test.ts` |
-| R11 | A child's permission requests are decided by keryx's gate with the session's permission mode. A request that needs a human is shown to the operator with the child's name, and an unanswered one is denied. An agent that cannot hand its requests to keryx runs restricted to reading and editing files. | Verification: exec `bun test src/acp/child-channel-gate.test.ts` |
-| R12 | A child never publishes and never acts outside its worktree: such a request is denied in every permission mode. | Verification: exec `bun test src/acp/child-channel-gate.test.ts` |
+| R11 | A child's permission requests are decided by keryx's gate with the session's permission mode. A request that needs a human is shown to the operator with the child's name, and an unanswered one is denied. An agent that cannot hand its requests to keryx runs restricted to reading and editing files. A `codex` child whose installed version is not verified for writing runs read-only. | Verification: exec `bun test src/acp/child-channel-gate.test.ts` |
+| R12 | A child never publishes, never writes git history and never acts outside its worktree: such a request is denied in every permission mode. | Verification: exec `bun test src/acp/child-channel-gate.test.ts` |
 | R13 | `claude-cli`, `codex-cli`, `antigravity-cli` and `grok-build` are managed through one adapter contract: start a turn, end it, resume it. `grok-build` gets a registry entry and a codec. | Verification: exec `bun test src/harness/external/child-adapter.test.ts` |
 | R23 | A managed child is started with a brief that validates against `child-task.schema.json`: role, objective, acceptance criteria with ids, scope, deliverable, verification commands and a checkpoint rule. A follow-up validates against `child-message.schema.json`. An invalid one is refused with the errors. | Verification: exec `bun test src/acp/child-contracts.test.ts` |
-| R24 | A child ends every turn with a report in one schema (`child-report.schema.json`), whether intermediate or final: status, every acceptance criterion by id with evidence, steps done and next, changed files, commits, verification results, findings, questions, blockers. keryx validates it, asks the child once to re-emit an invalid one, and then delivers it as invalid with the errors, never as a report. | Verification: exec `bun test src/acp/child-contracts.test.ts` |
+| R24 | A child ends every turn with a report in one schema (`child-report.schema.json`), whether intermediate or final: status, every acceptance criterion by id with evidence, steps done and next, changed files, verification results, findings, questions, blockers. keryx validates it, asks the child once to re-emit an invalid one, and then delivers it as invalid with the errors, never as a report. | Verification: exec `bun test src/acp/child-contracts.test.ts` |
 | R25 | For every ended turn keryx builds one envelope (`child-envelope.schema.json`) that keeps apart what the child claims and what keryx measured, and carries loop and drift signals computed by keryx: no change, consecutive no-change turns, a repeated report, a regressed criterion, claims that do not match the worktree, and paths changed outside the brief's scope. | Verification: exec `bun test src/acp/child-contracts.test.ts` |
-| R26 | keryx checks every ended turn with fixed rules and no model call. While the report is valid and no rule fires, keryx continues the child itself and the parent is not involved. The turn goes to the parent, with the reasons, when the child is done, needs context, is blocked, failed or timed out, sent an invalid report, made no change for several turns, repeated itself, regressed a criterion, made claims that do not match the worktree, left its scope, was denied permissions repeatedly, or ran a configured number of turns unreviewed. There is no limit on the number of turns. | Verification: exec `bun test src/acp/child-channel.test.ts` |
-| R27 | The parent merges a child's branch itself. Merged child work is recorded as unreviewed, and until the project's review covers it a publish command of the parent needs approval in every permission mode. The parent's final answer names the merged branches and their review state. | Verification: exec `bun test src/acp/child-review-floor.test.ts` |
+| R26 | keryx checks every ended turn with fixed rules and no model call. While the report is valid and no rule fires, keryx continues the child itself and the parent is not involved. The turn goes to the parent, with the reasons, when the child is done, needs context, is blocked, failed or timed out, sent an invalid report, made no change for several turns, repeated itself, regressed a criterion, made claims that do not match the worktree, left its scope, was denied permissions repeatedly, had turns ended by a denied action, or ran a configured number of turns unreviewed. There is no limit on the number of turns. | Verification: exec `bun test src/acp/child-channel.test.ts` |
+| R27 | The parent merges a child's branch itself. Merged child work is recorded as unreviewed, and until a pull-request review contains it a publish command of the parent needs approval in every permission mode. The parent's final answer names the merged branches and their review state. | Verification: exec `bun test src/acp/child-review-floor.test.ts` |
+| R28 | keryx commits a child's work itself: one commit on the child's branch after every turn that changed files, for every agent, after a secret check, with the repository's git identity and no mention of an agent. A child makes no commit. A change that fails the secret check is not committed and the turn goes to the parent. | Verification: exec `bun test src/acp/child-turn-commit.test.ts` |
 | R19 | The operator can message and stop any managed child from the client, through the same queue the parent uses, and can load a child's older feed entries. | Verification: exec `bun test src/acp/child-channel.test.ts` |
 | R21 | Desktop shows each managed child in the session tree and in the Subagents tab with its feed, tier, branch state, turns, a message box and a stop button; a child's permission request names the child. | Verification: judged |
 
@@ -112,15 +113,15 @@ It works with `claude`, `codex`, `agy` and Grok Build through one contract.
 | R20 | The agent bus is not changed: no new event kind, origin, store or tool. | Verification: invariant `bun test src/bus` |
 | R22 | For each of the four agents, the headless turn, the resumed turn and the permission tier are confirmed on the installed CLI and recorded as transcripts. | Verification: judged |
 
-R22 is the P0 check. An agent whose resumed turn does not work cannot be a
-managed child. An agent that cannot hand over its permission requests is
-restricted.
+R22 is the P0 check, done in wave 1: all four agents resume a session.
+`claude` and `codex` are gated; `agy` and Grok Build are restricted in this
+version.
 
 ## Success criteria
 
 ### Release criteria
 
-- The acceptance criteria AC1–AC36 in [specification.md](specification.md) §11
+- The acceptance criteria AC1–AC43 in [specification.md](specification.md) §11
   pass in CI.
 - One recorded end-to-end run in Keryx Desktop: a parent starts two children of
   different vendors on different tasks, receives both first answers, sends one
@@ -154,24 +155,28 @@ restricted.
 | Risk | Mitigation |
 |---|---|
 | Prompt injection from a child into a parent that holds more rights | R14: redaction, quarantine, envelope with banner, tool provenance. A child message never answers an approval. Managed start only in `trust` or `auto`, which the operator chose. |
-| A child runs a harmful command | R11 and R12: every request of a gated child passes keryx's gate; publishing and paths outside the worktree are always denied; a restricted child has no commands at all. |
+| A child runs a harmful command | R11 and R12: every request of a gated child passes keryx's gate; publishing and paths outside the worktree are always denied; a restricted child has no command that changes anything, and no child can write git history. |
 | A worktree is not a sandbox: an allowed command can still touch files outside it | Stated in the specification (§2.4). Running a child's commands inside keryx's OS sandbox is OQ-7 and is settled before the gate allows commands in `auto`. |
-| The headless path is unproven on real CLIs | The roadmap records the external agent runtime as never run against a real process. R22 makes real transcripts for all four agents the first phase, before any channel code. |
-| Grok Build's contract is unknown to this codebase and its documents disagree | A separate phase after the other three agents work; its adapter is written from a recorded transcript of the installed CLI, not from the documents. |
+| The headless path was unproven on real CLIs | Wave 1 recorded real transcripts for all four agents before any channel code (R22). It changed the design in several places; they are decisions D-17 to D-25 of the specification. |
+| Grok Build can be gated only over ACP, which keryx cannot resume today | It is a restricted child in this version; its gated adapter follows the gate. |
+| The installed `codex` is newer than any version keryx verified for writing | A codex child is read-only until that version's confinement is measured (OQ-14). The start result says so. |
+| A vendor CLI drops or renames a mode between versions, as `codex mcp-server` was dropped | Each adapter states the version it was confirmed on; the tier is re-checked on recorded runs when the version range changes. |
 | Vendor CLI updates change event formats | Each adapter is pinned by recorded transcripts and a known-good version range in the registry, as the existing codecs are. Unparseable lines are counted as drift, not failure. |
 | A resumed turn starts a new process each time and is slower than a live session | Accepted for reliability. Input into a running turn is OQ-9, for agents that support it. |
 | A child loops or drifts, and there is no turn limit to stop it | R25 and R26: fixed rules on keryx's own measurements escalate a loop, a regression or a step out of scope, and `maxAutoTurns` sends a progress check even when nothing looks wrong. The rules see only what can be measured: a child that makes real but useless changes every turn passes them until the progress check. |
 | Asking the parent too often slows everything down | R26: a healthy turn costs no parent turn. The thresholds are config, and a brief can ask for more oversight, never less. |
 | The rules are fixed and may be wrong for a task | Every rule and threshold is named in the envelope, so a wrong escalation is visible; the thresholds are tuned on the recorded runs of P1. |
 | Ten children at once is ten paid CLIs started without a human | A managed start is allowed only in `trust` or `auto`; every child is visible with its cost where the agent reports one; `maxChildren` can be lowered in the config. No money budget exists in this version. |
-| An agent does not follow the report schema | R24: an invalid report is marked invalid, not guessed at. Where the CLI takes an output schema it is enforced there. The share of valid reports per agent is measured in P0 (OQ-12); an agent that rarely produces one is a poor managed child and the evidence will say so. |
+| An agent does not follow the report schema | R24: an invalid report is marked invalid, not guessed at. Every CLI takes a reduced form of the schema and enforces the shape; keryx enforces the rules. With the flag all four gave valid reports on the recorded runs; by prompt alone `agy` gave 1 of 3. |
 | The report is the child's own claim and may be wrong | R25: the envelope carries keryx's measurements beside it, and names mismatches between the two. |
-| Merged child code reaches a remote without a review | R27: a floor on publishing while unreviewed child work is in the branch. It escalates to the operator; how a review is matched to the merged range is OQ-11. |
+| Merged child code reaches a remote without a review | R27: a floor on publishing while unreviewed child work is in the branch. It escalates to the operator. A review exists only for a pull request, so the first push always asks. |
 | The feed looks like the vendor's interface and is not | The Subagents tab states that it is keryx's rendering. A stopped child can be continued in a real terminal with the vendor's own resume command. |
 | Several children write to one checkout at once | R9: a worktree and a branch per child. The parent integrates with explicit git commands under its own gate. |
-| Work is lost when a child's worktree is cleaned up | R10: only a clean worktree with nothing ahead is removed. |
+| Work is lost when a child's worktree is cleaned up | R10 and R28: keryx commits every turn's changes, and only a clean worktree with nothing ahead is removed. |
 | Worktrees and branches pile up | Kept ones are listed by `child_list`; the operator removes them with `keryx worktree remove`. |
 | A child does not see the parent's uncommitted changes | The start result states the base commit and says so. |
+| A child cannot build or run tests because its worktree has no installed dependencies | The start asks for the `deps` step for that child. It is not the default because of its size. |
+| A child has no code graph or untracked Metaproject data in its worktree | Accepted in this version; the child reads and searches files. |
 | A permission request waits while nobody is at the screen | It is denied after `approvalTimeoutMs`; the child continues with the denial and the parent is told in the turn's message. |
 | Overlap with the agent bus and with the TUI operator loop | Separate scope by decisions D-01 and D-02 of the specification. |
 
