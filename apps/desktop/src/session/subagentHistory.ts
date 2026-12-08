@@ -47,6 +47,8 @@ export function archivedChild(agent: Subagent): Subagent {
     status: isActiveSubagent(agent) ? "unknown" : agent.status,
     turn: agent.turn, startedAt: agent.startedAt, parentToolCallId: agent.parentToolCallId,
     model: agent.model?.slice(0, 180), runtime: agent.runtime, agentId: agent.agentId,
+    // A managed child keeps who it was; its brief, report and branch are not cached offline.
+    ...(agent.managed ? { managed: true as const, name: agent.name?.slice(0, 80), tier: agent.tier } : {}),
   };
   snapshots.set(agent, snapshot);
   snapshots.set(snapshot, snapshot);

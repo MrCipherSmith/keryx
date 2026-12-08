@@ -108,7 +108,12 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       openActivity();
     } else setActivity((a) => (a.subagentId === null ? a : { ...a, subagentId: null }));
   }, [state.sessionId]);
-  const activityApi = useMemo(() => ({ request: s.rpc, extensions: s.extensions }), [s.rpc, s.extensions]);
+  const continueChild = s.continueChildInTerminal;
+  const activityApi = useMemo(() => ({
+    request: s.rpc,
+    extensions: s.extensions,
+    ...(s.canOpenChildTerminal ? { continueInTerminal: continueChild } : {}),
+  }), [s.rpc, s.extensions, s.canOpenChildTerminal, continueChild]);
   const activityRunning = runningSubagents(state.subagents) + state.tasks.filter(isRunning).length;
   useEffect(() => {
     setActivityRunning(activityRunning);

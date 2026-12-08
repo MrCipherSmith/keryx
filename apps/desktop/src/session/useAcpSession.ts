@@ -26,6 +26,8 @@ import { createTerminalRuns, newRunId, type DeliveryOutcome, type TerminalResult
 import { setTerminalRunApi } from "./terminalRunBus";
 import {
   canOrganizeSessions,
+  CHILD_RESUME_COMMAND,
+  CHILD_WAKE,
   hasLiveSessions,
   DELEGATE_EXITED,
   DELEGATE_RESULT,
@@ -59,6 +61,7 @@ import { retentionDays } from "../lib/retention";
 import { idleSessions, pickStartSession } from "./startup";
 import { readTelegramAttachment, readTelegramTurn, TELEGRAM_SESSION, TELEGRAM_TURN } from "./telegramSession";
 import { PendingSubjects } from "./subjectBinding";
+import { readChildWake, readResumeCommand } from "./children";
 
 export type { PendingAsk, PendingPermission } from "./dialogQueue";
 
@@ -848,6 +851,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               autoClose: true,
             });
           }
+        } else if (method === CHILD_WAKE) {
+          // keryx started a turn for child messages by itself, or did not because of its cap (child channel §6.3).
+          const w = readChildWake(params);
+          if (w) dispatch({ t: "childWake", ...w });
         } else if (method === DELEGATE_RESULT) {
           const p = params as Partial<DelegateResultParams> | null;
           if (typeof p?.sessionId === "string" && typeof p.runId === "string" && typeof p.text === "string") {
@@ -911,6 +918,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             // (flow 523); keryx gives the Run guidance and takes results only from a client that says so.
             _meta: { keryx: {
               askUser: true, operatorCards: true,
+              // Child channel §7.1: this client shows managed children, their feed and their permission requests.
+              managedChildren: true,
               ...(referenceFolders?.length ? { referenceFolders } : {}),
               prepareReview: true,
               ...(isTauri() && { terminalResults: true }),
@@ -1250,6 +1259,16 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       });
     }
   }, [dispatch, extensions, shown.phase, shown.held, shown.sessionId, telegramSession]);
+  /**
+   * "Continue in terminal" for a stopped managed child (child channel §8): asks keryx for the vendor command
+   * that resumes the child's session and opens it in a terminal tab. Local app only; throws with the reason.
+   */
+  const continueChildInTerminal = useCallback(async (sessionId: string, runId: string, title: string): Promise<void> => {
+    if (remote || !isTauri()) throw new Error("A terminal tab opens only in the desktop app on this machine.");
+    const launch = readResumeCommand(await rpc<unknown>(CHILD_RESUME_COMMAND, { sessionId, runId }));
+    if (!launch) throw new Error("keryx did not give a command to resume this child.");
+    showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24));
+  }, [remote, rpc]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {
     challengeListeners.current.add(f);
     return () => void challengeListeners.current.delete(f);
@@ -1423,6 +1442,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       void refreshSessions();
     },
     runCommand,
+    continueChildInTerminal,
+    /** Whether "Continue in terminal" can open a tab here. */
+    canOpenChildTerminal: !remote && isTauri(),
     /** Show a `/delegate` run's terminal tab; false when it is closed (or not a terminal run). */
     focusDelegateTerminal: (runId: string): boolean => delegates.focus(runId),
     rpc,
