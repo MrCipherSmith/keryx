@@ -8,6 +8,8 @@ import {
   projectSessionSyncSettingsPath,
   syncedSessionAppendPath,
   syncedSessionPath,
+  syncedSessionVisibilityPath,
+  syncedSessionsListPath,
   syncedSessionsPath,
   type AppendRequest,
   type SessionLine,
@@ -171,6 +173,92 @@ describe("routes against the real Hub", () => {
     });
     expect(replaced).toMatchObject({ generation: 1, nextSeq: 1, contextVersion: 2 });
     expect(await client.getSession(id)).toMatchObject({ id, generation: 1, nextSeq: 1, ownerId: expect.any(String), visibility: "private" });
+  });
+});
+
+describe("list, visibility and delete", () => {
+  const create = (client: HubSyncClient, label: string) =>
+    client.createSession({ installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: label, projectPath: "/work/repo", meta: meta() });
+
+  test("listSessions pages with the cursor the Hub gave and sends the query in the route builder's form", async () => {
+    const client = clientWith();
+    const made = [await create(client, "list-a"), await create(client, "list-b"), await create(client, "list-c")].map((answer) => answer.session.id);
+    seen = [];
+    const first = await client.listSessions({ limit: 1 });
+    expect(first.sessions).toHaveLength(1);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(seen.map((entry) => `${entry.init.method} ${entry.url}`)).toEqual([`GET ${origin}${syncedSessionsListPath(projectId, { limit: 1 })}`]);
+
+    const ids: string[] = [];
+    for (let cursor: string | undefined; ; ) {
+      const page = await client.listSessions({ limit: 1, ...(cursor !== undefined ? { cursor } : {}) });
+      ids.push(...page.sessions.map((session) => session.id));
+      cursor = page.nextCursor;
+      if (cursor === undefined) break;
+    }
+    for (const id of made) expect(ids).toContain(id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    seen = [];
+    await client.listSessions();
+    expect(seen[0]!.url).toBe(`${origin}${syncedSessionsPath(projectId)}`);
+  });
+
+  test("setVisibility answers the session as the Hub now holds it", async () => {
+    const client = clientWith();
+    const { session } = await create(client, "visibility");
+    seen = [];
+    const shared = await client.setVisibility(session.id, "project");
+    expect(shared).toMatchObject({ id: session.id, visibility: "project" });
+    expect(seen.map((entry) => `${entry.init.method} ${entry.url}`)).toEqual([`POST ${origin}${syncedSessionVisibilityPath(projectId, session.id)}`]);
+    expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ visibility: "project" });
+    expect(await client.setVisibility(session.id, "private")).toMatchObject({ visibility: "private" });
+    expect(await client.getSession(session.id)).toMatchObject({ visibility: "private" });
+  });
+
+  test("deleteSession answers the tombstone, and a later read is a 410 with it", async () => {
+    const client = clientWith();
+    const { session } = await create(client, "delete");
+    seen = [];
+    const tombstone = await client.deleteSession(session.id);
+    expect(tombstone).toMatchObject({ id: session.id, projectId, deleted: true, deletedBy: "owner" });
+    expect(seen.map((entry) => `${entry.init.method} ${entry.url}`)).toEqual([`DELETE ${origin}${syncedSessionPath(projectId, session.id)}`]);
+    const refusal = (await caught(() => client.getSession(session.id))) as HubSyncRequestError;
+    expect(refusal).toMatchObject({ status: 410, code: "session-deleted" });
+  });
+
+  test("the three methods share the request path: no token sends nothing, a refusal is a request error, the token is in no error", async () => {
+    const calls = [
+      (client: HubSyncClient) => client.listSessions(),
+      (client: HubSyncClient) => client.setVisibility(randomUUID(), "project"),
+      (client: HubSyncClient) => client.deleteSession(randomUUID()),
+    ];
+    seen = [];
+    for (const call of calls) expect(await caught(() => call(clientWith(toHub, () => undefined)))).toBeInstanceOf(HubSyncTokenMissingError);
+    expect(seen).toEqual([]);
+
+    await calls[0]!(clientWith());
+    for (const call of calls.slice(1)) {
+      const refusal = (await caught(() => call(clientWith()))) as HubSyncRequestError;
+      expect(refusal).toMatchObject({ status: 404, code: "not-found" });
+      expect(textOf(refusal)).not.toContain(token);
+    }
+    expect(seen.map((entry) => entry.init.method)).toEqual(["GET", "POST", "DELETE"]);
+    for (const { init } of seen) {
+      expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
+      expect(init.redirect).toBe("error");
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  test("a list answer may be larger than an answer of counters; a delete answer that is not a tombstone is a transport error", async () => {
+    const list = JSON.stringify({ sessions: [] });
+    const large: HubSyncFetch = async () => new Response(`${list}${" ".repeat(2 * HUB_SYNC_MAX_ANSWER_BYTES)}`, { status: 200 });
+    expect(await clientWith(large).listSessions()).toEqual({ sessions: [] });
+    const notATombstone: HubSyncFetch = async () => new Response(JSON.stringify({ tombstone: { id: "s", deleted: true, deletedAt: "yesterday" } }), { status: 200 });
+    const error = await caught(() => clientWith(notATombstone).deleteSession("s"));
+    expect(error).toBeInstanceOf(HubSyncTransportError);
+    expect((error as HubSyncTransportError).reason).toBe("invalid-response");
   });
 });
 

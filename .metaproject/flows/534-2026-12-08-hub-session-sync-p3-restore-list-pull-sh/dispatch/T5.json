@@ -1,0 +1,92 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T5",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Hub client list, visibility and delete methods; hub-library module (list, share, forget, id resolution, reasons)",
+    "description": "Client-side read and owner operations on sessions stored on the Team Hub, as modules with injected transport. Wire contract: docs/requirements/hub-session-sync/protocol.md and src/hub/session-sync/contract.ts (do not change either; the Hub is read as it is). Finish line: (1) `HubSyncClient` in src/session/sync/hub-client.ts gains `listSessions(query?: ListSyncedSessionsQuery): Promise<ListSyncedSessionsResponse>`, `setVisibility(sessionId, visibility): Promise<SyncedSession>` and `deleteSession(sessionId): Promise<SessionTombstone>`, built with the contract's route builders and the same request path as the existing methods (token getter, timeout, answer cap, error classes); tests for them are added to src/session/sync/hub-client.test.ts against the real in-process Hub. (2) A new module src/session/sync/hub-library.ts exports: `listHubSessions(env)` which pages `listSessions` until the Hub reports no `nextCursor`, with a bounded number of pages (state the bound and return a `truncated` flag when it is hit, never loop forever), and returns rows carrying the Hub session id, title, owner label, whether the caller is the owner (the caller's principal id is not known to the client: decide ownership by what the Hub answers — expose `ownerLabel` and `ownerId` and do not invent an `own` flag unless you can derive it soundly, e.g. from origin.installationId equal to this installation), visibility, origin machine label, origin project path, origin installation id and local session id, synced time, git state, generation and line count; `shareHubSession(env, hubSessionId, visibility)`; `forgetHubSession(env, hubSessionId)`; `resolveHubSessionId(cwd, dataDir, idOrPrefix)` which maps a local session id or unique prefix of the current checkout to the Hub session id in its sync state and otherwise returns the argument unchanged as a Hub session id (say which of the two it was; an ambiguous prefix is an error); and one function that maps `HubSyncRequestError`, `HubSyncTransportError` and `HubSyncTokenMissingError` to a closed set of reasons with a message a person can act on (at least: token-missing, token-rejected, access-denied, project-scope-denied, not-found (the message must not say whether the session exists: 'not found or not shared with you'), not-owner, session-deleted, hub-unreachable, hub-busy, invalid-response, and a fallback that carries the Hub's code). The `env` argument carries `{ binding: { url, projectId, tokenEnv }, env: Record<string,string|undefined>, fetch?, timeoutSignal? }` or an equivalent shape; the token is read from `env[binding.tokenEnv]` at request time and is never returned, logged or put in a message. After a successful `forgetHubSession` for a session that has a local sync state, the caller must be able to record the stop: export a function that, given the session directory and data directory, writes the `session-deleted` stop into the sync state (`writeSessionSyncStop`) and removes the outbox entry, so that nothing is sent for that session again; test that a later turn-completed signal writes no outbox entry and causes no request for it (see how src/session/sync/sender.test.ts proves the same for a deletion the uploader observed). (3) Tests in a new file src/session/sync/hub-library.test.ts use the real in-process Hub with two people (`syncWorld` and `createSyncHarness` in the test-support files; add a second signed-in person and token to the world the way src/hub/session-sync/authorization.http.test.ts or sync-integration.test.ts does) and prove: a private session of person A is absent from B's list and B's `shareHubSession`/`forgetHubSession` on it answer `not-found`; after A shares it with the project it is in B's list and B's share attempt answers `not-owner`; after A makes it private it is absent again; paging returns every session when there are more than one page (use a small `limit`); `forgetHubSession` leaves a tombstone (a later read answers `session-deleted` for the owner) and the local session files are byte-equal before and after apart from the sync state; a missing token makes no request; a Hub that does not answer maps to `hub-unreachable`; the token value appears in no returned message. Export the new public functions from src/session/sync/index.ts if that file is the module's index for other zones (read it first).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC5: (spec AC-12) Against a real in-process Hub with two people: a private session of the first is absent from the second's `keryx sessions list --hub` and its pull is refused with a message that does not say whether it exists; after `keryx sessions share <id> --project` by the owner it is listed for the second and the second restores it; after `keryx sessions share <id> --private` it is absent again and its pull is refused; a share by the second person is refused as not the owner. [verify: exec `bun test src/commands/sessions-hub.test.ts`]",
+    "AC7: `keryx sessions list --hub` prints one row per stored session visible to the caller for the connected project with owner, visibility, origin machine label, synced time and git state, pages until the Hub reports no further page, and has a `--json` form; `keryx sessions pull <hub-session-id> [--into <path>]` prints the new local session identifier; `keryx sessions forget <id>` deletes the Hub copy only after confirmation, leaves the local session files unchanged, records the session as stopped and removes its outbox entry so that nothing is sent for it again; each command exits non-zero with a reason when the checkout is not connected, the token is missing or refused, or the Hub refuses; the token value appears in no output; every new subcommand is named in the CLI reference and in the command help. [verify: exec `bun test src/commands/sessions-hub.test.ts src/cli-reference-coverage.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T5.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "docs/requirements/hub-session-sync/protocol.md",
+    "src/hub/session-sync/contract.ts",
+    "src/session/sync/hub-client.ts",
+    "src/session/sync/hub-client.test.ts",
+    "src/session/sync/sender.test-support.ts",
+    "src/hub/session-sync/hub-harness.test-support.ts",
+    "src/session/sync/state.ts",
+    "src/session/sync/outbox.ts",
+    "src/session/sync/sender.ts",
+    "src/session/sync/index.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/session/sync/hub-client.ts, src/session/sync/hub-client.test.ts, src/session/sync/hub-library.ts (new), src/session/sync/hub-library.test.ts (new), src/session/sync/index.ts, and src/session/sync/sender.test-support.ts only to add a second person to the test world without changing what existing tests see. This task delivers the module level of AC5 and AC7; the commands that print are task T9.",
+    "Targeted tests: bun test src/session/sync/hub-client.test.ts src/session/sync/hub-library.test.ts src/session/sync/sender.test.ts src/lib/import-policy.live.test.ts"
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T06:53:08.458Z",
+    "created_by": "flow-orchestrator"
+  }
+}

@@ -31,6 +31,12 @@ the Hub web application into the Telegram topic of a session that has a stored
 copy. No run against real Telegram was made: the Telegram side is verified
 against the in-process fake Bot API only. See specification section 9.3.
 
+Phase P3 (restore) is implemented in a pull request into the package branch
+`docs/hub-session-sync`; it is not released. It delivers restore (AC-8 to AC-12
+and AC-30) and the `keryx hub status` sentence of AC-26 that the paragraph above
+assigns to P3. What it decided where the specification was silent and what it
+did not verify is in specification section 7.3.
+
 Phase P5 (Web Push) is implemented in a pull request into the package branch; it
 is not merged and not released. It delivers AC-21, AC-22 and AC-23: the Hub's
 own key pair and the subscription routes (`/hub/v1/push`, see protocol.md), the
@@ -95,6 +101,13 @@ restored session is indistinguishable from a native one to the rest of the
 product. AC-9 is run per native provider adapter and records which case of
 specification section 5.5 applies; a provider that rejects a tool-bearing
 history without replay data gets the plain-text conversion.
+
+P3 status: delivered in a pull request into `docs/hub-session-sync`, not
+released. It covers AC-8 to AC-12 and AC-30, and it carries the `keryx hub
+status` sentence of AC-26 (the `syncedHistory` key of its JSON document). The
+choices made where the specification was silent, and the list of what was not
+verified (no live Hub, no real provider endpoint, no native desktop window), are
+in specification section 7.3.
 
 **P4.** Reuse the existing session, transcript and live-shell views. New work
 is the library list, visibility control, mobile layouts and the two static

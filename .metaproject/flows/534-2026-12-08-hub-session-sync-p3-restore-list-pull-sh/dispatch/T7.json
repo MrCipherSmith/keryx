@@ -1,0 +1,91 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T7",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Uploader sends restoredFrom for a restored session",
+    "description": "Specification 5.4.6 and AC-30: a restored session in a checkout with sync on becomes a NEW synced session that references the one it was restored from. Task T6 added `SessionSummary.restoredFrom` (Hub address, Hub session id, generation, seq and more) to the session store and made restore create a session without a sync state, so the uploader already creates a new Hub session for it. What is missing: the upload metadata never carries `restoredFrom`. The Hub accepts `meta.restoredFrom { hubSessionId, generation, seq }` (protocol.md, table `meta`; src/hub/session-sync/requests.ts) and `meta` replaces the client fields as a whole on every append and replace, so the field must be sent on every upload of that session, not only on create. Finish line: (1) `UploadSummary` in src/session/sync/upload-serializer.ts carries `restoredFrom?: { hubSessionId, generation, seq }` read from the summary's `restoredFrom` — only these three fields; the Hub address, the origin machine label, the origin project path, the recorded git state, the repository-mismatch record and the pending-note flag are NOT uploaded (the summary allowlist of the serializer stays an allowlist). (2) `metaOf` in src/session/sync/upload-plan.ts puts it into `SyncedSessionMeta.restoredFrom`, respecting the bounds of protocol.md (id 1 to 200 characters, counts are non-negative safe integers); a malformed local value is left out, it never blocks the upload. (3) Tests first: in src/session/sync/upload-plan.test.ts and upload-serializer.test.ts, a summary with `restoredFrom` yields the three fields in `meta` on create, append and replace requests, a session without it sends no `restoredFrom` key, and none of the other `restoredFrom` fields nor the Hub address appears anywhere in the upload. In src/session/sync/restore-integration.test.ts add the AC6 case on the real in-process Hub with two installations: installation 1 uploads a session; installation 2 restores it into a checkout with session sync on and uploads the restored session through the real uploader (`uploadSession` or the sender, as the existing integration tests do); assert a second Hub session exists with its own id, its origin installation is installation 2, its record carries `restoredFrom` equal to the first session's id, generation and seq at restore time; the first Hub session's record, archive and context are deep-equal before and after; a second upload of the restored session after one more local turn still carries `restoredFrom`.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC6: (spec AC-30) A restored session in a checkout with session sync on is uploaded as a new Hub session, with its own identifier and the restoring installation as its origin, whose record carries `restoredFrom` with the Hub session identifier, generation and `seq` it was restored from; the session it was restored from is unchanged by that upload. [verify: exec `bun test src/session/sync/restore-integration.test.ts src/session/sync/upload-plan.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T7.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "docs/requirements/hub-session-sync/protocol.md",
+    "src/session/sync/upload-serializer.ts",
+    "src/session/sync/upload-plan.ts",
+    "src/session/sync/upload-plan.test.ts",
+    "src/session/sync/uploader.ts",
+    "src/session/sync/restore.ts",
+    "src/session/sync/restore-integration.test.ts",
+    "src/session/store.ts",
+    "src/hub/session-sync/contract.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T7.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/session/sync/upload-serializer.ts (the summary part only), src/session/sync/upload-plan.ts, src/session/sync/upload-plan.test.ts, src/session/sync/upload-serializer.test.ts, src/session/sync/restore-integration.test.ts (add cases; do not weaken existing ones). Nothing under src/hub, nothing in src/session/store.ts.",
+    "Targeted tests: bun test src/session/sync/upload-plan.test.ts src/session/sync/upload-serializer.test.ts src/session/sync/restore-integration.test.ts src/session/sync/uploader.test.ts src/session/sync/sync-integration.test.ts",
+    "Two other workers run at the same time: one edits src/harness/provider, src/session/restored-history.ts and src/commands/agent.ts; one edits src/commands/sessions*.ts and docs/docs/cli-reference.md. Stay out of those files."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T07:16:01.005Z",
+    "created_by": "flow-orchestrator"
+  }
+}

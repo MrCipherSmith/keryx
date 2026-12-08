@@ -150,6 +150,47 @@ describe("metadata strings are clipped to the protocol's bounds", () => {
   });
 });
 
+describe("restoredFrom in the metadata (AC6)", () => {
+  const ORIGIN = { hubSessionId: "hub-session-origin", generation: 2, seq: 14 };
+  const restoredUpload = (restoredFrom: unknown): UploadMaterial =>
+    materialOf(uploadOf(lines(4), lines(2), { restoredFrom } as Partial<UploadSummary>), ROOMY, undefined, NOW);
+
+  test("create, append and replace requests all carry the three fields in meta", () => {
+    const m = restoredUpload(ORIGIN);
+    expect(createRequestOf(m, INSTALLATION, "label").meta.restoredFrom).toEqual(ORIGIN);
+    expect(appendOf(nextStep(m, fresh(), INSTALLATION)).meta?.restoredFrom).toEqual(ORIGIN);
+    // An acknowledged prefix that is not the local one: the plan is a replace.
+    const stale = fresh({ generation: 1, seq: 2, prefixDigest: "f".repeat(64), contextVersion: 1, contextDigest: "x", uploadComplete: true });
+    expect(replaceOf(nextStep(m, stale, INSTALLATION)).meta?.restoredFrom).toEqual(ORIGIN);
+  });
+
+  test("a session without it sends no restoredFrom key", () => {
+    const m = material(lines(2));
+    expect("restoredFrom" in metaOf(m.upload, undefined, NOW)).toBe(false);
+    expect("restoredFrom" in createRequestOf(m, INSTALLATION, "label").meta).toBe(false);
+    expect("restoredFrom" in (appendOf(nextStep(m, fresh(), INSTALLATION)).meta ?? {})).toBe(false);
+  });
+
+  test("a value the protocol would refuse is left out and the rest of the metadata is unchanged", () => {
+    const plain = metaOf(uploadOf(lines(1)), undefined, NOW);
+    const bad = [
+      { ...ORIGIN, hubSessionId: "" }, { ...ORIGIN, hubSessionId: "h".repeat(201) }, { ...ORIGIN, generation: -1 },
+      { ...ORIGIN, generation: 1.5 }, { ...ORIGIN, seq: Number.MAX_SAFE_INTEGER + 1 }, { ...ORIGIN, seq: "3" }, null, "text", {},
+    ];
+    for (const value of bad) {
+      expect({ value, meta: metaOf(uploadOf(lines(1), lines(1), { restoredFrom: value } as Partial<UploadSummary>), undefined, NOW) }).toEqual({ value, meta: plain });
+    }
+    expect(restoredUpload({ ...ORIGIN, hubSessionId: "h".repeat(200) }).meta.restoredFrom?.hubSessionId).toHaveLength(200);
+  });
+
+  test("nothing but the three fields is copied, even when the summary holds more", () => {
+    const m = restoredUpload({ ...ORIGIN, hubUrl: "https://hub.example.test", originMachineLabel: "origin-laptop-label" });
+    expect(m.meta.restoredFrom).toEqual(ORIGIN);
+    expect(JSON.stringify(m.meta)).not.toContain("origin-laptop-label");
+    expect(JSON.stringify(m.meta)).not.toContain("hub.example.test");
+  });
+});
+
 // ── Sizes and limits ────────────────────────────────────────────────────────
 
 describe("fitCount", () => {

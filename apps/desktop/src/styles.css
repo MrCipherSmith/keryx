@@ -273,6 +273,13 @@ button { font: inherit; }
 .session-item-mark.is-waiting { color: var(--warn); }
 .session-item.is-released .session-item-title { color: var(--fg-muted); }
 .sidebar-empty { padding: var(--sp-3) var(--sp-2); color: var(--fg-muted); font-size: var(--fs-sm); line-height: 1.45; }
+.hub-sessions { position: relative; }
+.hub-sessions-refresh { position: absolute; right: 4px; top: 6px; width: 20px; height: 20px; color: var(--fg-subtle); }
+.hub-sessions-line { margin: 0; padding: 4px var(--sp-2) 6px; color: var(--fg-muted); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.hub-session-item { flex-wrap: wrap; row-gap: 1px; }
+.hub-session-meta { flex: 0 0 100%; font-size: var(--fs-xs); color: var(--fg-subtle); }
+.hub-session-shared { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--fg-muted); }
+.hub-session-note { margin: 0; padding: 0 var(--sp-2) 6px; color: var(--danger); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
 .sidebar-float { position: absolute; inset: 0; z-index: 20; background: var(--bg-overlay); animation: fade-in var(--dur) ease-out; }
 .sidebar-float.is-hover { background: transparent; pointer-events: none; }
 .sidebar-float-panel { height: 100%; width: max-content; pointer-events: auto; }

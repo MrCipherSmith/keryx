@@ -1,4 +1,4 @@
-import { renameSession, recordRemoteOn, recordRemoteOff } from "./store";
+import { clearRestoreNotePending, readSessionRestoredFrom, renameSession, recordRemoteOn, recordRemoteOff } from "./store";
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,6 +30,69 @@ test("titleFromPrompt and shortSessionId", () => {
   expect(titleFromPrompt("  hello   world  ")).toBe("hello world");
   expect(titleFromPrompt("x".repeat(80)).endsWith("…")).toBe(true);
   expect(shortSessionId("019f8070-95f5-7422-9bde-8862e9f685af")).toHaveLength(8);
+});
+
+test("titleFromPrompt takes control and format characters out of a title, and leaves ordinary text as it was", () => {
+  const dirty = "x\u001b[2J\u001b]0;owned\u0007‮ tail next​";
+  expect(titleFromPrompt(dirty)).toBe("x [2J ]0;owned tail next");
+  expect(titleFromPrompt(`${"\u001b[31m".repeat(40)}end`)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  expect(titleFromPrompt("\u001b\u009b\u0008‮")).toBe("Untitled session");
+  // Ordinary text: the same titles as before, cut at the same place.
+  expect(titleFromPrompt("Fix the login bug — día 2 🚀")).toBe("Fix the login bug — día 2 🚀");
+  expect(titleFromPrompt("line one\n\tline two")).toBe("line one line two");
+  expect(titleFromPrompt("x".repeat(60))).toBe("x".repeat(60));
+  expect(titleFromPrompt("x".repeat(61))).toBe(`${"x".repeat(57)}…`);
+  // A character of two code units at the cut is left out whole, never halved.
+  expect(titleFromPrompt(`${"x".repeat(56)}🚀${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
+});
+
+test("titleFromPrompt keeps a joiner between two visible characters: joined emoji and words written with one are unchanged", () => {
+  const family = "\u{1f468}‍\u{1f469}‍\u{1f467}";
+  const rainbowFlag = "\u{1f3f3}️‍\u{1f308}";
+  // Persian "mikhaham", written with a zero-width non-joiner, and a Devanagari conjunct held apart by a zero-width joiner.
+  const persian = "می‌خواهم";
+  const devanagari = "क्‍ष";
+  for (const text of [family, rainbowFlag, persian, devanagari, `family plan ${family} for the trip`, `pride ${rainbowFlag} banner`]) {
+    expect(titleFromPrompt(text)).toBe(text);
+  }
+});
+
+test("titleFromPrompt takes out a joiner with nothing visible on one side of it, and every other format character", () => {
+  // Joiners alone are no title.
+  expect(titleFromPrompt("‍")).toBe("Untitled session");
+  expect(titleFromPrompt("‌‍‍ ‌")).toBe("Untitled session");
+  // At either end, doubled, or beside a character that is itself taken out.
+  expect(titleFromPrompt("‍ab‌")).toBe("ab");
+  expect(titleFromPrompt("a‍‍b")).toBe("a b");
+  expect(titleFromPrompt("a ‍ b")).toBe("a b");
+  expect(titleFromPrompt("a\u001b‍b")).toBe("a b");
+  expect(titleFromPrompt("a‍‮b")).toBe("a b");
+  // ESC, BEL, a direction override, an isolate, a byte order mark, a soft hyphen, a zero-width space, a tag character.
+  const hostile = "a\u001bb\u0007c‮d⁦e﻿f­g​h\u{e0041}i j k";
+  expect(titleFromPrompt(hostile)).toBe("a b c d e f g h i j k");
+  // A joiner that stays does not shield what stands beside it.
+  const mixed = titleFromPrompt("x‍y‮‍⁦z‌w");
+  expect(mixed).toBe("x‍y z‌w");
+  expect(mixed.replace(/[‌‍]/g, "")).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  // A cut never leaves a joiner hanging in front of the ellipsis.
+  expect(titleFromPrompt(`${"x".repeat(56)}‍${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
+});
+
+test("a title the store derives from the first line holds no control or format characters, when stored and when repaired", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-title-"));
+  try {
+    const first = { role: "user" as const, content: "deploy\u001b[2J\u0007 the‮ fix", provenance: "project" as const };
+    const fresh = persistHistory(createSession({ cwd: proj, dataDir }), [first]);
+    expect(fresh.summary.title).toBe("deploy [2J the fix");
+    // A title taken from an injected note is derived again, from the same line.
+    const delegated = persistHistory(createSession({ cwd: proj, dataDir, title: "[delegate x" }), [first]);
+    expect(delegated.summary.title).toBe("deploy [2J the fix");
+    for (const listed of listSessions(proj, dataDir)) expect(listed.title).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });
 
 test("projectKeyFromPath is stable and isolates different roots", () => {
@@ -785,6 +848,170 @@ test("WI-5: context and archive retain timestamp paths but redact neighboring ph
       expect(history[0]?.content).not.toContain(phone);
       expect(history[1]?.toolCalls?.[0]?.arguments).toBe(JSON.stringify({ path: artifact }));
     }
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+// ── Flow 534: where a restored session came from, and the two line flags ─────
+
+const RESTORED_FROM = {
+  hubUrl: "https://hub.example.test",
+  hubSessionId: "hub-session-1",
+  generation: 2,
+  seq: 7,
+  originMachineLabel: "origin-machine",
+  originProjectPath: "/work/origin",
+  git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: true },
+  restoredAt: "2026-12-08T10:00:00.000Z",
+  withheldOutputs: 1,
+  repositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/team/other", confirmedAt: "2026-12-08T10:00:01.000Z" },
+  notePending: true as const,
+};
+
+test("flow 534: restoredFrom given to createSession survives persistHistory, renameSession, a remote record and a compaction", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-from-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir, title: "restored", restoredFrom: RESTORED_FROM });
+    expect(created.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(findSession(proj, created.summary.id, dataDir)?.restoredFrom).toEqual(RESTORED_FROM);
+
+    // A stale handle without the field: the store reads the summary on disk, so the field stays.
+    const { restoredFrom: _dropped, ...withoutField } = created.summary;
+    const stale = { dir: created.dir, summary: withoutField };
+    const persisted = persistHistory(stale, [{ role: "user", content: "hello" }]);
+    expect(persisted.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(renameSession(stale, "renamed").summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(recordRemoteOn(stale, "topic").summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(persistCompacted(persisted, [{ role: "user", content: "hello" }], [{ role: "user", content: "hello" }]).handle.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(findSession(proj, created.summary.id, dataDir)?.restoredFrom).toEqual(RESTORED_FROM);
+    expect(readSessionRestoredFrom(created.dir)).toEqual(RESTORED_FROM);
+    // A session that was never restored has no such record.
+    const plain = createSession({ cwd: proj, dataDir });
+    expect("restoredFrom" in plain.summary).toBe(false);
+    expect(readSessionRestoredFrom(plain.dir)).toBeUndefined();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("flow 534: clearRestoreNotePending removes only the pending flag and leaves the history files as they were", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-note-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir, title: "restored", restoredFrom: RESTORED_FROM });
+    const persisted = persistHistory(created, [{ role: "user", content: "kept" }], { archive: [{ role: "user", content: "older" }, { role: "user", content: "kept" }] });
+    const historyBytes = (): string[] => ["context.jsonl", "archive.jsonl", "transcript.jsonl"].map((name) => readFileSync(path.join(created.dir, name), "utf8"));
+    const before = historyBytes();
+
+    expect(clearRestoreNotePending(created.dir)).toBe(true);
+
+    const { notePending: _pending, ...withoutPending } = RESTORED_FROM;
+    const after = findSession(proj, created.summary.id, dataDir);
+    expect(after?.restoredFrom).toEqual(withoutPending);
+    expect(after?.updatedAt).toBe(persisted.summary.updatedAt);
+    expect(after?.title).toBe("restored");
+    expect(historyBytes()).toEqual(before);
+    expect(loadContext(proj, created.summary.id, dataDir).map((m) => m.content)).toEqual(["kept"]);
+    expect(loadArchive(proj, created.summary.id, dataDir).map((m) => m.content)).toEqual(["older", "kept"]);
+    // Nothing pending any more: a second call changes nothing and says so.
+    expect(clearRestoreNotePending(created.dir)).toBe(false);
+    // A session that was never restored has nothing to clear.
+    expect(clearRestoreNotePending(createSession({ cwd: proj, dataDir }).dir)).toBe(false);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("flow 534: a malformed restoredFrom reads as absent and never makes the summary unreadable", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-bad-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir, title: "bad origin" });
+    const summaryPath = path.join(created.dir, "summary.json");
+    const raw = JSON.parse(readFileSync(summaryPath, "utf8")) as Record<string, unknown>;
+    const withOrigin = (restoredFrom: unknown): void => writeFileSync(summaryPath, JSON.stringify({ ...raw, restoredFrom }));
+    const read = () => findSession(proj, created.summary.id, dataDir);
+
+    const malformed: unknown[] = [
+      "hub-session-1",
+      42,
+      null,
+      [],
+      { ...RESTORED_FROM, hubUrl: 7 },
+      { ...RESTORED_FROM, hubSessionId: "" },
+      { ...RESTORED_FROM, generation: "2" },
+      { ...RESTORED_FROM, generation: -1 },
+      { ...RESTORED_FROM, seq: 1.5 },
+      { ...RESTORED_FROM, originMachineLabel: 9 },
+      { ...RESTORED_FROM, originProjectPath: {} },
+      { ...RESTORED_FROM, git: "trunk" },
+      { ...RESTORED_FROM, git: { ...RESTORED_FROM.git, dirty: "yes" } },
+      { ...RESTORED_FROM, git: { ...RESTORED_FROM.git, branch: 3 } },
+      { ...RESTORED_FROM, restoredAt: 12 },
+      { ...RESTORED_FROM, withheldOutputs: "1" },
+    ];
+    for (const [index, value] of malformed.entries()) {
+      withOrigin(value);
+      const found = read();
+      expect({ index, title: found?.title, restoredFrom: found?.restoredFrom }).toEqual({ index, title: "bad origin", restoredFrom: undefined });
+    }
+
+    // A malformed part that is optional is dropped alone, and so is a key nobody defined; the record itself stays.
+    const { repositoryMismatch: _mismatch, notePending: _pending, ...required } = RESTORED_FROM;
+    withOrigin({ ...RESTORED_FROM, repositoryMismatch: { recorded: "a", current: 5, confirmedAt: "now" }, notePending: "yes", futureField: "x" });
+    expect(read()?.restoredFrom).toEqual(required);
+    withOrigin(RESTORED_FROM);
+    expect(read()?.restoredFrom).toEqual(RESTORED_FROM);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("flow 534: the restored and outputWithheld line flags survive a load-then-persist round trip; any value but true is dropped", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-flags-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir });
+    const history = [
+      { role: "user" as const, content: "first", restored: true as const },
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "c1", name: "shell_exec", arguments: "{}" }], restored: true as const },
+      { role: "tool" as const, content: "preview", toolCallId: "c1", restored: true as const, outputWithheld: true as const },
+      { role: "user" as const, content: "typed after the restore" },
+    ];
+    const flags = (messages: readonly { restored?: true; outputWithheld?: true }[]): unknown[] =>
+      messages.map((m) => ({ restored: m.restored, outputWithheld: m.outputWithheld }));
+    const expected = [
+      { restored: true, outputWithheld: undefined },
+      { restored: true, outputWithheld: undefined },
+      { restored: true, outputWithheld: true },
+      { restored: undefined, outputWithheld: undefined },
+    ];
+
+    let handle = persistHistory(created, history, { archive: history });
+    const loaded = loadContext(proj, created.summary.id, dataDir);
+    expect(flags(loaded)).toEqual(expected);
+    expect(flags(loadArchive(proj, created.summary.id, dataDir))).toEqual(expected);
+    expect(Object.keys(loaded[3] ?? {})).not.toContain("restored");
+    expect(Object.keys(loaded[0] ?? {})).not.toContain("outputWithheld");
+
+    handle = persistHistory(handle, loaded, { archive: loaded });
+    expect(flags(loadContext(proj, created.summary.id, dataDir))).toEqual(expected);
+    expect(readFileSync(path.join(handle.dir, "transcript.jsonl"), "utf8").split("\n")[2]).toContain('"outputWithheld":true');
+
+    // A file edited by hand: only the literal `true` is a flag.
+    const stored = readFileSync(path.join(handle.dir, "context.jsonl"), "utf8").replaceAll('"restored":true', '"restored":"yes"').replaceAll('"outputWithheld":true', '"outputWithheld":1');
+    expect(stored).toContain('"restored":"yes"');
+    const edited = createSession({ cwd: proj, dataDir });
+    writeFileSync(path.join(edited.dir, "context.jsonl"), stored);
+    const reread = loadContext(proj, edited.summary.id, dataDir);
+    expect(reread).toHaveLength(4);
+    expect(flags(reread)).toEqual(expected.map(() => ({ restored: undefined, outputWithheld: undefined })));
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(proj, { recursive: true, force: true });

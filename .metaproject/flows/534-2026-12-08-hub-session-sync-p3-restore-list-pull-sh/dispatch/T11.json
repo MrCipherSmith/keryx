@@ -1,0 +1,95 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T11",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Shell pickers: a From Hub group in the full-screen and the readline shell",
+    "description": "Specification 5.4.2 and plan.md sections 'Pickers' and 'State x event matrix' (read both; the matrix is the list of cells to cover). What exists: src/session/sync/hub-library.ts exports `listHubSessions(target, options) -> { rows: HubSessionRow[], truncated, pages }`, `HubSessionRow` (id, title, ownerLabel, visibility, machineLabel, projectPath, syncedAt, git, lineCount, localSessionId, fromThisInstallation), `describeHubFailure(error, { tokenEnv })`, `localSessionDirsOfHubSession`; src/session/sync/restore.ts exports `restoreHubSession(input)` returning `{ kind: 'restored', session, sessionDir, comparison, ... }` or `{ kind: 'refused', reason, message }` and taking a `confirmRepositoryMismatch(question)` callback; src/commands/sessions-hub.ts (task T9) shows how a command builds the Hub target from the checkout binding (`hubBindingResolver` or its equivalent) — reuse that construction, do not write a second one; if it is private to that module, export it from src/session/sync or lift it into hub-picker.ts and make sessions-hub.ts use it. Full-screen shell today: `/resume` and `/sessions` at about src/tui/tui-shell.ts:10243 call `resumeSessionInteractive(target?)` (about 8243); the rows come from `sessionPickerOptions` (about 4236); the modal is `pickSessionInTui` (about 4285) over `mountFilterList`, which is flat and synchronous. Readline shell today: it has NO session picker; `READLINE_AGENT_COMMANDS` (src/commands/shell.ts about 311-353) omits /resume and /sessions; a session switch goes through `switchNewSession` / `performSessionSwitch`. Finish line: (1) src/session/sync/hub-picker.ts holds everything both shells share, with the Hub transport, binding resolver, environment, clock and git collector passed in: `loadHubPickerGroup(input) -> { kind: 'rows', rows, truncated } | { kind: 'empty' } | { kind: 'unavailable', reason, message }` with a bounded wait (an injectable timeout; a late answer is dropped), where a Hub session whose origin is this installation AND whose local session directory still exists is left out of `rows` (it is offered as the local session), and a row label holds title, owner, origin machine label, synced time and visibility with control characters stripped and lengths bounded (the values come from the Hub); `restoreFromPicker(input) -> { kind: 'opened', sessionId, sessionDir } | { kind: 'declined' } | { kind: 'refused', reason, message }` which calls `restoreHubSession` with the caller's confirmation callback. It never throws to the shell: not connected, token missing, token refused and no answer each become `unavailable` with one line a person can act on. (2) Full-screen shell: a small module src/tui/hub-session-picker.ts turns local picker options plus the group into the flat option list the modal takes: local rows first, then one non-selectable (or inert when chosen) heading row 'From Hub', then the Hub rows or the single reason/empty line; and maps a chosen option back to 'local session X' or 'Hub session Y'. src/tui/tui-shell.ts gets only: the call that loads the group before the modal opens, the call that merges the rows, and on a Hub choice the call to `restoreFromPicker` with the shell's existing choice prompt as the confirmation, then `resumeSessionInteractive` on the new session id. (3) Readline shell: a module src/commands/shell-hub-sessions.ts implements `/sessions` for the readline shell: prints the local sessions of the checkout and the 'From Hub' group as one numbered list (or the reason line), reads one line (number, empty to cancel) through an injected prompt function, and for a Hub row restores (asking y/N on a repository mismatch through the same injected prompt, naming both repositories) and returns the session to switch to; src/commands/shell.ts gets only the registration of `/sessions` for the readline shell and the call, switching through the existing `performSessionSwitch`. Choosing a local row switches to it the same way. (4) Tests first and seen red. src/session/sync/hub-picker.test.ts against the real in-process Hub (helpers of src/session/sync/restore-integration.test.ts and sender.test-support.ts, `addGuest` for a second person): loaded rows hold only sessions the caller may see; an own session that is still local is absent from the rows while the same session after its local directory is removed is present; empty Hub -> `empty`; not connected, token missing, token refused, Hub not answering (and the bounded wait elapsing) -> `unavailable` each with its own reason and no throw; a hostile title with control characters and an over-long machine label are neutralized in the label; `restoreFromPicker` restores and returns the new session; on a repository mismatch the confirmation is called with both repositories BEFORE any session exists in the target store, declined -> `declined` and no session directory, confirmed -> opened; a refused restore returns the reason and creates nothing. src/tui/hub-session-picker.test.ts: the merged list order, the heading row, the reason row, the empty row, that the heading and reason rows cannot be opened as a session, and the mapping back. src/commands/shell-hub-sessions.test.ts: drives the readline handler with a scripted prompt and a captured output against the real in-process Hub: the printed list shows the 'From Hub' group, typing the number of a Hub row restores it and returns that session, a local row returns the local session, the unavailable case prints the reason and still lets a local row be chosen, a mismatch asks before creating and 'n' creates nothing, cancel returns nothing. Say plainly per surface which call site in src/tui/tui-shell.ts and src/commands/shell.ts no behaviour test of yours reaches.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC9: In the readline shell and in the full-screen shell the session picker shows a \"From Hub\" group with the stored sessions the caller may see; choosing a row restores the session and the shell continues in it; a session of this installation that is already local is offered as the local session and not restored again; when the checkout is not connected, the token is missing or the Hub does not answer, the group shows one line with the reason and the local sessions stay usable; a repository mismatch asks for confirmation before anything is created. [verify: exec `bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T11.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "src/session/sync/hub-library.ts",
+    "src/session/sync/restore.ts",
+    "src/session/sync/restore-integration.test.ts",
+    "src/session/sync/sender.test-support.ts",
+    "src/commands/sessions-hub.ts",
+    "src/tui/filter-list.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T11.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/session/sync/hub-picker.ts (new), src/session/sync/hub-picker.test.ts (new), src/session/sync/index.ts, src/tui/hub-session-picker.ts (new), src/tui/hub-session-picker.test.ts (new), src/commands/shell-hub-sessions.ts (new), src/commands/shell-hub-sessions.test.ts (new), src/tui/tui-shell.ts and src/commands/shell.ts (calls, imports and the readline command registration only), src/commands/sessions-hub.ts only to share the Hub target construction, docs/docs/cli-reference.md or the shell command help table only where a test requires `/sessions` for the readline shell to be documented.",
+    "Targeted tests: bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts src/commands/sessions-hub.test.ts src/shell-source-audits.test.ts src/lib/import-policy.live.test.ts src/cli-reference-coverage.test.ts",
+    "src/commands/shell.ts and src/tui/tui-shell.ts are very large: read only the regions you need with offset and limit, found through `keryx ctx rg`.",
+    "Touching src/tui/tui-shell.ts, src/commands/shell.ts or a slash-command table makes the native command coverage inventory stale: do NOT regenerate it (a later task does); report which command tables you touched. If registering `/sessions` for the readline shell requires entries in other inventories (help groups, command catalog, coverage variants), make the smallest set that keeps `bun test src/commands/shell-commands.test.ts` and the catalog tests you find passing, and list them.",
+    "Another worker edits src/acp/** and apps/desktop/** at the same time; do not touch them.",
+    "Run `bunx eslint` on every file you changed and open each must_read rule file of the resolved context before citing it.",
+    "The connection check is already shared: `connectHubLibrary({ project, env, resolveBinding, fetch?, timeoutSignal? })` in src/session/sync/hub-library.ts returns `{ binding, target }` or `{ reason: binding-unreadable | not-connected | token-missing, message }` and makes no request; the real resolver is `hubBindingResolver()` from src/session/sync/sender.ts. Use these; do not write another and do not change src/commands/sessions-hub.ts.",
+    "Additional item from the task that just finished (origin note, commit on HEAD): `runAgentTurn` in src/commands/agent.ts adds the origin note of a restored session through `addRestoreOriginNote` (src/session/sync/restore-note.ts), but the readline shell chat mode (src/commands/shell.ts about 1259-1295) builds its own request from the history and never calls `runAgentTurn`, so a restored session continued in chat mode gets no note. Make chat mode add the note the same way, once, before the person message (one call of the existing exported function; read its signature and src/commands/agent.restore-note.test.ts first). If the chat-mode request builder can be reached by a behaviour test, add one; otherwise say plainly that this call site is not covered. Do not edit src/commands/agent.ts."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T07:38:47.511Z",
+    "created_by": "flow-orchestrator"
+  }
+}

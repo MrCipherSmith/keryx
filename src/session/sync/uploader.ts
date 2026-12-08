@@ -580,6 +580,24 @@ async function withLockHeartbeat<T>(lockPath: string, work: () => Promise<T>): P
   }
 }
 
+export type UploadLocked<T> = { held: true; value: T } | { held: false };
+
+/**
+ * Runs `work` while this process holds the upload lock of the session directory, kept fresh for as long as it runs.
+ * Whatever reads the sync state and writes it back runs here, so that it cannot interleave with an upload. Does
+ * not queue behind a holder: `held: false`, with `work` not run, when the lock was not free within the short wait.
+ */
+export async function withSessionUploadLock<T>(sessionDir: string, dataDir: string | undefined, work: () => Promise<T>): Promise<UploadLocked<T>> {
+  const lockPath = sessionSyncLockPath(sessionDir, dataDir);
+  ensureKeryxSubdir(["sync", "locks"], keryxDataDir(dataDir));
+  const locked = await withFileLockAsync<UploadLocked<T>>(
+    lockPath,
+    async () => ({ held: true, value: await withLockHeartbeat(lockPath, work) }),
+    { createDir: false, staleMs: UPLOAD_LOCK_STALE_MS, timeoutMs: LOCK_WAIT_MS },
+  );
+  return locked ?? { held: false };
+}
+
 /**
  * Upload one session to the Hub the checkout is bound to.
  *
@@ -590,12 +608,6 @@ async function withLockHeartbeat<T>(lockPath: string, work: () => Promise<T>): P
  */
 export async function uploadSession(input: UploadSessionInput): Promise<UploadOutcome> {
   const env = environmentOf(input);
-  const lockPath = sessionSyncLockPath(input.sessionDir, input.dataDir);
-  ensureKeryxSubdir(["sync", "locks"], keryxDataDir(input.dataDir));
-  const outcome = await withFileLockAsync(
-    lockPath,
-    () => withLockHeartbeat(lockPath, () => uploadWhileLocked(env, input.retryStopped === true)),
-    { createDir: false, staleMs: UPLOAD_LOCK_STALE_MS, timeoutMs: LOCK_WAIT_MS },
-  );
-  return outcome ?? failed("busy", "Another process is uploading this session; it is retried later.", true);
+  const locked = await withSessionUploadLock(input.sessionDir, input.dataDir, () => uploadWhileLocked(env, input.retryStopped === true));
+  return locked.held ? locked.value : failed("busy", "Another process is uploading this session; it is retried later.", true);
 }

@@ -107,6 +107,8 @@ import {
   type PruneOptions,
   type PruneResult,
 } from "../session/prune";
+import { restoredHistoryForProvider } from "../session/restored-history";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
   cachedPriceRatio,
@@ -1716,6 +1718,17 @@ export function scrubControlNonce(text: string, nonce: string): string {
 }
 
 /**
+ * A history that enters a running host from outside it (a session switched to, a session restored
+ * from the Team Hub) with the host's nonce scrubbed from every line. A history loaded when the host
+ * starts cannot hold a nonce made after it was written; one loaded later can, because the nonce
+ * leaves the machine inside uploaded nudge lines. A line without the nonce is the same object.
+ */
+export function scrubControlNonceFromHistory(messages: readonly NormalizedMessage[], nonce: string | undefined): NormalizedMessage[] {
+  if (nonce === undefined || nonce.length === 0) return [...messages];
+  return messages.map((message) => (message.content.includes(nonce) ? { ...message, content: scrubControlNonce(message.content, nonce) } : message));
+}
+
+/**
  * Wrap a control-nudge body in the genuine envelope. No nudge body may quote
  * tool output (flow 347 review R3-1); the body is still scrubbed as a backstop.
  */
@@ -2448,6 +2461,18 @@ export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getC
   return deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
 }
 
+/**
+ * Flow 534 (hub-session-sync specification 5.5): the messages of a request, as this provider is
+ * sent them. Always a copy of `history`, never the array itself. For a provider whose description
+ * has `requiresToolReplay`, the tool rounds of a restored session go as plain text; for every
+ * provider, a restored line recorded with the system role goes as quoted text in the user role
+ * (review HUB-D3-002). `history`, which the host persists, keeps both as they were stored.
+ */
+function requestMessages(deps: Pick<AgentDeps, "provider">, history: NormalizedMessage[]): NormalizedMessage[] {
+  const sent = restoredHistoryForProvider(history, { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+  return sent === history ? [...history] : sent;
+}
+
 export async function runAgentTurn(
   io: AgentIO,
   deps: AgentDeps,
@@ -2511,6 +2536,22 @@ export async function runAgentTurn(
   // `runConcurrentSpawnBatch`), read back here once the core settles,
   // regardless of which internal `return` fired.
   const caughtToolErrors: CaughtToolError[] = [];
+  // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session
+  // is told once where the conversation came from, before their message. The readline shell, the full-screen
+  // shell and the agent server all run their turns through here; a turn with no session directory (a subagent,
+  // an unattended run) and a session that was not restored get nothing. Only the shell's own sentences go in
+  // its envelope: what the Hub recorded is another machine's text, and is a line of data without the marker.
+  if ((options.origin ?? "operator") === "operator" && deps.subagentBudget === undefined && await addRestoreOriginNote({
+    history,
+    sessionDir: liveSessionDir(options) ?? options.planDir?.(),
+    cwd: deps.cwd ?? process.cwd(),
+    requiresToolReplay: deps.provider.describe().requiresToolReplay === true,
+    envelope: (notice) => wrapHarnessNudge(notice, controlNonce),
+    outsideText: (record) => scrubControlNonce(record, controlNonce),
+    now: deps.now ?? (() => new Date().toISOString()),
+  }) > 0) {
+    io.onHistoryChange?.("user");
+  }
   const automaticReview = asksForAutomaticReview(deps, options, userLine);
   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
   const turnOptions: RunAgentTurnOptions =
@@ -3853,7 +3894,7 @@ async function runAgentTurnCore(
       providerId: deps.providerId,
       modelId: deps.modelId,
       systemInstruction: roundSystemInstruction,
-      messages: [...history],
+      messages: requestMessages(deps, history),
       tools: toolDefs,
       budget: { maxOutputTokens, runReservation: maxOutputTokens },
       ...buildRequestOptions(deps, reasoningEffort),
@@ -5350,7 +5391,7 @@ async function finishWithBudgetSummary(
     providerId: deps.providerId,
     modelId: deps.modelId,
     systemInstruction: deps.systemInstruction,
-    messages: [...history],
+    messages: requestMessages(deps, history),
     // No tools — force a text wrap-up.
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
     ...buildRequestOptions(deps, reasoningEffort),
@@ -5448,7 +5489,7 @@ async function finishWithSubmitResult(
     providerId: deps.providerId,
     modelId: deps.modelId,
     systemInstruction: deps.systemInstruction,
-    messages: [...history],
+    messages: requestMessages(deps, history),
     tools,
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
     ...buildRequestOptions(deps, deps.reasoningEffort),

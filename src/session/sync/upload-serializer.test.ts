@@ -6,7 +6,7 @@ import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../.
 import { redactSensitiveText } from "../../security/redact";
 import { readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";
-import { persistHistory } from "../store";
+import { createSession, persistHistory } from "../store";
 import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, contextDigest, decideArchiveUpload, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession, type SyncFixtureSession } from "./fixture.test-support";
 import { collectCheckoutGitState } from "./git-state";
@@ -284,6 +284,41 @@ describe("serializeSessionForUpload on the fixture session", () => {
       expect(serializeSessionForUpload(fixture.sessionDir)).toEqual(before);
     } finally {
       files.forEach((file, index) => writeFileSync(file, originals[index] ?? ""));
+    }
+  });
+});
+
+describe("serializeSessionForUpload on a restored session's lines", () => {
+  test("a line that carries outputWithheld is uploaded with it, with or without a spill path, and restored is never uploaded", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-upload-restored-")));
+    try {
+      const cwd = path.join(root, "checkout");
+      mkdirSync(cwd);
+      const created = createSession({ cwd, dataDir: path.join(root, "data") });
+      const spillPath = path.join(created.dir, "tool-output", "later.txt");
+      persistHistory(created, [
+        { role: "user", content: "restored question", restored: true },
+        { role: "tool", content: "restored preview", toolCallId: "c1", restored: true, outputWithheld: true },
+        { role: "tool", content: "pruned again after the restore", toolCallId: "c2", restored: true, outputWithheld: true, spillPath },
+        { role: "tool", content: "spilled on this machine", toolCallId: "c3", spillPath },
+        { role: "user", content: "typed after the restore" },
+      ]);
+
+      const { lines } = serializeSessionForUpload(created.dir).archive;
+
+      expect(lines.map((line) => line.outputWithheld)).toEqual([undefined, true, true, true, undefined]);
+      expect(lines.map((line) => Object.keys(line).includes("outputWithheld"))).toEqual([false, true, true, true, false]);
+      for (const line of lines) {
+        expect(Object.keys(line).filter((key) => !LINE_KEYS.has(key))).toEqual([]);
+        expect(Object.keys(line)).not.toContain("restored");
+        expect(Object.keys(line)).not.toContain("spillPath");
+      }
+      // The flag is part of the uploaded form, so it is part of the digest: without it the line would hash as another one.
+      const [, withheld] = lines;
+      const { outputWithheld: _flag, ...unflagged } = withheld ?? { role: "tool" as const, content: "" };
+      expect(canonicalLine(withheld ?? {})).not.toBe(canonicalLine(unflagged));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
@@ -621,6 +656,42 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     for (const absent of ["unattended", "active", "topic-name", "future-summary-value", "%2Fwork%2Fproject", credential]) {
       expect(serialized).not.toContain(absent);
     }
+  });
+
+  describe("restoredFrom (AC6)", () => {
+    const stored = {
+      hubUrl: "https://hub.example.test", hubSessionId: "hub-session-origin", generation: 2, seq: 14,
+      originMachineLabel: "origin-laptop-label", originProjectPath: "/work/origin-checkout-path",
+      git: { remote: "git.example.test/origin-org/origin-repo", branch: "origin-branch", head: "e".repeat(40), dirty: false },
+      restoredAt: "2026-12-08T12:00:00.000Z", withheldOutputs: 3,
+      repositoryMismatch: { recorded: "git.example.test/recorded-org/recorded-repo", current: "git.example.test/current-org/current-repo", confirmedAt: "2026-12-08T12:00:01.000Z" },
+      notePending: true,
+    };
+    const withRestoredFrom = (value: unknown) => {
+      const dir = plainSession({ summary: null });
+      writeFileSync(
+        path.join(dir, "summary.json"),
+        JSON.stringify({ schemaVersion: 1, id: "sid", projectKey: "%2Fwork%2Fproject", projectPath: "/work/project", title: "t", messageCount: 0, restoredFrom: value }),
+      );
+      return serializeSessionForUpload(dir);
+    };
+
+    test("only the Hub session, the generation and the seq are uploaded; nothing else of the origin record", () => {
+      const upload = withRestoredFrom(stored);
+
+      expect(upload.summary.restoredFrom).toEqual({ hubSessionId: "hub-session-origin", generation: 2, seq: 14 });
+      const serialized = JSON.stringify(upload);
+      for (const absent of [stored.hubUrl, stored.originMachineLabel, stored.originProjectPath, stored.git.remote, stored.git.branch, stored.git.head, stored.restoredAt, "withheldOutputs", "repositoryMismatch", "recorded-org", "notePending"]) {
+        expect({ absent, found: serialized.includes(absent) }).toEqual({ absent, found: false });
+      }
+    });
+
+    test("a session without it has no restoredFrom key; a malformed record is left out", () => {
+      expect("restoredFrom" in withRestoredFrom(undefined).summary).toBe(false);
+      for (const bad of [null, "text", [], {}, { ...stored, hubSessionId: "" }, { ...stored, hubSessionId: 7 }, { ...stored, generation: -1 }, { ...stored, seq: 1.5 }, { ...stored, seq: "3" }]) {
+        expect({ bad, sent: "restoredFrom" in withRestoredFrom(bad).summary }).toEqual({ bad, sent: false });
+      }
+    });
   });
 
   test("a text the redaction pass needs two rounds for is uploaded fully redacted", () => {

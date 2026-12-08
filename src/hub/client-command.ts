@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_HUB_TOKEN_ENV, HubConnector } from "../hub/connector";
 import type { HubDocumentScanner, SessionSyncMode } from "../hub/connector";
+import { HISTORY_PRIVATE_TO_AUTHOR, HISTORY_STORED_UNENCRYPTED, SYNCED_HISTORY_STATEMENT } from "../hub/session-history-statement";
 import { validateWatchInterval, watchHubContext } from "../hub/context-watch";
 export const HUB_HELP = `keryx hub — Team Hub prototype
   serve                                      Start Hub from KERYX_HUB_* environment
@@ -59,7 +60,7 @@ async function sessionSyncCommand(args: string[], options: { cwd: string }): Pro
     const binding = await connector.setSessionSyncMode(mode);
     console.log(`Session sync: ${mode}`);
     if (mode !== "off")
-        console.log(`Synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator. Syncing needs a personal token in the environment variable ${binding.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV}.`);
+        console.log(`Synced history is ${HISTORY_PRIVATE_TO_AUTHOR}, is ${HISTORY_STORED_UNENCRYPTED} and can be read by the Hub operator. Syncing needs a personal token in the environment variable ${binding.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV}.`);
 }
 export function printHubHelp(help = HUB_HELP): void {
     console.log(help);
@@ -138,7 +139,7 @@ export async function hubCommand(args: string[], machineHandler?: (args: string[
         const status = await connector.status();
         if (!status.ok)
             throw Error(status.error === "unreadable-binding" ? "Cannot read Hub connection binding." : "Invalid Hub connection binding.");
-        console.log(status.connection ? JSON.stringify(status.connection, null, 2) : "This checkout is not connected to Team Hub.");
+        console.log(status.connection ? JSON.stringify({ ...status.connection, syncedHistory: SYNCED_HISTORY_STATEMENT }, null, 2) : "This checkout is not connected to Team Hub.");
         return;
     }
     let result: unknown;

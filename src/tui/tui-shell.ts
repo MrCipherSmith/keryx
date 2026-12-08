@@ -64,6 +64,7 @@ import {
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "../commands/agent";
 import { runModelTurn } from "../harness/provider/single-turn";
 import { buildNextStepPrompt, NextStepSuggestionGate, sanitizeNextStepSuggestion } from "./next-step-suggestion";
@@ -462,6 +463,10 @@ import { createHerdrCoreReporter, createStatusWriter, type HerdrCoreAttention } 
 import { ASK_USER_CANCEL, type AskUserAnswer } from "../harness/tool/builtin/ask-user-tool";
 import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showComposerChoiceDetailed, type ChoiceOption, type ComposerChoiceRequest, type ComposerChoiceResult } from "./composer-choice";
 import { mountFilterList } from "./filter-list";
+import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
+import { chooseSessionWithHub } from "./hub-session-switch";
+import { mountSessionSwitcherList } from "./session-switcher-list";
+import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
 import { createShellChrome, createShellRenderer, selectThemeColors, SIDEBAR_TEXT_WIDTH, type ShellChrome } from "./shell-chrome";
 import { createSidebarGeometry, type SidebarGeometry } from "./sidebar-geometry";
 import { shellInnerColumns } from "./shell-frame";
@@ -4290,55 +4295,87 @@ export function pickSessionInTui(
   sessions: SessionSummary[],
   leaseState?: LeaseStateLookup,
   signal?: AbortSignal,
+  /**
+   * The "From Hub" group shown after the local rows (flow 534); a chosen row is read back with `pickedSession`.
+   * Given as a promise, the switcher opens at once with a row that says the list is loading, and takes the group
+   * in when it settles. The full-screen overlay (a bare renderer) shows a group only when it is given loaded.
+   */
+  hubGroup?: HubPickerGroup | Promise<HubPickerGroup>,
 ): Promise<string | undefined> {
   if (signal?.aborted === true) return Promise.resolve(undefined);
   const chrome = isModalChrome(rOrChrome) ? rOrChrome : undefined;
   const r = chrome !== undefined ? (chrome.renderer as Renderer) : (rOrChrome as Renderer);
-  const all: SessionPickerOption[] = sessionPickerOptions(sessions, leaseState);
-  const listSpec = {
-    idPrefix: "sp",
-    items: all,
-    toOption: (row: SessionPickerOption) => ({ name: row.label, description: row.description }),
-    matches: (row: SessionPickerOption, q: string) => row.search.includes(q),
-    emptyLabel: "(no match)",
-    filterHint: (filter: string, shown: number) => `filter: ${filter}  (${shown})`,
-    showDescription: true,
-  };
+  const local = sessionPickerOptions(sessions, leaseState);
+  const awaitedGroup = hubGroup instanceof Promise ? hubGroup : undefined;
+  const all: SessionPickerOption[] = mergeHubPickerOptions(local, awaitedGroup !== undefined ? (chrome !== undefined ? HUB_GROUP_PENDING : undefined) : (hubGroup as HubPickerGroup | undefined));
   // A row with its description line takes two rows.
   const ROWS_PER_SESSION = 2;
 
   if (chrome !== undefined) {
     return new Promise((resolve) => {
       let chosen: string | undefined;
+      let closed = false;
+      let replacing = false;
+      let handle: ModalHandle | undefined;
+      let list: ReturnType<typeof mountSessionSwitcherList> | undefined;
       const abort = (): void => { chosen = undefined; handle?.close(); };
-      const handle = openModal(otui, chrome, {
-        title: "Session Switcher",
-        tabs: [{ id: "sessions", label: "Sessions" }],
-        footer: [
-          { key: "↑/↓", label: "select" },
-          { key: "Enter", label: "open" },
-          { key: "esc", label: "cancel" },
-        ],
-        contentRows: 1 + Math.max(1, all.length) * ROWS_PER_SESSION,
-        renderTab: (_tabId, body, ctx) => {
-          const list = mountFilterList(otui, r, body as Box, {
-            ...listSpec,
-            idleHint: "type to filter · title, id, date",
-            width: "100%",
-            height: adaptiveSelectHeight(all.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
-            onPick: (row) => {
-              chosen = row?.value;
-              handle?.close();
-            },
-          });
-          return onKeypress(r, list.onKey);
-        },
-        onClose: () => { signal?.removeEventListener("abort", abort); resolve(chosen); },
-      });
+      const mount = (rows: SessionPickerOption[]): void => {
+        handle = openModal(otui, chrome, {
+          title: "Session Switcher",
+          tabs: [{ id: "sessions", label: "Sessions" }],
+          footer: [
+            { key: "↑/↓", label: "select" },
+            { key: "Enter", label: "open" },
+            { key: "esc", label: "cancel" },
+          ],
+          contentRows: 1 + Math.max(1, rows.length) * ROWS_PER_SESSION,
+          renderTab: (_tabId, body, ctx) => {
+            const view = list?.view();
+            list = mountSessionSwitcherList(otui, r, body as Box, {
+              idPrefix: "sp",
+              rows,
+              idleHint: "type to filter · title, id, date",
+              width: "100%",
+              height: adaptiveSelectHeight(rows.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
+              ...(view !== undefined ? { view } : {}),
+              onPick: (row) => {
+                chosen = row?.value;
+                handle?.close();
+              },
+            });
+            return onKeypress(r, list.onKey);
+          },
+          onClose: () => {
+            if (replacing) return;
+            closed = true;
+            signal?.removeEventListener("abort", abort);
+            resolve(chosen);
+          },
+        });
+      };
+      const show = (rows: SessionPickerOption[]): void => {
+        // Opening over the open switcher replaces it in place, sized for the new rows; its close is not the person's.
+        // The mark is dropped even when the mount throws: left set, no later close would ever answer.
+        replacing = true;
+        try {
+          mount(rows);
+        } finally {
+          replacing = false;
+        }
+      };
+      show(all);
       if (handle === undefined) {
         resolve(undefined);
-      } else signal?.addEventListener("abort", abort, { once: true });
+        return;
+      }
+      signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted === true) abort();
+      void awaitedGroup?.then((group) => {
+        // Closed, stopped or torn down while the Hub was asked: nothing is painted.
+        if (closed || signal?.aborted === true || r.isDestroyed) return;
+        // Whatever the answer, the switcher stays: with nothing to choose it shows why, and the person closes it.
+        show(mergeHubPickerOptions(local, group));
+      });
     });
   }
 
@@ -4357,8 +4394,9 @@ export function pickSessionInTui(
       r.root.remove(box);
       resolve(row?.value);
     };
-    const list = mountFilterList(otui, r, box, {
-      ...listSpec,
+    const list = mountSessionSwitcherList(otui, r, box, {
+      idPrefix: "sp",
+      rows: all,
       idleHint: "type to filter · ↑/↓ Enter · Esc to cancel",
       width: "100%",
       height: 14,
@@ -7588,6 +7626,10 @@ export async function launchTuiAgentShell(opts: {
       resetOperatorDenials();
       history = opened.history;
       archive = opened.archive.length > 0 ? [...opened.archive] : [...opened.history];
+      // A history that enters this running shell may carry the shell's own control nonce (it leaves the
+      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model.
+      history = scrubControlNonceFromHistory(history, deps.controlNonce);
+      archive = scrubControlNonceFromHistory(archive, deps.controlNonce);
       nextArchiveIndex = history.length;
       refreshRewindSidebar();
       // Flow 273 (specification §6.2, AC8): every path that lands here — the
@@ -7601,17 +7643,22 @@ export async function launchTuiAgentShell(opts: {
 
     const pickRecentSession = async (signal?: AbortSignal): Promise<SessionSummary | undefined> => {
       const rows = listSessions(sessionCwd);
-      if (rows.length === 0) {
-        io.onSystem?.("No saved sessions in this project.\n");
-        return undefined;
-      }
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-      const pickId = await chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal));
-      if (signal?.aborted === true) return undefined;
-      input.focus();
-      if (pickId === undefined) {
-        return undefined;
-      }
+      // Flow 534 (hub-session-sync specification 5.4.2): the switcher opens at once with the local rows, and the
+      // "From Hub" group joins it when the Hub answers; a chosen Hub row is restored as a new local session first.
+      // Nothing is awaited before the switcher is up, and `signal` ends the wait and the restore (`hub-session-switch.ts`).
+      const pickId = await chooseSessionWithHub({
+        checkout: hubPickerCheckout(sessionCwd),
+        localCount: rows.length,
+        ...(signal !== undefined ? { signal } : {}),
+        openSwitcher: (hubGroup) => chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal, hubGroup)),
+        guard: chrome.withOverlay,
+        askRepositoryMismatch: async (question) =>
+          (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
+        focusComposer: () => { input.focus(); },
+        notify: (text) => { io.onSystem?.(text); },
+      });
+      if (pickId === undefined) return undefined;
       const found = findSession(sessionCwd, pickId);
       if (found === undefined) {
         io.onSystem?.("Session not found in this project.\n");

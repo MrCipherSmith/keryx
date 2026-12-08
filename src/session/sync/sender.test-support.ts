@@ -49,6 +49,15 @@ export async function syncWorld(prefix: string, config?: (directory: string) => 
   };
 }
 
+/** A second person signed in to the same Hub, with a token of their own. The default roles file lets this address in. */
+export type SyncGuest = { person: Person; token: { id: string; value: string }; env(): Record<string, string | undefined> };
+
+export async function addGuest(w: SyncWorld, claims: Record<string, unknown> = { sub: "person-b", email: "other@example.com" }): Promise<SyncGuest> {
+  const person = await w.h.signIn(claims);
+  const token = await w.h.createValue(person, { name: "guest laptop" });
+  return { person, token, env: () => ({ [FIXTURE_TOKEN_ENV]: token.value }) };
+}
+
 // ── The transport, with faults around it ────────────────────────────────────
 
 export type WireExchange = {

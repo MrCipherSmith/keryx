@@ -16,15 +16,16 @@ It does:
 - show you the state of every session in `keryx sessions list`;
 - let you read the Hub copies, share them with your project and delete them in
   the **Session library** of the Hub web application
-  ([below](#the-session-library-in-the-hub-web-application)).
+  ([below](#the-session-library-in-the-hub-web-application));
+- let you list, restore, share and delete the Hub copies from the terminal, and
+  continue a session on another machine
+  ([below](#continue-a-session-on-another-machine)).
 
 It does not:
 
 - run anything. The Hub stores copies. It never runs a session, and it does not
   become the owner of one: your local session store stays the only place a
   session is written.
-- let you open a session from the Hub on another machine. Restoring a Hub copy
-  as a new local session is a later phase and is **not available yet**.
 - send your uncommitted file changes, your rewind snapshots, or any reasoning.
 - upload a session of an unattended run, a scheduled run or an external agent.
 
@@ -167,6 +168,187 @@ Replies from the agent, approval questions and prompts have no link. The link
 holds no token; opening it needs sign-in on the Hub, and the library applies the
 same visibility rules as above. A session without a copy gets no link.
 
+## Continue a session on another machine
+
+You restore a Hub copy as a new local session on the machine you are on, and
+continue it there. The Hub does not run anything: the restored session is a
+normal local session that happens to start from the copy.
+
+You need the same things as for sync: a checkout connected to the Hub project
+with `keryx hub connect`, and your personal token in the environment variable
+the connection names. Run the commands at the top level of the checkout.
+
+1. **See what the Hub holds for you.**
+
+   ```sh
+   keryx sessions list --hub
+   ```
+
+   The list shows the sessions of the project that you may read: the Hub session
+   id, whether it is private or shared, the owner, the machine it was written
+   on, when it was synced, the branch and commit, and the title. A `*` marks a
+   session written by this installation, and a `+` after the commit marks
+   uncommitted changes when it was synced. Add `--json` for a machine-readable
+   document. If the Hub holds more sessions than the list reads, the last line
+   says the list was cut.
+
+2. **Pull one.**
+
+   ```sh
+   keryx sessions pull <hub-session-id>
+   ```
+
+   Instead of a Hub session id you can give a local session of this checkout that
+   was synced: its id, the short form the listing prints, or a unique prefix. An
+   identifier that fits several local sessions is refused, and the message names
+   them; give the full identifier of one.
+
+   Keryx downloads the history, checks that it arrived whole, and creates a new
+   local session with a new identifier. It prints how many lines came, how many
+   tool outputs were withheld, and a comparison of the repository the session
+   was recorded in with the one you are in: repository, branch, commit and
+   whether there were uncommitted changes. Nothing is created unless the whole
+   download succeeded. Add `--into <path>` to restore into another checkout of
+   the same Hub project; the path must be an existing directory.
+
+3. **Continue it.** `pull` ends with the command to run, for example:
+
+   ```sh
+   keryx shell -r <id>
+   ```
+
+   Run it in the checkout the session was restored into.
+
+### What comes with it, and what does not
+
+- **Comes:** the conversation the model works from (the context) and the whole
+  history (the archive), as the Hub holds them, with their redactions.
+- **Does not come:** your file changes, the rewind data that lets you undo
+  turns, the full text of tool outputs that were saved to files on the other
+  machine (the line keeps its text and is marked as withheld), the slate, and
+  any reasoning of earlier turns. The earlier turns show no reasoning.
+- A provider that refuses a history with earlier tool calls when their reasoning
+  data is missing is sent those earlier rounds as plain-text records of what was
+  called and what came back. The stored history keeps the structured lines, so
+  switching to another provider uses them again. Other providers get the history
+  as it is.
+
+### The note the model gets
+
+The first turn you start in a restored session carries one note for the model,
+once. It names the machine the session was written on, the original project path
+and the current one, and the recorded repository, branch, commit and
+uncommitted-changes flag beside the current ones. It says that file paths and
+tool outputs of the earlier conversation describe the other machine, that
+withheld outputs and reasoning did not come along, and, when it applies, that
+earlier tool rounds are given as text. The note is two lines of the history: first
+the Hub's record, with its values quoted and marked as recorded data, then a
+notice written by Keryx that refers back to it. Every text taken from the Hub
+(title, machine label, paths, remote, branch, commit) is reduced to one line of
+printable text of a bounded length when the session is restored, and escaped
+where Keryx prints it. In the desktop application and other agent-server
+clients the note is not replayed as a message of yours. Only a turn that you start takes the note;
+if Keryx stops between taking the note and sending the turn, the note is lost
+and is not repeated.
+
+### A different repository
+
+If the session was recorded in a repository and the checkout you restore into is
+another one, or has no known repository, `pull` asks you to confirm. The answer
+and the time are recorded in the session. If the Hub record names no repository,
+nothing is asked. When you do not run `pull` in a terminal, it cannot ask and
+refuses; pass `--yes` to confirm:
+
+```sh
+keryx sessions pull <hub-session-id> --yes
+```
+
+### Share and take back
+
+```sh
+keryx sessions share <id> --project
+keryx sessions share <id> --private
+```
+
+`<id>` is a local session id, the short form or a unique prefix of it, or else a
+Hub session id. Only the owner can change who reads a session. `--project` makes
+it readable by everyone who can open the project, shared tokens and agent
+credentials included; `--private` takes it back. The command prints who can read
+it now.
+
+### Delete the Hub copy from the terminal
+
+```sh
+keryx sessions forget <id>
+```
+
+It asks first, and says the Hub copy is removed, your local session stays, sync
+stops for it and this cannot be undone. Outside a terminal it needs `--yes`.
+When the local record already says the Hub copy was deleted, the command reports
+`already deleted`. While the session is being uploaded, the command refuses with
+`upload-in-progress` and deletes nothing; try again in a moment.
+
+### A restored session syncs as a new session
+
+If sync is on in the checkout, a restored session becomes a new Hub session. It
+is sent with the identifier, generation and line count of the Hub session it
+came from, so the Hub records where it started. The original Hub copy is
+not changed. If an identifier is too long for the protocol it is left out, not
+shortened.
+
+### The picker
+
+In the full-screen shell, `/resume` and `/sessions` show a group **From Hub**
+after your local sessions. The line-mode shell shows the same group under
+`/sessions` in agent mode, as one numbered list: type the number of a row. The
+desktop application shows the group below its local groups. Choose a row to
+restore it and continue in the new session. If the repository differs, you are
+asked before anything is created.
+
+A picker asks the Hub for one page of 50 sessions. When the Hub holds more, a
+line under the rows says so and names `keryx sessions list --hub`, which reads
+the whole list. The line-mode shell lists at most 20 Hub rows and ends with a
+line that says how many more there are. The full-screen switcher opens at once
+with your local sessions and a loading line under **From Hub**; the Hub's rows
+join the open switcher when they arrive. The heading and the lines under it are
+never the selected row.
+
+A session you wrote on this machine that is still here is listed as your local
+session, not under **From Hub**. The shell waits at most four seconds for the
+Hub. If the checkout is not connected, the token is missing or the Hub does not
+answer, the group shows one line with the reason and your local sessions stay
+usable. In the shells a session you already restored is not recognised:
+choosing its row again makes another local copy. The desktop application opens
+the local copy of a row it restored in the same window, until the Hub copy
+changes; then the row restores again.
+
+With no local session and nothing to choose from the Hub, the full-screen
+switcher stays open and shows "No saved sessions in this project." with the
+reason under **From Hub**; close it with Esc. A typed filter keeps the loading
+line and the line that says the Hub holds more.
+
+A restored session keeps the Hub's title unless that title is a placeholder
+(`New session`, `Untitled session`); then it is titled from its first line, or
+`Restored session`.
+
+### When a command refuses
+
+Every refusal exits with code 1 and prints one line saying what to do. With
+`--json` the same refusal is also printed as one JSON document on stdout, with a
+`reason` and a `message`. Nothing is created or deleted after a refusal.
+
+| What you see | What to do |
+|---|---|
+| The checkout is not connected, or its connection cannot be read | Run `keryx hub connect` in the checkout, or fix the connection. |
+| No token in the environment variable, or the Hub rejected it | Set the variable to your personal token, or create a new one. |
+| The target checkout is connected to another Hub project | Restore into a checkout of the same project. |
+| The upload of the session is still in progress | Wait until the machine that wrote it has finished sending, then pull again. |
+| The session changed while it was downloaded | Pull again. |
+| The downloaded history does not match its digest | Pull again. |
+| `forget`: the session is being uploaded (`upload-in-progress`) | Try again in a moment. Nothing was deleted. |
+| Session not found or not shared with you | Check the id with `keryx sessions list --hub`. A private session of someone else is not visible to you. |
+| Another repository and the question was declined or could not be asked | Confirm it in a terminal, or pass `--yes`. |
+
 ## The states you will see
 
 `keryx sessions list` has a `SYNC` column when at least one listed session has
@@ -254,8 +436,9 @@ on the Hub: its metadata, no history.
 
 The Hub deletes a copy when its owner deletes it or when the administrator has
 set a retention period and the copy has not been synced for that many days. You
-delete a copy of yours in the session library (see above); a command to do it
-from the terminal is a later phase. Deleting removes the Hub copy only: the
+delete a copy of yours in the session library (see above) or in the terminal
+with `keryx sessions forget`
+([above](#delete-the-hub-copy-from-the-terminal)). Deleting removes the Hub copy only: the
 local session stays. When a copy is deleted, Keryx stops syncing that session
 (`stopped`) and does not create it again.
 
@@ -303,12 +486,23 @@ sync` is a command you run yourself and is not affected.
   subdirectory is not used.
 - `keryx sessions sync <id>` refuses a session that has no record of an
   interactive turn made with sync on; complete one more turn in it first.
-- There is no restore yet: a Hub copy cannot be opened as a local session on
-  this or another machine. The session library only reads a copy, and there is
-  no terminal command to list, share or delete the copies; you do those in the
-  Hub web application.
-- `keryx hub status` does not yet state who can read synced history; the
-  Hub web application does, on the session library and in its data access panel.
+- The session library only reads a copy. To continue a session you restore it
+  with `keryx sessions pull`.
+- `keryx hub status` states who can read synced history in the `syncedHistory`
+  key of its JSON output; the Hub web application states it on the session
+  library and in its data access panel.
+- A line that the session store cannot write back exactly as the Hub holds it (a
+  line without a kind, a compaction line, or a line with a source or a terminal
+  continuation mark that is not a message of yours) hashes differently after a
+  restore. The first sync of such a restored session replaces the Hub copy
+  instead of appending to it.
+- Pruning a restored session drops the marks of the lines it collapses that say
+  they were restored or that their output was withheld.
+- The size of a request to the model is measured on the stored history, while a
+  provider that needs tool rounds as text is sent the converted one.
+- In the desktop application's agent server, rewinding the first turn after a
+  restore removes the origin note, and it is not given again.
+- You cannot restore into a checkout that is not connected to the Hub.
 - The **Open in session library** button on a live shell exists only for a
   session whose copy is on the same Hub and project as its live share. The
   Telegram link needs only a stored copy. For any other session, open the

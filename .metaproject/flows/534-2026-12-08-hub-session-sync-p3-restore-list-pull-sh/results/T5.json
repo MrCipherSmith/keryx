@@ -1,0 +1,87 @@
+{
+  "task_id": "task-5",
+  "task_name": "Hub client list, visibility and delete methods; hub-library module",
+  "task_type": "service_api",
+  "status": "success",
+  "description": "HubSyncClient gains listSessions, setVisibility, deleteSession. New hub-library module: listHubSessions (bounded paging, truncated flag), shareHubSession, forgetHubSession, recordHubSessionForgotten, localSessionDirsOfHubSession, resolveHubSessionId, describeHubFailure. Two-person test support (addGuest).",
+  "files_modified": [
+    "src/session/sync/hub-client.ts",
+    "src/session/sync/hub-client.test.ts",
+    "src/session/sync/index.ts",
+    "src/session/sync/sender.test-support.ts"
+  ],
+  "files_created": [
+    "src/session/sync/hub-library.ts",
+    "src/session/sync/hub-library.test.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run",
+  "type_check_result": "pass",
+  "test_result": "82 passed, 0 failed (hub-client, hub-library, sender, import-policy.live)",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: module level of AC5 and AC7 only; the commands that print and exit non-zero, the CLI reference and help are task T9",
+  "assumptions": [
+    "Ownership is not derived from the caller's principal (unknown to the client): rows carry ownerId/ownerLabel and fromThisInstallation (origin.installationId equals the installation id passed in); the Hub's not-owner refusal is the authority.",
+    "A local session id matching but with no sync state is an error (session-not-synced), not a Hub id.",
+    "The Hub answers a repeated delete by the owner with the tombstone again; the library does not turn that into an error."
+  ],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/api-contracts.mdc",
+      "sha256": "c91f5f7754344619a124ea58b921b28053b3632abafb902c134ee104c770f145",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "n/a"
+    }
+  ],
+  "notes": "The must_read rule files were not opened in this run (n/a); conventions were taken from the neighbouring session/sync modules. Lint was not run. listSessions reads its answer up to the 64 MiB history cap, not the 1 MiB counters cap, because a page may hold 500 rows with long titles."
+}

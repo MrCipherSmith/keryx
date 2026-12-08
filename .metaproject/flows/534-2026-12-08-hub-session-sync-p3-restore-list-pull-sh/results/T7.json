@@ -1,0 +1,83 @@
+{
+  "task_id": "task-7",
+  "task_name": "Uploader sends restoredFrom for a restored session",
+  "task_type": "service_api",
+  "status": "success",
+  "description": "UploadSummary carries restoredFrom {hubSessionId, generation, seq} read from the summary by field (record with a missing/mistyped field reads as absent; only the three fields, never the Hub address, origin machine/path, git, mismatch or pending note). metaOf puts it into SyncedSessionMeta.restoredFrom on every create/append/replace (they share the one meta object); an id outside 1..200 characters or a count that is not a non-negative safe integer leaves the field out, it is never clipped and never blocks the upload.",
+  "files_modified": [
+    "src/session/sync/upload-serializer.ts",
+    "src/session/sync/upload-plan.ts",
+    "src/session/sync/upload-plan.test.ts",
+    "src/session/sync/upload-serializer.test.ts",
+    "src/session/sync/restore-integration.test.ts"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint on the 5 changed files)",
+  "type_check_result": "pass (bun run typecheck)",
+  "test_result": "pass: 158 passed, 4 todo, 0 failed (upload-plan, upload-serializer, restore-integration, uploader, sync-integration). Whole suite not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all: AC6 (restore-integration.test.ts 'a restored session is uploaded as a new Hub session'; upload-plan.test.ts 'restoredFrom in the metadata'; upload-serializer.test.ts 'restoredFrom (AC6)')",
+  "skill_drift": "none",
+  "assumptions": [
+    "An out-of-bound hubSessionId (over 200 characters) is left out rather than clipped: a cut id would name another session.",
+    "The serializer and the plan each validate the reference (serializer: shape; plan: protocol bounds), so a hand-built UploadSummary is also checked."
+  ],
+  "behavior_changes": [],
+  "noticed_not_touched": [],
+  "not_touched": [],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/api-contracts.mdc",
+      "sha256": "c91f5f7754344619a124ea58b921b28053b3632abafb902c134ee104c770f145",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "read"
+    }
+  ],
+  "notes": "Red run before implementation: `bun test src/session/sync/upload-plan.test.ts src/session/sync/upload-serializer.test.ts src/session/sync/restore-integration.test.ts` failed on assertions: restore-integration.test.ts:272 expect(restoredCopy.session.restoredFrom).toEqual({hubSessionId, generation:0, seq:5}) received undefined; upload-serializer.test.ts:682 summary.restoredFrom undefined; upload-plan.test.ts:160 meta.restoredFrom undefined (and the 200-char bound case). All green after implementation. Not covered: the absence of the Hub address in the Hub-side record is asserted by key set (generation, hubSessionId, seq) only; the second upload in the integration test was not asserted to be an append rather than a replace (restoredFrom is asserted either way)."
+}

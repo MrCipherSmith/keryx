@@ -178,7 +178,12 @@ describe("AC9 — the readline agent surface derives its commands from the regis
     expect(help).not.toContain("/think");
     expect(help).not.toContain("/copy");
     expect(help).not.toContain("/resume");
-    expect(help).not.toContain("/sessions");
+  });
+
+  test("flow 534: /sessions is advertised with the registry's agent wording, now that the readline shell lists and opens sessions", () => {
+    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === "/sessions");
+    expect(command?.modes).toEqual(["agent"]);
+    expect(readlineAgentHelpText()).toContain(describeCommand(command!, "agent"));
   });
 
   test("/rewind is agent-only, and the readline agent help advertises it with the registry wording", () => {

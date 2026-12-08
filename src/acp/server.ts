@@ -19,6 +19,8 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
+import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
+import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
@@ -26,9 +28,11 @@ import {
   agentContextWindow,
   buildAgentSystemInstruction,
   generateControlNonce,
+  harnessEnvelopePrefix,
   isReasoningEffortLevel,
   REASONING_EFFORT_LEVELS,
   runAgentTurn,
+  scrubControlNonce,
   type AgentDeps,
   type AgentFinishReason,
   type ReasoningEffortLevel,
@@ -48,6 +52,7 @@ import {
   type TrashOptions,
 } from "../session/organize";
 import { sessionDir } from "../session/paths";
+import { isRestoredSystemLine, restoredSystemLineText } from "../session/restored-history";
 import { hubSessionLinkOf } from "../session/sync/hub-link";
 import { storedCopyOf } from "../session/sync/stored-copy";
 import { emitSessionSyncSignal } from "../session/sync/signal";
@@ -119,6 +124,7 @@ import {
   type AcpSessionUpdate,
   type AcpSetSessionConfigOptionResponse,
   type AcpStopReason,
+  ACP_CANCEL_REQUEST_METHOD,
   KERYX_HUB_SHARE_TURN_UPDATE,
   KERYX_HUB_SHARE_UPDATE,
   KERYX_SESSION_SYNC_UPDATE,
@@ -220,6 +226,8 @@ export interface AcpServerOptions {
   readonly providerId: string;
   readonly modelId: string;
   readonly agentInfo?: AcpImplementation;
+  /** Test seam: makes the control-nudge nonce of a session on its first prompt (default: `generateControlNonce`). */
+  readonly newControlNonce?: () => string;
   readonly dataDir?: string;
   /** Test seam for `_keryx/session_trash`: where the trash is (default: the user's real one). */
   readonly trash?: Pick<TrashOptions, "home" | "platform" | "env">;
@@ -314,6 +322,8 @@ export interface AcpServerOptions {
   readonly makeRunExternal?: (options: CreateRunExternalOptions) => RunExternalFn;
   /** Shell profile test seams for `_keryx/providers/*`: the config directory, environment and network it uses. */
   readonly providers?: AcpProvidersSeams;
+  /** Shell profile test seams for `_keryx/hub_sessions` and `_keryx/hub_session_pull`: the binding, environment and transport they use. */
+  readonly hubSessions?: Omit<AcpHubSessionsHost, "requireInitialized" | "dataDir" | "signal">;
 }
 
 export type { AcpTurnSettings } from "./models";
@@ -673,7 +683,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const controlNonceFor = (sessionId: string): string => {
     let nonce = controlNonceBySession.get(sessionId);
     if (nonce === undefined) {
-      nonce = generateControlNonce();
+      nonce = (options.newControlNonce ?? generateControlNonce)();
       controlNonceBySession.set(sessionId, nonce);
     }
     return nonce;
@@ -3063,6 +3073,25 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
+      // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session is
+      // told once where the conversation came from. The server takes the note itself, in both profiles: the turn
+      // is handed the session directory in the shell profile only (`planDir` below), and it names the process's
+      // working directory, where the server knows the session's own root. Taking the note clears its pending
+      // flag first, so the turn below finds none and the note cannot appear twice. A turn nobody typed (Run
+      // results coming back) leaves it for the person's next message; nothing once another instance took the lease.
+      if (terminalResults === undefined) {
+        const nonce = controlNonceFor(sessionId);
+        await addRestoreOriginNote({
+          history: state.history,
+          sessionDir: registry.canPersist(sessionId) ? state.handle.dir : undefined,
+          cwd: state.resolvedRoot,
+          requiresToolReplay: provider.describe().requiresToolReplay === true,
+          // The marker goes on the server's own sentences only; what the Hub recorded is a line of data without it.
+          envelope: (notice) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(notice, nonce)}`,
+          outsideText: (record) => scrubControlNonce(record, nonce),
+          now: () => new Date().toISOString(),
+        });
+      }
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         ...(managedReview && { hasReadySoloReview: async () =>
@@ -3421,12 +3450,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    *                  the human or the model said. The drop is explicit (this
    *                  comment, and `capability-tools.ts`-style documentation)
    *                  rather than an accidental fallthrough.
+   *                  One exception (review HUB-D3-002): a system line that came
+   *                  with a restored session. Another machine wrote it and the
+   *                  model reads it, as a `user` line of quoted text
+   *                  (`quoteRestoredSystemLines`); text the model reads and the
+   *                  person never sees is the worse fault. It replays as a
+   *                  `user_message_chunk` with exactly that text, whose header
+   *                  says it is not the person's, and it starts no turn.
    */
   function replayHistory(sessionId: string, history: readonly NormalizedMessage[]): void {
     let parentTurn = 0;
     const spawnCalls = new Set<string>();
     for (const message of history) {
       if (message.role === "system") {
+        if (isRestoredSystemLine(message)) {
+          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(restoredSystemLineText(message.content)), _meta: { keryx: { parentTurn } } });
+        }
         continue;
       }
       if (message.role === "user") {
@@ -3446,6 +3485,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // A delegate note replays as what it is: the result text with the run it came from in `_meta`,
         // never the envelope (the model-facing history keeps it). A client that does not know the
         // meta shows the plain text.
+        // The origin note of a restored session is the server's line for the model, in the user role only
+        // because a provider needs it there. Like a `system` line it has no chunk of its own, and as a
+        // `user_message_chunk` a client would draw it as part of what the person typed. The live turn
+        // sends the client nothing for it either.
+        if (isRestoreOriginNoteLine(message)) continue;
         const injected = isInjectedUserMessage(message);
         if (!injected) parentTurn++;
         const note = injected ? parseDelegateNote(message.content) : undefined;
@@ -3699,6 +3743,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       })
     : undefined;
 
+  /** Shell profile: `_keryx/hub_sessions`, `_keryx/hub_session_pull` — the sessions stored on the Team Hub, and the restore of one. */
+  const hubSessions = shellProfile ? createHubSessionsHandlers({ ...options.hubSessions, requireInitialized, dataDir: options.dataDir }) : undefined;
+
+  /**
+   * `$/cancel_request` (shell profile): the client no longer waits for a request. Only the Hub requests can be
+   * stopped this way, and the stopped one still answers, as cancelled. A turn is stopped with `session/cancel`.
+   */
+  function handleCancelRequest(params: unknown): void {
+    const requestId = typeof params === "object" && params !== null ? (params as Record<string, unknown>)["requestId"] : undefined;
+    if ((typeof requestId === "string" || typeof requestId === "number") && hubSessions?.cancel(requestId) === true) return;
+    // Not an error: the request may have answered a moment ago. The id is the client's text and is not repeated.
+    options.logError(`acp: ${ACP_CANCEL_REQUEST_METHOD}: no request that can be cancelled is running under this id`);
+  }
+
   const dispatcher = new AcpDispatcher(
     {
       requests: {
@@ -3728,6 +3786,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [SESSION_REVIEW_REQUEST_METHOD]: handleSessionReviewRequest,
               [KERYX_ACP_EXTENSION_METHODS.sessionFlags]: (params: unknown) => handleSessionFlags(params),
               [KERYX_ACP_EXTENSION_METHODS.sessionTrash]: (params: unknown) => handleSessionTrash(params),
+              // Each is called with its request id (the dispatcher's context), by which `$/cancel_request` stops it.
+              ...(hubSessions?.requests ?? {}),
             }
           : {}),
       },
@@ -3738,6 +3798,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           ? {
               [KERYX_ACP_EXTENSION_METHODS.sessionShown]: (params: unknown) => handleSessionShown(params),
               [KERYX_ACP_EXTENSION_METHODS.delegateExited]: (params: unknown) => handleDelegateExited(params),
+              [ACP_CANCEL_REQUEST_METHOD]: (params: unknown) => handleCancelRequest(params),
             }
           : {}),
       },
@@ -3857,6 +3918,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // waiting on a pipe that is closed — that is the difference between a turn
     // that finishes refusing a tool call and a process that hangs holding one.
     clientRequests.close("the client closed the connection before answering");
+    // Nobody reads a Hub list or restore any more: each stops and answers as cancelled, so neither wait below
+    // lasts as long as its deadline, and a request dispatched from here on asks the Hub nothing.
+    hubSessions?.close();
     if (ended === "shutdown") {
       // Stopping: every running turn is aborted the way `session/cancel`
       // aborts one, and waited for — briefly — so it unwinds and persists
@@ -3895,6 +3959,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     endReason = ended === "shutdown" ? "shutdown" : "connection-closed";
   } finally {
     stopping = true;
+    // Again for a read loop that threw before the close above.
+    hubSessions?.close();
     providers?.close();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only

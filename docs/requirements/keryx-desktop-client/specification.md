@@ -1020,6 +1020,52 @@ client. The desktop app shows the state as a label that starts with `Hub sync`;
 a `failing`, `blocked` or `stopped` label is focusable and carries `message` as
 its description. A client that does not know the update ignores it.
 
+#### 3.9.5e Sessions on the Hub — `_keryx/hub_sessions`, `_keryx/hub_session_pull`
+
+Two `shell`-profile requests let a client list the sessions stored on the Team
+Hub for a project and restore one of them
+([hub-session-sync](../hub-session-sync/specification.md)). The client talks to
+keryx only; keryx talks to the Hub with the same library `keryx sessions list
+--hub` and `keryx sessions pull` use. The `editor` profile serves neither
+(`-32601`) and does not advertise them.
+
+- `_keryx/hub_sessions` with `{ cwd }` (an absolute path) answers
+  `{ sessions: [...] }` or `{ unavailable: { reason, message } }`. A row is
+  `{ id, title, ownerLabel, visibility, machineLabel, projectPath, syncedAt,
+  git: { remote, branch, head, dirty }, lineCount, fromThisInstallation,
+  localSessionId? }`. `visibility` is `private` or `project`; `localSessionId`
+  is present only with `fromThisInstallation: true`. The list holds what the
+  token's owner may read: their own sessions and those shared with the
+  project. `unavailable` covers a project that is not connected to a Hub, a
+  missing or rejected token and a Hub that cannot be reached; it is an answer,
+  not an error.
+- `_keryx/hub_session_pull` with `{ cwd, hubSessionId,
+  confirmRepositoryMismatch? }` answers one of `{ sessionId }` (the new local
+  session, restored into `cwd`), `{ confirm: { recorded, current } }` or
+  `{ refused: { reason, message } }`. `confirm` means the session was recorded
+  in another repository than the project's and nothing was created; `current`
+  is `null` when the project is not a checkout of a known repository. The
+  client asks the person and, on a yes only, sends the request again with
+  `confirmRepositoryMismatch: true`. A session the caller may not read and one
+  that does not exist are refused with the same `not-found` answer.
+
+A parameter of the wrong shape is `-32602`. No answer, error or log line holds
+a token. `reason` is a short code and `message` one line for a person.
+
+The desktop app shows these as a `From Hub` group at the end of the session
+sidebar's active view, only when keryx advertises both requests. It asks for
+the list when the connection or the project changes and on Refresh, and shows
+one line while loading, when the Hub holds no sessions, and when the list is
+unavailable (keryx's `message`). A row carries the title, the owner, the
+machine the session was written on, the time of the last sync and a `shared`
+marker for `project` visibility. A Hub session uploaded by this installation
+whose local session is in the sidebar is not listed a second time. Choosing a
+row restores it, with the row shown busy and no second restore beside it, then
+reads the local list again and opens the returned session. A `confirm` answer
+opens a dialog naming both repositories; Cancel restores nothing. A refusal is
+shown at the row. An answer that arrives after the project or the connection
+changed is dropped.
+
 #### 3.9.6 Advertising
 
 All new methods join `KERYX_ACP_EXTENSION_METHODS` and appear in

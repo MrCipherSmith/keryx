@@ -31,6 +31,8 @@ import {
   syncedSessionContextPath,
   syncedSessionPath,
   syncedSessionReplacePath,
+  syncedSessionVisibilityPath,
+  syncedSessionsListPath,
   syncedSessionsPath,
   type AppendRequest,
   type ArchiveQuery,
@@ -39,6 +41,10 @@ import {
   type ContextResponse,
   type CreateSyncedSessionRequest,
   type CreateSyncedSessionResponse,
+  type ListSyncedSessionsQuery,
+  type ListSyncedSessionsResponse,
+  type SessionVisibility,
+  type SetVisibilityRequest,
   type ProjectSessionSyncSettings,
   type ReplaceRequest,
   type SessionSyncErrorCode,
@@ -285,11 +291,32 @@ export class HubSyncClient {
     return this.request<ArchiveResponse>("GET", syncedSessionArchivePath(this.projectId, sessionId, query), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
   }
 
+  /** One page of the sessions the caller may see in this project. A page may hold a few hundred rows, so it is read up to the larger cap. */
+  listSessions(query: ListSyncedSessionsQuery = {}): Promise<ListSyncedSessionsResponse> {
+    return this.request<ListSyncedSessionsResponse>("GET", syncedSessionsListPath(this.projectId, query), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
+  }
+
+  /** Owner only. Answers the session as the Hub now holds it. */
+  async setVisibility(sessionId: string, visibility: SessionVisibility): Promise<SyncedSession> {
+    const body: SetVisibilityRequest = { visibility };
+    const answer = await this.request<{ session: SyncedSession }>("POST", syncedSessionVisibilityPath(this.projectId, sessionId), body);
+    return answer.session;
+  }
+
+  /** Owner only. Deletes the Hub copy for good and answers its tombstone. */
+  async deleteSession(sessionId: string): Promise<SessionTombstone> {
+    const path = syncedSessionPath(this.projectId, sessionId);
+    const answer = await this.request<{ tombstone?: unknown }>("DELETE", path);
+    const tombstone = toTombstone(answer.tombstone);
+    if (tombstone === undefined) throw new HubSyncTransportError(`DELETE ${path}`, "invalid-response", "the answer holds no tombstone");
+    return tombstone;
+  }
+
   readContext(sessionId: string): Promise<ContextResponse> {
     return this.request<ContextResponse>("GET", syncedSessionContextPath(this.projectId, sessionId), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown, maxAnswerBytes: number = HUB_SYNC_MAX_ANSWER_BYTES): Promise<T> {
+  private async request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, maxAnswerBytes: number = HUB_SYNC_MAX_ANSWER_BYTES): Promise<T> {
     const token = this.token();
     if (token === undefined || token.length === 0) throw new HubSyncTokenMissingError();
     // The path only: a query string or a host adds nothing a person needs to act on.

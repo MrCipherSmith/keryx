@@ -305,6 +305,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       currentId={state.sessionId}
       ready={state.phase === "ready" && !incompatible}
       canOrganize={state.canOrganize}
+      hub={s.hubSessions}
       onNew={() => void s.newSession()}
       onLoad={(id) => {
         setNarrowSidebar(false);
