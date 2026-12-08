@@ -441,6 +441,16 @@ export interface ProviderDescriptorSummary {
 export interface ProviderDescription {
   capabilities: ProviderCapabilities;
   descriptor: ProviderDescriptorSummary;
+  /**
+   * Flow 534: `true` when the remote API refuses a request that carries tools if an earlier
+   * assistant turn with tool calls comes without the replay data that turn was answered with.
+   * A session restored from the Team Hub has no replay data on any line, so for such a provider
+   * the restored tool rounds are sent as plain text (`simplifyRestoredToolRounds` in
+   * `src/session/restored-history.ts`). Absent means the provider either has no replay data or
+   * accepts a history without it. It is not one of the capability flags: it states a rule of the
+   * remote API, not something the adapter can do.
+   */
+  requiresToolReplay?: true;
 }
 
 /** Options passed to a single attempt-scoped `stream()` invocation. */

@@ -107,6 +107,7 @@ import {
   type PruneOptions,
   type PruneResult,
 } from "../session/prune";
+import { simplifyRestoredToolRounds } from "../session/restored-history";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
   cachedPriceRatio,
@@ -2448,6 +2449,17 @@ export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getC
   return deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
 }
 
+/**
+ * Flow 534 (hub-session-sync specification 5.5): the messages of a request, as this provider is
+ * sent them. Always a copy of `history`, never the array itself. For a provider whose description
+ * has `requiresToolReplay`, the tool rounds of a restored session go as plain text; `history`,
+ * which the host persists, keeps them structured.
+ */
+function requestMessages(deps: Pick<AgentDeps, "provider">, history: NormalizedMessage[]): NormalizedMessage[] {
+  const sent = simplifyRestoredToolRounds(history, { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+  return sent === history ? [...history] : sent;
+}
+
 export async function runAgentTurn(
   io: AgentIO,
   deps: AgentDeps,
@@ -3853,7 +3865,7 @@ async function runAgentTurnCore(
       providerId: deps.providerId,
       modelId: deps.modelId,
       systemInstruction: roundSystemInstruction,
-      messages: [...history],
+      messages: requestMessages(deps, history),
       tools: toolDefs,
       budget: { maxOutputTokens, runReservation: maxOutputTokens },
       ...buildRequestOptions(deps, reasoningEffort),
@@ -5350,7 +5362,7 @@ async function finishWithBudgetSummary(
     providerId: deps.providerId,
     modelId: deps.modelId,
     systemInstruction: deps.systemInstruction,
-    messages: [...history],
+    messages: requestMessages(deps, history),
     // No tools — force a text wrap-up.
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
     ...buildRequestOptions(deps, reasoningEffort),
@@ -5448,7 +5460,7 @@ async function finishWithSubmitResult(
     providerId: deps.providerId,
     modelId: deps.modelId,
     systemInstruction: deps.systemInstruction,
-    messages: [...history],
+    messages: requestMessages(deps, history),
     tools,
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
     ...buildRequestOptions(deps, deps.reasoningEffort),

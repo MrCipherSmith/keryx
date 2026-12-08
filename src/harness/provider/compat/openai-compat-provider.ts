@@ -595,6 +595,9 @@ export class OpenAiCompatEngine implements ProviderPort {
     return {
       capabilities,
       descriptor: { providerId: this.identity.providerId, providerRevision: this.identity.providerRevision },
+      // Flow 534: the one replay mode whose remote API refuses a tool-bearing request when an
+      // earlier assistant tool-call turn lacks its `reasoning_content` (see `resolveAssistantReplay`).
+      ...(this.deps.grant?.reasoning?.replay === "deepseek" ? { requiresToolReplay: true as const } : {}),
     };
   }
 
