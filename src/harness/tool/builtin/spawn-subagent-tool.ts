@@ -5,6 +5,7 @@ import { applyPatchTool } from "./apply-patch-tool";
 import { shellExecTool } from "./shell-exec-tool";
 import { findLinkedProject, readLinkedProjects } from "../../../lib/linked-projects";
 import { resolveProjectRoot } from "../../../lib/contained-path";
+import { checkoutWithoutMetaproject, unboundCheckoutRefusal } from "../../../worktree/metaproject";
 import { assignedReviewerWave } from "../../../review/reviewer-activity";
 import { CONTEXT_FILE_DENYLIST, SUBAGENT_CONTEXT_FILES_MAX_BYTES, SUBAGENT_CONTEXT_FILES_MAX_COUNT } from "../../../lib/subagent-context";
 export { SUBAGENT_CONTEXT_FILES_MAX_BYTES } from "../../../lib/subagent-context";
@@ -841,6 +842,20 @@ export interface SpawnSubagentToolDeps {
     readonly label: string;
   }) => Promise<StructuredSubagentResult>;
   /**
+   * keryx-external-child-channel §5.1: a MANAGED start — `runtime.kind:
+   * "external"` with `runtime.managed: true` and a `brief` instead of a free
+   * `task`. The host's channel validates, gates and starts the child, and
+   * answers without waiting for its first turn (D-03). Absent (every host but
+   * `keryx acp --profile shell`): a managed start is refused by name. A
+   * dispatch without `managed` never reaches this hook.
+   */
+  startManagedChild?: (request: {
+    readonly runtime: Record<string, unknown>;
+    readonly brief: unknown;
+    readonly workerId: string;
+    readonly parentToolCallId?: string;
+  }) => Promise<StructuredSubagentResult>;
+  /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
    * fires, for either the external (`deps.runExternal`) or native/internal
@@ -890,6 +905,12 @@ function readExternalRuntimeRequest(input: Record<string, unknown>): Record<stri
   if (typeof block.agent !== "string") return block;
   const agent = canonicalExternalAgentId(block.agent);
   return agent === block.agent ? block : { ...block, agent };
+}
+
+/** The dispatch's external runtime block when it asks for a MANAGED child (§5.1), else undefined. */
+function readManagedRuntimeRequest(input: Record<string, unknown>): Record<string, unknown> | undefined {
+  const block = readExternalRuntimeRequest(input);
+  return block !== undefined && block.managed === true ? block : undefined;
 }
 
 function sha256(text: string): string {
@@ -1192,6 +1213,13 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         type: "object",
         properties: {
           task: { type: "string" },
+          brief: {
+            type: "object",
+            description:
+              "Managed external child only (runtime.managed: true): the brief, a child-task document " +
+              "(contract_version '1.0.0', role, title, objective, acceptance_criteria [{id,text}], deliverable {kind}, reporting {checkpoint}, …). " +
+              "Pass any short text as 'task' alongside it.",
+          },
           mode: { type: "string", enum: ["read_only", "general"] },
           label: { type: "string" },
           timeout_ms: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
@@ -1337,6 +1365,17 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               model: { type: ["string", "null"] },
               timeoutMs: { type: "number" },
               maxCostUnits: { type: "number" },
+              managed: {
+                type: "boolean",
+                description:
+                  "true starts a MANAGED child (claude-cli, antigravity-cli, grok-build): it takes 'brief' instead of 'task', " +
+                  "runs in its own worktree and branch, and answers later as child messages (child_list, child_send, child_wait, child_stop).",
+              },
+              prepare: {
+                type: "array",
+                items: { type: "string" },
+                description: "Managed only: extra worktree prepare steps, such as [\"deps\"] when the child must build or run tests.",
+              },
             },
             required: ["kind"],
             additionalProperties: false,
@@ -1352,6 +1391,20 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       const parentToolCallId = toolCtx?.toolCallId;
       const emitFleetEvent = (event: SpawnSubagentFleetEvent): void =>
         emitHostFleetEvent(parentToolCallId === undefined || event.kind !== "upsert" ? event : { ...event, parentToolCallId });
+      // A managed child (keryx-external-child-channel §5.1) is the host channel's, not a spawn of this tool:
+      // no task, no admission ledger (the channel has its own `maxChildren`), and no terminal capability needed.
+      const managedRuntime = readManagedRuntimeRequest(input);
+      if (managedRuntime !== undefined) {
+        if (deps.startManagedChild === undefined) {
+          return { status: "Denied", isError: true, output: "external-runtime-not-authorized: managed children exist only in a keryx acp shell-profile session" };
+        }
+        return deps.startManagedChild({
+          runtime: managedRuntime,
+          brief: input.brief,
+          workerId: idSeq(),
+          ...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
+        });
+      }
       if (deps.nativeOnly === true && readExternalRuntimeRequest(input) !== undefined) return { status: "Denied", isError: true, output: "external-runtime-not-authorized: this host supports native children only" };
       const taskText = typeof input.task === "string" ? input.task.trim() : "";
       if (taskText.length === 0) {
@@ -1451,6 +1504,16 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         return { status: "Error", output: cwdResolution.reason, isError: true };
       }
       const childCwd = cwdResolution.cwd;
+      // A child works by the project's Metaproject wherever it runs. A checkout made with a plain `git worktree add` in
+      // a project that does not track `.metaproject` has none: the child would be told to read rules, skills and
+      // schemas that are not there, and would answer from memory. Refused before anything is spent on it.
+      // Only a worktree of this repository: a linked project, a submodule or a vendored clone is another project, which
+      // may have no Metaproject of its own.
+      const unbound = linkedProject !== undefined ? undefined
+        : checkoutWithoutMetaproject(await realpath(resolveProjectRoot(deps.cwd)).catch(() => resolveProjectRoot(deps.cwd)), childCwd);
+      if (unbound !== undefined && (await verifiedWorktreeRoots(deps.cwd)).includes(unbound)) {
+        return { status: "Error", output: `spawn_subagent refused cwd "${rawCwd ?? childCwd}": ${unboundCheckoutRefusal(unbound)}`, isError: true };
+      }
       // A general child runs under the PARENT's gate: the same permission mode, approver and plan
       // posture the parent's own calls go through, read live from the call context. Without that
       // context (a host that does not pass it), or with a host-built roster, it stays read-only.

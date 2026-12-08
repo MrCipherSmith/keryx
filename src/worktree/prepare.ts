@@ -1,7 +1,8 @@
 // `keryx worktree prepare` (spec §6): make a linked worktree ready to work in.
-// Idempotent. Writes only inside the worktree's working copy (copied env files,
-// dependency directories, the derived memory index) and its own git directory
-// (label, ports, lock hashes, prepare state), plus the clone's port journal.
+// Idempotent. Writes only inside the worktree's working copy (its Metaproject when
+// the project does not track one, copied env files, dependency directories, the
+// derived memory index) and its own git directory (label, Metaproject binding,
+// ports, lock hashes, prepare state), plus the clone's port journal.
 // The report names things; it never carries file contents.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -12,10 +13,12 @@ import { loadWorktreeConfig, type RebuildIndex } from "./config";
 import { resolveWorktreeContext } from "./context";
 import { prepareDependency, type DepsRecord, type RunInstall } from "./deps";
 import { copyEnvFiles, type SkippedEnvFile } from "./env-files";
+import { bindMetaproject, type MetaprojectBinding } from "./metaproject";
 import { allocatePorts } from "./ports";
 
-export type PrepareStep = "env" | "deps" | "ports" | "indexes";
-export const PREPARE_STEPS: readonly PrepareStep[] = ["env", "deps", "ports", "indexes"];
+export type PrepareStep = "metaproject" | "env" | "deps" | "ports" | "indexes";
+/** In order. The Metaproject comes first: the memory index is built from the worktree's own `.metaproject/memory`. */
+export const PREPARE_STEPS: readonly PrepareStep[] = ["metaproject", "env", "deps", "ports", "indexes"];
 
 export type StepOutcome = "ok" | "failed";
 
@@ -39,6 +42,8 @@ export interface PrepareReport {
   at: string;
   /** The steps this run executed. */
   steps: PrepareStep[];
+  /** How the worktree has its Metaproject: its own tracked one, a copy of the main checkout's, or none installed. */
+  metaproject?: MetaprojectBinding;
   env?: { copied: string[]; skipped: SkippedEnvFile[] };
   deps?: Array<{ dir: string; method: DepsRecord["method"] }>;
   ports?: Record<string, number>;
@@ -125,6 +130,20 @@ export async function prepareWorktree(opts: PrepareOptions): Promise<PrepareRepo
     outcomes[step] = "failed";
     report.errors.push(`${step}: ${message}`);
   };
+
+  if (steps.includes("metaproject")) {
+    try {
+      report.metaproject = await bindMetaproject({
+        mainRoot: context.mainRoot,
+        worktreeRoot: context.root,
+        gitDir: context.gitDir,
+        ...(opts.now !== undefined && { now: opts.now }),
+      });
+      outcomes.metaproject = "ok";
+    } catch (cause) {
+      fail("metaproject", messageOf(cause));
+    }
+  }
 
   if (steps.includes("env")) {
     try {

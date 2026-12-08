@@ -16,6 +16,7 @@ import type {
   ToolKind,
 } from "../acp/types";
 import type { TaskInfo } from "../acp/providers";
+import { wakeNotice } from "./children";
 import { applySubagentEvent, isActiveSubagent, mergeArchivedSubagents, replaySpawn, MAX_SUBAGENT_RESULT_CHARS, runningSubagents, type Subagent } from "./activity";
 import { isLegacySystemText, isSystemMeta, parseSystemNote } from "./systemNote";
 import { keryxPlanStatus } from "./planStaleness";
@@ -217,6 +218,8 @@ export interface ConvState {
   busy: boolean;
   telegram?: TelegramAttachment | null;
   telegramTurn?: TelegramTurn | null;
+  /** keryx started a turn by itself for child messages (`_keryx/child_wake`, child channel §6.3). */
+  childWake?: { pending: number } | null;
   /** Its session/load replay is running. */
   replaying: boolean;
   commands: AvailableCommand[];
@@ -721,6 +724,8 @@ export type Action =
   | { t: "queueFront"; sessionId: string; index: number }
   /** A `_keryx/subagent` fleet event for the session it names. */
   | { t: "subagent"; sessionId: string; event: unknown; at?: number }
+  /** `_keryx/child_wake`: keryx started a turn for child messages, did not (its cap), or (`finished`) the turn ended. */
+  | { t: "childWake"; sessionId: string; pending: number; started: boolean; finished?: boolean }
   /** The session's task list, as `_keryx/tasks/list` returned it. */
   | { t: "tasks"; sessionId: string; tasks: readonly TaskInfo[] }
   | { t: "config"; sessionId: string; configOptions: ConfigOption[] }
@@ -817,7 +822,7 @@ function keepLiveRuns(loaded: ConvState, previous: readonly Item[]): ConvState {
 /** Detached children have no verified live runtime in this connection. */
 function releaseConversation(c: ConvState, reason: LostReason): ConvState {
   if (!c.held && !c.busy) return c;
-  return { ...c, held: false, busy: false, telegram: null, telegramTurn: null, lostReason: c.held ? reason : c.lostReason,
+  return { ...c, held: false, busy: false, telegram: null, telegramTurn: null, childWake: null, lostReason: c.held ? reason : c.lostReason,
     interrupted: c.interrupted || (reason === "connection" && c.busy),
     subagents: c.subagents.map(row => isActiveSubagent(row) ? { ...row, status: "unknown" } : row) };
 }
@@ -947,11 +952,27 @@ export function reducer(state: WindowState, a: Action): WindowState {
         const next = applySubagentEvent(c.subagents, a.event, { startedAt: a.at, turn: c.parentTurn });
         return next === c.subagents ? c : { ...c, subagents: next };
       });
+    case "childWake":
+      return withConv(state, a.sessionId, (c) => {
+        if (a.finished) return c.childWake ? { ...c, childWake: null } : c;
+        if (!c.held) return c;
+        const n = a.pending;
+        const text = a.started
+          ? `keryx started a turn for ${n === 1 ? "a message" : `${n || "the"} messages`} from child agents.`
+          : wakeNotice({ sessionId: a.sessionId, pending: n, started: false });
+        return {
+          ...c,
+          ...(a.started ? { childWake: { pending: n } } : {}),
+          nextId: c.nextId + 1,
+          items: [...c.items, { kind: "notice", id: c.nextId, level: "info", text }],
+        };
+      });
     case "tasks":
       return withConv(state, a.sessionId, (c) => ({ ...c, tasks: a.tasks }));
     case "busy":
+      // A turn this client runs supersedes a wake mark whose end keryx never announced.
       return withConv(state, a.sessionId, (c) => (c.busy === a.busy ? c
-        : { ...c, busy: a.busy, ...(a.busy && { interrupted: false }), ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
+        : { ...c, busy: a.busy, childWake: null, ...(a.busy && { interrupted: false }), ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
     case "telegramStatus":
       return withConv(state, a.sessionId, (c) => c.held && (c.telegram ?? null) === a.previous ? { ...c, telegram: a.value } : c);
     case "config":
@@ -1172,7 +1193,7 @@ export function sessionMarks(w: WindowState, waiting: ReadonlyMap<string, Waitin
   for (const [sid, c] of Object.entries(w.convs)) {
     const waitingFor = waiting.get(sid);
     out[sid] = {
-      busy: c.busy || !!c.telegramTurn, waiting: !!waitingFor, waitingFor, held: c.held,
+      busy: c.busy || !!c.telegramTurn || !!c.childWake, waiting: !!waitingFor, waitingFor, held: c.held,
       lostReason: c.lostReason, title: c.title, running: activityCount(c), subagents: c.held ? c.subagents : NO_SUBAGENTS,
     };
   }

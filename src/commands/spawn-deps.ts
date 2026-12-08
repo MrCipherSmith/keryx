@@ -35,6 +35,8 @@ export interface SessionSpawnDepsInput {
   readonly runExternal?: SpawnSubagentToolDeps["runExternal"];
   /** A host with no external runtime says so; the tool then refuses `runtime.kind: "external"` by name. */
   readonly nativeOnly?: boolean;
+  /** keryx-external-child-channel §5.1: the session's channel, for `runtime.managed: true`. Absent: refused by name. */
+  readonly startManagedChild?: SpawnSubagentToolDeps["startManagedChild"];
 }
 
 /** The `SpawnSubagentToolDeps` for one session. */
@@ -63,6 +65,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     tierRank: createTierRankHost(),
     ...(input.getSlateSession !== undefined ? { getSlateSession: input.getSlateSession } : {}),
     ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : {}),
+    ...(input.startManagedChild !== undefined ? { startManagedChild: input.startManagedChild } : {}),
   };
 }
 

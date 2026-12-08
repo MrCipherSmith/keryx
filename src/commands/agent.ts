@@ -772,6 +772,16 @@ export interface AgentDeps {
    */
   busInbox?: BusInbox;
   /**
+   * keryx-external-child-channel §6.1: the session's child inbox (escalated
+   * envelopes of its managed children). Drained at the same three points as
+   * `busInbox` — turn start when `options.origin === "child-message"`, the round
+   * boundary, and the text-only-finish site — into one `provenance: "tool"`
+   * user message each time (`drain()` returns the rendered text with its
+   * banner, or `undefined` when empty, and removes what it returns). Optional;
+   * only `keryx acp --profile shell` passes it.
+   */
+  childInbox?: { drain(): string | undefined };
+  /**
    * Flow 274 (D-10, AC4): called with exactly the events a non-empty
    * `busInbox` drain just pushed into `history`, AFTER that push — an ack
    * means "this reached the agent," never merely "this was read." Optional;
@@ -981,7 +991,7 @@ export interface RunAgentTurnOptions {
    * harness line marked `terminalContinuation`, `UserPromptSubmit` does not fire for it, and the turn
    * holds untrusted content from its start.
    */
-  origin?: "operator" | "task-notification" | "bus-message" | "agent-message" | "terminal-results";
+  origin?: "operator" | "task-notification" | "bus-message" | "agent-message" | "terminal-results" | "child-message";
   /**
    * The operator's prompt carries content the client marked untrusted (an ACP resource block with
    * `_meta.keryx.untrusted`, such as page elements picked in Keryx Desktop's browser): the turn holds
@@ -3286,6 +3296,16 @@ async function runAgentTurnCore(
     history.push({ role: "user", content: scrub(buildPeerMessageNotification(delivered)), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
     deps.busAck?.(delivered);
+  } else if (options.origin === "child-message") {
+    // keryx-external-child-channel §6.1, §6.3: a turn keryx started for its managed children's messages.
+    // Same shape as the two wakes above: an empty drain ends the turn before any model call.
+    const delivered = deps.childInbox?.drain();
+    if (delivered === undefined) {
+      return {};
+    }
+    externalReportAtTurnStart = true;
+    history.push({ role: "user", content: scrub(delivered), provenance: "tool", ts: now() });
+    io.onHistoryChange?.("user");
   } else if (options.origin === "agent-message") {
     history.push({ role: "user", content: scrub(userLine), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
@@ -4395,6 +4415,14 @@ async function runAgentTurnCore(
         deps.busAck?.(deliveredBus);
         continue;
       }
+      // keryx-external-child-channel §6.1: the child inbox, at the same point and for the same reason.
+      const deliveredChildren = deps.childInbox?.drain();
+      if (deliveredChildren !== undefined) {
+        untrustedContentSeen = true;
+        history.push({ role: "user", content: scrub(deliveredChildren), provenance: "tool", ts: now() });
+        io.onHistoryChange?.("tool");
+        continue;
+      }
       const stillRunning =
         deliveryMode === "hold" && taskRegistry !== undefined
           ? taskRegistry.list().filter((t) => t.status === "running" && t.phase === "background")
@@ -5043,6 +5071,14 @@ async function runAgentTurnCore(
       history.push({ role: "user", content: scrub(buildPeerMessageNotification(busDelivered)), provenance: "tool", ts: now() });
       io.onHistoryChange?.("tool");
       deps.busAck?.(busDelivered);
+    }
+
+    // keryx-external-child-channel §6.1: the child inbox at the same round boundary.
+    const childDelivered = deps.childInbox?.drain();
+    if (childDelivered !== undefined) {
+      untrustedContentSeen = true;
+      history.push({ role: "user", content: scrub(childDelivered), provenance: "tool", ts: now() });
+      io.onHistoryChange?.("tool");
     }
 
     if (
