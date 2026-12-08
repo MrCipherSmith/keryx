@@ -97,7 +97,7 @@ export type UploadLine = {
   trailStep?: number;
   packed?: true;
   terminalContinuation?: true;
-  /** The line had a spilled-output file; the file and its path stay on the machine. */
+  /** The line had a spilled-output file, on this machine or on the one a restored line came from; the file and its path stay on that machine. */
   outputWithheld?: true;
 };
 
@@ -497,7 +497,8 @@ function toUploadLine(stored: Record<string, unknown>, scrub: (text: string) => 
     ...(typeof trailStep === "number" && Number.isInteger(trailStep) && trailStep > 0 ? { trailStep } : {}),
     ...(stored.packed === true ? { packed: true as const } : {}),
     ...(stored.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
-    ...(typeof stored.spillPath === "string" && stored.spillPath.length > 0 ? { outputWithheld: true as const } : {}),
+    // A restored line already carries the flag and has no spill path of this machine: it stays as the Hub holds it.
+    ...((typeof stored.spillPath === "string" && stored.spillPath.length > 0) || stored.outputWithheld === true ? { outputWithheld: true as const } : {}),
   };
 }
 

@@ -6,7 +6,7 @@ import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../.
 import { redactSensitiveText } from "../../security/redact";
 import { readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";
-import { persistHistory } from "../store";
+import { createSession, persistHistory } from "../store";
 import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, contextDigest, decideArchiveUpload, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession, type SyncFixtureSession } from "./fixture.test-support";
 import { collectCheckoutGitState } from "./git-state";
@@ -284,6 +284,41 @@ describe("serializeSessionForUpload on the fixture session", () => {
       expect(serializeSessionForUpload(fixture.sessionDir)).toEqual(before);
     } finally {
       files.forEach((file, index) => writeFileSync(file, originals[index] ?? ""));
+    }
+  });
+});
+
+describe("serializeSessionForUpload on a restored session's lines", () => {
+  test("a line that carries outputWithheld is uploaded with it, with or without a spill path, and restored is never uploaded", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-upload-restored-")));
+    try {
+      const cwd = path.join(root, "checkout");
+      mkdirSync(cwd);
+      const created = createSession({ cwd, dataDir: path.join(root, "data") });
+      const spillPath = path.join(created.dir, "tool-output", "later.txt");
+      persistHistory(created, [
+        { role: "user", content: "restored question", restored: true },
+        { role: "tool", content: "restored preview", toolCallId: "c1", restored: true, outputWithheld: true },
+        { role: "tool", content: "pruned again after the restore", toolCallId: "c2", restored: true, outputWithheld: true, spillPath },
+        { role: "tool", content: "spilled on this machine", toolCallId: "c3", spillPath },
+        { role: "user", content: "typed after the restore" },
+      ]);
+
+      const { lines } = serializeSessionForUpload(created.dir).archive;
+
+      expect(lines.map((line) => line.outputWithheld)).toEqual([undefined, true, true, true, undefined]);
+      expect(lines.map((line) => Object.keys(line).includes("outputWithheld"))).toEqual([false, true, true, true, false]);
+      for (const line of lines) {
+        expect(Object.keys(line).filter((key) => !LINE_KEYS.has(key))).toEqual([]);
+        expect(Object.keys(line)).not.toContain("restored");
+        expect(Object.keys(line)).not.toContain("spillPath");
+      }
+      // The flag is part of the uploaded form, so it is part of the digest: without it the line would hash as another one.
+      const [, withheld] = lines;
+      const { outputWithheld: _flag, ...unflagged } = withheld ?? { role: "tool" as const, content: "" };
+      expect(canonicalLine(withheld ?? {})).not.toBe(canonicalLine(unflagged));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

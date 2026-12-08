@@ -61,6 +61,44 @@ export interface SessionSummary {
    * `/remote-control` turns it on or off; deleting the topic never touches it.
    */
   remote?: SessionRemote;
+  /**
+   * Flow 534: this session was created by restoring a session stored on the Team Hub. Written
+   * once, when the session is created; only `notePending` changes afterwards.
+   */
+  restoredFrom?: SessionRestoredFrom;
+}
+
+/** The repository state the Hub recorded with the session; an empty string is a value nobody recorded. */
+export interface SessionRestoredGit {
+  remote: string;
+  branch: string;
+  head: string;
+  dirty: boolean;
+}
+
+/** The person confirmed a restore into a checkout of another repository. `current` is empty when the checkout had none. */
+export interface SessionRepositoryMismatch {
+  recorded: string;
+  current: string;
+  confirmedAt: string;
+}
+
+/** Where a restored session came from (hub-session-sync specification 5.4). */
+export interface SessionRestoredFrom {
+  hubUrl: string;
+  hubSessionId: string;
+  generation: number;
+  /** Archive lines the Hub held when the session was restored. */
+  seq: number;
+  originMachineLabel: string;
+  originProjectPath: string;
+  git: SessionRestoredGit;
+  restoredAt: string;
+  /** Restored lines whose spilled output stayed on the origin machine. */
+  withheldOutputs: number;
+  repositoryMismatch?: SessionRepositoryMismatch;
+  /** The origin note has not been given to the model yet; removed by {@link clearRestoreNotePending}. */
+  notePending?: true;
 }
 
 export interface RemoteInterval {
@@ -116,6 +154,9 @@ interface TranscriptLine {
   slateFrame?: true;
   /** Flow 523 review AR2-001: keryx's continuation line of a terminal-results turn (see `NormalizedMessage`). */
   terminalContinuation?: true;
+  /** Flow 534: the line came from a restore, and its spilled output stayed on the origin machine (see `NormalizedMessage`). */
+  restored?: true;
+  outputWithheld?: true;
   /**
    * Assistant reasoning for the round (flow 268 T11, AC6): visible text,
    * redacted flag, and opaque provider replay items. Round-tripped so a
@@ -337,6 +378,51 @@ function parseRemote(value: unknown): SessionRemote | undefined {
   return { name: raw.name, intervals: intervals.slice(-MAX_REMOTE_INTERVALS) };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseRestoredGit(value: unknown): SessionRestoredGit | undefined {
+  if (!isRecord(value)) return undefined;
+  const { remote, branch, head, dirty } = value;
+  if (typeof remote !== "string" || typeof branch !== "string" || typeof head !== "string" || typeof dirty !== "boolean") return undefined;
+  return { remote, branch, head, dirty };
+}
+
+function parseRepositoryMismatch(value: unknown): SessionRepositoryMismatch | undefined {
+  if (!isRecord(value)) return undefined;
+  const { recorded, current, confirmedAt } = value;
+  if (typeof recorded !== "string" || typeof current !== "string" || typeof confirmedAt !== "string") return undefined;
+  return { recorded, current, confirmedAt };
+}
+
+/**
+ * The origin record of a restored session, field by field. A record with a
+ * missing or mistyped required field reads as absent: half an origin would
+ * state a Hub session nobody can name. The two optional parts are dropped on
+ * their own when malformed. Never throws, so a damaged record cannot make the
+ * summary unreadable.
+ */
+function parseRestoredFrom(value: unknown): SessionRestoredFrom | undefined {
+  if (!isRecord(value)) return undefined;
+  const { hubUrl, hubSessionId, generation, seq, originMachineLabel, originProjectPath, restoredAt, withheldOutputs } = value;
+  if (typeof hubUrl !== "string" || hubUrl.length === 0 || typeof hubSessionId !== "string" || hubSessionId.length === 0) return undefined;
+  if (!isCount(generation) || !isCount(seq) || !isCount(withheldOutputs)) return undefined;
+  if (typeof originMachineLabel !== "string" || typeof originProjectPath !== "string" || typeof restoredAt !== "string") return undefined;
+  const git = parseRestoredGit(value.git);
+  if (git === undefined) return undefined;
+  const repositoryMismatch = parseRepositoryMismatch(value.repositoryMismatch);
+  return {
+    hubUrl, hubSessionId, generation, seq, originMachineLabel, originProjectPath, git, restoredAt, withheldOutputs,
+    ...(repositoryMismatch !== undefined ? { repositoryMismatch } : {}),
+    ...(value.notePending === true ? { notePending: true as const } : {}),
+  };
+}
+
 function writeSessionSummary(dir: string, summary: SessionSummary): void {
   const pending = readPendingHistory(dir);
   if (pending === undefined) {
@@ -364,6 +450,7 @@ function readSummaryFile(file: string): SessionSummary | undefined {
     }
     const messageCount = typeof o.messageCount === "number" ? o.messageCount : 0;
     const remote = parseRemote(o.remote);
+    const restoredFrom = parseRestoredFrom(o.restoredFrom);
     return {
       schemaVersion: SESSION_SCHEMA_VERSION,
       id: o.id,
@@ -381,6 +468,7 @@ function readSummaryFile(file: string): SessionSummary | undefined {
       ...(typeof o.parentSessionId === "string" ? { parentSessionId: o.parentSessionId } : {}),
       ...(o.runMode === "interactive" || o.runMode === "unattended" ? { runMode: o.runMode } : {}),
       ...(remote !== undefined ? { remote } : {}),
+      ...(restoredFrom !== undefined ? { restoredFrom } : {}),
       ...(o.courseStatus === "unbound" || o.courseStatus === "active" || o.courseStatus === "blocked" || o.courseStatus === "done" ? { courseStatus: o.courseStatus } : {}),
     };
   } catch {
@@ -487,6 +575,8 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       ...(m.packed === true ? { packed: true as const } : {}),
       ...(m.slateFrame === true ? { slateFrame: true as const } : {}),
       ...(m.role === "user" && m.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
+      ...(m.restored === true ? { restored: true as const } : {}),
+      ...(m.outputWithheld === true ? { outputWithheld: true as const } : {}),
       ...(m.reasoning !== undefined ? { reasoning: m.reasoning } : {}),
     };
     lines.push(JSON.stringify(row));
@@ -634,6 +724,8 @@ function readJsonl(file: string): NormalizedMessage[] {
         ...(o.packed === true ? { packed: true as const } : {}),
         ...(o.slateFrame === true ? { slateFrame: true as const } : {}),
         ...(o.role === "user" && o.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
+        ...(o.restored === true ? { restored: true as const } : {}),
+        ...(o.outputWithheld === true ? { outputWithheld: true as const } : {}),
         // Carried forward so a resumed session's next flush reuses the
         // message's ORIGINAL append time instead of re-stamping it with the
         // resume's checkpoint time (`writeJsonl`'s `m.ts ?? checkpointTs`
@@ -661,6 +753,8 @@ export function createSession(opts: {
   title?: string;
   parentSessionId?: string;
   id?: string;
+  /** Flow 534: the session is a restore of a Hub session; recorded in the summary as given. */
+  restoredFrom?: SessionRestoredFrom;
 }): SessionHandle {
   const projectPath = resolveProjectRoot(opts.cwd);
   const projectKey = projectKeyFromPath(projectPath);
@@ -682,6 +776,7 @@ export function createSession(opts: {
     ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
     ...(opts.model !== undefined ? { model: opts.model } : {}),
     ...(opts.parentSessionId !== undefined ? { parentSessionId: opts.parentSessionId } : {}),
+    ...(opts.restoredFrom !== undefined ? { restoredFrom: opts.restoredFrom } : {}),
   };
   atomicWriteJson(path.join(dir, "summary.json"), summary);
   atomicWriteText(path.join(dir, "context.jsonl"), "");
@@ -958,6 +1053,25 @@ function writeRemote(handle: SessionHandle, remote: SessionRemote): SessionHandl
   const summary: SessionSummary = { ...handle.summary, remote };
   writeSessionSummary(handle.dir, summary);
   return { summary, dir: handle.dir };
+}
+
+/** The origin record of the session in `sessionDir`; nothing for a session that was not restored or whose summary cannot be read. */
+export function readSessionRestoredFrom(sessionDir: string): SessionRestoredFrom | undefined {
+  return readSummaryFile(path.join(sessionDir, "summary.json"))?.restoredFrom;
+}
+
+/**
+ * Flow 534: the origin note of a restored session was handed over, so the
+ * summary stops saying one is pending. Only the summary is written: the history
+ * is what it was and `updatedAt` is not touched, as this is not a turn. `false`,
+ * with nothing written, when the session has no pending note.
+ */
+export function clearRestoreNotePending(sessionDir: string): boolean {
+  const summary = readSummaryFile(path.join(sessionDir, "summary.json"));
+  if (summary?.restoredFrom?.notePending !== true) return false;
+  const { notePending: _pending, ...restoredFrom } = summary.restoredFrom;
+  writeSessionSummary(sessionDir, { ...summary, restoredFrom });
+  return true;
 }
 
 /** `remote <name>: 2026-10-01 12:00 - 2026-10-01 12:30; ...`; empty for a session never driven remotely. An open interval ends at the dash. */

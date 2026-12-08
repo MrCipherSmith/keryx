@@ -320,6 +320,19 @@ export interface NormalizedMessage {
    */
   terminalContinuation?: true;
   /**
+   * Flow 534: `true` on a line that came from a session restored from the Team Hub. Such a line
+   * was uploaded without its reasoning, so it never carries provider replay data, which is what
+   * tells it from a line this machine wrote. Store-only like `slateFrame`: persisted, never sent
+   * to a provider, and never uploaded.
+   */
+  restored?: true;
+  /**
+   * Flow 534: tool only; `true` when the result's spilled output stayed on the machine the
+   * session was written on, so the text is all there is and no file holds the rest. Set by a
+   * restore; store-only, and uploaded again so the line keeps the form the Hub holds.
+   */
+  outputWithheld?: true;
+  /**
    * ISO timestamp of when this message first entered history (set at the
    * `history.push(...)` call site, not at whatever checkpoint later flushes
    * it to disk). Optional and store-only bookkeeping: no request builder
