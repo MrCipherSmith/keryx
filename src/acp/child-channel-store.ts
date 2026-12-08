@@ -47,6 +47,12 @@ export interface StoredChild {
   worktreeNote?: string;
   /** The model the CLI was asked for, when one was configured. */
   readonly model?: string;
+  /**
+   * What the worktree's `prepare` steps left uncommitted in it, path to content hash, taken right after creation
+   * (D-26). Never committed for the child, and not counted as the child's uncommitted change. Absent in a
+   * registry written before D-26: then every change counts as the child's.
+   */
+  readonly prepared?: Readonly<Record<string, string>>;
 }
 
 /** One line of `events.jsonl`. */
