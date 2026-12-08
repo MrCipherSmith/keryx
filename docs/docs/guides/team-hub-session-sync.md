@@ -155,7 +155,7 @@ The address of an open session is `?project=<id>&view=library&synced=<session id
 so you can bookmark or pass on the link to a session; whoever opens it still
 needs to be allowed to read that session.
 
-A live shell that you share with the Hub shows **Open in
+A live shell that you share with the Hub shows **Open in session
 library** when its session has a copy on the same Hub and project and you may
 read that copy. The button opens the stored session in the library. Someone who
 may see the live shell but not read the stored session does not see the button.
@@ -309,9 +309,10 @@ sync` is a command you run yourself and is not affected.
   Hub web application.
 - `keryx hub status` does not yet state who can read synced history; the
   Hub web application does, on the session library and in its data access panel.
-- Links to the stored copy exist only for a session that has one on the same
-  Hub and project as its live share. For any other session, open the library
-  and find the session in the list.
+- The **Open in session library** button on a live shell exists only for a
+  session whose copy is on the same Hub and project as its live share. The
+  Telegram link needs only a stored copy. For any other session, open the
+  library and find the session in the list.
 - The desktop app shows the sync state of a session but has no control for it;
   set the mode with `keryx hub session-sync`.
 - A Hub copy is written only by the installation that created it, and it is

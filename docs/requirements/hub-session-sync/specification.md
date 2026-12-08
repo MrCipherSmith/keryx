@@ -663,19 +663,23 @@ AC-32. What was built:
   (`src/remote-control/live-shell.ts`, `src/lib/hub-machine/live-shell-share.ts`).
   It does so only to a Hub that announced the capability in a response header,
   and only for a copy on the same Hub address and the same project as the
-  share's own registration; a Hub that rejects the field with 400 is not sent it
-  again during that share. The copy is read from the session directory by one
+  share's own registration (the two addresses are compared in normalised form,
+  so letter case of the host, an explicit default port and a trailing slash do
+  not matter); an identifier a Hub rejected with 400 is not sent again during
+  that share, while a different identifier later is tried. The copy is read from the session directory by one
   helper (`src/session/sync/stored-copy.ts`), which returns nothing for a
   session without sync state or whose copy the Hub deleted.
 - The Hub keeps the identifier on the live shell record and returns it on a
   read only to a reader who may read that stored session: the session exists in
   the shell's project, is not deleted, and the reader is its owner or the
   session is visible to the project (`summaryFor` in
-  `src/hub/remote-v2/live-shells.ts`). For any other reader the key is absent,
+  `src/hub/remote-v2/live-shells.ts`, which decides through the same
+  `decideSessionAccess` read rule as the library routes). For any other reader the key is absent,
   so the live list does not reveal that a private stored session exists. The
   Hub does not persist live shares.
-- The live shell view of the Hub web application shows "Open in library" when
-  the key is present; it opens the stored session in the session library.
+- The live shell view of the Hub web application shows "Open in session
+  library" when the key is present; it opens the stored session in the session
+  library, releasing control of the live shell first if this browser holds it.
 - The Telegram link (AC-25) is the address
   `<hub base>/?project=<hubProjectId>&view=library&synced=<hubSessionId>`
   (`src/session/sync/hub-link.ts`). It carries no token or secret: reading the
@@ -688,7 +692,8 @@ AC-32. What was built:
   a stored link in place (an older shell). The serve does not trust the shell:
   it keeps only an address of exactly the library shape (http(s), no user info
   and no fragment, the query exactly `project`, `view=library` and `synced`,
-  each once, at most 2048 characters) and treats anything else as none
+  each once, at most 2048 characters, with a path and query the project's
+  redactor leaves unchanged) and treats anything else as none
   (`parseHubLink` in `src/remote/protocol.ts`, applied again when the registry
   is loaded from disk). The link is kept on the session record, so a restarted
   serve does not announce it a second time.
@@ -709,9 +714,15 @@ AC-32. What was built:
   reports `null`, the link is dropped from the record, and nothing is sent for
   it.
 - Proof. AC-25 is proven by `src/remote/hub-link.http.test.ts`, which runs the
-  serve against the in-process fake Bot API. AC-32 is proven by
-  `src/hub/session-sync/live-share-library.http.test.ts`, which runs the Hub
-  over HTTP.
+  serve against the in-process fake Bot API. AC-32 is proven by two tests.
+  `src/hub/session-sync/live-share-library.http.test.ts` runs the Hub over HTTP
+  with hand-built requests and covers the access cases.
+  `src/session/sync/live-share.network.test.ts` joins the real clients: the
+  sync upload client uploads a session, the live-share client shares it with
+  the stored copy read from the session directory, the share ends, and the
+  transcript is read through the library routes by an allowed reader while
+  another member gets 404. Both run one Hub in the test process on loopback;
+  an interactive shell process was not started for either.
 
 Decisions taken where the specification was silent (P6b).
 
@@ -727,7 +738,13 @@ Decisions taken where the specification was silent (P6b).
 
 Not verified in P6b: no run against real Telegram was made (the fake Bot API
 only), no real device was used, the native desktop application was not driven,
-and the "Open in library" control was not run in a browser.
+the "Open in session library" control was not run in a browser, and the
+end-to-end case with an interactive shell process against a deployed Hub was
+not run (the joined test drives the same clients in the test process). The host
+of a reported link is not restricted: the serve does not know the Hub address,
+so a holder of the shell token can have the serve post a library-shaped address
+on another host under the fixed label; such a holder can already post any link
+in a reply. Whether to bind the link to a configured Hub host is left open.
 
 ## 10. Integration points
 

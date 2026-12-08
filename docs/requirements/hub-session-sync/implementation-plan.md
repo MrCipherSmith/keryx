@@ -23,8 +23,8 @@ identifier; P6b gave it one and proves AC-32. See specification section 7.2.
 Phase P6b (Telegram links to the session on the Hub) is implemented in a pull
 request into the package branch; it is not merged and not released. It delivers
 AC-25 and proves AC-32. A live share reports the Hub session identifier of its
-stored copy, and the Hub web application offers "Open in library" from a live
-shell to that session. The local `keryx serve` writes a link to the session in
+stored copy, and the Hub web application offers "Open in session library" from a
+live shell to that session. The local `keryx serve` writes a link to the session in
 the Hub web application into the Telegram topic of a session that has a stored
 copy. No run against real Telegram was made: the Telegram side is verified
 against the in-process fake Bot API only. See specification section 9.3.
@@ -96,7 +96,9 @@ Part two adds an optional `syncedSessionId` to the live-share update, which a
 Hub accepts only after it announced the capability, and a `hubLink` that the
 shell reports to `keryx serve` with `register` and `heartbeat`. Both are built
 from one helper that reads the stored copy of the session directory. The proof
-of AC-32 is an end-to-end Hub test; the proof of AC-25 is a test of the
+of AC-32 is a Hub HTTP test of the access cases plus a joined test in which the
+real sync client and the real live-share client run against one Hub in the test
+process (no interactive shell process was started); the proof of AC-25 is a test of the
 local serve over the fake Bot API.
 
 **P7.** Fix the checkout roots per kind from the module manifests first, then
