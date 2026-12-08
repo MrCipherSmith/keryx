@@ -96,8 +96,8 @@ Part two adds an optional `syncedSessionId` to the live-share update, which a
 Hub accepts only after it announced the capability, and a `hubLink` that the
 shell reports to `keryx serve` with `register` and `heartbeat`. Both are built
 from one helper that reads the stored copy of the session directory. The proof
-of AC-32 is an end-to-end Hub test; the proof of AC-25 is a Hub test over the
-fake Bot API.
+of AC-32 is an end-to-end Hub test; the proof of AC-25 is a test of the
+local serve over the fake Bot API.
 
 **P7.** Fix the checkout roots per kind from the module manifests first, then
 extend import and context sync.
