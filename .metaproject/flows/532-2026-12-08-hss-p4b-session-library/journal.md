@@ -121,3 +121,13 @@ Corrections of this package made with the round (findings about the records):
 - The `provenance.created_at` of all seven dispatch files is one constant, `2026-12-08T03:15:00Z`, written by the orchestrator by hand; the true order is the history in `flow.json`. The `timestamp_utc` of results T6, T9 and T13 was written by the workers and is later than the commit that holds them; the commit times are authoritative. The dispatch files name `rules/process/git-concurrency.mdc`; the file is `.metaproject/rules/process/git-concurrency.mdc`.
 - 2026-12-08T05:10:25.222Z - task-done: T14: Fix round 1 (web): confirmed change wins over an older read; a session refused with 404 leaves the page and the cache; focus on browser Back; UI minors; surviving mutants
 - 2026-12-08T05:10:25.565Z - task-done: T15: Fix round 1 (Hub tests, browser fixture, delivery state): each test sends what its title claims; AC-32 not proven in P4b; web part of AC-26, status sentence owned by P3
+
+## T14, T15 — fix round 1; T11 — delta review
+
+- T14 (web) and T15 (Hub tests, browser fixture, delivery state) ran in parallel on disjoint files. After them: web suite 65 files, 590 tests pass; `src/hub/session-sync` and the statement pins 570 pass, 0 fail; lint clean; bundle check passes; browser journey in four cells (English 375 and 320, Russian 375, desktop), steps 1 to 17 pass.
+- T14 changed the library's connection sentence, which step 17 of the browser journey (a T15 file) asserted in its shared form; the orchestrator pointed that one assertion at the library's sentence.
+- Fix commits: `bf5942505`, `ece24239e`, `eb0b552b0` (documents).
+- Delta review of `f8ed34b3c..ece24239e` by three reviewers that wrote none of it: clean — 0 blocker, 0 major, 12 minor. Record: `delta-review-1.md` in the review package. `keryx review start --prior` would not open a delta round over a draft round 1, so the delta review ran as direct dispatches; it has no ledger.
+- The 12 minors are left open and named in the pull request, so that the reviewed range stays the last fix range.
+- AC-32 is not proven in P4b. The `keryx hub status` sentence of AC-26 is assigned to P3.
+- 2026-12-08T05:20:12.470Z - task-done: T11: Review of the full diff, fix round, independent delta review

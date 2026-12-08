@@ -11,7 +11,7 @@
   "title": "Hub session sync P4b: session library and visibility control in the Hub web application",
   "status": "in-progress",
   "createdAt": "2026-12-08T03:09:37.980Z",
-  "updatedAt": "2026-12-08T05:10:25.565Z",
+  "updatedAt": "2026-12-08T05:20:12.470Z",
   "source": {
     "type": "description",
     "ref": null
@@ -229,7 +229,7 @@
       "id": "T11",
       "title": "Review of the full diff, fix round, independent delta review",
       "kind": "review",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5",
         "T6",
@@ -248,7 +248,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T12",
@@ -526,6 +527,11 @@
       "at": "2026-12-08T05:10:25.565Z",
       "event": "task-done",
       "detail": "T15: Fix round 1 (Hub tests, browser fixture, delivery state): each test sends what its title claims; AC-32 not proven in P4b; web part of AC-26, status sentence owned by P3"
+    },
+    {
+      "at": "2026-12-08T05:20:12.470Z",
+      "event": "task-done",
+      "detail": "T11: Review of the full diff, fix round, independent delta review"
     }
   ],
   "acKinds": {
