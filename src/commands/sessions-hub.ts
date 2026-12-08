@@ -23,6 +23,7 @@ import { resolveProjectRoot, shortSessionId } from "../session";
 import { collectCheckoutGitState, type CheckoutGitState } from "../session/sync/git-state";
 import type { HubSyncFetch } from "../session/sync/hub-client";
 import {
+  connectHubLibrary,
   describeHubFailure,
   forgetHubSession,
   listHubSessions,
@@ -30,11 +31,11 @@ import {
   recordHubSessionForgotten,
   resolveHubSessionId,
   shareHubSession,
-  type HubLibraryTarget,
+  type HubConnection,
   type HubSessionRow,
 } from "../session/sync/hub-library";
 import { restoreHubSession, type RecordedAndCurrent, type RepositoryComparison, type RepositoryMismatchQuestion, type RestoredHubSession } from "../session/sync/restore";
-import { hubBindingResolver, type SessionSyncBinding, type SessionSyncBindingResolver } from "../session/sync/sender";
+import { hubBindingResolver, type SessionSyncBindingResolver } from "../session/sync/sender";
 import { readInstallationId, readSessionSyncState } from "../session/sync/state";
 
 export interface SessionsHubDeps {
@@ -83,11 +84,6 @@ interface Io {
   resolveBinding: SessionSyncBindingResolver;
   collectGitState: (projectPath: string) => Promise<CheckoutGitState | undefined>;
   deps: SessionsHubDeps;
-}
-
-interface Connection {
-  binding: SessionSyncBinding;
-  target: HubLibraryTarget;
 }
 
 const safe = (text: string): string => terminalSafe(text).text;
@@ -141,37 +137,21 @@ function refuse(io: Io, { reason, message }: Refusal): number {
 const isRefusal = (value: unknown): value is Refusal => typeof value === "object" && value !== null && "reason" in value && "message" in value;
 
 /** The Hub, the project and the token of the checkout the command runs in; a refusal when any of them is missing. */
-async function connect(io: Io): Promise<Connection | Refusal> {
-  let binding: SessionSyncBinding | undefined;
-  try {
-    binding = await io.resolveBinding(io.project);
-  } catch {
-    // A binding that exists and cannot be used; whatever was thrown may hold a path or file content.
-    return { reason: "binding-unreadable", message: `The Hub connection of this checkout (${safe(io.project)}) cannot be read. Connect it again with \`keryx hub connect\`.` };
-  }
-  if (binding === undefined) {
-    return { reason: "not-connected", message: `This checkout (${safe(io.project)}) is not connected to a Team Hub. Connect it with \`keryx hub connect\`.` };
-  }
-  const token = io.env[binding.tokenEnv];
-  if (token === undefined || token.length === 0) {
-    return { reason: "token-missing", message: `No Hub token found in the environment variable ${binding.tokenEnv}. Set it to your personal Hub token and try again.` };
-  }
+function connect(io: Io): Promise<HubConnection | Refusal> {
   const { deps } = io;
-  return {
-    binding,
-    target: {
-      binding: { url: binding.url, projectId: binding.projectId, tokenEnv: binding.tokenEnv },
-      env: io.env,
-      ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
-      ...(deps.timeoutSignal !== undefined ? { timeoutSignal: deps.timeoutSignal } : {}),
-    },
-  };
+  return connectHubLibrary({
+    project: io.project,
+    env: io.env,
+    resolveBinding: io.resolveBinding,
+    ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
+    ...(deps.timeoutSignal !== undefined ? { timeoutSignal: deps.timeoutSignal } : {}),
+  });
 }
 
 type HubResult<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
 
 /** `work` against the Hub; what the Hub client throws becomes a refusal a person can act on, anything else is a defect and is thrown. */
-async function viaHub<T>(connection: Connection, work: () => Promise<T>): Promise<HubResult<T>> {
+async function viaHub<T>(connection: HubConnection, work: () => Promise<T>): Promise<HubResult<T>> {
   try {
     return { ok: true, value: await work() };
   } catch (error) {

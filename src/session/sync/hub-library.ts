@@ -27,6 +27,8 @@ import { sessionDir } from "../paths";
 import { listSessions } from "../store";
 import { HubSyncClient, HubSyncRequestError, HubSyncTokenMissingError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
 import { removeOutboxEntry } from "./outbox";
+import { terminalSafe } from "../../lib/terminal-safe";
+import type { SessionSyncBinding, SessionSyncBindingResolver } from "./sender";
 import { readSessionSyncState, writeSessionSyncStop } from "./state";
 
 /** Rows asked for in one page of the listing. */
@@ -59,6 +61,58 @@ function clientOf(target: HubLibraryTarget): HubSyncClient {
 // ── Listing ─────────────────────────────────────────────────────────────────
 
 /** One stored session as a list shows it. */
+/** The checkout is connected and its token is present: what the library calls take. */
+export interface HubConnection {
+  binding: SessionSyncBinding;
+  target: HubLibraryTarget;
+}
+
+/** Why a checkout cannot reach its Hub before any request is made. */
+export interface HubConnectionRefusal {
+  reason: "binding-unreadable" | "not-connected" | "token-missing";
+  message: string;
+}
+
+export interface ConnectHubLibraryInput {
+  /** The checkout root the binding is looked up for. */
+  project: string;
+  env: Readonly<Record<string, string | undefined>>;
+  resolveBinding: SessionSyncBindingResolver;
+  fetch?: HubSyncFetch;
+  timeoutSignal?: (milliseconds: number) => AbortSignal;
+}
+
+/**
+ * The Hub, the project and the token of a checkout, or the reason one of them is missing. Makes no request. The
+ * message names the token variable and never its value.
+ */
+export async function connectHubLibrary(input: ConnectHubLibraryInput): Promise<HubConnection | HubConnectionRefusal> {
+  const project = terminalSafe(input.project).text;
+  let binding: SessionSyncBinding | undefined;
+  try {
+    binding = await input.resolveBinding(input.project);
+  } catch {
+    // A binding that exists and cannot be used; whatever was thrown may hold a path or file content.
+    return { reason: "binding-unreadable", message: `The Hub connection of this checkout (${project}) cannot be read. Connect it again with \`keryx hub connect\`.` };
+  }
+  if (binding === undefined) {
+    return { reason: "not-connected", message: `This checkout (${project}) is not connected to a Team Hub. Connect it with \`keryx hub connect\`.` };
+  }
+  const token = input.env[binding.tokenEnv];
+  if (token === undefined || token.length === 0) {
+    return { reason: "token-missing", message: `No Hub token found in the environment variable ${binding.tokenEnv}. Set it to your personal Hub token and try again.` };
+  }
+  return {
+    binding,
+    target: {
+      binding: { url: binding.url, projectId: binding.projectId, tokenEnv: binding.tokenEnv },
+      env: input.env,
+      ...(input.fetch !== undefined ? { fetch: input.fetch } : {}),
+      ...(input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
+    },
+  };
+}
+
 export interface HubSessionRow {
   /** The Hub session id: what `pull`, `share` and `forget` take. */
   id: string;
