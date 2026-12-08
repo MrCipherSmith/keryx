@@ -182,7 +182,10 @@ export function createChildGitPort(options: { readonly git?: GitRunner; readonly
         await git(cwd, ["reset", "-q"]);
         return { status: "refused", reason: `the secret check found ${findings.length} secret(s) in the change: ${findings.join("; ")}` };
       }
-      const args = ["commit", "-q", "-m", message.subject];
+      // The project's commit hooks do not run on a turn commit (D-29). A hook is a script in the worktree or one the
+      // repository's config points at; the child can edit either, and keryx would then run the child's code outside
+      // the gate. The checks a hook would make are the review's, after the parent merges (§2.6).
+      const args = ["-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", message.subject];
       if (message.body.length > 0) args.push("-m", message.body.join("\n"));
       const committed = await git(cwd, args);
       if (committed.code !== 0) {

@@ -31,7 +31,7 @@ keryx wiki index
 ## Pages
 
 <!-- keryx:wiki-index:begin -->
-<!-- generated: 2026-12-08T10:49:26.387Z | pages: 126 -->
+<!-- generated: 2026-12-08T11:44:07.152Z | pages: 126 -->
 
 ### Architecture
 

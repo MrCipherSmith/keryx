@@ -12,7 +12,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadChildSchema } from "../harness/external/child/contract";
 import { deriveReportSchema } from "../harness/external/child/report-forms";
-import { childAdapterFor, codexWriteMode, type AdapterTurnInput, type ChildAdapter } from "./child-channel-adapters";
+import { codecWriteVersionRefusal } from "../harness/external/dispatch";
+import { getExternalAgent } from "../harness/external/registry";
+import { CODEX_CHILD_WRITE_ADMITTED_VERSIONS, childAdapterFor, codexWriteMode, type AdapterTurnInput, type ChildAdapter } from "./child-channel-adapters";
 import { createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
 import { codexCommandRequest, codexFileChangeRequest, finalAnswerOf } from "./child-channel-gate-codex";
 import { ALLOW, codexCommands, codexDecisions, codexSent, fakeClient, placeIn, replayCodexAppServer } from "./child-channel-gate.test-helpers";
@@ -21,7 +23,7 @@ import { BRIEF, harness, report, tempRepo, testConfig } from "./child-channel.te
 const T = 60_000;
 const WIRE = "codex-cli/2026-12-07";
 const THREAD = "01a25048-186c-74a1-aeb1-40760d7245ad";
-const UNVERIFIED = { codexVersion: async () => "0.169.0" };
+const UNVERIFIED = { codexVersion: async () => "0.170.0" };
 const VERIFIED = { codexVersion: async () => "0.164.0" };
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -91,13 +93,21 @@ describe("codex app-server: the wire (D-18)", () => {
     expect(codexFileChangeRequest({ grantRoot: "/elsewhere" }, ["a.txt"]).paths).toEqual(["a.txt", "/elsewhere"]);
   });
 
-  test("AC40 write admission: workspace-write only on a write-verified codex version; 0.169.0 is held read-only", () => {
+  test("AC40 write admission: workspace-write only on a write-verified or admitted codex version; any other is held read-only", () => {
     expect(codexWriteMode("0.164.0")).toEqual({ sandbox: "workspace-write", version: "0.164.0" });
     expect(codexWriteMode("0.159.4").sandbox).toBe("workspace-write");
-    const unverified = codexWriteMode("0.169.0");
-    expect(unverified.sandbox).toBe("read-only");
-    expect(unverified.note).toContain("read-only: codex 0.169.0");
+    for (const version of ["0.170.0", "0.169.1", "0.168.0", "0.169.0-rc.1"]) {
+      const unverified = codexWriteMode(version);
+      expect(unverified.sandbox).toBe("read-only");
+      expect(unverified.note).toContain(`read-only: codex ${version}`);
+    }
     expect(codexWriteMode(undefined).sandbox).toBe("read-only");
+  });
+
+  test("D-28 codex 0.169.0 is admitted for a writing child, and only for a child: the codec's own write list does not hold it", () => {
+    expect(CODEX_CHILD_WRITE_ADMITTED_VERSIONS).toEqual(["0.169.0"]);
+    expect(codexWriteMode("0.169.0")).toEqual({ sandbox: "workspace-write", version: "0.169.0" });
+    expect(codecWriteVersionRefusal(getExternalAgent("codex-cli")!, "0.169.0")).toContain("not yet verified");
   });
 });
 
@@ -168,7 +178,7 @@ describe("a gated codex child (§2.4)", () => {
     expect(client.asked).toHaveLength(0);
   }, T);
 
-  test("AC17 AC40 a codex child on 0.169.0 starts read-only and says so; its request that needs a human goes to the client with its name", async () => {
+  test("AC17 AC40 a codex child on a version not admitted for writing starts read-only and says so; its request that needs a human goes to the client with its name", async () => {
     const r = await tempRepo();
     cleanups.push(r.cleanup);
     const valid = JSON.stringify(report("NEEDS_CONTEXT"));
@@ -184,7 +194,7 @@ describe("a gated codex child (§2.4)", () => {
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     expect(started.output).toContain("started @codex-1 (gated)");
-    expect(started.output).toContain("@codex-1 runs read-only: codex 0.169.0");
+    expect(started.output).toContain("@codex-1 runs read-only: codex 0.170.0");
     // §2.4: the session's mode when the request arrives.
     h.mode = "ask";
     await until(() => client.asked.length === 1);

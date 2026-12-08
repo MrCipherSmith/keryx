@@ -1,6 +1,6 @@
 ---
 Title: External Child Channel
-Version: 1.0.0
+Version: 1.1.0
 Type: architecture
 Status: accepted
 Summary: "A parent-to-children link inside one keryx ACP session: the session's agent starts several external agents (claude, codex, agy, Grok Build) as managed children, each headless in its own git worktree, receives their structured reports as envelopes, and answers, waits for or stops them. keryx commits each child's work, decides its permission requests, and continues a healthy child by itself."
@@ -62,7 +62,7 @@ Every child runs in its own git worktree and branch (`keryx/child/<session>/<nam
 
 ### keryx commits, the child does not
 
-After every turn that changed files, keryx itself makes **one commit** on the child's branch (`src/acp/child-channel-git.ts`), after a secret check; a hit means no commit and an escalation with `commit_refused`. The commit uses the repository's git identity and names no agent or model. `codex` and `agy` run in vendor sandboxes that cannot write git data, so one rule for all four agents keeps their branches comparable.
+After every turn that changed files, keryx itself makes **one commit** on the child's branch (`src/acp/child-channel-git.ts`), after a secret check; a hit means no commit and an escalation with `commit_refused`. The commit uses the repository's git identity and names no agent or model, and runs no commit hook of the project: a hook is a script the child could have edited, and keryx would run it outside the gate. `codex` and `agy` run in vendor sandboxes that cannot write git data, so one rule for all four agents keeps their branches comparable.
 
 Only the child's own changes are committed. What the worktree's `prepare` steps left behind is recorded at creation, path and content hash, and is never staged — otherwise every child would be one commit ahead after its first turn, its worktree would never be removed, and the file would reach the session's branch at merge.
 
@@ -87,7 +87,7 @@ Floors that hold for a child in **every** permission mode, without a prompt (`sr
 - **A child never writes git history** — commit, merge, rebase, reset, tag, branch or worktree changes.
 - **Nothing outside the child's worktree.**
 
-`codex-cli` runs as a gated child over `codex app-server`, and **read-only** while the installed version is not among those whose sandbox was measured for writing. A gated `claude` hands keryx only the requests claude itself would prompt for, so the gate sees part of what such a child runs.
+`codex-cli` runs as a gated child over `codex app-server`. It writes its worktree on the versions whose sandbox was measured and on 0.169.0, which the owner admitted although its sandbox also allows `$TMPDIR` and `/tmp`; on any other version it is **read-only**. A gated `claude` hands keryx only the requests claude itself would prompt for, so the gate sees part of what such a child runs.
 
 ---
 
@@ -168,4 +168,5 @@ Not shown by any run: the Desktop application against the server, an `agy` child
 
 ## Changelog
 
+- **1.1.0** — codex 0.169.0 admitted for a writing child; turn commits run no commit hook.
 - **1.0.0** — Initial version: the model, contracts, worktree and turn commits, permission tiers and floors, delivery, escalation and idle wake, the review floor, storage, and the evidence of the first real runs. Requirements package: `docs/requirements/keryx-external-child-channel/` (0.7.0).
