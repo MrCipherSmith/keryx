@@ -303,12 +303,20 @@ describe("the idle wake in a keryx acp shell-profile connection (§6.3)", () => 
     expect(requests).toHaveLength(3);
 
     type Fleet = { params?: { event?: Record<string, unknown> } };
-    const upsert = h.frames.find((f) => f.method === KERYX_ACP_EXTENSION_METHODS.subagent && (f as Fleet).params?.event?.["kind"] === "upsert");
-    const runId = (upsert as Fleet).params!.event!["id"] as string;
+    const idle = await h.waitFor((f) => {
+      const e = (f as Fleet).params?.event;
+      return f.method === KERYX_ACP_EXTENSION_METHODS.subagent && e?.["kind"] === "upsert" && e["managed"] === true && e["status"] === "idle";
+    });
+    const runId = (idle as Fleet).params!.event!["id"] as string;
+
+    // The channel says `idle` before its turn loop has ended (`settleIdle` persists after the upsert), and a
+    // message sent in between is queued, not started. Give the loop time to end before messaging the child.
+    const loopEnded = () => new Promise<void>((resolve) => setTimeout(resolve, 300));
+    await loopEnded();
 
     // The operator messages the child; its next escalated turn finds the counter at the cap.
     const send1 = h.request(KERYX_ACP_EXTENSION_METHODS.childSend, { sessionId, runId, text: "go on" });
-    await h.waitFor((f) => f.id === send1);
+    expect((await h.waitFor((f) => f.id === send1)).result).toMatchObject({ started: true });
     expect(await nthWake(h, 0, capped)).toEqual({ sessionId, pending: 1, started: false });
     expect(requests).toHaveLength(3);
 
@@ -316,8 +324,9 @@ describe("the idle wake in a keryx acp shell-profile connection (§6.3)", () => 
     await driveTurn(h, sessionId, "what did it say?");
     expect(requests).toHaveLength(5);
 
+    await loopEnded();
     const send2 = h.request(KERYX_ACP_EXTENSION_METHODS.childSend, { sessionId, runId, text: "go on again" });
-    await h.waitFor((f) => f.id === send2);
+    expect((await h.waitFor((f) => f.id === send2)).result).toMatchObject({ started: true });
     expect(await nthWake(h, 1, started)).toEqual({ sessionId, pending: 1, started: true });
     await nthWake(h, 1, finished);
     expect(requests).toHaveLength(6);
