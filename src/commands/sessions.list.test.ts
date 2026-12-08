@@ -100,6 +100,21 @@ function seedThree(): { liveId: string; staleId: string; freeId: string } {
   return { liveId, staleId, freeId };
 }
 
+describe("keryx sessions list: text another machine may have written", () => {
+  test("control sequences in a session's provider, model and title are printed as text", async () => {
+    const esc = "\u001b";
+    createSession({ cwd: projectDir, title: `t${esc}[2J‮`, provider: `p${esc}[2J`, model: "m‮" });
+
+    await runSessions(["list"]);
+
+    const table = logged.join("\n");
+    expect(table).toContain("p\\x1b[2J/m\\u202e ");
+    expect(table).toContain("t\\x1b[2J\\u202e");
+    expect(table).not.toContain(esc);
+    expect(table).not.toContain("‮");
+  });
+});
+
 describe("keryx sessions list — LIVE (flow 271, AC10)", () => {
   test("the table shows live, stale and blank in the LIVE column", async () => {
     const { liveId, staleId, freeId } = seedThree();

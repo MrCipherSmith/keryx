@@ -20,7 +20,7 @@ import { raceProjectedApproval } from "./telegram-approval";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers } from "./hub-sessions";
-import { addRestoreOriginNote } from "../session/sync/restore-note";
+import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
@@ -3072,7 +3072,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           sessionDir: registry.canPersist(sessionId) ? state.handle.dir : undefined,
           cwd: state.resolvedRoot,
           requiresToolReplay: provider.describe().requiresToolReplay === true,
-          envelope: (text) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(text, nonce)}`,
+          // The marker goes on the server's own sentences only; what the Hub recorded is a line of data without it.
+          envelope: (notice) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(notice, nonce)}`,
+          outsideText: (record) => scrubControlNonce(record, nonce),
           now: () => new Date().toISOString(),
         });
       }
@@ -3459,6 +3461,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // A delegate note replays as what it is: the result text with the run it came from in `_meta`,
         // never the envelope (the model-facing history keeps it). A client that does not know the
         // meta shows the plain text.
+        // The origin note of a restored session is the server's line for the model, in the user role only
+        // because a provider needs it there. Like a `system` line it has no chunk of its own, and as a
+        // `user_message_chunk` a client would draw it as part of what the person typed. The live turn
+        // sends the client nothing for it either.
+        if (isRestoreOriginNoteLine(message)) continue;
         const injected = isInjectedUserMessage(message);
         if (!injected) parentTurn++;
         const note = injected ? parseDelegateNote(message.content) : undefined;

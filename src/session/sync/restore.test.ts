@@ -214,6 +214,72 @@ describe("a session on the Hub becomes a new local session", () => {
     expect(b.gitAsked).toEqual([b.source]);
   });
 
+  test("control and format characters in the Hub's title, provider, model, machine label, project path and git strings are not stored, and each is bounded", async () => {
+    const dirt = "\u001b[2J‮";
+    const dirty = (text: string): string => `${text}${dirt}tail`;
+    const { session } = await ownerClient().createSession({
+      installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: dirty("origin-machine"), projectPath: dirty("/work/origin-repo"),
+      meta: {
+        title: `${dirty("Deploy log review")} ${"T".repeat(400)}`, provider: dirty("fixture-provider"), model: dirty("fixture-model"),
+        createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z",
+        messageCounts: { context: 2, archive: LINES.length }, compactionCount: 1,
+        git: { remote: dirty("git.example.test/team/repo"), branch: dirty("trunk"), head: dirty("a".repeat(40)), dirty: true },
+      },
+    });
+    await ownerClient().append(session.id, {
+      operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_PREFIX_DIGEST, lines: LINES,
+      context: { contextVersion: 1, lines: CONTEXT },
+    });
+    // The Hub holds the strings as they were sent.
+    expect(((await ownerClient().getSession(session.id)) as { title: string }).title).toContain(dirt);
+    const b = bench();
+    b.git = undefined;
+    b.answer = true;
+
+    const result = restored(await b.run(session.id));
+
+    const [stored] = listSessions(b.source, b.ws.dataDir);
+    expect(stored).toEqual(result.session);
+    const summaryStrings = [
+      stored?.title, stored?.provider, stored?.model,
+      stored?.restoredFrom?.originMachineLabel, stored?.restoredFrom?.originProjectPath,
+      stored?.restoredFrom?.git.remote, stored?.restoredFrom?.git.branch, stored?.restoredFrom?.git.head,
+      stored?.restoredFrom?.repositoryMismatch?.recorded,
+    ];
+    for (const value of summaryStrings) {
+      expect(typeof value).toBe("string");
+      expect(value).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    }
+    expect(stored).toMatchObject({ provider: "fixture-provider [2J tail", model: "fixture-model [2J tail" });
+    expect(stored?.restoredFrom).toMatchObject({ originMachineLabel: "origin-machine [2J tail", originProjectPath: "/work/origin-repo [2J tail" });
+    expect(stored?.restoredFrom?.git).toEqual({ remote: "git.example.test/team/repo [2J tail", branch: "trunk [2J tail", head: `${"a".repeat(40)} [2J tail`, dirty: true });
+    expect(stored?.title.startsWith("Deploy log review [2J tail TTT")).toBe(true);
+    expect(Array.from(stored?.title ?? "").length).toBeLessThanOrEqual(200);
+    expect(stored?.title.endsWith("…")).toBe(true);
+    // The person was asked about the repository as it is stored, and the comparison holds the same strings.
+    expect(b.questions).toEqual([{ recorded: "git.example.test/team/repo [2J tail", current: undefined }]);
+    expect(result.comparison.repository.recorded).toBe("git.example.test/team/repo [2J tail");
+    // The history is what the Hub holds, line for line: only the summary is cleaned.
+    expect(contents(loadArchive(b.source, result.session.id, b.ws.dataDir))).toEqual(contents(LINES));
+    expect(contents(loadContext(b.source, result.session.id, b.ws.dataDir))).toEqual(contents(CONTEXT));
+  });
+
+  test("a session with no title on the Hub is named after its first restored line, without that line's control characters", async () => {
+    const lines: SessionLine[] = [
+      { role: "user", content: "show\u001b[2J me‮ the deploy log", ts: "2026-12-06T10:00:00.000Z", kind: "message" },
+      { role: "assistant", content: "it shows no errors", ts: "2026-12-06T10:00:01.000Z", kind: "message" },
+    ];
+    const id = await seed({ title: "", lines, context: null });
+    const b = bench();
+
+    const result = restored(await b.run(id));
+
+    expect(result.session.title).toBe("show [2J me the deploy log");
+    expect(listSessions(b.source, b.ws.dataDir)[0]?.title).toBe("show [2J me the deploy log");
+    // The line itself is kept as the Hub holds it.
+    expect(loadContext(b.source, result.session.id, b.ws.dataDir)[0]?.content).toBe(lines[0]?.content as string);
+  });
+
   test("with a target checkout the session is created there and nowhere else, and a second restore makes another session", async () => {
     const id = await seed();
     const b = bench();

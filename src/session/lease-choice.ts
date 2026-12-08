@@ -3,6 +3,7 @@
 // shared by the readline prompt (`commands/shell.ts`) and the TUI composer
 // choice (`tui/tui-session-lease.ts`), so the two surfaces cannot drift.
 
+import { terminalSafe } from "../lib/terminal-safe";
 import { describeLeaseHolder, type SessionLeasedError, type SkippedSession } from "./lease";
 import { shortSessionId } from "./store";
 
@@ -27,10 +28,14 @@ export function leasedChoiceRows(error: Pick<SessionLeasedError, "state">): Leas
   ];
 }
 
+// A title may be another machine's text (a session restored from the Team Hub), and both shells print these
+// lines: what a terminal would act on is shown as a visible escape.
+const shown = (title: string): string => terminalSafe(title).text;
+
 /** `Session <id> · <title> is open in <holder>[ (stale)].` */
 export function describeLeasedSession(error: Pick<SessionLeasedError, "summary" | "holder" | "state">): string {
   const stale = error.state === "stale" ? " (stale)" : "";
-  return `Session ${shortSessionId(error.summary.id)} · ${error.summary.title} is open in ${describeLeaseHolder(error.holder)}${stale}.`;
+  return `Session ${shortSessionId(error.summary.id)} · ${shown(error.summary.title)} is open in ${describeLeaseHolder(error.holder)}${stale}.`;
 }
 
 /**
@@ -39,5 +44,5 @@ export function describeLeasedSession(error: Pick<SessionLeasedError, "summary" 
  */
 export function describeSkippedSession(skipped: SkippedSession): string {
   const stale = skipped.state === "stale" ? " (stale)" : "";
-  return `Skipped session ${shortSessionId(skipped.summary.id)} · ${skipped.summary.title}: open in ${describeLeaseHolder(skipped.holder)}${stale}\n`;
+  return `Skipped session ${shortSessionId(skipped.summary.id)} · ${shown(skipped.summary.title)}: open in ${describeLeaseHolder(skipped.holder)}${stale}\n`;
 }

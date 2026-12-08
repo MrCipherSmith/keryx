@@ -146,7 +146,7 @@ import { computeBotMetrics } from "../review/bot/metrics";
 import { parseReviewSystem, resetOperatorDenials, setReviewSystem, type ReviewSystem } from "../review/review-system";
 import { createReviewAgentHost } from "./review-agents-runtime/host";
 import { keryxConfigDir } from "../lib/config-dir";
-import { selfAnsweredLine } from "../lib/terminal-safe";
+import { selfAnsweredLine, terminalSafe } from "../lib/terminal-safe";
 import { loadReviewDepth } from "../tui/review-panel";
 import { isReviewLayersCommand, isReviewParityCommand, isReviewReadinessCommand, isReviewsCommand, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText, renderReviewsText } from "../tui/reviews-inspector";
 import { isRemoteControlCommand, readlineRemoteControlText } from "../tui/remote-control-surface";
@@ -227,6 +227,7 @@ import {
   resolveMaxAutoWake,
   resolveReasoningEffort,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "./agent";
 import { buildShellHookRuntime, type ShellHookContext } from "./agent-hooks";
 import type { HookRuntime } from "../harness/hooks";
@@ -915,7 +916,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       if (opened.resumed) {
         resumed = true;
         system(
-          `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context msgs)\n`,
+          `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context msgs)\n`,
         );
       }
     } catch (cause) {
@@ -1260,19 +1261,18 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     }
 
     // Flow 534 (hub-session-sync specification 5.4.4): a restored session continued in chat mode is told once where
-    // it came from, before the person's line. Chat mode has no control nonce, so the note goes in as it is; chat mode
-    // sends the history as it is stored, so the note does not say the earlier tool rounds are given as text.
-    if (await addRestoreOriginNote({
+    // it came from, before the person's line: the Hub's record as a line of data, then the shell's own sentences.
+    // Chat mode has no control nonce, so neither line has a marker; chat mode sends the history as it is stored,
+    // so the note does not say the earlier tool rounds are given as text.
+    const noteLines = await addRestoreOriginNote({
       history,
       sessionDir: leaseWatch.canPersist() ? live?.dir : undefined,
       cwd: sessionCwd,
       requiresToolReplay: false,
-      envelope: (text) => text,
+      envelope: (notice) => notice,
       now: deps.clock,
-    })) {
-      const note = history[history.length - 1];
-      if (note !== undefined) archive.push(note);
-    }
+    });
+    if (noteLines > 0) archive.push(...history.slice(-noteLines));
 
     // A normal line is one turn: push the user message, then stream a reply.
     history.push({ role: "user", content: line, provenance: "project" });
@@ -2525,7 +2525,7 @@ export async function runAgentRepl(
       nextArchiveIndex = history.length;
       if (opened.resumed) {
         agentIo.onSystem?.(
-          `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context · archive ${archive.length})\n`,
+          `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context · archive ${archive.length})\n`,
         );
       } else {
         agentIo.onSystem?.(
@@ -3203,8 +3203,10 @@ export async function runAgentRepl(
             lastToolOutput = undefined;
             lastToolName = undefined;
             live = nextLive;
-            history = switchedTo.history;
-            archive = switchedTo.archive.length > 0 ? [...switchedTo.archive] : [...switchedTo.history];
+            // The session may be another person's, restored a moment ago, and this shell's control nonce is older
+            // than it: a line that carries the nonce must not reach the model as the shell's own.
+            history = scrubControlNonceFromHistory(switchedTo.history, deps.controlNonce);
+            archive = scrubControlNonceFromHistory(switchedTo.archive.length > 0 ? switchedTo.archive : switchedTo.history, deps.controlNonce);
             nextArchiveIndex = history.length;
             slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
             slateSessionBox.current = slateSession;
@@ -3214,7 +3216,7 @@ export async function runAgentRepl(
               agentIo.onSystem?.(busErrorLine(cause));
             }
             agentIo.onSystem?.(
-              `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context · archive ${archive.length})\n`,
+              `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context · archive ${archive.length})\n`,
             );
             sessionSyncNotices.sessionChanged();
           }

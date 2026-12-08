@@ -36,11 +36,12 @@ import { rmSync } from "node:fs";
 import type { NormalizedMessage } from "../../harness/provider/types";
 import type { SyncedSessionGit } from "../../hub/session-sync/contract";
 import { resolveProjectRoot, sessionDir } from "../paths";
-import { createSession, persistHistory, type SessionRepositoryMismatch, type SessionRestoredFrom, type SessionSummary } from "../store";
+import { createSession, isInjectedUserMessage, persistHistory, type SessionRepositoryMismatch, type SessionRestoredFrom, type SessionSummary } from "../store";
 import { canonicalLine, contextDigest, EMPTY_CONTEXT_DIGEST, prefixDigest } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 import { HubSyncClient, HubSyncRequestError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
 import { describeHubFailure, type HubFailureReason } from "./hub-library";
+import { oneLineText } from "./hub-text";
 import { restoreUploadedLines } from "./restore-lines";
 import type { SessionSyncBinding, SessionSyncBindingResolver } from "./sender";
 
@@ -219,7 +220,27 @@ async function resolveCheckouts(input: RestoreHubSessionInput): Promise<Checkout
 
 // ── Steps 2 to 5: the download ──────────────────────────────────────────────
 
-/** The fields of the Hub's session record a restore uses, each checked: they end up in a file on this machine. */
+// The most characters of each string of the Hub's record this machine keeps. The Hub bounds them by length
+// only, and far higher; these are what a summary, a printed line and the origin note have room for.
+const MAX_TITLE_CHARS = 200;
+const MAX_PROVIDER_CHARS = 120;
+const MAX_MODEL_CHARS = 200;
+const MAX_MACHINE_LABEL_CHARS = 200;
+const MAX_PROJECT_PATH_CHARS = 1024;
+const MAX_REMOTE_CHARS = 500;
+const MAX_BRANCH_CHARS = 250;
+const MAX_HEAD_CHARS = 100;
+/** The longest title derived from a restored line, as the store derives one from a prompt. */
+const MAX_DERIVED_TITLE_CHARS = 60;
+/** An identifier the Hub made: printable ASCII without a space, of a length an identifier has. */
+const HUB_SESSION_ID = /^[\x21-\x7e]{1,200}$/;
+
+/**
+ * The fields of the Hub's session record a restore uses, each checked: they end up in a file on this machine.
+ * Every string another machine wrote is one line of printable text of a bounded length (`oneLineText`): the
+ * summary, the repository question and the comparison all read the record from here, so they hold the same value.
+ * The digests and the history lines are not part of the record and stay as the Hub holds them.
+ */
 interface SessionRecord {
   id: string;
   generation: number;
@@ -245,9 +266,16 @@ function sessionRecord(value: unknown): SessionRecord {
   if (typeof uploadComplete !== "boolean" || typeof title !== "string" || typeof provider !== "string" || typeof model !== "string") throw broken;
   if (typeof machineLabel !== "string" || typeof projectPath !== "string") throw broken;
   if (typeof remote !== "string" || typeof branch !== "string" || typeof head !== "string" || typeof dirty !== "boolean") throw broken;
+  // The identifier is asked for again and stored: it is refused when it is not one, never rewritten.
+  if (!HUB_SESSION_ID.test(id)) throw broken;
   return {
-    id, generation, nextSeq, prefixDigest: prefix, contextDigest: context, uploadComplete, title, provider, model, machineLabel, projectPath,
-    git: { remote, branch, head, dirty },
+    id, generation, nextSeq, prefixDigest: prefix, contextDigest: context, uploadComplete,
+    title: oneLineText(title, MAX_TITLE_CHARS),
+    provider: oneLineText(provider, MAX_PROVIDER_CHARS),
+    model: oneLineText(model, MAX_MODEL_CHARS),
+    machineLabel: oneLineText(machineLabel, MAX_MACHINE_LABEL_CHARS),
+    projectPath: oneLineText(projectPath, MAX_PROJECT_PATH_CHARS),
+    git: { remote: oneLineText(remote, MAX_REMOTE_CHARS), branch: oneLineText(branch, MAX_BRANCH_CHARS), head: oneLineText(head, MAX_HEAD_CHARS), dirty },
   };
 }
 
@@ -353,13 +381,26 @@ interface WriteInput {
   restoredFrom: SessionRestoredFrom;
 }
 
+/**
+ * The title of the new session: the Hub's, or for a session the Hub holds without one, the first line a person
+ * wrote in it. The store would derive that title itself from the same line; it is derived here because the line
+ * is another machine's text too, and a title is printed.
+ */
+function restoredTitle(session: SessionRecord, history: RestoredHistory): string {
+  if (session.title.length > 0) return session.title;
+  const written = (line: NormalizedMessage): boolean => line.role === "user" && !isInjectedUserMessage(line) && !line.content.startsWith("[Compacted");
+  const first = history.archive.find(written) ?? history.context.find(written);
+  const derived = first === undefined ? "" : oneLineText(first.content, MAX_DERIVED_TITLE_CHARS);
+  return derived.length > 0 ? derived : "Untitled session";
+}
+
 function writeSession({ input, targetRoot, session, history, restoredFrom }: WriteInput): { summary: SessionSummary; dir: string } | undefined {
   const store = input.store ?? { createSession, persistHistory };
   // The identifier is made here, so the directory is known even when the store fails before it returns one.
   const id = randomUUID();
   const directory = sessionDir(targetRoot, id, input.dataDir);
   const identity = {
-    title: session.title.length > 0 ? session.title : "Untitled session",
+    title: restoredTitle(session, history),
     ...(session.provider.length > 0 ? { provider: session.provider } : {}),
     ...(session.model.length > 0 ? { model: session.model } : {}),
   };

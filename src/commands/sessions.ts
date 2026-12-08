@@ -75,7 +75,8 @@ export async function sessionsCommand(args: string[]): Promise<void> {
           pad(s.updatedAt.slice(0, 19).replace("T", " "), 22) +
           pad(String(s.messageCount), 6) +
           pad(lease ?? "", 7) +
-          pad(clip(model, 22), 24) +
+          // The provider and the model of a restored session are another machine's text, like its title below.
+          pad(terminalSafe(clip(model, 22)).text, 24) +
           (showSync ? pad(sync.state === "none" ? "" : sync.state, 10) : "") +
           // A fork is marked in the listing rather than only in `--json`: the
           // ancestry is the whole point of the verb, and a row that looks
