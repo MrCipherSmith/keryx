@@ -12,7 +12,6 @@ import {
   type LiveShellContext,
   type LiveShellDecision,
   type LiveShellMessage,
-  type LiveShellStoredCopy,
   type LiveShellUpdate,
 } from "../../remote-control/live-shell";
 import { parseClosedJson } from "../../remote-control/protocol";
@@ -22,6 +21,12 @@ import { hubAccessHeaders } from "./access";
 import { readBoundedResponse } from "./client";
 import { listEnrollments, readMachineSecret } from "./config";
 import { MachineError, machineFailure } from "./errors";
+
+/**
+ * The stored copy of a live session on a Hub: where it lives and which session it is. The host reads it
+ * from the session's sync state; this port keeps its own shape, so the share needs nothing from there.
+ */
+export type LiveShellStoredCopy = { hubUrl: string; hubProjectId: string; hubSessionId: string };
 
 export interface LiveShellHost {
   sessionId(): string;
@@ -110,6 +115,31 @@ function registrationFor(cwd: string, shellId: string, configDir: string): Regis
     checkoutId: mapping.checkoutId,
   };
 }
+
+/** A Hub address in the form two spellings of it share: origin, then the path without trailing slashes. Absent when it does not parse. */
+function hubAddressKey(address: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return undefined;
+  }
+  // An opaque origin serialises as "null" for every such address, so it identifies none of them.
+  return url.origin === "null" ? undefined : `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
+}
+
+/**
+ * Whether two spellings name one Hub. The enrollment keeps a URL origin, the sync state keeps what the
+ * user typed when binding, so host case, an explicit default port and a trailing slash must not matter.
+ * An address that does not parse matches nothing.
+ */
+function sameHubAddress(left: string, right: string): boolean {
+  const key = hubAddressKey(left);
+  return key !== undefined && key === hubAddressKey(right);
+}
+
+/** Refused stored-copy identifiers one share remembers; past this it reports none rather than forget one and ask again. */
+const refusedSyncedLimit = 64;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -223,8 +253,8 @@ export class LiveShellShare {
   #supportsStream = false;
   /** The Hub announced it accepts `syncedSessionId`. */
   #supportsSynced = false;
-  /** The Hub rejected the field once: it is not sent again during this opt-in. */
-  #syncedRejected = false;
+  /** Identifiers the Hub refused with a 400: none of them is sent again during this opt-in; another one is. */
+  readonly #syncedRefused = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
@@ -313,7 +343,7 @@ export class LiveShellShare {
 
   /** The stored copy's Hub session id, only for a Hub that announced support and a copy that belongs to this registration. */
   #syncedSessionId(): string | undefined {
-    if (!this.#supportsSynced || this.#syncedRejected) return undefined;
+    if (!this.#supportsSynced || this.#syncedRefused.size >= refusedSyncedLimit) return undefined;
     const { hubUrl, projectId } = this.registration;
     if (hubUrl === undefined) return undefined;
     let copy: LiveShellStoredCopy | undefined;
@@ -323,7 +353,7 @@ export class LiveShellShare {
       return undefined;
     }
     return copy !== undefined && copy.hubProjectId === projectId &&
-      copy.hubUrl.replace(/\/+$/u, "") === hubUrl.replace(/\/+$/u, "")
+      !this.#syncedRefused.has(copy.hubSessionId) && sameHubAddress(copy.hubUrl, hubUrl)
       ? copy.hubSessionId
       : undefined;
   }
@@ -363,7 +393,7 @@ export class LiveShellShare {
         this.#supportsContext = false;
       }
       if (response.status === 400 && preview !== undefined) this.#supportsStream = false;
-      if (response.status === 400 && syncedSessionId !== undefined) this.#syncedRejected = true;
+      if (response.status === 400 && syncedSessionId !== undefined) this.#syncedRefused.add(syncedSessionId);
       if ([401, 403, 404, 410].includes(response.status) && this.active) {
         this.host.notice(`◇ Hub sharing ended (HTTP ${response.status}).`);
         void this.close();

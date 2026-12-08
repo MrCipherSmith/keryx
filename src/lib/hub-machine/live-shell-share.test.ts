@@ -412,7 +412,7 @@ test("open reads enrollment from the given config directory", async () => {
   }
 }, 8_000);
 
-type SyncedHubOptions = { announce?: boolean; rejectField?: boolean };
+type SyncedHubOptions = { announce?: boolean; rejectField?: boolean | ((id: unknown) => boolean) };
 
 /** A Hub stub that records every poll body, optionally announces the stored-copy capability, optionally rejects the field. */
 function syncedHub(options: SyncedHubOptions = {}) {
@@ -423,7 +423,10 @@ function syncedHub(options: SyncedHubOptions = {}) {
       if (request.method === "DELETE") return new Response(null, { status: 204 });
       const body = await request.json() as Record<string, unknown>;
       bodies.push(body);
-      if (options.rejectField === true && "syncedSessionId" in body) return new Response(null, { status: 400 });
+      const refuses = options.rejectField;
+      if ("syncedSessionId" in body && (typeof refuses === "function" ? refuses(body.syncedSessionId) : refuses === true)) {
+        return new Response(null, { status: 400 });
+      }
       const headers = new Headers();
       if (options.announce !== false) headers.set(liveShellSyncedHeader, "1");
       return Response.json({ command: null }, { headers });
@@ -444,7 +447,10 @@ function syncedHub(options: SyncedHubOptions = {}) {
   return { bodies, server, registration, waitFor };
 }
 
-const copyOf = (hubUrl: string, hubProjectId = "project") => ({ hubUrl, hubProjectId, hubSessionId: "hub-session-1" });
+/** The Hub mints stored session ids as UUIDs and refuses any other shape. */
+const STORED = "6f1c2f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f";
+const STORED_AGAIN = "0b7d9a51-3c2e-4f6a-8b1c-9d8e7f6a5b4c";
+const copyOf = (hubUrl: string, hubProjectId = "project", hubSessionId = STORED) => ({ hubUrl, hubProjectId, hubSessionId });
 
 test("a Hub that announced the capability is told the stored copy on a later poll, not on the first", async () => {
   const hub = syncedHub();
@@ -457,8 +463,8 @@ test("a Hub that announced the capability is told the stored copy on a later pol
     share.start();
     await hub.waitFor(() => hub.bodies.length >= 3);
     expect("syncedSessionId" in hub.bodies[0]!).toBe(false);
-    expect(hub.bodies[1]?.syncedSessionId).toBe("hub-session-1");
-    expect(hub.bodies[2]?.syncedSessionId).toBe("hub-session-1");
+    expect(hub.bodies[1]?.syncedSessionId).toBe(STORED);
+    expect(hub.bodies[2]?.syncedSessionId).toBe(STORED);
   } finally {
     await share.close();
     await hub.server.stop(true);
@@ -509,7 +515,7 @@ test("trailing slashes on either Hub address do not stop a matching copy from be
   try {
     share.start();
     await hub.waitFor(() => hub.bodies.length >= 3);
-    expect(hub.bodies[2]?.syncedSessionId).toBe("hub-session-1");
+    expect(hub.bodies[2]?.syncedSessionId).toBe(STORED);
   } finally {
     await share.close();
     await hub.server.stop(true);
@@ -525,7 +531,7 @@ test("a stored copy that appears after the share opened is reported on a later p
     await hub.waitFor(() => hub.bodies.length >= 3);
     expect(hub.bodies.some((body) => "syncedSessionId" in body)).toBe(false);
     copy = copyOf(hub.server.url.origin);
-    await hub.waitFor(() => hub.bodies.some((body) => body.syncedSessionId === "hub-session-1"));
+    await hub.waitFor(() => hub.bodies.some((body) => body.syncedSessionId === STORED));
   } finally {
     await share.close();
     await hub.server.stop(true);
@@ -566,4 +572,80 @@ test("a Hub that rejects the field with a 400 stops receiving it and the share r
     await share.close();
     await hub.server.stop(true);
   }
+}, 8_000);
+
+test("a refused identifier is not sent again, while a different identifier later is tried", async () => {
+  const hub = syncedHub({ rejectField: (id) => id === STORED });
+  let copy = copyOf(hub.server.url.origin);
+  const share = new LiveShellShare(baseHost({ storedCopy: () => copy }), hub.registration(), { pollMs: 20 });
+  const sent = (id: string): number => hub.bodies.filter((body) => body.syncedSessionId === id).length;
+  const morePolls = async (count: number): Promise<void> => {
+    const seen = hub.bodies.length;
+    await hub.waitFor(() => hub.bodies.length >= seen + count);
+  };
+  try {
+    share.start();
+    await hub.waitFor(() => sent(STORED) === 1);
+    await morePolls(4);
+    expect(sent(STORED)).toBe(1);
+
+    // The session was uploaded again, or the binding changed: the new identifier is a new question.
+    copy = copyOf(hub.server.url.origin, "project", STORED_AGAIN);
+    await hub.waitFor(() => sent(STORED_AGAIN) >= 3);
+    expect(share.connected).toBe(true);
+
+    // The refused value stays refused for the rest of the share.
+    copy = copyOf(hub.server.url.origin);
+    await morePolls(4);
+    expect(sent(STORED)).toBe(1);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+/** Whether a share enrolled at `enrolled` reports a copy whose sync state names the Hub as `bound`. */
+async function reportsCopy(enrolled: string, bound: string): Promise<boolean> {
+  const hub = syncedHub();
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(bound) }),
+    hub.registration({ hubUrl: enrolled }),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 4);
+    return hub.bodies.some((body) => body.syncedSessionId === STORED);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}
+
+test("a binding typed with an upper-case host names the same Hub", async () => {
+  expect(await reportsCopy("https://hub.example.test", "https://Hub.Example.TEST")).toBe(true);
+  expect(await reportsCopy("https://hub.example.test/team", "HTTPS://HUB.example.test/team")).toBe(true);
+}, 8_000);
+
+test("a binding typed with the explicit default port names the same Hub", async () => {
+  expect(await reportsCopy("https://hub.example.test", "https://hub.example.test:443")).toBe(true);
+  expect(await reportsCopy("http://hub.example.test", "http://hub.example.test:80/")).toBe(true);
+}, 8_000);
+
+test("a trailing slash on the origin or on a path does not make it another Hub", async () => {
+  expect(await reportsCopy("https://hub.example.test", "https://hub.example.test/")).toBe(true);
+  expect(await reportsCopy("https://hub.example.test/team/", "https://hub.example.test/team")).toBe(true);
+}, 8_000);
+
+test("another host, port, scheme or path is another Hub", async () => {
+  expect(await reportsCopy("https://hub.example.test", "https://other.example.test")).toBe(false);
+  expect(await reportsCopy("https://hub.example.test", "https://hub.example.test:8443")).toBe(false);
+  expect(await reportsCopy("https://hub.example.test", "http://hub.example.test")).toBe(false);
+  expect(await reportsCopy("https://hub.example.test/team", "https://hub.example.test/other")).toBe(false);
+}, 8_000);
+
+test("an address that does not parse matches nothing, not even the same text", async () => {
+  expect(await reportsCopy("https://hub.example.test", "hub.example.test")).toBe(false);
+  expect(await reportsCopy("not an address", "not an address")).toBe(false);
+  expect(await reportsCopy("https://hub.example.test", "")).toBe(false);
 }, 8_000);

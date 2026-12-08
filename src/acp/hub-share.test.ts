@@ -335,11 +335,11 @@ describe("the stored copy of a shared session", () => {
   test("the Hub is told the stored copy the session's deps report, after it announced the capability", async () => {
     const t = standalone();
     try {
-      t.world.storedCopy = { hubUrl: t.hub.origin, hubProjectId: "project-1", hubSessionId: "hub-session-1" };
+      t.world.storedCopy = { hubUrl: t.hub.origin, hubProjectId: "project-1", hubSessionId: "6f1c2f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f" };
       await t.share();
       await t.hub.until(() => t.hub.posts.some((post) => post.update.syncedSessionId !== undefined));
       expect(t.hub.posts[0]?.update.syncedSessionId).toBeUndefined();
-      expect(t.hub.last()?.syncedSessionId).toBe("hub-session-1");
+      expect(t.hub.last()?.syncedSessionId).toBe("6f1c2f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f");
     } finally {
       await t.close();
     }

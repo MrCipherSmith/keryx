@@ -24,9 +24,6 @@ export const liveShellStreamHeader = "Keryx-Live-Shell-Stream";
 /** A Hub that sends this header on a poll reply accepts `syncedSessionId` on later updates. */
 export const liveShellSyncedHeader = "Keryx-Live-Shell-Synced";
 
-/** The stored copy of a live session on a Hub: where it lives and which session it is. */
-export type LiveShellStoredCopy = { hubUrl: string; hubProjectId: string; hubSessionId: string };
-
 /** Invisible direction/formatting characters and CR can disguise a command in a preview. */
 export function canShowExactApproval(preview: string): boolean {
   return !!preview.trim() && !/[\p{Cf}\r]/u.test(preview);

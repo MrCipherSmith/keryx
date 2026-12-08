@@ -14,7 +14,7 @@ import {
 import type { FrameOf } from "../../remote-control/protocol";
 import { fail, sha256 } from "../domain";
 import { operator, scoped } from "./guards";
-import { canSeeSession, hasProjectAccess } from "../session-sync/authorization";
+import { decideSessionAccess, sessionTarget } from "../session-sync/authorization";
 import type { RemotePorts } from "./index";
 import type { HumanAuthority, MachineRecord, SessionRow } from "./model";
 import { redact } from "./results";
@@ -351,16 +351,15 @@ export function createLiveShells(
   /**
    * The summary one reader gets. The machine names the stored session and cannot be trusted to name only
    * its own, so the identifier goes out only when the library would let this reader read that session:
-   * it exists in this project, is not deleted, and the same visibility rule allows the reader. Otherwise the
-   * key is absent, so the answer is the same as for a shell with no stored copy.
+   * the decision is the library's own read decision, taken on what the store holds for that id in this
+   * project. Otherwise the key is absent, so the answer is the same as for a shell with no stored copy.
    */
   function summaryFor(shell: LiveShell, auth: HumanAuthority): LiveShellSummary {
     const id = shell.syncedSessionId;
     if (!id) return shell.summary;
-    const found = ports.store.sessionSync.get(id, shell.projectId);
-    if (found?.kind !== "session" || !hasProjectAccess(auth.actor, shell.projectId) ||
-        !canSeeSession(auth.actor, { ownerId: found.session.ownerId, visibility: found.session.visibility })) return shell.summary;
-    return { ...shell.summary, syncedSessionId: id };
+    const target = sessionTarget(ports.store.sessionSync.get(id, shell.projectId));
+    const decision = decideSessionAccess({ principal: auth.actor, projectId: shell.projectId, action: "read", target });
+    return decision.allow ? { ...shell.summary, syncedSessionId: id } : shell.summary;
   }
 
   function read(projectId: string, shellId: string | undefined, auth: HumanAuthority, operationId: string | null): { shells: LiveShellSummary[] } | LiveShellDetail {

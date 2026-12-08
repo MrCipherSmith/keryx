@@ -7,11 +7,11 @@ import type { ApprovalMeta } from "../commands/agent";
 import { approvalCauseLine, causeOfMeta } from "../commands/approval-cause";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { touchesHumanConfirmation } from "../lib/command-risk";
-import type { LiveShellHost, LiveShellShare, LiveShellShareState } from "../lib/hub-machine/live-shell-share";
+import type { LiveShellHost, LiveShellShare, LiveShellShareState, LiveShellStoredCopy } from "../lib/hub-machine/live-shell-share";
 import { extractPatchText } from "../lib/patch-risk";
 import { parseShellExecCommand } from "../lib/shell-permissions";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
-import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellStoredCopy } from "../remote-control/live-shell";
+import { liveShellLimits, type LiveShellContext, type LiveShellDecision } from "../remote-control/live-shell";
 import { hubShareMessages } from "../tui/remote-control-text";
 import type { AcpPermissionOption } from "./protocol";
 

@@ -53,7 +53,7 @@ export async function seedSession(h: SyncHarness, projectId: string, personalTok
 const NativeWebSocket = WebSocket as unknown as { new (url: string, options: Bun.WebSocketOptions): WebSocket };
 
 /** Hub in front of the harness application on a real port, only for the machine WebSocket a live share needs; everything else keeps going through the harness. */
-export async function onlineMachine(h: SyncHarness, ownerWeb: Web, projectId: string): Promise<{ machineId: string; secret: string; close(): void }> {
+export async function onlineMachine(h: SyncHarness, ownerWeb: Web, projectId: string): Promise<{ machineId: string; secret: string; /** The loopback address the Hub answers on. */ origin: string; close(): void }> {
   const app = h.app;
   const server = Bun.serve<RemoteSocketData>({
     websocket: app.websocket!, hostname: "127.0.0.1", port: 0,
@@ -91,5 +91,5 @@ export async function onlineMachine(h: SyncHarness, ownerWeb: Web, projectId: st
   send("inventory", { inventoryVersion: 1, checkouts: [{ projectId, checkoutId: "checkout", localBindingId: "binding", label: "Share checkout", headSha: "b".repeat(40), clean: true, available: true, busy: false, agentProfiles: [] }] });
   send("heartbeat", { daemonId: "daemon-1" });
   await next("heartbeat-ack");
-  return { ...machine, close: () => { socket.close(); void server.stop(true); } };
+  return { ...machine, origin: server.url.origin, close: () => { socket.close(); void server.stop(true); } };
 }
