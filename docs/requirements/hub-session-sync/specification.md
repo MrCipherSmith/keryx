@@ -525,13 +525,32 @@ What is delivered, and where it lives.
   author by default; stored without application-level encryption) that the web
   statement of section 7.2 is pinned on. The other keys, and the output for a
   checkout that is not connected, are unchanged.
-- Pickers and the agent server. Described from the plan of this phase, not
-  verified against the source here; the orchestrator adjusts this item. The
-  full-screen shell picker shows a group `From Hub` after the local sessions; the
-  readline shell offers the group under the existing `/sessions` command as a
-  numbered list; the desktop sidebar shows the group below the local groups. The
-  desktop path goes through two agent-server requests of the shell profile only,
-  `_keryx/hub_sessions` and `_keryx/hub_session_pull`.
+- Pickers. `src/session/sync/hub-picker.ts` holds what both shells share: it
+  loads the group with a bounded wait of four seconds (a late answer is
+  dropped), leaves out a Hub session written by this installation whose local
+  session still exists, turns every failure into one reason line, and restores
+  the chosen row through the restore core. The full-screen shell shows the group
+  `From Hub` after the local sessions in the `/resume` and `/sessions` modal
+  (`src/tui/hub-session-picker.ts`); the heading, the reason line and the empty
+  line are rows that open nothing. The readline shell offers `/sessions` in
+  agent mode as one numbered list of local sessions and the group
+  (`src/commands/shell-hub-sessions.ts`). A repository mismatch is asked before
+  anything is created, in both.
+- Agent server and desktop. Two requests of the shell profile only
+  (`src/acp/hub-sessions.ts`): `_keryx/hub_sessions` `{ cwd }` answers
+  `{ sessions }` or `{ unavailable: { reason, message } }`;
+  `_keryx/hub_session_pull` `{ cwd, hubSessionId, confirmRepositoryMismatch? }`
+  answers `{ sessionId }`, `{ confirm: { recorded, current } }` with nothing
+  created, or `{ refused: { reason, message } }`. The editor profile neither
+  advertises nor serves them. The desktop sidebar shows the group below the
+  local groups when the server advertises both requests
+  (`apps/desktop/src/session/hubSessions.ts`, `HubSessionsGroup.tsx`; desktop
+  client specification 3.9.5e).
+- Origin note outside `runAgentTurn`. The agent server takes the note itself
+  before the turn, for both profiles, with the session's root as the current
+  project path; the chat mode of the readline shell, which builds its own
+  request, takes it the same way. Each of the three places clears the pending
+  flag, so the note is given once.
 
 The provider case table of section 5.5, as fixed by the test.
 
@@ -583,6 +602,16 @@ Decisions taken where the specification was silent.
     crash loses the note and never repeats it.
 19. Values that come from the Hub are quoted and bounded in the note (200
     characters, control characters removed) and escaped in terminal output.
+20. The picker group waits at most four seconds for the Hub; after that it
+    shows the reason `no-answer` and the local sessions stay usable.
+21. The readline shell offers `/sessions` in agent mode only, lists at most 20
+    local sessions, and takes a line that is not a number as a cancel.
+22. The answer of `_keryx/hub_sessions` has no mark for a list cut at the page
+    bound. A confirmed `_keryx/hub_session_pull` downloads the session a second
+    time; nothing is kept between the two requests.
+23. In the desktop group an archived local session counts as local, the sidebar
+    search does not filter the group, and a refresh is not offered while a
+    restore runs.
 
 Not verified in P3.
 
@@ -590,17 +619,22 @@ Not verified in P3.
   Hub with two data directories.
 - A real provider endpoint. The case table rests on reading the adapters and on
   a deterministic endpoint. Two cases a real endpoint may add are unproven, both
-  for adapters of the first row of the table: the first adapter listed there
-  with reasoning enabled in the middle of a tool loop, and the newest model
-  family of the fourth adapter listed there.
+  for adapters of the first row of the table: `anthropic` with reasoning
+  enabled in the middle of a tool loop, and the newest model family served
+  through `gemini`.
 - Two assistant messages in a row after the conversion, against a real
   endpoint.
 - The real terminal prompt of `pull` and `forget`.
 - The Hub-side `session-deleted` answer to `forget`.
 - The real 50-page bound of the listing.
 - The native desktop window was not clicked through.
-- The call sites in the shell files and the agent server that no behaviour test
-  reaches.
+- Call sites no behaviour test reaches: in the full-screen shell everything
+  around the modal (loading the group, restoring the chosen row, the
+  confirmation through the composer choice, opening the restored session); in
+  the readline agent loop the Hub-row path and its question (they are proven at
+  the module the loop calls, against the in-process Hub); in the desktop
+  application the hook that hands the group its access object and the prop that
+  mounts it.
 
 Known limits.
 
@@ -615,6 +649,15 @@ Known limits.
 - Rewinding the first turn after a restore in the agent server removes the
   origin note, and it is not given again.
 - A restore into a checkout that is not connected to the Hub is refused.
+- A Hub session that was already restored into this checkout is not recognised
+  as such: its row stays in the group and choosing it again makes another local
+  copy.
+- The full-screen session switcher shows nothing while it waits for the Hub, up
+  to the four seconds of the bound.
+- The chat mode of the readline shell sends restored tool rounds structured. It
+  sends no tool definitions, so the rule of the one provider mode that requires
+  replay data, as read from its adapter, does not apply; this was not tried
+  against a real endpoint.
 
 ## 8. Shared metaproject kinds
 

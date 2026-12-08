@@ -276,10 +276,18 @@ shortened.
 ### The picker
 
 In the full-screen shell, `/resume` and `/sessions` show a group **From Hub**
-after your local sessions, and the line-mode shell shows the same group under
-`/sessions`. The desktop application shows it below its local groups. Choose a
-row to restore it and continue in the new session. If the Hub cannot be reached,
-the group shows one line with the reason and your local sessions stay usable.
+after your local sessions. The line-mode shell shows the same group under
+`/sessions` in agent mode, as one numbered list: type the number of a row. The
+desktop application shows the group below its local groups. Choose a row to
+restore it and continue in the new session. If the repository differs, you are
+asked before anything is created.
+
+A session you wrote on this machine that is still here is listed as your local
+session, not under **From Hub**. The shell waits at most four seconds for the
+Hub. If the checkout is not connected, the token is missing or the Hub does not
+answer, the group shows one line with the reason and your local sessions stay
+usable. A session you already restored is not recognised: choosing its row again
+makes another local copy.
 
 ### When a command refuses
 
