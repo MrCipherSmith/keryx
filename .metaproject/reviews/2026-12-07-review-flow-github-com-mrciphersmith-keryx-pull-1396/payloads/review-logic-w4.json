@@ -1,0 +1,645 @@
+{
+ "review_context": {
+  "request": {
+   "raw": "Run review-orchestrator on the pull request; fix every blocker and major and justify anything left.",
+   "flags": [],
+   "mode": "diff",
+   "range": "9f6f352d7c9bce7a15f48690f20457d272c58ffa..9870d1f3f4e46dc2bacd802eaacacc708a390aa5"
+  },
+  "git": {
+   "repo": "MrCipherSmith/keryx",
+   "branch": "feat-/hss-p2b-uploader-30adea",
+   "base": "9f6f352d7c9bce7a15f48690f20457d272c58ffa",
+   "head": "9870d1f3f4e46dc2bacd802eaacacc708a390aa5",
+   "merge_base": "9f6f352d7c9bce7a15f48690f20457d272c58ffa"
+  },
+  "pr": {
+   "number": 1396,
+   "url": "https://github.com/MrCipherSmith/keryx/pull/1396",
+   "title": "feat(session-sync): P2b — session uploader (outbox, sender, sessions sync, modes)",
+   "state": "open",
+   "base": "docs/hub-session-sync",
+   "head": "feat-/hss-p2b-uploader-30adea",
+   "body": "Phase P2b of hub session sync: the client that uploads local sessions to the Team Hub. Built on the Hub wire contract (P1, `src/hub/session-sync/`) and the client groundwork (P2a, `src/session/sync/`). Targets the package branch, not `main`.\n\n## What changed\n\n- **Mode on the Hub binding** — `keryx hub session-sync [off|manual|auto]`, stored in the checkout's binding, `off` by default and for any unrecognised value (`src/hub/connector.ts`, `src/hub/client-command.ts`).\n- **Digests** — the client's archive and context digests now follow the Hub contract; one fixture (`src/hub/session-sync/digest-vectors.fixture.json`) is read by a test on each side.\n- **Outbox** — one owner-only file per session under `<data dir>/sync/outbox/`: identifiers, retry bookkeeping, last error, never a history line. Backoff 5 s doubling to 15 min; `failing` after 5 attempts (`src/session/sync/outbox.ts`).\n- **Uploader and Hub client** — create, append, replace, chunked upload, convergence on `stale-expectation`, limits, deletion, refusals (`uploader.ts`, `upload-plan.ts`, `hub-client.ts`).\n- **Sender** — one per process in `keryx shell` and `keryx acp`; a turn only writes the outbox entry and returns; drain in the background, bounded flush on exit (`sender.ts`).\n- **`keryx sessions sync [<id>] [--json]`** and a `SYNC` column / `sync` field in `keryx sessions list`.\n- **Status indicator** — shell notices, a `_keryx/session_sync` update on the shell profile, a title-bar label in the desktop client.\n- **Docs** — user guide `docs/docs/guides/team-hub-session-sync.md`, CLI reference, implementation notes in specification 7.1.\n\nThe personal token is read at send time from the environment variable the binding names. It is not written to the outbox, the sync state, a log, an error message or command output.\n\n## Acceptance criteria (specification section 11)\n\n| Criterion | Test |\n|---|---|\n| AC-1 | `sender.test.ts`, `sessions.sync.test.ts` |\n| AC-2 | `sync-integration.test.ts` |\n| AC-3 | `sender.test.ts`, `sync-integration.test.ts` |\n| AC-4, AC-5 | `uploader.test.ts` (and the rewind case of `sync-integration.test.ts`) |\n| AC-7 | `sync-integration.test.ts` (Hub database bytes) |\n| AC-14 | `uploader.test.ts`, `sender.test.ts`, `sync-integration.test.ts` |\n| AC-15 | `uploader.test.ts`, `upload-plan.test.ts` |\n| AC-27 | `sender.test.ts`, `uploader.test.ts`, `sessions.sync.test.ts` |\n| AC-28 | `sender.test.ts`, `sessions.sync.test.ts` |\n| AC-29 | `sync-integration.test.ts` |\n\nThe integration test runs three installations with separate data directories against the real in-process Hub; faults are injected only around the transport.\n\n## Choices made here that the specification leaves open\n\nListed in full in specification 7.1. The ones a reader should know first:\n\n- `manual` records turns in the outbox and sends only on `keryx sessions sync`.\n- Disabled sync and token problems are `blocked` (the entry stays); deletion and size limits are `stopped` (recorded in `sync-state.json`). A deletion stop is permanent; a limit stop is retried only by `keryx sessions sync <id>`.\n- The machine label sent to the Hub is the host name. Metadata is clipped to protocol bounds; history lines never are.\n- The binding is looked up at the checkout root.\n- `KERYX_SESSION_SYNC=off` makes the sender inert; the test preload sets it.\n- Notices name the token variable generically, because an upload outcome does not carry the binding.\n\n## Not in this change\n\nRestore (P3), the Hub web session library (P4b), Web Push (P5), Telegram links (P6b). No slash command for sync; the unencrypted-storage note in `keryx hub status` and the web application belongs to AC-26.\n\n## Not verified\n\n- No run against a deployed Hub; the Hub in tests is the in-process application.\n- The native desktop window and the full-screen shell were not opened; the subscription inside the full-screen shell and the `keryx acp` outcome wiring are typechecked only.\n- `mkdocs build --strict` was not run locally.\n"
+  },
+  "memory": {
+   "query": "hub session sync uploader outbox sender personal token session sync status",
+   "status_filter": "accepted",
+   "entries": [],
+   "searched": true
+  },
+  "requirements": {
+   "issue_url": "",
+   "task_docs": [
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/requirements/hub-session-sync/protocol.md",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md"
+   ],
+   "acceptance_criteria": [
+    "AC-1 off / unbound / unrecognised mode: nothing recorded, nothing sent",
+    "AC-2 auto: Hub holds every archive line in order and the current context, private, under the personal identity",
+    "AC-3 Hub unreachable: the turn does not wait; missed history is delivered later without duplicates",
+    "AC-4 a repeated operation adds no line; stale counters converge (append on prefix, replace otherwise)",
+    "AC-5 a shortened or rewritten archive opens a new generation",
+    "AC-7 no credential, reasoning, slate, spill path, lease, rewind data, project key or remote-control record reaches the Hub",
+    "AC-14 Hub-side deletion stops sync of the session for good; it is never created again",
+    "AC-15 a size limit stops the session with a reason naming limit, maximum and actual; no line is shortened",
+    "AC-27 manual sends only on `keryx sessions sync`; sync disabled by the administrator is refused with the side named, entry stays",
+    "AC-28 unattended and external-agent runs are never synced",
+    "AC-29 a mid-turn checkpoint without a turn-completed signal sends nothing"
+   ]
+  },
+  "rules": [
+   ".metaproject/rules/activity/review.mdc",
+   ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+   ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+   ".metaproject/rules/stacks/ts-js-node/security.mdc",
+   ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+   ".metaproject/rules/core/error-handling.mdc",
+   ".metaproject/rules/core/async-patterns.mdc",
+   ".metaproject/rules/core/security-baseline.mdc"
+  ],
+  "scope": {
+   "mode": "diff",
+   "files": [
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/description.md",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T10.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T11.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T13.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T5.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T6.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T7.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T8.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T9.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T11.test.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T5.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T6.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T8.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T9.implement.json",
+    ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
+    "apps/desktop/src/panels/SideTabs.dom.test.tsx",
+    "apps/desktop/src/session/SessionSyncStatus.tsx",
+    "apps/desktop/src/session/SessionView.tsx",
+    "apps/desktop/src/session/reducer.ts",
+    "apps/desktop/src/session/sessionSync.test.ts",
+    "apps/desktop/src/session/sessionSync.ts",
+    "apps/desktop/src/styles.css",
+    "docs/docs/cli-reference.md",
+    "docs/docs/guides/team-hub-session-sync.md",
+    "docs/docs/index.md",
+    "docs/requirements/hub-session-sync/README.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    "docs/requirements/hub-session-sync/protocol.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "mkdocs.yml",
+    "output/hub-remote-sessions/native-command-coverage.json",
+    "src/acp/profile.ts",
+    "src/acp/protocol.ts",
+    "src/acp/server.ts",
+    "src/acp/session-sync-status.test.ts",
+    "src/acp/session-sync-status.ts",
+    "src/acp/shell-profile.test.ts",
+    "src/cli-registry.ts",
+    "src/cli.test.ts",
+    "src/commands/acp.ts",
+    "src/commands/sessions-sync.ts",
+    "src/commands/sessions.fork.test.ts",
+    "src/commands/sessions.list.test.ts",
+    "src/commands/sessions.sync.test.ts",
+    "src/commands/sessions.ts",
+    "src/commands/shell-session-sync.test.ts",
+    "src/commands/shell.ts",
+    "src/hub/client-command.ts",
+    "src/hub/connector.ts",
+    "src/hub/session-sync-mode.test.ts",
+    "src/hub/session-sync/digest-vectors.fixture.json",
+    "src/hub/session-sync/digest-vectors.test.ts",
+    "src/lib/test-preload.ts",
+    "src/session/sync/canonical.test.ts",
+    "src/session/sync/canonical.ts",
+    "src/session/sync/digest-vectors.test.ts",
+    "src/session/sync/hub-client.test.ts",
+    "src/session/sync/hub-client.ts",
+    "src/session/sync/index.ts",
+    "src/session/sync/outbox.test.ts",
+    "src/session/sync/outbox.ts",
+    "src/session/sync/sender.test-support.ts",
+    "src/session/sync/sender.test.ts",
+    "src/session/sync/sender.ts",
+    "src/session/sync/state.test.ts",
+    "src/session/sync/state.ts",
+    "src/session/sync/status.test.ts",
+    "src/session/sync/status.ts",
+    "src/session/sync/sync-integration.test.ts",
+    "src/session/sync/upload-plan.test.ts",
+    "src/session/sync/upload-plan.ts",
+    "src/session/sync/upload-serializer.test.ts",
+    "src/session/sync/upload-serializer.ts",
+    "src/session/sync/uploader.test.ts",
+    "src/session/sync/uploader.ts",
+    "src/tui/tui-shell.ts"
+   ],
+   "risk_areas": [
+    "auth: personal token handling",
+    "API contract with the Hub (wire protocol 0.3.1)",
+    "persisted state: outbox and sync-state files",
+    "process lifecycle: sender start, flush and stop in shell and acp"
+   ]
+  },
+  "routing": {
+   "selected_reviewers": [
+    "review-architecture",
+    "review-degradation",
+    "review-frontend",
+    "review-highload",
+    "review-layout",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices",
+    "review-ui-ux"
+   ],
+   "skipped_reviewers": [],
+   "reasons": {
+    "all": "the roster `keryx review required --depth auto` printed for this scope; unattended defaults, nothing narrowed"
+   }
+  },
+  "token_policy": {
+   "context_mode": "light",
+   "omissions": [
+    "src/session/native-coverage.generated.ts (generated)"
+   ],
+   "model_plan": {
+    "strategy": "adaptive",
+    "current_model": "claude-opus-5-5"
+   }
+  },
+  "cross_repo": []
+ },
+ "reviewer": "review-logic",
+ "conduct": "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+ "scope_mode": "diff",
+ "branch": "feat-/hss-p2b-uploader-30adea",
+ "base_sha": "9f6f352d7c9bce7a15f48690f20457d272c58ffa",
+ "slices": [
+  "slice-04"
+ ],
+ "pr_context": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p2b-uploader-30adea/.metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/pr-context.md",
+ "context_doc": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+ "model": {
+  "tier": "standard",
+  "tier_reasons": [
+   "base:standard",
+   "resolve:ranking-refused"
+  ],
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "tier_resolution": "session-fallback",
+  "model_discovery": {
+   "provider": "anthropic",
+   "candidates": [],
+   "ranked": [],
+   "session_rank": null,
+   "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+  },
+  "routed": true
+ },
+ "allowed_tools": "read-only",
+ "exec_budget_s": 0,
+ "layers": {
+  "version": 1,
+  "files": [
+   "src/acp/profile.ts",
+   "src/acp/protocol.ts",
+   "src/acp/server.ts",
+   "src/acp/session-sync-status.test.ts",
+   "src/acp/session-sync-status.ts",
+   "src/acp/shell-profile.test.ts",
+   "src/cli-registry.ts",
+   "src/cli.test.ts",
+   "src/commands/acp.ts",
+   "src/commands/sessions-sync.ts",
+   "src/commands/sessions.fork.test.ts",
+   "src/commands/sessions.list.test.ts",
+   "src/commands/sessions.sync.test.ts",
+   "src/commands/sessions.ts",
+   "src/commands/shell-session-sync.test.ts",
+   "src/commands/shell.ts"
+  ],
+  "prHead": "9870d1f3f4e46dc2bacd802eaacacc708a390aa5",
+  "graphCommit": "9870d1f3f4e46dc2bacd802eaacacc708a390aa5",
+  "maxBytes": 8192,
+  "affected": {
+   "depth": 1,
+   "files": [
+    "scripts/verify-native-coverage.ts",
+    "src/acp/agent-io.test.ts",
+    "src/acp/agent-io.ts",
+    "src/acp/ask-user.ts",
+    "src/acp/cancel-list-load.process.test.ts",
+    "src/acp/capability-matrix.process.test.ts",
+    "src/acp/capability-tools.ts",
+    "src/acp/commands.ts",
+    "src/acp/concurrent-turns.process.test.ts",
+    "src/acp/conformance.process.test.ts",
+    "src/acp/dispatch.test.ts",
+    "src/acp/dispatch.ts",
+    "src/acp/hook-notices.test.ts",
+    "src/acp/hub-share.network.test.ts",
+    "src/acp/hub-share.test.ts",
+    "src/acp/hub-share.ts",
+    "src/acp/index.ts",
+    "src/acp/mcp-servers.process.test.ts",
+    "src/acp/models.ts",
+    "src/acp/permission.process.test.ts",
+    "src/acp/permission.test.ts",
+    "src/acp/permission.ts",
+    "src/acp/plan-staleness.test.ts",
+    "src/acp/prepare-review.ts",
+    "src/acp/process-client.test-helpers.ts",
+    "src/acp/project-tools.process.test.ts",
+    "src/acp/prompt-content.ts",
+    "src/acp/protocol.test.ts",
+    "src/acp/providers.ts"
+   ]
+  },
+  "symbols": [
+   {
+    "file": "src/acp/profile.ts",
+    "name": "isAcpProfile",
+    "kind": "function",
+    "line": 28,
+    "callers": [
+     "resolveAcpProfile (src/commands/acp.ts:46)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/profile.ts",
+    "name": "acpProfileExtensions",
+    "kind": "function",
+    "line": 112,
+    "callers": [
+     "keryxAcpProfileMeta (src/acp/profile.ts:172)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/profile.ts",
+    "name": "KeryxAcpProfileMeta",
+    "kind": "interface",
+    "line": 157,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/profile.ts",
+    "name": "KeryxAcpInfo",
+    "kind": "interface",
+    "line": 168,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/profile.ts",
+    "name": "keryxAcpProfileMeta",
+    "kind": "function",
+    "line": 172,
+    "callers": [
+     "handleInitialize (src/acp/server.ts:1978)",
+     "keryxAcpInfo (src/acp/profile.ts:183)"
+    ],
+    "callees": [
+     "acpProfileExtensions (src/acp/profile.ts:112)"
+    ]
+   },
+   {
+    "file": "src/acp/profile.ts",
+    "name": "keryxAcpInfo",
+    "kind": "function",
+    "line": 183,
+    "callers": [
+     "handleKeryxInfo (src/acp/server.ts:2014)"
+    ],
+    "callees": [
+     "keryxAcpProfileMeta (src/acp/profile.ts:172)"
+    ]
+   },
+   {
+    "file": "src/acp/protocol.ts",
+    "name": "AcpMethodRefusal",
+    "kind": "interface",
+    "line": 116,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/protocol.ts",
+    "name": "refusalFor",
+    "kind": "function",
+    "line": 182,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/protocol.ts",
+    "name": "refusalError",
+    "kind": "function",
+    "line": 193,
+    "callers": [
+     "unknownMethodError (src/acp/dispatch.ts:212)"
+    ],
+    "callees": [
+     "methodNotFound (src/acp/jsonrpc.ts:129)"
+    ]
+   },
+   {
+    "file": "src/acp/protocol.ts",
+    "name": "unsupportedVersionError",
+    "kind": "function",
+    "line": 240,
+    "callers": [
+     "negotiateProtocolVersion (src/acp/protocol.ts:249)",
+     "unsupportedProtocolVersion (src/acp/protocol.ts:278)"
+    ],
+    "callees": [
+     "invalidParams (src/acp/jsonrpc.ts:133)"
+    ]
+   },
+   {
+    "file": "src/acp/protocol.ts",
+    "name": "negotiateProtocolVersion",
+    "kind": "function",
+    "line": 249,
+    "callers": [
+     "handleInitialize (src/acp/server.ts:1978)",
+     "src/acp/protocol.test.ts"
+    ],
+    "callees": [
+     "unsupportedVersionError (src/acp/protocol.ts:240)"
+    ]
+   },
+   {
+    "file": "src/acp/protocol.ts",
+    "name": "unsupportedProtocolVersion",
+    "kind": "function",
+    "line": 278,
+    "callers": [
+     "src/acp/protocol.test.ts"
+    ],
+    "callees": [
+     "AcpError (src/acp/jsonrpc.ts:96)",
+     "unsupportedVersionError (src/acp/protocol.ts:240)"
+    ]
+   },
+   {
+    "file": "src/acp/server.ts",
+    "name": "AcpServerOptions",
+    "kind": "interface",
+    "line": 201,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/server.ts",
+    "name": "AcpKeryxMcpSource",
+    "kind": "interface",
+    "line": 320,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/server.ts",
+    "name": "acpPlanStatus",
+    "kind": "function",
+    "line": 357,
+    "callers": [
+     "acpPlanEntries (src/acp/server.ts:364)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/server.ts",
+    "name": "acpPlanEntries",
+    "kind": "function",
+    "line": 364,
+    "callers": [
+     "bindShellSession (src/acp/server.ts:1167)",
+     "runAcpServer (src/acp/server.ts:407)"
+    ],
+    "callees": [
+     "acpPlanStatus (src/acp/server.ts:357)"
+    ]
+   },
+   {
+    "file": "src/acp/server.ts",
+    "name": "TokenTally",
+    "kind": "interface",
+    "line": 373,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/server.ts",
+    "name": "addUsage",
+    "kind": "function",
+    "line": 378,
+    "callers": [
+     "handleSessionPrompt (src/acp/server.ts:2696)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.test.ts",
+    "name": "Held",
+    "kind": "interface",
+    "line": 27,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.test.ts",
+    "name": "World",
+    "kind": "interface",
+    "line": 33,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.test.ts",
+    "name": "session",
+    "kind": "method",
+    "line": 37,
+    "callers": [
+     "src/acp/session-sync-status.test.ts"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.test.ts",
+    "name": "note",
+    "kind": "method",
+    "line": 39,
+    "callers": [
+     "src/acp/session-sync-status.test.ts"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.test.ts",
+    "name": "sent",
+    "kind": "method",
+    "line": 41,
+    "callers": [
+     "src/acp/session-sync-status.test.ts"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.test.ts",
+    "name": "world",
+    "kind": "function",
+    "line": 44,
+    "callers": [
+     "src/acp/session-sync-status.test.ts"
+    ],
+    "callees": [
+     "isUpdate (src/acp/shell-profile.test-helpers.ts:92)",
+     "sessionSyncOutcomeObserver (src/session/sync/status.ts:153)",
+     "shellHarness (src/acp/shell-profile.test-helpers.ts:50)"
+    ]
+   },
+   {
+    "file": "src/acp/session-sync-status.ts",
+    "name": "AcpSessionSyncUpdatesDeps",
+    "kind": "interface",
+    "line": 14,
+    "callers": [],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.ts",
+    "name": "sessionIdOf",
+    "kind": "method",
+    "line": 18,
+    "callers": [
+     "acpSessionSyncUpdates (src/acp/session-sync-status.ts:40)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.ts",
+    "name": "sessionDirOf",
+    "kind": "method",
+    "line": 20,
+    "callers": [
+     "acpSessionSyncUpdates (src/acp/session-sync-status.ts:40)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.ts",
+    "name": "send",
+    "kind": "method",
+    "line": 21,
+    "callers": [
+     "acpSessionSyncUpdates (src/acp/session-sync-status.ts:40)"
+    ],
+    "callees": []
+   },
+   {
+    "file": "src/acp/session-sync-status.ts",
+    "name": "AcpSessionSyncUpdates",
+    "kind": "interface",
+    "line": 24,
+    "callers": [],
+    "callees": []
+   }
+  ],
+  "relatedTests": [
+   "src/acp/agent-io.test.ts",
+   "src/acp/cancel-list-load.process.test.ts",
+   "src/acp/capability-matrix.process.test.ts",
+   "src/acp/concurrent-turns.process.test.ts",
+   "src/acp/conformance.process.test.ts",
+   "src/acp/dispatch.test.ts",
+   "src/acp/editor-profile-golden.test.ts",
+   "src/acp/hook-notices.test.ts",
+   "src/acp/hub-share.network.test.ts",
+   "src/acp/hub-share.test.ts",
+   "src/acp/mcp-servers.process.test.ts",
+   "src/acp/permission.process.test.ts",
+   "src/acp/permission.test.ts",
+   "src/acp/plan-staleness.test.ts",
+   "src/acp/project-tools.process.test.ts",
+   "src/acp/protocol.test.ts",
+   "src/acp/server-archive.test.ts",
+   "src/acp/server-mcp.test.ts",
+   "src/acp/server-models.test.ts",
+   "src/acp/server-remember-model.test.ts",
+   "src/acp/session-lease.test.ts",
+   "src/acp/session-sync-status.test.ts",
+   "src/acp/shell-command-views.test.ts",
+   "src/acp/shell-commands.test.ts",
+   "src/acp/shell-delegate-model.test.ts",
+   "src/acp/shell-delegate-terminal.test.ts",
+   "src/acp/shell-goal-delegate.test.ts",
+   "src/acp/shell-profile-modes.test.ts",
+   "src/acp/shell-profile.test.ts",
+   "src/acp/shell-providers.test.ts"
+  ],
+  "wiki": [
+   {
+    "page": "components/src-acp.md",
+    "title": "Module src/acp"
+   },
+   {
+    "page": "components/src-commands.md",
+    "title": "Module src/commands"
+   },
+   {
+    "page": "components/src.md",
+    "title": "Module src"
+   }
+  ],
+  "memory": [],
+  "truncated": [
+   {
+    "section": "affected",
+    "shown": 29,
+    "total": 94,
+    "command": "keryx gdgraph affected 'src/acp/profile.ts' --depth 2 --data-dir '.metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/layers/graph'"
+   },
+   {
+    "section": "symbols",
+    "shown": 29,
+    "total": 90,
+    "command": "keryx gdgraph symbol '<name>' --data-dir '.metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/layers/graph'"
+   },
+   {
+    "section": "relatedTests",
+    "shown": 30,
+    "total": 86,
+    "command": "keryx test related 'src/acp/profile.ts'"
+   }
+  ],
+  "unavailable": []
+ },
+ "metaproject": {
+  "memory": []
+ },
+ "budget": {
+  "max_prompt_tokens": null,
+  "max_findings": 25
+ },
+ "round": 1
+}

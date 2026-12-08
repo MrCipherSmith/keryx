@@ -1,0 +1,44 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-logic",
+  "status": "DONE",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/session/sync/uploader.test.ts",
+      "quote": "expect(existsSync(lockOf(local.dir))).toBe(true);\n      during.push(filesIn(local.dir));",
+      "title": "An assertion inside a transport hook surfaces as a retried transport failure, not as the assertion",
+      "problem": "Hooks run inside the wrapped fetch, so a failing `expect` there is thrown into HubSyncClient.exchange, which turns it into a HubSyncTransportError and retries it (three tries). The test still fails, through a later assertion on the outcome or on `during`, but the original message is lost.",
+      "why_it_matters": "Diagnosis only. No wrong pass was found: every hook-side `expect` is followed by an outcome or state assertion that fails on the same condition.",
+      "suggested_fix": "Optional: have the hook record the violation in an array and assert on that array after the call."
+    }
+  ],
+  "slices": ["slice-08"]
+}
+```
+
+## Logic review: wave 7, slice-08 (src/session/sync/uploader.test.ts, new, 1381 lines)
+
+Spec compliance gate: ran against the AC references the tests cite (AC4, AC7, AC8, AC9, AC13, AC14, single writer 5.3). Each is exercised, and none of them are asserted away.
+
+Summary: the slice is a test-only file. I found no defect that makes a test pass when the behaviour is wrong, and no test that can never fail.
+
+What I checked against the code:
+- The fault wrapper. `hang` calls `controllers.get(init.signal)!`. HubSyncClient passes the injected `timeoutSignal(...)` result straight to fetch as `signal`, with no `AbortSignal.any` combination (hub-client.ts `exchange`), so the lookup never misses.
+- The lock test. The heartbeat is `LOCK_HEARTBEAT_MS = 10_000` and staleness is `LOCK_STALE_MS = 60_000` (uploader.ts). The test advances fake timers by exactly 10 s after backdating the mtime by 5 min and expects an mtime newer than `longAgo + 60 s`. The timer is created after `jest.useFakeTimers()`, so it can fire.
+- Fault matchers short-circuit on `exchange.route` before reading `exchange.body!`, so GETs, whose body is undefined, never throw.
+- I traced the `summaryOf` sequences of the stale-counter, 413 and `retryStopped` scenarios by hand. The 413, then GET session, then three failed appends at `expectedNextSeq 4` sequence is consistent with the stated Hub rule that the archive length is tested before the expectations.
+- The `upload` helper's token-leak and lock-cleanup assertions run on every outcome. The lock check is skipped only for `busy`, where another holder legitimately owns the lock.
+
+Not verified:
+- Test output was not available (`Not run: tests-to-run`), so I did not confirm that the Hub status codes the tests expect (403/410/413/404 and the receipt shapes) match src/hub/session-sync/. The Hub is outside this change, so I treated them as unconfirmed.
+- I did not read the uploader implementation beyond the lock constants. Other slices cover it.
+- Whether Bun's `jest.useFakeTimers()` also fakes `Date` is unknown. The lock test passes either way as written, because the heartbeat writes the mtime from the current clock.
+
+Stats: blocker 0 | major 0 | minor 0 | info 1
+
+Routing audit: graph_used no (not-relevant, one test file), wiki_used no (not-relevant), ctx_used yes, raw_rg_used no.

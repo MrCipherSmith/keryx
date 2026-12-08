@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { OPERATOR_COMMANDS } from "./commands/review-operator";
 import {
@@ -296,6 +297,15 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "  agents    Manage optional global agent bootstrap instructions\n",
       "  agents    Manage optional global agent bootstrap instructions, and the agent catalog (list/show/export/verify/generate)\n",
     ],
+    // Session sync (flow 531): `keryx sessions sync` joins the existing sessions line.
+    [
+      "  keryx sessions list|fork <id>|export <id>|path\n",
+      "  keryx sessions list|fork <id>|export <id>|path|sync [<id>]\n",
+    ],
+    [
+      "                                               List / branch / export sessions for the current project\n",
+      "                                               List / branch / export sessions for the current project; sync sends history to the Team Hub\n",
+    ],
   ];
 
   test("the flat --help block is the pre-flow fixture plus exactly those lines, nothing else", async () => {
@@ -481,6 +491,59 @@ describe("keryx <group> <unknown subcommand> (review round 1, L1)", () => {
     expect(result.code).toBe(0);
     expect(result.stderr).not.toContain("Unknown command");
   });
+});
+
+describe("keryx sessions: every subcommand its handler dispatches passes the unknown-subcommand guard", () => {
+  /** Every `sub === "x"` the `sessionsCommand` router compares against, read from source. */
+  function sessionsRouterSubcommands(): string[] {
+    const source = readFileSync(path.join(import.meta.dir, "commands/sessions.ts"), "utf8");
+    const names = new Set<string>();
+    for (const match of source.matchAll(/\bsub === "([a-z][a-z0-9-]*)"/g)) names.add(match[1] as string);
+    return [...names].sort();
+  }
+
+  // `session` is the singular alias of `sessions`: both reach the same handler, so both lists must match it.
+  test.each(["sessions", "session"])("the router and the known-subcommand table of `%s` name the same subcommands", (group: string) => {
+    const names = sessionsRouterSubcommands();
+    expect(names).toContain("sync");
+    expect([...(knownSubcommandsFor(group) ?? [])].sort()).toEqual(names);
+  });
+
+  test("`keryx sessions sync --json` in an unconnected checkout reaches the command: its own refusal, not the unknown-command line", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "keryx-cli-sessions-sync-"));
+    try {
+      const work = path.join(root, "work");
+      mkdirSync(work);
+      const result = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve, reject) => {
+        const child = spawn(process.execPath, ["--no-env-file", path.join(import.meta.dir, "cli.ts"), "sessions", "sync", "--json"], {
+          cwd: work,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            KERYX_SESSION_SYNC: "off",
+            HOME: root,
+            XDG_DATA_HOME: path.join(root, "data"),
+            XDG_CONFIG_HOME: path.join(root, "config"),
+            XDG_STATE_HOME: path.join(root, "state"),
+          },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+        child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        child.on("error", reject);
+        child.on("close", (code) => { resolve({ stdout, stderr, code }); });
+      });
+
+      expect(result.stderr).not.toContain("Unknown command");
+      const answer = JSON.parse(result.stdout) as { mode: string; results: unknown[]; refusal?: { code: string } };
+      expect(answer.refusal?.code).toBe("not-connected");
+      expect(answer.results).toEqual([]);
+      expect(result.code).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 test("agents bootstrap help is available without touching global files", async () => {

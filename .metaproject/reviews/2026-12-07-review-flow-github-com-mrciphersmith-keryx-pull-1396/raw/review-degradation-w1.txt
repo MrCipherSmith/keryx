@@ -1,0 +1,89 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Wave 1, slice-03 (flow 531 resolved/*.json, the desktop sync label, the user and requirement docs). One major: the desktop title-bar label and the guide's state table promise the session's sync state, but the status feed the label is fed from fires only after an upload made by the same process's sender, so in `manual` mode (and after the mode is turned off) the label keeps saying `Synced` / 'history is copied to the Team Hub' while newer turns are not on the Hub. One minor: the ACP test that claims 'every state is sent' drives the feed by hand at a point where production never calls it, so it cannot see that. Nothing was run (read-only, exec budget 0); both findings are traces by reading. Verified clean: (1) reducer.ts additions are additive for its importers: one optional field on ConvState and SessionState, one new `case SESSION_SYNC` before the unchanged `default: return false`, one extra key in releaseConversation and shownView; `keryx ctx rg \"sessionSync|SESSION_SYNC|session_sync\" apps/desktop/src` (non-test) lists only reducer.ts, sessionSync.ts and SessionSyncStatus.tsx as readers, so none of the graph-listed reducer consumers (useAcpSession, Composer, Transcript, projectRail, ReviewBoard, ReviewsView, commandRunner, sessionRegistry, terminalRuns, ReviewDetail, Approvals, CommandCard, ContextMeter, SessionInfoPanel, delegateTerminals, sessionGroups, DelegateResultCard, QueuePanel) receives a changed value; those files were not opened one by one. (2) Reload path: routeUpdates (reducer.ts:811-817) applies an update to the loading draft or to a held conversation, loadDone spreads the draft (reducer.ts:1054-1055), and the server re-sends after the load reply on both load paths (src/acp/server.ts:3592, 3634), so a state re-sent before or after loadDone is kept. (3) SessionView.tsx: the new element sits behind the same `visible && !host && ready` gate as HubShareControl and renders null without the extension, a session id or a report (SessionSyncStatus.tsx). (4) Doc claims checked against code and found matching: exit codes and the --json shape of `sessions sync` (src/commands/sessions-sync.ts:136-151), the `! sync <state>: <reason>: <last error>` line and `sync: null` (src/commands/sessions.ts:36, 211-214), 5 attempts then failing and the capped retry of blocked/failing (src/session/sync/sender.ts:265-281), the 3 s exit flush (src/commands/shell.ts:3957, src/commands/acp.ts:462), KERYX_SESSION_SYNC=off (sender.ts:602), shell notices only for failing/blocked/stopped and recovery (src/session/sync/status.ts:250-266). (5) The five resolved/*.json files are machine-written rule lists: no secret, no personal data, no gate-input defect filed. Not verified: the `keryx hub session-sync` doc claims (both binding copies, reconnect keeps the mode, `status` unchanged) were not read against src/hub/connector.ts beyond the symbol list; the 'full, short or unique prefix' id claim (findSession) was not read. Consumers: the graph list is one budget for the whole change (40 of 167, 127 dropped by the cap and not traced); in this wave only the consumers of the slice's own modules (apps/desktop/src/session/reducer.ts, SessionView.tsx) were considered, as described in (1); the importers of src/acp/protocol.ts, src/acp/server.ts, src/commands/shell.ts, src/hub/connector.ts and src/hub/client-command.ts belong to modules outside slice-03 and were not traced here. No acceptance criterion of the payload covers the status indicator; the PR body and the guide were used as the description. Memory layer and wiki layer of the payload were empty.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "if (binding.mode === \"auto\") this.scheduleDrain(this.drainDelayMs);",
+      "problem": "The description and the guide say the desktop label shows the session's sync state (PR body: 'Status indicator — ... a title-bar label in the desktop client'; guide: 'The desktop app shows the state of a session as a label'; guide table: `pending` = 'History is waiting to be sent ... with `manual`, run `keryx sessions sync`', `synced` = 'The Hub holds everything the last completed turn produced'). The diff feeds the label only from `noteSessionSyncOutcome`, and that is called only from the sender's `onOutcome`, which fires only after an upload the same process made in `auto` mode. Recording a turn in the outbox notifies nobody. Trigger: checkout in `manual` mode, a session that was synced earlier is opened in the desktop app (session/load re-sends `synced`), the user sends a prompt and the turn completes. Outcome: the outbox entry is written (so `keryx sessions list` says `pending`), no `_keryx/session_sync` update is sent, and the title bar keeps `Synced` with the tooltip 'This session's history is copied to the Team Hub.' for the rest of the connection. The reverse also holds: a session loaded as `Sync pending` stays so after `keryx sessions sync` ran in a terminal. The same stale `Synced` is shown after the mode is set to `off` or under KERYX_SESSION_SYNC=off: the re-send derives `synced` from the sync-state file alone while new turns are no longer recorded at all.",
+      "impact": "A person who turned sync on to have a copy off the machine reads `Synced` and the sentence that the history is copied, while the latest turns exist only locally and, in `manual` or `off`, nothing will send them. The indicator is wrong in the one mode where the person has to act for the upload to happen.",
+      "suggested_fix": "Tell the feed when the records change, not only after an upload: call the status observer after `enqueueOutboxEntry` in `Sender.record` (both modes) and after the `removeOutboxEntry` for an `off`/unbound checkout in `drainOnce`, so `pending` and `none` reach the client. For changes made by another process (`keryx sessions sync` in a terminal) re-derive on the next turn-completed signal for the held session, or state in the guide and in the tooltip that the label is as of the last report. For `off`, either do not re-send `synced` when the checkout's mode is `off`, or word the tooltip as 'copied up to the last sync'.",
+      "evidence": "Read, not run. Trace: turn completes in keryx acp shell profile -> src/acp/server.ts:3090 emits the turn-completed signal -> Sender.onSignal -> Sender.record (src/session/sync/sender.ts:449-462) enqueues and, for `manual`, returns; no observer call. Sender.report (sender.ts:532-540) is the only caller of onOutcome and is reached only from drainOnce after `if (binding.mode !== \"auto\") continue;` (sender.ts:524-528). onOutcome is sessionSyncOutcomeObserver (src/commands/acp.ts:520, src/commands/shell.ts:4147) -> noteSessionSyncOutcome (src/session/sync/status.ts:128) -> acpSessionSyncUpdates listener (src/acp/session-sync-status.ts:41-44) -> desktop reducer `case SESSION_SYNC` -> SessionSyncStatus -> sessionSyncTitle (apps/desktop/src/session/sessionSync.ts:63). Refute attempts: (1) another caller of the feed: `keryx ctx rg \"noteSessionSyncOutcome|sessionSyncOutcomeObserver|onOutcome\" src apps` (non-test) shows only status.ts (definition), sender.ts, commands/acp.ts:520 and commands/shell.ts:4147 for session sync; (2) a server-side send on turn end: `sessionSyncUpdates` is used in src/acp/server.ts only at 627 (creation), 3592 and 3634 (resend after session/load) and 3902 (close); (3) a client-side poll: the desktop reads the state only from the update (apps/desktop/src/session: reducer.ts, sessionSync.ts, SessionSyncStatus.tsx); (4) a stated reason: specification 7.1 and the PR body's 'Not verified' section name the acp wiring as typechecked only and say nothing about the label in `manual`; the comment in session-sync-status.ts says 'Every state is sent, `pending` and `synced` included'. The base has no indicator, so this is filed as the description disagreeing with the diff, not as a regression of base behaviour.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-status-feed-misses-non-upload-changes",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/sender.ts:461 (turn recorded in the outbox, feed not told; `manual` never drains)",
+          "src/session/sync/sender.ts:520 (entry removed for an off/unbound checkout, feed not told)",
+          "src/session/sync/sender.ts:602 (KERYX_SESSION_SYNC=off: inert sender, no feed at all, re-send still answers from disk)",
+          "src/session/sync/status.ts:58 (`synced` derived from the sync-state file alone, whatever the checkout's mode)",
+          "src/acp/session-sync-status.ts:50 (re-send on session/load: the only update a `manual` session ever gets)",
+          "src/commands/acp.ts:520 (the feed's only source in keryx acp)",
+          "src/commands/shell.ts:4147 (the feed's only source in keryx shell; the shell notices are silent for pending, so no wrong text there)",
+          "apps/desktop/src/session/sessionSync.ts:63 (the tooltip sentence that becomes false)",
+          "docs/docs/guides/team-hub-session-sync.md (state table and 'The desktop app shows the state of a session as a label')"
+        ],
+        "enumeration_method": "Every place the two sync records change (enqueueOutboxEntry, removeOutboxEntry, recordOutboxBlocked, recordOutboxFailure, the uploader's state writes) was read in src/session/sync/sender.ts and compared with the callers of the feed found by `keryx ctx rg \"noteSessionSyncOutcome|sessionSyncOutcomeObserver|onOutcome\" src apps` (non-test) and the uses of `sessionSyncUpdates` in src/acp/server.ts; the desktop readers come from `keryx ctx rg \"sessionSync|SESSION_SYNC|session_sync\" apps/desktop/src`. Changes made by another process (`keryx sessions sync`) are a further member with no site in this process."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/acp/session-sync-status.test.ts",
+      "line": null,
+      "quote": "enqueueOutboxEntry(held.ref, w.dataDir);\n      w.note(held);\n      recordOutboxFailure(held.dir, \"retrying\", { code: \"transport\", message: \"The Hub did not answer.\", nextAttemptAt: LATER }, w.dataDir);",
+      "problem": "The test 'every state is sent, the quiet ones too: pending and synced ...' calls the outcome observer by hand right after `enqueueOutboxEntry`. In production nothing calls the observer after an enqueue: the sender reports only after an upload (src/session/sync/sender.ts:526-528). The test therefore proves the listener forwards `pending` when told, and cannot fail on the fact that a recorded turn is never told (F-001). The desktop reducer test in this slice (apps/desktop/src/session/sessionSync.test.ts) likewise feeds `pending` updates directly.",
+      "impact": "The suite is green while `pending` after a turn never reaches a client; a later change to the sender's reporting has no test that would notice either way.",
+      "suggested_fix": "Add one test that goes through the real sender: start `startSessionSyncSender` with `onOutcome: sessionSyncOutcomeObserver(dataDir)` and a `manual` binding, emit a turn-completed signal for a held session and assert the `_keryx/session_sync` update the client gets (after F-001 is fixed: `pending`).",
+      "evidence": "Read, not run: src/acp/session-sync-status.test.ts world().note is `sessionSyncOutcomeObserver(dataDir)(held.ref)` and is the only way the tests of that file raise a change; src/session/sync/sender.ts:532-540 is the only production caller of the observer.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-status-test-hand-driven-feed",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "blind-test",
+      "evidence_kind": "consumer-trace"
+    }
+  ],
+  "slices": ["slice-03"],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "The `keryx hub session-sync` documentation claims in docs/docs/cli-reference.md (mode stored in both binding copies, reconnect to the same Hub and project keeps it, `status` output unchanged) were not read against src/hub/connector.ts and src/hub/client-command.ts in this wave."
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 }
+}
+```
+
+## Summary
+
+Slice-03 read in full: five `resolved/*.json` flow records, the desktop sync label (reducer, `sessionSync.ts`, `SessionSyncStatus.tsx`, `SessionView.tsx`, styles, two test files), the CLI reference, the new user guide, the docs index, mkdocs nav and the three requirement documents.
+
+- **F-001 (major, diff-vs-description, consumer-trace)**: the desktop label is fed only by upload outcomes of the same process. In `manual` mode a completed turn is recorded in the outbox and nobody is told, so the title bar keeps `Synced` / "This session's history is copied to the Team Hub." while the new turn is not on the Hub; the same stale `Synced` appears after the mode is turned off. The guide and the PR body say the label shows the state.
+- **F-002 (minor, blind-test)**: `src/acp/session-sync-status.test.ts` raises `pending` by calling the observer by hand after an enqueue, which production never does, so it cannot see F-001.
+
+Verified clean (by reading, nothing run):
+- `apps/desktop/src/session/reducer.ts`: additive only; the only readers of `sessionSync` are `reducer.ts`, `sessionSync.ts`, `SessionSyncStatus.tsx`.
+- Reload path: `routeUpdates`, `loadDone` and the server's re-send at `src/acp/server.ts:3592` and `3634` keep a re-sent state on both orders of arrival.
+- `SessionView.tsx`: same gate as the hub-share control; null without extension, session or report.
+- Doc claims on exit codes, JSON shape, trouble line, retry counts, exit flush, the off switch and shell notices match the code sites named in the JSON summary.
+- The flow `resolved/*.json` files: no secret, no personal data, no gate-input defect.
+
+Not verified / limits:
+- Nothing was executed (read-only, exec budget 0).
+- The `hub session-sync` doc claims and the "full, short or unique prefix" id claim were not read against their code.
+- The consumer cap dropped 127 of 167 consumers; in this wave only the consumers of the slice's own modules were considered, and the 18 listed reducer importers were covered by the reader search, not opened one by one.
+
+Routing audit: graph_used: no (the brief supplied the blast-radius consumer list; no further graph query was needed for a slice of additive desktop changes and docs); wiki_used: no (payload wiki layer empty; the requirement documents were in the slice); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

@@ -1,0 +1,3232 @@
+--- src/session/sync/canonical.ts
+@@ 1,132 @@
+ // Canonical line form and rolling prefix digest for session sync.
+ //
+ // The session store rewrites its files whole on every checkpoint and stamps
+ // each line that has no timestamp of its own with the flush time, so the bytes
+ // of an unchanged message differ between two writes (`serializeJsonl` in
+ // `../store.ts`). Comparing local history with what a server acknowledged
+ // therefore needs a form of the line that ignores the write timestamp and the
+ // key order, and a digest of the archive prefix that an append can be checked
+ // against. Pure: no I/O.
+ //
++// The definition is the Hub's (`docs/requirements/hub-session-sync/protocol.md`,
++// section "Digests", implemented in `src/hub/session-sync/contract.ts`): the same
++// canonical text, line digest, archive prefix digest and context digest for any
++// line, so a digest computed here equals the one the Hub computes. This module
++// does not import the Hub; `digest-vectors.fixture.json` is read by a test on
++// each side to keep the two equal.
++//
+ // The digest is computed over the UPLOADED form of a line, the output of
+ // `upload-serializer.ts` (allowlisted fields, withheld paths, redacted text),
+ // never over the on-disk bytes. Both sides of a comparison must hold that form.
+ 
+ import { createHash } from "node:crypto";
+ 
+ /** The key whose value the store restamps; removed at the top level only. */
+ const WRITE_TIMESTAMP_KEY = "ts";
+ 
+ function sha256Hex(text: string): string {
+   return createHash("sha256").update(text, "utf8").digest("hex");
+ }
+ 
+-/** `value` with object keys in code-unit order at every depth; arrays keep their order. */
++/**
++ * `value` with object keys in code-unit order at every depth, properties whose
++ * value is `undefined` left out; arrays keep their order. The result objects
++ * have no prototype, so an own `__proto__` key stays an ordinary key.
++ */
+ function sortKeysDeep(value: unknown): unknown {
+   if (Array.isArray(value)) {
+     return value.map(sortKeysDeep);
+   }
+   if (value === null || typeof value !== "object") {
+     return value;
+   }
+   const record = value as Record<string, unknown>;
+-  const sorted: Record<string, unknown> = {};
++  const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+   for (const key of Object.keys(record).sort()) {
+-    sorted[key] = sortKeysDeep(record[key]);
++    if (record[key] !== undefined) {
++      sorted[key] = sortKeysDeep(record[key]);
++    }
+   }
+   return sorted;
+ }
+ 
+ /**
+  * JSON of `line` without its top-level `ts` and with object keys sorted at
+  * every depth. Two writes of one message that differ only in `ts` or in key
+  * order give the same string. A nested `ts` is content and is kept.
+  */
+ export function canonicalLine(line: Record<string, unknown>): string {
+   const { [WRITE_TIMESTAMP_KEY]: _writeTimestamp, ...rest } = line;
+   return JSON.stringify(sortKeysDeep(rest));
+ }
+ 
+ /** sha256 (hex) of one canonical line. */
+ export function lineDigest(canonical: string): string {
+   return sha256Hex(canonical);
+ }
+ 
+-/** The prefix digest of an archive with no lines. */
+-export const EMPTY_PREFIX_DIGEST: string = sha256Hex("");
++/** The prefix digest of an archive with no lines: sha256 of a fixed text, as the Hub seeds it. */
++export const EMPTY_PREFIX_DIGEST: string = sha256Hex("keryx-synced-session-archive-v1");
++
++/** The digest of a context with no lines: sha256 of a fixed text, apart from the archive's seed. */
++export const EMPTY_CONTEXT_DIGEST: string = sha256Hex("keryx-synced-session-context-v1");
+ 
+ /**
+  * The prefix digest after one more line:
+  * `sha256(prefix + "\n" + lineDigest(canonical))`, hex. Chaining makes the
+  * digest depend on the order of the lines, not only on their set.
+  */
+ export function extendPrefixDigest(prefix: string, canonical: string): string {
+   return sha256Hex(`${prefix}\n${lineDigest(canonical)}`);
+ }
+ 
+ /**
+  * The prefix digest of the first `count` lines. Throws a `RangeError` when
+  * `count` is not an integer between 0 and the number of lines: a digest of
+  * lines that are not there would compare equal to nothing real.
+  */
+ export function prefixDigestAt(canonicalLines: readonly string[], count: number): string {
+   if (!Number.isInteger(count) || count < 0 || count > canonicalLines.length) {
+     throw new RangeError(`prefix digest of ${count} lines requested from ${canonicalLines.length} lines`);
+   }
+   let digest = EMPTY_PREFIX_DIGEST;
+   for (let index = 0; index < count; index += 1) {
+     // Proven by the bound check above: every index below `count` is in range.
+     digest = extendPrefixDigest(digest, canonicalLines[index]!);
+   }
+   return digest;
+ }
+ 
+ /** The prefix digest of all the lines. */
+ export function prefixDigest(canonicalLines: readonly string[]): string {
+   return prefixDigestAt(canonicalLines, canonicalLines.length);
+ }
+ 
++/**
++ * The digest of a context window: the same fold as the archive prefix digest,
++ * starting from `EMPTY_CONTEXT_DIGEST`. `canonicalLines` are canonical forms.
++ */
++export function contextDigest(canonicalLines: readonly string[]): string {
++  return canonicalLines.reduce(extendPrefixDigest, EMPTY_CONTEXT_DIGEST);
++}
++
+ /** What a server confirmed: how many archive lines it holds and their prefix digest. */
+ export interface AcknowledgedArchive {
+   /** Lines already acknowledged, which is also the zero-based index of the next line to send. */
+   seq: number;
+   prefixDigest: string;
+ }
+ 
+ export type ArchiveUploadDecision =
+   | { mode: "none" }
+   | { mode: "append"; fromSeq: number }
+   | { mode: "replace" };
+ 
+ /**
+  * What to send for an archive, given what was acknowledged.
+  *
+  * - nothing acknowledged: a first upload, `append` from 0 (there is no earlier
+  *   generation to replace);
+  * - fewer local lines than acknowledged (a rewind removed the tail): `replace`;
+  * - the first `seq` local lines no longer hash to the acknowledged digest (an
+  *   earlier line changed, or lines were reordered): `replace`;
+
+--- src/session/sync/hub-client.ts
+@@ 1,278 @@
++// Typed HTTP client for the Hub's synced-session routes and the project
++// session-sync settings route (docs/requirements/hub-session-sync/protocol.md).
++//
++// The wire types, error codes and route builders come from the Hub's contract
++// module, which imports nothing but `node:crypto`. This file holds no upload
++// logic: one method per route, and three typed failures.
++//
++// - `HubSyncRequestError`: the Hub answered with a status outside 2xx. Carries the
++//   status, the contract error code when the body has the error shape, and the
++//   body's optional `current`, `limit` and `tombstone`.
++// - `HubSyncTransportError`: no usable answer (the fetch threw, the timeout fired,
++//   a 2xx body was not a JSON object).
++// - `HubSyncTokenMissingError`: the token getter returned nothing; no request is made.
++//
++// The bearer token and the request body never enter an error: a message is built
++// from the method, the path, the status and the Hub's own message, and the token
++// is cut out of any text that did not originate here. The cause of a transport
++// failure is kept as its name and scrubbed message, not as the object, so
++// nothing reachable from an error holds the request.
++
++import {
++  SESSION_SYNC_ERROR_CODES,
++  projectSessionSyncSettingsPath,
++  syncedSessionAppendPath,
++  syncedSessionArchivePath,
++  syncedSessionContextPath,
++  syncedSessionPath,
++  syncedSessionReplacePath,
++  syncedSessionsPath,
++  type AppendRequest,
++  type ArchiveQuery,
++  type ArchiveResponse,
++  type ContextRequest,
++  type ContextResponse,
++  type CreateSyncedSessionRequest,
++  type CreateSyncedSessionResponse,
++  type ProjectSessionSyncSettings,
++  type ReplaceRequest,
++  type SessionSyncErrorCode,
++  type SessionTombstone,
++  type SyncCounters,
++  type SyncedSession,
++  type SyncLimitDetail,
++  type SyncReceipt,
++} from "../../hub/session-sync/contract";
++
++/** Time one request may take before it is abandoned. */
++export const HUB_SYNC_REQUEST_TIMEOUT_MS = 30_000;
++
++/** Longest text taken from a Hub answer or a thrown error into a message. */
++const MAX_DETAIL_CHARS = 300;
++const TOKEN_MASK = "[token]";
++
++const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set(SESSION_SYNC_ERROR_CODES);
++
++export type HubSyncFetch = (input: string, init: RequestInit) => Promise<Response>;
++
++export interface HubSyncClientOptions {
++  /** Origin (and optional base path) of the Hub, for example `https://hub.example`. */
++  hubUrl: string;
++  projectId: string;
++  /** Returns the bearer token, read at request time; nothing when there is none. */
++  token: () => string | undefined;
++  fetch?: HubSyncFetch;
++  /** Builds the signal that abandons a request after `milliseconds`; tests pass their own. */
++  timeoutSignal?: (milliseconds: number) => AbortSignal;
++}
++
++/** The Hub answered with a status outside 2xx. */
++export class HubSyncRequestError extends Error {
++  readonly status: number;
++  /** The contract error code; `undefined` when the body is not the error shape. */
++  readonly code: SessionSyncErrorCode | undefined;
++  /** The Hub's own message, for people. */
++  readonly hubMessage: string | undefined;
++  readonly current: SyncCounters | undefined;
++  readonly limit: SyncLimitDetail | undefined;
++  readonly tombstone: SessionTombstone | undefined;
++
++  constructor(request: string, status: number, body: ParsedErrorBody) {
++    super(`Hub request ${request} was refused with ${status} ${body.code ?? "and no error code"}${body.message === undefined ? "" : `: ${body.message}`}`);
++    this.name = "HubSyncRequestError";
++    this.status = status;
++    this.code = body.code;
++    this.hubMessage = body.message;
++    this.current = body.current;
++    this.limit = body.limit;
++    this.tombstone = body.tombstone;
++  }
++}
++
++export type HubSyncTransportReason = "network" | "timeout" | "invalid-response";
++
++/** No usable answer came back: the request may or may not have reached the Hub. */
++export class HubSyncTransportError extends Error {
++  readonly reason: HubSyncTransportReason;
++
++  constructor(request: string, reason: HubSyncTransportReason, detail: string) {
++    super(`Hub request ${request} got no usable answer (${reason}${detail.length === 0 ? "" : `: ${detail}`})`);
++    this.name = "HubSyncTransportError";
++    this.reason = reason;
++  }
++}
++
++/** The token getter returned nothing. Thrown before any request is made. */
++export class HubSyncTokenMissingError extends Error {
++  constructor() {
++    super("No Hub token is available for session sync");
++    this.name = "HubSyncTokenMissingError";
++  }
++}
++
++interface ParsedErrorBody {
++  code: SessionSyncErrorCode | undefined;
++  message: string | undefined;
++  current: SyncCounters | undefined;
++  limit: SyncLimitDetail | undefined;
++  tombstone: SessionTombstone | undefined;
++}
++
++const NO_ERROR_BODY: ParsedErrorBody = { code: undefined, message: undefined, current: undefined, limit: undefined, tombstone: undefined };
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value);
++}
++
++function isCount(value: unknown): value is number {
++  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
++}
++
++function toCounters(value: unknown): SyncCounters | undefined {
++  if (!isRecord(value)) return undefined;
++  const { generation, nextSeq, prefixDigest, contextVersion, contextDigest, uploadComplete } = value;
++  if (!isCount(generation) || !isCount(nextSeq) || !isCount(contextVersion)) return undefined;
++  if (typeof prefixDigest !== "string" || typeof contextDigest !== "string" || typeof uploadComplete !== "boolean") return undefined;
++  return { generation, nextSeq, prefixDigest, contextVersion, contextDigest, uploadComplete };
++}
++
++const LIMIT_KINDS: ReadonlySet<unknown> = new Set(["request-bytes", "line-bytes", "archive-lines", "owner-bytes"]);
++
++function toLimit(value: unknown): SyncLimitDetail | undefined {
++  if (!isRecord(value) || !LIMIT_KINDS.has(value.kind)) return undefined;
++  if (typeof value.max !== "number" || typeof value.actual !== "number") return undefined;
++  return { kind: value.kind as SyncLimitDetail["kind"], max: value.max, actual: value.actual };
++}
++
++function toTombstone(value: unknown): SessionTombstone | undefined {
++  if (!isRecord(value) || value.deleted !== true) return undefined;
++  const { id, projectId, ownerId, deletedAt, deletedBy } = value;
++  if (typeof id !== "string" || typeof projectId !== "string" || typeof ownerId !== "string" || typeof deletedAt !== "string") return undefined;
++  if (deletedBy !== "owner" && deletedBy !== "retention") return undefined;
++  return { id, projectId, ownerId, deleted: true, deletedAt, deletedBy };
++}
++
++/** Removes the token from text that did not originate in this module, and bounds its length. */
++function scrubDetail(text: string, token: string): string {
++  const withoutToken = token.length === 0 ? text : text.split(token).join(TOKEN_MASK);
++  return withoutToken.length > MAX_DETAIL_CHARS ? `${withoutToken.slice(0, MAX_DETAIL_CHARS)}…` : withoutToken;
++}
++
++function parseErrorBody(text: string, token: string): ParsedErrorBody {
++  let parsed: unknown;
++  try {
++    parsed = JSON.parse(text);
++  } catch {
++    return NO_ERROR_BODY; // not the error shape: the status alone describes the refusal
++  }
++  const error = isRecord(parsed) ? parsed.error : undefined;
++  if (!isRecord(error)) return NO_ERROR_BODY;
++  return {
++    code: typeof error.code === "string" && KNOWN_ERROR_CODES.has(error.code) ? (error.code as SessionSyncErrorCode) : undefined,
++    message: typeof error.message === "string" ? scrubDetail(error.message, token) : undefined,
++    current: toCounters(error.current),
++    limit: toLimit(error.limit),
++    tombstone: toTombstone(error.tombstone),
++  };
++}
++
++function transportReason(error: unknown): HubSyncTransportReason {
++  const name = isRecord(error) || error instanceof Error ? (error as { name?: unknown }).name : undefined;
++  return name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
++}
++
++function transportDetail(error: unknown, token: string): string {
++  if (!(error instanceof Error)) return "";
++  return scrubDetail(error.message.length === 0 ? error.name : `${error.name}: ${error.message}`, token);
++}
++
++/** One HTTP client for one Hub project. Holds no state between calls. */
++export class HubSyncClient {
++  private readonly base: string;
++  private readonly projectId: string;
++  private readonly token: () => string | undefined;
++  private readonly fetchImpl: HubSyncFetch;
++  private readonly timeoutSignal: (milliseconds: number) => AbortSignal;
++
++  constructor(options: HubSyncClientOptions) {
++    this.base = options.hubUrl.replace(/\/+$/, "");
++    this.projectId = options.projectId;
++    this.token = options.token;
++    this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
++    this.timeoutSignal = options.timeoutSignal ?? ((milliseconds) => AbortSignal.timeout(milliseconds));
++  }
++
++  projectSettings(): Promise<ProjectSessionSyncSettings> {
++    return this.request<ProjectSessionSyncSettings>("GET", projectSessionSyncSettingsPath(this.projectId));
++  }
++
++  /** Create, or find again, the caller's session of this origin (an upsert). */
++  createSession(body: CreateSyncedSessionRequest): Promise<CreateSyncedSessionResponse> {
++    return this.request<CreateSyncedSessionResponse>("POST", syncedSessionsPath(this.projectId), body);
++  }
++
++  async getSession(sessionId: string): Promise<SyncedSession> {
++    const answer = await this.request<{ session: SyncedSession }>("GET", syncedSessionPath(this.projectId, sessionId));
++    return answer.session;
++  }
++
++  async append(sessionId: string, body: AppendRequest): Promise<SyncReceipt> {
++    const answer = await this.request<{ receipt: SyncReceipt }>("POST", syncedSessionAppendPath(this.projectId, sessionId), body);
++    return answer.receipt;
++  }
++
++  async replace(sessionId: string, body: ReplaceRequest): Promise<SyncReceipt> {
++    const answer = await this.request<{ receipt: SyncReceipt }>("POST", syncedSessionReplacePath(this.projectId, sessionId), body);
++    return answer.receipt;
++  }
++
++  async uploadContext(sessionId: string, body: ContextRequest): Promise<SyncReceipt> {
++    const answer = await this.request<{ receipt: SyncReceipt }>("POST", syncedSessionContextPath(this.projectId, sessionId), body);
++    return answer.receipt;
++  }
++
++  /** One page of the archive of the current generation. */
++  readArchive(sessionId: string, query: ArchiveQuery = {}): Promise<ArchiveResponse> {
++    return this.request<ArchiveResponse>("GET", syncedSessionArchivePath(this.projectId, sessionId, query));
++  }
++
++  readContext(sessionId: string): Promise<ContextResponse> {
++    return this.request<ContextResponse>("GET", syncedSessionContextPath(this.projectId, sessionId));
++  }
++
++  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
++    const token = this.token();
++    if (token === undefined || token.length === 0) throw new HubSyncTokenMissingError();
++    // The path only: a query string or a host adds nothing a person needs to act on.
++    const label = `${method} ${path.split("?")[0] ?? path}`;
++    const { status, ok, text } = await this.exchange(label, token, method, path, body);
++    if (!ok) throw new HubSyncRequestError(label, status, parseErrorBody(text, token));
++    let parsed: unknown;
++    try {
++      parsed = JSON.parse(text);
++    } catch {
++      throw new HubSyncTransportError(label, "invalid-response", `status ${status} with a body that is not JSON`);
++    }
++    if (!isRecord(parsed)) throw new HubSyncTransportError(label, "invalid-response", `status ${status} with a body that is not a JSON object`);
++    // The Hub is the trusted side of this contract; its 2xx bodies are typed by the contract module.
++    return parsed as T;
++  }
++
++  /** Sends the request and reads the whole answer; every failure to do so is a transport error. */
++  private async exchange(label: string, token: string, method: string, path: string, body: unknown): Promise<{ status: number; ok: boolean; text: string }> {
++    try {
++      const response = await this.fetchImpl(`${this.base}${path}`, {
++        method,
++        headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
++        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
++        redirect: "error",
++        signal: this.timeoutSignal(HUB_SYNC_REQUEST_TIMEOUT_MS),
++      });
++      return { status: response.status, ok: response.ok, text: await response.text() };
++    } catch (error) {
++      // The original error is not attached as `cause`: a fetch implementation may keep the
++      // request, and with it the token and the body, reachable from what it throws.
++      throw new HubSyncTransportError(label, transportReason(error), transportDetail(error, token));
++    }
++  }
++}
+
+--- src/session/sync/index.ts
+@@ 1,16 @@
+-// Client groundwork for copying a session's history elsewhere
+-// (docs/requirements/hub-session-sync/specification.md, sections 3.2, 5.1, 5.2).
+-// No network code lives here.
++// Client side of copying a session's history to the Team Hub
++// (docs/requirements/hub-session-sync/specification.md, sections 3.2, 5.1-5.3;
++// protocol.md). The only network code is `hub-client` and `uploader`, which
++// uploads one session; `sender` decides when it runs and keeps the outbox in
++// step; everything else is local bookkeeping.
+ 
+ export * from "./canonical";
+ export * from "./git-state";
++export * from "./hub-client";
++export * from "./outbox";
++export * from "./sender";
+ export * from "./signal";
+ export * from "./state";
++export * from "./status";
+ export * from "./upload-serializer";
++export * from "./uploader";
+
+--- src/session/sync/outbox.ts
+@@ 1,332 @@
++// Durable per-session outbox for session sync (hub-session-sync specification §3.2).
++//
++// The outbox records which local sessions have history the server has not
++// acknowledged yet. It holds identifiers and counters only: a session id, the
++// session directory, the project path, when the session was last queued, a
++// revision, a retry count, a status and the last error. It never holds a history
++// line, a token or a request body, so an outbox file is safe to keep next to the
++// other private bookkeeping and is useless to anyone who finds it.
++//
++//   one file per session   `<dataDir>/sync/outbox/<sha256(sessionDir)>.json`
++//
++// The name is derived from the session DIRECTORY path, never from the session id,
++// so two directories that carry the same session id cannot collide and no id can
++// escape the folder.
++//
++// No network code and no signal subscription live here; this is the storage layer
++// the sender and the turn hook are built on. Every read goes through
++// `readConfigFile` and every write through the sanctioned helpers in
++// `lib/config-dir.ts`, so the two config-dir source guards need no exemption.
++// Removing a file uses `unlinkSync`, as `state.ts` does.
++//
++// Read-modify-write on one entry is not locked: the single background sender and
++// the turn hook are the only writers, and the `revision` check in
++// `removeOutboxEntryIfUnchanged` is what keeps a turn queued while the sender was
++// working from being lost.
++
++import { createHash, randomUUID } from "node:crypto";
++import { unlinkSync } from "node:fs";
++import { Glob } from "bun";
++import path from "node:path";
++import { ensureKeryxSubdir, keryxDataDir, readConfigFile, writeOwnerOnlyFileAtomic } from "../../lib/config-dir";
++
++export const OUTBOX_SCHEMA_VERSION = 1;
++
++/** After this many failed attempts a caller marks the entry `failing` and stops retrying. */
++export const OUTBOX_MAX_ATTEMPTS = 5;
++
++/** The longest `lastError.message` that is stored. */
++export const OUTBOX_MAX_ERROR_MESSAGE_CHARS = 500;
++
++export const OUTBOX_BACKOFF_BASE_MS = 5_000;
++export const OUTBOX_BACKOFF_CAP_MS = 15 * 60_000;
++
++export type OutboxStatus = "pending" | "retrying" | "failing" | "blocked";
++
++const STATUSES: readonly OutboxStatus[] = ["pending", "retrying", "failing", "blocked"];
++
++export interface OutboxError {
++  code: string;
++  message: string;
++  at: string;
++}
++
++export interface OutboxEntry {
++  schemaVersion: 1;
++  sessionId: string;
++  sessionDir: string;
++  projectPath: string;
++  /** When the session was last queued (ISO). */
++  enqueuedAt: string;
++  /** Changes on every enqueue, so a reader can tell the entry was refreshed while it worked. */
++  revision: string;
++  /** Failed attempts since the last reset. */
++  attempts: number;
++  /** Earliest time the next attempt may start (ISO). */
++  nextAttemptAt?: string;
++  status: OutboxStatus;
++  lastError?: OutboxError;
++}
++
++export interface OutboxEnqueueInput {
++  sessionId: string;
++  sessionDir: string;
++  projectPath: string;
++}
++
++export interface OutboxFailureInput {
++  code: string;
++  message: string;
++  nextAttemptAt?: string;
++}
++
++export interface OutboxListing {
++  entries: OutboxEntry[];
++  /** Files that were present but unusable. They are skipped, never thrown. */
++  skipped: number;
++}
++
++type Now = () => string;
++const isoNow: Now = () => new Date().toISOString();
++
++/**
++ * The delay before attempt `attempt + 1` after `attempt` failures: 5 s doubling to
++ * a 15 min cap. `jitter` (0..1) shortens the delay by up to a quarter, so the cap
++ * is never exceeded and a test passes a fixed value for a fixed answer.
++ */
++export function outboxBackoffDelayMs(attempt: number, jitter: number): number {
++  const exponent = Math.min(Math.max(Math.trunc(attempt) - 1, 0), 30);
++  const capped = Math.min(OUTBOX_BACKOFF_BASE_MS * 2 ** exponent, OUTBOX_BACKOFF_CAP_MS);
++  const factor = Number.isFinite(jitter) ? Math.min(Math.max(jitter, 0), 1) : 0;
++  return Math.round(capped * (1 - 0.25 * factor));
++}
++
++function isNonEmptyString(value: unknown): value is string {
++  return typeof value === "string" && value.length > 0;
++}
++
++function clipMessage(message: string): string {
++  return message.length > OUTBOX_MAX_ERROR_MESSAGE_CHARS ? message.slice(0, OUTBOX_MAX_ERROR_MESSAGE_CHARS) : message;
++}
++
++function outboxDir(dataDir?: string): string {
++  return path.join(keryxDataDir(dataDir), "sync", "outbox");
++}
++
++function fileNameFor(sessionDir: string): string {
++  return `${createHash("sha256").update(sessionDir).digest("hex")}.json`;
++}
++
++function entryFile(sessionDir: string, dataDir?: string): string {
++  return path.join(outboxDir(dataDir), fileNameFor(sessionDir));
++}
++
++function parseEntry(text: string): OutboxEntry | undefined {
++  let value: unknown;
++  try {
++    value = JSON.parse(text);
++  } catch {
++    return undefined;
++  }
++  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
++  const raw = value as Record<string, unknown>;
++  if (raw.schemaVersion !== OUTBOX_SCHEMA_VERSION) return undefined;
++  for (const key of ["sessionId", "sessionDir", "projectPath", "enqueuedAt", "revision"] as const) {
++    if (!isNonEmptyString(raw[key])) return undefined;
++  }
++  if (typeof raw.attempts !== "number" || !Number.isSafeInteger(raw.attempts) || raw.attempts < 0) return undefined;
++  if (!STATUSES.includes(raw.status as OutboxStatus)) return undefined;
++  if (raw.nextAttemptAt !== undefined && !isNonEmptyString(raw.nextAttemptAt)) return undefined;
++  let lastError: OutboxError | undefined;
++  if (raw.lastError !== undefined) {
++    const error = raw.lastError as Record<string, unknown> | null;
++    if (typeof error !== "object" || error === null || Array.isArray(error)) return undefined;
++    if (!isNonEmptyString(error.code) || typeof error.message !== "string" || !isNonEmptyString(error.at)) return undefined;
++    lastError = { code: error.code, message: clipMessage(error.message), at: error.at };
++  }
++  return {
++    schemaVersion: OUTBOX_SCHEMA_VERSION,
++    sessionId: raw.sessionId as string,
++    sessionDir: raw.sessionDir as string,
++    projectPath: raw.projectPath as string,
++    enqueuedAt: raw.enqueuedAt as string,
++    revision: raw.revision as string,
++    attempts: raw.attempts,
++    ...(raw.nextAttemptAt !== undefined ? { nextAttemptAt: raw.nextAttemptAt as string } : {}),
++    status: raw.status as OutboxStatus,
++    ...(lastError !== undefined ? { lastError } : {}),
++  };
++}
++
++function writeEntry(entry: OutboxEntry, dataDir?: string): OutboxEntry {
++  ensureKeryxSubdir(["sync", "outbox"], keryxDataDir(dataDir));
++  // Spread by key so no field outside the documented set can reach the file.
++  const body: OutboxEntry = {
++    schemaVersion: OUTBOX_SCHEMA_VERSION,
++    sessionId: entry.sessionId,
++    sessionDir: entry.sessionDir,
++    projectPath: entry.projectPath,
++    enqueuedAt: entry.enqueuedAt,
++    revision: entry.revision,
++    attempts: entry.attempts,
++    ...(entry.nextAttemptAt !== undefined ? { nextAttemptAt: entry.nextAttemptAt } : {}),
++    status: entry.status,
++    ...(entry.lastError !== undefined
++      ? { lastError: { code: entry.lastError.code, message: clipMessage(entry.lastError.message), at: entry.lastError.at } }
++      : {}),
++  };
++  writeOwnerOnlyFileAtomic(entryFile(entry.sessionDir, dataDir), `${JSON.stringify(body, null, 2)}\n`);
++  return body;
++}
++
++/** The entry for a session directory, or `undefined` when absent or unusable. Never throws. */
++export function readOutboxEntry(sessionDir: string, dataDir?: string): OutboxEntry | undefined {
++  try {
++    const result = readConfigFile(entryFile(sessionDir, dataDir));
++    if (!result.ok) return undefined;
++    const entry = parseEntry(result.text);
++    return entry !== undefined && entry.sessionDir === sessionDir ? entry : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++/**
++ * Queue a session. Creates the entry, or refreshes `enqueuedAt` and `revision` of an
++ * existing one while KEEPING its attempts, `nextAttemptAt`, status and `lastError`:
++ * a new turn must not reset the backoff.
++ */
++export function enqueueOutboxEntry(input: OutboxEnqueueInput, dataDir?: string, now: Now = isoNow): OutboxEntry {
++  for (const key of ["sessionId", "sessionDir", "projectPath"] as const) {
++    if (!isNonEmptyString(input[key])) throw new TypeError(`Invalid outbox entry: ${key} must be a non-empty string`);
++  }
++  const existing = readOutboxEntry(input.sessionDir, dataDir);
++  return writeEntry(
++    {
++      schemaVersion: OUTBOX_SCHEMA_VERSION,
++      attempts: 0,
++      status: "pending",
++      ...existing,
++      sessionId: input.sessionId,
++      sessionDir: input.sessionDir,
++      projectPath: input.projectPath,
++      enqueuedAt: now(),
++      revision: randomUUID(),
++    },
++    dataDir,
++  );
++}
++
++/** Every usable entry, oldest first. Unusable files are counted in `skipped`, never thrown. */
++export function listOutboxEntries(dataDir?: string): OutboxListing {
++  // Enumerated with a glob rather than `readdirSync`: the readers guard in
++  // `lib/config-dir.readers.test.ts` reports a raw directory read beside a config-path
++  // resolver, and this module needs no exemption. Only regular `*.json` files are
++  // returned, so temporary files and stray directories are not counted as entries.
++  let names: string[];
++  try {
++    names = [...new Glob("*.json").scanSync({ cwd: outboxDir(dataDir), onlyFiles: true })];
++  } catch {
++    return { entries: [], skipped: 0 };
++  }
++  const entries: OutboxEntry[] = [];
++  let skipped = 0;
++  for (const name of names.sort()) {
++    let entry: OutboxEntry | undefined;
++    try {
++      const result = readConfigFile(path.join(outboxDir(dataDir), name));
++      entry = result.ok ? parseEntry(result.text) : undefined;
++    } catch {
++      entry = undefined;
++    }
++    // A file whose name is not the hash of the directory it names was not written by this module.
++    if (entry === undefined || fileNameFor(entry.sessionDir) !== name) {
++      skipped += 1;
++      continue;
++    }
++    entries.push(entry);
++  }
++  entries.sort((a, b) => (a.enqueuedAt < b.enqueuedAt ? -1 : a.enqueuedAt > b.enqueuedAt ? 1 : 0));
++  return { entries, skipped };
++}
++
++/**
++ * Record one failed attempt: attempts + 1, the given status, the error and the next
++ * attempt time. The revision is kept. Returns the updated entry, or `undefined` when
++ * the session has no entry.
++ */
++export function recordOutboxFailure(
++  sessionDir: string,
++  status: "retrying" | "failing",
++  failure: OutboxFailureInput,
++  dataDir?: string,
++  now: Now = isoNow,
++): OutboxEntry | undefined {
++  const entry = readOutboxEntry(sessionDir, dataDir);
++  if (entry === undefined) return undefined;
++  const { nextAttemptAt: _previous, ...rest } = entry;
++  return writeEntry(
++    {
++      ...rest,
++      attempts: entry.attempts + 1,
++      status,
++      ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
++      lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
++    },
++    dataDir,
++  );
++}
++
++/**
++ * Record a blocked result (for example a refusal that needs a person): status
++ * `blocked`, the error and the next attempt time; attempts are unchanged.
++ */
++export function recordOutboxBlocked(
++  sessionDir: string,
++  failure: OutboxFailureInput,
++  dataDir?: string,
++  now: Now = isoNow,
++): OutboxEntry | undefined {
++  const entry = readOutboxEntry(sessionDir, dataDir);
++  if (entry === undefined) return undefined;
++  const { nextAttemptAt: _previous, ...rest } = entry;
++  return writeEntry(
++    {
++      ...rest,
++      status: "blocked",
++      ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
++      lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
++    },
++    dataDir,
++  );
++}
++
++function unlinkIfPresent(file: string): boolean {
++  try {
++    unlinkSync(file);
++    return true;
++  } catch (error) {
++    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return false;
++    throw error;
++  }
++}
++
++/**
++ * Remove the entry only if its revision still equals the one the caller read.
++ * Returns whether it removed. When the revision moved (a turn was queued while the
++ * caller worked), nothing is removed and the entry is reset to a clean `pending`
++ * state (attempts 0, no backoff time, no error) so the newer turn is sent.
++ */
++export function removeOutboxEntryIfUnchanged(sessionDir: string, revision: string, dataDir?: string): boolean {
++  const entry = readOutboxEntry(sessionDir, dataDir);
++  if (entry === undefined) return false;
++  if (entry.revision === revision) return unlinkIfPresent(entryFile(sessionDir, dataDir));
++  const { nextAttemptAt: _next, lastError: _error, ...rest } = entry;
++  writeEntry({ ...rest, attempts: 0, status: "pending" }, dataDir);
++  return false;
++}
++
++/** Remove the entry regardless of its revision. Returns whether a file was removed. */
++export function removeOutboxEntry(sessionDir: string, dataDir?: string): boolean {
++  return unlinkIfPresent(entryFile(sessionDir, dataDir));
++}
+
+--- src/session/sync/sender.test-support.ts
+@@ 1,285 @@
++// Test support for the session sync sender and `keryx sessions sync`: a real Hub
++// application in this process, a transport with faults around it (never an
++// invented Hub answer), local sessions written by the real store, and a clock
++// and timers the test moves by hand.
++
++import { expect } from "bun:test";
++import { randomUUID } from "node:crypto";
++import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import type { NormalizedMessage } from "../../harness/provider/types";
++import type { HubServerConfig } from "../../hub/server";
++import { syncedSessionsListPath, type SessionLine, type SyncedSession } from "../../hub/session-sync/contract";
++import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
++import { createSession, persistHistory, type SessionHandle } from "../store";
++import { canonicalLine } from "./canonical";
++import { HubSyncClient, type HubSyncFetch } from "./hub-client";
++import type { SessionSyncBinding, SessionSyncTimer, SessionSyncTimers } from "./sender";
++import { readSessionSyncState } from "./state";
++import { serializeSessionForUpload } from "./upload-serializer";
++
++/** The environment variable the fixture bindings name. Its value is a token the Hub of the test issued. */
++export const FIXTURE_TOKEN_ENV = "KERYX_FIXTURE_SYNC_TOKEN";
++
++// ── The Hub and the person on it ────────────────────────────────────────────
++
++export type SyncWorld = {
++  h: SyncHarness;
++  person: Person;
++  projectId: string;
++  token: { id: string; value: string };
++  operator: Record<string, string>;
++  binding(mode: SessionSyncBinding["mode"]): SessionSyncBinding;
++  env(): Record<string, string | undefined>;
++};
++
++export async function syncWorld(prefix: string, config?: (directory: string) => Partial<HubServerConfig>): Promise<SyncWorld> {
++  const h = createSyncHarness({ prefix, ...(config !== undefined ? { config } : {}) });
++  const person = await h.signIn();
++  const created = await h.call("/hub/v1/projects", "POST", { ...person.headers, "Idempotency-Key": randomUUID() }, { name: "Sender" });
++  expect(created.status).toBeLessThan(300);
++  const projectId = ((await created.json()) as { id: string }).id;
++  const token = await h.createValue(person);
++  return {
++    h, person, projectId, token,
++    operator: bearer(h.config.operatorToken),
++    binding: (mode) => ({ url: origin, projectId, tokenEnv: FIXTURE_TOKEN_ENV, mode }),
++    env: () => ({ [FIXTURE_TOKEN_ENV]: token.value }),
++  };
++}
++
++// ── The transport, with faults around it ────────────────────────────────────
++
++export type WireExchange = {
++  method: string;
++  /** Last path segment: `append`, `replace`, `context`, `settings`, `synced-sessions` (create) or a session id. */
++  route: string;
++  body: Record<string, unknown> | undefined;
++  signal: AbortSignal | undefined;
++  /** Set once the Hub answered, whether or not the reply reached the client. */
++  status?: number;
++};
++
++export type WireFault = {
++  when: (exchange: WireExchange) => boolean;
++  /**
++   * `before`: the Hub never sees the request. `after`: the Hub processes it and the reply is lost.
++   * `hold`: no answer at all; the request ends only when its signal is aborted.
++   */
++  kind: "before" | "after" | "hold";
++  times: number;
++  message?: string;
++};
++
++export type Wire = {
++  log: WireExchange[];
++  faults: WireFault[];
++  /** Run before an exchange reaches the Hub. */
++  hooks: ((exchange: WireExchange) => Promise<void>)[];
++  fetch: HubSyncFetch;
++  /** The most requests that were in flight at one moment. */
++  maxInFlight(): number;
++  mutations(): WireExchange[];
++  sent(route: string): WireExchange[];
++};
++
++export function syncWire(h: SyncHarness): Wire {
++  const log: WireExchange[] = [];
++  const faults: WireFault[] = [];
++  const hooks: Wire["hooks"] = [];
++  let inFlight = 0;
++  let most = 0;
++  const exchangeWith = async (input: string, init: RequestInit): Promise<Response> => {
++    const url = new URL(input);
++    const text = typeof init.body === "string" ? init.body : undefined;
++    const exchange: WireExchange = {
++      method: init.method ?? "GET",
++      route: url.pathname.split("/").at(-1) ?? "",
++      body: text === undefined ? undefined : (JSON.parse(text) as Record<string, unknown>),
++      signal: init.signal ?? undefined,
++    };
++    log.push(exchange);
++    for (const hook of hooks) await hook(exchange);
++    const fault = faults.find((candidate) => candidate.times > 0 && candidate.when(exchange));
++    if (fault !== undefined) fault.times -= 1;
++    if (fault?.kind === "before") throw new TypeError(fault.message ?? "connection refused");
++    if (fault?.kind === "hold") {
++      return new Promise<Response>((_resolve, reject) => {
++        const { signal } = exchange;
++        if (signal === undefined) return;
++        if (signal.aborted) reject(signal.reason);
++        else signal.addEventListener("abort", () => { reject(signal.reason); });
++      });
++    }
++    const response = await h.app.fetch(new Request(input, init));
++    exchange.status = response.status;
++    if (fault?.kind === "after") throw new TypeError(fault.message ?? "connection reset");
++    return response;
++  };
++  return {
++    log, faults, hooks,
++    fetch: async (input, init) => {
++      inFlight += 1;
++      most = Math.max(most, inFlight);
++      try {
++        return await exchangeWith(input, init);
++      } finally {
++        inFlight -= 1;
++      }
++    },
++    maxInFlight: () => most,
++    mutations: () => log.filter((exchange) => exchange.method !== "GET"),
++    sent: (route) => log.filter((exchange) => exchange.route === route && exchange.method === "POST"),
++  };
++}
++
++// ── Local sessions, written by the real store ───────────────────────────────
++
++export type LocalSession = {
++  readonly dir: string;
++  readonly id: string;
++  readonly projectPath: string;
++  handle(): SessionHandle;
++  /** Persist the archive, and the context window when it differs from it. */
++  write(archive: readonly NormalizedMessage[], context?: readonly NormalizedMessage[]): void;
++};
++
++export type Workspace = {
++  readonly root: string;
++  readonly dataDir: string;
++  readonly cwd: string;
++  session(options?: { provider?: string; cwd?: string; title?: string }): LocalSession;
++  /** Another checkout under the same data directory. */
++  checkout(name: string): string;
++  /** The text of every file under `<dataDir>/sync`, joined. */
++  syncFilesText(): string;
++  cleanup(): void;
++};
++
++export function workspace(prefix: string): Workspace {
++  const root = mkdtempSync(path.join(tmpdir(), prefix));
++  const dataDir = path.join(root, "data");
++  const checkout = (name: string): string => {
++    const dir = path.join(root, name);
++    mkdirSync(dir, { recursive: true });
++    return dir;
++  };
++  const cwd = checkout("checkout");
++  return {
++    root, dataDir, cwd, checkout,
++    session(options = {}) {
++      let handle = createSession({
++        cwd: options.cwd ?? cwd, dataDir, provider: options.provider ?? "fixture-provider", model: "fixture-model",
++        ...(options.title !== undefined ? { title: options.title } : {}),
++      });
++      return {
++        dir: handle.dir, id: handle.summary.id, projectPath: handle.summary.projectPath,
++        handle: () => handle,
++        write(archive, context = archive) { handle = persistHistory(handle, context, { archive }); },
++      };
++    },
++    syncFilesText() {
++      const dir = path.join(dataDir, "sync");
++      let names: string[];
++      try {
++        names = readdirSync(dir, { recursive: true }) as string[];
++      } catch {
++        return "";
++      }
++      return names
++        .map((name) => {
++          try {
++            return readFileSync(path.join(dir, name), "utf8");
++          } catch {
++            return ""; // a directory
++          }
++        })
++        .join("\n");
++    },
++    cleanup: () => { rmSync(root, { recursive: true, force: true }); },
++  };
++}
++
++export const turns = (count: number, label = "turn"): NormalizedMessage[] =>
++  Array.from({ length: count }, (_, index) => ({ role: index % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `${label} ${index}` }));
++
++/** Rewrites a session's summary with extra fields, as an unattended run's writer leaves it. */
++export function patchSummary(sessionDir: string, patch: Record<string, unknown>): void {
++  const file = path.join(sessionDir, "summary.json");
++  writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), ...patch }));
++}
++
++// ── Reading the Hub back ────────────────────────────────────────────────────
++
++const reader = (w: SyncWorld): HubSyncClient =>
++  new HubSyncClient({ hubUrl: origin, projectId: w.projectId, token: () => w.token.value, fetch: (input, init) => w.h.app.fetch(new Request(input, init)) });
++
++/** The Hub's archive of a session, every page. */
++export async function hubLines(w: SyncWorld, hubSessionId: string): Promise<{ session: SyncedSession; lines: SessionLine[] }> {
++  const client = reader(w);
++  const session = await client.getSession(hubSessionId);
++  const lines: SessionLine[] = [];
++  for (let fromSeq = 0; ; ) {
++    const page = await client.readArchive(hubSessionId, { fromSeq, limit: 50 });
++    lines.push(...page.lines.map((entry) => entry.line));
++    fromSeq = page.nextSeq;
++    if (!page.hasMore) break;
++  }
++  return { session, lines };
++}
++
++/** The Hub archive equals the local archive line for line: nothing missing, nothing twice. */
++export async function expectHubEqualsLocal(w: SyncWorld, local: { dir: string }): Promise<void> {
++  const state = readSessionSyncState(local.dir);
++  expect(state).toBeDefined();
++  const copy = await hubLines(w, state!.hubSessionId);
++  const upload = serializeSessionForUpload(local.dir);
++  expect(copy.lines.map(canonicalLine)).toEqual(upload.archive.canonical);
++  expect(copy.session).toMatchObject({ nextSeq: upload.archive.lines.length, prefixDigest: upload.archive.prefixDigest, uploadComplete: true });
++  expect(state!.stopped).toBeUndefined();
++}
++
++/** Every synced session the caller can list in the project. */
++export async function hubSessionIds(w: SyncWorld): Promise<string[]> {
++  const answer = await w.h.call(syncedSessionsListPath(w.projectId), "GET", bearer(w.token.value));
++  expect(answer.status).toBe(200);
++  return ((await answer.json()) as { sessions: SyncedSession[] }).sessions.map((session) => session.id);
++}
++
++// ── Timers the test fires ───────────────────────────────────────────────────
++
++export type FakeTimer = { callback: () => void; delayMs: number; unrefs: number; cancelled: boolean; fired: boolean };
++
++export class FakeTimers implements SessionSyncTimers {
++  readonly created: FakeTimer[] = [];
++
++  schedule(callback: () => void, delayMs: number): SessionSyncTimer {
++    const timer: FakeTimer = { callback, delayMs, unrefs: 0, cancelled: false, fired: false };
++    this.created.push(timer);
++    return { unref: () => { timer.unrefs += 1; }, cancel: () => { timer.cancelled = true; } };
++  }
++
++  pending(): FakeTimer[] {
++    return this.created.filter((timer) => !timer.cancelled && !timer.fired);
++  }
++
++  /** Fires every pending timer the predicate takes; returns how many fired. */
++  fire(take: (timer: FakeTimer) => boolean = () => true): number {
++    const due = this.pending().filter(take);
++    for (const timer of due) {
++      timer.fired = true;
++      timer.callback();
++    }
++    return due.length;
++  }
++}
++
++/** Waits for a state by yielding to the event loop; fails instead of waiting forever. */
++export async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
++  for (let turn = 0; turn < 20_000; turn += 1) {
++    if (await check()) return;
++    await new Promise<void>((resolve) => { setImmediate(resolve); });
++  }
++  throw new Error(`timed out waiting for ${what}`);
++}
+
+--- src/session/sync/sender.ts
+@@ 1,606 @@
++// The process side of session sync (hub-session-sync specification 4, 5.2, 6, 7).
++//
++// Two things live here, and both the background sender and `keryx sessions sync`
++// are built on the first:
++//
++//   `syncSession`             uploads ONE session and writes what the outcome means
++//                             into the outbox: removed, kept as blocked, kept for a
++//                             retry with a backoff, or marked failing.
++//   `startSessionSyncSender`  subscribes to the turn signal, records each turn of an
++//                             interactive session in the outbox and, where the
++//                             checkout's mode is `auto`, drains the outbox in the
++//                             background.
++//
++// A listener of the turn signal must return at once and never throw. Reading the
++// binding is asynchronous, so the listener only starts a task and returns; `flush`
++// waits for those tasks first, so a turn signalled just before the process exits
++// still reaches the outbox.
++//
++// Nothing here formats a token, a request body or a history line: an outbox entry
++// gets identifiers and the uploader's own outcome message, and the token is handed
++// to the uploader as a function over the environment.
++
++import { hostname } from "node:os";
++import path from "node:path";
++import { HubConnector, readSessionSyncMode, type SessionSyncMode } from "../../hub/connector";
++import { readConfigFile } from "../../lib/config-dir";
++import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
++import type { HubSyncFetch } from "./hub-client";
++import {
++  OUTBOX_MAX_ATTEMPTS,
++  enqueueOutboxEntry,
++  listOutboxEntries,
++  outboxBackoffDelayMs,
++  readOutboxEntry,
++  recordOutboxBlocked,
++  recordOutboxFailure,
++  removeOutboxEntry,
++  removeOutboxEntryIfUnchanged,
++  type OutboxEntry,
++} from "./outbox";
++import { resolveSessionRunKind, subscribeSessionSync, type SessionRunKind, type SessionSyncSignal } from "./signal";
++import { InstallationIdUnreadableError, ensureInstallationId, readSessionSyncState } from "./state";
++import { uploadSession, type UploadMode, type UploadOutcome } from "./uploader";
++
++// ── The binding of a checkout ───────────────────────────────────────────────
++
++/** What session sync needs from a checkout's Hub binding. */
++export interface SessionSyncBinding {
++  url: string;
++  projectId: string;
++  /** Name of the environment variable that holds the personal token. Never the token. */
++  tokenEnv: string;
++  mode: SessionSyncMode;
++}
++
++/**
++ * The binding of the checkout at `projectPath`. Nothing when the checkout is not
++ * connected. A binding that exists and cannot be read or used is NOT the same as
++ * none: the resolver throws {@link SessionSyncBindingUnreadableError} (anything it
++ * throws is read that way), and the caller sends nothing and deletes nothing.
++ */
++export type SessionSyncBindingResolver = (projectPath: string) => Promise<SessionSyncBinding | undefined>;
++
++/** The checkout has a Hub binding and it cannot be read or used. The message is fixed: it names no path and no content. */
++export class SessionSyncBindingUnreadableError extends Error {
++  constructor() {
++    super("The Hub binding of this checkout cannot be read.");
++    this.name = "SessionSyncBindingUnreadableError";
++  }
++}
++
++/** The variable `keryx hub connect` names when it is given none. */
++const DEFAULT_TOKEN_ENV = "KERYX_HUB_TOKEN";
++const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
++
++/**
++ * Reads the trusted copy of the binding `keryx hub connect` wrote for exactly
++ * this directory. The binding is keyed by the directory the connect ran in, so
++ * `projectPath` must be that directory: the checkout root.
++ *
++ * Fail closed: a missing binding is no binding, an unreadable or invalid one
++ * throws {@link SessionSyncBindingUnreadableError}, and a mode value that is not
++ * `manual` or `auto` is `off`.
++ */
++export function hubBindingResolver(options: { cacheRoot?: string } = {}): SessionSyncBindingResolver {
++  return async (projectPath) => {
++    try {
++      const connector = new HubConnector({ cwd: projectPath, ...(options.cacheRoot !== undefined ? { cacheRoot: options.cacheRoot } : {}) });
++      const status = await connector.status();
++      if (!status.ok) throw new SessionSyncBindingUnreadableError();
++      if (status.connection === null) return undefined;
++      // `binding()` parses without validating; the two fields read here are checked below.
++      const stored: { tokenEnv?: unknown; sessionSync?: unknown } = await connector.binding();
++      const tokenEnv = stored.tokenEnv === undefined ? DEFAULT_TOKEN_ENV : stored.tokenEnv;
++      if (typeof tokenEnv !== "string" || !ENV_NAME.test(tokenEnv)) throw new SessionSyncBindingUnreadableError();
++      return { url: status.connection.url, projectId: status.connection.projectId, tokenEnv, mode: readSessionSyncMode(stored.sessionSync) };
++    } catch {
++      // Whatever went wrong, its text may hold a path or file content: one fixed error stands for all of it.
++      throw new SessionSyncBindingUnreadableError();
++    }
++  };
++}
++
++// ── What a session on disk is ───────────────────────────────────────────────
++
++/** A session's run kind as its summary on disk states it; `unreadable` when the summary cannot be used. */
++export type StoredSessionRunKind = SessionRunKind | "unreadable";
++
++/**
++ * The run kind from `summary.json`, read again at send time: an outbox entry is
++ * only an identifier, and what it names may be an unattended or external-agent
++ * session. Anything but an absent or `interactive` run mode reads as unattended.
++ */
++export function storedSessionRunKind(sessionDir: string): StoredSessionRunKind {
++  let value: unknown;
++  try {
++    const read = readConfigFile(path.join(sessionDir, "summary.json"));
++    if (!read.ok) return "unreadable";
++    value = JSON.parse(read.text);
++  } catch {
++    return "unreadable";
++  }
++  if (typeof value !== "object" || value === null || Array.isArray(value)) return "unreadable";
++  const { provider, runMode } = value as { provider?: unknown; runMode?: unknown };
++  if (provider !== undefined && typeof provider !== "string") return "unreadable";
++  const stated = runMode === undefined || runMode === "interactive" ? runMode : "unattended";
++  return resolveSessionRunKind({ ...(provider !== undefined ? { provider } : {}), ...(stated !== undefined ? { runMode: stated } : {}) }, true);
++}
++
++// ── One session ─────────────────────────────────────────────────────────────
++
++export interface SessionSyncRef {
++  sessionId: string;
++  sessionDir: string;
++  projectPath: string;
++}
++
++/** Everything an upload takes from outside the process; each has a production default in `sessionSyncUploadDeps`. */
++export interface SessionSyncUploadDeps {
++  /** The data directory override, as `keryxDataDir` takes it: the outbox, the locks and the installation id live under it. */
++  dataDir?: string;
++  env: Readonly<Record<string, string | undefined>>;
++  fetch?: HubSyncFetch;
++  now: () => Date;
++  /** 0..1, the jitter of a backoff delay. */
++  random: () => number;
++  collectGitState: (projectPath: string) => Promise<CheckoutGitState | undefined>;
++  machineLabel: string;
++  timeoutSignal?: (milliseconds: number) => AbortSignal;
++}
++
++export type SessionSyncUploadOverrides = Partial<SessionSyncUploadDeps>;
++
++/** The upload dependencies with a production default for each one not given. */
++export function sessionSyncUploadDeps(overrides: SessionSyncUploadOverrides = {}): SessionSyncUploadDeps {
++  return {
++    ...(overrides.dataDir !== undefined ? { dataDir: overrides.dataDir } : {}),
++    env: overrides.env ?? process.env,
++    ...(overrides.fetch !== undefined ? { fetch: overrides.fetch } : {}),
++    now: overrides.now ?? (() => new Date()),
++    random: overrides.random ?? Math.random,
++    collectGitState: overrides.collectGitState ?? collectCheckoutGitState,
++    // D-d: the machine label sent to the Hub is the host name.
++    machineLabel: overrides.machineLabel ?? hostname(),
++    ...(overrides.timeoutSignal !== undefined ? { timeoutSignal: overrides.timeoutSignal } : {}),
++  };
++}
++
++/** A session that is never synced, in any mode: its summary marks an unattended run or an external agent's run. */
++export interface SessionSyncRefusal {
++  kind: "refused";
++  runKind: "unattended" | "external-agent";
++  message: string;
++}
++
++export type SessionSyncOutcome = UploadOutcome | SessionSyncRefusal;
++
++export interface SessionSyncAttempt {
++  outcome: SessionSyncOutcome;
++  /** The session was queued again while it was uploaded and still has history to send. */
++  requeued: boolean;
++}
++
++export interface SyncSessionOptions {
++  /** Retry a session stopped by a size limit once (D-b); only an explicit command asks for it. */
++  retryStopped?: boolean;
++  /** Asked when an upload failed: true leaves the outbox entry as it was (the sender abandoned the request itself). */
++  discardFailure?: () => boolean;
++}
++
++/** Uploads of one session in one call when it keeps being queued again; the entry stays for the next drain after that. */
++const MAX_UPLOAD_ROUNDS = 3;
++/** Any attempt count this large has reached the cap of the backoff. */
++const CAPPED_ATTEMPT = 1_000;
++
++const REFUSAL_MESSAGES: Record<SessionSyncRefusal["runKind"], string> = {
++  unattended: "This session belongs to an unattended run. Only interactive sessions are synced.",
++  "external-agent": "This session is the record of an external agent's run. Only interactive sessions are synced.",
++};
++
++const UNREADABLE_SUMMARY: UploadOutcome = { kind: "unreadable", message: "The session's summary could not be read, so nothing was sent." };
++const UNEXPECTED_FAILURE: UploadOutcome = {
++  kind: "failed",
++  code: "unknown",
++  message: "The upload stopped on an unexpected error; nothing more was sent.",
++  retryable: false,
++};
++
++const MODE_RANK: Record<UploadMode, number> = { none: 0, append: 1, replace: 2 };
++
++/** What several rounds of one call sent together; a round that did not sync replaces what came before. */
++function combined(earlier: UploadOutcome | undefined, later: UploadOutcome): UploadOutcome {
++  if (earlier?.kind !== "synced" || later.kind !== "synced") return later;
++  return {
++    ...later,
++    mode: MODE_RANK[earlier.mode] > MODE_RANK[later.mode] ? earlier.mode : later.mode,
++    linesSent: earlier.linesSent + later.linesSent,
++    contextSent: earlier.contextSent || later.contextSent,
++  };
++}
++
++async function uploadOnce(deps: SessionSyncUploadDeps, binding: SessionSyncBinding, ref: SessionSyncRef, retryStopped: boolean): Promise<UploadOutcome> {
++  let installationId: string;
++  try {
++    installationId = ensureInstallationId(deps.dataDir);
++  } catch (error) {
++    if (!(error instanceof InstallationIdUnreadableError)) throw error;
++    return { kind: "failed", code: "unknown", message: error.message, retryable: false };
++  }
++  const git = await deps.collectGitState(ref.projectPath);
++  return uploadSession({
++    sessionDir: ref.sessionDir,
++    ...(deps.dataDir !== undefined ? { dataDir: deps.dataDir } : {}),
++    binding: { url: binding.url, projectId: binding.projectId },
++    // Read at send time, from the variable the binding names, and nowhere else.
++    token: () => deps.env[binding.tokenEnv],
++    installationId,
++    machineLabel: deps.machineLabel,
++    ...(git !== undefined ? { git } : {}),
++    ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
++    now: deps.now,
++    retryStopped,
++    ...(deps.timeoutSignal !== undefined ? { timeoutSignal: deps.timeoutSignal } : {}),
++  });
++}
++
++/**
++ * Writes what an outcome means into the outbox (plan.md, state × event matrix).
++ * Returns whether the session still has an entry that was queued during the upload.
++ */
++function recordOutcome(deps: SessionSyncUploadDeps, sessionDir: string, before: OutboxEntry | undefined, outcome: UploadOutcome): boolean {
++  const { dataDir } = deps;
++  const nowIso = (): string => deps.now().toISOString();
++  const after = (delayMs: number): string => new Date(deps.now().getTime() + delayMs).toISOString();
++  const cappedDelayMs = (): number => outboxBackoffDelayMs(CAPPED_ATTEMPT, deps.random());
++  switch (outcome.kind) {
++    case "synced":
++      // Removed only when no turn was queued meanwhile; a moved revision resets the entry to a clean `pending`.
++      if (before !== undefined && removeOutboxEntryIfUnchanged(sessionDir, before.revision, dataDir)) return false;
++      return readOutboxEntry(sessionDir, dataDir) !== undefined;
++    case "stopped":
++      // The uploader wrote the stop record into the sync state; the session is not sent again.
++      removeOutboxEntry(sessionDir, dataDir);
++      return false;
++    case "blocked":
++      // D-c: not a permanent stop. The entry stays and is tried again at the capped interval and by the command.
++      recordOutboxBlocked(sessionDir, { code: outcome.reason, message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
++      return false;
++    case "failed": {
++      if (!outcome.retryable) {
++        recordOutboxFailure(sessionDir, "failing", { code: outcome.code, message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
++        return false;
++      }
++      const attempts = (readOutboxEntry(sessionDir, dataDir)?.attempts ?? 0) + 1;
++      const failing = attempts >= OUTBOX_MAX_ATTEMPTS;
++      const delayMs = failing ? cappedDelayMs() : outboxBackoffDelayMs(attempts, deps.random());
++      recordOutboxFailure(sessionDir, failing ? "failing" : "retrying", { code: outcome.code, message: outcome.message, nextAttemptAt: after(delayMs) }, dataDir, nowIso);
++      return false;
++    }
++    case "unreadable":
++      recordOutboxFailure(sessionDir, "failing", { code: "unreadable", message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);
++      return false;
++  }
++}
++
++/**
++ * Upload one session to the Hub its checkout is bound to and keep the outbox in
++ * step with the outcome. Works with and without an outbox entry: the command
++ * sends a session by id whether or not a turn queued it.
++ *
++ * Never throws: an unexpected error of the upload is a `failed` outcome with a
++ * fixed message, so no text of the error can reach an outbox file.
++ */
++export async function syncSession(
++  deps: SessionSyncUploadDeps,
++  binding: SessionSyncBinding,
++  ref: SessionSyncRef,
++  options: SyncSessionOptions = {},
++): Promise<SessionSyncAttempt> {
++  const runKind = storedSessionRunKind(ref.sessionDir);
++  if (runKind === "unattended" || runKind === "external-agent") {
++    // Fail closed: such a session is never sent, and an entry naming it is dropped.
++    removeOutboxEntry(ref.sessionDir, deps.dataDir);
++    return { outcome: { kind: "refused", runKind, message: REFUSAL_MESSAGES[runKind] }, requeued: false };
++  }
++  let total: UploadOutcome | undefined;
++  for (let round = 0; round < MAX_UPLOAD_ROUNDS; round += 1) {
++    const before = readOutboxEntry(ref.sessionDir, deps.dataDir);
++    let outcome: UploadOutcome;
++    try {
++      // A summary that cannot be read proves nothing about the run kind, so the session is not sent.
++      outcome = runKind === "unreadable" ? UNREADABLE_SUMMARY : await uploadOnce(deps, binding, ref, options.retryStopped === true);
++    } catch {
++      // A defect, not an expected condition. Its text may hold anything, so the outbox gets a fixed message.
++      outcome = UNEXPECTED_FAILURE;
++    }
++    total = combined(total, outcome);
++    if (outcome.kind === "failed" && options.discardFailure?.() === true) return { outcome: total, requeued: false };
++    if (!recordOutcome(deps, ref.sessionDir, before, outcome)) return { outcome: total, requeued: false };
++  }
++  return { outcome: total ?? UNEXPECTED_FAILURE, requeued: true };
++}
++
++// ── The sender ──────────────────────────────────────────────────────────────
++
++export interface SessionSyncTimer {
++  /** The timer no longer keeps the process alive. */
++  unref(): void;
++  cancel(): void;
++}
++
++export interface SessionSyncTimers {
++  schedule(callback: () => void, delayMs: number): SessionSyncTimer;
++}
++
++const REAL_TIMERS: SessionSyncTimers = {
++  schedule: (callback, delayMs) => {
++    const timer = setTimeout(callback, delayMs);
++    return { unref: () => { timer.unref(); }, cancel: () => { clearTimeout(timer); } };
++  },
++};
++
++export interface SessionSyncSenderOptions extends SessionSyncUploadOverrides {
++  timers?: SessionSyncTimers;
++  /** Maps a project path to its binding; by default the trusted binding of that directory. */
++  resolveBinding?: SessionSyncBindingResolver;
++  /** Told the outcome of every upload the sender made. What it throws is dropped. */
++  onOutcome?: (session: SessionSyncRef, outcome: UploadOutcome) => void;
++  /** How long after a queued turn the drain starts, so a turn and the finalizer after it are one upload. */
++  drainDelayMs?: number;
++  /** How long after start the entries of an earlier process are drained. */
++  startDelayMs?: number;
++}
++
++export interface SessionSyncSender {
++  /**
++   * Wait for the turns signalled so far to be recorded, then for one drain, at
++   * most `deadlineMs`. Never rejects. When the deadline passes first it stops
++   * waiting and returns; the sender keeps working, so call `stop` before the
++   * process exits.
++   */
++  flush(deadlineMs: number): Promise<void>;
++  /** Unsubscribe, clear the timers and abandon requests in flight. */
++  stop(): void;
++}
++
++const DEFAULT_DRAIN_DELAY_MS = 500;
++const DEFAULT_START_DELAY_MS = 1_500;
++
++const isDue = (entry: OutboxEntry, nowMs: number): boolean => {
++  if (entry.nextAttemptAt === undefined) return true;
++  const at = Date.parse(entry.nextAttemptAt);
++  return Number.isNaN(at) || at <= nowMs;
++};
++
++class Sender implements SessionSyncSender {
++  private readonly deps: SessionSyncUploadDeps;
++  private readonly timers: SessionSyncTimers;
++  private readonly resolveBinding: SessionSyncBindingResolver;
++  private readonly onOutcome: SessionSyncSenderOptions["onOutcome"];
++  private readonly drainDelayMs: number;
++  private readonly startDelayMs: number;
++  /** Aborted when the sender gives up: every request in flight ends, so none keeps the process alive. */
++  private readonly abandoned = new AbortController();
++  /** Listener tasks that have not finished writing their entry. */
++  private readonly recording = new Set<Promise<void>>();
++  private unsubscribe: (() => void) | undefined;
++  private timer: SessionSyncTimer | undefined;
++  private timerAtMs = 0;
++  private draining: Promise<void> | undefined;
++  private drainAgain = false;
++  private requeued = false;
++  private halted = false;
++
++  constructor(options: SessionSyncSenderOptions) {
++    const base: HubSyncFetch = options.fetch ?? ((input, init) => fetch(input, init));
++    const { signal: abandoned } = this.abandoned;
++    this.deps = {
++      ...sessionSyncUploadDeps(options),
++      fetch: (input, init) => base(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, abandoned]) : abandoned }),
++    };
++    this.timers = options.timers ?? REAL_TIMERS;
++    this.resolveBinding = options.resolveBinding ?? hubBindingResolver();
++    this.onOutcome = options.onOutcome;
++    this.drainDelayMs = options.drainDelayMs ?? DEFAULT_DRAIN_DELAY_MS;
++    this.startDelayMs = options.startDelayMs ?? DEFAULT_START_DELAY_MS;
++  }
++
++  start(): void {
++    this.unsubscribe = subscribeSessionSync(this.onSignal);
++    // Entries an earlier process left behind.
++    this.scheduleDrain(this.startDelayMs);
++  }
++
++  async flush(deadlineMs: number): Promise<void> {
++    if (this.halted) return;
++    let deadline: SessionSyncTimer | undefined;
++    try {
++      const expired = new Promise<"expired">((resolve) => {
++        deadline = this.timers.schedule(() => { resolve("expired"); }, deadlineMs);
++        deadline.unref();
++      });
++      // Past the deadline the drain goes on in the background; only `stop` halts the sender.
++      await Promise.race([this.settle(), expired]);
++    } catch {
++      // A flush runs while the process exits: nothing it meets may become the exit's error.
++    } finally {
++      deadline?.cancel();
++    }
++  }
++
++  stop(): void {
++    this.unsubscribe?.();
++    this.unsubscribe = undefined;
++    this.abandon();
++  }
++
++  /** Returns at once and never throws (the signal's subscriber contract); the work is a task `flush` waits for. */
++  private readonly onSignal = (signal: SessionSyncSignal): void => {
++    // Unattended runs and external agents' runs are never synced, in any mode.
++    if (signal.runKind !== "interactive") return;
++    const task: Promise<void> = this.record(signal)
++      // A turn that could not be recorded is not the turn's failure; the next turn of the session records it again.
++      .catch(() => {})
++      .then(() => { this.recording.delete(task); });
++    this.recording.add(task);
++  };
++
++  private async record(signal: SessionSyncSignal): Promise<void> {
++    const binding = await this.bindingOf(signal.projectPath);
++    // Mode `off`, no binding and an unreadable binding: no entry, no request.
++    if (binding === "none" || binding === "unreadable" || binding.mode === "off") return;
++    // A stopped session (deleted on the Hub, or over a limit) writes no entry and sends nothing.
++    if (readSessionSyncState(signal.sessionDir)?.stopped !== undefined) return;
++    enqueueOutboxEntry(
++      { sessionId: signal.sessionId, sessionDir: signal.sessionDir, projectPath: signal.projectPath },
++      this.deps.dataDir,
++      () => this.deps.now().toISOString(),
++    );
++    // D-a: `manual` records the turn and sends nothing; the command sends it.
++    if (binding.mode === "auto") this.scheduleDrain(this.drainDelayMs);
++  }
++
++  private async bindingOf(projectPath: string): Promise<SessionSyncBinding | "none" | "unreadable"> {
++    try {
++      return (await this.resolveBinding(projectPath)) ?? "none";
++    } catch {
++      // Fail closed, and not the same as "not connected": nothing is sent and nothing is deleted.
++      return "unreadable";
++    }
++  }
++
++  private async settle(): Promise<void> {
++    while (this.recording.size > 0) await Promise.all([...this.recording]);
++    await this.requestDrain();
++  }
++
++  /** One drain at a time; a request made while one runs is one more drain after it. */
++  private requestDrain(): Promise<void> {
++    if (this.halted) return Promise.resolve();
++    if (this.draining !== undefined) {
++      this.drainAgain = true;
++      return this.draining;
++    }
++    this.draining = this.drainUntilQuiet();
++    return this.draining;
++  }
++
++  private async drainUntilQuiet(): Promise<void> {
++    try {
++      do {
++        this.drainAgain = false;
++        await this.drainOnce();
++      } while (this.drainAgain && !this.halted);
++    } catch {
++      // The outbox could not be listed or written. Its entries are untouched and the next drain reads them again.
++    } finally {
++      // Cleared before this promise settles, so a request arriving now starts a drain instead of joining a finished one.
++      this.draining = undefined;
++      this.scheduleNext();
++    }
++  }
++
++  /** Sessions are uploaded one after another. */
++  private async drainOnce(): Promise<void> {
++    this.requeued = false;
++    const bindings = new Map<string, SessionSyncBinding | "none" | "unreadable">();
++    for (const entry of listOutboxEntries(this.deps.dataDir).entries) {
++      if (this.halted) return;
++      if (!isDue(entry, this.deps.now().getTime())) continue;
++      let binding = bindings.get(entry.projectPath);
++      if (binding === undefined) {
++        binding = await this.bindingOf(entry.projectPath);
++        bindings.set(entry.projectPath, binding);
++      }
++      // A binding that cannot be read proves nothing about the mode: the entry is left as it is.
++      if (binding === "unreadable") continue;
++      if (binding === "none" || binding.mode === "off") {
++        // Off, or not connected any more: nothing is pending for this checkout, so nothing is shown as pending.
++        removeOutboxEntry(entry.sessionDir, this.deps.dataDir);
++        continue;
++      }
++      // Entries of a `manual` project wait for the command.
++      if (binding.mode !== "auto") continue;
++      const session: SessionSyncRef = { sessionId: entry.sessionId, sessionDir: entry.sessionDir, projectPath: entry.projectPath };
++      const attempt = await syncSession(this.deps, binding, session, { discardFailure: () => this.halted });
++      if (attempt.requeued) this.requeued = true;
++      this.report(session, attempt.outcome);
++    }
++  }
++
++  private report(session: SessionSyncRef, outcome: SessionSyncOutcome): void {
++    // A refusal sent nothing, and a failure of a request the sender abandoned itself is not the Hub's answer.
++    if (outcome.kind === "refused" || (this.halted && outcome.kind === "failed")) return;
++    try {
++      this.onOutcome?.(session, outcome);
++    } catch {
++      // An observer's failure is its own; the drain goes on.
++    }
++  }
++
++  /** After a drain: again soon when a session was queued meanwhile, else at the earliest retry time still ahead. */
++  private scheduleNext(): void {
++    if (this.halted) return;
++    if (this.requeued) {
++      this.scheduleDrain(this.drainDelayMs);
++      return;
++    }
++    const nowMs = this.deps.now().getTime();
++    let earliest: number | undefined;
++    try {
++      for (const entry of listOutboxEntries(this.deps.dataDir).entries) {
++        const at = entry.nextAttemptAt === undefined ? Number.NaN : Date.parse(entry.nextAttemptAt);
++        if (at > nowMs && (earliest === undefined || at < earliest)) earliest = at;
++      }
++    } catch {
++      return; // nothing to wait for can be read; the next queued turn schedules a drain
++    }
++    if (earliest !== undefined) this.scheduleDrain(earliest - nowMs);
++  }
++
++  /** Keeps the earlier of the pending drain and the one asked for. Every timer is unreferenced. */
++  private scheduleDrain(delayMs: number): void {
++    if (this.halted) return;
++    const atMs = this.deps.now().getTime() + delayMs;
++    if (this.timer !== undefined && this.timerAtMs <= atMs) return;
++    this.timer?.cancel();
++    const timer = this.timers.schedule(() => {
++      if (this.timer === timer) this.timer = undefined;
++      void this.requestDrain();
++    }, Math.max(0, delayMs));
++    timer.unref();
++    this.timer = timer;
++    this.timerAtMs = atMs;
++  }
++
++  private abandon(): void {
++    this.halted = true;
++    this.timer?.cancel();
++    this.timer = undefined;
++    this.abandoned.abort();
++  }
++}
++
++/**
++ * `KERYX_SESSION_SYNC=off` turns the background client off for one process: no
++ * subscription, no timer, no file is read or written, whatever the checkout's
++ * mode. The test preload sets it, so a test run never drains a real outbox.
++ * `keryx sessions sync` is a command a person runs and is not affected.
++ */
++export const SESSION_SYNC_SWITCH_ENV = "KERYX_SESSION_SYNC";
++
++const INERT_SENDER: SessionSyncSender = { flush: () => Promise.resolve(), stop: () => {} };
++
++/**
++ * Start the process's session sync sender: it records the turns of interactive
++ * sessions in the outbox and, for checkouts in `auto` mode, uploads them in the
++ * background. Start it once per process and call `flush` before the process exits.
++ */
++export function startSessionSyncSender(options: SessionSyncSenderOptions = {}): SessionSyncSender {
++  // The switch is read from the same environment the token is read from, so a test that injects its own is not affected by the process's.
++  if ((options.env ?? process.env)[SESSION_SYNC_SWITCH_ENV] === "off") return INERT_SENDER;
++  const sender = new Sender(options);
++  sender.start();
++  return sender;
++}
+
+--- src/session/sync/state.ts
+@@ 1,253 @@
+ // Client-side bookkeeping for session sync (hub-session-sync specification §3.2).
+ //
+ // Two small records, both private to this installation:
+ //
+ //   per-session sync state   `<sessionDir>/sync-state.json` — which server
+ //                            session this local session maps to and how much of
+-//                            its archive the server has acknowledged.
++//                            its archive the server has acknowledged, and, once
++//                            syncing stopped for good, the `stopped` record
++//                            (session deleted on the server, or a size limit).
++//                            An unreadable `stopped` reads as stopped, never as
++//                            absent, so a stopped session cannot upload again
++//                            until a person clears it.
+ //   installation identifier  `<dataDir>/sync/installation.json` — created once,
+ //                            names the origin installation.
+ //
+ // No network code lives here. Every read goes through `readConfigFile` and every
+ // write through the sanctioned helpers in `lib/config-dir.ts`, so the two
+ // config-dir source guards need no exemption for this module.
+ 
+ import { linkSync, unlinkSync } from "node:fs";
+ import { randomUUID } from "node:crypto";
+ import path from "node:path";
+ import {
+   createOwnerOnlyFileExclusive,
+   ensureKeryxSubdir,
+   keryxDataDir,
+   readConfigFile,
+   writeOwnerOnlyFile,
+   writeOwnerOnlyFileAtomic,
+ } from "../../lib/config-dir";
++import { EMPTY_PREFIX_DIGEST } from "./canonical";
+ 
+ export const SESSION_SYNC_STATE_FILE = "sync-state.json";
+ export const SESSION_SYNC_STATE_VERSION = 1;
+ 
++export type SessionSyncStopCode = "session-deleted" | "sync-limit-exceeded";
++
++/** Why syncing this session stopped for good, until a person retries it explicitly. */
++export interface SessionSyncStop {
++  code: SessionSyncStopCode;
++  message: string;
++  at: string;
++}
++
+ export interface SessionSyncState {
+   schemaVersion: 1;
+   hubUrl: string;
+   hubProjectId: string;
+   hubSessionId: string;
+   /** Archive generation the server last acknowledged. */
+   generation: number;
+   /** Number of archive lines acknowledged = the next zero-based index to send. */
+   seq: number;
+   contextVersion: number;
+   prefixDigest: string;
+   contextDigest?: string;
++  /** Present once syncing was stopped; no upload may start while it is. */
++  stopped?: SessionSyncStop;
+   updatedAt: string;
+ }
+ 
+ export type SessionSyncStateInput = Omit<SessionSyncState, "schemaVersion" | "updatedAt">;
+ 
+ function isCounter(value: unknown): value is number {
+   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+ }
+ 
+ function isNonEmptyString(value: unknown): value is string {
+   return typeof value === "string" && value.length > 0;
+ }
+ 
+ /** The first reason `raw` is not a valid state body, or undefined when it is one. */
+ function stateProblem(raw: Record<string, unknown>): string | undefined {
+   for (const key of ["hubUrl", "hubProjectId", "hubSessionId", "prefixDigest"] as const) {
+     if (!isNonEmptyString(raw[key])) return `${key} must be a non-empty string`;
+   }
+   for (const key of ["generation", "seq", "contextVersion"] as const) {
+     if (!isCounter(raw[key])) return `${key} must be a non-negative integer`;
+   }
+   if (raw.contextDigest !== undefined && !isNonEmptyString(raw.contextDigest)) {
+     return "contextDigest must be a non-empty string when present";
+   }
+   return undefined;
+ }
+ 
++function isStopRecord(value: unknown): value is SessionSyncStop {
++  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
++  const record = value as Record<string, unknown>;
++  return (
++    (record.code === "session-deleted" || record.code === "sync-limit-exceeded") &&
++    typeof record.message === "string" &&
++    isNonEmptyString(record.at)
++  );
++}
++
+ function parseObject(text: string): Record<string, unknown> | undefined {
+   let value: unknown;
+   try {
+     value = JSON.parse(text);
+   } catch {
+     return undefined;
+   }
+   return typeof value === "object" && value !== null && !Array.isArray(value)
+     ? (value as Record<string, unknown>)
+     : undefined;
+ }
+ 
+ /** Read a session's sync state. Anything unusable reads as `undefined`; never throws. */
+ export function readSessionSyncState(sessionDir: string): SessionSyncState | undefined {
+   try {
+     const result = readConfigFile(path.join(sessionDir, SESSION_SYNC_STATE_FILE));
+     if (!result.ok) return undefined;
+     const raw = parseObject(result.text);
+     if (raw === undefined || raw.schemaVersion !== SESSION_SYNC_STATE_VERSION) return undefined;
+     if (!isNonEmptyString(raw.updatedAt) || stateProblem(raw) !== undefined) return undefined;
++    // A stop record that is present but not valid must never read as "not stopped": that
++    // could let a stopped session upload again. It reads as stopped until a person retries.
++    const stopped: SessionSyncStop | undefined =
++      "stopped" in raw
++        ? isStopRecord(raw.stopped)
++          ? { code: raw.stopped.code, message: raw.stopped.message, at: raw.stopped.at }
++          : { code: "sync-limit-exceeded", message: "unreadable stop record", at: raw.updatedAt }
++        : undefined;
+     return {
+       schemaVersion: SESSION_SYNC_STATE_VERSION,
+       hubUrl: raw.hubUrl as string,
+       hubProjectId: raw.hubProjectId as string,
+       hubSessionId: raw.hubSessionId as string,
+       generation: raw.generation as number,
+       seq: raw.seq as number,
+       contextVersion: raw.contextVersion as number,
+       prefixDigest: raw.prefixDigest as string,
+       ...(raw.contextDigest !== undefined ? { contextDigest: raw.contextDigest as string } : {}),
++      ...(stopped !== undefined ? { stopped } : {}),
+       updatedAt: raw.updatedAt,
+     };
+   } catch {
+     return undefined;
+   }
+ }
+ 
+ /**
+  * Write a session's sync state atomically (temp file + rename, owner-only).
+  *
+  * Throws `TypeError` on invalid input without touching disk. Does not create the
+  * session directory: a missing directory is an error from the underlying write.
+  */
+ export function writeSessionSyncState(
+   sessionDir: string,
+   state: SessionSyncStateInput,
+   now: () => string = () => new Date().toISOString(),
+ ): SessionSyncState {
+   const problem = stateProblem(state as unknown as Record<string, unknown>);
+   if (problem !== undefined) throw new TypeError(`Invalid session sync state: ${problem}`);
++  if (state.stopped !== undefined && !isStopRecord(state.stopped)) {
++    throw new TypeError("Invalid session sync state: stopped must be a valid stop record when present");
++  }
+   const updatedAt = now();
+   if (!isNonEmptyString(updatedAt)) throw new TypeError("Invalid session sync state: updatedAt must be a non-empty string");
+   const written: SessionSyncState = {
+     schemaVersion: SESSION_SYNC_STATE_VERSION,
+     hubUrl: state.hubUrl,
+     hubProjectId: state.hubProjectId,
+     hubSessionId: state.hubSessionId,
+     generation: state.generation,
+     seq: state.seq,
+     contextVersion: state.contextVersion,
+     prefixDigest: state.prefixDigest,
+     ...(state.contextDigest !== undefined ? { contextDigest: state.contextDigest } : {}),
++    ...(state.stopped !== undefined
++      ? { stopped: { code: state.stopped.code, message: state.stopped.message, at: state.stopped.at } }
++      : {}),
+     updatedAt,
+   };
+   writeOwnerOnlyFileAtomic(path.join(sessionDir, SESSION_SYNC_STATE_FILE), `${JSON.stringify(written, null, 2)}\n`);
+   return written;
+ }
+ 
++/** The identifiers a state file needs when none exists yet. */
++export interface SessionSyncIdentifiers {
++  hubUrl: string;
++  hubProjectId: string;
++  hubSessionId: string;
++}
++
++/**
++ * Record that syncing this session stopped. Keeps the counters of an existing state
++ * file; when none exists (or it is unusable) the identifiers create one at zero.
++ * Throws `TypeError` when there is no state and no identifiers, without touching disk.
++ */
++export function writeSessionSyncStop(
++  sessionDir: string,
++  stop: { code: SessionSyncStopCode; message: string },
++  identifiers?: SessionSyncIdentifiers,
++  now: () => string = () => new Date().toISOString(),
++): SessionSyncState {
++  const existing = readSessionSyncState(sessionDir);
++  const stopped: SessionSyncStop = { code: stop.code, message: stop.message, at: now() };
++  if (existing !== undefined) {
++    const { schemaVersion: _version, updatedAt: _updatedAt, ...input } = existing;
++    return writeSessionSyncState(sessionDir, { ...input, stopped }, now);
++  }
++  if (identifiers === undefined) {
++    throw new TypeError("Invalid session sync stop: no sync state exists and no identifiers were given");
++  }
++  return writeSessionSyncState(
++    sessionDir,
++    {
++      hubUrl: identifiers.hubUrl,
++      hubProjectId: identifiers.hubProjectId,
++      hubSessionId: identifiers.hubSessionId,
++      generation: 0,
++      seq: 0,
++      contextVersion: 0,
++      prefixDigest: EMPTY_PREFIX_DIGEST,
++      stopped,
++    },
++    now,
++  );
++}
++
++/** Clear only the stop record, keeping every counter. Returns whether one was cleared. */
++export function clearSessionSyncStop(
++  sessionDir: string,
++  now: () => string = () => new Date().toISOString(),
++): boolean {
++  const existing = readSessionSyncState(sessionDir);
++  if (existing?.stopped === undefined) return false;
++  const { schemaVersion: _version, updatedAt: _updatedAt, stopped: _stopped, ...input } = existing;
++  writeSessionSyncState(sessionDir, input, now);
++  return true;
++}
++
+ /** Remove a session's sync state. Returns whether a file was removed. */
+ export function clearSessionSyncState(sessionDir: string): boolean {
+   try {
+     unlinkSync(path.join(sessionDir, SESSION_SYNC_STATE_FILE));
+     return true;
+   } catch (error) {
+     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return false;
+     throw error;
+   }
+ }
+ 
+ // ── Installation identifier ─────────────────────────────────────────────────
+ 
+ const INSTALLATION_FILE = "installation.json";
+ const INSTALLATION_SCHEMA_VERSION = 1;
+ 
+ /** The installation file exists but cannot be trusted; it is never replaced silently. */
+ export class InstallationIdUnreadableError extends Error {
+   readonly file: string;
+   constructor(file: string, detail: string) {
+
+--- src/session/sync/status.ts
+@@ 1,267 @@
++// What `keryx sessions list` shows about the sync of one session, derived from
++// the two records session sync keeps: the outbox entry and the sync state file.
++// Reads only; no network.
++//
++// The second half is the process-local change feed the shells, the agent server
++// and through it the desktop application show a sync indicator from: the places
++// that start the sender report each upload outcome here, the status is derived
++// again from the same two records, and listeners hear about it only when what a
++// person would be shown changed.
++
++import { terminalSafe } from "../../lib/terminal-safe";
++import { readOutboxEntry } from "./outbox";
++import { readSessionSyncState } from "./state";
++import type { UploadBlockedReason } from "./uploader";
++
++export type SessionSyncStatusState = "none" | "pending" | "synced" | "retrying" | "failing" | "blocked" | "stopped";
++
++export interface SessionSyncStatus {
++  state: SessionSyncStatusState;
++  /** A short code: why syncing stopped, what blocks it, or the code of the last error. */
++  reason?: string;
++  /** The message that goes with `reason`. */
++  detail?: string;
++  /** Failed attempts so far; present whenever the session is queued. */
++  attempts?: number;
++  /** When the state was reached: the stop, the last error, the last queued turn or the last acknowledged upload. */
++  at?: string;
++}
++
++const NONE: SessionSyncStatus = { state: "none" };
++
++/**
++ * The sync state of the session in `sessionDir`:
++ *
++ *   a stop record in the sync state     → `stopped`, whatever the outbox holds
++ *   an outbox entry                     → its status (`pending`, `retrying`, `failing`, `blocked`)
++ *   a sync state and no entry           → `synced`
++ *   neither                             → `none`
++ *
++ * Never throws: a record that cannot be read counts as absent, so one damaged
++ * file cannot fail a listing.
++ */
++export function sessionSyncStatus(sessionDir: string, options: { dataDir?: string } = {}): SessionSyncStatus {
++  try {
++    const state = readSessionSyncState(sessionDir);
++    if (state?.stopped !== undefined) {
++      return { state: "stopped", reason: state.stopped.code, detail: state.stopped.message, at: state.stopped.at };
++    }
++    const entry = readOutboxEntry(sessionDir, options.dataDir);
++    if (entry !== undefined) {
++      return {
++        state: entry.status,
++        ...(entry.lastError !== undefined ? { reason: entry.lastError.code, detail: entry.lastError.message } : {}),
++        attempts: entry.attempts,
++        at: entry.lastError?.at ?? entry.enqueuedAt,
++      };
++    }
++    return state !== undefined ? { state: "synced", at: state.updatedAt } : NONE;
++  } catch {
++    // Both readers already answer "absent" for an unusable file; this covers what they did not foresee.
++    return NONE;
++  }
++}
++
++// ── The change feed ─────────────────────────────────────────────────────────
++
++/** A state in which the session's history is not reaching the Hub. */
++export type SessionSyncProblemState = "retrying" | "failing" | "blocked" | "stopped";
++
++const PROBLEM_STATES: ReadonlySet<SessionSyncStatusState> = new Set<SessionSyncStatusState>(["retrying", "failing", "blocked", "stopped"]);
++
++export const isSessionSyncProblem = (state: SessionSyncStatusState): state is SessionSyncProblemState => PROBLEM_STATES.has(state);
++
++/** One change of what is shown about the sync of the session in `sessionDir`. */
++export interface SessionSyncStatusChange {
++  sessionDir: string;
++  status: SessionSyncStatus;
++  /** What this process had been told about the session before this change. */
++  before: {
++    /** The state last notified; `none` when nothing was. */
++    state: SessionSyncStatusState;
++    /**
++     * The problem notified since the session was last `synced` that it has not recovered from: what a change to
++     * `synced` recovers from. `retrying` never replaces `failing`, `blocked` or `stopped` here.
++     */
++    problem?: SessionSyncProblemState;
++    /** `synced` was notified for this session before, in this process. */
++    synced: boolean;
++  };
++}
++
++export type SessionSyncStatusListener = (change: SessionSyncStatusChange) => void;
++
++interface Shown {
++  state: SessionSyncStatusState;
++  reason: string | undefined;
++  problem: SessionSyncProblemState | undefined;
++  synced: boolean;
++}
++
++const listeners = new Set<SessionSyncStatusListener>();
++/** What was last notified, per session directory. One small record per session this process uploaded. */
++const shown = new Map<string, Shown>();
++
++/**
++ * The problem a session has not recovered from after it turned `state`. `synced` spends it; `pending` between a
++ * failure and the upload that follows keeps it; a retry after a block is still the block until an upload succeeds.
++ */
++function unrecovered(state: SessionSyncStatusState, earlier: SessionSyncProblemState | undefined): SessionSyncProblemState | undefined {
++  if (state === "synced") return undefined;
++  if (!isSessionSyncProblem(state)) return earlier;
++  return state === "retrying" ? (earlier ?? state) : state;
++}
++
++/** Hear every change of a session's sync status in this process. Returns the function that ends the subscription. */
++export function subscribeSessionSyncStatus(listener: SessionSyncStatusListener): () => void {
++  listeners.add(listener);
++  return () => { listeners.delete(listener); };
++}
++
++/**
++ * Called where the sender is started, after every upload outcome: derives the
++ * status of the session again and tells the listeners, synchronously, when its
++ * state or reason differs from the last one they were told. A session retried
++ * ten times for one reason is one notification. Never throws; what a listener
++ * throws is dropped, so one observer cannot silence the others or the sender.
++ */
++export function noteSessionSyncOutcome(sessionDir: string, options: { dataDir?: string } = {}): void {
++  const status = sessionSyncStatus(sessionDir, options);
++  const last = shown.get(sessionDir);
++  if (status.state === (last?.state ?? "none") && status.reason === last?.reason) return;
++  const change: SessionSyncStatusChange = {
++    sessionDir,
++    status,
++    before: { state: last?.state ?? "none", ...(last?.problem !== undefined ? { problem: last.problem } : {}), synced: last?.synced ?? false },
++  };
++  shown.set(sessionDir, {
++    state: status.state,
++    reason: status.reason,
++    problem: unrecovered(status.state, last?.problem),
++    synced: (last?.synced ?? false) || status.state === "synced",
++  });
++  for (const listener of [...listeners]) {
++    try {
++      listener(change);
++    } catch {
++      // An observer's failure is its own.
++    }
++  }
++}
++
++/** The sender's `onOutcome` for a process whose sessions live under `dataDir`. */
++export function sessionSyncOutcomeObserver(dataDir?: string): (session: { sessionDir: string }) => void {
++  return (session) => { noteSessionSyncOutcome(session.sessionDir, dataDir !== undefined ? { dataDir } : {}); };
++}
++
++/** How many listeners the feed has. For tests that prove a subscription was ended. */
++export function sessionSyncStatusListenerCount(): number {
++  return listeners.size;
++}
++
++/** Forget what was notified. For tests: the feed is one per process. */
++export function resetSessionSyncStatusFeed(): void {
++  shown.clear();
++  listeners.clear();
++}
++
++// ── One line for a person ───────────────────────────────────────────────────
++
++export interface SessionSyncLineOptions {
++  /** Name of the environment variable the checkout's binding reads the token from, when the caller knows it. Never the token. */
++  tokenEnv?: string;
++}
++
++/** Stands for the variable's name where the caller cannot say which one the binding names. */
++const UNNAMED_TOKEN_ENV = "KERYX_HUB_TOKEN (or the variable this checkout's Hub binding names)";
++const SYNC_NOW = "`keryx sessions sync` tries again now.";
++
++/** What the person does about a block, beyond the uploader's own sentence: the wording of `keryx sessions sync` and of the shells' sync notices. */
++export function blockedAction(reason: UploadBlockedReason, tokenEnv: string): string {
++  switch (reason) {
++    case "token-missing":
++      return `Set the environment variable ${tokenEnv} to your personal Hub token.`;
++    case "token-rejected":
++      return `Set ${tokenEnv} to a personal token the Hub still accepts.`;
++    case "personal-identity-required":
++      return `A personal token created in the Hub web application under your own sign-in is needed; set ${tokenEnv} to it.`;
++    case "project-scope-denied":
++      return `Set ${tokenEnv} to a personal token that covers this project.`;
++    case "sync-disabled-hub":
++      return "Ask the Hub administrator to enable session sync for the Hub.";
++    case "sync-disabled-project":
++      return "Ask the Hub administrator to enable session sync for this project.";
++    case "sync-disabled":
++      return "Ask the Hub administrator whether session sync is disabled for the Hub or for this project.";
++    case "access-denied":
++    case "not-origin-installation":
++    case "not-owner":
++    case "binding-changed":
++      return "";
++  }
++}
++
++/** What the person does about a problem state, after the recorded message. */
++function problemAction(status: SessionSyncStatus, tokenEnv: string): string {
++  switch (status.state) {
++    case "retrying":
++      return "It is tried again later.";
++    case "failing":
++      return `It is tried again at a longer interval; ${SYNC_NOW}`;
++    case "blocked": {
++      // The outbox holds the uploader's block reason; a record written by anything else has no action of its own.
++      const action: string | undefined = status.reason === undefined ? undefined : blockedAction(status.reason as UploadBlockedReason, tokenEnv);
++      return [action, `Then ${SYNC_NOW}`].filter((part) => part !== undefined && part.length > 0).join(" ");
++    }
++    default:
++      return "";
++  }
++}
++
++/**
++ * The line for a problem state: the state, the reason's code and the recorded
++ * message, then what to do, in the wording of `keryx sessions sync`. Nothing
++ * for `none`, `pending` and `synced`. Built only from the status: a code, the
++ * uploader's own message and the NAME of a variable, so no token and no line
++ * of history can be in it; whatever a damaged record holds is made safe to print.
++ */
++export function sessionSyncStatusText(status: SessionSyncStatus, options: SessionSyncLineOptions = {}): string | undefined {
++  if (!isSessionSyncProblem(status.state)) return undefined;
++  const reason = status.reason !== undefined ? ` (${status.reason})` : "";
++  const detail = status.detail !== undefined && status.detail.length > 0 ? `: ${status.detail}` : "";
++  const action = problemAction(status, options.tokenEnv ?? UNNAMED_TOKEN_ENV);
++  return terminalSafe(`Session sync: ${status.state}${reason}${detail}${action.length > 0 ? ` ${action}` : ""}`).text;
++}
++
++export const SESSION_SYNC_SENT_LINE = "Session sync: sent to the Hub";
++
++/**
++ * The one line a change is worth, if any: the problem line for a problem state;
++ * {@link SESSION_SYNC_SENT_LINE} for `synced` the first time in this process and
++ * when it comes back from a problem state; nothing for `none`, `pending` and a
++ * `synced` that follows an earlier one.
++ */
++export function sessionSyncStatusLine(change: SessionSyncStatusChange, options: SessionSyncLineOptions = {}): string | undefined {
++  if (change.status.state === "synced") return !change.before.synced || change.before.problem !== undefined ? SESSION_SYNC_SENT_LINE : undefined;
++  return sessionSyncStatusText(change.status, options);
++}
++
++/** The states a shell interrupts a person for; `retrying` and `pending` pass in silence. */
++const NOTICE_STATES: ReadonlySet<SessionSyncStatusState> = new Set<SessionSyncStatusState>(["failing", "blocked", "stopped"]);
++
++/**
++ * A shell's notices about the session it has open: one line when that session
++ * turns `failing`, `blocked` or `stopped`, and one when it is `synced` again
++ * after one of those. `sessionDir` is asked at each change, so a shell that
++ * switched sessions hears about the one it shows now. Returns the unsubscribe.
++ */
++export function subscribeSessionSyncNotices(sessionDir: () => string | undefined, print: (line: string) => void): () => void {
++  return subscribeSessionSyncStatus((change) => {
++    if (change.sessionDir !== sessionDir()) return;
++    const { state } = change.status;
++    const recovered = state === "synced" && change.before.problem !== undefined && NOTICE_STATES.has(change.before.problem);
++    if (!NOTICE_STATES.has(state) && !recovered) return;
++    const line = sessionSyncStatusLine(change);
++    if (line !== undefined) print(line);
++  });
++}
+
+--- src/session/sync/upload-plan.ts
+@@ 1,310 @@
++// The pure part of a session upload: what one request may carry, which limits
++// a session breaks, and which single request comes next
++// (docs/requirements/hub-session-sync/protocol.md, "Append, replace, context",
++// "Chunked uploads", "Limits"). No I/O and no clock: `uploader.ts` performs the
++// requests this module names and maps the answers to outcomes.
++//
++// `nextStep` looks at the acknowledged counters only, so a first upload, a
++// chunk after a receipt, a resumed upload and a recovery from a stale
++// expectation are planned by the same function.
++
++import { randomUUID } from "node:crypto";
++import type {
++  AppendRequest,
++  ContextRequest,
++  CreateSyncedSessionRequest,
++  ReplaceRequest,
++  SessionLine,
++  SessionSyncLimits,
++  SyncContextUpload,
++  SyncedSessionMeta,
++  SyncLimitDetail,
++  SyncLimitKind,
++} from "../../hub/session-sync/contract";
++import { decideArchiveUpload, prefixDigestAt } from "./canonical";
++import type { CheckoutGitState } from "./git-state";
++import type { SessionUpload } from "./upload-serializer";
++
++/** Bytes kept free in a request for counters that grow by a digit between the plan and the send. */
++const REQUEST_MARGIN_BYTES = 256;
++const DIGEST_PLACEHOLDER = "0".repeat(64);
++
++/** The protocol's bounds for metadata strings (protocol.md, "Request bodies"). History lines are never clipped. */
++const BOUNDS = {
++  title: 2000, provider: 200, model: 200, time: 64, parentSessionId: 200,
++  machineLabel: 500, projectPath: 4096, remote: 2000, branch: 500, head: 200,
++} as const;
++
++// ── What a plan is made from ────────────────────────────────────────────────
++
++/** What the Hub last confirmed, as this call knows it. */
++export interface Acknowledged {
++  hubSessionId: string;
++  generation: number;
++  seq: number;
++  prefixDigest: string;
++  contextVersion: number;
++  /** Unknown for a state file written without it; then the context is sent. */
++  contextDigest: string | undefined;
++  /** Unknown until the Hub said so in this call: the state file does not record it. */
++  uploadComplete: boolean | undefined;
++}
++
++/** The serialized session with everything a request is built from, computed once. */
++export interface UploadMaterial {
++  upload: SessionUpload;
++  meta: SyncedSessionMeta;
++  limits: SessionSyncLimits;
++  /** UTF-8 size of each line as it is sent. */
++  archiveBytes: number[];
++  contextBytes: number[];
++}
++
++function bytesOf(value: unknown): number {
++  return Buffer.byteLength(JSON.stringify(value), "utf8");
++}
++
++/** `text` cut to `max` UTF-16 units, never between the two halves of a surrogate pair. */
++export function clip(text: string, max: number): string {
++  if (text.length <= max) return text;
++  const last = text.charCodeAt(max - 1);
++  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
++}
++
++/** A count the Hub accepts: a non-negative safe integer. The summary's counts may be fractions. */
++function toCount(value: number): number {
++  return Number.isFinite(value) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value))) : 0;
++}
++
++/** Session metadata in the contract's shape; strings clipped to the protocol's bounds. */
++export function metaOf(upload: SessionUpload, git: CheckoutGitState | undefined, nowIso: string): SyncedSessionMeta {
++  const { summary } = upload;
++  return {
++    title: clip(summary.title, BOUNDS.title),
++    provider: clip(summary.provider ?? "", BOUNDS.provider),
++    model: clip(summary.model ?? "", BOUNDS.model),
++    createdAt: clip(summary.createdAt ?? nowIso, BOUNDS.time),
++    updatedAt: clip(summary.updatedAt ?? nowIso, BOUNDS.time),
++    messageCounts: { context: toCount(summary.messageCount), archive: toCount(summary.archiveMessageCount) },
++    compactionCount: toCount(summary.compactCount),
++    ...(summary.parentSessionId !== undefined ? { parentSessionId: clip(summary.parentSessionId, BOUNDS.parentSessionId) } : {}),
++    git: {
++      remote: clip(git?.remote ?? "", BOUNDS.remote),
++      branch: clip(git?.branch ?? "", BOUNDS.branch),
++      head: clip(git?.head ?? "", BOUNDS.head),
++      dirty: git?.dirty ?? false,
++    },
++  };
++}
++
++export function materialOf(upload: SessionUpload, limits: SessionSyncLimits, git: CheckoutGitState | undefined, nowIso: string): UploadMaterial {
++  return {
++    upload,
++    meta: metaOf(upload, git, nowIso),
++    limits,
++    archiveBytes: upload.archive.lines.map(bytesOf),
++    contextBytes: upload.context.lines.map(bytesOf),
++  };
++}
++
++/** The create request: metadata and the origin, no history line. */
++export function createRequestOf(material: UploadMaterial, installationId: string, machineLabel: string): CreateSyncedSessionRequest {
++  // No `visibility`: the Hub's default, `private`, applies.
++  return {
++    installationId,
++    localSessionId: material.upload.localSessionId,
++    machineLabel: clip(machineLabel, BOUNDS.machineLabel),
++    projectPath: clip(material.upload.projectPath, BOUNDS.projectPath),
++    meta: material.meta,
++  };
++}
++
++
++// ── Limit messages ──────────────────────────────────────────────────────────
++
++const LIMIT_NAMES: Record<SyncLimitKind, string> = {
++  "request-bytes": "request size limit (request-bytes), in bytes",
++  "line-bytes": "line size limit (line-bytes), in bytes",
++  "archive-lines": "archive length limit (archive-lines), in lines",
++  "owner-bytes": "storage budget of one person (owner-bytes), in bytes",
++};
++
++export function limitMessage(subject: string, limit: SyncLimitDetail): string {
++  return (
++    `Session sync stopped for this session: ${subject} is over the Hub's ${LIMIT_NAMES[limit.kind]}: ` +
++    `the maximum is ${limit.max}, the actual value is ${limit.actual}. Nothing was shortened and nothing of the refused upload was sent.`
++  );
++}
++
++// ── Request sizes ───────────────────────────────────────────────────────────
++
++/** Bytes of lines a request built on `envelope` (its `lines` empty) can still carry. */
++function lineBudget(envelope: unknown, limits: SessionSyncLimits): number {
++  return limits.maxRequestBytes - bytesOf(envelope) - REQUEST_MARGIN_BYTES;
++}
++
++/** How many lines from `from` fit into `budget` bytes, a comma between each two. */
++export function fitCount(sizes: readonly number[], from: number, budget: number): number {
++  let used = 0;
++  let count = 0;
++  for (const size of sizes.slice(from)) {
++    const cost = size + (count === 0 ? 0 : 1);
++    if (used + cost > budget) break;
++    used += cost;
++    count += 1;
++  }
++  return count;
++}
++
++function contextUploadOf(material: UploadMaterial, ack: Acknowledged): SyncContextUpload {
++  const { context } = material.upload;
++  return { contextVersion: ack.contextVersion + 1, lines: context.lines as SessionLine[], digest: context.digest };
++}
++
++const contextChanged = (material: UploadMaterial, ack: Acknowledged): boolean => material.upload.context.digest !== ack.contextDigest;
++
++/** An append with no lines yet, as a chunk that more chunks follow. */
++function partialAppendEnvelope(ack: Acknowledged, installationId: string): AppendRequest {
++  return {
++    operationId: randomUUID(),
++    installationId,
++    expectedGeneration: ack.generation,
++    expectedNextSeq: ack.seq,
++    expectedPrefixDigest: ack.prefixDigest,
++    lines: [],
++    resultPrefixDigest: DIGEST_PLACEHOLDER,
++    more: true,
++  };
++}
++
++/** A replace with no lines yet; it always carries the context and the metadata. */
++function replaceEnvelope(material: UploadMaterial, ack: Acknowledged, installationId: string): ReplaceRequest {
++  return {
++    operationId: randomUUID(),
++    installationId,
++    expectedGeneration: ack.generation,
++    lines: [],
++    resultPrefixDigest: DIGEST_PLACEHOLDER,
++    context: contextUploadOf(material, ack),
++    meta: material.meta,
++    more: true,
++  };
++}
++
++/** The lines `[from, from + count)` and the prefix digest after them, put into a request. */
++function withLines<T extends { lines: SessionLine[]; resultPrefixDigest?: string }>(body: T, material: UploadMaterial, from: number, count: number): T {
++  const { archive } = material.upload;
++  return {
++    ...body,
++    lines: archive.lines.slice(from, from + count) as SessionLine[],
++    resultPrefixDigest: prefixDigestAt(archive.canonical, from + count),
++  };
++}
++
++// ── Limits, checked before any line is sent ─────────────────────────────────
++
++function firstOver(sizes: readonly number[], max: number): { index: number; size: number } | undefined {
++  const index = sizes.findIndex((size) => size > max);
++  // Proven by `findIndex`: a non-negative index is in range.
++  return index < 0 ? undefined : { index, size: sizes[index]! };
++}
++
++/**
++ * The first limit this session's upload would break, as a message, or `undefined`.
++ * Every archive and context line is measured, whatever this call would send:
++ * a recovery from a stale expectation may turn an append into a replace.
++ */
++export function localLimitViolation(material: UploadMaterial, ack: Acknowledged, installationId: string): string | undefined {
++  const { limits, archiveBytes, contextBytes } = material;
++  if (archiveBytes.length > limits.maxArchiveLines) {
++    return limitMessage("the archive", { kind: "archive-lines", max: limits.maxArchiveLines, actual: archiveBytes.length });
++  }
++  const archiveLine = firstOver(archiveBytes, limits.maxLineBytes);
++  if (archiveLine !== undefined) {
++    return limitMessage(`archive line ${archiveLine.index}`, { kind: "line-bytes", max: limits.maxLineBytes, actual: archiveLine.size });
++  }
++  const contextLine = firstOver(contextBytes, limits.maxLineBytes);
++  if (contextLine !== undefined) {
++    return limitMessage(`context line ${contextLine.index}`, { kind: "line-bytes", max: limits.maxLineBytes, actual: contextLine.size });
++  }
++  return requestSizeViolation(material, ack, installationId);
++}
++
++/** A line that fits no request, or a context that fits none together with the metadata. */
++function requestSizeViolation(material: UploadMaterial, ack: Acknowledged, installationId: string): string | undefined {
++  const { limits, archiveBytes } = material;
++  const chunkOverhead = limits.maxRequestBytes - lineBudget(partialAppendEnvelope(ack, installationId), limits);
++  const line = firstOver(archiveBytes, limits.maxRequestBytes - chunkOverhead);
++  if (line !== undefined) {
++    return limitMessage(`a request carrying archive line ${line.index} alone`, { kind: "request-bytes", max: limits.maxRequestBytes, actual: line.size + chunkOverhead });
++  }
++  const replace = replaceEnvelope(material, ack, installationId);
++  if (lineBudget(replace, limits) < 0) {
++    return limitMessage("a request carrying the context window and the metadata", {
++      kind: "request-bytes", max: limits.maxRequestBytes, actual: bytesOf(replace) + REQUEST_MARGIN_BYTES,
++    });
++  }
++  return undefined;
++}
++
++// ── The next request ────────────────────────────────────────────────────────
++
++export type SendStep =
++  | { kind: "append"; body: AppendRequest }
++  | { kind: "replace"; body: ReplaceRequest }
++  | { kind: "context"; body: ContextRequest };
++
++export type Step = SendStep | { kind: "refresh" } | { kind: "done" };
++
++/**
++ * The append that follows the acknowledged prefix. When every remaining line
++ * fits beside the changed context and the metadata, it is the closing request
++ * and carries them; otherwise a chunk of lines with `more: true`. With no line
++ * left it is the empty closing append that completes an interrupted upload.
++ */
++function appendStep(material: UploadMaterial, ack: Acknowledged, installationId: string): SendStep {
++  const { more: _more, ...base } = partialAppendEnvelope(ack, installationId);
++  const closing: AppendRequest = {
++    ...base,
++    ...(contextChanged(material, ack) ? { context: contextUploadOf(material, ack) } : {}),
++    meta: material.meta,
++  };
++  const remaining = material.archiveBytes.length - ack.seq;
++  if (fitCount(material.archiveBytes, ack.seq, lineBudget(closing, material.limits)) === remaining) {
++    return { kind: "append", body: withLines(closing, material, ack.seq, remaining) };
++  }
++  const partial: AppendRequest = { ...base, more: true };
++  const count = fitCount(material.archiveBytes, ack.seq, lineBudget(partial, material.limits));
++  return { kind: "append", body: withLines(partial, material, ack.seq, count) };
++}
++
++/** A replace opening the next generation with as many lines as fit beside the context and the metadata. */
++function replaceStep(material: UploadMaterial, ack: Acknowledged, installationId: string): SendStep {
++  const envelope = replaceEnvelope(material, ack, installationId);
++  const total = material.archiveBytes.length;
++  const count = fitCount(material.archiveBytes, 0, lineBudget(envelope, material.limits));
++  const { more: _more, ...closing } = envelope;
++  return { kind: "replace", body: withLines(count === total ? closing : envelope, material, 0, count) };
++}
++
++/** With the archive equal on both sides: what is still missing, if anything. */
++function settledArchiveStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Step {
++  // The Hub holds every line but was told more would follow: the closing append says none does.
++  if (ack.uploadComplete === false) return appendStep(material, ack, installationId);
++  if (contextChanged(material, ack)) {
++    return {
++      kind: "context",
++      body: { operationId: randomUUID(), installationId, expectedGeneration: ack.generation, context: contextUploadOf(material, ack) },
++    };
++  }
++  // The state file does not say whether the last upload was completed; the Hub does.
++  return ack.uploadComplete === undefined ? { kind: "refresh" } : { kind: "done" };
++}
++
++/** The one request that brings the Hub closer to the local history, from the acknowledged counters alone. */
++export function nextStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Step {
++  const decision = decideArchiveUpload(material.upload.archive.canonical, { seq: ack.seq, prefixDigest: ack.prefixDigest });
++  if (decision.mode === "replace") return replaceStep(material, ack, installationId);
++  if (decision.mode === "append") return appendStep(material, ack, installationId);
++  return settledArchiveStep(material, ack, installationId);
++}
+
+--- src/session/sync/upload-serializer.ts
+@@ 35,75 @@
+ //   with either kind of slash, escaped or not, and with masks allowed in both
+ //   segments. Either way the whole token goes, from the whitespace, quote or
+ //   opening bracket before it to the one after it.
+ //
+ //   Known limit: a token ends at whitespace, so of a file name that holds a
+ //   space only the part before the space is withheld.
+ // - REDACTED TO A FIXED POINT. The store redacts before it writes, but a file
+ //   written by an older version or edited by hand may not be. The redaction
+ //   pass is not idempotent on every input (a mask can expose a word boundary
+ //   the first pass did not see), so it is repeated until the text stops
+ //   changing. Redacting an uploaded text again therefore changes nothing.
+ //
+ // The digests are computed over this uploaded form (see `canonical.ts`).
+ 
+ import { realpathSync } from "node:fs";
+ import { homedir } from "node:os";
+ import path from "node:path";
+ import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
+ import { redactSensitiveText } from "../../security/service";
+ import { readPendingHistory } from "../preservation";
+-import { canonicalLine, prefixDigest } from "./canonical";
++import { canonicalLine, contextDigest, prefixDigest } from "./canonical";
+ import type { CheckoutGitState } from "./git-state";
+ 
+ export const SESSION_UPLOAD_SCHEMA_VERSION = 1 as const;
+ 
+ /** Replaces a path into a sessions tree: this session's directory, another session's, or the tree itself. */
+ export const SESSION_FILE_WITHHELD_MARKER = "[session file withheld]";
+ /** Replaces a literal project key left in text after the paths are gone. */
+ export const PROJECT_KEY_WITHHELD_MARKER = "[project key withheld]";
+ 
+ /** Passes after which redaction stops even if the text is still changing; observed inputs settle in two. */
+ const MAX_REDACTION_PASSES = 4;
+ /**
+  * A project key shorter than this is not scrubbed as a literal. A real key is
+  * an encoded absolute path; a damaged summary holding a one-letter key must
+  * not blank that letter out of the whole conversation.
+  */
+ const MIN_PROJECT_KEY_LENGTH = 4;
+ 
+ /** One tool call of an uploaded assistant line. */
+ export type UploadToolCall = {
+
+--- src/session/sync/upload-serializer.ts
+@@ 115,155 @@
+ };
+ 
+ export interface SessionUpload {
+   schemaVersion: typeof SESSION_UPLOAD_SCHEMA_VERSION;
+   /** The local session identifier (the summary's `id`). */
+   localSessionId: string;
+   /** The original absolute project path, a display string only. */
+   projectPath: string;
+   summary: UploadSummary;
+   /** Exactly what the caller passed; its `remote` is already normalized. */
+   git?: CheckoutGitState;
+   /** The archive; the context's lines when the session has no archive of its own, as the store reads it. */
+   archive: {
+     lines: UploadLine[];
+     /** `canonicalLine` of each uploaded line, in order. */
+     canonical: string[];
+     prefixDigest: string;
+   };
+   context: {
+     lines: UploadLine[];
+-    /** Prefix digest of the whole context window. */
++    /** Context digest of the whole context window (seeded apart from the archive). */
+     digest: string;
+   };
+   /** Lines of either file the store's loader would also skip: not JSON, or without a known role and text. */
+   skippedLines: number;
+   /** Working-memory frame lines of either file, left on the machine on purpose. */
+   withheldLines: number;
+ }
+ 
+ /**
+  * A session file that exists but could not be used, so the session's history
+  * is unknown rather than empty. Thrown instead of returning an upload with no
+  * lines: an empty history would be sent as a true statement about a session
+  * this process could not read.
+  */
+ export class SessionUploadUnreadableError extends Error {
+   constructor(
+     readonly file: string,
+     readonly reason: string,
+     options?: { cause?: unknown },
+   ) {
+
+--- src/session/sync/upload-serializer.ts
+@@ 543,567 @@
+  * when a history checkpoint is damaged.
+  */
+ export function serializeSessionForUpload(sessionDir: string, options?: { git?: CheckoutGitState }): SessionUpload {
+   const texts = readSessionFileTexts(sessionDir);
+   const summary = parseSummary(texts.summary, texts.summaryFile);
+   const scrub = createUploadTextScrubber(sessionDir, summary.projectKey);
+   const ownArchive = toUploadLines(texts.archive, scrub);
+   const context = toUploadLines(texts.context, scrub);
+   // The store's `loadArchive` reads the context as the archive when the archive file is absent or
+   // yields no line (a session that was never compacted, or one from before the split). Uploading
+   // an empty archive for such a session would state a history the store does not see.
+   const archive = { lines: ownArchive.lines.length > 0 ? ownArchive.lines : context.lines };
+   const canonical = archive.lines.map(canonicalLine);
+   return {
+     schemaVersion: SESSION_UPLOAD_SCHEMA_VERSION,
+     localSessionId: summary.id,
+     projectPath: summary.projectPath,
+     summary: toUploadSummary(summary.fields, scrub),
+     ...(options?.git !== undefined ? { git: options.git } : {}),
+     archive: { lines: archive.lines, canonical, prefixDigest: prefixDigest(canonical) },
+-    context: { lines: context.lines, digest: prefixDigest(context.lines.map(canonicalLine)) },
++    context: { lines: context.lines, digest: contextDigest(context.lines.map(canonicalLine)) },
+     skippedLines: ownArchive.skipped + context.skipped,
+     withheldLines: ownArchive.withheld + context.withheld,
+   };
+ }
+
+--- src/session/sync/uploader.ts
+@@ 1,596 @@
++// Uploads ONE local session to the Team Hub
++// (docs/requirements/hub-session-sync/protocol.md; specification.md 3.2, 5.1-5.3, 6).
++//
++// `uploadSession` returns a typed outcome and throws only for a programming
++// error. It knows nothing about the outbox, the turn signal, timers or the
++// command line; those call it.
++//
++// How one call runs:
++//
++//   1. Under a lock for the session directory (below), read the sync state. A
++//      stopped session makes no request, unless the caller asked to retry a
++//      limit stop: then the stop record stays in the state through the attempt
++//      and is cleared only when the upload succeeds. A state that names another
++//      Hub or project than the binding is refused: a session is never uploaded
++//      to a Hub it was not created on.
++//   2. One settings read: disabled sync and a token that cannot own a session
++//      are refused before any session data leaves the machine; the limits are kept.
++//   3. Serialize the session. With no sync state, create the Hub session (an
++//      upsert on the origin, so a lost reply or a lost state file finds the same
++//      session again) and adopt its counters. The create request carries
++//      metadata and no history line.
++//   4. Check every line and the totals against the Hub's limits. A violation
++//      stops syncing with a record in the sync state; nothing is shortened or
++//      partly sent.
++//   5. Converge. `nextStep` looks at the acknowledged counters and names the one
++//      request that brings the Hub closer to the local history: a replace, an
++//      append, a context upload, a read of the Hub's counters, or nothing. The
++//      (`upload-plan.ts`). The loop performs it, writes the receipt into the sync state and asks again,
++//      so a chunked upload, a resumed upload and a recovery from a stale
++//      expectation are the same loop. A Hub refusal for the archive length or
++//      the storage budget is checked against the Hub's counters first: the Hub
++//      tests those limits before the expectations, so counters that are behind
++//      can look like a limit.
++//
++// The pure part (request sizes, limit checks, `nextStep`) is `upload-plan.ts`;
++// this file does the I/O and maps answers to outcomes.
++//
++// The lock: `<dataDir>/sync/locks/<sha256 of the session directory>.lock`, so
++// nothing but the sync state file is added to the session directory. It is
++// taken with the shared file lock (exclusive create, a nonce, stale takeover).
++// That lock calls a holder abandoned by the age of the lock file, and an upload
++// can run for minutes, so the holder refreshes the file's time every
++// `LOCK_HEARTBEAT_MS` while it still holds it, and a lock is stale after
++// `LOCK_STALE_MS` without a refresh. A second process does not wait for an
++// upload: it reports `busy`.
++
++import { createHash } from "node:crypto";
++import { utimesSync } from "node:fs";
++import path from "node:path";
++import type {
++  ProjectSessionSyncSettings,
++  SessionSyncErrorCode,
++  SessionSyncLimits,
++  SessionTombstone,
++  SyncCounters,
++  SyncLimitDetail,
++  SyncReceipt,
++} from "../../hub/session-sync/contract";
++import { ensureKeryxSubdir, keryxDataDir, readConfigFile } from "../../lib/config-dir";
++import { withFileLockAsync } from "../../lib/file-lock";
++import type { CheckoutGitState } from "./git-state";
++import { HubSyncClient, HubSyncRequestError, HubSyncTokenMissingError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
++import {
++  clearSessionSyncStop,
++  readSessionSyncState,
++  writeSessionSyncState,
++  writeSessionSyncStop,
++  type SessionSyncStopCode,
++} from "./state";
++import {
++  createRequestOf,
++  limitMessage,
++  localLimitViolation,
++  materialOf,
++  nextStep,
++  type Acknowledged,
++  type SendStep,
++  type UploadMaterial,
++} from "./upload-plan";
++import { SessionUploadUnreadableError, serializeSessionForUpload } from "./upload-serializer";
++
++// ── Public types ────────────────────────────────────────────────────────────
++
++export interface UploadSessionInput {
++  sessionDir: string;
++  /** The data directory override, as `keryxDataDir` takes it; the upload lock lives under it. */
++  dataDir?: string;
++  /** The Hub and project the checkout is bound to. */
++  binding: { url: string; projectId: string };
++  /** Returns the personal token at send time; nothing when it is not set. */
++  token: () => string | undefined;
++  /** From `ensureInstallationId`. */
++  installationId: string;
++  machineLabel: string;
++  git?: CheckoutGitState;
++  fetch?: HubSyncFetch;
++  now?: () => Date;
++  /** Retry a session stopped by a size limit once; it stays stopped unless the retry succeeds. A deleted session is never retried. */
++  retryStopped?: boolean;
++  /** Passed to the Hub client; tests use it to end a request that never answers. */
++  timeoutSignal?: (milliseconds: number) => AbortSignal;
++}
++
++export type UploadMode = "none" | "append" | "replace";
++
++export type UploadBlockedReason =
++  | "token-missing"
++  | "token-rejected"
++  | "personal-identity-required"
++  | "access-denied"
++  | "project-scope-denied"
++  | "sync-disabled-hub"
++  | "sync-disabled-project"
++  /** The Hub refused an upload as disabled and its settings do not say which side did it. */
++  | "sync-disabled"
++  | "not-origin-installation"
++  | "not-owner"
++  | "binding-changed";
++
++/** A Hub error code, or: no usable answer, another process holds the session, an answer without a code. */
++export type UploadFailureCode = SessionSyncErrorCode | "transport" | "busy" | "unknown";
++
++export type UploadOutcome =
++  | {
++      kind: "synced";
++      hubSessionId: string;
++      /** The strongest request this call sent: a replace, else an append, else neither. */
++      mode: UploadMode;
++      /** Archive lines the Hub accepted in this call. */
++      linesSent: number;
++      contextSent: boolean;
++      generation: number;
++      seq: number;
++      contextVersion: number;
++    }
++  /** Syncing this session stopped; the stop record is in its sync state. */
++  | { kind: "stopped"; code: SessionSyncStopCode; message: string }
++  /** Nothing can be sent until a person changes something; the session is otherwise intact. */
++  | { kind: "blocked"; reason: UploadBlockedReason; message: string }
++  | { kind: "failed"; code: UploadFailureCode; message: string; retryable: boolean }
++  /** The session's files could not be read. */
++  | { kind: "unreadable"; message: string };
++
++// ── Constants ───────────────────────────────────────────────────────────────
++
++/** A lock whose holder has not refreshed it for this long is abandoned. */
++const LOCK_STALE_MS = 60_000;
++const LOCK_HEARTBEAT_MS = 10_000;
++/** A second uploader does not queue behind the first; long enough to take over a stale lock. */
++const LOCK_WAIT_MS = 250;
++
++/** How often one request is sent again, unchanged, after it got no usable answer. */
++const TRANSPORT_RESENDS = 2;
++/** Stale expectations one call recovers from before it gives up. */
++const MAX_STALE_ROUNDS = 3;
++/** Requests one call may make besides one per archive line; a guard against a loop that makes no progress. */
++const STEP_SLACK = 16;
++
++// ── Small helpers ───────────────────────────────────────────────────────────
++
++const blocked = (reason: UploadBlockedReason, message: string): UploadOutcome => ({ kind: "blocked", reason, message });
++const failed = (code: UploadFailureCode, message: string, retryable: boolean): UploadOutcome => ({ kind: "failed", code, message, retryable });
++
++const withoutTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
++
++async function withTransportRetry<T>(send: () => Promise<T>): Promise<T> {
++  for (let resends = 0; ; resends += 1) {
++    try {
++      return await send();
++    } catch (error) {
++      if (!(error instanceof HubSyncTransportError) || resends >= TRANSPORT_RESENDS) throw error;
++    }
++  }
++}
++
++// ── What one call works with ────────────────────────────────────────────────
++
++interface RunEnvironment {
++  sessionDir: string;
++  hubUrl: string;
++  projectId: string;
++  installationId: string;
++  machineLabel: string;
++  git: CheckoutGitState | undefined;
++  client: HubSyncClient;
++  /** ISO time of the injected clock. */
++  now: () => string;
++}
++
++function environmentOf(input: UploadSessionInput): RunEnvironment {
++  const clock = input.now ?? (() => new Date());
++  return {
++    sessionDir: input.sessionDir,
++    hubUrl: input.binding.url,
++    projectId: input.binding.projectId,
++    installationId: input.installationId,
++    machineLabel: input.machineLabel,
++    git: input.git,
++    client: new HubSyncClient({
++      hubUrl: input.binding.url,
++      projectId: input.binding.projectId,
++      token: input.token,
++      ...(input.fetch !== undefined ? { fetch: input.fetch } : {}),
++      ...(input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
++    }),
++    now: () => clock().toISOString(),
++  };
++}
++
++// ── Messages a person acts on ───────────────────────────────────────────────
++
++const BLOCKED_MESSAGES: Record<UploadBlockedReason, string> = {
++  "token-missing": "No personal Hub token is set. Set the environment variable the Hub binding names, then sync again.",
++  "token-rejected": "The Hub rejected the token: it is unknown or revoked. Create a new personal token on the Hub and set it.",
++  "personal-identity-required":
++    "The token is a shared or agent credential. Session sync needs a personal token, created on the Hub under your own sign-in.",
++  "access-denied": "The Hub refused access: your account has no role on this Hub. Ask the Hub operator.",
++  "project-scope-denied": "The token does not cover this Hub project. Create a personal token that includes the project.",
++  "sync-disabled-hub": "Session sync is disabled for this Hub by its administrator. Nothing was sent.",
++  "sync-disabled-project": "Session sync is disabled for this Hub project by its administrator. Nothing was sent.",
++  "sync-disabled": "The Hub refused the upload because session sync is disabled by its administrator, for the Hub or for the project.",
++  "not-origin-installation":
++    "The Hub session was created from another installation. Only the installation that created a synced session writes it; restore it here instead.",
++  "not-owner": "The Hub session belongs to another person. Only its owner writes it.",
++  "binding-changed":
++    "This session was synced to another Hub or Hub project than the one this checkout is bound to now. It is never uploaded to a Hub it was not created on.",
++};
++
++const blockedBy = (reason: UploadBlockedReason): UploadOutcome => blocked(reason, BLOCKED_MESSAGES[reason]);
++
++function hubLimitMessage(limit: SyncLimitDetail | undefined): string {
++  if (limit === undefined) return "Session sync stopped for this session: the Hub refused the upload as over a size limit and did not say which.";
++  return limitMessage("the upload", limit);
++}
++
++function deletedMessage(tombstone: SessionTombstone | undefined): string {
++  if (tombstone === undefined) return "The Hub copy of this session was deleted. It is no longer synced and is never created again.";
++  const by = tombstone.deletedBy === "retention" ? "by the Hub's retention" : "by its owner";
++  return `The Hub copy of this session was deleted ${by} at ${tombstone.deletedAt}. It is no longer synced and is never created again.`;
++}
++
++// ── Outcomes of refusals ────────────────────────────────────────────────────
++
++const BLOCKED_BY_CODE: Partial<Record<SessionSyncErrorCode, UploadBlockedReason>> = {
++  unauthorized: "token-rejected",
++  "personal-identity-required": "personal-identity-required",
++  "access-denied": "access-denied",
++  "project-scope-denied": "project-scope-denied",
++  "not-origin-installation": "not-origin-installation",
++  "not-owner": "not-owner",
++};
++
++const RETRYABLE_CODES: ReadonlySet<SessionSyncErrorCode> = new Set<SessionSyncErrorCode>(["hub-busy", "hub-stopping"]);
++
++/**
++ * Writes the stop record, then returns the `stopped` outcome. A stop needs a sync
++ * state to live in: without one and without a Hub session identifier (the Hub
++ * refused the create request itself for its size) the refusal is reported as a
++ * failure a retry repeats.
++ */
++function recordStop(env: RunEnvironment, code: SessionSyncStopCode, message: string, hubSessionId?: string): UploadOutcome {
++  if (hubSessionId === undefined && readSessionSyncState(env.sessionDir) === undefined) return failed(code, message, false);
++  const identifiers = hubSessionId === undefined ? undefined : { hubUrl: env.hubUrl, hubProjectId: env.projectId, hubSessionId };
++  writeSessionSyncStop(env.sessionDir, { code, message }, identifiers, env.now);
++  return { kind: "stopped", code, message };
++}
++
++/**
++ * Which side disabled sync, asked of the Hub's settings after it refused a
++ * request as disabled. The refusal itself has one code for both. When the read
++ * fails, or the settings read enabled again, the reason is the neutral one.
++ */
++async function disabledReason(env: RunEnvironment): Promise<UploadBlockedReason> {
++  try {
++    const settings = await env.client.projectSettings();
++    if (settings.hubEnabled === false) return "sync-disabled-hub";
++    if (settings.projectEnabled === false) return "sync-disabled-project";
++  } catch {
++    // The refusal stands whatever this read did; only the side stays unknown.
++  }
++  return "sync-disabled";
++}
++
++async function outcomeOfRefusal(env: RunEnvironment, error: HubSyncRequestError): Promise<UploadOutcome> {
++  if (error.code === "session-deleted") return recordStop(env, "session-deleted", deletedMessage(error.tombstone), error.tombstone?.id);
++  if (error.code === "sync-limit-exceeded") return recordStop(env, "sync-limit-exceeded", hubLimitMessage(error.limit));
++  if (error.code === "session-sync-disabled") return blockedBy(await disabledReason(env));
++  const reason = error.code === undefined ? undefined : BLOCKED_BY_CODE[error.code];
++  if (reason !== undefined) return blockedBy(reason);
++  if (error.status === 401) return blockedBy("token-rejected");
++  const retryable = error.status >= 500 || (error.code !== undefined && RETRYABLE_CODES.has(error.code));
++  return failed(error.code ?? "unknown", error.message, retryable);
++}
++
++/** The outcome of an expected failure; anything else is a defect and is thrown on. */
++async function outcomeOfFailure(env: RunEnvironment, error: unknown): Promise<UploadOutcome> {
++  if (error instanceof HubSyncTokenMissingError) return blockedBy("token-missing");
++  if (error instanceof SessionUploadUnreadableError) return { kind: "unreadable", message: error.message };
++  if (error instanceof HubSyncTransportError) return failed("transport", error.message, true);
++  if (error instanceof HubSyncRequestError) return outcomeOfRefusal(env, error);
++  throw error;
++}
++
++// ── Before anything is sent ─────────────────────────────────────────────────
++
++/**
++ * What the sync state alone decides: a stopped session repeats its stop, and a
++ * state of another Hub or project is refused. A limit stop the caller asked to
++ * retry lets the upload go on with the stop record still in place; it is
++ * cleared only when that upload succeeds. `undefined` when the upload may go on.
++ */
++function refusalFromState(env: RunEnvironment, retryStopped: boolean): UploadOutcome | undefined {
++  const state = readSessionSyncState(env.sessionDir);
++  if (state === undefined) return undefined;
++  const retrying = retryStopped && state.stopped?.code === "sync-limit-exceeded";
++  if (state.stopped !== undefined && !retrying) return { kind: "stopped", code: state.stopped.code, message: state.stopped.message };
++  if (withoutTrailingSlash(state.hubUrl) !== withoutTrailingSlash(env.hubUrl) || state.hubProjectId !== env.projectId) {
++    return blockedBy("binding-changed");
++  }
++  return undefined;
++}
++
++function isLimit(value: unknown): boolean {
++  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
++}
++
++/** Refuses on what the settings say, before the session is read. `undefined` when the upload may go on. */
++function refusalFromSettings(settings: ProjectSessionSyncSettings): UploadOutcome | undefined {
++  const limits: Partial<SessionSyncLimits> | undefined = settings.limits;
++  if (limits === undefined || ![limits.maxRequestBytes, limits.maxLineBytes, limits.maxArchiveLines].every(isLimit)) {
++    return failed("unknown", "The Hub's session sync settings carry no usable limits; nothing was sent.", false);
++  }
++  if (settings.canOwn !== true) return blockedBy("personal-identity-required");
++  if (settings.hubEnabled !== true) return blockedBy("sync-disabled-hub");
++  if (settings.projectEnabled !== true) return blockedBy("sync-disabled-project");
++  return undefined;
++}
++
++function acknowledgedOf(hubSessionId: string, counters: SyncCounters): Acknowledged {
++  return {
++    hubSessionId,
++    generation: counters.generation,
++    seq: counters.nextSeq,
++    prefixDigest: counters.prefixDigest,
++    contextVersion: counters.contextVersion,
++    contextDigest: counters.contextDigest,
++    uploadComplete: counters.uploadComplete,
++  };
++}
++
++/** Writes the acknowledged counters; a stop record already in the file is carried through. */
++function saveAcknowledged(env: RunEnvironment, ack: Acknowledged): void {
++  const stopped = readSessionSyncState(env.sessionDir)?.stopped;
++  writeSessionSyncState(
++    env.sessionDir,
++    {
++      hubUrl: env.hubUrl,
++      hubProjectId: env.projectId,
++      hubSessionId: ack.hubSessionId,
++      generation: ack.generation,
++      seq: ack.seq,
++      contextVersion: ack.contextVersion,
++      prefixDigest: ack.prefixDigest,
++      ...(ack.contextDigest !== undefined && ack.contextDigest.length > 0 ? { contextDigest: ack.contextDigest } : {}),
++      ...(stopped !== undefined ? { stopped } : {}),
++    },
++    env.now,
++  );
++}
++
++/** The acknowledged counters: from the sync state, or from the Hub session created or found again. */
++async function acknowledgedState(env: RunEnvironment, material: UploadMaterial): Promise<Acknowledged> {
++  const state = readSessionSyncState(env.sessionDir);
++  if (state !== undefined) {
++    return {
++      hubSessionId: state.hubSessionId,
++      generation: state.generation,
++      seq: state.seq,
++      prefixDigest: state.prefixDigest,
++      contextVersion: state.contextVersion,
++      contextDigest: state.contextDigest,
++      uploadComplete: undefined,
++    };
++  }
++  const request = createRequestOf(material, env.installationId, env.machineLabel);
++  const { session } = await withTransportRetry(() => env.client.createSession(request));
++  const ack = acknowledgedOf(session.id, session);
++  saveAcknowledged(env, ack);
++  return ack;
++}
++
++// ── Converging ──────────────────────────────────────────────────────────────
++
++const MODE_RANK: Record<UploadMode, number> = { none: 0, append: 1, replace: 2 };
++
++function sendStep(client: HubSyncClient, hubSessionId: string, step: SendStep): Promise<SyncReceipt> {
++  if (step.kind === "replace") return client.replace(hubSessionId, step.body);
++  if (step.kind === "append") return client.append(hubSessionId, step.body);
++  return client.uploadContext(hubSessionId, step.body);
++}
++
++/** A limit whose verdict counts the lines or bytes the Hub already holds. */
++function limitDependsOnCounters(error: HubSyncRequestError): boolean {
++  return error.code === "sync-limit-exceeded" && (error.limit?.kind === "archive-lines" || error.limit?.kind === "owner-bytes");
++}
++
++function sameCounters(a: Acknowledged, b: Acknowledged): boolean {
++  return (
++    a.generation === b.generation && a.seq === b.seq && a.prefixDigest === b.prefixDigest &&
++    a.contextVersion === b.contextVersion && a.contextDigest === b.contextDigest
++  );
++}
++
++/** One call's progress: the acknowledged counters, what was sent, and the stale rounds used. */
++class UploadRun {
++  private mode: UploadMode = "none";
++  private linesSent = 0;
++  private contextSent = false;
++  private staleRounds = 0;
++
++  constructor(
++    private readonly env: RunEnvironment,
++    private readonly material: UploadMaterial,
++    private ack: Acknowledged,
++  ) {}
++
++  /** Performs steps until none is left. A refusal the Hub's counters explain adopts them and goes on. */
++  async converge(): Promise<UploadOutcome> {
++    const maxSteps = this.material.archiveBytes.length + STEP_SLACK;
++    for (let steps = 0; steps < maxSteps; steps += 1) {
++      const step = nextStep(this.material, this.ack, this.env.installationId);
++      if (step.kind === "done") return this.synced();
++      try {
++        await this.perform(step);
++      } catch (error) {
++        await this.adoptAfterRefusal(error);
++        this.staleRounds += 1;
++        if (this.staleRounds > MAX_STALE_ROUNDS) {
++          return failed("stale-expectation", `The Hub's counters for this session changed ${this.staleRounds} times during one upload; it is retried later.`, true);
++        }
++      }
++    }
++    return failed("unknown", `The upload did not converge within ${maxSteps} requests.`, false);
++  }
++
++  /**
++   * After a refusal that this call's counters may explain, the Hub's counters
++   * become the acknowledged state. Any other refusal, and a limit refusal that
++   * the Hub's counters confirm, is thrown on.
++   *
++   * The Hub checks the archive length and the storage budget before the
++   * expectations (protocol.md, "Order of checks"), so an append sent with
++   * counters that are behind is counted on top of lines the Hub already holds
++   * and can be refused for a limit the real upload does not break. Such a
++   * refusal stops the session only when the Hub's counters are the ones the
++   * request was built on.
++   */
++  private async adoptAfterRefusal(error: unknown): Promise<void> {
++    if (!(error instanceof HubSyncRequestError)) throw error;
++    const stale = error.code === "stale-expectation";
++    if (!stale && !limitDependsOnCounters(error)) throw error;
++    const sentWith = this.ack;
++    await this.adoptHubCounters(stale ? error.current : undefined);
++    if (!stale && sameCounters(sentWith, this.ack)) throw error;
++  }
++
++  private async perform(step: SendStep | { kind: "refresh" }): Promise<void> {
++    if (step.kind === "refresh") {
++      await this.adoptHubCounters(undefined);
++      return;
++    }
++    const { client } = this.env;
++    const { hubSessionId } = this.ack;
++    // The same step object every time: a repeated request has the same operation id and body.
++    const receipt = await withTransportRetry(() => sendStep(client, hubSessionId, step));
++    this.acknowledge(receipt);
++    this.count(step, receipt);
++  }
++
++  /** The Hub's counters become the acknowledged state: those of a refusal, else those read from the Hub. */
++  private async adoptHubCounters(current: SyncCounters | undefined): Promise<void> {
++    const { client } = this.env;
++    const { hubSessionId } = this.ack;
++    const counters = current ?? (await withTransportRetry(() => client.getSession(hubSessionId)));
++    this.ack = acknowledgedOf(hubSessionId, counters);
++    saveAcknowledged(this.env, this.ack);
++  }
++
++  private acknowledge(receipt: SyncReceipt): void {
++    this.ack = acknowledgedOf(this.ack.hubSessionId, receipt);
++    saveAcknowledged(this.env, this.ack);
++  }
++
++  private count(step: SendStep, receipt: SyncReceipt): void {
++    if (step.kind === "context") {
++      this.contextSent = true;
++      return;
++    }
++    if (MODE_RANK[step.kind] > MODE_RANK[this.mode]) this.mode = step.kind;
++    this.linesSent += receipt.acceptedLines;
++    if (step.body.context !== undefined) this.contextSent = true;
++  }
++
++  private synced(): UploadOutcome {
++    return {
++      kind: "synced",
++      hubSessionId: this.ack.hubSessionId,
++      mode: this.mode,
++      linesSent: this.linesSent,
++      contextSent: this.contextSent,
++      generation: this.ack.generation,
++      seq: this.ack.seq,
++      contextVersion: this.ack.contextVersion,
++    };
++  }
++}
++
++// ── The call ────────────────────────────────────────────────────────────────
++
++async function runUpload(env: RunEnvironment): Promise<UploadOutcome> {
++  const settings = await withTransportRetry(() => env.client.projectSettings());
++  const refusal = refusalFromSettings(settings);
++  if (refusal !== undefined) return refusal;
++  const upload = serializeSessionForUpload(env.sessionDir, env.git !== undefined ? { git: env.git } : undefined);
++  const material = materialOf(upload, settings.limits, env.git, env.now());
++  const ack = await acknowledgedState(env, material);
++  const violation = localLimitViolation(material, ack, env.installationId);
++  if (violation !== undefined) return recordStop(env, "sync-limit-exceeded", violation);
++  return new UploadRun(env, material, ack).converge();
++}
++
++async function uploadWhileLocked(env: RunEnvironment, retryStopped: boolean): Promise<UploadOutcome> {
++  const refusal = refusalFromState(env, retryStopped);
++  if (refusal !== undefined) return refusal;
++  try {
++    const outcome = await runUpload(env);
++    // Only a retried limit stop gets this far with a stop record; the retry succeeded, so it goes.
++    if (outcome.kind === "synced") clearSessionSyncStop(env.sessionDir, env.now);
++    return outcome;
++  } catch (error) {
++    return await outcomeOfFailure(env, error);
++  }
++}
++
++/** Where the upload lock of a session directory lives: under the data directory, never in the session directory. */
++export function sessionSyncLockPath(sessionDir: string, dataDir?: string): string {
++  const name = createHash("sha256").update(path.resolve(sessionDir), "utf8").digest("hex");
++  return path.join(keryxDataDir(dataDir), "sync", "locks", `${name}.lock`);
++}
++
++function lockHolder(lockPath: string): string | undefined {
++  const read = readConfigFile(lockPath);
++  return read.ok ? read.text : undefined;
++}
++
++/** Runs `work` while refreshing the lock file's time, so a long upload is not taken for an abandoned one. */
++async function withLockHeartbeat<T>(lockPath: string, work: () => Promise<T>): Promise<T> {
++  const nonce = lockHolder(lockPath);
++  const timer = setInterval(() => {
++    // Only while the lock is still this holder's: one taken over as stale belongs to someone else.
++    if (nonce === undefined || lockHolder(lockPath) !== nonce) return;
++    try {
++      const now = new Date();
++      utimesSync(lockPath, now, now);
++    } catch {
++      // The lock file went away between the read and the refresh: there is nothing to keep fresh,
++      // and the upload's own requests are still guarded by the Hub's expectations.
++    }
++  }, LOCK_HEARTBEAT_MS);
++  timer.unref();
++  try {
++    return await work();
++  } finally {
++    clearInterval(timer);
++  }
++}
++
++/**
++ * Upload one session to the Hub the checkout is bound to.
++ *
++ * Never throws for an expected condition: a refusal, a lost connection, a
++ * deleted or oversized session, a missing token and an unreadable session are
++ * all outcomes. Uploads of one session directory are serialized; a call that
++ * finds another one running returns `failed` with code `busy`.
++ */
++export async function uploadSession(input: UploadSessionInput): Promise<UploadOutcome> {
++  const env = environmentOf(input);
++  const lockPath = sessionSyncLockPath(input.sessionDir, input.dataDir);
++  ensureKeryxSubdir(["sync", "locks"], keryxDataDir(input.dataDir));
++  const outcome = await withFileLockAsync(
++    lockPath,
++    () => withLockHeartbeat(lockPath, () => uploadWhileLocked(env, input.retryStopped === true)),
++    { createDir: false, staleMs: LOCK_STALE_MS, timeoutMs: LOCK_WAIT_MS },
++  );
++  return outcome ?? failed("busy", "Another process is uploading this session; it is retried later.", true);
++}

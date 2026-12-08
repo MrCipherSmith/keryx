@@ -91,6 +91,14 @@ if (process.env.KERYX_REVIEW_PR_BASE === undefined) {
   process.env.KERYX_REVIEW_PR_BASE = "off";
 }
 
+// The session sync client (flow 531) is OFF for every test. `keryx shell` and `keryx acp` start a sender that drains the
+// outbox of the data directory and uploads to the Team Hub the checkout is bound to; a test that runs either command
+// without redirecting the data directory would drain the developer's real outbox. Tests of the sender itself pass their
+// own `env`, which the switch is read from, so they are not affected.
+if (process.env.KERYX_SESSION_SYNC === undefined) {
+  process.env.KERYX_SESSION_SYNC = "off";
+}
+
 // Sweep the roots left by earlier runs.
 //
 // Without this every `bun test` left a directory behind — 23 had accumulated on

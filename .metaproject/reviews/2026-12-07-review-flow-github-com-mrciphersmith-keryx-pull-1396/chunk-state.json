@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "retry": {
+    "schemaVersion": 1,
+    "scopeFingerprint": "3e90530400ad0eff943aff6d4adc9e18fe57a5e875bf440719a7512b6dae3480",
+    "reviewers": {
+      "review-regression": {
+        "attempt": 0,
+        "status": "DONE",
+        "notRun": false,
+        "stalls": 0,
+        "covered": [
+          "chunk-001",
+          "chunk-002",
+          "chunk-003",
+          "chunk-004",
+          "chunk-005"
+        ]
+      }
+    }
+  },
+  "derived": [],
+  "outcomes": {
+    "chunk-001": {
+      "status": "DONE",
+      "decision": "wave",
+      "attempts": 1,
+      "seq": 1,
+      "findings": [
+        {
+          "id": "CH1-001",
+          "severity": "major",
+          "file": "src/cli.ts",
+          "quote": "if (known !== undefined && sub !== undefined && !sub.startsWith(\"-\") && !known.includes(sub) && !privateServeCommand) {",
+          "problem": "The router in cli.ts main() refuses any first subcommand of a group that is not listed in GROUP_SUBCOMMANDS (src/lib/group-subcommands.ts) before it calls the route. The change adds `sync` to sessionsCommand (src/commands/sessions.ts) and to the USAGE_BODY line in src/cli-registry.ts, but GROUP_SUBCOMMANDS at 9870d1f3f still lists the `sessions` and `session` groups as [\"list\",\"fork\",\"export\",\"path\",\"help\"]; group-subcommands.ts is not in the commit's changed files.",
+          "impact": "`keryx sessions sync [<id>]` and `keryx session sync` print the one-line unknown-command message to stderr, set exitCode 1, and never reach sessionsSyncCommand. The command advertised in USAGE_BODY and in the sessions help text is unreachable from the CLI; only direct calls to sessionsCommand (as the tests do) work. `keryx hub session-sync` is not affected: `hub` has no GROUP_SUBCOMMANDS entry and hubCommand has its own allow-list.",
+          "suggested_fix": "Add \"sync\" to the `sessions` and `session` entries in GROUP_SUBCOMMANDS, and add a router-level test that `main()` with args [\"sessions\",\"sync\"] reaches the handler.",
+          "evidence": "git show 9870d1f3f:src/lib/group-subcommands.ts: `[\"sessions\", [\"list\", \"fork\", \"export\", \"path\", \"help\"]]` and the `session` twin, no \"sync\". src/cli.ts lines 167-178 at the same commit: the guard above fires when `known` is defined, `sub` does not start with `-` and `known` lacks `sub`. cli-registry.ts knownSubcommandsFor returns GROUP_SUBCOMMANDS.get(command). `git diff --stat` for the range does not list src/lib/group-subcommands.ts. In the working tree that file shows as modified, so it may already be fixed after this commit. Changed symbols whose behaviour moved: sessionsCommand `sync` sub in src/commands/sessions.ts and the USAGE_BODY line in src/cli-registry.ts.",
+          "confidence": "high",
+          "reviewer": "review-regression",
+          "class_scope": {
+            "sites": [
+              "src/cli.ts:173",
+              "src/lib/group-subcommands.ts (sessions entry)",
+              "src/lib/group-subcommands.ts (session entry)"
+            ],
+            "enumeration_method": "Read the router guard in cli.ts main() and GROUP_SUBCOMMANDS at 9870d1f3f for every group whose command module gained a subcommand in the range: only sessions/session; hub has no entry in the map."
+          }
+        }
+      ]
+    },
+    "chunk-002": {
+      "status": "DONE",
+      "decision": "wave",
+      "attempts": 1,
+      "seq": 2,
+      "findings": []
+    },
+    "chunk-003": {
+      "status": "DONE",
+      "decision": "wave",
+      "attempts": 1,
+      "seq": 3,
+      "findings": [
+        {
+          "id": "CH3-001",
+          "severity": "major",
+          "file": "src/cli-registry.ts",
+          "quote": "  keryx sessions list|fork <id>|export <id>|path|sync [<id>]",
+          "problem": "The change adds `sync` as a `keryx sessions` subcommand (src/commands/sessions.ts, the src/cli-registry.ts USAGE_BODY line, the help text) but leaves the closed vocabulary in src/lib/group-subcommands.ts at [\"list\",\"fork\",\"export\",\"path\",\"help\"] for both \"sessions\" and \"session\". cli.ts main() consults knownSubcommandsFor(command) (src/cli-registry.ts) before routing and rejects any first positional not in that list.",
+          "impact": "`keryx sessions sync`, `keryx session sync` and `keryx sessions sync <id>` hit the central dispatch guard in cli.ts: an unknown-command / did-you-mean line on stderr, exitCode 1, and sessionsSyncCommand is never reached. The manual sync verb that USAGE_BODY and the help text advertise is unreachable from the CLI at this commit. Tests that call sessionsCommand or sessionsSyncCommand directly bypass the guard, so they would not catch it. (The uncommitted working tree already modifies src/lib/group-subcommands.ts, which suggests a later fix.)",
+          "suggested_fix": "Add \"sync\" to the \"sessions\" and \"session\" entries in src/lib/group-subcommands.ts, and add a test that runs main([\"sessions\",\"sync\"]) through the central dispatch.",
+          "evidence": "git show 9870d1f3f:src/lib/group-subcommands.ts lines 288-290 list no \"sync\"; git show 9870d1f3f:src/cli.ts lines 173-180 reject `!known.includes(sub)` with process.exitCode = 1 before `await route(args.slice(1))`; group-subcommands.ts is absent from git diff --stat origin/docs/hub-session-sync..9870d1f3f. Changed symbols: the sessionsCommand `sync` branch and the USAGE_BODY sessions line in src/cli-registry.ts. class_scope sites: src/lib/group-subcommands.ts:289 (sessions), src/lib/group-subcommands.ts:290 (session). `hub` is not in GROUP_SUBCOMMANDS, so `keryx hub session-sync` is unaffected.",
+          "confidence": "high",
+          "reviewer": "review-regression"
+        }
+      ]
+    },
+    "chunk-004": {
+      "status": "DONE",
+      "decision": "wave",
+      "attempts": 1,
+      "seq": 4,
+      "findings": []
+    },
+    "chunk-005": {
+      "status": "DONE",
+      "decision": "accepted",
+      "attempts": 1,
+      "seq": 5,
+      "findings": []
+    }
+  }
+}

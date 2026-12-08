@@ -1,0 +1,94 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "531",
+  "dispatch_id": "531-T10",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Sync status indicator: shell notices, `_keryx/session_sync` update, desktop label",
+    "description": "Specification.md section 10 lists a sync status indicator for the shell and the desktop app, and section 5.2 says a failing session is marked with its last error. The data already exists: `sessionSyncStatus(sessionDir, { dataDir })` in src/session/sync/status.ts derives `{ state, reason?, detail?, ... }` from the outbox entry and the sync state, and the sender (src/session/sync/sender.ts) reports each upload through its `onOutcome` callback. Read both and their tests first. Finish line:\n\n1. A process-local change feed in src/session/sync/status.ts: `subscribeSessionSyncStatus(listener)` returning an unsubscribe function, and a function the sender install points call after every outcome that re-derives the status of that session and notifies listeners only when the shown state or reason differs from the last one notified for that session directory (so a session retried ten times produces one `retrying` notice, not ten). Listeners are called synchronously, a throwing listener is contained, and nothing here does network I/O. Wire the sender's `onOutcome` to it where the sender is started (src/commands/shell.ts and src/commands/acp.ts start calls). A pure function turns a status into one line of text for a person: nothing for `none` and `synced` after a previous `synced`; `Session sync: sent to the Hub` only on the first transition into `synced` in this process or when coming back from a problem state; for `retrying`, `failing`, `blocked` and `stopped` a line naming the state and the reason in words with what to do (the wording of `keryx sessions sync` results in src/commands/sessions-sync.ts is the reference; reuse its wording function rather than writing a second one). The line never contains a token or history text.\n\n2. Readline shell and full-screen shell: when the status of the session the shell has open changes to `failing`, `blocked` or `stopped`, and on recovery to `synced` after one of those, print that one line as a system notice. Readline: the existing system-notice path in src/commands/shell.ts. Full-screen: `io.onSystem` in src/tui/tui-shell.ts, the way the Hub live-share notices are printed (search `hubShareMessages` / `notice(` near the remote-control hub code). A notice arriving mid-turn must not corrupt the transcript: use the same call the live-share state change uses, which already handles that. Unsubscribe when the shell finalizes. Keep the edit in tui-shell.ts as small as possible (one subscription and its teardown) — the file is pinned by the native coverage inventory, which the orchestrator regenerates afterwards.\n\n3. Shell-profile agent server: a `_keryx/session_sync` session update modelled exactly on `_keryx/hub_share` — a constant and the update shape in src/acp/protocol.ts (`{ sessionUpdate: KERYX_SESSION_SYNC_UPDATE, sessionSync: { state, reason?, message? } }`, where `message` is the one-line text), listed in `acpProfileExtensions` in src/acp/profile.ts, sent for the matching open session when its status changes (every state, including `pending` and `synced`, so the client can show a quiet indicator), and re-sent after a session load the way `hubShares.resend` is. Only in the shell profile. Unsubscribe when the connection ends. Tests in a new file src/acp/session-sync-status.test.ts using the existing agent-server test harness (see the tests of the hub-share update for the pattern): the extension is advertised, a status change produces exactly one update for the right session and none for another session, the update is re-sent on load, nothing is sent outside the shell profile, and the update carries no token.\n\n4. Desktop app (apps/desktop), modelled on apps/desktop/src/session/hubShare.ts, the reducer field next to `hubShare` (reducer.ts), the update handling in useAcpSession.ts and the title-bar element in HubShareControl.tsx: a `sessionSync.ts` with `readSessionSyncState(update)` (strict guard: unknown state values are ignored), `supportsSessionSync(extensions)` and a label function; a reducer field; and a small read-only status element `<span className=\"session-sync-state\" role=\"status\">` in the title bar next to the share control that shows nothing for `none`, a quiet word for `pending`/`synced`, and the state with the reason as its title/tooltip for `retrying`, `failing`, `blocked`, `stopped`. No new control, no command. Follow the styling conventions of the neighbouring element (existing tokens, both themes). Tests: apps/desktop/src/session/sessionSync.test.ts for the guard, the label and the reducer transition, in the style of the hub-share tests.\n\n5. Tests for part 1 in src/session/sync/status.test.ts (extend the existing file): one notification per changed state, none for an unchanged one, recovery line, a throwing listener contained, unsubscribe works, text per state has no token.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC16: When a session's sync state changes to failing, blocked or stopped, the readline shell and the full-screen shell print one notice naming the reason, the shell-profile agent server sends a `_keryx/session_sync` session update carrying the state and reason, and the desktop application shows that state for the open session. [verify: exec `bun test src/session/sync/status.test.ts src/acp/session-sync-status.test.ts && bun test --cwd apps/desktop src/session/sessionSync.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/session/sync/status.ts",
+    "src/session/sync/status.test.ts",
+    "src/session/sync/sender.ts",
+    "src/commands/sessions-sync.ts",
+    "src/acp/protocol.ts",
+    "src/acp/profile.ts",
+    "src/acp/hub-share.ts",
+    "apps/desktop/src/session/hubShare.ts",
+    "apps/desktop/src/session/reducer.ts",
+    "apps/desktop/src/session/HubShareControl.tsx",
+    "src/commands/shell-session-sync.test.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
+    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
+    "Leave `.metaproject/data/**` alone.",
+    "In the shells `retrying` and `pending` print nothing: notices appear only on a change to failing, blocked or stopped, and on recovery to synced after one of those.",
+    "src/commands/shell.ts, src/tui/tui-shell.ts and src/acp/server.ts are very large: never read them whole. Find anchors with `keryx ctx rg` (for example `hubShares`, `KERYX_HUB_SHARE_UPDATE`, `hubShareMessages`, `startSessionSyncSender`) and read 60-line windows.",
+    "Files you may change: src/session/sync/status.ts and its test, src/session/sync/index.ts (exports), src/commands/shell.ts, src/commands/acp.ts, src/commands/sessions-sync.ts (only to export the wording function), src/tui/tui-shell.ts, src/acp/protocol.ts, src/acp/profile.ts, src/acp/server.ts, a new small module under src/acp for the status fan-out if that keeps server.ts edits minimal, the new tests, and under apps/desktop/src only the session-sync files, the reducer, useAcpSession.ts, the title-bar component and its stylesheet. Do not regenerate the native coverage inventory and do not touch apps/hub-web.",
+    "If existing tests pin the list of profile extensions or snapshot the title bar, update them and list them in changed_files.",
+    "Targeted tests: bun test src/session/sync/status.test.ts src/acp/session-sync-status.test.ts src/acp (the files that cover profile, protocol and hub-share) src/commands/sessions.sync.test.ts; in apps/desktop run its own test and typecheck scripts from apps/desktop/package.json for the files you changed (report the exact commands). The AC16 command `bun test --cwd apps/desktop src/session/sessionSync.test.ts` must pass as written; if the desktop tests need another runner, report it — the criterion text will then be corrected through the flow CLI by the orchestrator, not by you.",
+    "Open point left by the previous task, yours to close in shell.ts: on the full-screen path the sender is flushed at exit but never stopped, so an upload still in flight past the 3 s flush deadline could keep the process alive until its 30 s request timeout. When the shell is exiting (not falling through to the readline shell) call `stop()` after the flush — `stop()` aborts the in-flight request without counting a failed attempt. Extend src/commands/shell-session-sync.test.ts so the full-screen exit path asserts flush then stop, and the fall-through path asserts no stop before the readline session ends.",
+    "The sender is inert when KERYX_SESSION_SYNC=off (set by the test preload src/lib/test-preload.ts); tests of the change feed pass their own env/options."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-07T20:23:22.481Z",
+    "created_by": "flow-orchestrator"
+  }
+}

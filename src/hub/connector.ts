@@ -15,7 +15,21 @@ export type HubBinding = {
     gitCommonDir?: string;
     lastRevisionId?: string;
     lastAppliedRevisionId?: string;
+    /** Whether this checkout's interactive sessions sync to the Hub; absent means `off`. Read it with `readSessionSyncMode`. */
+    sessionSync?: SessionSyncMode;
 };
+/** The environment variable a binding reads the token from when it names none. */
+export const DEFAULT_HUB_TOKEN_ENV = "KERYX_HUB_TOKEN";
+/** Whether a value is a valid environment variable name. */
+export function isEnvName(value: unknown): value is string {
+    return typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+}
+/** `off` sends nothing, `manual` sends on command, `auto` sends after every completed turn. */
+export type SessionSyncMode = "off" | "manual" | "auto";
+/** The mode a stored binding value names; anything that is not exactly `manual` or `auto` is `off`, so a damaged value never enables sync. */
+export function readSessionSyncMode(value: unknown): SessionSyncMode {
+    return value === "manual" || value === "auto" ? value : "off";
+}
 type ImportDocument = { path: string; kind: HubDocumentKind; content: string };
 /**
  * Secret scan of one document about to be uploaded: the policy ids it matched, empty when clean. Injected, because the Team Hub
@@ -140,6 +154,43 @@ export class HubConnector {
             return { ok: false, error: "invalid-binding" };
         }
     }
+    /** The session sync mode of the trusted binding; `off` when there is no binding or it cannot be read or is invalid. Never throws. */
+    async sessionSyncMode(): Promise<SessionSyncMode> {
+        try {
+            const status = await this.status();
+            if (!status.ok || !status.connection)
+                return "off";
+            return readSessionSyncMode((await this.binding()).sessionSync);
+        }
+        catch {
+            return "off";
+        }
+    }
+    /** Stores the mode in both binding copies and keeps every other field; refuses a checkout that is not connected. */
+    async setSessionSyncMode(mode: SessionSyncMode): Promise<HubBinding> {
+        const status = await this.status();
+        if (!status.ok)
+            throw Error(status.error === "unreadable-binding" ? "Cannot read Hub connection binding." : "Invalid Hub connection binding.");
+        if (!status.connection)
+            throw Error("This checkout is not connected to Team Hub; run keryx hub connect first.");
+        // A notice names the token variable, so an unusable stored name refuses the change before anything is written.
+        return this.updateBinding(current => {
+            if (mode !== "off" && !isEnvName(current.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV))
+                throw Error("Invalid Hub connection binding.");
+            return { sessionSync: mode };
+        });
+    }
+    /**
+     * Re-reads the stored binding right before writing and changes only the fields `change` returns, so a field another command
+     * wrote while this one waited on the network (the session sync mode above all) is not rolled back to an older value.
+     * The read and the write are not under a lock: two commands that write within the same instant can still lose one field.
+     */
+    private async updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        const current = await this.binding();
+        const binding: HubBinding = { ...current, ...change(current) };
+        await this.saveBinding(binding);
+        return binding;
+    }
     private async saveBinding(binding: HubBinding): Promise<void> {
         const meta = await exists(dirname(this.bindingPath));
         if (meta?.isSymbolicLink())
@@ -148,7 +199,7 @@ export class HubConnector {
         await atomic(this.bindingPath, binding);
     }
     private token(binding?: HubBinding): string {
-        const token = this.options.token ?? process.env[this.options.tokenEnv ?? binding?.tokenEnv ?? "KERYX_HUB_TOKEN"];
+        const token = this.options.token ?? process.env[this.options.tokenEnv ?? binding?.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV];
         if (!token)
             throw Error("Hub token environment variable is empty");
         return token;
@@ -190,7 +241,7 @@ export class HubConnector {
         if (old && (old.projectId !== projectId || old.url !== url.replace(/\/$/, "")))
             throw Error("Checkout already bound to another Hub/project");
         const binding: HubBinding = {
-            url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? "KERYX_HUB_TOKEN"
+            url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV
         };
         await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, binding);
         try {
@@ -199,6 +250,10 @@ export class HubConnector {
         catch {
             // Documentation-only checkouts do not require Git metadata.
         }
+        // The mode is whatever the stored binding holds now, not what it held before the request above.
+        const keptSessionSync = readSessionSyncMode(await this.binding().then(stored => stored.sessionSync, () => undefined));
+        if (keptSessionSync !== "off")
+            binding.sessionSync = keptSessionSync;
         await this.saveBinding(binding);
         return binding;
     }
@@ -413,7 +468,7 @@ export class HubConnector {
         const revision = await this.request<CodeRevision>(`/projects/${binding.projectId}/revisions`, {
             baseRevisionId: base?.id ?? null, gitBaseSha: base?.gitBaseSha ?? String(await hubGit(this.cwd, ["rev-parse", "HEAD"])).trim(), message, changes
         });
-        await this.saveBinding({ ...binding, lastRevisionId: revision.id });
+        await this.updateBinding(() => ({ lastRevisionId: revision.id }));
         return revision;
     }
     async fetchDelivery(deliveryId: string): Promise<{
@@ -593,7 +648,7 @@ export class HubConnector {
                 }
             }
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "applied" });
-            await this.saveBinding({ ...binding, lastAppliedRevisionId: target });
+            await this.updateBinding(() => ({ lastAppliedRevisionId: target }));
         }
         catch (error) {
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "partial-apply-recovery-required" });

@@ -1,4 +1,4 @@
-// `keryx sessions` — list / export per-project interactive shell sessions.
+// `keryx sessions` — list / fork / export / sync per-project interactive shell sessions.
 
 import { sessionTree } from "../session/session-tree";
 import {
@@ -11,10 +11,13 @@ import {
   listSessions,
   projectSessionsDir,
   resolveProjectRoot,
+  sessionDir,
   shortSessionId,
 } from "../session";
 import { sessionLeaseState } from "../session/lease";
+import { sessionSyncStatus, type SessionSyncStatus } from "../session/sync/status";
 import { terminalSafe } from "../lib/terminal-safe";
+import { sessionsSyncCommand } from "./sessions-sync";
 
 export async function sessionsCommand(args: string[]): Promise<void> {
   const sub = args[0] ?? "list";
@@ -27,10 +30,10 @@ export async function sessionsCommand(args: string[]): Promise<void> {
 
   if (sub === "list") {
     const asJson = args.includes("--json");
-    const listed = listSessions(cwd).map((s) => ({ summary: s, lease: leaseColumn(cwd, s.id) }));
+    const listed = listSessions(cwd).map((s) => ({ summary: s, lease: leaseColumn(cwd, s.id), sync: sessionSyncStatus(sessionDir(cwd, s.id)) }));
     if (asJson) {
-      // An unreadable lease is `null` in JSON (unknown), `?` in the table.
-      const rows = listed.map(({ summary, lease }) => ({ ...summary, live: lease === "?" ? null : lease }));
+      // An unreadable lease is `null` in JSON (unknown), `?` in the table. A session that never synced has `sync: null`.
+      const rows = listed.map(({ summary, lease, sync }) => ({ ...summary, live: lease === "?" ? null : lease, sync: sync.state === "none" ? null : sync }));
       console.log(JSON.stringify({ schemaVersion: 1, project: resolveProjectRoot(cwd), sessions: rows }, null, 2));
       return;
     }
@@ -42,11 +45,13 @@ export async function sessionsCommand(args: string[]): Promise<void> {
     console.log(`Project: ${resolveProjectRoot(cwd)}`);
     console.log(`Store:   ${projectSessionsDir(cwd)}`);
     console.log("");
+    // The SYNC column is there only when a listed session has a sync state: a checkout that never synced keeps its table.
+    const showSync = listed.some(({ sync }) => sync.state !== "none");
     console.log(
-      pad("ID", 10) + pad("UPDATED", 22) + pad("MSGS", 6) + pad("LIVE", 7) + pad("MODEL", 24) + "TITLE",
+      pad("ID", 10) + pad("UPDATED", 22) + pad("MSGS", 6) + pad("LIVE", 7) + pad("MODEL", 24) + (showSync ? pad("SYNC", 10) : "") + "TITLE",
     );
     // Forks under the session they came from, one level deeper per generation.
-    for (const { item: { summary: s, lease }, depth, parentMissing } of sessionTree(listed, (row) => row.summary.id, (row) => row.summary.parentSessionId)) {
+    for (const { item: { summary: s, lease, sync }, depth, parentMissing } of sessionTree(listed, (row) => row.summary.id, (row) => row.summary.parentSessionId)) {
       const model =
         s.provider !== undefined && s.model !== undefined
           ? `${s.provider}/${s.model}`
@@ -57,6 +62,7 @@ export async function sessionsCommand(args: string[]): Promise<void> {
           pad(String(s.messageCount), 6) +
           pad(lease ?? "", 7) +
           pad(clip(model, 22), 24) +
+          (showSync ? pad(sync.state === "none" ? "" : sync.state, 10) : "") +
           // A fork is marked in the listing rather than only in `--json`: the
           // ancestry is the whole point of the verb, and a row that looks
           // identical to an unrelated session hides it.
@@ -65,6 +71,11 @@ export async function sessionsCommand(args: string[]): Promise<void> {
       // Flow 376 (AC4): a session driven from Telegram shows the topic and every interval.
       if (s.remote !== undefined) {
         console.log(`${" ".repeat(10)}⇄ ${describeRemote(s.remote)}`);
+      }
+      // A session whose history is not reaching the Hub says why, under its row.
+      const trouble = syncTroubleLine(sync);
+      if (trouble !== undefined) {
+        console.log(`${" ".repeat(10)}${trouble}`);
       }
     }
     console.log("");
@@ -99,6 +110,12 @@ export async function sessionsCommand(args: string[]): Promise<void> {
       console.error(`Cannot export session "${found.id}": ${cause.message}`);
       process.exitCode = 1;
     }
+    return;
+  }
+
+  if (sub === "sync") {
+    const code = await sessionsSyncCommand(args.slice(1));
+    if (code !== 0) process.exitCode = code;
     return;
   }
 
@@ -189,6 +206,16 @@ function leaseColumn(cwd: string, sessionId: string): "live" | "stale" | "?" | n
   return null;
 }
 
+/**
+ * The second line of a row whose sync is `failing`, `blocked` or `stopped`: the
+ * reason code and the last error, safe to print. Nothing for the other states.
+ */
+function syncTroubleLine(sync: SessionSyncStatus): string | undefined {
+  if (sync.state !== "failing" && sync.state !== "blocked" && sync.state !== "stopped") return undefined;
+  const why = [sync.reason, sync.detail].filter((part): part is string => part !== undefined && part.length > 0).join(": ");
+  return terminalSafe(`! sync ${sync.state}${why.length > 0 ? `: ${why}` : ""}`).text;
+}
+
 function pad(s: string, n: number): string {
   return s.length >= n ? `${s.slice(0, n - 1)} ` : s + " ".repeat(n - s.length);
 }
@@ -204,17 +231,39 @@ Per-project interactive shell sessions (isolated by git root / cwd).
 
 Usage:
   keryx sessions list [--json]     List sessions for the current project
+  keryx sessions sync [<id>] [--json]
+                                   Send session history to the Team Hub now
   keryx sessions fork <id>         Branch a session into a new one (--title, --json)
   keryx sessions export <id>       Export transcript as Markdown
   keryx sessions path              Print the on-disk sessions directory
 
-List columns: ID, UPDATED, MSGS, LIVE, MODEL, TITLE. LIVE is "live" when a
+List columns: ID, UPDATED, MSGS, LIVE, MODEL, TITLE, and SYNC before TITLE when
+a listed session has a sync state. LIVE is "live" when a
 shell has the session open, "stale" when its holder stopped heartbeating, and
 blank when no shell holds it. In --json every row carries "live": "live" |
 "stale" | null.
+SYNC is the state of the session's copy on the Team Hub: blank (never synced),
+"pending" (history waits to be sent), "synced", "retrying" (a send failed and is
+tried again), "failing" (several sends failed; still retried), "blocked"
+(nothing can be sent until you change something) or "stopped" (the Hub copy was
+deleted, or the session is over a size limit). A failing, blocked or stopped
+session has a "! sync <state>: <reason>: <last error>" line under its row. In
+--json every row carries "sync": null or { state, reason, detail, attempts, at }.
 A session that was driven from a Telegram topic (/remote-control) has a
 "⇄ remote <topic>: <from> - <to>" line under its row, one span per time remote
 control was on; in --json the row carries "remote": { name, intervals }.
+
+Sync (sessions sync): only interactive sessions of a checkout connected with
+"keryx hub connect" are sent, in the mode set with "keryx hub session-sync":
+off (the default; nothing is sent), manual (only this command sends) or auto
+(sent after every completed turn; this command sends what is still waiting).
+Without an id it sends every session of this project with unsent history; with
+an id it sends that session, and retries one stopped by a size limit. The
+personal Hub token is read from the environment variable the binding names
+(KERYX_HUB_TOKEN unless "hub connect" was given another). The binding is looked
+up for the checkout root. Exit code 1 when sync is off or a session was not sent.
+KERYX_SESSION_SYNC=off turns the background sync of one keryx shell or keryx acp
+process off; "sessions sync" itself is not affected.
 
 Shell:
   keryx shell -c                   Continue the last session no other shell has open

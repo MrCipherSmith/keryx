@@ -1,0 +1,97 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "Slice 07 (sync-integration.test.ts, upload-plan.test.ts, upload-serializer.test.ts digest edits) is well built: real Hub in process, faults only around the transport, fake clock, positive artifacts beside every falsy assertion, non-vacuity guards on the byte scan. No blocker or major. Mutation pass NOT run (exec_budget_s 0, no run-tests): mutant_candidates list what would run; nothing was executed and no result is claimed. Four minor/info notes on assertions that cannot fail in a case they claim to cover.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/session/sync/sync-integration.test.ts",
+      "line": null,
+      "quote": "leaseFile: lease,",
+      "problem": "The 'by name' leak scan includes the whole lease file text (`leaseFile: lease`) and later `served = JSON.stringify(copy)` is searched for every forbidden value. The Hub database stores history lines as JSON strings and JSON.stringify escapes quotes and newlines, so a multi-line or quoted value (the lease file is JSON text) that leaked would be stored in escaped form and `bytes.includes(lease)` / `served.includes(value)` would still be false. For the single-token markers (all plain ASCII, no quote/newline) the scan is sound.",
+      "impact": "The `leaseFile` entry can pass when the lease file leaks. Not an uncovered case today: `leaseToken` and `leaseInstanceId` are scanned separately as plain tokens, so a leak of the file's secret content is still caught. The entry only reads as stronger coverage than it is.",
+      "suggested_fix": "Drop the `leaseFile` entry, or scan its JSON-escaped form (JSON.stringify(lease).slice(1, -1)) as well. Keep `served.includes` for plain markers only.",
+      "evidence": "Fixture markers read in fixture.test-support.ts (all plain single-line tokens except the lease file, which is JSON text read from owner.json); hub-harness.test-support.ts databaseBytes reads hub.sqlite and -wal as latin1, so stored JSON escapes are in the bytes as written. Reasoned from reading; no mutation was run.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "sync-int-leak-scan-escaping"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/session/sync/upload-plan.test.ts",
+      "line": null,
+      "quote": "expect(bytes(oneMore) + 256).toBeGreaterThan(1600);",
+      "problem": "The 'a chunk is as full as the limit allows' assertion hard-codes 256, the module-private REQUEST_MARGIN_BYTES, and only bounds under-fill from the production side of that constant. A larger margin (smaller chunks) still passes it, since the one-more-line body is then even further above the line; only the `<= 1600` upper bound and the comparison to production's own margin are pinned.",
+      "impact": "Chunk size regressions toward more, smaller requests are not caught by this test; a change of the margin silently changes what the test means.",
+      "suggested_fix": "Export the margin from upload-plan.ts and use it in the test, and assert that the first chunk's size is within one line of `1600 - margin` (bytes(first) > 1600 - margin - sizeOfOneLine).",
+      "evidence": "upload-plan.ts: `const REQUEST_MARGIN_BYTES = 256;` and `lineBudget` = maxRequestBytes - bytesOf(envelope) - REQUEST_MARGIN_BYTES. Mutant M3 below was not run.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "upload-plan-chunk-fullness-margin"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/session/sync/upload-plan.test.ts",
+      "line": null,
+      "quote": "const bare = metaOf({ ...uploadOf(lines(1)), summary: { title: \"A session\", messageCount: 2.9, archiveMessageCount: -3, compactCount: Number.NaN } }, undefined, NOW);",
+      "problem": "toCount clamps with `Math.min(Number.MAX_SAFE_INTEGER, ...)`, but no fixture supplies a finite count above 2^53 (or Infinity), so that upper clamp has no case that separates it from no clamp. Floor, the negative clamp and the NaN branch are pinned.",
+      "impact": "The Hub rejects a non-safe integer; a regression that drops the clamp is unprotected. Low reach: message counts that large do not occur.",
+      "suggested_fix": "Add `messageCount: Number.MAX_SAFE_INTEGER * 4` (expect MAX_SAFE_INTEGER) and `Infinity` (expect 0, per the isFinite branch) to the same test.",
+      "evidence": "upload-plan.ts toCount. Listed as mutant M5; not run.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "upload-plan-tocount-clamp"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/session/sync/upload-plan.test.ts",
+      "line": null,
+      "quote": "expect(message).toBe(limitMessage(\"the archive\", { kind: \"archive-lines\", max: 5, actual: 6 }));",
+      "problem": "Expected strings for the archive-lines, archive line, context line cases are built by calling the production `limitMessage`, so they pin the subject and the numbers passed, not the text. Only the first test and the request-size tests also assert literal fragments.",
+      "impact": "A change of the message wording (shown to the operator as the reason sync stopped) cannot fail the line/archive cases. The first case adds `toContain` of two fragments, which covers the shared template once.",
+      "suggested_fix": "Keep the helper for arguments, and pin the full text once with a literal string in one test.",
+      "evidence": "upload-plan.ts limitMessage is a single template shared by every case; the first test already asserts literal fragments, so impact is small.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "upload-plan-limit-message-tautology"
+    }
+  ],
+  "slices": ["slice-07"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 4 },
+  "mutant_candidates": [
+    { "id": "M1", "file": "src/session/sync/upload-plan.ts", "anchor": "if (ack.uploadComplete === false) return appendStep(material, ack, installationId);", "replacement": "// removed", "kind": "behavior" },
+    { "id": "M2", "file": "src/session/sync/upload-plan.ts", "anchor": "if (fitCount(material.archiveBytes, ack.seq, lineBudget(closing, material.limits)) === remaining) {", "replacement": "if (true) {", "kind": "behavior" },
+    { "id": "M3", "file": "src/session/sync/upload-plan.ts", "anchor": "const REQUEST_MARGIN_BYTES = 256;", "replacement": "const REQUEST_MARGIN_BYTES = 600;", "kind": "behavior" },
+    { "id": "M4", "file": "src/session/sync/upload-plan.ts", "anchor": "const cost = size + (count === 0 ? 0 : 1);", "replacement": "const cost = size;", "kind": "behavior" },
+    { "id": "M5", "file": "src/session/sync/upload-plan.ts", "anchor": "Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value)))", "replacement": "Math.max(0, Math.floor(value))", "kind": "behavior" },
+    { "id": "M6", "file": "src/session/sync/upload-plan.ts", "anchor": "last >= 0xd800 && last <= 0xdbff ? max - 1 : max", "replacement": "max", "kind": "behavior" },
+    { "id": "M7", "file": "src/session/sync/upload-plan.ts", "anchor": "...(contextChanged(material, ack) ? { context: contextUploadOf(material, ack) } : {}),", "replacement": "...{},", "kind": "behavior" },
+    { "id": "M8", "file": "src/session/sync/canonical.ts", "anchor": "return canonicalLines.reduce(extendPrefixDigest, EMPTY_CONTEXT_DIGEST);", "replacement": "return canonicalLines.reduce(extendPrefixDigest, EMPTY_PREFIX_DIGEST);", "kind": "behavior" }
+  ]
+}
+```
+
+## Summary
+
+Status DONE_WITH_CONCERNS. Slice read in full: slice-07 (the whole 1527-line diff: sync-integration.test.ts, upload-plan.test.ts, the digest edits to upload-serializer.test.ts). No blocker, no major, no minor. Four info notes.
+
+Mutation pass: not run. The brief sets exec_budget_s 0 and no `run-tests`, so there is no mutation table. Eight gates are listed in `mutant_candidates` (M1 to M8) for the main session to run through `keryx review mutate`; 0 of 8 were executed, 8 not reached. F-002 and F-003 name the mutants that I judge unpinned from reading only (M3, M5); neither is a measured result. M8 (the context digest starting from the prefix seed) should be caught: the serializer test now compares against `contextDigest` and the empty case against `EMPTY_CONTEXT_DIGEST`, and the old shared-digest assertion was replaced by two separate ones.
+
+What I checked and found sound:
+- Integration tests use the real Hub app; faults sit around the transport only (before, after, hold, Hub reopen); the clock and timers are fakes and `until` is state-based, no sleeps.
+- Every falsy assertion has a positive artifact beside it: checkpoint writes with no signal end in a signalled upload; the deleted-session case shows the 410 and stop state first; the unattended case has an interactive control session recorded by the same sender; the missing-token case later delivers once the variable is set.
+- The leak scan cannot pass on an empty database: ordinary lines and the session id are asserted present in the bytes, the forbidden list and every named marker are asserted non-empty.
+- Boundary tests: exact-bound and one-over cases for every clipped metadata field, surrogate pair clip, fitCount edges, replace and append chunking, closing vs empty closing append, context-only request, done vs refresh.
+- Two-installation refusals pin the status, the outcome, the entry's lastError and the target's Hub copy unchanged.
+
+Not verified: the round's listed tests were not run at the head; the sizing assumptions of the chunked-upload test (maxRequestBytes 2400, 70 lines, at least two chunks after restart) are taken from the test being green, which I could not confirm.
+
+Routing audit: graph_used no (not-relevant, test-only slice), wiki_used no (not-relevant), ctx_used yes (`keryx ctx read`, `keryx ctx rg`), raw_rg_used no.

@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.3.1
+Version: 0.3.2
 
 Status: spec ready; implementation started 2026-12-07. Every surface below is
 planned until the phase that delivers it is merged. Statements about
@@ -112,6 +112,17 @@ rewind shadow repository, preservation data, the lease, spilled tool-output
 files, delegate and remote-turn logs.
 
 ### 5.2 Upload
+
+Delivery state: phase P2b implements the client upload of sections 3.2 to 7 —
+the outbox, the sender, `keryx sessions sync`, the `SYNC` column of
+`keryx sessions list` and the client's reaction to limits, deletion and refusals —
+in a pull request into the package branch. It is not merged and not released;
+until it is, the rule in the header applies. The source paths are
+`src/session/sync/` (`sender.ts`, `uploader.ts`, `upload-plan.ts`,
+`hub-client.ts`, `outbox.ts`, `state.ts`, `status.ts`), `src/commands/sessions-sync.ts`,
+`src/commands/sessions.ts`, `src/hub/connector.ts` and `src/hub/client-command.ts`.
+The choices the implementation made where this specification leaves a point
+open are listed in section 7.1; they are notes on the code, not requirements.
 
 1. When a turn completes, and when a session is finalized on exit, the client
    records the session in the outbox and returns. The turn does not wait. The
@@ -229,6 +240,156 @@ The shell and the desktop app share the session store and therefore the same
 upload hook; the desktop application needs no Hub client of its own for sync.
 Its picker and commands go through the existing shell-profile command
 extension.
+
+### 7.1 Implementation notes, phase P2b
+
+These notes record choices the client implementation made where sections 3.2 to
+7 are silent. They describe the code in the pull request named in section 5.2;
+they do not change a requirement or an acceptance criterion in section 11.
+
+- Mode. `manual` records each completed turn in the outbox and sends nothing
+  until `keryx sessions sync` runs. `auto` records the turn and also sends in the
+  background. `off` records nothing, and a checkout that is not connected to a
+  Hub does too. The mode is set with `keryx hub session-sync [off|manual|auto]`
+  and stored in the checkout's Hub binding (`sessionSync`); a stored value that
+  is not exactly `manual` or `auto` reads as `off`, and connecting again to the
+  same Hub and project keeps it.
+- Binding and token. The binding is looked up at the checkout root, the
+  directory `keryx hub connect` ran in; a connection made from a subdirectory is
+  not found. A binding that exists but cannot be read sends nothing and deletes
+  nothing. The personal token is read at send time from the environment
+  variable the binding names (`KERYX_HUB_TOKEN` unless `connect` was given
+  another name). It is never written to the outbox, the sync state, a log or
+  command output.
+- Files. The outbox is one owner-only file per session under
+  `<data dir>/sync/outbox/`, holding identifiers, the retry bookkeeping and the
+  last error, never a history line. The upload lock is under
+  `<data dir>/sync/locks/` and the installation identifier is
+  `<data dir>/sync/installation.json`. The only file added to a session
+  directory is `sync-state.json`. Besides the counters of section 3.2 it records
+  the Hub URL and project the session was created on, the context digest, and
+  the stop record below. A session whose state names another Hub or project than
+  the binding is not uploaded (blocked `binding-changed`).
+- States. `keryx sessions list` derives the state of a session from the sync
+  state and the outbox: none (blank), `pending`, `synced`, `retrying`, `failing`,
+  `blocked` and `stopped`. A completed turn makes a session `pending`. A
+  successful upload removes the outbox entry, so the session is `synced`; a turn
+  that was queued while the upload ran leaves it `pending`. A failure that can
+  be retried (no usable answer from the Hub, a 5xx, `hub-busy`, `hub-stopping`,
+  another process uploading the same session, or counters that kept changing
+  during one upload) makes it `retrying`, with a delay that starts at 5 seconds,
+  doubles and is capped at 15 minutes, shortened by up to a quarter at random.
+  After 5 failed attempts it is `failing`, and a failure that cannot be retried
+  or a session whose files cannot be read is `failing` at once; in both the
+  entry stays, with the last error, and is tried again at the capped interval
+  and by the command.
+- Blocked. A refusal a person has to resolve makes the session `blocked` and is
+  not a stop: no token in the environment, a rejected token (`unauthorized`),
+  a shared or agent token (`personal-identity-required`, read from `canOwn` in
+  the project settings before any history is sent), a token or account that does
+  not reach the project (`project-scope-denied`, `access-denied`), session sync
+  disabled by the administrator for the Hub or for the project (told apart from
+  the project settings; the neutral reason `sync-disabled` when that read does
+  not say), `not-origin-installation`, `not-owner` and `binding-changed`. The
+  entry stays, attempts are not counted, and it is tried again at the capped
+  interval and by the command.
+- Stopped. Two outcomes stop a session and are recorded in its sync state:
+  `session-deleted` (the Hub copy was deleted, by its owner or by retention) and
+  `sync-limit-exceeded`. A stopped session has no outbox entry, writes none and
+  sends nothing. A deletion stop is never retried and the Hub session is never
+  created again. A limit stop is retried only by `keryx sessions sync <id>`
+  with an id; the stop record stays until that retry succeeds. `keryx sessions
+  sync` without an id works only on queued sessions and so leaves a stopped one
+  alone.
+- Limits. The client checks every line and the totals against the limits the
+  Hub's project settings state before it sends the history, and stops the session
+  instead of shortening anything. Because the Hub session is created first, a
+  never-synced session that breaks a limit leaves an empty Hub session
+  (metadata, no history line); a limit refusal of the create request itself is
+  reported as a failure, not a stop, because there is no Hub session to record
+  the stop against. A line or a context window that fits no request is a stop
+  (`request-bytes`). Limits are checked on the Hub before expectations, which is
+  why the client re-reads the session when an `archive-lines` or `owner-bytes`
+  refusal arrives (protocol.md, "Stale expectation").
+- Metadata. The machine label is the host name. Metadata strings are clipped to
+  the bounds in protocol.md; history lines are never clipped. A new Hub session
+  is created without a `visibility`, so the Hub's default, `private`, applies.
+- Uploaded lines. A line is built from an allowlist of known transcript fields,
+  so a field a later version adds stays on the machine until it is added on
+  purpose. A line marked as made from the slate is not uploaded at all. A path
+  into a sessions directory is replaced by a marker, and a literal project key
+  left in text is replaced as well, before the redaction pass; that pass is
+  repeated until the text stops changing, with at most four passes.
+- Which sessions. Only interactive sessions are recorded. The kind is read again
+  from the session's summary at send time: a session of an unattended run or of
+  an external agent is refused in every mode and its entry is dropped, and a
+  summary that cannot be read sends nothing. The readline shell is interactive
+  only when its input is a terminal and it was not given a one-shot prompt. The
+  agent server signals a completed turn for its `shell` profile, the one the
+  desktop app uses, and not for its `editor` profile.
+- Process. The sender subscribes to the turn-completed signal, records the turn
+  in the outbox and returns; the upload runs in the background, one session at a
+  time, under a per-session lock. In `auto` mode it drains, shortly after start,
+  the entries an earlier process left behind. When `keryx shell` or `keryx acp`
+  exits it first records the last turn and then waits at most 3 seconds for one
+  drain. `KERYX_SESSION_SYNC=off` turns the client off for one
+  process: no subscription, no timer, no file read or written, whatever the
+  mode. `keryx sessions sync` is not affected by it.
+- Command. `keryx sessions sync [<id>]` prints one result per session and exits
+  with 1 when sync is off, the checkout is not connected or its binding cannot
+  be read, the session is unknown or any session was not sent; it exits with 0 when every session named was sent
+  or was up to date, and also when nothing was waiting. The options and the JSON
+  shape are in the CLI reference, sections `sessions` and `hub`.
+- Section 7, what P2b delivers. Of the table in section 7 only
+  `keryx sessions sync [<id>]` is delivered, together with the `SYNC` column and
+  the `sync` field of `keryx sessions list --json`. `keryx sessions list --hub`,
+  `pull`, `share`, `forget` and the "From Hub" picker group belong to phase P3,
+  and the session library of the Hub web application to phase P4b; none of them
+  exists yet, so a Hub copy cannot be restored, shared or deleted from a client.
+- Statement on stored history. `keryx hub session-sync manual` and `auto` print
+  that synced history is private to its author by default, is stored without
+  application-level encryption and can be read by the Hub operator. `keryx hub
+  status` and the Hub web application do not state it yet, so the part of
+  section 6 and AC-26 that names them is not delivered by this phase.
+- Whose entries a process sends. The outbox stays one per installation
+  (section 3.2), but a sender acts only on the entries of its own checkouts
+  (the one the shell runs in, and each checkout a turn was signalled for) and of
+  a checkout whose binding names the same Hub address and the same token
+  variable. An entry of any other checkout is neither sent nor removed nor
+  waited for by that process, so the token in one environment is not sent to
+  the Hub of a checkout the process does not work in. For its own checkouts a
+  process sends the value of the variable each binding names: two checkouts
+  bound to different Hubs under the same variable name get the same value, and
+  keeping them apart is left to the binding (`--token-env`).
+- Sending by id. `keryx sessions sync <id>` uploads a session only with a
+  record that it is interactive: an outbox entry or a sync state (or a summary
+  that states an interactive run mode; nothing writes one yet). A session with
+  none of them is refused as `unconfirmed`; it gets an outbox entry at its next
+  interactive turn made in `manual` or `auto` mode.
+- Binding. `keryx hub session-sync` reads and writes the binding of the
+  checkout root wherever it is run, the one the sender reads. A submit and a
+  pull re-read the stored binding before they write and change only their own
+  field, and a reconnect keeps the stored mode, so a command that started
+  earlier does not undo a mode change. The read and the write are not under a
+  lock: two commands that write in the same instant can still lose one field.
+- Outbox writes. Each change of an entry is made under a lock file beside it.
+  When the lock is not free within 1.5 seconds an enqueue is written anyway,
+  so that a turn is never lost, and a failure record or a removal is skipped.
+- Exit. A process that is not interactive (`keryx shell --print`, the
+  line-mode shell with input that is not a terminal, `keryx acp --profile
+  editor`) runs no sender; a full-screen attempt that falls back to such a run
+  stops the one it started, without a flush. When the
+  3 seconds of the exit flush pass with an upload unanswered, that attempt is
+  recorded once as a transport failure with the normal backoff.
+- Stopping early. A bare `keryx sessions sync` stops at the first outcome that
+  holds for the whole checkout (the token, the identity, the project scope, sync
+  disabled on the Hub) and reports how many queued sessions it did not try;
+  they keep their entries and their attempt counts. A transport failure is
+  taken as the Hub's only at the second one in a row: one can be the session's
+  own (an answer that cannot be read, a request that timed out), so the next
+  session is still tried. The background sender applies the same rule per Hub
+  within one pass. Both take the sessions with the fewest failed attempts
+  first.
 
 ## 8. Shared metaproject kinds
 

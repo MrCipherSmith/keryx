@@ -1,0 +1,20 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-performance","status":"DONE","findings":[],"slices":["slice-05"]}
+
+## Performance Review (wave 3, slice-05)
+
+Summary: blocker 0 | major 0 | minor 0 | info 0.
+
+Read in full: slice-05 (client-command.ts session-sync subcommand, connector.ts session sync mode helpers, digest vectors fixture and test, session-sync-mode.test.ts, test-preload.ts switch).
+
+Checked and clean:
+- `sessionSyncMode()` and `setSessionSyncMode()` read the binding twice (status() then binding()), but their only non-test caller is the one-shot `keryx hub session-sync` command (keryx ctx rg: 2 matches, client-command.ts:28 and the definition). No per-turn or per-keystroke path in this slice; a duplicate file read in a one-shot command is not a cost.
+- `readSessionSyncMode` is a pure constant-time comparison.
+- connect() adds one field copy; no new I/O.
+- Digest vector test reads the fixture once at module load (small JSON, test only); per-case work is a handful of hashes.
+- test-preload.ts adds one env default at preload; no runtime cost.
+- No N+1, unbounded collections, listeners, timers or sync I/O on an interactive path introduced in these files. The uploader and outbox hot paths are in other slices, not read here.
+- Not verified: test output (not run at brief time); no timing was supplied.

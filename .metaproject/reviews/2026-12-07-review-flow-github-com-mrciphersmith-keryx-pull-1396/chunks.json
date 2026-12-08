@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 18,
+  "droppedKey": "ef39c5e2977a595e",
+  "fileBytes": {
+    "apps/desktop/src/session/SchedulesTab.tsx": 7636,
+    "apps/desktop/src/shell/AppShell.tsx": 18683,
+    "apps/desktop/src/test/app-fix-findings.fixture.tsx": 16160,
+    "apps/desktop/src/test/app-navigation.fixture.tsx": 52513,
+    "apps/desktop/src/test/app-work-row.fixture.tsx": 21114,
+    "apps/desktop/src/test/hub-share.fixture.tsx": 30337,
+    "apps/desktop/src/test/issue-question-resume.fixture.tsx": 3789,
+    "apps/desktop/src/test/ssh-project.fixture.tsx": 18232,
+    "apps/desktop/src/test/terminal-run-delivery.fixture.tsx": 48081,
+    "apps/desktop/src/test/window-title.fixture.tsx": 11429,
+    "scripts/verify-native-coverage.ts": 78005,
+    "src/cli.ts": 10793,
+    "src/commands/help.ts": 2179,
+    "src/commands/issues.ts": 3823,
+    "src/commands/shell-subcommands.ts": 21330,
+    "src/harness/external/acp-run.ts": 15537,
+    "src/hub/client-main.ts": 422,
+    "src/lib/hub-machine/bridge.ts": 140780
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        "src/hub/client-main.ts",
+        "src/cli.ts",
+        "src/commands/shell-subcommands.ts",
+        "apps/desktop/src/shell/AppShell.tsx"
+      ],
+      "bytes": 51228
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        "src/lib/hub-machine/bridge.ts"
+      ],
+      "bytes": 140780
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        "src/harness/external/acp-run.ts",
+        "scripts/verify-native-coverage.ts",
+        "src/commands/help.ts",
+        "src/commands/issues.ts",
+        "apps/desktop/src/session/SchedulesTab.tsx",
+        "apps/desktop/src/test/app-fix-findings.fixture.tsx"
+      ],
+      "bytes": 123340
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        "apps/desktop/src/test/app-navigation.fixture.tsx",
+        "apps/desktop/src/test/app-work-row.fixture.tsx",
+        "apps/desktop/src/test/hub-share.fixture.tsx",
+        "apps/desktop/src/test/issue-question-resume.fixture.tsx",
+        "apps/desktop/src/test/ssh-project.fixture.tsx"
+      ],
+      "bytes": 125985
+    },
+    {
+      "id": "chunk-005",
+      "files": [
+        "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+        "apps/desktop/src/test/window-title.fixture.tsx"
+      ],
+      "bytes": 59510
+    }
+  ]
+}

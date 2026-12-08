@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "estimate": {
+    "tier": "middle",
+    "reviewer": "review-regression",
+    "chunks": 5,
+    "files": 18,
+    "bytes": 500843,
+    "tokens": {
+      "input": 140212,
+      "output": 7500
+    },
+    "costUsd": 0.53,
+    "seconds": 750,
+    "maxPasses": 100,
+    "ceilingFiles": 4000,
+    "overCeiling": false,
+    "limitsSource": "default",
+    "planKey": "c4bb0245fc44c02b"
+  },
+  "mode": "interactive",
+  "decision": "proceed",
+  "asked": false
+}

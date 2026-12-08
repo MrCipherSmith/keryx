@@ -1,0 +1,125 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Slice-04 read in full (ACP profile/protocol/server wiring, `keryx sessions sync`, the SYNC column, the sender install points in shell.ts and acp.ts, their tests). One blocker: the CLI router still refuses `sync` as a subcommand of `sessions`, so the command the change adds and documents cannot be reached from `keryx`; the only dispatch test calls `sessionsCommand` directly and cannot see it. Four minors: the exit flush sits in front of resource cleanup on two shell exits, the flush/drain also runs where no interactive session is ending, the listing lost ten title columns for everyone, and the flush constant is declared twice. Nothing was run (read-only, exec budget 0): every finding is a read trace. Consumers: the payload lists 40 of 167 and the cap dropped 127, none of which were traced. Of the 40 I traced src/cli.ts (imports shell.ts, and is the router in F-001) and the reducer's update switch; the protocol.ts importers were not opened one by one, because the change to that module is one added union member and one added constant. Verified clean: (1) `sessionDir(cwd, id)` in `sessions list` resolves the project root itself (src/session/paths.ts:58-65), so a listing from a subdirectory reads the right sync records; (2) a turn in a checkout with no Hub binding costs one failed `readFile` (src/hub/connector.ts:123-131) and writes nothing; (3) `onReplied` work is dropped on an error reply (src/acp/server.ts:3744-3757), so a refused `session/load` sends no `_keryx/session_sync`; (4) a desktop client that does not know `_keryx/session_sync` ignores it (apps/desktop/src/session/reducer.ts default branch, read at head only), and `resend` sends nothing for a session never queued; (5) `keryx hub session-sync` is not behind the subcommand table (no `hub` entry in src/lib/group-subcommands.ts); (6) the editor profile gets no subscription and no extension name (src/acp/server.ts `shellProfile ? ... : undefined`). The `keryx acp` sender wiring has no test; the PR description says so under Not verified, so it is not filed. Routing audit: graph_used: no (the payload's consumer list was used, no gdgraph command run); wiki_used: no (not-relevant: the questions were answered by code); ctx_used: yes; raw_rg_used: no.",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "blocker",
+      "file": "src/commands/sessions.ts",
+      "line": null,
+      "quote": "if (sub === \"sync\") {",
+      "problem": "`keryx sessions sync` cannot be reached from the CLI. `main()` in src/cli.ts refuses any first subcommand of a group that `knownSubcommandsFor` does not list (`if (known !== undefined && sub !== undefined && !sub.startsWith(\"-\") && !known.includes(sub) && !privateServeCommand)` prints the unknown-command line, sets exit code 1 and returns before `route`). The table still reads `[\"sessions\", [\"list\", \"fork\", \"export\", \"path\", \"help\"]]` and the same for `session` (src/lib/group-subcommands.ts); the diff does not touch that file. The change adds the branch quoted here, the usage line `keryx sessions list|fork <id>|export <id>|path|sync [<id>]`, the help text and the user guide, all naming a command the router answers with \"unknown command\". The one dispatch test (`through \\`keryx sessions sync\\`: the subcommand is dispatched...` in src/commands/sessions.sync.test.ts) calls `sessionsCommand([\"sync\"])` directly, below the router, so it passes while the real command is refused.",
+      "impact": "AC-27 (\"manual sends only on `keryx sessions sync`\") and the size-limit retry of AC-15 (`keryx sessions sync <id>`) have no reachable entry point: in `manual` mode nothing is ever sent, a `blocked` or `failing` session cannot be retried by the person, and every notice and help line that says \"`keryx sessions sync` tries again now\" points at a command that exits 1 with an unknown-command message. Blocker shape 4: the change claims work that cannot be invoked.",
+      "suggested_fix": "Add `\"sync\"` to both the `sessions` and the `session` entries in src/lib/group-subcommands.ts, and add one test that goes through the router (run `cli.ts` with `sessions sync` in an unconnected temp checkout and expect the \"Session sync is off\" refusal, not the unknown-command line), or assert `knownSubcommandsFor(\"sessions\")` contains `sync` the way skills-remove.test.ts does for its subcommand.",
+      "evidence": "consumer-trace, read not run. src/cli.ts:173-180 (the guard and its early return), src/lib/group-subcommands.ts:289-290 (no `sync`), `git diff --stat base..head -- src/lib/group-subcommands.ts src/cli.ts` lists neither file. refute: read src/cli.ts:144-183 for a bypass before the guard (only `--help` interception and the private `serve` pair); searched src/cli.test.ts, src/lib and the sessions tests for `sessions sync` through `main()` or a table assertion: none. Not run: exec budget is 0, so the refusal was not observed on a terminal.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "blocking_merge": true,
+      "location_class": "in-diff",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "dedupe_key": "sessions-sync-not-in-group-subcommands",
+      "class_scope": {
+        "sites": [
+          "src/lib/group-subcommands.ts:289 (sessions: sync missing)",
+          "src/lib/group-subcommands.ts:290 (session alias: sync missing)",
+          "keryx hub session-sync (correct: `hub` has no entry in GROUP_SUBCOMMANDS, so the router does not check it)"
+        ],
+        "enumeration_method": "every subcommand the diff adds to a CLI group (USAGE_BODY and help text changes in the slice plus the PR body: `sessions sync`, `hub session-sync`) checked against GROUP_SUBCOMMANDS, the only table src/cli.ts:173 reads; `keryx ctx rg \"sessions|session\\\"\" src/lib/group-subcommands.ts` and `\"hub\"|session-sync` in the same file"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "if (!fallsThroughToReadline) sessionSync.stop();",
+      "problem": "On the full-screen shell's exit the new `await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS)` is the first statement of the `finally`, ahead of `reviewAgentsHost?.close()`, the chat bus leave and lease release, and `mcpRuntime.close()`. On base those ran at once. The process has no SIGINT/SIGTERM/SIGHUP handler at that point (they are registered only further down, for the readline shell), so for up to 3 s the shell has left the alternate screen, looks hung, and a Ctrl-C or a closed terminal window ends it before any of that cleanup runs. The signal path has the same order: `preserveThenFlushSessionSync` puts the flush inside `preserve`, which `makeSignalShutdown` awaits before `sweepAll()` and `closeMcp()`, and a second signal after one second exits without either. The readline `finally` has the right order (MCP closed, then the flush).",
+      "impact": "Only for a checkout in `auto` mode whose Hub does not answer within the deadline: exit is held up to 3 s with MCP server children, the review-agents host and the chat lease still alive, and an impatient second signal skips their teardown. A user with sync off pays a directory listing.",
+      "suggested_fix": "Run the cleanup first and the flush last in the full-screen `finally` (as the readline `finally` already does), and in the signal path start the flush alongside `sweepAll`/`closeMcp` under the existing cleanup timeout instead of in front of them.",
+      "evidence": "base-diff: the slice shows the two added lines placed before `reviewAgentsSessionOpen = false;` in the `finally`, and `preserve: async () => { await finalizerBox.current?.(); }` replaced by `preserveThenFlushSessionSync(...)`. Handlers: `keryx ctx rg \"process\\.(on|once)\\(\" src/commands/shell.ts src/tui/tui-shell.ts` returns only the `exit` debug hook and the three readline registrations at shell.ts:4764-4770. The tests in shell-session-sync.test.ts pin `[\"start\", \"ui-returned\", \"flush:3000\", \"stop\"]` and do not record the cleanup, so they cannot see the order. Not run.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "dedupe_key": "shell-exit-flush-before-cleanup"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "fallsThroughToReadline = true;",
+      "problem": "The flush also runs where no interactive session is ending. (a) When the full-screen shell cannot start and the run falls through to readline, the `finally` still awaits `sessionSync.flush(3000)` before the readline interface is created; `flush` calls `requestDrain` at once, so entries an earlier process left are uploaded, for every project in the outbox, before the prompt appears. On an install without the optional renderer that is every start. (b) A `--print` run starts the same sender; its own turns are not recorded, but the start drain and the exit flush still upload other sessions' due entries and hold the one-shot's exit up to 3 s. The comment at the start site says the sender \"ignores every run that is not interactive\", which is true of recording only.",
+      "impact": "Start-up of the fallback shell and exit of scripted `keryx shell --print` calls can wait up to 3 s on a slow Hub, in `auto` checkouts with due entries. On base neither path made a request.",
+      "suggested_fix": "Skip the flush when `fallsThroughToReadline` is true (the readline `finally` flushes at the real exit), and start the sender inert, or without the start drain and exit flush, when the run is not interactive.",
+      "evidence": "consumer-trace, read not run: src/session/sync/sender.ts `flush` -> `settle` -> `requestDrain` -> `drainOnce` iterates `listOutboxEntries(this.deps.dataDir).entries` with no project or run-kind filter; `onSignal` is the only place `runKind` is checked. shell.ts: the sender is started before the surface is chosen, and the readline `finally` flushes for `--print` too (test `readline shell, one prompt` pins exactly that).",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "performance",
+      "evidence_kind": "consumer-trace",
+      "dedupe_key": "session-sync-flush-on-non-exit-paths"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/commands/sessions.ts",
+      "line": null,
+      "quote": "pad(sync.state === \"none\" ? \"\" : sync.state, 10) +",
+      "problem": "`keryx sessions list` now puts a 10-column SYNC cell between MODEL and TITLE in every row. The title used to start at column 69 and now starts at column 79, for every user, including the default (sync off, cell always blank). A reader of the table by column offset breaks the way the repository's own test did (`line.slice(69)` had to become `line.slice(79)`).",
+      "impact": "On an 80-column terminal the title wraps after one character instead of eleven, and any script cutting the table by position reads the wrong field. `--json` is unaffected (a key was added).",
+      "suggested_fix": "Put SYNC after TITLE is not possible for a free-width last column, so either print the column only when at least one listed session has a state other than `none`, or narrow it and keep the trouble line as the detail.",
+      "evidence": "base-diff: base header `pad(\"ID\", 10) + pad(\"UPDATED\", 22) + pad(\"MSGS\", 6) + pad(\"LIVE\", 7) + pad(\"MODEL\", 24) + \"TITLE\"`, head adds `pad(\"SYNC\", 10)`; sessions.fork.test.ts changed 69 to 79 in the same diff. No other parser of the table was found in src, apps or scripts (`keryx ctx rg \"sessions list\"`).",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "default-change",
+      "evidence_kind": "base-diff",
+      "dedupe_key": "sessions-list-sync-column-width"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "const SESSION_SYNC_EXIT_FLUSH_MS = 3_000;",
+      "problem": "The exit flush deadline is declared twice: here as a private constant and in src/commands/shell.ts as the exported `SESSION_SYNC_EXIT_FLUSH_MS`, with two doc comments. acp.ts already imports from `./shell`. Only the shell copy is pinned by a test.",
+      "impact": "A change of the deadline in one place leaves the agent server on the old value with nothing failing.",
+      "suggested_fix": "Import the exported constant from `./shell` (or move it beside the sender and import it in both).",
+      "evidence": "base-diff: both declarations are added by this slice; `import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup, withSavedBaseUrls } from \"./shell\";` is already in acp.ts.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff",
+      "dedupe_key": "session-sync-exit-flush-constant-duplicated"
+    }
+  ],
+  "follow_ups": [
+    "Run `keryx sessions sync` through the real CLI entry point at the head to observe F-001's refusal (not run here: exec budget 0)."
+  ],
+  "stats": { "blocker": 1, "major": 0, "minor": 4, "info": 0 }
+}
+```
+
+## Summary
+
+- **F-001 (blocker)**: `keryx sessions sync` is refused by the CLI router, because `sync` was not added to the `sessions` / `session` entries in `src/lib/group-subcommands.ts`. The dispatch test calls `sessionsCommand` below the router and cannot see it. Read, not run.
+- **F-002 (minor)**: the exit flush runs before review-agent, lease and MCP cleanup on the full-screen exit and before the job sweep and MCP close on the signal path.
+- **F-003 (minor)**: the flush and drain also run on the readline fall-through (before the prompt) and in `--print` runs.
+- **F-004 (minor)**: the SYNC column takes ten title columns from every listing, blank by default.
+- **F-005 (minor)**: `SESSION_SYNC_EXIT_FLUSH_MS` is declared in both `acp.ts` and `shell.ts`.
+
+Not verified: nothing was executed; the consumer cap dropped 127 of 167 consumers and none of those were traced; the protocol.ts importers among the listed 40 were not opened individually; the desktop reducer's handling of an unknown update was read at head only. The untested `keryx acp` sender wiring is disclosed in the PR description and not filed.
+
+Verified clean: `sessions list` from a subdirectory (root resolved in `sessionDir`), per-turn cost in an unconnected checkout (one failed file read), `onReplied` on an error reply, an older desktop client receiving `_keryx/session_sync`, `keryx hub session-sync` reachability, no subscription in the editor profile.
+
+Routing audit: graph_used: no; wiki_used: no (not-relevant); ctx_used: yes; raw_rg_used: no.

@@ -7,7 +7,7 @@ import { redactSensitiveText } from "../../security/redact";
 import { readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";
 import { persistHistory } from "../store";
-import { EMPTY_PREFIX_DIGEST, canonicalLine, decideArchiveUpload, prefixDigest } from "./canonical";
+import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, contextDigest, decideArchiveUpload, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession, type SyncFixtureSession } from "./fixture.test-support";
 import { collectCheckoutGitState } from "./git-state";
 import {
@@ -264,7 +264,7 @@ describe("serializeSessionForUpload on the fixture session", () => {
 
     expect(upload.archive.canonical).toEqual(upload.archive.lines.map(canonicalLine));
     expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
-    expect(upload.context.digest).toBe(prefixDigest(upload.context.lines.map(canonicalLine)));
+    expect(upload.context.digest).toBe(contextDigest(upload.context.lines.map(canonicalLine)));
     expect(upload.context.digest).not.toBe(upload.archive.prefixDigest);
     expect(upload.archive.canonical.every((line) => !line.includes('"ts"'))).toBe(true);
   });
@@ -358,7 +358,7 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     const upload = serializeSessionForUpload(plainSession({}));
 
     expect(upload.archive).toEqual({ lines: [], canonical: [], prefixDigest: EMPTY_PREFIX_DIGEST });
-    expect(upload.context).toEqual({ lines: [], digest: EMPTY_PREFIX_DIGEST });
+    expect(upload.context).toEqual({ lines: [], digest: EMPTY_CONTEXT_DIGEST });
     expect(upload.summary).toEqual({ title: "Untitled", messageCount: 0, archiveMessageCount: 0, compactCount: 0 });
     expect(upload.skippedLines).toBe(0);
     expect(upload.withheldLines).toBe(0);
@@ -399,7 +399,8 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
       expect({ name, archive: upload.archive.lines }).toEqual({ name, archive: upload.context.lines });
       expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["one", "two"]);
       expect(upload.archive.canonical).toEqual(upload.context.lines.map(canonicalLine));
-      expect(upload.archive.prefixDigest).toBe(upload.context.digest);
+      expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
+      expect(upload.context.digest).toBe(contextDigest(upload.archive.canonical));
       // The context's lines are read once: nothing of it is counted twice.
       expect({ name, skipped: upload.skippedLines }).toEqual({ name, skipped });
     }

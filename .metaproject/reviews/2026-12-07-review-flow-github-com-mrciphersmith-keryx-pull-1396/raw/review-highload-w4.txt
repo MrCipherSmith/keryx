@@ -1,0 +1,56 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+{
+  "reviewer": "review-highload",
+  "status": "DONE_WITH_CONCERNS",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/hub/connector.ts",
+      "quote": "await this.saveBinding({ ...binding, lastRevisionId: revision.id });",
+      "title": "Stale read-modify-write of hub.json can undo a session-sync mode change (turn-off reverted to auto)",
+      "pattern": "Concurrency A — read-modify-write on a shared state file, no lock",
+      "failure_mode": "submit() reads the binding at its start, makes several Hub requests, then writes {...binding, lastRevisionId}. pull --apply does the same with lastAppliedRevisionId. If another session or terminal on the same checkout runs `keryx hub session-sync off` (setSessionSyncMode: read, spread, saveBinding) while a submit or pull is in flight, the later save writes the old sessionSync back. Before this change the lost field was bookkeeping; now it is the user's privacy switch: a user who turned sync off is silently put back to auto/manual and history keeps uploading. setSessionSyncMode itself has the same unserialised read-modify-write against connect/submit/pull. The window is the Hub round-trip time (up to the 30 s per-request timeout), and several sessions per checkout is the stated usage.",
+      "suggested_fix": "Serialise binding mutations with a lock (reuse acquireContextLock on a binding lock path) and make every save re-read the binding under the lock and patch only its own field (updateBinding(patch)), instead of writing a snapshot taken before network I/O. At minimum, submit/pull should patch lastRevisionId/lastAppliedRevisionId onto a fresh read.",
+      "class_scope": {
+        "sites": ["src/hub/connector.ts:171 (setSessionSyncMode)", "src/hub/connector.ts:236 (connect)", "src/hub/connector.ts:450 (submit)", "src/hub/connector.ts:630 (pull apply)"],
+        "enumeration_method": "keryx ctx rg --all for saveBinding in src/hub/connector.ts: 4 callers, all write a binding snapshot read earlier; none takes a lock; submit and pull hold the snapshot across Hub requests"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/hub/connector.ts",
+      "quote": "await atomic(this.trustedBindingPath, binding);",
+      "title": "The two binding copies are written one after the other, not atomically together",
+      "pattern": "Concurrency A — two-file update",
+      "failure_mode": "A crash or a concurrent writer between the two renames leaves the trusted copy and the .metaproject/hub.json mirror with different sessionSync values. The trusted copy is the one read (binding()), so the effect is limited to the mirror showing a stale mode; no wrong upload follows from it.",
+      "suggested_fix": "Document that the trusted copy is authoritative, or write the mirror first and the trusted copy last so the authoritative one is always the newer."
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/hub/session-sync-mode.test.ts",
+      "quote": "process.chdir(current.cwd);",
+      "title": "Tests mutate process-global cwd, env and console.log",
+      "pattern": "Part 0 — shared process state",
+      "failure_mode": "No concrete trigger: beforeEach/afterEach restore the values and tests in a file run sequentially; a future concurrent test mode would race. Noted only.",
+      "suggested_fix": "None needed now."
+    }
+  ]
+}
+
+## High-Load Review
+Scope: PR 1396, base 9f6f352d, head 9870d1f3, slice-05 only (client-command.ts, connector.ts session-sync mode, digest vector fixture and test, session-sync-mode test, test-preload). Load profile: not provided; trigger used is several sessions sharing one checkout and one binding file. Callers of saveBinding enumerated with keryx ctx rg. Tests not run (read-only).
+
+Summary: The mode plumbing is small and fails closed on read. The one concurrency concern is the unserialised read-modify-write of the binding, which now carries a privacy switch. Stats: blocker 0 | major 1 | minor 1 | info 1.
+
+Findings
+- CLI / Multi-Session: F-001 (major), F-002 (minor), F-003 (info)
+- Concurrency & Races: see F-001
+- Resources, Caching, Lock Contention, Async/Queues, Retry/Timeout, Idempotency: None detected.
+
+Clean Areas: B, C, D, E, F, G. The sender, outbox and uploader are not in this slice, so their drain and retry behaviour was not reviewed here.

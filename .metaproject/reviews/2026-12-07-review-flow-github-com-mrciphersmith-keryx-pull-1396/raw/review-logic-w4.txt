@@ -1,0 +1,24 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Wave 4 (slice-04): no logic defect found in the ACP sync indicator, the sessions list/sync commands, or the shell/acp sender lifecycle.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 },
+  "slices": ["slice-04"]
+}
+
+Summary
+
+I read slice-04 in full and checked the surrounding code it depends on (src/session/sync/status.ts, makeSignalShutdown, sessionDir, the sender's timers). No finding.
+
+Checked and found sound:
+- ACP: the update is advertised and sent in the shell profile only. The subscription is created at connection start and removed in the `finally`. `send` is gated on `!stopping`. A load re-sends the state after the reply, for held and not-held sessions, and does nothing for a session released in between. A change for a session this connection does not hold is dropped, and a later load re-derives it from disk.
+- Status feed dedupe is per (state, reason), so one notification per change; live updates and resends build their message differently by design (`sessionSyncStatusLine` vs `sessionSyncStatusText`).
+- Shell: `fallsThroughToReadline` correctly separates the TUI-returned/threw case (flush then stop) from the fall-through to readline (flush only, readline's own finally stops). The signal path flushes after the finalizer and also when the finalizer fails, and its failure still reaches `failed` in `makeSignalShutdown`. The 3 s flush fits inside the shutdown's 10 s cleanup bound, and the sender's timers are `unref`'d, so an early return before the flush cannot hold the process.
+- `keryx sessions sync`: refusal order (unreadable binding, not connected, off), exit codes, the bare command (queued sessions of this project only) versus an id (any session, `retryStopped`), and the token never printed (only the variable name).
+- `keryx sessions list`: SYNC column width (10) against the longest state ("retrying"), the `sync: null` JSON form for "none", and the fork test's title offset (79 = 69 + 10).
+
+Not verified (no execution allowed): the unawaited `expect(...).rejects` calls in src/commands/shell-session-sync.test.ts ("a failing finalizer still flushes") expect the order finalizer, flush, finalizer, flush, which holds only if Bun's `rejects` waits synchronously for the promise; with a plain un-awaited promise the order would be finalizer, finalizer, flush, flush. The brief says tests had not finished, so I could not confirm this; I did not report it as a finding.

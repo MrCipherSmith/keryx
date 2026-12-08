@@ -1,0 +1,27 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-logic","status":"DONE","findings":[],"slices":["slice-03"]}
+
+## Logic Review (wave 3, slice-03)
+
+### Summary
+Slice 3 holds the flow's machine-written resolved JSON files (T6-T11), the desktop client reaction (`sessionSync.ts`, `SessionSyncStatus.tsx`, reducer, SessionView, styles, tests) and docs (CLI reference, user guide, spec/protocol/plan notes, mkdocs/index). No logic defect found.
+
+### What was checked
+- Desktop reducer: the `SESSION_SYNC` case ignores updates when the session is not held, ignores unknown or malformed states (`STATES.find` also rejects inherited names such as `toString`), and returns `false` for an unchanged report, so no spurious re-render. `releaseConversation` clears `sessionSync`, and `shownView` copies it only when present, so one session's state never leaks into another.
+- Wire contract: `KERYX_SESSION_SYNC_UPDATE = "_keryx/session_sync"` in `src/acp/protocol.ts:924`; the server sends `{ sessionUpdate, sessionSync }` (`src/acp/server.ts:632`) and resends after `session/load` (server.ts:3592, 3634). The `src/acp/session-sync-status.ts` wire shape (`state`, `reason?`, `message?`) matches what `readSessionSyncState` reads. The extension is listed in `src/acp/profile.ts:141`, which is what `supportsSessionSync` tests.
+- `resend` sends nothing for state `none`; the desktop shows nothing for `none`, so the two agree.
+- The title bar draws the indicator only when `visible && !host && ready` and the extension is present; the test covers remote host, missing extension and missing report.
+- Docs against code: the `sessions sync --json` shape `{schemaVersion, project, mode, results, refusal?}` and the exit rule (1 on refusal or any non-synced outcome) match `src/commands/sessions-sync.ts:136-150`. Retry numbers (5 s start, 15 min cap, 5 attempts to `failing`) are the same in the guide, the CLI reference and spec 7.1. The new Client note in protocol.md matches the Hub's order of checks (limits before expectations) already stated in the same file.
+- Flow resolved JSON files are machine inputs with no secret or personal data; nothing to report.
+
+### Not verified
+- The behaviour claims in the guide and spec 7.1 about the uploader, the sender and the outbox (blocked/stopped reasons, shell notice lines) belong to other slices and were not checked here.
+- The round's tests were not run (exec budget 0).
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 0  |  info: 0
+
+Routing: graph_used no (not-relevant: small desktop slice, contract checked by direct search), wiki_used no (not-relevant), ctx_used yes, raw_rg_used no.
