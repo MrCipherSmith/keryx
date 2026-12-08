@@ -34,3 +34,15 @@
 - T8 concerns kept open: plain rendering mode shows the Markdown link text as is; a Hub base path with brackets or quotes gives no link (deliberate).
 - T8 added beyond the brief: a different session taking over a topic name drops the previous link; the validator also refuses characters that could close the Markdown link early.
 - T10 (verification, local, head before the review round): whole-project typecheck 0, lint 0, criterion commands green (81 + 12 + 24 + 50 tests, web 21), web bundle check current, native coverage inventory current, related suites 3569 pass / 5 todo / 0 fail over 277 files.
+- 2026-12-08T07:40:00.768Z - task-done: T10: Whole-project typecheck, lint, related tests, web bundle check, native coverage inventory
+
+## Review round 1 and fix round (PR 1403)
+
+Round 1: twelve reviewer roles, 32 result files, no blocker and no major. Fix round on the minors that bore on claims or on operator-visible behaviour; an independent delta review of the fix range by three reviewers that wrote none of it found no blocker and no major.
+
+Corrections to the frozen criteria, recorded here because the criteria file is frozen:
+
+- AC7 (package AC-32): its verify command runs only `live-share-library.http.test.ts`, which uses hand-built requests. The proof now also rests on `src/session/sync/live-share.network.test.ts` (real sync upload client and real live share against a Hub in the test process). Not run: an interactive shell process, the upload-after-a-turn chain, a deployed Hub.
+- AC8: the control is now labelled "Open in session library".
+- AC9: the listed tests inject fakes and do not pass through the desktop server's wiring lines. `src/acp/hub-share-stored-copy.network.test.ts` and `src/acp/telegram-hub-link.network.test.ts` do. The two wiring lines of the terminal shell in `src/tui/tui-shell.ts` are run by no behaviour test: that part of AC9 is NOT proven.
+- The round's recorded test run (`research-evidence/verify-tests-to-run-1.txt`) was built from the code graph and ran none of this PR's own test files; they were run separately (`research-evidence/pr-own-tests-1.txt`).

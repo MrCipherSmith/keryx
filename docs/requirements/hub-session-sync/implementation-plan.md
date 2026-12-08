@@ -18,7 +18,9 @@ commands. AC-32 is not proven in P4b: the library reads a stored session
 independently of live shares, the end-to-end case (a real shell live-sharing
 with sync on, then ending) was not run, and the link from a live shell to its
 stored session is left to the phase that gives a live share a Hub session
-identifier; P6b gave it one and proves AC-32. See specification section 7.2.
+identifier; P6b gave it one and proves AC-32 by tests that run the real sync
+and live-share clients against a Hub in the test process, still without an
+interactive shell process. See specification sections 7.2 and 9.3.
 
 Phase P6b (Telegram links to the session on the Hub) is implemented in a pull
 request into the package branch; it is not merged and not released. It delivers

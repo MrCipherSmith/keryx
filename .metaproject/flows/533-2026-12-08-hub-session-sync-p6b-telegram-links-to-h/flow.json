@@ -11,7 +11,7 @@
   "title": "Hub session sync P6b: Telegram links to Hub sessions and the live-share link to the stored session (AC-25, AC-32)",
   "status": "in-progress",
   "createdAt": "2026-12-08T06:40:50.418Z",
-  "updatedAt": "2026-12-08T07:26:20.690Z",
+  "updatedAt": "2026-12-08T07:40:00.768Z",
   "source": {
     "type": "description",
     "ref": null
@@ -203,7 +203,7 @@
       "id": "T10",
       "title": "Whole-project typecheck, lint, related tests, web bundle check, native coverage inventory",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T7",
@@ -221,7 +221,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T11",
@@ -358,6 +359,11 @@
       "at": "2026-12-08T07:26:20.690Z",
       "event": "task-attempt",
       "detail": "T10: started (attempt 1) — 533-T10"
+    },
+    {
+      "at": "2026-12-08T07:40:00.768Z",
+      "event": "task-done",
+      "detail": "T10: Whole-project typecheck, lint, related tests, web bundle check, native coverage inventory"
     }
   ],
   "acKinds": {

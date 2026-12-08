@@ -666,7 +666,8 @@ AC-32. What was built:
   share's own registration (the two addresses are compared in normalised form,
   so letter case of the host, an explicit default port and a trailing slash do
   not matter); an identifier a Hub rejected with 400 is not sent again during
-  that share, while a different identifier later is tried. The copy is read from the session directory by one
+  that share, while a different identifier later is tried (after 64 refused
+  identifiers in one share none is reported any more). The copy is read from the session directory by one
   helper (`src/session/sync/stored-copy.ts`), which returns nothing for a
   session without sync state or whose copy the Hub deleted.
 - The Hub keeps the identifier on the live shell record and returns it on a
@@ -692,15 +693,15 @@ AC-32. What was built:
   a stored link in place (an older shell). The serve does not trust the shell:
   it keeps only an address of exactly the library shape (http(s), no user info
   and no fragment, the query exactly `project`, `view=library` and `synced`,
-  each once, at most 2048 characters, with a path and query the project's
-  redactor leaves unchanged) and treats anything else as none
+  each once, at most 2048 characters, and a link the project's redactor leaves
+  unchanged, a numeric host aside) and treats anything else as none
   (`parseHubLink` in `src/remote/protocol.ts`, applied again when the registry
   is loaded from disk). The link is kept on the session record, so a restarted
   serve does not announce it a second time.
 - Messages that carry it (`src/remote/hub.ts`). When the link first appears or
   changes, the serve sends one note, "Session history on the Hub:" followed by
-  the link; when it is already known at registration, the opening note carries
-  it instead. The status notes the serve writes to that session's topic end
+  the link, unless a status note written at the same moment (opening, attached,
+  available again) already carries it; then that note is the only message. The status notes the serve writes to that session's topic end
   with the line `[Open on the Hub](<address>)`: remote control on, attached,
   available again, unavailable and archived. The other status note, the
   overflow of undelivered lines, does not carry it. Replies, approval cards,
@@ -721,8 +722,16 @@ AC-32. What was built:
   sync upload client uploads a session, the live-share client shares it with
   the stored copy read from the session directory, the share ends, and the
   transcript is read through the library routes by an allowed reader while
-  another member gets 404. Both run one Hub in the test process on loopback;
-  an interactive shell process was not started for either.
+  another member gets 404. Both run one Hub inside the test process. In the
+  first every request is an in-process call. In the second the upload and the
+  live-share polls cross loopback HTTP, and the reads of the web reader are
+  in-process calls. Neither starts an interactive shell process, and the
+  second calls the upload once by hand before the share: the chain from sync
+  being on to an upload after a turn is not part of it, and the machine side
+  of the Hub connection is driven by the test. The two wiring lines of the
+  desktop server are run by `src/acp/hub-share-stored-copy.network.test.ts`
+  and `src/acp/telegram-hub-link.network.test.ts`; the matching two lines of
+  the terminal shell (`src/tui/tui-shell.ts`) are run by no behaviour test.
 
 Decisions taken where the specification was silent (P6b).
 
