@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
 import { App, queryClient } from "../src/app/App";
 import { navigate } from "../src/app/navigation";
-import { parseCssRules } from "./css-rules";
+import { parseCssRules, selectorAlternatives } from "./css-rules";
 import libraryEn from "../src/i18n/library.en";
 import libraryRu from "../src/i18n/library.ru";
 import { formatDate } from "../src/i18n/format";
 import { resetClient } from "../src/api/client";
+import { libraryKeys } from "../src/features/session-library/api";
 import {
   colleague,
   deferred,
@@ -217,6 +218,7 @@ describe("session library: the list", () => {
     hub.intercept = () => gate.promise;
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const page = mountLibrary(owner);
+    await waitFor(() => expect(hub.count("GET", /synced-sessions\?/)).toBe(1));
     page.view.unmount();
     await act(async () => gate.release(reply({ sessions: [mine] })));
     expect(document.body.textContent).not.toContain("Refactor the parser");
@@ -236,7 +238,48 @@ describe("session library: the list", () => {
     await waitFor(() => expect(document.activeElement).toBe(back));
   });
 
-  test("a session the Hub returns on two pages is shown once, where it first appeared", async () => {
+  test("leaving an open session through the location, as the browser's Back does, returns focus to that row too", async () => {
+    fakeHub({ sessions: [theirs, mine] });
+    const page = mountLibrary(owner);
+    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
+    await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
+    page.navigate({ syncedSessionId: undefined });
+    const back = await screen.findByRole("button", { name: "Refactor the parser" });
+    await waitFor(() => expect(document.activeElement).toBe(back));
+  });
+
+  test("going back from a session whose row is not loaded takes focus nowhere when that row arrives later", async () => {
+    fakeHub({ sessions: [session("a"), session("b"), session("c"), session("d"), session("e")], listPage: 2 });
+    mountLibrary(owner, { syncedSessionId: "c" });
+    await screen.findByRole("heading", { level: 1, name: "Session c" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
+    await screen.findByTestId("synced-session-b");
+    expect(screen.queryByTestId("synced-session-c")).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "Show more" });
+    // A real click focuses the button; jsdom's synthetic one does not.
+    more.focus();
+    fireEvent.click(more);
+    const late = within(await screen.findByTestId("synced-session-c")).getByRole("button", { name: "Session c" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled());
+    expect(document.activeElement).not.toBe(late);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show more" }));
+  });
+
+  test("going back before the list has loaded focuses the row once the first page brings it", async () => {
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    const gate = deferred();
+    hub.intercept = (call) => (/synced-sessions\?/.test(call.url) ? gate.promise : undefined);
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
+    await waitFor(() => expect(hub.count("GET", /synced-sessions\?/)).toBe(1));
+    hub.intercept = undefined;
+    await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
+    const back = await screen.findByRole("button", { name: "Refactor the parser" });
+    await waitFor(() => expect(document.activeElement).toBe(back));
+  });
+
+  test("a row repeated on a later page does not give the list a duplicate key: one row per session, where it first appeared", async () => {
     const hub = fakeHub({ sessions: [session("a"), session("b")], listPage: 2 });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     hub.intercept = (call) => {
@@ -271,6 +314,12 @@ describe("session library: owner controls", () => {
     const own = mountLibrary(owner, { syncedSessionId: "s-mine" });
     await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
     expect(await screen.findByRole("group", { name: "Who can read this session" })).toBeInTheDocument();
+    // The question the two buttons answer is on the page, and it is what names the group.
+    const label = screen.getByText("Who can read this session");
+    expect(label.id).not.toBe("");
+    expect(group()).toHaveAttribute("aria-labelledby", label.id);
+    expect(group()).not.toHaveAttribute("aria-label");
+    expect(group().parentElement).toContainElement(label);
     expect(screen.getByRole("button", { name: "Delete from the Hub" })).toBeInTheDocument();
     own.view.unmount();
 
@@ -291,8 +340,9 @@ describe("session library: owner controls", () => {
   test("the controls are absent while the session is loading", async () => {
     const hub = fakeHub({ sessions: [mine] });
     const gate = deferred();
-    hub.intercept = () => gate.promise;
+    hub.intercept = (call) => (/synced-sessions\/s-mine$/.test(call.url) ? gate.promise : undefined);
     mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await waitFor(() => expect(hub.count("GET", /synced-sessions\/s-mine$/)).toBe(1));
     expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
     await act(async () => gate.release(reply({ session: mine })));
@@ -357,32 +407,160 @@ describe("session library: owner controls", () => {
     expect(hub.count("POST", /visibility/)).toBe(0);
   });
 
-  for (const [code, status, message] of [
-    ["not-owner", 403, /Only the owner of a session can change it\. \(not-owner\)/],
-    ["not-found", 404, /not found or is not shared with you\. \(not-found\)/],
-    ["session-deleted", 410, /was deleted from the Hub\. \(session-deleted\)/],
-    ["project-scope-denied", 403, /does not cover this project\. \(project-scope-denied\)/],
-  ] as const)
-    test(`a visibility change refused with ${code} keeps the old value and shows its own message beside the control`, async () => {
-      const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
-      hub.intercept = (call) => (call.method === "POST" ? failure(code, status) : undefined);
-      mountLibrary(owner, { syncedSessionId: "s-mine" });
-      await screen.findByRole("group", { name: "Who can read this session" });
-      // A real click focuses the button; jsdom's synthetic one does not.
-      within(group()).getByRole("button", { name: "Only me" }).focus();
-      fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
-      const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toMatch(/^The visibility could not be changed\./);
-      expect(alert.textContent).toMatch(message);
-      expect(alert.textContent).not.toMatch(/did not confirm/);
-      expect(group().parentElement).toContainElement(alert);
-      expect(pressed("Project")).toBe("true");
-      expect(within(group()).getByRole("button", { name: "Only me" })).toBeEnabled();
-      expect(screen.getByTestId("synced-session-announcer").textContent).toBe("");
-      await waitFor(() =>
-        expect(document.activeElement).toBe(within(group()).getByRole("button", { name: "Only me" })),
-      );
-    });
+  const projectVisible = () => session("s-mine", { title: "Refactor the parser", visibility: "project" });
+  /** Presses "Only me" as a person does: a real click focuses the button; jsdom's synthetic one does not. */
+  const pressOnlyMe = () => {
+    within(group()).getByRole("button", { name: "Only me" }).focus();
+    fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
+  };
+  const sessionRead = /synced-sessions\/s-mine$/;
+
+  test("a visibility change refused with not-owner keeps the old value and shows its own message beside the control", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()] });
+    hub.intercept = (call) => (call.method === "POST" ? failure("not-owner", 403) : undefined);
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    pressOnlyMe();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^The visibility could not be changed\./);
+    expect(alert.textContent).toMatch(/Only the owner of a session can change it\. \(not-owner\)/);
+    expect(alert.textContent).not.toMatch(/did not confirm/);
+    expect(group().parentElement).toContainElement(alert);
+    expect(pressed("Project")).toBe("true");
+    expect(within(group()).getByRole("button", { name: "Only me" })).toBeEnabled();
+    expect(screen.getByTestId("synced-session-announcer").textContent).toBe("");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(group()).getByRole("button", { name: "Only me" })),
+    );
+  });
+
+  test("a visibility change refused because access to the project ended keeps what is shown, with the refusal beside the control and on the re-read", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()] });
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    hub.refusal = { code: "project-scope-denied", status: 403 };
+    pressOnlyMe();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^The visibility could not be changed\..*does not cover this project\. \(project-scope-denied\)/);
+    expect(alert.textContent).not.toMatch(/did not confirm/);
+    expect(await screen.findByText(/The session could not be loaded\..*\(project-scope-denied\)/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
+    expect(pressed("Project")).toBe("true");
+    expect(within(group()).getByRole("button", { name: "Only me" })).toBeEnabled();
+    expect(hub.sessions[0]!.visibility).toBe("project");
+  });
+
+  test("a visibility change on a session deleted meanwhile says so beside the control, and the re-read shows the deleted state with no control", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()] });
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    // The Hub's retention rule removes the session while the page is open.
+    hub.sessions = [];
+    hub.tombstones = [{ id: "s-mine", projectId: "p1", ownerId: owner.id, deleted: true, deletedAt: "2026-12-06T07:00:00.000Z", deletedBy: "retention" }];
+    const gate = deferred();
+    hub.intercept = (call) => (call.method === "GET" && sessionRead.test(call.url) ? gate.promise : undefined);
+    pressOnlyMe();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^The visibility could not be changed\..*was deleted from the Hub\. \(session-deleted\)/);
+    expect(alert.textContent).not.toMatch(/did not confirm/);
+    hub.intercept = undefined;
+    await act(async () => gate.release(hub.answer(hub.calls.filter((call) => sessionRead.test(call.url)).at(-1)!)));
+    expect(await screen.findByText(/^The Hub's retention rule deleted this session on /)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Delete|Only me|^Project$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
+  });
+
+  test("a visibility change on a session the Hub no longer has says so beside the control, and the re-read leaves nothing of the session on the page", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()], lines: { "s-mine": [{ role: "user", content: "A stored line" }] } });
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    await screen.findByText("A stored line");
+    hub.sessions = [];
+    const gate = deferred();
+    hub.intercept = (call) => (call.method === "GET" && sessionRead.test(call.url) ? gate.promise : undefined);
+    pressOnlyMe();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^The visibility could not be changed\..*not found or is not shared with you\. \(not-found\)/);
+    expect(alert.textContent).not.toMatch(/did not confirm/);
+    hub.intercept = undefined;
+    await act(async () => gate.release(hub.answer(hub.calls.filter((call) => sessionRead.test(call.url)).at(-1)!)));
+    // Anchored: the alert beside the control quotes the same sentence, and it leaves with the controls.
+    expect(await screen.findByText(/^This session was not found or is not shared with you\./)).toBeInTheDocument();
+    expect(screen.queryByText(/The visibility could not be changed/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Refactor the parser" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Owner: /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Delete|Only me|^Project$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
+    expect(screen.queryByText("A stored line")).not.toBeInTheDocument();
+  });
+
+  test("a visibility change the Hub failed to answer (5xx) says the result is unknown", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()] });
+    hub.intercept = (call) => (call.method === "POST" ? failure("internal-error", 500) : undefined);
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    pressOnlyMe();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^The visibility could not be changed\..*\(internal-error\)/);
+    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
+    expect(pressed("Project")).toBe("true");
+  });
+
+  test("a confirmed visibility change is not undone by an older re-read that answers after it", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()] });
+    const page = mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    const before = hub.sessions[0]!;
+    const reads = hub.count("GET", sessionRead);
+    const held = deferred();
+    let lost = false;
+    hub.intercept = (call) => {
+      if (call.method === "POST" && !lost) {
+        lost = true;
+        throw new TypeError("network down");
+      }
+      return call.method === "GET" && sessionRead.test(call.url) ? held.promise : undefined;
+    };
+    // The first change is lost in transit; its re-read is sent and stays unanswered.
+    pressOnlyMe();
+    await screen.findByRole("alert");
+    await waitFor(() => expect(hub.count("GET", sessionRead)).toBe(reads + 1));
+    // The second change is confirmed by the Hub.
+    pressOnlyMe();
+    await waitFor(() => expect(pressed("Only me")).toBe("true"));
+    expect(hub.sessions[0]!.visibility).toBe("private");
+    // The held read now answers with what the Hub had before the confirmed change.
+    const late = reply({ session: before });
+    const body = vi.spyOn(late, "json");
+    await act(async () => held.release(late));
+    // The late answer was read to its end and no read of the session is left running: whatever it could write, it wrote.
+    await waitFor(() => expect(body).toHaveBeenCalled());
+    await act(async () => void (await body.mock.results[0]!.value));
+    await waitFor(() => expect(page.client.isFetching({ queryKey: libraryKeys.session(1, "p1", "s-mine") })).toBe(0));
+    expect(pressed("Only me")).toBe("true");
+    expect(pressed("Project")).toBe("false");
+    expect(screen.getByText("Private")).toBeInTheDocument();
+  });
+
+  test("a confirmation that lands after the person moved to another control does not pull focus back", async () => {
+    const hub = fakeHub({ sessions: [projectVisible()] });
+    mountLibrary(owner, { syncedSessionId: "s-mine" });
+    await screen.findByRole("group", { name: "Who can read this session" });
+    const gate = deferred();
+    hub.intercept = (call) => (call.method === "POST" ? gate.promise : undefined);
+    pressOnlyMe();
+    await waitFor(() => expect(hub.count("POST", /visibility/)).toBe(1));
+    const elsewhere = screen.getByRole("button", { name: "Back to the session library" });
+    elsewhere.focus();
+    hub.intercept = undefined;
+    await act(async () => gate.release(hub.answer(hub.calls.find((call) => call.method === "POST")!)));
+    await waitFor(() => expect(pressed("Only me")).toBe("true"));
+    expect(screen.getByTestId("synced-session-announcer").textContent).toBe("Only you can read “Refactor the parser” now.");
+    expect(document.activeElement).toBe(elsewhere);
+  });
 
   test("a visibility reply lost in transit releases the control, says the result is unknown and re-reads the session", async () => {
     const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
@@ -465,6 +643,8 @@ describe("session library: owner controls", () => {
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toMatch(/^The session could not be deleted\./);
       expect(alert.textContent).toMatch(message);
+      // Only a reply the Hub did not definitely refuse leaves the result unknown.
+      expect(/did not confirm the request, so the result is unknown/.test(alert.textContent ?? "")).toBe(status >= 500);
       expect(page.location().syncedSessionId).toBe("s-mine");
       expect(screen.getByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
       expect(await screen.findByText("Keep this line")).toBeInTheDocument();
@@ -586,7 +766,10 @@ describe("session library: without a connection", () => {
     await screen.findByRole("heading", { level: 1, name: "Release notes" });
     const backOnline = goOffline(hub);
     fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
-    expect(await screen.findByText(/The sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/The sessions could not be loaded\. The Hub could not be reached\. Check the connection and try again\. \(network-error\)/),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Retry an unchanged operation/);
     expect(screen.queryAllByTestId(/^synced-session-/)).toHaveLength(0);
     expect(hub.count("GET", listReads)).toBe(1);
 
@@ -715,8 +898,14 @@ describe("session library: texts", () => {
       "hub-busy",
       "hub-stopping",
       "internal-error",
+      "network-error",
     ])
       expect(i18n.getResource("en", "library", "errors." + code), code).toEqual(expect.any(String));
+  });
+
+  test("a lost connection reads as a connection problem in both languages, not as an operation to reconcile", () => {
+    expect((libraryEn.errors as Record<string, string>)["network-error"]).toBe("The Hub could not be reached. Check the connection and try again.");
+    expect((libraryRu.errors as Record<string, string>)["network-error"]).toBe("Нет связи с Hub. Проверьте соединение и повторите попытку.");
   });
 });
 
@@ -749,6 +938,50 @@ describe("session library: in the application shell", () => {
     expect(window.location.search).toBe("?project=p1&view=library");
     navigate({ projectId: null, tab: "overview" }, true);
   });
+
+  test("the browser's Back from an open session returns to the list with focus on the row that was open", async () => {
+    queryClient.clear();
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    const answer = hub.answer;
+    hub.intercept = (call) => {
+      if (call.url.endsWith("/hub/v1/session")) return reply({ principal: owner });
+      if (call.url.endsWith("/hub/v1/projects"))
+        return reply({ projects: [{ id: "p1", name: "Project one", description: "", version: 1, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] });
+      return call.url.includes("/synced-sessions") ? answer(call) : failure("not-found", 404);
+    };
+    navigate({ projectId: "p1", tab: "library" }, true);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
+    expect(window.location.search).toBe("?project=p1&view=library&synced=s-mine");
+    await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
+    act(() => window.history.back());
+    await waitFor(() => expect(window.location.search).toBe("?project=p1&view=library"));
+    const back = await screen.findByRole("button", { name: "Refactor the parser" });
+    await waitFor(() => expect(document.activeElement).toBe(back));
+    navigate({ projectId: null, tab: "overview" }, true);
+  });
+
+  test("a delete in the application returns to the list and moves focus to its announcement", async () => {
+    queryClient.clear();
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    const answer = hub.answer;
+    hub.intercept = (call) => {
+      if (call.url.endsWith("/hub/v1/session")) return reply({ principal: owner });
+      if (call.url.endsWith("/hub/v1/projects"))
+        return reply({ projects: [{ id: "p1", name: "Project one", description: "", version: 1, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] });
+      return call.url.includes("/synced-sessions") ? answer(call) : failure("not-found", 404);
+    };
+    navigate({ projectId: "p1", tab: "library" }, true);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(() => expect(window.location.search).toBe("?project=p1&view=library"));
+    await waitFor(() => expect(announcer().textContent).toBe("“Refactor the parser” was deleted from the Hub."));
+    await waitFor(() => expect(document.activeElement).toBe(announcer()));
+    expect(screen.queryByTestId("synced-session-s-mine")).not.toBeInTheDocument();
+    navigate({ projectId: null, tab: "overview" }, true);
+  });
 });
 
 // jsdom applies no stylesheet and has no layout, so this pins the rules the 375 and 320 px browser run measures.
@@ -767,6 +1000,26 @@ describe("session library: the stylesheet", () => {
     expect(declared(".session-library-fold > summary", touch)[0]?.decls.get("min-height")).toBe("44px");
     expect([...new Set(rules.flatMap((rule) => rule.media))]).toEqual([touch]);
     expect(rules.some((rule) => rule.layered)).toBe(false);
+  });
+
+  test("a fold shows whether it is open or closed, and keeps its touch height", () => {
+    const closed = declared(".session-library-fold > summary::before")[0];
+    const opened = declared(".session-library-fold[open] > summary::before")[0];
+    expect(closed?.decls.get("content")).toMatch(/^"\S"/);
+    expect(opened?.decls.get("content")).toMatch(/^"\S"/);
+    expect(opened?.decls.get("content")).not.toBe(closed?.decls.get("content"));
+    expect(declared(".session-library-fold > summary", touch)[0]?.decls.get("min-height")).toBe("44px");
+  });
+
+  test("the visibility chip is ink on the subtle surface, the pair that reaches 4.5:1 in the light theme", () => {
+    const last = (property: string) =>
+      rules
+        .filter((rule) => rule.media.length === 0 && selectorAlternatives(rule.selector).includes(".session-library-visibility"))
+        .map((rule) => rule.decls.get(property))
+        .filter((value) => value !== undefined)
+        .at(-1);
+    expect(last("color")).toBe("var(--hub-ink)");
+    expect(last("background")).toBe("var(--hub-subtle)");
   });
 
   test("long text wraps or scrolls inside its own block, and nothing sets a width a phone cannot give", () => {

@@ -109,7 +109,9 @@ describe('data access statement in the signed-in shell', () => {
     expect(ru.lead).toContain('библиотек');
     expect(ru.statements.syncedStored).toMatch(/шифрован/);
     expect(ru.statements.syncedPrivate).toMatch(/только владелец/);
+    expect(ru.statements.syncedProject).toMatch(/общий токен доступа/);
     expect(ru.statements.syncedProject).toMatch(/агент/);
+    expect(ru.statements.syncedHost).toMatch(/Тот, кто запускает сервер Hub/);
     expect(ru.statements.agents).toMatch(/видимую проекту/);
   });
 

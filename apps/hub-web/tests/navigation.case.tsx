@@ -83,3 +83,9 @@ test('leaving the library tab or changing the project drops the open synced sess
   act(() => resetNavigation());
   expect(window.location.search).toBe('');
 });
+
+test('a synced session id is never put into the address without a project, even on the library tab', () => {
+  expect(window.location.search).toBe('');
+  act(() => navigate({ tab: 'library', syncedSessionId: 'hub-session-1' }));
+  expect(window.location.search).toBe('?view=library');
+});

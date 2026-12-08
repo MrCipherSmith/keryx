@@ -133,7 +133,10 @@ export function OwnerControls({
           {announced === null ? "" : t("visibilityChanged." + announced, { title })}
         </div>
         <section className="session-library-control">
-          <div role="group" aria-label={t("visibilityLabel")} className="session-library-choice">
+          <p id={ids + "-visibility"} className="session-library-label">
+            {t("visibilityLabel")}
+          </p>
+          <div role="group" aria-labelledby={ids + "-visibility"} className="session-library-choice">
             {VISIBILITIES.map((value) => (
               <Button
                 key={value}

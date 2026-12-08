@@ -6,28 +6,31 @@ import { libraryErrorMessage } from "./api";
 import { SessionFacts, sessionTitle } from "./facts";
 import { listedSessions, useFocusAfterRender, useStickyError, useSyncedSessionList } from "./hooks";
 
-/** Where focus goes when the list comes back: the row that was open, or the status region after a delete. */
-export type ListFocus = { row: string } | "announcer" | null;
-
 export function SessionList({
   projectId,
   deletedTitle,
-  initialFocus,
+  focusRow,
   onOpen,
 }: {
   projectId: string;
+  /** The title of the session just deleted: announced in the status region, which then takes focus. */
   deletedTitle: string | null;
-  initialFocus: ListFocus;
+  /** The session that was open before the list came back: its row takes focus. */
+  focusRow: string | null;
   onOpen: (sessionId: string) => void;
 }) {
   const { principal } = useHub();
   const { t, i18n } = useTranslation("library");
   const list = useSyncedSessionList(projectId);
   const { focus, register } = useFocusAfterRender();
-  useEffect(() => {
-    if (initialFocus) focus(initialFocus === "announcer" ? "announcer" : "row:" + initialFocus.row);
-  }, []);
   const sessions = list.data ? listedSessions(list.data.pages) : undefined;
+  const loaded = sessions !== undefined;
+  const focusTarget = deletedTitle !== null ? "announcer" : focusRow !== null ? "row:" + focusRow : null;
+  // Asked when the list comes back and once more when its first page is on the page, never later:
+  // a row that is not among the loaded ones takes no focus when a further page brings it.
+  useEffect(() => {
+    if (focusTarget !== null) focus(focusTarget);
+  }, [focusTarget, loaded]);
   // A failed next page keeps its own message beside the control; this one is for the list as a whole.
   const loadError = useStickyError(list.isFetchNextPageError ? null : list.error, list.isSuccess);
   return (

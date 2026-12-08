@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
 import { resetClient } from "../src/api/client";
 import { useDraftStore } from "../src/state/drafts";
-import { failure, fakeHub, mountLibrary, owner, session } from "./session-library-support";
+import { libraryKeys } from "../src/features/session-library/api";
+import { colleague, failure, fakeHub, mountLibrary, owner, session } from "./session-library-support";
 
 // Values that exist only in the seeded session, so finding one of them anywhere outside memory is a leak.
 const marks = {
@@ -91,6 +92,44 @@ test("a failed load uses no store either, and the address holds nothing of the s
   await screen.findByText(/The transcript could not be loaded/);
   expect(page.location()).toEqual({ projectId: "p1", tab: "library", syncedSessionId: marks.id });
   expect(leaks(JSON.stringify(setItem.mock.calls))).toEqual([]);
+  expect(indexedOpen).not.toHaveBeenCalled();
+  expect(cachesOpen).not.toHaveBeenCalled();
+});
+
+test("after the Hub answers 404 for an open session, nothing of it is kept: not on the page, not in the query cache, not in a browser store", async () => {
+  const setItem = vi.spyOn(Storage.prototype, "setItem");
+  const hub = fakeHub({
+    sessions: [{ ...marked, visibility: "project" }, session("s-other", { title: "Other session" })],
+    lines: {
+      [marks.id]: [
+        { role: "user", content: marks.line },
+        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "read_file", arguments: marks.argument }] },
+      ],
+    },
+  });
+  // A reader who is not the owner: the session is theirs to read only while it is shared with the project.
+  const page = mountLibrary(colleague);
+  fireEvent.click(await screen.findByRole("button", { name: marks.title }));
+  expect(await screen.findByText(marks.line)).toBeInTheDocument();
+  const data = () => JSON.stringify(page.client.getQueryCache().getAll().map((query) => query.state.data));
+  // Before the refusal the cache does hold it, so the empty result below is the removal and not a blind check.
+  expect(leaks(data()).sort()).toEqual(Object.values(marks).sort());
+
+  // The owner makes it private again; the next read of it is refused as not found.
+  hub.sessions = hub.sessions.filter((item) => item.id !== marks.id);
+  hub.intercept = (call) => (/synced-sessions\?/.test(call.url) ? new Promise<Response>(() => undefined) : undefined);
+  await act(() => page.client.invalidateQueries({ queryKey: libraryKeys.session(1, "p1", marks.id) }));
+  expect(await screen.findByText(/This session was not found or is not shared with you\./)).toBeInTheDocument();
+
+  expect(page.client.getQueryData(libraryKeys.session(1, "p1", marks.id))).toBeUndefined();
+  expect(page.client.getQueryData(libraryKeys.archive(1, "p1", marks.id))).toBeUndefined();
+  const list = page.client.getQueryData<{ pages: { sessions: { id: string }[] }[] }>(libraryKeys.list(1, "p1"));
+  expect(list?.pages.flatMap((item) => item.sessions).map((item) => item.id)).toEqual(["s-other"]);
+  expect(leaks(data())).toEqual([]);
+  expect(leaks(document.body.textContent ?? "")).toEqual([]);
+  expect(leaks(JSON.stringify(setItem.mock.calls))).toEqual([]);
+  expect(leaks(JSON.stringify({ ...localStorage }))).toEqual([]);
+  expect(Object.keys({ ...sessionStorage })).toEqual([]);
   expect(indexedOpen).not.toHaveBeenCalled();
   expect(cachesOpen).not.toHaveBeenCalled();
 });

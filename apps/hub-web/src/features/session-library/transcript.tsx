@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Markdown } from "../../components/Markdown";
@@ -6,7 +6,7 @@ import { Button, EmptyState, Notice } from "../../components/ui";
 import { formatDate } from "../../i18n/format";
 import { ChatTranscript, type ChatTranscriptEntry } from "../remote/session-transcript";
 import "../remote/session-workspace.css";
-import { libraryErrorMessage } from "./api";
+import { isMissing, libraryErrorMessage } from "./api";
 import { useSessionArchive, useStickyError } from "./hooks";
 import { toTranscriptEntries, type TranscriptEntry } from "./transcript-model";
 
@@ -90,8 +90,20 @@ function toChatEntry(entry: TranscriptEntry, t: TFunction<"library">, language: 
   };
 }
 
-/** The archive of a synced session as a read-only transcript: no composer, and nothing here changes the history. */
-export function LibraryTranscript({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+/**
+ * The archive of a synced session as a read-only transcript: no composer, and nothing here changes the history.
+ * A 404 of an archive read is the Hub's word that the session is not this reader's to see: it is handed to
+ * `onMissing`, and the lines already loaded are not shown again.
+ */
+export function LibraryTranscript({
+  projectId,
+  sessionId,
+  onMissing,
+}: {
+  projectId: string;
+  sessionId: string;
+  onMissing: (error: unknown) => void;
+}) {
   const { t, i18n } = useTranslation("library");
   const language = i18n.language.startsWith("ru") ? "ru" : "en";
   const { query, reload } = useSessionArchive(projectId, sessionId);
@@ -105,6 +117,11 @@ export function LibraryTranscript({ projectId, sessionId }: { projectId: string;
   );
   const firstError = useStickyError(query.isFetchNextPageError ? null : query.error, query.isSuccess);
   const more = !replaced && query.hasNextPage;
+  const missing = isMissing(query.error);
+  useEffect(() => {
+    if (missing) onMissing(query.error);
+  }, [missing]);
+  if (missing) return null;
   return (
     <section className="session-transcript session-library-transcript" aria-label={t("transcript")}>
       <header className="session-transcript-header">

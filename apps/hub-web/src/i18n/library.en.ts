@@ -92,5 +92,6 @@ export default {
     "hub-busy": "The Hub is busy. Try again in a moment.",
     "hub-stopping": "The Hub is stopping. Try again once it is back.",
     "internal-error": "The Hub failed to answer this request.",
+    "network-error": "The Hub could not be reached. Check the connection and try again.",
   },
 } as const;

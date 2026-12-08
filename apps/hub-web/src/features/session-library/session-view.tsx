@@ -61,7 +61,7 @@ export function SyncedSessionView({
       {error != null ? (
         <Notice tone="error">
           {isMissing(error) ? t("missing") : t("sessionLoadFailed") + " " + libraryErrorMessage(error)}{" "}
-          <Button variant="secondary" disabled={read.isFetching} onClick={() => void read.refetch()}>
+          <Button variant="secondary" disabled={read.isFetching} onClick={read.retry}>
             {i18n.t("retry", { ns: "common" })}
           </Button>
         </Notice>
@@ -76,7 +76,7 @@ export function SyncedSessionView({
           {live.ownerId === principal.id ? (
             <OwnerControls projectId={projectId} session={live} title={title} onDeleted={() => onDeleted(title)} />
           ) : null}
-          <LibraryTranscript projectId={projectId} sessionId={sessionId} />
+          <LibraryTranscript projectId={projectId} sessionId={sessionId} onMissing={read.refuse} />
         </>
       ) : null}
     </div>

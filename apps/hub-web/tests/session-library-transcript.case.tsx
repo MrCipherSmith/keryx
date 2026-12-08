@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
 import { formatDate } from "../src/i18n/format";
 import { resetClient } from "../src/api/client";
+import { libraryKeys } from "../src/features/session-library/api";
 import { toTranscriptEntries } from "../src/features/session-library/transcript-model";
 import type { SessionLine } from "../../../src/hub/session-sync/contract";
 import {
@@ -238,6 +239,9 @@ describe("session library: the transcript of an open session", () => {
     expect(within(transcript()).getAllByRole("listitem")).toHaveLength(200);
     const control = screen.getByRole("button", { name: "Show more lines" });
     expect(error.parentElement).toContainElement(control);
+    // The failure belongs to the next page: the transcript as a whole did not fail and offers no Retry.
+    expect(screen.queryByText(/^The transcript could not be loaded/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     hub.intercept = undefined;
     fireEvent.click(control);
     await screen.findByText("line 249");
@@ -275,13 +279,25 @@ describe("session library: the transcript of an open session", () => {
     await screen.findByText("line 1");
     const backOnline = goOffline(hub);
     // The transcript's own reload drops the loaded pages and reads from the first line again.
-    await act(() => page.client.resetQueries({ queryKey: [1, "synced-session-archive", "p1", "s-open"] }));
+    await act(() => page.client.resetQueries({ queryKey: libraryKeys.archive(1, "p1", "s-open") }));
     expect(await screen.findByText(/The transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
     expect(screen.queryByText("line 1")).not.toBeInTheDocument();
     backOnline();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("line 1")).toBeInTheDocument();
     expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+  });
+
+  test("an archive page that reports more but moves nowhere does not offer more lines", async () => {
+    const hub = fakeHub({ sessions: [open] });
+    hub.intercept = (call) =>
+      call.url.includes("/archive")
+        ? reply({ generation: 1, fromSeq: 0, lines: [{ seq: 0, line: { role: "user", content: "the only line" } }], nextSeq: 0, hasMore: true })
+        : undefined;
+    mountLibrary(owner, { syncedSessionId: "s-open" });
+    expect(await screen.findByText("the only line")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show more lines" })).not.toBeInTheDocument();
+    expect(hub.count("GET", /archive/)).toBe(1);
   });
 
   test("a failed first archive page shows the cause under the session and retries", async () => {
@@ -376,25 +392,129 @@ describe("session library: a session that cannot be shown", () => {
       expect(screen.getByRole("button", { name: "Back to the session library" })).toBeInTheDocument();
     });
 
+  const tombstone = { id: "s-dead", projectId: "p1", ownerId: owner.id, deleted: true, deletedAt: "2026-12-04T16:20:00.000Z", deletedBy: "owner" };
   for (const [name, extra] of [
     ["no tombstone", {}],
-    ["a tombstone of the wrong shape", { tombstone: { id: "s-dead", deleted: false, deletedAt: 5 } }],
+    ["a tombstone that is not an object", { tombstone: "s-dead" }],
+    ["a tombstone whose id is not text", { tombstone: { ...tombstone, id: 7 } }],
+    ["a tombstone without a project", { tombstone: { ...tombstone, projectId: undefined } }],
+    ["a tombstone without an owner", { tombstone: { ...tombstone, ownerId: null } }],
+    ["a tombstone that does not say deleted", { tombstone: { ...tombstone, deleted: false } }],
+    ["a tombstone whose time is not text", { tombstone: { ...tombstone, deletedAt: 5 } }],
+    ["a tombstone with an unknown cause", { tombstone: { ...tombstone, deletedBy: "administrator" } }],
   ] as const)
-    test(`a deleted session whose reply carries ${name} still says it was deleted, from one request`, async () => {
+    test(`a deleted session whose reply carries ${name} still says it was deleted, without a date or a cause, from one request`, async () => {
       const hub = fakeHub({});
       hub.intercept = () => failure("session-deleted", 410, extra);
       mountLibrary(owner, { syncedSessionId: "s-dead" });
       expect(await screen.findByText("This session was deleted from the Hub.")).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/You deleted this session|retention rule deleted|deleted\.administrator/);
       expect(hub.count("GET", /s-dead$/)).toBe(1);
       expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
     });
 
-  test("a deleted session whose tombstone cannot be read still says it was deleted", async () => {
+  test("a well-formed tombstone in the same reply is shown with its date, so the cases above fail on the broken field alone", async () => {
     const hub = fakeHub({});
-    hub.intercept = () => failure("session-deleted", 410);
+    hub.intercept = () => failure("session-deleted", 410, { tombstone });
     mountLibrary(owner, { syncedSessionId: "s-dead" });
-    expect(await screen.findByText("This session was deleted from the Hub.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
+    expect(await screen.findByText(/^You deleted this session from the Hub on /)).toBeInTheDocument();
+  });
+
+  test("a 410 that is not the deleted answer is a failed load, not the deleted state", async () => {
+    const hub = fakeHub({ sessions: [open] });
+    hub.intercept = (call) => (/s-open$/.test(call.url) ? failure("gone", 410) : undefined);
+    mountLibrary(owner, { syncedSessionId: "s-open" });
+    expect(await screen.findByText(/The session could not be loaded\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText(/deleted from the Hub/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The session on your machine is not affected/)).not.toBeInTheDocument();
+  });
+
+  test("a session the Hub stops sharing leaves the page and the cache when its re-read answers 404", async () => {
+    const other = session("s-other", { title: "Another session" });
+    const hub = fakeHub({ sessions: [open, other], lines: { "s-open": numbered(2) } });
+    const page = mountLibrary(owner);
+    fireEvent.click(await screen.findByRole("button", { name: "Rename the parser" }));
+    await screen.findByText("line 1");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
+    await screen.findByRole("button", { name: "Another session" });
+    await waitFor(() => expect(page.client.isFetching()).toBe(0));
+    // Its owner makes it private again. From here the list is not answered, so a row can leave only through the cache.
+    hub.sessions = [other];
+    hub.intercept = (call) => (/synced-sessions\?/.test(call.url) ? new Promise<Response>(() => undefined) : undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Rename the parser" }));
+    expect(await screen.findByText(/This session was not found or is not shared with you\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("heading", { level: 1, name: "Synced session" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rename the parser" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Owner: |Machine: |^Synced \d/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Shared with the project")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
+    expect(screen.queryByText("line 1")).not.toBeInTheDocument();
+    expect(screen.queryByText(/read-only/)).not.toBeInTheDocument();
+    expect(page.client.getQueryData(libraryKeys.session(1, "p1", "s-open"))).toBeUndefined();
+    expect(page.client.getQueryData(libraryKeys.archive(1, "p1", "s-open"))).toBeUndefined();
+    const cached = page.client.getQueryData<{ pages: { sessions: { id: string }[] }[] }>(libraryKeys.list(1, "p1"));
+    expect(cached?.pages.flatMap((item) => item.sessions).map((item) => item.id)).toEqual(["s-other"]);
+    expect(JSON.stringify(page.client.getQueryCache().getAll().map((query) => query.state.data))).not.toContain("Rename the parser");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
+    expect(await screen.findByRole("button", { name: "Another session" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rename the parser" })).not.toBeInTheDocument();
+  });
+
+  test("an archive read answered 404 drops the session the same way, without asking for the session again", async () => {
+    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(250) } });
+    const page = mountLibrary(owner, { syncedSessionId: "s-open" });
+    await screen.findByText("line 199");
+    hub.sessions = [];
+    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
+    expect(await screen.findByText(/This session was not found or is not shared with you\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rename the parser" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Owner: /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
+    expect(screen.queryByText("line 0")).not.toBeInTheDocument();
+    expect(page.client.getQueryData(libraryKeys.session(1, "p1", "s-open"))).toBeUndefined();
+    expect(page.client.getQueryData(libraryKeys.archive(1, "p1", "s-open"))).toBeUndefined();
+    expect(hub.count("GET", /s-open$/)).toBe(1);
+  });
+
+  test("after a 404, Retry reads again and shows the session once the Hub shares it", async () => {
+    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(2) } });
+    const page = mountLibrary(owner, { syncedSessionId: "s-open" });
+    await screen.findByText("line 1");
+    hub.sessions = [];
+    await act(() => page.client.invalidateQueries({ queryKey: libraryKeys.session(1, "p1", "s-open") }));
+    await screen.findByText(/This session was not found or is not shared with you\./);
+    const reads = hub.count("GET", /s-open$/);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(hub.count("GET", /s-open$/)).toBe(reads + 1));
+    expect(await screen.findByText(/This session was not found or is not shared with you\./)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+    hub.sessions = [open];
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Rename the parser" })).toBeInTheDocument();
+    expect(await screen.findByText("line 1")).toBeInTheDocument();
+    expect(screen.queryByText(/not found or is not shared/)).not.toBeInTheDocument();
+  });
+
+  test("a re-read that fails in transit or with a 5xx keeps the session and its lines on the page", async () => {
+    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(2) } });
+    const page = mountLibrary(owner, { syncedSessionId: "s-open" });
+    await screen.findByText("line 1");
+    hub.intercept = () => failure("hub-busy", 503);
+    await act(() => page.client.invalidateQueries({ queryKey: libraryKeys.session(1, "p1", "s-open") }));
+    expect(await screen.findByText(/The session could not be loaded\..*\(hub-busy\)/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Rename the parser" })).toBeInTheDocument();
+    expect(screen.getByText("line 1")).toBeInTheDocument();
+    hub.intercept = () => {
+      throw new TypeError("network down");
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Rename the parser" })).toBeInTheDocument();
+    expect(screen.getByText("line 1")).toBeInTheDocument();
+    expect(page.client.getQueryData(libraryKeys.session(1, "p1", "s-open"))).toMatchObject({ state: "live" });
   });
 
   test("a failed first load of a session names the cause and retry re-fetches", async () => {

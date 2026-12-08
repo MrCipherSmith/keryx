@@ -87,6 +87,8 @@ export function fakeHub(seed: {
     tombstones: [...(seed.tombstones ?? [])],
     calls: [] as Call[],
     intercept: undefined as Intercept | undefined,
+    /** While set, every route answers with this refusal, as the Hub does for a caller whose access ended. */
+    refusal: undefined as { code: string; status: number } | undefined,
     count(method: string, pattern: RegExp) {
       return hub.calls.filter((call) => call.method === method && pattern.test(call.url)).length;
     },
@@ -95,6 +97,7 @@ export function fakeHub(seed: {
     const url = new URL(call.url, "https://hub.invalid");
     const match = url.pathname.match(/^\/hub\/v1\/projects\/([^/]+)\/synced-sessions(?:\/([^/]+))?(?:\/(archive|visibility))?$/);
     if (!match) return failure("not-found", 404);
+    if (hub.refusal) return failure(hub.refusal.code, hub.refusal.status);
     const projectId = decodeURIComponent(match[1]!);
     const id = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
     if (id === undefined) {
