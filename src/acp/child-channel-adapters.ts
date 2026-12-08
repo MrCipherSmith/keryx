@@ -42,6 +42,7 @@ import {
   type SupervisedOutcome,
 } from "../harness/external/supervise";
 import type { ExternalAgentCodec, ExternalEvent, ExternalRunInput } from "../harness/external/types";
+import { redactSensitiveText } from "../security/service";
 import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
 import { buildGatedClaudeArgv, claudeControlError, claudePermissionResponse, claudeRequestOf, parseClaudeControlRequest } from "./child-channel-gate-claude";
 import { CODEX_APP_SERVER_ARGV, runCodexAppServerTurn } from "./child-channel-gate-codex";
@@ -70,8 +71,27 @@ export interface AdapterTurnInput {
 export type AdapterTurnEnd =
   | { readonly kind: "answer"; readonly text: string }
   | { readonly kind: "blocked"; readonly detail: string; readonly text?: string }
-  | { readonly kind: "failed"; readonly failureClass: string; readonly partialText?: string }
+  /** `stderrTail`: the end of the process's stderr, redacted and bounded ({@link boundedStderrTail}); absent when it wrote none. */
+  | { readonly kind: "failed"; readonly failureClass: string; readonly partialText?: string; readonly stderrTail?: string }
   | { readonly kind: "timeout"; readonly partialText?: string };
+
+/** The most of a failed turn's stderr that is kept, in characters: its end, where a CLI says why it stopped. */
+export const CHILD_STDERR_TAIL_MAX = 4096;
+
+/**
+ * The end of a failed turn's stderr as it may be recorded and shown: redacted as a whole first (a secret cut in
+ * half would no longer match its pattern), then cut to its last {@link CHILD_STDERR_TAIL_MAX} characters at a line
+ * start where there is one. Undefined when nothing but whitespace is left. Idempotent.
+ */
+export function boundedStderrTail(stderr: string): string | undefined {
+  const redacted = redactSensitiveText(stderr).trim();
+  if (redacted.length === 0) return undefined;
+  if (redacted.length <= CHILD_STDERR_TAIL_MAX) return redacted;
+  const tail = redacted.slice(redacted.length - CHILD_STDERR_TAIL_MAX);
+  const lineStart = tail.indexOf("\n");
+  const whole = lineStart >= 0 && lineStart < tail.length - 1 ? tail.slice(lineStart + 1) : tail;
+  return whole.trim().length > 0 ? whole.trim() : undefined;
+}
 
 /** What a turn produced: its end, the session to resume next, and the counts the envelope measures. */
 export interface AdapterTurnResult {
@@ -251,7 +271,7 @@ const BLOCKED_MARKER = /blocked on approval/i;
  * turn (agy's `denied_actions`, grok's stop without `result`); a finished turn,
  * whose answer is the enforced `structured_output` when the CLI gave one (§5.7:
  * agy's prose can disagree with it) and the final text otherwise; anything else
- * is a failure, named by the codec.
+ * is a failure, named by the codec, with the end of the process's stderr.
  */
 export function readTurn(codec: ExternalAgentCodec, outcome: SupervisedOutcome, input: Pick<AdapterTurnInput, "sessionRef" | "assignedSessionRef">): AdapterTurnResult {
   const events = outcome.events;
@@ -294,11 +314,19 @@ export function readTurn(codec: ExternalAgentCodec, outcome: SupervisedOutcome, 
   if (failure === null && finished !== undefined) {
     return { ...base, permissionRequests: denials, permissionDenials: denials, end: { kind: "answer", text: structuredText ?? finished } };
   }
+  // The vendor's own words for why it stopped are on stderr, and nowhere in the events (the first real runs: a
+  // rejected flag exits 1 in a second with an empty transcript).
+  const stderrTail = boundedStderrTail(outcome.stderr);
   return {
     ...base,
     permissionRequests: denials,
     permissionDenials: denials,
-    end: { kind: "failed", failureClass: outcome.overflow ?? failure ?? "the turn ended without an answer", ...(partial !== undefined ? { partialText: partial } : {}) },
+    end: {
+      kind: "failed",
+      failureClass: outcome.overflow ?? failure ?? "the turn ended without an answer",
+      ...(partial !== undefined ? { partialText: partial } : {}),
+      ...(stderrTail !== undefined ? { stderrTail } : {}),
+    },
   };
 }
 

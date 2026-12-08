@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { MANAGED_CHILDREN_DEFAULTS } from "../commands/external-agent-gates";
 import type { ChildEnvelope } from "../harness/external/child/contract";
-import { CHILD_MESSAGE_BANNER, type ChildListEntry, type WaitResult } from "./child-channel";
+import { CHILD_MESSAGE_BANNER, type ChildListEntry, type SendResult, type WaitResult } from "./child-channel";
 import { childPrepareSteps, runChildGit, sharedWorktreePort, type ChildWorktreePort } from "./child-channel-git";
 import {
   BRIEF,
@@ -641,6 +641,122 @@ describe("child_send and the queue (§5.3)", () => {
     expect("refused" in ended && ended.refused).toBe("child-ended");
     expect(spawn.calls.length).toBe(1);
     hold.open();
+  }, T);
+});
+
+describe("child_send while a turn is settling (§5.3)", () => {
+  test("AC6 a message sent between the idle upsert and the end of the turn loop is not left in the queue: it starts the next turn", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call, n) => (n === 0 ? editTurn(call, "NEEDS_CONTEXT") : editTurn(call, "DONE", "notes.txt", "b\n")));
+    const pending: { sent?: Promise<SendResult> } = {};
+    const h = harness(
+      root,
+      { spawn },
+      {
+        // The channel says `idle` before its turn loop has ended (the state is still being persisted). A client that
+        // answers the upsert at once sends its message in that gap.
+        emitFleet: (event) => {
+          if (pending.sent === undefined && event.kind === "upsert" && event.status === "idle" && event.turns === 1) {
+            pending.sent = h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "go on from here" }, "operator");
+          }
+        },
+      },
+    );
+    await start(h);
+    await until(() => pending.sent !== undefined);
+    const answer = await pending.sent!;
+    // Either side of the gap is a valid answer; what must hold is that the message reaches the child.
+    expect("started" in answer || "queued" in answer).toBe(true);
+    await until(() => spawn.calls.length === 2);
+    await h.channel.settled();
+    expect(promptOf(spawn.calls[1]!)).toContain("go on from here");
+    expect((await h.channel.list())[0]).toMatchObject({ state: "idle", turns: 2, queued: 0 });
+    expect(spawn.calls.length).toBe(2);
+  }, T);
+
+  test("AC5 two messages sent to an idle child at once start one turn and queue the other: the child never runs two turns together", async () => {
+    const root = await repo();
+    const hold = gate();
+    const spawn = scriptedSpawn((call, n) =>
+      n === 0 ? editTurn(call, "NEEDS_CONTEXT") : n === 1 ? { ...editTurn(call, "IN_PROGRESS", "notes.txt", "b\n", { summary: "second" }), hold: hold.promise } : editTurn(call, "DONE", "notes.txt", "c\n", { summary: "third" }),
+    );
+    const h = harness(root, { spawn });
+    await start(h);
+    await h.channel.settled();
+    const message = (body: string) => ({ contract_version: "1.0.0", kind: "continue", body });
+    const [first, second] = await Promise.all([h.channel.send("@claude-1", message("one"), "parent"), h.channel.send("@claude-1", message("two"), "parent")]);
+    expect([first, second]).toContainEqual({ started: true, turn: 2 });
+    expect([first, second]).toContainEqual({ queued: true, position: 1 });
+    await until(() => spawn.calls.length === 2);
+    // Turn 2 is held: were both messages started, a third process would be running beside it.
+    expect(spawn.calls.length).toBe(2);
+    hold.open();
+    await h.channel.settled();
+    expect(spawn.calls.length).toBe(3);
+    expect((await h.channel.list())[0]).toMatchObject({ state: "idle", turns: 3, queued: 0 });
+  }, T);
+});
+
+describe("a failed turn's stderr (D4)", () => {
+  // Built at run time, never a literal: a token-shaped string in a source file trips secret scanning.
+  const SECRET = `ghp_${"A".repeat(36)}`;
+  const CAUSE = "Error: --json-schema is not a valid JSON Schema";
+
+  test("D4 a turn whose process exits without an answer records the end of its stderr, redacted and bounded, in the feed, in events.jsonl and in the envelope the parent reads", async () => {
+    const root = await repo();
+    const noise = Array.from({ length: 400 }, (_unused, i) => `debug line ${i} ${"x".repeat(60)}`);
+    const spawn = scriptedSpawn(() => ({ stdout: [], stderr: [...noise, `auth token=${SECRET}`, CAUSE], exitCode: 1 }));
+    const h = harness(root, { spawn });
+    const started = await start(h);
+    if (!started.ok) throw new Error(started.message);
+    await h.channel.settled();
+    expect(spawn.calls.length).toBe(1);
+
+    // What the parent reads: the failure, then the last lines of stderr, each one error.
+    const [envelope] = inboxEnvelopes(h.channel.drain());
+    expect(envelope!.kind).toBe("failed");
+    expect(envelope!.escalation.reasons).toContain("turn_failed");
+    const errors = envelope!.report_errors ?? [];
+    expect(errors[0]).toContain("the turn ended without an answer");
+    expect(errors).toContain(`stderr: ${CAUSE}`);
+    expect(errors.length).toBeLessThanOrEqual(7);
+    expect(JSON.stringify(envelope)).not.toContain(SECRET);
+    expect(JSON.stringify(envelope)).not.toContain("debug line 0 ");
+
+    // The feed entry of the failed turn, live and in the record `_keryx/child_log` pages.
+    const log = await h.channel.log(started.runId, undefined, 1000);
+    if (!("entries" in log)) throw new Error("refused");
+    const entry = log.entries.find((e) => e.text.includes("the end of its stderr:"));
+    expect(entry).toBeDefined();
+    expect(entry!.kind).toBe("system");
+    expect(entry!.text.startsWith("turn 1 failed (")).toBe(true);
+    expect(entry!.text.endsWith(CAUSE)).toBe(true);
+    expect(entry!.text).not.toContain(SECRET);
+    expect(entry!.text.length).toBeLessThan(4096 + 512);
+    // It comes before the turn's own closing line.
+    const closing = log.entries.findIndex((e) => e.text.startsWith("turn 1 ended (failed)"));
+    expect(closing).toBeGreaterThan(log.entries.indexOf(entry!));
+    expect(h.fleet.some((e) => e.kind === "log" && e.entry.text.includes(CAUSE) && e.entry.seq === entry!.seq)).toBe(true);
+
+    const raw = readFileSync(path.join(root, ".claude", "session-dir", "children", started.runId, "events.jsonl"), "utf8");
+    expect(raw).toContain(CAUSE);
+    expect(raw).not.toContain(SECRET);
+    expect(raw).not.toContain("debug line 0 ");
+    expect(readFileSync(path.join(root, ".claude", "session-dir", "children", "registry.json"), "utf8")).not.toContain(SECRET);
+  }, T);
+
+  test("D4 a failed turn that wrote nothing to stderr adds no stderr entry and no stderr line to the envelope", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn(() => ({ stdout: [], exitCode: 1 }));
+    const h = harness(root, { spawn });
+    const started = await start(h);
+    if (!started.ok) throw new Error(started.message);
+    await h.channel.settled();
+    const [envelope] = inboxEnvelopes(h.channel.drain());
+    expect(envelope!.kind).toBe("failed");
+    expect(envelope!.report_errors).toHaveLength(1);
+    const log = await h.channel.log(started.runId, undefined, 1000);
+    expect("entries" in log && log.entries.some((e) => e.text.includes("stderr"))).toBe(false);
   }, T);
 });
 

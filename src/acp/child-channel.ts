@@ -57,6 +57,7 @@ import type { ExternalRunHandle, ExternalSpawnPort } from "../harness/external/s
 import type { ExternalEvent } from "../harness/external/types";
 import { redactSensitiveText } from "../security/service";
 import {
+  boundedStderrTail,
   childAdapterFor,
   managedAdapterRefusal,
   type AdapterPermissionPort,
@@ -110,6 +111,17 @@ const refused = (code: ChildRefusal, message: string, errors?: readonly string[]
   message: `${code}: ${message}`,
   ...(errors !== undefined && errors.length > 0 ? { errors } : {}),
 });
+
+/**
+ * D-11: a managed child may be started only in `trust` or `auto`. The refusal of a start in `ask`, or undefined.
+ * Read by the start itself and, before it, by the parent turn's approval gate, so the operator is not asked to
+ * approve a start that is then refused.
+ */
+export function managedStartModeRefusal(mode: PermissionMode): Refused | undefined {
+  return mode === "ask"
+    ? refused("external-runtime-not-authorized", "a managed child may be started only in trust or auto mode (D-11); the session is in ask mode")
+    : undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Fleet events (`_keryx/subagent`, §7.2)
@@ -471,9 +483,8 @@ export class ChildChannel {
   async start(request: ManagedStartRequest): Promise<ManagedStartResult> {
     await this.restore();
     const fail = (r: Refused): ManagedStartResult => ({ ok: false, ...r });
-    if (this.host.permissionMode() === "ask") {
-      return fail(refused("external-runtime-not-authorized", "a managed child may be started only in trust or auto mode (D-11); the session is in ask mode"));
-    }
+    const byMode = managedStartModeRefusal(this.host.permissionMode());
+    if (byMode !== undefined) return fail(byMode);
     if (!this.host.clientShowsChildren()) {
       return fail(refused("client-cannot-show-children", "this client did not declare managedChildren, so nobody could see the child's work"));
     }
@@ -668,6 +679,14 @@ export class ChildChannel {
       })
       .finally(() => {
         if (child.loop === loop) delete child.loop;
+        // A message queued after the turn's own queue check (the loop was still held while it persisted the idle
+        // state) would wait for ever: nothing else sends the queue of an idle child. It starts the next turn here,
+        // in the same step that lets the loop go, so no message can fall between the two.
+        const queued =
+          child.loop === undefined && child.record.state === "idle" && child.stopReason === undefined && child.released !== true
+            ? child.queue.shift()
+            : undefined;
+        if (queued !== undefined) this.launchLoop(child, { kind: "message", message: queued }, config, managed);
         this.wakeWaiters();
       });
     child.loop = loop;
@@ -749,6 +768,7 @@ export class ChildChannel {
     let outcome: TurnOutcome;
     let report: ReportResult | undefined;
     let deniedAction: string | undefined;
+    let stderrTail: string | undefined;
     const interrupted = child.stopReason !== undefined || child.released === true;
     if (interrupted) {
       outcome = { kind: "failed", failureClass: child.stopReason !== undefined ? `stopped: ${child.stopReason}` : "the session was released" };
@@ -766,9 +786,17 @@ export class ChildChannel {
         case "timeout":
           outcome = { kind: "timeout", ...(result.end.partialText !== undefined ? { partialText: result.end.partialText } : {}) };
           break;
-        case "failed":
-          outcome = { kind: "failed", failureClass: result.end.failureClass, ...(result.end.partialText !== undefined ? { partialText: result.end.partialText } : {}) };
+        case "failed": {
+          // Redacted and bounded again here, so the record holds for an adapter that did neither.
+          stderrTail = result.end.stderrTail === undefined ? undefined : boundedStderrTail(result.end.stderrTail);
+          outcome = {
+            kind: "failed",
+            failureClass: result.end.failureClass,
+            ...(result.end.partialText !== undefined ? { partialText: result.end.partialText } : {}),
+            ...(stderrTail !== undefined ? { stderrTail } : {}),
+          };
           break;
+        }
       }
     }
 
@@ -863,6 +891,10 @@ export class ChildChannel {
             : decision.next.action === "send_queued" && child.queue.length > 0
               ? "the queued message is sent next"
               : "waiting for a message";
+    // The feed entry of a failed turn says why, in the vendor's own words: without it the cause is in no record.
+    if (outcome.kind === "failed" && stderrTail !== undefined) {
+      await this.note(child, "system", sanitizeChildText(`turn ${turn} failed (${outcome.failureClass.split("\n")[0]!.slice(0, 300)}); the end of its stderr:\n${stderrTail}`));
+    }
     await this.recordEnvelope(child, envelope, next);
     if (envelope.escalation.escalated) this.deliver(child, envelope);
 
@@ -1078,8 +1110,10 @@ export class ChildChannel {
     const checked = await validateChildMessage(value, { origin, criteria: record.criteria });
     if (!checked.ok) return refused("invalid-message", "the message does not validate against child-message.schema.json", checked.errors);
     const message = redactMessage(checked.value);
-    if (BUSY.has(record.state) || child.loop !== undefined) {
-      const managed = await this.managedConfig(record.agent);
+    const busy = (): boolean => BUSY.has(record.state) || child.loop !== undefined;
+    // From a `busy()` that holds to the push nothing is awaited, so the turn loop that will send the queue is
+    // still there when the message enters it.
+    const enqueue = (managed: ManagedChildrenConfig): SendResult => {
       if (child.queue.length >= managed.maxQueuedPerChild) {
         return refused("queue-full", `${child.queue.length} message(s) already wait for @${record.name}; externalAgents.managed.maxQueuedPerChild is ${managed.maxQueuedPerChild}`);
       }
@@ -1087,9 +1121,16 @@ export class ChildChannel {
       child.queue.push(message);
       this.emitUpsert(child);
       return { queued: true, position: child.queue.length };
+    };
+    if (busy()) {
+      const managed = await this.managedConfig(record.agent);
+      // Asked again after the await: the turn may have ended meanwhile, and the message then starts a turn itself.
+      if (busy()) return enqueue(managed);
     }
     const gate = await (this.deps.gate ?? this.defaultGate)(record.agent);
     if (!gate.ok) return refused("external-agent-refused", gate.reason);
+    // And again: another message may have started a turn while the gate was read; two turns never run at once.
+    if (busy()) return enqueue(managedChildrenConfig(gate.config));
     this.applyCriteria(child, message);
     const turn = record.turns + 1;
     this.launchLoop(child, { kind: "message", message }, gate.config, managedChildrenConfig(gate.config));

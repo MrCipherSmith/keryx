@@ -856,6 +856,13 @@ export interface SpawnSubagentToolDeps {
     readonly parentToolCallId?: string;
   }) => Promise<StructuredSubagentResult>;
   /**
+   * keryx-external-child-channel D-11: why a managed start cannot run in the session as it is now (its permission
+   * mode is `ask`), or undefined. Read before the call's approval (`InteractiveTool.refuseBeforeApproval`), so the
+   * operator is not asked to approve a start that {@link startManagedChild} would then refuse. Never read for a
+   * dispatch without `managed`.
+   */
+  managedStartRefusal?: () => string | undefined;
+  /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
    * fires, for either the external (`deps.runExternal`) or native/internal
@@ -1385,6 +1392,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         additionalProperties: false,
       },
       risk: "delegate",
+    },
+    refuseBeforeApproval: (input): StructuredSubagentResult | undefined => {
+      if (readManagedRuntimeRequest(input) === undefined) return undefined;
+      const reason = deps.managedStartRefusal?.();
+      return reason === undefined ? undefined : { status: "Denied", isError: true, output: reason };
     },
     invoke: async (input, toolCtx, activity?: ReviewerActivity): Promise<StructuredSubagentResult> => {
       // Every upsert of this dispatch names the call that spawned it, when the host gave one.

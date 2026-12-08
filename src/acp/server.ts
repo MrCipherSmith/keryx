@@ -167,7 +167,7 @@ import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview,
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
-import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
+import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
 import { createChildPermissionGate } from "./child-channel-gate";
 import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
@@ -2177,6 +2177,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           ? { status: "Completed", isError: false, output: started.output }
           : { status: "Denied", isError: true, output: started.errors === undefined ? started.message : `${started.message}\n${started.errors.join("\n")}` };
       },
+      // D-11, before the approval: in `ask` the start is refused without asking the operator to approve it first.
+      managedStartRefusal: () => managedStartModeRefusal(modeOf(sessionId))?.message,
       getParentModel: parent,
       getSessionReview: () => sessionReviewOf(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {

@@ -10,7 +10,15 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { loadChildSchema } from "../harness/external/child/contract";
 import { deriveReportSchema } from "../harness/external/child/report-forms";
-import { childAdapterFor, managedAdapterRefusal, MANAGED_CHILD_AGENTS, type AdapterTurnInput, type ChildAdapter } from "./child-channel-adapters";
+import {
+  boundedStderrTail,
+  CHILD_STDERR_TAIL_MAX,
+  childAdapterFor,
+  managedAdapterRefusal,
+  MANAGED_CHILD_AGENTS,
+  type AdapterTurnInput,
+  type ChildAdapter,
+} from "./child-channel-adapters";
 import { scriptedSpawn } from "./child-channel.test-helpers";
 
 const LIVE = path.join(import.meta.dir, "..", "..", "fixtures", "external", "live");
@@ -141,6 +149,70 @@ describe("child channel adapters: the contract suite (AC20)", () => {
       expect(result.sessionRef).toBe("kept-session");
       expect(spawn.kills).toBeGreaterThanOrEqual(1);
     }
+  });
+});
+
+describe("child channel adapters: a failed turn's stderr (D4)", () => {
+  // Built at run time, never a literal: a token-shaped string in a source file trips secret scanning.
+  const SECRET = `ghp_${"A".repeat(36)}`;
+  const CAUSE = "Error: --json-schema is not a valid JSON Schema";
+
+  test("D4 a turn whose process exits without a terminal event carries the end of its stderr, for every line-reading adapter", async () => {
+    for (const agent of ["claude-cli", "antigravity-cli", "grok-build"]) {
+      const adapter = childAdapterFor(agent)!;
+      const spawn = scriptedSpawn(() => ({ stdout: [], stderr: ["starting", CAUSE], exitCode: 1 }));
+      const result = await adapter.runTurn(await input(adapter, { assignedSessionRef: "assigned-1" }), { spawn });
+      expect(result.end.kind).toBe("failed");
+      const end = result.end as { failureClass: string; stderrTail?: string };
+      expect(end.failureClass.length).toBeGreaterThan(0);
+      expect(end.stderrTail).toBe(`starting\n${CAUSE}`);
+    }
+  });
+
+  test("D4 the stderr of a failed turn is redacted and cut to its last few KB; a turn that wrote none carries no tail", async () => {
+    const adapter = childAdapterFor("claude-cli")!;
+    const noise = Array.from({ length: 400 }, (_unused, i) => `debug line ${i} ${"x".repeat(60)}`);
+    const spawn = scriptedSpawn((_call, n) =>
+      n === 0 ? { stdout: [], stderr: [...noise, `auth token=${SECRET}`, CAUSE], exitCode: 1 } : { stdout: [], stderr: [], exitCode: 1 },
+    );
+    const loud = await adapter.runTurn(await input(adapter, { assignedSessionRef: "assigned-1" }), { spawn });
+    const tail = (loud.end as { stderrTail?: string }).stderrTail!;
+    expect(loud.end.kind).toBe("failed");
+    expect(tail.endsWith(CAUSE)).toBe(true);
+    expect(tail).not.toContain(SECRET);
+    expect(tail.length).toBeLessThanOrEqual(CHILD_STDERR_TAIL_MAX);
+    // Cut at a line start: the oldest kept line is whole, and the head of the stream is gone.
+    expect(tail.split("\n")[0]).toMatch(/^debug line \d+ x{60}$/);
+    expect(tail).not.toContain("debug line 0 ");
+
+    const silent = await adapter.runTurn(await input(adapter, { sessionRef: "assigned-1" }), { spawn });
+    expect(silent.end.kind).toBe("failed");
+    expect("stderrTail" in silent.end).toBe(false);
+  });
+
+  test("D4 an answered turn carries no stderr tail, whatever the process wrote there", async () => {
+    const adapter = childAdapterFor("grok-build")!;
+    const answered = scriptedSpawn(() => ({ stdout: lines("grok-build/2026-12-07/report-enforced-1.stream.jsonl"), stderr: ["a warning"] }));
+    const ok = await adapter.runTurn(await input(adapter, { assignedSessionRef: "a" }), { spawn: answered });
+    expect(ok.end.kind).toBe("answer");
+    expect("stderrTail" in ok.end).toBe(false);
+  });
+
+  test("D4 boundedStderrTail redacts before it cuts, never grows past its cap, and is idempotent", () => {
+    expect(boundedStderrTail("")).toBeUndefined();
+    expect(boundedStderrTail("  \n \n")).toBeUndefined();
+    expect(boundedStderrTail(`token=${SECRET}`)).not.toContain(SECRET);
+    // A secret that the cut would have split is still redacted: the whole text is redacted first.
+    const straddling = `${"y".repeat(CHILD_STDERR_TAIL_MAX)}\ntoken=${SECRET}${"z".repeat(CHILD_STDERR_TAIL_MAX - 20)}`;
+    const cut = boundedStderrTail(straddling)!;
+    expect(cut.length).toBeLessThanOrEqual(CHILD_STDERR_TAIL_MAX);
+    expect(cut).not.toContain(SECRET.slice(0, 12));
+    const long = boundedStderrTail(Array.from({ length: 2000 }, (_unused, i) => `line ${i}`).join("\n"))!;
+    expect(long.length).toBeLessThanOrEqual(CHILD_STDERR_TAIL_MAX);
+    expect(long.endsWith("line 1999")).toBe(true);
+    expect(boundedStderrTail(long)).toBe(long);
+    // One line longer than the cap is still bounded.
+    expect(boundedStderrTail("q".repeat(CHILD_STDERR_TAIL_MAX * 3))!.length).toBe(CHILD_STDERR_TAIL_MAX);
   });
 });
 

@@ -37,6 +37,8 @@ export interface SessionSpawnDepsInput {
   readonly nativeOnly?: boolean;
   /** keryx-external-child-channel §5.1: the session's channel, for `runtime.managed: true`. Absent: refused by name. */
   readonly startManagedChild?: SpawnSubagentToolDeps["startManagedChild"];
+  /** D-11: why a managed start cannot run now, read before its approval. */
+  readonly managedStartRefusal?: SpawnSubagentToolDeps["managedStartRefusal"];
 }
 
 /** The `SpawnSubagentToolDeps` for one session. */
@@ -66,6 +68,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     ...(input.getSlateSession !== undefined ? { getSlateSession: input.getSlateSession } : {}),
     ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : {}),
     ...(input.startManagedChild !== undefined ? { startManagedChild: input.startManagedChild } : {}),
+    ...(input.managedStartRefusal !== undefined ? { managedStartRefusal: input.managedStartRefusal } : {}),
   };
 }
 
