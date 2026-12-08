@@ -8,6 +8,7 @@ import { DiffView } from "./Transcript";
 import { argLabel, lineCount, primaryInput, restArgs, visibleProse, visibleText } from "./toolInput";
 import { ASK_CONTROLS, askEnter, enterKeyOf, PERMISSION_CONTROLS, permissionEnter } from "./enterGuard";
 import { blockText } from "./reducer";
+import { childPermission } from "./children";
 
 /** Enter target: the first allow_once, else the first allow option. */
 export function defaultAllow(options: PermissionOption[]): PermissionOption | undefined {
@@ -259,10 +260,13 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
   const tc = req.toolCall;
   const kind = (tc.kind ?? "other") as ToolKind;
   const copy = KIND_COPY[kind] ?? { icon: "shield" as IconName, verb: "use a tool" };
-  const primary = primaryInput(tc.rawInput);
+  // A managed child's request (child channel §7.2): `rawInput` holds `child`, `agent` and the request itself.
+  const child = useMemo(() => childPermission(req), [req]);
+  const input = child ? child.request : tc.rawInput;
+  const primary = primaryInput(input);
   const diffs = (tc.content ?? []).filter((c) => c.type === "diff");
   const texts = (tc.content ?? []).filter((c) => c.type === "content").map((c) => (c.type === "content" ? blockText(c.content).trim() : "")).filter(Boolean);
-  const args = useMemo(() => restArgs(tc.rawInput), [tc.rawInput]);
+  const args = useMemo(() => restArgs(input), [input]);
   const reasons = useMemo(() => permissionReasons(tc._meta), [tc._meta]);
   const why = reasonLines(reasons);
   const danger = kind === "delete" || reasons.destructive === true;
@@ -273,7 +277,7 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
 
   return (
     <Dialog
-      title={`Allow keryx to ${copy.verb}?`}
+      title={child ? `Allow @${visibleText(child.child)} to ${copy.verb}?` : `Allow keryx to ${copy.verb}?`}
       overlayClassName="permission-overlay"
       bodyLabel="Request details"
       icon={copy.icon}
@@ -329,7 +333,16 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
           <span className="tag">{kind}</span>
           <span className="approval-title">{visibleText(tc.title ?? tc.toolCallId)}</span>
         </div>
-        {reasons.untrustedOrigin ? (
+        {child ? (
+          <div className="inline-banner tone-info" data-child-request={child.child}>
+            <Icon name="shield" size={14} />
+            <span>
+              Asked by the child agent @{visibleText(child.child)}{child.agent ? ` (${visibleText(child.agent)})` : ""}, which works in its own worktree. Its text is the agent's output, not yours.
+            </span>
+          </div>
+        ) : null}
+        {/* A child's request is always marked untrusted by keryx (its text is the agent's output); the child banner says so. */}
+        {reasons.untrustedOrigin && !child ? (
           <div className="inline-banner tone-info">
             <Icon name="shield" size={14} />
             <span>This call follows content from an untrusted source (a web page or tool output). Check what it does with care.</span>

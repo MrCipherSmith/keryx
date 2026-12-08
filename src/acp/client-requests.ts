@@ -20,12 +20,15 @@
 // Pure: importing this reads nothing and spawns nothing.
 
 import {
+  notificationMessage,
   requestMessage,
   type JsonRpcErrorObject,
   type JsonRpcId,
+  type JsonRpcNotificationMessage,
   type JsonRpcRequestMessage,
   type JsonRpcResponseMessage,
 } from "./jsonrpc";
+import { ACP_CANCEL_REQUEST_METHOD } from "./protocol";
 
 /** How one outgoing request ended. Never a throw — the caller must branch on it. */
 export type AcpClientRequestOutcome =
@@ -44,10 +47,14 @@ export interface AcpClientRequestsOptions {
    * of either wire says at a glance which side asked.
    */
   readonly idPrefix?: string;
+  /** Writes one framed notification to the client: the `$/cancel_request` of {@link AcpClientRequests.withdraw}. */
+  readonly notify?: (message: JsonRpcNotificationMessage) => void;
 }
 
 export class AcpClientRequests {
   private readonly pending = new Map<string, (outcome: AcpClientRequestOutcome) => void>();
+  /** Ids {@link withdraw} told the client about: an answer the client was already sending is expected once. */
+  private readonly withdrawn = new Set<string>();
   private closedReason: string | undefined;
 
   constructor(private readonly options: AcpClientRequestsOptions) {}
@@ -118,6 +125,28 @@ export class AcpClientRequests {
   }
 
   /**
+   * {@link cancel}, and the client is told: a `$/cancel_request { requestId }` notification (ACP's own
+   * cancellation of a request its sender issued), so whatever the request raised there (a dialog) closes.
+   * An answer to it that crosses the notice on the wire is then claimed by {@link resolve} and dropped,
+   * not reported as unsolicited. Returns `false`, and sends nothing, when `id` names nothing pending.
+   */
+  withdraw(id: string, reason: string): boolean {
+    if (!this.cancel(id, reason)) {
+      return false;
+    }
+    if (this.options.notify !== undefined) {
+      this.withdrawn.add(id);
+      try {
+        this.options.notify(notificationMessage(ACP_CANCEL_REQUEST_METHOD, { requestId: id }));
+      } catch {
+        // The connection is going; the local settlement above already stands.
+        this.withdrawn.delete(id);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Routes one incoming response to the request that is waiting for it.
    *
    * Returns false when no request owns this id — an unsolicited or duplicate
@@ -130,7 +159,8 @@ export class AcpClientRequests {
     }
     const settle = this.pending.get(key);
     if (settle === undefined) {
-      return false;
+      // A late answer to a withdrawn request: expected, and already settled as `closed`.
+      return this.withdrawn.delete(key);
     }
     this.pending.delete(key);
     if ("error" in message) {

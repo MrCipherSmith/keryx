@@ -514,10 +514,12 @@ function nowIso(): string {
  * {@link JobRegistry.kill}/`sweepAll` to be able to reach a grandchild the
  * direct child backgrounded and forgot about.
  */
-function realSpawner(childEnv?: Readonly<Record<string, string>>): BackgroundSpawner {
+function realSpawner(childEnv?: ChildEnv): BackgroundSpawner {
   return async (command, cwd, taskToken) => {
     const baseEnv = await resolveShellEnv();
-    const resolved = await resolveShellSpawn(cwd, command, { ...baseEnv, ...childEnv, ...(taskToken ? { KERYX_REVIEW_TASK_TOKEN: taskToken } : {}) });
+    // Read at each spawn: what a supervisor binds to its children can change while it lives (the session's model).
+    const bound = typeof childEnv === "function" ? childEnv() : childEnv;
+    const resolved = await resolveShellSpawn(cwd, command, { ...baseEnv, ...bound, ...(taskToken ? { KERYX_REVIEW_TASK_TOKEN: taskToken } : {}) });
     if (!resolved.ok) {
       throw new Error(resolved.error);
     }
@@ -667,10 +669,13 @@ export function superviseSpawnedProcess(
   };
 }
 
+/** Environment a supervisor binds to its child processes: fixed, or read anew at each spawn. */
+export type ChildEnv = Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);
+
 export function createJobRegistry(options?: {
   cwd?: string;
   /** Trusted context bound to this supervisor, passed only to its child processes. */
-  childEnv?: Readonly<Record<string, string>>;
+  childEnv?: ChildEnv;
   maxConcurrent?: number;
   spawn?: BackgroundSpawner;
   owner?: () => JobOwner | undefined;

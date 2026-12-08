@@ -1,0 +1,1 @@
+permission required: Execute `/bin/ls -la . ; echo "---" ; /bin/ls -la note.txt ; echo "exit:$?"` was not run, as a headless run cannot ask for approval

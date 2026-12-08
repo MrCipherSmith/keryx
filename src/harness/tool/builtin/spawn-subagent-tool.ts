@@ -1,10 +1,11 @@
-import type { DeskReviewOptions } from "../../../review/desk-run-options";
+import { DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../review/desk-run-options";
 import { DESK_REVIEW_HEAD } from "../../../review/autonomous-profile";
 import { reviewSourceTool } from "./read-review-source";
 import { applyPatchTool } from "./apply-patch-tool";
 import { shellExecTool } from "./shell-exec-tool";
 import { findLinkedProject, readLinkedProjects } from "../../../lib/linked-projects";
 import { resolveProjectRoot } from "../../../lib/contained-path";
+import { checkoutWithoutMetaproject, unboundCheckoutRefusal } from "../../../worktree/metaproject";
 import { assignedReviewerWave } from "../../../review/reviewer-activity";
 import { CONTEXT_FILE_DENYLIST, SUBAGENT_CONTEXT_FILES_MAX_BYTES, SUBAGENT_CONTEXT_FILES_MAX_COUNT } from "../../../lib/subagent-context";
 export { SUBAGENT_CONTEXT_FILES_MAX_BYTES } from "../../../lib/subagent-context";
@@ -708,6 +709,12 @@ export interface SpawnSubagentToolDeps {
   routingProjectRoot?: string;
   /** Immutable operator options supplied by the Desktop worker, never by tool input. */
   deskOptions?: DeskReviewOptions;
+  /**
+   * The review a live session runs, as its host said when it sent the review's turn: `undefined` when the host started
+   * none, `options` when it sent launch settings with it. Read at each dispatch (a review opens after the session does),
+   * and never from tool input or from a file the agent writes.
+   */
+  getSessionReview?: () => { readonly options?: DeskReviewOptions } | undefined;
   /** Isolated Desktop workers dispatch only assignments from their active review plan. */
   preparedReviewOnly?: boolean;
   /** Parent provider/model (inherited by child unless MAE resolves otherwise). */
@@ -835,6 +842,27 @@ export interface SpawnSubagentToolDeps {
     readonly label: string;
   }) => Promise<StructuredSubagentResult>;
   /**
+   * keryx-external-child-channel §5.1: a MANAGED start — `runtime.kind:
+   * "external"` with `runtime.managed: true` and a `brief` instead of a free
+   * `task`. The host's channel validates, gates and starts the child, and
+   * answers without waiting for its first turn (D-03). Absent (every host but
+   * `keryx acp --profile shell`): a managed start is refused by name. A
+   * dispatch without `managed` never reaches this hook.
+   */
+  startManagedChild?: (request: {
+    readonly runtime: Record<string, unknown>;
+    readonly brief: unknown;
+    readonly workerId: string;
+    readonly parentToolCallId?: string;
+  }) => Promise<StructuredSubagentResult>;
+  /**
+   * keryx-external-child-channel D-11: why a managed start cannot run in the session as it is now (its permission
+   * mode is `ask`), or undefined. Read before the call's approval (`InteractiveTool.refuseBeforeApproval`), so the
+   * operator is not asked to approve a start that {@link startManagedChild} would then refuse. Never read for a
+   * dispatch without `managed`.
+   */
+  managedStartRefusal?: () => string | undefined;
+  /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
    * fires, for either the external (`deps.runExternal`) or native/internal
@@ -884,6 +912,12 @@ function readExternalRuntimeRequest(input: Record<string, unknown>): Record<stri
   if (typeof block.agent !== "string") return block;
   const agent = canonicalExternalAgentId(block.agent);
   return agent === block.agent ? block : { ...block, agent };
+}
+
+/** The dispatch's external runtime block when it asks for a MANAGED child (§5.1), else undefined. */
+function readManagedRuntimeRequest(input: Record<string, unknown>): Record<string, unknown> | undefined {
+  const block = readExternalRuntimeRequest(input);
+  return block !== undefined && block.managed === true ? block : undefined;
 }
 
 function sha256(text: string): string {
@@ -1097,6 +1131,25 @@ const childReadOnlyPolicy = shellChildReadOnlyProfile;
  * turns already spent. A caller that never invokes it keeps a single pool for
  * the tool instance's whole lifetime, same as before.
  */
+/**
+ * The operator pool that holds exactly the provider and model a reviewer call names, with that entry: the first pool in
+ * strong, middle, light order when several hold it. `undefined` for anything that is not an exact member.
+ */
+export function reviewPoolOf(
+  options: DeskReviewOptions, expected: unknown,
+): { tier: DeskReviewPool; pool: readonly DeskReviewModel[]; model: DeskReviewModel } | undefined {
+  if (!expected || typeof expected !== "object") return undefined;
+  const provider: unknown = Reflect.get(expected, "provider");
+  const model: unknown = Reflect.get(expected, "model");
+  if (typeof provider !== "string" || typeof model !== "string") return undefined;
+  for (const tier of DESK_REVIEW_POOLS) {
+    const pool = options.modelPools[tier];
+    const found = pool.find(candidate => candidate.provider === provider && candidate.model === model);
+    if (found !== undefined) return { tier, pool, model: found };
+  }
+  return undefined;
+}
+
 export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubagentTool {
   const idSeq = deps.idSeq ?? (() => randomUUID());
   const clock = deps.clock ?? (() => new Date().toISOString());
@@ -1167,6 +1220,13 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         type: "object",
         properties: {
           task: { type: "string" },
+          brief: {
+            type: "object",
+            description:
+              "Managed external child only (runtime.managed: true): the brief, a child-task document " +
+              "(contract_version '1.0.0', role, title, objective, acceptance_criteria [{id,text}], deliverable {kind}, reporting {checkpoint}, …). " +
+              "Pass any short text as 'task' alongside it.",
+          },
           mode: { type: "string", enum: ["read_only", "general"] },
           label: { type: "string" },
           timeout_ms: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
@@ -1312,6 +1372,17 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               model: { type: ["string", "null"] },
               timeoutMs: { type: "number" },
               maxCostUnits: { type: "number" },
+              managed: {
+                type: "boolean",
+                description:
+                  "true starts a MANAGED child (claude-cli, antigravity-cli, grok-build): it takes 'brief' instead of 'task', " +
+                  "runs in its own worktree and branch, and answers later as child messages (child_list, child_send, child_wait, child_stop).",
+              },
+              prepare: {
+                type: "array",
+                items: { type: "string" },
+                description: "Managed only: extra worktree prepare steps, such as [\"deps\"] when the child must build or run tests.",
+              },
             },
             required: ["kind"],
             additionalProperties: false,
@@ -1322,11 +1393,30 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       },
       risk: "delegate",
     },
+    refuseBeforeApproval: (input): StructuredSubagentResult | undefined => {
+      if (readManagedRuntimeRequest(input) === undefined) return undefined;
+      const reason = deps.managedStartRefusal?.();
+      return reason === undefined ? undefined : { status: "Denied", isError: true, output: reason };
+    },
     invoke: async (input, toolCtx, activity?: ReviewerActivity): Promise<StructuredSubagentResult> => {
       // Every upsert of this dispatch names the call that spawned it, when the host gave one.
       const parentToolCallId = toolCtx?.toolCallId;
       const emitFleetEvent = (event: SpawnSubagentFleetEvent): void =>
         emitHostFleetEvent(parentToolCallId === undefined || event.kind !== "upsert" ? event : { ...event, parentToolCallId });
+      // A managed child (keryx-external-child-channel §5.1) is the host channel's, not a spawn of this tool:
+      // no task, no admission ledger (the channel has its own `maxChildren`), and no terminal capability needed.
+      const managedRuntime = readManagedRuntimeRequest(input);
+      if (managedRuntime !== undefined) {
+        if (deps.startManagedChild === undefined) {
+          return { status: "Denied", isError: true, output: "external-runtime-not-authorized: managed children exist only in a keryx acp shell-profile session" };
+        }
+        return deps.startManagedChild({
+          runtime: managedRuntime,
+          brief: input.brief,
+          workerId: idSeq(),
+          ...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
+        });
+      }
       if (deps.nativeOnly === true && readExternalRuntimeRequest(input) !== undefined) return { status: "Denied", isError: true, output: "external-runtime-not-authorized: this host supports native children only" };
       const taskText = typeof input.task === "string" ? input.task.trim() : "";
       if (taskText.length === 0) {
@@ -1426,6 +1516,16 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         return { status: "Error", output: cwdResolution.reason, isError: true };
       }
       const childCwd = cwdResolution.cwd;
+      // A child works by the project's Metaproject wherever it runs. A checkout made with a plain `git worktree add` in
+      // a project that does not track `.metaproject` has none: the child would be told to read rules, skills and
+      // schemas that are not there, and would answer from memory. Refused before anything is spent on it.
+      // Only a worktree of this repository: a linked project, a submodule or a vendored clone is another project, which
+      // may have no Metaproject of its own.
+      const unbound = linkedProject !== undefined ? undefined
+        : checkoutWithoutMetaproject(await realpath(resolveProjectRoot(deps.cwd)).catch(() => resolveProjectRoot(deps.cwd)), childCwd);
+      if (unbound !== undefined && (await verifiedWorktreeRoots(deps.cwd)).includes(unbound)) {
+        return { status: "Error", output: `spawn_subagent refused cwd "${rawCwd ?? childCwd}": ${unboundCheckoutRefusal(unbound)}`, isError: true };
+      }
       // A general child runs under the PARENT's gate: the same permission mode, approver and plan
       // posture the parent's own calls go through, read live from the call context. Without that
       // context (a host that does not pass it), or with a host-built roster, it stays read-only.
@@ -1587,10 +1687,25 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       if (deps.preparedReviewOnly && !desktopReviewer) {
         return { status: "Denied", isError: true, output: "The prepared reviewer assignment changed or its review wave is no longer active. Refresh the plan." };
       }
-      const category = desktopReviewer ? "review" : "subagents";
+      // A review that runs as a turn in a live session has no host-prepared queue: what stands behind it is the host's
+      // word that it started a review in this session. With it, a native read-only reviewer of an active wave is the
+      // review pipeline's own dispatch and resolves the Review category, the one `keryx review tier` printed its model
+      // from; one that names an exact member of an operator pool runs on that model. The model's own fields still
+      // select nothing: with no review from the host this stays an ordinary subagent dispatch.
+      const sessionReview = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
+        ? undefined : deps.getSessionReview?.();
+      const sessionPool = sessionReview?.options === undefined ? undefined : reviewPoolOf(sessionReview.options, input.expected_model);
+      const reviewRoute = desktopReviewer || sessionReview !== undefined;
+      const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionReview?.options;
+      const category = reviewRoute ? "review" : "subagents";
       const assignment = routingConfig.categories[category];
       let deskOverride: ModelRef | undefined;
       let deskAlternatives: ModelRef[] = [];
+      if (sessionPool !== undefined) {
+        deskOverride = { providerId: sessionPool.model.provider, modelId: sessionPool.model.model };
+        deskAlternatives = sessionPool.pool.filter(candidate => candidate !== sessionPool.model)
+          .map(candidate => ({ providerId: candidate.provider, modelId: candidate.model }));
+      }
       if (desktopReviewer) {
         const expected = input.expected_model;
         const options = deps.deskOptions;
@@ -1721,7 +1836,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         let request: RoutingRequest = {
           requestId: `subagent:${workerId}:${randomUUID()}`,
           category,
-          origin: desktopReviewer ? "review" : "subagent",
+          origin: reviewRoute ? "review" : "subagent",
           ...(deskOverride ? { userOverride: { mode: "model", target: deskOverride } } : {}),
           baseline: session,
           requirements: {
@@ -1808,7 +1923,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           routingReceipt = route({ ...request, requestId: `subagent:${workerId}:${randomUUID()}`,
             userOverride: { mode: "model", target: candidate } });
         }
-        if (desktopReviewer && deskOverride && deps.deskOptions?.adaptive && unavailable(routingReceipt)) {
+        if (reviewRoute && deskOverride && reviewOptions?.adaptive && unavailable(routingReceipt)) {
           const { userOverride: _override, ...fallbackRequest } = request;
           const fallback = route({ ...fallbackRequest, requestId: `subagent:${workerId}:${randomUUID()}` });
           if (fallback.decision.status === "selected") {
@@ -1828,7 +1943,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           });
           return {
             status: "Denied",
-            output: `spawn_subagent denied by routing: ${reason} (decision ${decision.decisionId})`,
+            output: `spawn_subagent denied by routing: ${reason} (decision ${decision.decisionId})${sessionPool === undefined ? ""
+              // Fixed launch settings: the operator asked for this pool and nothing else, so no other model stands in for it.
+              : `. The review's ${sessionPool.tier} pool (${sessionPool.pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use, and the launch settings are not adaptive. Report it to the operator: this is not yours to route around.`}`,
             isError: true,
           };
         }
@@ -1990,7 +2107,12 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}`,
+          )}${spawned.kind === "model-mismatch" && !desktopReviewer
+            // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
+            // "saved" for the operator to restore. Name the one step that makes the two agree.
+            ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +
+              "run `keryx review tier` without --session-provider/--session-model and pass the provider and model it prints, or leave expected_model out. This is not a routing fault to hand to the operator."
+            : ""}`,
           isError: true,
         };
       }

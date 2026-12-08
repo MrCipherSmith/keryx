@@ -1,4 +1,5 @@
 import type { AskUserRequest, AskUserResult, PermissionOutcome, PermissionRequest } from "../acp/types";
+import { isChildPermissionParams } from "./children";
 
 export interface PendingPermission {
   id: number;
@@ -73,13 +74,27 @@ export class DialogQueue {
     this.settle(a.id, result);
   }
 
-  /** Cancel every dialog of one session: its turn ended or was stopped, or keryx released it. */
+  /** Cancel every dialog of one session: keryx released it. */
   dropSession(sessionId: string): void {
     this.drop((e) => e.sessionId === sessionId);
   }
 
+  /**
+   * A turn of the session ended or was stopped: cancel the dialogs that turn asked. A managed child's
+   * permission request is not the turn's (the child works in the background, child channel §2.4): it stays
+   * until it is answered, keryx withdraws it, or keryx releases the session.
+   */
+  dropTurn(sessionId: string): void {
+    this.drop((e) => e.sessionId === sessionId && !(e.kind === "permission" && isChildPermissionParams(e.req)));
+  }
+
   dropRequest(sessionId: string, requestId: string): void {
     this.drop((e) => e.sessionId === sessionId && e.requestId === requestId);
+  }
+
+  /** keryx withdrew one request it sent (`$/cancel_request`): the dialog it raised, whichever session holds it. */
+  dropRequestId(requestId: string | number): void {
+    this.drop((e) => e.requestId !== undefined && String(e.requestId) === String(requestId));
   }
 
   /** Cancel every dialog: the connection is gone. */

@@ -81,7 +81,9 @@ have approved"), not about judgement, so it does not change this.
 | `auto` | The model picks the recommended option, or the first one, and says so. |
 
 In `auto` the model is told `[auto mode] chose this without asking the user`, so
-it cannot present the choice as yours, and the shell prints a
+it cannot present the choice as yours. It is also told to carry on with that choice
+instead of putting the same question to you again in its reply, and to name it in
+its final report as a choice you can overrule. The shell prints a
 `◇ answered without asking (auto):` line with the question and the chosen
 label. Such a question uses no tool-call budget and is not remembered as an answer
 of yours. It is not an invocation, so the tool-call budget is untouched and no hook is

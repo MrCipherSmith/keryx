@@ -1,0 +1,16 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "say ok",
+    "--output-format",
+    "stream-json",
+    "--no-such-flag"
+  ],
+  "prompt": "say ok",
+  "notes": "An unknown flag: exit 2, nothing on stdout, a clap usage error on stderr. No model call."
+}

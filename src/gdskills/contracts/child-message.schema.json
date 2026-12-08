@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/child-message.schema.json",
+  "title": "Managed Child Follow-up Message",
+  "description": "What a parent, the operator, or keryx itself sends a managed child after its first turn. One message starts one turn.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "kind",
+    "body"
+  ],
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "kind": {
+      "description": "continue: go on with the plan. correct: the last turn went wrong, do this instead. answer: answers to the child's questions. extend: the task changes. wrap_up: stop working and send the final report now. repair: the last answer was not a valid report, send it again in the schema without doing more work.",
+      "type": "string",
+      "enum": [
+        "continue",
+        "correct",
+        "answer",
+        "extend",
+        "wrap_up",
+        "repair"
+      ]
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 6000
+    },
+    "in_reply_to_turn": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "answers": {
+      "description": "Required when kind is answer.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_id",
+          "answer"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "pattern": "^Q[0-9]+$"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        }
+      }
+    },
+    "acceptance_criteria": {
+      "description": "Only with kind extend: criteria to add or to drop.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^AC[0-9]+$"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 600
+              },
+              "check": {
+                "type": "string",
+                "maxLength": 400
+              }
+            }
+          }
+        },
+        "drop": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "pattern": "^AC[0-9]+$"
+          }
+        }
+      }
+    },
+    "origin": {
+      "description": "Filled by keryx. keryx: an automatic continue or a request to re-emit an invalid report.",
+      "type": "string",
+      "enum": [
+        "parent",
+        "operator",
+        "keryx"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "answer"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "answers"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "correct",
+              "extend"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "kind": {
+              "const": "extend"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "acceptance_criteria"
+          ]
+        }
+      }
+    }
+  ]
+}

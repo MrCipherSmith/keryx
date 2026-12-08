@@ -1,0 +1,25 @@
+/* Managed children in the Subagents tab and the session tree (child channel §8). */
+.child-facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: 0; font-size: var(--fs-sm); }
+.child-fact { display: flex; gap: 4px; min-width: 0; }
+.child-fact dt { color: var(--fg-muted); }
+.child-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.child-tier { font-size: var(--fs-sm); }
+.child-tier.tier-gated { background: var(--accent-soft); color: var(--accent-text); }
+.child-brief, .child-report, .child-signals, .child-controls, .child-older { display: grid; gap: var(--sp-1); min-width: 0; }
+.child-brief summary { cursor: pointer; }
+.child-brief-title, .child-report-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; }
+.child-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.child-list { margin: 0; padding-inline-start: 1.2em; overflow-wrap: anywhere; }
+.child-criteria { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); table-layout: fixed; }
+.child-criteria th { text-align: start; color: var(--fg-muted); font-weight: 500; border-bottom: 1px solid var(--border); padding: 2px 4px; }
+.child-criteria th:last-child, .child-criteria td:last-child { width: 7.5em; }
+.child-criteria td { vertical-align: top; padding: 4px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.child-criterion-id { font-family: var(--font-mono, monospace); color: var(--fg-muted); }
+.child-criterion-status.tone-ok { color: var(--success, var(--fg)); }
+.child-criterion-status.tone-warn { color: var(--warning, var(--fg)); }
+.child-criterion-status.tone-bad { color: var(--danger, var(--fg)); }
+.child-criterion-status.tone-muted { color: var(--fg-muted); }
+.child-message { width: 100%; resize: vertical; font: inherit; min-height: 3.5em; }
+.child-actions { display: flex; gap: var(--sp-1); }
+.child-older-end { border-top: 1px dashed var(--border); padding-top: var(--sp-1); }
+.session-child-meta { flex: none; font-size: var(--fs-sm); color: var(--fg-muted); white-space: nowrap; }

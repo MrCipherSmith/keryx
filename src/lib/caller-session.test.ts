@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildExternalChildEnv } from "../harness/external/env";
 import { resolveShellEnv } from "../harness/process/shell-spawn";
-import { exportCallerSession, resolveCallerSession } from "./caller-session";
+import { callerSessionEnv, exportCallerSession, resolveCallerSession } from "./caller-session";
+
+test("callerSessionEnv names a session by both variables, and names nothing for half a session", () => {
+  expect(callerSessionEnv({ providerId: " anthropic ", modelId: "model-x" })).toEqual({ KERYX_SESSION_PROVIDER: "anthropic", KERYX_SESSION_MODEL: "model-x" });
+  expect(callerSessionEnv({ providerId: "anthropic", modelId: "" })).toEqual({});
+  expect(callerSessionEnv({ providerId: "  ", modelId: "model-x" })).toEqual({});
+  // What it names is what a command resolves as its caller's session.
+  expect(resolveCallerSession({ env: callerSessionEnv({ providerId: "anthropic", modelId: "model-x" }) })).toEqual({ providerId: "anthropic", modelId: "model-x", source: "env" });
+});
 
 const dirs: string[] = [];
 afterEach(() => {

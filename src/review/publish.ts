@@ -75,10 +75,16 @@ async function readPullRequest(options: PublishOptions, ref: string): Promise<Pr
   return pr === null || !pr.exists ? undefined : pr;
 }
 
-/** A merged or closed pull request takes no review. */
-function refuseClosed(pr: PrSnapshot | undefined, ref: string): void {
+/**
+ * A closed pull request takes no review. A merged one takes a Comment only: a round that finished after the merge still
+ * reaches the author, while Approve and Request changes decide nothing on merged code.
+ */
+function refuseClosed(pr: PrSnapshot | undefined, ref: string, event: ReviewEvent): void {
   const state = typeof pr?.state === "string" ? pr.state.toUpperCase() : "";
-  if (state === "MERGED" || state === "CLOSED") throw new Error(`The pull request ${ref} is ${state.toLowerCase()}; a review cannot be published to it. Save the report locally instead.`);
+  if (state === "CLOSED") throw new Error(`The pull request ${ref} is closed; a review cannot be published to it. Save the report locally instead.`);
+  if (state === "MERGED" && event !== "COMMENT") {
+    throw new Error(`The pull request ${ref} is merged; a review can be published to it only as a Comment. Publish with --event COMMENT, or save the report locally instead.`);
+  }
 }
 
 /** The PR's current head when it moved away from the reviewed one; both must be full commit SHAs to tell. */
@@ -256,7 +262,7 @@ export async function publishReview(packageDir: string, options: PublishOptions)
   const event = options.event ?? "COMMENT";
   const reviewedHead = manifest.target.head ?? null;
   const pr = await readPullRequest(options, manifest.target.ref);
-  refuseClosed(pr, manifest.target.ref);
+  refuseClosed(pr, manifest.target.ref, event);
   // Owner decision D1: a review of a commit the pull request has moved past is published only as a Comment.
   const moved = movedHead(reviewedHead, pr);
   if (moved !== undefined && event !== "COMMENT") {
@@ -334,7 +340,7 @@ export async function publishReview(packageDir: string, options: PublishOptions)
       if (pr !== undefined && now === undefined) {
         throw new Error("The pull request could not be read again after the review was confirmed, so nothing was posted. Publish again when GitHub answers.");
       }
-      refuseClosed(now, ref);
+      refuseClosed(now, ref, event);
       const before = pr?.headSha ?? null;
       const after = now?.headSha ?? null;
       if (before !== null && (after === null || !sameCommit(before, after))) {

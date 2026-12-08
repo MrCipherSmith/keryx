@@ -158,6 +158,24 @@ import { renderTerminalStateBlock, writeTerminalState, type TerminalState, type 
 // Flow 393: `slate_note` writes slate.json like a Seed does, so it is durable too and is not
 // exempted from the untrusted-content floor.
 const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose", "slate_write_seed", "slate_note"]);
+/**
+ * keryx-external-child-channel D-27: the child channel's own tools (`src/acp/child-channel-tools.ts`). Text from
+ * this session's managed children does not make them ask the operator; any other untrusted content still does,
+ * and the session's permission mode applies to them as to any tool.
+ */
+export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_send", "child_stop", "child_wait", "child_list"]);
+
+/**
+ * What the model reads when a call was held back by untrusted content in the turn. The text names the source: a
+ * web page or tool output, or, when that is all the turn holds, a message of one of the session's managed children
+ * (keryx-external-child-channel §6.1).
+ */
+export function untrustedDenialText(source: "external" | "child-message", unattended = false): string {
+  const what = source === "child-message" ? "a managed child's message" : "external web content";
+  return unattended
+    ? `tool blocked: ${what} cannot authorize further tool calls in this turn`
+    : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
+}
 
 /** What the shell prints when the operator interrupts a model turn. */
 const TURN_INTERRUPTED_LINE = "\n[stopped] Model turn interrupted by user.\n";
@@ -774,6 +792,16 @@ export interface AgentDeps {
    */
   busInbox?: BusInbox;
   /**
+   * keryx-external-child-channel §6.1: the session's child inbox (escalated
+   * envelopes of its managed children). Drained at the same three points as
+   * `busInbox` — turn start when `options.origin === "child-message"`, the round
+   * boundary, and the text-only-finish site — into one `provenance: "tool"`
+   * user message each time (`drain()` returns the rendered text with its
+   * banner, or `undefined` when empty, and removes what it returns). Optional;
+   * only `keryx acp --profile shell` passes it.
+   */
+  childInbox?: { drain(): string | undefined };
+  /**
    * Flow 274 (D-10, AC4): called with exactly the events a non-empty
    * `busInbox` drain just pushed into `history`, AFTER that push — an ack
    * means "this reached the agent," never merely "this was read." Optional;
@@ -812,6 +840,14 @@ export interface AgentDeps {
      */
     heldBy?(scope: "turns" | "git-publish" | "advisory"): { name: string; reason: string } | undefined;
   };
+  /**
+   * keryx-external-child-channel §2.6 (D-13, D-25): the sibling of a `git-publish` lease that the session's child
+   * channel sets while unreviewed child work is merged into the session's branch. Asked only for a command
+   * `isPublishCommand` matches, at the shell branch of `executeCall`; a string is the floor's detail (what is
+   * unreviewed and how to clear it), undefined means no floor. It sets `publishLease` exactly as a lease does: asks
+   * in every mode, `auto` included, and never denies by itself. A refused publish tells the model the detail.
+   */
+  publishFloor?: (command: string) => Promise<string | undefined>;
   /**
    * Flow 265: how a finished task reaches this session.
    *
@@ -983,7 +1019,7 @@ export interface RunAgentTurnOptions {
    * harness line marked `terminalContinuation`, `UserPromptSubmit` does not fire for it, and the turn
    * holds untrusted content from its start.
    */
-  origin?: "operator" | "task-notification" | "bus-message" | "agent-message" | "terminal-results";
+  origin?: "operator" | "task-notification" | "bus-message" | "agent-message" | "terminal-results" | "child-message";
   /**
    * The operator's prompt carries content the client marked untrusted (an ACP resource block with
    * `_meta.keryx.untrusted`, such as page elements picked in Keryx Desktop's browser): the turn holds
@@ -1217,7 +1253,9 @@ export const DEFAULT_MAX_SUBAGENT_CONCURRENCY = DEFAULT_REVIEW_PARALLEL;
  * currently supported provider family: Anthropic (`max_tokens`), Gemini
  * (`maxOutputTokens`), the OpenAI-compatible adapter (`max_tokens`), and
  * OpenAI Responses (`max_output_tokens`) all enforce the budget as a HARD
- * ceiling on the reply, and DeepSeek's OpenAI-compatible endpoint caps
+ * ceiling on the reply (the Anthropic adapter sends a larger `max_tokens`
+ * when the model thinks, so that the thinking does not come out of this
+ * budget: `buildThinkingParams`), and DeepSeek's OpenAI-compatible endpoint caps
  * `max_tokens` at 8192 — the tightest limit among them, hence the default.
  * The prior hardcoded 1024 truncated long code edits and large tool-call
  * JSON, and starved reasoning models (MiniMax-M3, DeepSeek) that spend the
@@ -1257,8 +1295,9 @@ export const ENV_AGENT_MAX_OUTPUT_TOKENS = "KERYX_MAX_OUTPUT_TOKENS";
  * `NormalizedBudget.runReservation`'s doc comment), so there is nothing yet
  * for a distinct value to change.
  *
- * A later reasoning task can raise this further when reasoning effort is
- * enabled for the resolved model — this signature is the seam for that.
+ * Room for a model's thinking is not added here: the Anthropic adapter adds it
+ * to the `max_tokens` it sends (`buildThinkingParams`), since only the adapter
+ * knows the model family. This value stays the budget for the reply itself.
  */
 export function resolveAgentMaxOutputTokens(
   options: {
@@ -1757,6 +1796,31 @@ export function buildToollessReprompt(attempt: number, nonce: string): string {
   );
 }
 
+/**
+ * How many times in a row a turn asks the model to carry on after a reply that
+ * the provider cut at the output-token ceiling. A model that cannot fit its step
+ * in the budget after being told to split it twice is not going to on a third
+ * try. A reply that ends on its own starts the count again.
+ */
+export const MAX_OUTPUT_LIMIT_NUDGES = 2;
+
+/**
+ * The nudge injected after a reply with no tool call that the provider cut at
+ * the output-token ceiling. Such a reply is not a finished answer: the model
+ * was typically about to write a large tool call ("writing the files now") and
+ * ran out of budget first. Without this the turn ended there, the operator saw
+ * an announcement and nothing happened.
+ */
+export function buildOutputLimitNudge(nonce: string): string {
+  return wrapHarnessNudge(
+    "Your last reply was cut off at the output-token limit before it finished: nothing after the cut was received " +
+      "and no tool call ran. Carry on from where it stopped. If you were about to call a tool, call it now, and split " +
+      "a large step into smaller calls (one file per call) so each fits. If you were writing an answer, finish it " +
+      "from the cut, more briefly.",
+    nonce,
+  );
+}
+
 /** Split text into word tokens for action detection (works with Cyrillic). */
 function tokensForActionDetection(text: string): string[] {
   return text
@@ -2115,7 +2179,8 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "- web_search uses the engine named in the result's `Provider:` line (DuckDuckGo unless the user selected another via /search-provider and /search-connect). You cannot switch providers — ask_user cannot change them. If Provider is not duckduckgo and the hits are unrelated to the query, tell the user to run `/search-connect duckduckgo` once and stop. Do not rephrase the query, guess URLs, or claim you switched engines.\n" +
     "- ALWAYS pass every required field in the tool JSON (e.g. search_code needs " +
     (offered("read_wiki") ? "`pattern`, read_wiki needs `path`, wiki_ask needs `question`). " : "`pattern`, read_file needs `path`). ") +
-    "Never call a tool with an empty object.\n" +
+    "Never call a tool that has required fields with an empty object; a tool whose input has no fields at all " +
+    "(get_cwd, child_list) is called with `{}`.\n" +
     locateRule +
     "- read_file returns a bounded window starting at `start_line` (default 1). A large file " +
     "is read by paging: its truncation notice names the start_line to continue from, and a " +
@@ -3280,6 +3345,9 @@ async function runAgentTurnCore(
   // made — a wake that announces nothing must not cost a model call.
   // Carried to `untrustedContentSeen`, declared further down, when the wake below delivers an external report.
   let externalReportAtTurnStart = false;
+  // keryx-external-child-channel D-27: a child message at turn start is untrusted, but kept apart from every other
+  // source, so the channel's own tools stay usable on it (see `untrustedFromOtherSources`).
+  let childMessageAtTurnStart = false;
   if (options.origin === "task-notification") {
     const woken = deps.jobRegistry?.drainUndelivered() ?? [];
     if (woken.length === 0) {
@@ -3299,6 +3367,16 @@ async function runAgentTurnCore(
     history.push({ role: "user", content: scrub(buildPeerMessageNotification(delivered)), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
     deps.busAck?.(delivered);
+  } else if (options.origin === "child-message") {
+    // keryx-external-child-channel §6.1, §6.3: a turn keryx started for its managed children's messages.
+    // Same shape as the two wakes above: an empty drain ends the turn before any model call.
+    const delivered = deps.childInbox?.drain();
+    if (delivered === undefined) {
+      return {};
+    }
+    childMessageAtTurnStart = true;
+    history.push({ role: "user", content: scrub(delivered), provenance: "tool", ts: now() });
+    io.onHistoryChange?.("user");
   } else if (options.origin === "agent-message") {
     history.push({ role: "user", content: scrub(userLine), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
@@ -3588,8 +3666,14 @@ async function runAgentTurnCore(
   // Flow 486: so does a report from a process that is not a keryx shell (`keryx report`), at any of the three bus drains
   // (the turn-start drain above, the text-only drain and the round boundary below). A keryx peer's message does not.
   // Flow 523: a turn a Run's result started reads that untrusted output from its first round.
-  let untrustedContentSeen =
+  let untrustedFromOtherSources =
     options.origin === "agent-message" || options.origin === "terminal-results" || options.untrustedPrompt === true || externalReportAtTurnStart;
+  let untrustedContentSeen = untrustedFromOtherSources || childMessageAtTurnStart;
+  // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
+  // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
+  // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
+  // (`CHILD_CHANNEL_TOOL_NAMES`) run without the operator, so a parent can answer, wait for and stop its children;
+  // everything else still asks. Web pages, tool output and peer reports set both, so they lift nothing.
   // Flow 425: the review arbiter runs one tier below this model. Only a turn that can ask the operator reports it,
   // so a reviewer subagent on a lighter model does not move the arbiter's tier.
   if (deps.tools.some((tool) => tool.definition.name === "ask_user")) {
@@ -3716,6 +3800,10 @@ async function runAgentTurnCore(
   // Loop: request → stream → (execute tool calls, re-request) until a text-only
   // finish or an independent model-round/tool-call guard trips.
   let toollessReprompts = 0;
+  // A round whose reply the provider cut at the output-token ceiling (reset per attempt), and
+  // how many times this turn has already asked the model to carry on after one.
+  let roundOutputLimitReached: boolean;
+  let outputLimitNudges = 0;
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
   let reviewGateContinues = 0;
@@ -3973,6 +4061,7 @@ async function runAgentTurnCore(
         return { finishReason: "budget" };
       }
       let terminalSeen = false;
+      roundOutputLimitReached = false;
       let retryable = false;
       let attemptUsageKnown = false;
       let attemptError: NormalizedError | undefined;
@@ -4080,6 +4169,7 @@ async function runAgentTurnCore(
             break;
           } else if (event.kind === "model_end") {
             terminalSeen = true;
+            roundOutputLimitReached = event.outputLimitReached === true;
             break;
           }
         }
@@ -4273,6 +4363,35 @@ async function runAgentTurnCore(
       return rateLimitedResult(roundError);
     }
     overflowRetried = false;
+    if (calls.length === 0 && roundOutputLimitReached) {
+      // Not a finished answer: the provider stopped the reply at the output-token ceiling, usually
+      // just before a large tool call. Ending the turn here leaves the operator with "writing the
+      // files now" and no files. Ask the model to carry on in smaller steps, a bounded number of times.
+      const warnOutputLimit = (): void =>
+        system(
+          `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
+            `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
+            `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
+        );
+      // The nudge is one more model request, so there is none at the round limit: the cut reply
+      // ends the turn there with the warning.
+      if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
+        outputLimitNudges += 1;
+        system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
+        history.push({ role: "user", content: buildOutputLimitNudge(controlNonce), provenance: "harness", ts: now() });
+        io.onHistoryChange?.("tool");
+        continue;
+      }
+      // Said for every cut reply the turn stops nudging on. The reply is left as it is: the
+      // toolless reprompt below is for a model that narrated a step, not one that ran out of
+      // budget, so it does not fire on a cut reply (`shouldReprompt`); asking again would only
+      // spend another full budget.
+      warnOutputLimit();
+    } else if (!roundOutputLimitReached) {
+      // The nudges bound one stall, not the turn: a reply that ended on its own means the last
+      // cut was recovered from, so a later one gets its own nudges.
+      outputLimitNudges = 0;
+    }
     if (calls.length === 0) {
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
         const answer = await deps.requestReviewerContext(assistantText);
@@ -4292,6 +4411,7 @@ async function runAgentTurnCore(
         isCompleteStructuredAnswer(assistantText) && !assistantText.trim().endsWith(":");
       const shouldReprompt =
         actionRequest &&
+        !roundOutputLimitReached &&
         !turnExecutedToolCall &&
         !looksLikeFinishedAnswer &&
         (assistantText.length === 0 || modelClaimedAction(assistantText));
@@ -4367,9 +4487,18 @@ async function runAgentTurnCore(
       const deliveredBus = deps.busInbox?.drainUndelivered() ?? [];
       if (deliveredBus.length > 0) {
         untrustedContentSeen ||= holdsExternalReport(deliveredBus);
+        untrustedFromOtherSources ||= holdsExternalReport(deliveredBus);
         history.push({ role: "user", content: scrub(buildPeerMessageNotification(deliveredBus)), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         deps.busAck?.(deliveredBus);
+        continue;
+      }
+      // keryx-external-child-channel §6.1: the child inbox, at the same point and for the same reason.
+      const deliveredChildren = deps.childInbox?.drain();
+      if (deliveredChildren !== undefined) {
+        untrustedContentSeen = true;
+        history.push({ role: "user", content: scrub(deliveredChildren), provenance: "tool", ts: now() });
+        io.onHistoryChange?.("tool");
         continue;
       }
       const stillRunning =
@@ -4723,15 +4852,25 @@ async function runAgentTurnCore(
       // `spawn_subagent` pre-pass above keeps the shape test: it decides before any
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
-      const untrustedOrigin = !isPureReadTool && untrustedContentSeen && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
+      // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
+      const childChannelCallOnChildText = CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !untrustedFromOtherSources;
+      const untrustedOrigin =
+        !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
+      // What the latch holds: only what this session's managed children said, or anything else as well.
+      const untrustedSource = untrustedFromOtherSources ? "external" : "child-message";
       if (untrustedOrigin && deps.unattended === true) {
         const result: InteractiveToolResult = {
-          output: "tool blocked: external web content cannot authorize further tool calls in this turn",
+          output: untrustedDenialText(untrustedSource, true),
           isError: true,
         };
-        io.onUnattendedDenial?.(call.name, "untrusted external content in this turn cannot authorize the call");
+        io.onUnattendedDenial?.(
+          call.name,
+          untrustedSource === "child-message"
+            ? "a managed child's message in this turn cannot authorize the call"
+            : "untrusted external content in this turn cannot authorize the call",
+        );
         io.onToolResult?.(call.name, result);
         history.push({ role: "tool", content: withBudgetWarning(result.output), provenance: "tool", toolCallId: call.id, ts: now() });
         io.onHistoryChange?.("tool");
@@ -4824,6 +4963,8 @@ async function runAgentTurnCore(
             untrustedContentSeen,
             desktopQuestion ? undefined : reviewRun,
             io.mcpGrantsApply?.() === false ? undefined : (io.hcLaunchGrants ??= new Set<string>()),
+            deps.publishFloor,
+            untrustedSource,
           );
         } catch (err) {
           // AC4 (flow 354, L-12): same posture as the concurrent path's own
@@ -4922,6 +5063,8 @@ async function runAgentTurnCore(
       answeredToolIds.add(call.id);
       if (untrusted) {
         untrustedContentSeen = true;
+        // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
+        if (call.name !== "child_wait") untrustedFromOtherSources = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
         // SLATE-2a per-tool-call Anchors tracking (AC4): "tool call
@@ -5017,9 +5160,18 @@ async function runAgentTurnCore(
     const busDelivered = deps.busInbox?.drainUndelivered() ?? [];
     if (busDelivered.length > 0) {
       untrustedContentSeen ||= holdsExternalReport(busDelivered);
+      untrustedFromOtherSources ||= holdsExternalReport(busDelivered);
       history.push({ role: "user", content: scrub(buildPeerMessageNotification(busDelivered)), provenance: "tool", ts: now() });
       io.onHistoryChange?.("tool");
       deps.busAck?.(busDelivered);
+    }
+
+    // keryx-external-child-channel §6.1: the child inbox at the same round boundary.
+    const childDelivered = deps.childInbox?.drain();
+    if (childDelivered !== undefined) {
+      untrustedContentSeen = true;
+      history.push({ role: "user", content: scrub(childDelivered), provenance: "tool", ts: now() });
+      io.onHistoryChange?.("tool");
     }
 
     if (
@@ -5990,6 +6142,10 @@ async function executeCallUnbounded(
   review?: AutomaticReviewRun,
   // Flow 486: the session's `hc run` agent grants; absent (a Telegram turn) means every launch asks and none is recorded.
   hcLaunchGrants?: Set<string>,
+  // keryx-external-child-channel §2.6: the child channel's publish floor (`AgentDeps.publishFloor`).
+  publishFloor?: AgentDeps["publishFloor"],
+  // What `untrustedOrigin` stands for, so the denial names it: a managed child's message when that is all the turn holds.
+  untrustedSource: "external" | "child-message" = "external",
 ): Promise<InteractiveToolResult> {
   const mark = (name: string): void => {
     if (stage !== undefined) stage.current = name;
@@ -6080,7 +6236,7 @@ async function executeCallUnbounded(
     }
   }
   const mode: PermissionMode = permissionMode?.() ?? DEFAULT_PERMISSION_MODE;
-  const untrustedDenial = "tool blocked: external web content cannot authorize this call, and the user did not authorize it either";
+  const untrustedDenial = untrustedDenialText(untrustedSource);
   const isReadOnly = readOnly?.() ?? false;
   // Flow 306 (W6 T9): fired ONCE per call, after schema validation/capacity/
   // hardDeny and BEFORE every risk-gate branch below consults it — never
@@ -6150,12 +6306,28 @@ async function executeCallUnbounded(
     // (`ApprovalMeta.publishLease`, `evaluateShellApproval`'s exclusion). Read
     // ONLY here — `isPublishCommand` knows nothing about the bus, and
     // `busLeases` is consulted nowhere else in this function.
-    const publishLease = isPublishCommand(command) && (busLeases?.appliesToMe("git-publish") ?? false);
+    const publishes = isPublishCommand(command);
+    const leaseApplies = publishes && (busLeases?.appliesToMe("git-publish") ?? false);
+    // keryx-external-child-channel §2.6: unreviewed child work in the session's branch is the same kind of floor.
+    // A floor that cannot be read asks rather than lifts.
+    let childWorkFloor: string | undefined;
+    if (publishes && publishFloor !== undefined) {
+      try {
+        childWorkFloor = await publishFloor(command);
+      } catch (cause) {
+        childWorkFloor = `keryx could not check for unreviewed child work (${cause instanceof Error ? cause.message : String(cause)}); this publish asks the operator.`;
+      }
+    }
+    const publishLease = leaseApplies || childWorkFloor !== undefined;
     // Flow 486: `hc run <agent>` starts another agent outside keryx's limits. Asks in every mode until the operator
     // has approved that agent in this session. Inspects the command line only: a script that calls hc is not seen.
     const hcPending = hcAgentLaunchesOf(command).filter((agent) => hcLaunchGrants?.has(agent) !== true);
     const hcLaunch = hcPending.length > 0 ? hcPending.join(", ") : undefined;
-    const publishLeaseHolder = publishLease ? busLeases?.heldBy?.("git-publish") : undefined;
+    const publishLeaseHolder = leaseApplies ? busLeases?.heldBy?.("git-publish") : undefined;
+    const publishLeaseDetail = [
+      ...(publishLeaseHolder !== undefined ? [`held by @${publishLeaseHolder.name} — "${publishLeaseHolder.reason}"`] : []),
+      ...(childWorkFloor !== undefined ? [childWorkFloor] : []),
+    ].join("; ");
     const rawDecision = resolveApprovalDecision({
       mode,
       risk,
@@ -6239,9 +6411,7 @@ async function executeCallUnbounded(
               destructive,
               ...(credentials ? { credentials } : {}),
               ...(publishLease ? { publishLease } : {}),
-              ...(publishLease && publishLeaseHolder !== undefined
-                ? { publishLeaseDetail: `held by @${publishLeaseHolder.name} — "${publishLeaseHolder.reason}"` }
-                : {}),
+              ...(publishLease && publishLeaseDetail.length > 0 ? { publishLeaseDetail } : {}),
               ...(hcLaunch !== undefined ? { hcLaunch } : {}),
               ...(sacReviewConfirmation ? { alwaysAsk: true } : {}),
               ...(gated.hookAsked ? { hookAsk: true } : {}),
@@ -6267,7 +6437,9 @@ async function executeCallUnbounded(
             });
       review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}: ${command}`);
       if (!isApprovalFor(response, fingerprint)) {
-        return { output: denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed"), isError: true };
+        const refused = denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed");
+        // §2.6: a refused publish under the child-work floor says what is unreviewed and how to clear it.
+        return { output: childWorkFloor !== undefined ? `${refused}\n${childWorkFloor}` : refused, isError: true };
       }
       // An approval grants these agents for the rest of the session; a denial returned above and grants nothing. Only a
       // launch the command itself makes is kept: a quoted argument that reads like one asked, but started nothing.
@@ -6311,6 +6483,10 @@ async function executeCallUnbounded(
         isError: true,
       };
     }
+    // A start the tool already knows it will refuse (a managed child in `ask`, D-11) is refused here: the operator
+    // is not asked to approve what cannot run.
+    const refusedBeforeApproval = tool.refuseBeforeApproval?.(input);
+    if (refusedBeforeApproval !== undefined) return refusedBeforeApproval;
     if (gated.decision === "auto" && !untrustedOrigin) {
       review?.record("automatic", call.name, `approved by mode ${mode}`);
       onAutoApproved?.(call.name, call.input, { destructive: false, credentials: false });

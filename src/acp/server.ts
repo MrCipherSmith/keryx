@@ -1,5 +1,6 @@
 import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
+import { callerSessionEnv } from "../lib/caller-session";
 // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
 // + keryx session/turn handlers over one stdio connection.
 //
@@ -31,6 +32,7 @@ import {
   harnessEnvelopePrefix,
   isReasoningEffortLevel,
   REASONING_EFFORT_LEVELS,
+  resolveMaxAutoWake,
   runAgentTurn,
   scrubControlNonce,
   type AgentDeps,
@@ -175,8 +177,14 @@ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound } from "../review/session/service";
+import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
+import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
+import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
+import { createChildPermissionGate } from "./child-channel-gate";
+import { childChannelTools } from "./child-channel-tools";
+import { ChildWakeController } from "./child-channel-wake";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
 import {
@@ -320,10 +328,14 @@ export interface AcpServerOptions {
   /** Test seam: the environment the external-agent gate reads for `/delegate` in a terminal (transport, CI markers). */
   readonly externalGateEnv?: Readonly<Record<string, string | undefined>>;
   readonly makeRunExternal?: (options: CreateRunExternalOptions) => RunExternalFn;
+  /** Shell profile test seam for the external child channel: its process, git and worktree ports and its gate. */
+  readonly childChannelDeps?: ChildChannelDeps;
   /** Shell profile test seams for `_keryx/providers/*`: the config directory, environment and network it uses. */
   readonly providers?: AcpProvidersSeams;
   /** Shell profile test seams for `_keryx/hub_sessions` and `_keryx/hub_session_pull`: the binding, environment and transport they use. */
   readonly hubSessions?: Omit<AcpHubSessionsHost, "requireInitialized" | "dataDir" | "signal">;
+  /** Shell profile test seam for the child channel's idle wake (§6.3): the environment `resolveMaxAutoWake()` reads. */
+  readonly childWakeEnv?: Readonly<Record<string, string | undefined>>;
 }
 
 export type { AcpTurnSettings } from "./models";
@@ -458,7 +470,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     onStop: (sessionId, generation) => stopTelegramTurn(sessionId, generation),
     isBusy: (sessionId) => activeTurns.has(sessionId),
     onInput: async (input) => {
-      if (activeTurns.has(input.sessionId) || opening.has(input.sessionId)) return "busy";
+      if (activeTurns.has(input.sessionId) || opening.has(input.sessionId) || childWakes.isWaking(input.sessionId)) return "busy";
       if (stopping || !registry.canPersist(input.sessionId)) return "refused";
       const task = handleSessionPrompt({ sessionId: input.sessionId, prompt: [{ type: "text", text: input.text }] }, { source: "telegram", ...input });
       void task.catch(() => telegramBindings.send(input.sessionId, input.generation, "The Telegram turn failed.").catch(() => false));
@@ -555,6 +567,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     send: (message) => {
       options.write(encodeAcpMessage(message));
     },
+    // `withdraw`'s `$/cancel_request` (a child's permission request, external child channel §7.3).
+    notify: (message) => writeMessage(message),
     idSeq,
   });
 
@@ -714,6 +728,27 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * ends (`teardownSession`). Opening or loading another session leaves it running.
    */
   const sessionJobs = new Map<string, JobRegistry>();
+  /**
+   * The review each session is running, as its Desktop host said with the review's turn: that there is one, and the
+   * launch settings when the host sent them. Reviewer dispatch resolves the Review category on this word, and it and
+   * `keryx review tier` take the operator's model pools from here and from nowhere else: the copy in `review.json` is
+   * written by the agent, and a model or a wave the agent names selects nothing by itself.
+   */
+  const sessionReviews = new Map<string, HostedSessionReview | null>();
+  /**
+   * The review the session runs. What the host said is also recorded beside the session's transcript, so a session held
+   * again after keryx restarted, or after the idle cap released it, still has it: the turn that continues a review
+   * names neither the review nor its settings. Read from the record once per hold; `null` remembers there is none.
+   */
+  const sessionReviewOf = (sessionId: string): HostedSessionReview | undefined => {
+    const held = sessionReviews.get(sessionId);
+    if (held !== undefined) return held ?? undefined;
+    const dir = registry.get(sessionId)?.handle.dir;
+    if (dir === undefined) return undefined;
+    const stored = readHostedSessionReview(dir);
+    sessionReviews.set(sessionId, stored ?? null);
+    return stored;
+  };
   const jobsFor = (sessionId: string, root: string): JobRegistry => {
     let jobs = sessionJobs.get(sessionId);
     if (jobs === undefined) {
@@ -722,8 +757,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const created: { registry?: JobRegistry } = {};
       jobs = createJobRegistry({
         cwd: root,
-        childEnv: { KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
-          KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root },
+        // Read at each spawn, so a command the agent runs sees the model its session is on now. `keryx shell` publishes the
+        // same pair through its own process environment (`exportCallerSession`); this process serves several sessions, each
+        // on its own model, so the pair is bound per session here. Without it `keryx review tier` has no baseline.
+        childEnv: () => ({ KERYX_REVIEW_SESSION_ID: sessionId, KERYX_REVIEW_SESSION_OWNER: JSON.stringify(readProcessIdentity(process.pid)),
+          KERYX_REVIEW_SESSION_DATA_DIR: options.dataDir ?? "", KERYX_REVIEW_SESSION_PROJECT_ROOT: root,
+          ...callerSessionEnv(sessionModels.get(sessionId)?.binding ?? options),
+          ...(sessionReviewOf(sessionId) && { [SESSION_REVIEW_HOSTED_ENV]: "1" }),
+          ...(sessionReviewOf(sessionId)?.options && { [SESSION_REVIEW_OPTIONS_ENV]: JSON.stringify(sessionReviewOf(sessionId)?.options) }) }),
         ...(shellProfile
           ? {
               onEvent: taskEventSink(
@@ -752,6 +793,26 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const sessionRewinds = new Map<string, AcpSessionRewind>();
   /** `/delegate`: each session's external runs (§3.9.4), built on first use; stopped by a cancel or a release. */
   const sessionExternalRuns = new Map<string, SessionExternalRuns>();
+  /** keryx-external-child-channel: each shell session's managed children, made on first use or on `session/load`. */
+  const sessionChildChannels = new Map<string, ChildChannel>();
+  /**
+   * keryx-external-child-channel §6.3 (lane 3C): the idle wake. An escalated envelope for a session with no running
+   * turn starts a turn of origin `child-message` here, through `handleSessionPrompt`, as a Telegram line does; the
+   * client is told with `_keryx/child_wake`. Consecutive wakes are capped by `resolveMaxAutoWake()`.
+   */
+  const childWakes = new ChildWakeController({
+    canStart: (sessionId) => !stopping && !activeTurns.has(sessionId) && !opening.has(sessionId)
+      && registry.get(sessionId) !== undefined && registry.canPersist(sessionId),
+    pending: (sessionId) => sessionChildChannels.get(sessionId)?.pending() ?? 0,
+    maxAutoWake: () => resolveMaxAutoWake({ ...(options.childWakeEnv ?? process.env) }),
+    startTurn: (sessionId) => handleSessionPrompt({ sessionId, prompt: [] }, undefined, { origin: "child-message" }),
+    notify: (notice) => {
+      const state = registry.get(notice.sessionId);
+      if (stopping || state === undefined || !clientManagesChildren(state.clientCapabilities)) return;
+      writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.childWake, notice));
+    },
+    logError: (message) => options.logError(`acp: ${message}`),
+  });
   /** Delegate-result notes that arrived while the session's turn was running; they join the history when it ends. */
   const pendingDelegateNotes = new Map<string, string[]>();
   /**
@@ -1161,6 +1222,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const model = sessionModels.get(sessionId);
     if (model !== undefined) releasedModelChoices.set(sessionId, model.choice.value);
     sessionModels.delete(sessionId);
+    sessionReviews.delete(sessionId);
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
     sessionReadOnly.delete(sessionId);
@@ -1168,13 +1230,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sessionExternalRuns.get(sessionId)?.stop("the session was released");
     sessionExternalRuns.get(sessionId)?.dispose();
     sessionExternalRuns.delete(sessionId);
+    // §6.4: running child turns are killed and recorded as failed; the registry stays on disk.
+    const children = sessionChildChannels.get(sessionId)?.release();
+    sessionChildChannels.delete(sessionId);
+    childWakes.forget(sessionId);
     pendingDelegateNotes.delete(sessionId);
     sessionSlates.delete(sessionId);
     const jobs = sessionJobs.get(sessionId);
     sessionJobs.delete(sessionId);
     const hooks = shellHooksBySession.get(sessionId);
     shellHooksBySession.delete(sessionId);
-    return Promise.all([telegramRelease, hubRelease, jobs?.sweepAll(), hooks !== undefined ? fireSessionEnd(hooks, endReason) : undefined]).then(() => undefined);
+    return Promise.all([telegramRelease, hubRelease, jobs?.sweepAll(), children, hooks !== undefined ? fireSessionEnd(hooks, endReason) : undefined]).then(() => undefined);
   }
 
   /**
@@ -1188,6 +1254,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const dir = state.handle.dir;
     planDirSessions.set(dir, sessionId);
     onReplied(requestId, () => {
+      // keryx-external-child-channel §3, AC24: a loaded session's children come back from `registry.json`.
+      if (loaded && clientManagesChildren(state.clientCapabilities)) void childChannelFor(sessionId, state).restore();
       const title = state.handle.summary.title;
       if (typeof title === "string" && title.length > 0) {
         sendUpdate(sessionId, { sessionUpdate: "session_info_update", title, updatedAt: state.handle.summary.updatedAt });
@@ -1282,8 +1350,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * state (`requireInitialized`), as opposed to `invalidParams` for a
    * malformed field or `resourceNotFound` for a session that does not exist.
    */
-  function refuseIfBusy(method: string, sessionId: string): void {
-    if (!activeTurns.has(sessionId)) {
+  function refuseIfBusy(method: string, sessionId: string, wakeTurn = false): void {
+    // §6.3 step 5: a wake turn keryx is starting is busy too, from the moment it is decided, before it takes its slot.
+    if (!activeTurns.has(sessionId) && (wakeTurn || !childWakes.isWaking(sessionId))) {
       return;
     }
     refuse(
@@ -2024,13 +2093,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Shell profile only: the editor profile's answer stays byte-for-byte
       // what it was (AC2). `_keryx/info` answers the same in either profile.
       // `liveSessions: true` tells a client that opening a session releases none.
-      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities)), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
+      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
     };
   }
 
   /** `_keryx/info` (any profile): what a client checks before it relies on a keryx extension. */
   function handleKeryxInfo(): ReturnType<typeof keryxAcpInfo> {
-    const info = keryxAcpInfo((options.agentInfo ?? DEFAULT_AGENT_INFO).version, profile, clientPreparesReview(clientCapabilities));
+    const info = keryxAcpInfo((options.agentInfo ?? DEFAULT_AGENT_INFO).version, profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities));
     return telegramControlEnabled() ? { ...info, extensions: [...info.extensions, ACP_TELEGRAM_SESSION_METHOD] } : info;
   }
 
@@ -2162,10 +2231,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (routingRefresh) return routingRefresh;
     const now = Date.now();
     const retryAge = routingRefreshFailedAt === undefined ? Infinity : now - routingRefreshFailedAt;
-    if (!routingRefreshNeeded && (
-      (retryAge >= 0 && retryAge < 10_000) ||
-      (routingProviders && routingProviders.length > 0 && routingProviders.every(provider => freshRoutingProvider(provider, now)))
-    )) return Promise.resolve();
+    // Only a recent failure skips the load. Rows held here that are still within the availability window do not: the
+    // catalogue is a cache shared with other keryx processes, and one of them (a forced refresh, a command this
+    // session ran) may have written a newer one since. The loader serves a fresh cache from disk without a network
+    // call, so a route is decided on the catalogue as it is now, the same one `keryx review tier` reads when it plans.
+    if (!routingRefreshNeeded && retryAge >= 0 && retryAge < 10_000) return Promise.resolve();
     const force = routingRefreshNeeded || routingForceRetry;
     routingRefreshNeeded = false;
     return routingRefresh = Promise.resolve().then(() => load(force)).then(providers => {
@@ -2203,7 +2273,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     };
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
     return {
+      // keryx-external-child-channel §5.1: `runtime.managed: true` goes to the session's channel, which refuses it
+      // by name for a client without `managedChildren` (§7.1). No terminal capability is needed.
+      startManagedChild: async (request) => {
+        const state = registry.get(sessionId);
+        if (state === undefined) return { status: "Error", isError: true, output: `Unknown ACP session: ${sessionId}` };
+        const started = await childChannelFor(sessionId, state).start(request);
+        return started.ok
+          ? { status: "Completed", isError: false, output: started.output }
+          : { status: "Denied", isError: true, output: started.errors === undefined ? started.message : `${started.message}\n${started.errors.join("\n")}` };
+      },
+      // D-11, before the approval: in `ask` the start is refused without asking the operator to approve it first.
+      managedStartRefusal: () => managedStartModeRefusal(modeOf(sessionId))?.message,
       getParentModel: parent,
+      getSessionReview: () => sessionReviewOf(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
         if (options.makeProvider !== undefined) return options.makeProvider(providerId, modelId, baseUrl);
         const { binding } = sessionModel(sessionId, method);
@@ -2253,7 +2336,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     ownsBudget = true,
   ): InteractiveTool[] {
     const root = state.resolvedRoot;
-    return buildShellRoster({
+    const tools = buildShellRoster({
       root,
       clientCapabilities: state.clientCapabilities,
       readViaClient,
@@ -2282,6 +2365,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         : {}),
       ...(mcp !== undefined ? { mcp } : {}),
     });
+    // keryx-external-child-channel §5: the child tools, for a client that shows children (§7.1).
+    if (clientManagesChildren(state.clientCapabilities)) {
+      tools.push(...childChannelTools(() => childChannelFor(sessionId, state), () => loadExternalAgentsConfig(options.shellConfigDir).defaultTimeoutMs));
+    }
+    return tools;
   }
 
   /**
@@ -2542,6 +2630,108 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (typeof sessionId === "string" && typeof runId === "string") sessionExternalRuns.get(sessionId)?.exited(runId);
   }
 
+  /**
+   * keryx-external-child-channel: the managed children of one session. Two seams are left here for the next lanes:
+   * the gate (3A) passes `permissions` in the channel's deps (wired below), and the idle wake (3C) fills `onInboxMessage`.
+   */
+  function childChannelFor(sessionId: string, state: AcpSessionState): ChildChannel {
+    const held = sessionChildChannels.get(sessionId);
+    if (held !== undefined) return held;
+    const created = new ChildChannel(
+      {
+        sessionId,
+        cwd: state.resolvedRoot,
+        sessionDir: () => registry.get(sessionId)?.handle.dir,
+        permissionMode: () => modeOf(sessionId),
+        clientShowsChildren: () => clientManagesChildren(state.clientCapabilities),
+        emitFleet: (event) => {
+          if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
+        },
+        // Lane 3C (§6.3): an escalated envelope entered the inbox. A running turn's drains deliver it; an idle
+        // session gets a wake turn of origin `child-message`, below the cap of consecutive wakes.
+        onInboxMessage: (pending) => {
+          childWakes.inboxMessage(sessionId, pending);
+        },
+        ...(options.shellConfigDir !== undefined ? { configDir: options.shellConfigDir } : {}),
+        ...(options.externalGateEnv !== undefined ? { gateEnv: options.externalGateEnv } : {}),
+        logError: (message) => options.logError(`acp: ${message}`),
+      },
+      {
+        // Seam of lane 3A (§2.4): a gated child's permission requests are decided by keryx's gate; one that needs a
+        // human is a `session/request_permission` naming the child, withdrawn when the child is stopped.
+        permissions: createChildPermissionGate({
+          sessionId,
+          ask: async (request, onSent) => {
+            if (!clientAnswersPermissions || stopping) return undefined;
+            const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, request, onSent);
+            if (outcome.kind !== "result") return undefined;
+            const result = outcome.result;
+            return typeof result === "object" && result !== null && !Array.isArray(result) ? (result as AcpRequestPermissionResponse) : undefined;
+          },
+          // §7.3: the withdrawal reaches the client as `$/cancel_request`, so the dialog closes with it.
+          withdraw: (requestId, reason) => {
+            clientRequests.withdraw(requestId, reason);
+          },
+        }),
+        ...(options.childChannelDeps ?? {}),
+      },
+    );
+    sessionChildChannels.set(sessionId, created);
+    return created;
+  }
+
+  /** A channel's release at shutdown or close, waited for with the turns in flight. */
+  function inflightChildRelease(channel: ChildChannel): void {
+    const task = channel.release();
+    inflight.add(task);
+    void task.finally(() => inflight.delete(task));
+  }
+
+  /** A child-channel request of the client (§7.3): the session's channel, or a refusal for an unknown session. */
+  function childRequest(params: unknown, method: string): { channel: ChildChannel; runId: string; obj: Record<string, unknown> } {
+    requireInitialized(method);
+    const obj = requireObjectParams(params, method);
+    const sessionId = requireStringField(obj, "sessionId", method);
+    const runId = requireStringField(obj, "runId", method);
+    const state = registry.get(sessionId);
+    if (state === undefined) {
+      refuse({ code: JSON_RPC_ERROR_CODES.resourceNotFound, message: `Unknown ACP session: ${sessionId}`, data: { sessionId } });
+    }
+    return { channel: childChannelFor(sessionId, state), runId, obj };
+  }
+
+  /** `_keryx/child_send` (§7.3): the operator's message takes the same path as the parent's `child_send` (D-09). */
+  async function handleChildSend(params: unknown): Promise<unknown> {
+    const method = KERYX_ACP_EXTENSION_METHODS.childSend;
+    const { channel, runId, obj } = childRequest(params, method);
+    const text = requireStringField(obj, "text", method);
+    const result = await channel.sendOperatorText(runId, text);
+    return "refused" in result ? { refused: result.refused, message: result.message } : result;
+  }
+
+  /** `_keryx/child_stop` (§7.3): `{ state }`. */
+  async function handleChildStop(params: unknown): Promise<unknown> {
+    const { channel, runId } = childRequest(params, KERYX_ACP_EXTENSION_METHODS.childStop);
+    const result = await channel.stop(runId, "stopped by the operator");
+    return "refused" in result ? { refused: result.refused, message: result.message } : result;
+  }
+
+  /** `_keryx/child_log` (§7.3): older feed entries from `events.jsonl`. */
+  async function handleChildLog(params: unknown): Promise<unknown> {
+    const { channel, runId, obj } = childRequest(params, KERYX_ACP_EXTENSION_METHODS.childLog);
+    const before = typeof obj["before"] === "number" && Number.isSafeInteger(obj["before"]) ? obj["before"] : undefined;
+    const limit = typeof obj["limit"] === "number" && Number.isSafeInteger(obj["limit"]) && obj["limit"] > 0 ? obj["limit"] : undefined;
+    const result = await channel.log(runId, before, limit);
+    return "refused" in result ? { refused: result.refused, message: result.message } : result;
+  }
+
+  /** `_keryx/child_resume_command` (§7.3): answered only for a stopped child. */
+  async function handleChildResumeCommand(params: unknown): Promise<unknown> {
+    const { channel, runId } = childRequest(params, KERYX_ACP_EXTENSION_METHODS.childResumeCommand);
+    const result = await channel.resumeCommand(runId);
+    return "refused" in result ? { refused: result.refused, message: result.message } : result;
+  }
+
   /** `/delegate`'s runs for one session: the approval is a `session/request_permission`, the events `_keryx/subagent`. */
   function externalRunsFor(sessionId: string, state: AcpSessionState): SessionExternalRuns {
     const held = sessionExternalRuns.get(sessionId);
@@ -2711,7 +2901,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
-  async function handleSessionPrompt(params: unknown, origin?: PromptOrigin): Promise<AcpPromptResponse> {
+  async function handleSessionPrompt(
+    params: unknown,
+    origin?: PromptOrigin,
+    // §6.3: a wake turn keryx starts itself for the child inbox (`childWakes`); never set by a client's prompt.
+    wake?: { readonly origin: "child-message" },
+  ): Promise<AcpPromptResponse> {
     const telegram = origin?.source === "telegram" ? origin : undefined;
     const hubText = origin?.source === "hub" ? origin.text : undefined;
     requireInitialized(ACP_AGENT_METHODS.sessionPrompt);
@@ -2731,6 +2926,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
       refuse(invalidParams("The review deadline has expired or is invalid. No turn was started."));
+    }
+    // The host's launch settings for this review. They travel with the turn that names the review and with no other.
+    const rawReviewOptions = (obj["_meta"] as { keryx?: { reviewOptions?: unknown } } | undefined)?.keryx?.reviewOptions;
+    let reviewOptions: DeskReviewOptions | undefined;
+    if (rawReviewOptions !== undefined) {
+      if (!managedReview) refuse(invalidParams("Review launch settings need the review they belong to. No turn was started.", { field: "_meta.keryx.reviewOptions" }));
+      try { reviewOptions = reviewLaunchOptions(rawReviewOptions); }
+      catch { refuse(invalidParams("The review launch settings are invalid. No turn was started.", { field: "_meta.keryx.reviewOptions" })); }
     }
     const state = registry.get(sessionId);
     if (state === undefined) {
@@ -2758,10 +2961,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // registration. Anything that must be awaited to build the turn is awaited
     // inside the turn's `try`, where the slot is held and its `finally` frees it.
     refuseIfOpening(ACP_AGENT_METHODS.sessionPrompt, sessionId);
-    refuseIfBusy(ACP_AGENT_METHODS.sessionPrompt, sessionId);
+    refuseIfBusy(ACP_AGENT_METHODS.sessionPrompt, sessionId, wake !== undefined);
     refuseIfStopping(ACP_AGENT_METHODS.sessionPrompt);
     requireProvider(ACP_AGENT_METHODS.sessionPrompt);
     touch(sessionId);
+    // §6.3: an operator prompt (the client's, or a Telegram line) resets the session's count of automatic wakes.
+    // A Run-results continuation is keryx's turn, not the operator's.
+    if (wake === undefined && terminalResults === undefined) childWakes.operatorPrompt(sessionId);
+    // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
+    // so an earlier review's model pools never route a later review's reviewers.
+    if (managedReview) {
+      const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
+      sessionReviews.set(sessionId, hosted);
+      if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
+    }
     // Review R2-HL-002: a result is stored at most once per run id and kind (R3-LG-006: a final result
     // after a stored running snapshot is new). The desktop re-sends results whose prompt was lost with its
     // connection, so an entry the session already stored is skipped. A prompt holding nothing else stores
@@ -2860,6 +3073,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }),
       controlNonce: controlNonceFor(sessionId),
       idSeq,
+      // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin
+      // `child-message`, round boundary, after a plain-text answer).
+      ...(shellProfile ? { childInbox: { drain: () => sessionChildChannels.get(sessionId)?.drain() } } : {}),
+      // keryx-external-child-channel §2.6 (lane 3B): while unreviewed child work is merged into the session's branch,
+      // a publish command asks in every mode. The channel is built on demand: its record is read from the session.
+      ...(shellProfile ? { publishFloor: () => childChannelFor(sessionId, state).publishFloor() } : {}),
       // Flow 306 (W6, T15): this session's own `HookRuntime` (built at
       // `session/new`/`session/load`, `ensureShellHooksAndFireStart` above),
       // absent only when `KERYX_HOOKS=off` — every existing PreToolUse/
@@ -3099,6 +3318,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           && await hasReadySoloReview(state.resolvedRoot, sessionId, managedReview)
           && registry.canPersist(sessionId) }),
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
+        ...(wake !== undefined ? { origin: wake.origin } : {}),
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
         ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),
         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
@@ -3181,6 +3401,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (notes !== undefined) {
           pendingDelegateNotes.delete(sessionId);
           appendDelegateNotes(sessionId, notes);
+        }
+        // §6.3: a wake turn is announced finished; an envelope that came after this turn's last drain wakes the
+        // session now, unless the operator cancelled the turn.
+        if (shellProfile) childWakes.turnEnded(sessionId, { wake: wake !== undefined, cancelled: turn.cancelled });
+        // §2.6 (lane 3B): child work the turn merged is recorded now, not only at the next publish.
+        const children = shellProfile ? sessionChildChannels.get(sessionId) : undefined;
+        if (children !== undefined) {
+          const scan = children.scanReview();
+          inflight.add(scan);
+          void scan.finally(() => inflight.delete(scan));
         }
       }
       touch(sessionId);
@@ -3788,6 +4018,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [KERYX_ACP_EXTENSION_METHODS.sessionTrash]: (params: unknown) => handleSessionTrash(params),
               // Each is called with its request id (the dispatcher's context), by which `$/cancel_request` stops it.
               ...(hubSessions?.requests ?? {}),
+              [KERYX_ACP_EXTENSION_METHODS.childSend]: (params: unknown) => handleChildSend(params),
+              [KERYX_ACP_EXTENSION_METHODS.childStop]: (params: unknown) => handleChildStop(params),
+              [KERYX_ACP_EXTENSION_METHODS.childLog]: (params: unknown) => handleChildLog(params),
+              [KERYX_ACP_EXTENSION_METHODS.childResumeCommand]: (params: unknown) => handleChildResumeCommand(params),
             }
           : {}),
       },
@@ -3934,6 +4168,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         runs.stop("keryx acp is shutting down");
         runs.dispose();
       }
+      for (const children of sessionChildChannels.values()) inflightChildRelease(children);
       await within(Promise.allSettled([...inflight]), SHUTDOWN_TURN_GRACE_MS);
     } else {
       // Shell profile: nobody is left to watch a turn, and a trust or auto
@@ -3948,6 +4183,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         runs.stop("the client closed the connection");
         runs.dispose();
       }
+        for (const children of sessionChildChannels.values()) inflightChildRelease(children);
       }
       // A turn started before the close still has a response to write, and the
       // stream it writes to is still open. Draining is what makes the denial

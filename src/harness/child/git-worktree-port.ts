@@ -7,6 +7,7 @@
 // see the other's filesystem state, while both share the same base commit.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { bindWorktreeMetaproject } from "../../worktree/metaproject";
 import type { CreatedWorktree, WorktreeMergeResult, WorktreePort } from "./worktree";
 
 const execFileAsync = promisify(execFile);
@@ -22,7 +23,11 @@ export interface GitWorktreePortOptions {
 
 /**
  * A real `WorktreePort`: `create` runs `git worktree add --detach <path> <ref>` (no
- * new branch — this is throwaway isolation, not a mutation to merge back);
+ * new branch — this is throwaway isolation, not a mutation to merge back) and then
+ * binds the worktree to the project's Metaproject through the shared mechanism
+ * (src/worktree/metaproject.ts), so the agent sent there works by the same index,
+ * rules and skills as one in the main checkout. A worktree that cannot be bound is
+ * removed and the failure thrown: an agent is never left in a checkout without them;
  * `remove` runs `git worktree remove --force <path>` then prunes stale metadata.
  *
  * `merge` is UNUSED by the ablation runner (its tasks are read-only investigations,
@@ -35,11 +40,19 @@ export function createGitWorktreePort(options: GitWorktreePortOptions): Worktree
   const { repoRoot, worktreesDir } = options;
   const ref = options.ref ?? "HEAD";
   const paths = new Map<string, string>();
+  /** Worktrees whose Metaproject is a copy: in a project that neither tracks nor ignores it, the copy is untracked files that are not the agent's changes. */
+  const copied = new Set<string>();
 
   return {
     async create(worktreeId: string): Promise<CreatedWorktree> {
       const path = `${worktreesDir}/${worktreeId}`;
       await execFileAsync("git", ["worktree", "add", "--detach", path, ref], { cwd: repoRoot });
+      try {
+        if ((await bindWorktreeMetaproject(path)).state === "copied") copied.add(worktreeId);
+      } catch (cause) {
+        await execFileAsync("git", ["worktree", "remove", "--force", "--end-of-options", path], { cwd: repoRoot }).catch(() => undefined);
+        throw cause;
+      }
       paths.set(worktreeId, path);
       return { worktreeId, path };
     },
@@ -49,6 +62,7 @@ export function createGitWorktreePort(options: GitWorktreePortOptions): Worktree
       if (path === undefined) return; // never created (or already removed) — nothing to do
       await execFileAsync("git", ["worktree", "remove", "--force", path], { cwd: repoRoot });
       paths.delete(worktreeId);
+      copied.delete(worktreeId);
       // Best-effort: clear any stale administrative metadata git worktree remove
       // sometimes leaves behind. Never fails the removal on prune's own failure.
       await execFileAsync("git", ["worktree", "prune"], { cwd: repoRoot }).catch(() => undefined);
@@ -59,7 +73,10 @@ export function createGitWorktreePort(options: GitWorktreePortOptions): Worktree
       if (path === undefined) {
         return { worktreeId, ok: false, conflicts: [`worktree "${worktreeId}" was not created by this port`] };
       }
-      const status = await execFileAsync("git", ["status", "--porcelain"], { cwd: path });
+      // A copied Metaproject is left out of the check by a literal pathspec (`.metaproject` is METAPROJECT_DIR).
+      const status = await execFileAsync("git", copied.has(worktreeId)
+        ? ["status", "--porcelain", "--", ".", ":(exclude).metaproject"]
+        : ["status", "--porcelain"], { cwd: path });
       if (status.stdout.trim().length === 0) {
         return { worktreeId, ok: true }; // nothing to merge — a read-only worktree's expected state
       }

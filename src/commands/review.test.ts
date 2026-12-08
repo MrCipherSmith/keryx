@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { reviewCommand, runReviewers } from "./review";
+import { childModelAuthorized, reviewCommand, runReviewers, sessionModelFromArgs } from "./review";
 import type { StructuredReviewFinding } from "../review/types";
 import { readyResearchFixture } from "../review/research.test-helpers";
 import { replaceRoutingLayer } from "../harness/routing/settings";
@@ -1101,6 +1101,122 @@ test("all three Desktop tiers authorize their configured provider and model pair
   }
 });
 
+test("in a session review, `review tier` takes the model from the pool its host named for the computed tier", async () => {
+  const pools = { strong: [], middle: [{ provider: "openai", model: "gpt-4.1" }], light: [] };
+  const env = {
+    OPENAI_API_KEY: "fixture",
+    KERYX_REVIEW_SESSION_OPTIONS: JSON.stringify({ mode: "auto", adaptive: false, modelPools: pools }),
+  };
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  const args = ["tier", "--session-provider", "ollama", "--session-model", "llama3.2", "--catalog", "session-pools.json", "--json"];
+  try {
+    await setModelProfileField("openai", "gpt-4.1", { field: "contextLength", value: 100_000 });
+    await writeFile(path.join(ROOT, "session-pools.json"), JSON.stringify([{ name: "ollama", models: ["llama3.2"] }, { name: "openai", models: ["gpt-4.1"] }]), "utf8");
+    Object.assign(process.env, env);
+    // No --desk-tier: the caller names no pool. The tier computed from the signals (standard) picks the middle pool.
+    await reviewCommand(args);
+    const block = modelBlock();
+    expect(block).toMatchObject({ tier: "standard", provider: "openai", model: "gpt-4.1" });
+    expect(block.tier_reasons).toContain("launch-pool:middle");
+    // A tier whose pool the operator left empty routes from the session, as it does with no settings at all.
+    logs.length = 0;
+    process.env.KERYX_REVIEW_SESSION_OPTIONS = JSON.stringify({ mode: "auto", adaptive: false, modelPools: { strong: pools.middle, middle: [], light: [] } });
+    await reviewCommand(args);
+    expect(modelBlock().model).not.toBe("gpt-4.1");
+    expect(modelBlock().tier_reasons).not.toContain("launch-pool:middle");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("in a keryx session, `review tier` prints the model of the category the dispatcher will resolve for the reviewer", async () => {
+  await configureUserRouting({
+    schemaVersion: 2,
+    categories: { review: { mode: "model", target: { providerId: "ollama", modelId: "llama3.2" } } },
+  });
+  // The session the host exported; `tierRouted` repeats it in flags.
+  const env: Record<string, string> = { KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "llama3.1:latest" };
+  const keys = [...Object.keys(env), "KERYX_REVIEW_SESSION_HOSTED"];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  try {
+    delete process.env.KERYX_REVIEW_SESSION_HOSTED;
+    Object.assign(process.env, env);
+    // A review the agent began on its own: its reviewers are ordinary children and resolve Subagents, which is unset
+    // here and so is the session's model. The operator's Review setting is named as not applied, never silently dropped.
+    await tierRouted("--json");
+    const own = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; notices?: string[] };
+    expect(own.model).toMatchObject({ provider: "ollama", model: "llama3.1:latest" });
+    expect((own.notices ?? []).join("\n")).toContain("resolve the Subagents category");
+    // A review the host started in this session: the dispatcher resolves Review, and so does the plan.
+    logs.length = 0;
+    process.env.KERYX_REVIEW_SESSION_HOSTED = "1";
+    await tierRouted("--json");
+    const hosted = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; notices?: string[] };
+    expect(hosted.model).toMatchObject({ provider: "ollama", model: "llama3.2" });
+    expect((hosted.notices ?? []).join("\n")).not.toContain("resolve the Subagents category");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("`review tier` resolves an auto category from the class the plan assigned and names the class for the dispatcher", async () => {
+  const expert = { providerId: "ollama", modelId: "llama3.2" };
+  await configureUserRouting({
+    schemaVersion: 2,
+    classes: { expert: { candidates: [{ target: expert, enabled: true, priority: 1 }], selection: "priority", fallbackClasses: [] } },
+    categories: { review: { mode: "auto" } },
+  });
+  // The plan's class goes in as given: nothing is classified a second time from the tier's own signals.
+  await tierRouted("--model-class", "expert", "--json");
+  expect(process.exitCode).toBe(0);
+  const parsed = JSON.parse(logs.join("\n")) as {
+    model: Record<string, unknown>; model_class?: string;
+    routing: { decision: { recommendationSource: string; requestedClass?: string } };
+  };
+  expect(parsed.model).toMatchObject({ provider: expert.providerId, model: expert.modelId });
+  expect(parsed.routing.decision).toMatchObject({ recommendationSource: "task-signals", requestedClass: "expert" });
+  // The same class on the reviewer's spawn_subagent call makes the dispatcher resolve the same model.
+  expect(parsed.model_class).toBe("expert");
+
+  logs.length = 0;
+  errors.length = 0;
+  await tierRouted("--model-class", "deep", "--json");
+  expect(process.exitCode).toBe(1);
+  expect(errors.join("\n")).toContain("Invalid --model-class: deep");
+});
+
+test("a category that names its model prints no class: there is none for the dispatcher to repeat", async () => {
+  await configureUserRouting({
+    schemaVersion: 2,
+    categories: { review: { mode: "model", target: { providerId: "ollama", modelId: "llama3.2" } } },
+  });
+  await tierRouted("--model-class", "expert", "--json");
+  const parsed = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; model_class?: string };
+  expect(parsed.model).toMatchObject({ provider: "ollama", model: "llama3.2" });
+  expect(parsed.model_class).toBeUndefined();
+});
+
+test("a plan offers only the models the session's dispatcher would let a child run on", () => {
+  const session = { providerId: "anthropic", modelId: "session-model" };
+  const listed = new Set(["anthropic", "ollama", "made-up-provider"]);
+  // Listed by the host and known to keryx: a network provider and the local one.
+  expect(childModelAuthorized(session, listed, { providerId: "anthropic", modelId: "other-model" })).toBe(true);
+  expect(childModelAuthorized(session, listed, { providerId: "ollama", modelId: "local-model" })).toBe(true);
+  // Not listed by the host: the dispatcher has no grant for it.
+  expect(childModelAuthorized(session, listed, { providerId: "gemini", modelId: "model" })).toBe(false);
+  // Listed, but not a provider keryx can classify: denied on the child path whatever the catalogue says.
+  expect(childModelAuthorized(session, listed, { providerId: "made-up-provider", modelId: "model" })).toBe(false);
+  // A host that lists nothing still runs children on its own provider, and on no other.
+  expect(childModelAuthorized(session, new Set(), session)).toBe(true);
+  expect(childModelAuthorized(session, new Set(), { providerId: "ollama", modelId: "local-model" })).toBe(false);
+});
+
 test("the routing review category is the canonical selection, not the relative tier", async () => {
   await configureUserRouting({
     schemaVersion: 2,
@@ -1199,6 +1315,22 @@ test("`review tier` with no session model names the flags that supply one instea
   expect(message).not.toContain("routing snapshot baseline is invalid");
   expect(message).toContain("--from-shell-config");
   expect(message).toContain("--session-provider <id> --session-model <id>");
+});
+
+test("`review tier` refuses flags that name another model than the session the host exported", async () => {
+  const hosted = { KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "llama3.2" };
+  // The launch settings of a Desktop review list models per tier; an agent that passes one as its session model gets
+  // a block the dispatcher refuses at the first reviewer.
+  expect(() => sessionModelFromArgs(["--session-provider", "anthropic", "--session-model", "model-x"], hosted))
+    .toThrow("This session runs on ollama/llama3.2, but --session-provider/--session-model name anthropic/model-x");
+  expect(() => sessionModelFromArgs(["--session-provider", "ollama"], hosted)).toThrow("ollama/(none)");
+  // Flags that repeat the session, the session alone, and flags with no hosted session all resolve as before.
+  expect(sessionModelFromArgs(["--session-provider", "ollama", "--session-model", "llama3.2"], hosted))
+    .toEqual({ session: { providerId: "ollama", modelId: "llama3.2" }, source: "flags" });
+  expect(sessionModelFromArgs([], hosted)).toEqual({ session: { providerId: "ollama", modelId: "llama3.2" }, source: "env" });
+  expect(sessionModelFromArgs(["--session-provider", "anthropic", "--session-model", "model-x"], {}))
+    .toEqual({ session: { providerId: "anthropic", modelId: "model-x" }, source: "flags" });
+  expect(sessionModelFromArgs(["--session-provider", "anthropic", "--session-model", "model-x"], { KERYX_SESSION_PROVIDER: "ollama" }).source).toBe("flags");
 });
 
 test("`review tier` never runs a security finding below standard, even when verified by execution", async () => {

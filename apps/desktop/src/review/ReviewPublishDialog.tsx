@@ -154,6 +154,9 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   const unanswered = questions.filter(item => !choicesFor(item).some(choice => choice.id === settings?.answers[item.id])).length;
   const canUsePreview = !!draft && !!settings && !busy && !previewStale && !posted;
   const headMoved = draft?.headMoved;
+  // Merged at the reviewed commit: the review is a Comment only, so the verdict is not a choice.
+  const merged = !!draft?.merged;
+  const verdictFixed = !!headMoved || merged;
   // The update round is the primary action while it is offered; publishing as is becomes the alternative.
   const updateOffered = !!headMoved && !!onUpdateReview && !posted;
   // The current head comes from the latest preview: a preview in flight or out of date may name an intermediate head.
@@ -162,7 +165,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   const publishButton = <button type="button" className={updateOffered ? "btn" : "btn btn-primary"}
     disabled={!canUsePreview || !draft.canSubmit || unanswered > 0}
     onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings, digest: draft.digest }); }}>
-    {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : "Submit review"}</button>;
+    {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : merged ? "Publish comment" : "Submit review"}</button>;
 
   return createPortal(<Dialog title="Publish to GitHub" width={780} focusRoot
     onClose={writing ? null : onClose} footer={
@@ -199,6 +202,10 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
           for the reviewed commit only. The verdict is Comment only, and inline comments are off because they cannot be
           placed on an earlier commit.
         </span></div>}
+        {merged && <div id={headMovedNotice} className="inline-banner tone-warn review-publish-head-moved" role="status"><span>
+          This pull request was merged at the reviewed commit. The review is published as a Comment: Approve and Request
+          changes are not available on a merged pull request.
+        </span></div>}
         {/* While the preview updates, its progress line below already says so. */}
         {updateOffered && updateReason && !busy && <p id={updateReasonId} className="review-detail-muted">{updateReason}</p>}
         <div className="review-publish-settings">
@@ -212,16 +219,16 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
             {draft.overlayRequiresApproval && <small className="review-detail-muted">This project requires confirmation of the finished report.</small>}
             {draft.overlayWarning && <small className="review-detail-muted" role="status">{draft.overlayWarning}</small>}
           </fieldset>
-          <fieldset disabled={writing} aria-describedby={headMoved ? headMovedNotice : undefined}>
+          <fieldset disabled={writing} aria-describedby={verdictFixed ? headMovedNotice : undefined}>
             <legend>Review verdict</legend>
-            <label><input type="radio" name={verdictName} value="recommended" checked={settings.verdictOverride == null} disabled={!!headMoved}
+            <label><input type="radio" name={verdictName} value="recommended" checked={settings.verdictOverride == null} disabled={verdictFixed}
               onChange={() => update({ verdictOverride: null })} />
               <span>Use recommendation{settings.verdictOverride == null && <>
                 <br /><small>{verdicts.find(option => option.value === settings.verdict)?.label} recommended</small>
               </>}</span>
             </label>
             {verdicts.map(({ value, label }) => <label key={value}>
-              <input type="radio" name={verdictName} value={value} checked={settings.verdictOverride === value} disabled={!!headMoved}
+              <input type="radio" name={verdictName} value={value} checked={settings.verdictOverride === value} disabled={verdictFixed}
                 onChange={() => update({ verdict: value, verdictOverride: value })} /> {label}
             </label>)}
           </fieldset>
