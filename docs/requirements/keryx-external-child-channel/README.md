@@ -1,5 +1,5 @@
 # Keryx External Child Channel
-Version: 0.6.0
+Version: 0.7.0
 
 ## Purpose
 
@@ -26,23 +26,36 @@ instances across a clone.
 
 ## Status
 
-**Draft — not implemented.** Nothing in this package exists in code. Every
-tool, ACP method, config key and limit named here is proposed.
+**Implemented on `main`; not yet run in Keryx Desktop.** Waves 1 to 3 of the
+[implementation plan](implementation-plan.md) are merged: the contracts, the
+channel core, the gate, the idle wake, the review floor and the Desktop views.
+The channel has run end to end with real agents through a script client that
+speaks ACP ([evidence/e2e-runs.md](evidence/e2e-runs.md)). The Desktop
+application itself has not been run against the server: its views, and the
+fixes of the seam between server and client, are covered by tests only.
 
-The facts the design depends on were checked in the first wave of the
-implementation plan, on the installed CLIs and on `main`:
-
-| Agent | Confirmed on | Resumes a session | Tier in this version |
+| Agent | Confirmed on | Tier in this version | Shown by a real run |
 |---|---|---|---|
-| `claude` | 2.1.332 | yes | gated |
-| `codex` | 0.169.0 | yes | gated over `codex app-server`; read-only until this version is verified for writing |
-| `agy` | 1.5.15 | yes | restricted, with `--mode accept-edits` |
-| Grok Build | 1.0.104 | yes | restricted; a gated path over ACP is planned later |
+| `claude` | 2.1.332 | gated | yes |
+| `codex` | 0.169.0 | gated over `codex app-server`; read-only until this version is verified for writing | yes, one read-only turn |
+| `agy` | 1.5.15 | restricted, with `--mode accept-edits` | no: the test machine had no recorded consent for `antigravity-cli` |
+| Grok Build | 1.0.104 | restricted; a gated path over ACP is planned later | yes |
 
-Still open: what codex 0.169.0's sandbox allows beyond the workspace, whether
-`grok` needs `--trust` in a worktree of this repository, how long `claude` and
-`codex` wait for an unanswered permission request, and whether the project's
-commit hooks run on a turn commit (OQ-13 to OQ-16 of the specification).
+Not done yet:
+
+- the PRD's first release criterion, a run in Keryx Desktop with two children
+  of different vendors;
+- a real run of `agy`, of a review that clears the review floor (AC43), and of
+  a child that repeats itself until keryx escalates it;
+- tuning of the escalation thresholds: the defaults of the specification are
+  in force.
+
+Still open: whether codex 0.169.0 is admitted for writing (its sandbox also
+allows `$TMPDIR` and `/tmp`, [evidence/codex-oq14.md](evidence/codex-oq14.md)),
+whether `grok` needs `--trust` in a worktree of this repository, how long
+`claude` and `codex` wait for an unanswered permission request, and whether
+the project's commit hooks run on a turn commit (OQ-13 to OQ-16 of the
+specification).
 
 ## Document index
 
