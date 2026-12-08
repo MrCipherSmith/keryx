@@ -215,7 +215,9 @@ describe("the channel in a keryx acp shell-profile connection (§7)", () => {
     expect(event).toMatchObject({ managed: true, name: "claude-1", tier: "gated", parent: "session", branch: null, turns: 1, queued: 0, agentId: "claude-cli" });
     const runId = event["id"] as string;
 
-    // The next turn's drains deliver the escalated envelope.
+    // The session is idle, so keryx wakes it for the escalated envelope (§6.3, lane 3C); the operator's next
+    // prompt waits for that wake turn to end.
+    await h.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.childWake && (f.params as Record<string, unknown> | undefined)?.["finished"] === true);
     const before = h.frames.length;
     await driveTurn(h, sessionId, "anything new?");
     expect(h.frames.length).toBeGreaterThan(before);
