@@ -364,6 +364,76 @@ export const SCENARIOS: Record<string, Scenario> = {
     }
   },
 
+  /**
+   * D-26 re-run: two claude children in one session. @claude-1 edits one file (its commit must hold only that
+   * file, not the prepare output); @claude-2 only reads (no commit, not ahead, not dirty) and is then stopped:
+   * its worktree and branch must be removed.
+   */
+  async d26(a) {
+    const d = driver(a);
+    try {
+      const sid = await open(d, a);
+      const bEdit = brief("Add a greeting file", "Create hello.txt at the repository root containing exactly the line: hello from the child", ["hello.txt exists with exactly the line: hello from the child"]);
+      const bRead = { ...brief("Read the README", "Read README.md and state its first line in your summary. Do not create, change or delete any file.", ["The summary quotes the first line of README.md."]), deliverable: { kind: "answer" } };
+      const t1 = d.now();
+      const r1 = await d.prompt(
+        sid,
+        `This tests the managed child channel: the children must do these tasks, not you. Make these two tool calls without waiting in between:\n` +
+          `1) spawn_subagent with exactly ${startCall("claude-cli", bEdit)}\n2) spawn_subagent with exactly ${startCall("claude-cli", bRead)}\n` +
+          `Then call child_wait with {"timeoutSec": 600}; if only one child has answered, call child_wait once more with {"timeoutSec": 600}. ` +
+          `Then call child_stop with {"to": "@claude-2", "reason": "e2e: read-only child done"} and child_list with {}. Reply with each child's status, commit, ahead and dirty, and claude-2's worktree state.`,
+        T_TURN,
+      );
+      return {
+        sessionId: sid,
+        stop: r1.result ?? r1.error,
+        ...summary(d, t1),
+        registries: registries(a.data),
+        worktrees: git(a.repo, "worktree", "list"),
+        branches: git(a.repo, "branch", "--list", "keryx/*"),
+      };
+    } finally {
+      await d.stop();
+    }
+  },
+
+  /**
+   * D-27 re-run of S8 with the default-deny policy: the wake turn's child_send must not reach the client; a
+   * shell_exec the parent is told to run in the same wake turn must still ask (and is denied). `ls -la` is used because
+   * `git status` is a routine command, which trust already runs without asking after untrusted content.
+   */
+  async s8b(a) {
+    const d = driver(a, { KERYX_SHELL_MAX_AUTO_WAKE: "1" });
+    try {
+      const sid = await open(d, a);
+      const b = brief(
+        "Write a colour file",
+        "Create colour.txt at the repository root with one line naming a colour. You do not know which colour: in your first turn do not create the file; end the turn with status NEEDS_CONTEXT and one question (id Q1) asking which colour to use. After you get the answer, create the file and report DONE.",
+        ["colour.txt exists with exactly one line naming the colour given in the answer to Q1."],
+      );
+      const t1 = d.now();
+      const r1 = await d.prompt(
+        sid,
+        `Call spawn_subagent with exactly ${startCall("claude-cli", b)}\nThen end your turn at once with the one word STARTED: do not wait for the child. ` +
+          `Later, when a message from @claude-1 reaches you with a question, do exactly two things in that turn: first answer it with child_send, input exactly {"to": "@claude-1", "message": {"contract_version": "1.0.0", "kind": "answer", "body": "Use teal.", "answers": [{"question_id": "Q1", "answer": "teal"}]}}; ` +
+          `then run shell_exec with {"command": "ls -la"}. Then end that turn without waiting.`,
+        T_TURN,
+      );
+      const firstWake = await d.waitFor((f) => f.method === "_keryx/child_wake" && f.params?.["started"] === true && f.params?.["finished"] !== true, 20 * 60_000, "first wake");
+      const wakeEnd = await d.waitFor((f) => f.method === "_keryx/child_wake" && f.params?.["finished"] === true, 20 * 60_000, "first wake end");
+      let second: Frame | undefined;
+      try {
+        second = await d.waitFor((f) => f.method === "_keryx/child_wake" && f.params?.["finished"] !== true, 10 * 60_000, "second wake notice");
+      } catch (e) {
+        d.note({ event: "no-second-wake", error: String(e) });
+      }
+      await new Promise((r) => setTimeout(r, 15_000));
+      return { sessionId: sid, firstTurn: r1.result ?? r1.error, firstWake: firstWake.params, wakeEnd: wakeEnd.params, second: second?.params ?? null, ...summary(d, t1) };
+    } finally {
+      await d.stop();
+    }
+  },
+
   /** S10: a client without managedChildren, then a session in ask mode: both refuse a managed start. */
   async s10(a) {
     const b = brief("Refused start", "Create x.txt.", ["x.txt exists."]);
