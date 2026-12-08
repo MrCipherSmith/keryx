@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { NormalizedMessage } from "../../harness/provider/types";
-import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, type LiveShellCommand, type LiveShellContext, type LiveShellUpdate } from "../../remote-control/live-shell";
+import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellContext, type LiveShellUpdate } from "../../remote-control/live-shell";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -409,5 +409,161 @@ test("open reads enrollment from the given config directory", async () => {
   } finally {
     await server.stop(true);
     rmSync(root, { recursive: true, force: true });
+  }
+}, 8_000);
+
+type SyncedHubOptions = { announce?: boolean; rejectField?: boolean };
+
+/** A Hub stub that records every poll body, optionally announces the stored-copy capability, optionally rejects the field. */
+function syncedHub(options: SyncedHubOptions = {}) {
+  const bodies: Array<Record<string, unknown>> = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      if (request.method === "DELETE") return new Response(null, { status: 204 });
+      const body = await request.json() as Record<string, unknown>;
+      bodies.push(body);
+      if (options.rejectField === true && "syncedSessionId" in body) return new Response(null, { status: 400 });
+      const headers = new Headers();
+      if (options.announce !== false) headers.set(liveShellSyncedHeader, "1");
+      return Response.json({ command: null }, { headers });
+    },
+  });
+  const registration = (overrides: { hubUrl?: string; projectId?: string } = {}) => ({
+    url: new URL("/hub/v2/machines/demo/live-shells/" + randomUUID(), server.url).href,
+    headers: {},
+    hubUrl: overrides.hubUrl ?? server.url.origin,
+    projectId: overrides.projectId ?? "project",
+    checkoutId: "checkout",
+  });
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 5000;
+    while (!done() && Date.now() < deadline) await Bun.sleep(5);
+    expect(done()).toBe(true);
+  };
+  return { bodies, server, registration, waitFor };
+}
+
+const copyOf = (hubUrl: string, hubProjectId = "project") => ({ hubUrl, hubProjectId, hubSessionId: "hub-session-1" });
+
+test("a Hub that announced the capability is told the stored copy on a later poll, not on the first", async () => {
+  const hub = syncedHub();
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(hub.server.url.origin) }),
+    hub.registration(),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 3);
+    expect("syncedSessionId" in hub.bodies[0]!).toBe(false);
+    expect(hub.bodies[1]?.syncedSessionId).toBe("hub-session-1");
+    expect(hub.bodies[2]?.syncedSessionId).toBe("hub-session-1");
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a Hub that did not announce the capability never receives the field", async () => {
+  const hub = syncedHub({ announce: false });
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(hub.server.url.origin) }),
+    hub.registration(),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 5);
+    expect(hub.bodies.some((body) => "syncedSessionId" in body)).toBe(false);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a copy on another Hub address or in another project is never reported", async () => {
+  const hub = syncedHub();
+  let copy = copyOf("https://other-hub.example.test");
+  const share = new LiveShellShare(baseHost({ storedCopy: () => copy }), hub.registration(), { pollMs: 20 });
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 3);
+    copy = copyOf(hub.server.url.origin, "another-project");
+    const seen = hub.bodies.length;
+    await hub.waitFor(() => hub.bodies.length >= seen + 3);
+    expect(hub.bodies.some((body) => "syncedSessionId" in body)).toBe(false);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("trailing slashes on either Hub address do not stop a matching copy from being reported", async () => {
+  const hub = syncedHub();
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(`${hub.server.url.origin}//`) }),
+    hub.registration({ hubUrl: `${hub.server.url.origin}/` }),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 3);
+    expect(hub.bodies[2]?.syncedSessionId).toBe("hub-session-1");
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a stored copy that appears after the share opened is reported on a later poll", async () => {
+  const hub = syncedHub();
+  let copy: ReturnType<typeof copyOf> | undefined;
+  const share = new LiveShellShare(baseHost({ storedCopy: () => copy }), hub.registration(), { pollMs: 20 });
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 3);
+    expect(hub.bodies.some((body) => "syncedSessionId" in body)).toBe(false);
+    copy = copyOf(hub.server.url.origin);
+    await hub.waitFor(() => hub.bodies.some((body) => body.syncedSessionId === "hub-session-1"));
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a host that throws while reading the stored copy does not stop the polls", async () => {
+  const hub = syncedHub();
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => { throw new Error("unreadable"); } }),
+    hub.registration(),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 4);
+    expect(hub.bodies.some((body) => "syncedSessionId" in body)).toBe(false);
+    expect(share.connected).toBe(true);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a Hub that rejects the field with a 400 stops receiving it and the share recovers", async () => {
+  const hub = syncedHub({ rejectField: true });
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(hub.server.url.origin) }),
+    hub.registration(),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.length >= 6);
+    expect(hub.bodies.filter((body) => "syncedSessionId" in body)).toHaveLength(1);
+    expect(share.connected).toBe(true);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
   }
 }, 8_000);

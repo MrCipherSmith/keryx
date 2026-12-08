@@ -48,6 +48,7 @@ import {
   type TrashOptions,
 } from "../session/organize";
 import { sessionDir } from "../session/paths";
+import { storedCopyOf } from "../session/sync/stored-copy";
 import { emitSessionSyncSignal } from "../session/sync/signal";
 
 /** Titles a session carries before anything has named it. */
@@ -602,7 +603,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     pollMs: options.hubSharePollMsTestOnly,
     session: (sessionId) => {
       const state = registry.get(sessionId);
-      return state === undefined ? undefined : { cwd: state.resolvedRoot, history: state.history, lease: state.lease };
+      return state === undefined
+        ? undefined
+        : { cwd: state.resolvedRoot, history: state.history, lease: state.lease, storedCopy: () => storedCopyOf(state.handle.dir) };
     },
     owns: (sessionId, lease) => registry.get(sessionId)?.lease === lease && registry.canPersist(sessionId),
     turn: (sessionId) => activeTurns.get(sessionId),

@@ -8,6 +8,7 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
 import { emitSessionSyncSignal } from "../session/sync/signal";
+import { storedCopyOf } from "../session/sync/stored-copy";
 import { sessionSyncNoticesSlot, subscribeSessionSyncNotices } from "../session/sync/status";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
@@ -11865,6 +11866,7 @@ export async function launchTuiAgentShell(opts: {
         hubModels = undefined;
         const share = transport.LiveShellShare.open(sessionCwd, {
           sessionId: () => liveSession.summary.id,
+          storedCopy: () => storedCopyOf(liveSession.dir),
           history: nativeHistory,
           preview: () => currentHubTurn() !== undefined && !foregroundOperation.signal.aborted ? hubTurn?.preview : undefined,
           isBusy: hubShellBusy,

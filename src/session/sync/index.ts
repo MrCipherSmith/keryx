@@ -11,6 +11,7 @@ export * from "./outbox";
 export * from "./sender";
 export * from "./signal";
 export * from "./state";
+export * from "./stored-copy";
 export * from "./status";
 export * from "./upload-serializer";
 export * from "./uploader";

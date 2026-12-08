@@ -11,7 +11,7 @@ import type { LiveShellHost, LiveShellShare, LiveShellShareState } from "../lib/
 import { extractPatchText } from "../lib/patch-risk";
 import { parseShellExecCommand } from "../lib/shell-permissions";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
-import { liveShellLimits, type LiveShellContext, type LiveShellDecision } from "../remote-control/live-shell";
+import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellStoredCopy } from "../remote-control/live-shell";
 import { hubShareMessages } from "../tui/remote-control-text";
 import type { AcpPermissionOption } from "./protocol";
 
@@ -36,7 +36,13 @@ export interface AcpHubShareDeps {
   /** Test seam for the transport's poll interval. */
   readonly pollMs?: number | undefined;
   /** The held session, or `undefined` once it is released. `lease` identifies this hold. */
-  session(sessionId: string): { readonly cwd: string; readonly history: readonly NormalizedMessage[]; readonly lease: unknown } | undefined;
+  session(sessionId: string): {
+    readonly cwd: string;
+    readonly history: readonly NormalizedMessage[];
+    readonly lease: unknown;
+    /** The session's stored copy on a Hub, if it has one. */
+    readonly storedCopy?: () => LiveShellStoredCopy | undefined;
+  } | undefined;
   /** Whether this connection still holds the session under `lease` and may persist it. */
   owns(sessionId: string, lease: unknown): boolean;
   turn(sessionId: string): AcpHubShareTurn | undefined;
@@ -228,6 +234,7 @@ export class AcpHubShares {
       sessionId: () => (owned() ? sessionId : ""),
       title: () => `Keryx desktop · ${sessionId.slice(0, 8)}`,
       history: () => deps.session(sessionId)?.history ?? [],
+      storedCopy: () => deps.session(sessionId)?.storedCopy?.(),
       isBusy: busy,
       turnId: () => deps.turn(sessionId)?.hubTurnId,
       preview: () => {

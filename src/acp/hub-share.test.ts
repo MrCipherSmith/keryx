@@ -11,7 +11,7 @@ import type { PermissionMode } from "../commands/permission-mode";
 import type { NormalizedEvent, ProviderPort } from "../harness/provider/types";
 import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
 import { LINKED_PROJECTS_PATH } from "../lib/linked-projects";
-import { liveShellContextHeader, liveShellStreamHeader, type LiveShellCommand, type LiveShellUpdate } from "../remote-control/live-shell";
+import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellUpdate } from "../remote-control/live-shell";
 import { hubShareMessages, hubShareUsage } from "../tui/remote-control-text";
 import { AcpHubShares, trackHubPreview, type AcpHubShareTurn } from "./hub-share";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
@@ -59,7 +59,7 @@ function fakeHub() {
       const failing = state.failing;
       settle();
       if (failing) return new Response("unavailable", { status: 500 });
-      return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1" } });
+      return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1", [liveShellSyncedHeader]: "1" } });
     },
   });
   let server = serve(0);
@@ -269,6 +269,8 @@ interface World {
   turn: AcpHubShareTurn | undefined;
   opening: boolean;
   stopping: boolean;
+  /** The stored copy the session's deps report; absent: the session has none. */
+  storedCopy?: { hubUrl: string; hubProjectId: string; hubSessionId: string };
   /** Runs when the host's `submit` reads `stopping`: after the transport's own busy probe, before the host's. */
   atSubmit?: () => void;
 }
@@ -292,7 +294,7 @@ function standalone() {
   const shares = new AcpHubShares({
     configDir,
     pollMs: POLL_MS,
-    session: () => ({ cwd: checkout, history: [], lease }),
+    session: () => ({ cwd: checkout, history: [], lease, storedCopy: () => world.storedCopy }),
     owns: (_sessionId, held) => world.owned && held === lease,
     turn: () => world.turn,
     opening: () => world.opening,
@@ -328,6 +330,32 @@ function standalone() {
     },
   };
 }
+
+describe("the stored copy of a shared session", () => {
+  test("the Hub is told the stored copy the session's deps report, after it announced the capability", async () => {
+    const t = standalone();
+    try {
+      t.world.storedCopy = { hubUrl: t.hub.origin, hubProjectId: "project-1", hubSessionId: "hub-session-1" };
+      await t.share();
+      await t.hub.until(() => t.hub.posts.some((post) => post.update.syncedSessionId !== undefined));
+      expect(t.hub.posts[0]?.update.syncedSessionId).toBeUndefined();
+      expect(t.hub.last()?.syncedSessionId).toBe("hub-session-1");
+    } finally {
+      await t.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("no stored copy from the deps means the field is never sent", async () => {
+    const t = standalone();
+    try {
+      await t.share();
+      await t.hub.until(() => t.hub.posts.length >= 4);
+      expect(t.hub.posts.some((post) => "syncedSessionId" in post.update)).toBe(false);
+    } finally {
+      await t.close();
+    }
+  }, TIMEOUT_MS);
+});
 
 describe("lease loss", () => {
   test("a session this connection no longer owns stops being shared at the next poll, and cannot be shared again", async () => {

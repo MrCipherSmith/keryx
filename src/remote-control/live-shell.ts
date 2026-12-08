@@ -21,6 +21,11 @@ export const liveShellLimits = {
 /** A successful machine poll advertises support before the shell sends context. */
 export const liveShellContextHeader = "Keryx-Live-Shell-Context";
 export const liveShellStreamHeader = "Keryx-Live-Shell-Stream";
+/** A Hub that sends this header on a poll reply accepts `syncedSessionId` on later updates. */
+export const liveShellSyncedHeader = "Keryx-Live-Shell-Synced";
+
+/** The stored copy of a live session on a Hub: where it lives and which session it is. */
+export type LiveShellStoredCopy = { hubUrl: string; hubProjectId: string; hubSessionId: string };
 
 /** Invisible direction/formatting characters and CR can disguise a command in a preview. */
 export function canShowExactApproval(preview: string): boolean {
@@ -66,6 +71,8 @@ export type LiveShellUpdate = {
   messages?: LiveShellMessage[];
   context?: LiveShellContext;
   ack?: { id: string; status: "applied" | "rejected"; output?: string };
+  /** The Hub session identifier of this shell's stored copy; sent only after the Hub announced support. */
+  syncedSessionId?: string;
 };
 export type LiveShellReply = { command: LiveShellCommand | null };
 export type LiveShellSummary = {
@@ -75,6 +82,11 @@ export type LiveShellSummary = {
   title: string;
   busy: boolean;
   stopTurnId: string | null;
+  /**
+   * The stored copy of this shell's session. The Hub returns it only to a reader who is allowed to see
+   * that stored session; every other reader gets the summary without it.
+   */
+  syncedSessionId?: string;
 };
 export type LiveShellDelivery = {
   id: string;
