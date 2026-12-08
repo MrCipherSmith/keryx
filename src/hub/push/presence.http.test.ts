@@ -171,6 +171,36 @@ test("an approval answered through the Hub does not count as activity at the ter
   expect(await types(shell, theirs)).toEqual(["approval-waiting", "turn-finished"]);
 });
 
+test("a stop sent through the Hub during a pending approval does not count as activity at the terminal", async () => {
+  await open();
+  const theirs = await device(hub, await other());
+  const shell = await shareShell(hub);
+  const turn = busyTurn();
+  const approval = plantedApproval();
+  await shell.update({ ...turn, context: { phase: "waiting-input", approval } });
+  const clientId = randomUUID();
+  const write = (action: string, body: unknown): Promise<Response> => hub.call(`${shell.detailPath}/${action}`, { method: "POST", cookie: hub.cookie, body });
+  await success(await write("claim", { clientId }));
+  const stop = await success<{ operationId: string }>(await write("stop", { clientId, turnId: turn.turnId }));
+  expect((await shell.update({ ...turn, context: { phase: "waiting-input", approval } })).command).toMatchObject({ id: stop.operationId, kind: "stop" });
+
+  // The approval disappears with the turn stopped from the Hub, not answered at the terminal.
+  await shell.update({ ...turn, context: { phase: "working" }, ack: { id: stop.operationId, status: "applied" } });
+  await shell.update({ busy: false });
+  expect(await types(shell, theirs)).toEqual(["approval-waiting", "turn-finished"]);
+});
+
+test("a stop at the terminal during a pending approval suppresses pushes for that shell", async () => {
+  await open();
+  const theirs = await device(hub, await other());
+  const shell = await shareShell(hub);
+  const turn = busyTurn();
+  await shell.update({ ...turn, context: { phase: "waiting-input", approval: plantedApproval() } });
+  // Nothing went through the Hub: the approval is gone and the turn ended in front of somebody.
+  await shell.update({ busy: false });
+  expect(await types(shell, theirs)).toEqual(["approval-waiting"]);
+});
+
 test("a window of 0 turns suppression off: neither presence nor activity at the terminal holds a push back", async () => {
   await open(0);
   const mine = await device(hub, hub.owner);

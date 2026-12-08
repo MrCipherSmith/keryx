@@ -9,7 +9,7 @@ let receiver: ReturnType<typeof localReceiver> | undefined;
 
 const notice: PushNotice = { type: "approval-waiting", kind: "shell", projectId: "project-1", id: "shell-1" };
 const open = (fetch: PushFetchStub = service.fetch): void => { h = createSyncHarness({ prefix: "hub-push-delivery-", config: () => ({ pushDependencies: { fetch } }) }); };
-/** Triggers arrive in a later task: the sender entry point the triggers will call stands in for one. */
+/** The sender entry point is called directly here; the trigger path from live shells is covered in `live-shell-triggers.http.test.ts`. */
 const trigger = async (ownerIds: string[], message: PushNotice = notice): Promise<void> => { h.app.push!.notify({ ownerIds, notice: message }); await h.app.push!.settle(); };
 /** One turn of the event loop: the queue starts its work there, never inside the caller. */
 const tick = (): Promise<void> => new Promise<void>((resolve) => { setImmediate(resolve); });
@@ -17,7 +17,7 @@ const tick = (): Promise<void> => new Promise<void>((resolve) => { setImmediate(
 beforeEach(() => { service = recordingFetch(); receiver = undefined; });
 afterEach(async () => { h?.close(); await receiver?.stop(); });
 
-test("a revoked subscription receives nothing on a later call of the sender entry point (triggers arrive in a later task)", async () => {
+test("a revoked subscription receives nothing on a later call of the sender entry point", async () => {
   open();
   const person = await h.signIn();
   const kept = await registerDevice(h, person);

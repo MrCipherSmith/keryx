@@ -188,6 +188,8 @@ type LiveShell = {
   hubMessageApplied?: boolean;
   /** The approval the last applied answer sent through the Hub was for. */
   hubAnsweredApprovalId?: string;
+  /** A stop sent through the Hub was applied: an approval that goes away with the turn was not answered at the terminal. */
+  hubStopApplied?: boolean;
 };
 
 /** What a person waiting on a live shell wants to hear about. */
@@ -311,9 +313,11 @@ export function createLiveShells(
     if (finished) shell.hubMessageApplied = false;
     if (applied?.delivery.kind === "message") shell.hubMessageApplied = true;
     if (applied?.approvalId !== undefined) shell.hubAnsweredApprovalId = applied.approvalId;
+    if (applied?.delivery.kind === "stop") shell.hubStopApplied = true;
     const startedLocally = before?.busy === false && after.busy && !shell.hubMessageApplied;
     if (after.busy) shell.hubMessageApplied = false;
-    const answeredLocally = before?.approvalId !== undefined && before.approvalId !== after.approvalId && shell.hubAnsweredApprovalId !== before.approvalId;
+    const answeredLocally = before?.approvalId !== undefined && before.approvalId !== after.approvalId && shell.hubAnsweredApprovalId !== before.approvalId && !shell.hubStopApplied;
+    if (finished || before?.approvalId !== after.approvalId) shell.hubStopApplied = false;
     // First: what follows in this update is then already known to happen in front of somebody.
     if (startedLocally || answeredLocally) observer.localActivity(target);
     if (after.approvalId !== undefined && after.approvalId !== before?.approvalId) observer.transition({ type: "approval-waiting", ...target });
