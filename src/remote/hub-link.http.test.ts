@@ -489,9 +489,13 @@ describe("the serve does not trust the link a shell reports", () => {
     // redactor only masks inside an address.
     expect(parseHubLink(`http://127.0.0.1:8787/?project=ghp_abcdefghijklmnopqrstuvwxyz0123456789&view=library&synced=${SESSION}`)).toBeUndefined();
     expect(parseHubLink(`https://ghp_abcdefghijklmnopqrstuvwxyz0123456789.hub.example/?project=${PROJECT}&view=library&synced=${SESSION}`)).toBeUndefined();
-    const inAddressOnly = `https://hub.example/?project=00d1a4b06f8049c3ac01c615512efe03&view=library&synced=${SESSION}`;
-    expect(redactSensitiveText(inAddressOnly)).not.toBe(inAddressOnly);
-    expect(parseHubLink(inAddressOnly)).toBeUndefined();
+    // Whether the redactor masks this value depends on a process-wide setting, so the gate is compared with the
+    // redactor's own answer, on a named host and on a numeric one.
+    const query = `?project=00d1a4b06f8049c3ac01c615512efe03&view=library&synced=${SESSION}`;
+    const named = `https://hub.example/${query}`;
+    const masked = redactSensitiveText(`http://hub.invalid/${query}`) !== `http://hub.invalid/${query}`;
+    expect(parseHubLink(named) === undefined).toBe(redactSensitiveText(named) !== named);
+    expect(parseHubLink(`http://127.0.0.1:8787/${query}`) === undefined).toBe(masked);
     expect(parseHubLink(null)).toBeNull();
     expect(TOO_LONG.length).toBeGreaterThan(MAX_HUB_LINK_CHARS);
     for (const [, value] of refused) {

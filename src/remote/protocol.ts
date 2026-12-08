@@ -382,8 +382,8 @@ export interface SessionBody {
 /** The longest link serve keeps. Longer is refused, not cut. */
 export const MAX_HUB_LINK_CHARS = 2048;
 const HUB_LINK_KEYS = ["project", "view", "synced"] as const;
-/** An IPv4 address or a bracketed IPv6 one, as the URL parser writes a host. */
-const NUMERIC_HOST = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
+/** An IPv4 address as the URL parser writes a host. A bracketed IPv6 host never gets this far: brackets are refused. */
+const NUMERIC_HOST = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 /** Characters that could end the link early or start other markup where the link is written into a message. */
 const HUB_LINK_UNSAFE_CHARS = /[\s<>"'`()[\]\\#]/;

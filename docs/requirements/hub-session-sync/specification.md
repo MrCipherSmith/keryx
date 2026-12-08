@@ -753,7 +753,11 @@ not run (the joined test drives the same clients in the test process). The host
 of a reported link is not restricted: the serve does not know the Hub address,
 so a holder of the shell token can have the serve post a library-shaped address
 on another host under the fixed label; such a holder can already post any link
-in a reply. Whether to bind the link to a configured Hub host is left open.
+in a reply. Whether to bind the link to a configured Hub host is left open. Known
+limits of the Telegram link: a Hub addressed by an IPv6 literal gets none, and
+so does a Hub whose host name embeds an address or a long run of digits (for
+example a wildcard-DNS name built from an address), because the redactor would
+change such a name.
 
 ## 10. Integration points
 
