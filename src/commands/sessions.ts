@@ -17,6 +17,7 @@ import {
 import { sessionLeaseState } from "../session/lease";
 import { sessionSyncStatus, type SessionSyncStatus } from "../session/sync/status";
 import { terminalSafe } from "../lib/terminal-safe";
+import { sessionsForgetCommand, sessionsListHubCommand, sessionsPullCommand, sessionsShareCommand } from "./sessions-hub";
 import { sessionsSyncCommand } from "./sessions-sync";
 
 export async function sessionsCommand(args: string[]): Promise<void> {
@@ -27,6 +28,19 @@ export async function sessionsCommand(args: string[]): Promise<void> {
   }
 
   const cwd = process.cwd();
+
+  if (sub === "list" && args.includes("--hub")) {
+    const code = await sessionsListHubCommand(args.slice(1));
+    if (code !== 0) process.exitCode = code;
+    return;
+  }
+
+  if (sub === "pull" || sub === "share" || sub === "forget") {
+    const command = sub === "pull" ? sessionsPullCommand : sub === "share" ? sessionsShareCommand : sessionsForgetCommand;
+    const code = await command(args.slice(1));
+    if (code !== 0) process.exitCode = code;
+    return;
+  }
 
   if (sub === "list") {
     const asJson = args.includes("--json");
@@ -231,8 +245,16 @@ Per-project interactive shell sessions (isolated by git root / cwd).
 
 Usage:
   keryx sessions list [--json]     List sessions for the current project
+  keryx sessions list --hub [--json]
+                                   List the sessions stored on the Team Hub that you can read
   keryx sessions sync [<id>] [--json]
                                    Send session history to the Team Hub now
+  keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]
+                                   Restore a Hub session as a new local session
+  keryx sessions share <id> --project | --private [--json]
+                                   Let everyone with access to the project read a session, or keep it private
+  keryx sessions forget <id> [--yes] [--json]
+                                   Delete the Hub copy of a session (the local session stays)
   keryx sessions fork <id>         Branch a session into a new one (--title, --json)
   keryx sessions export <id>       Export transcript as Markdown
   keryx sessions path              Print the on-disk sessions directory
@@ -264,6 +286,21 @@ personal Hub token is read from the environment variable the binding names
 up for the checkout root. Exit code 1 when sync is off or a session was not sent.
 KERYX_SESSION_SYNC=off turns the background sync of one keryx shell or keryx acp
 process off; "sessions sync" itself is not affected.
+
+Hub sessions: these commands use the checkout's Hub binding and the same token
+variable, and exit 1 with a one-line reason on stderr when the checkout is not
+connected, the token is missing or refused, or the Hub refuses or does not
+answer. "list --hub" prints one row per stored session you can read (ID is what
+pull, share and forget take; * marks one written by this installation, + a
+working copy with uncommitted changes) and says when it cut the list at the page
+limit. "pull" creates a NEW local session in this checkout, or in the one named
+by --into, and prints its id, the line counts, the tool outputs withheld and how
+the recorded repository, branch and commit compare with the checkout; a
+different repository is asked on a terminal, and without one needs --yes. It has
+no slate and no rewind data. "share" sets the visibility of a session you own
+(private by default); <id> is a local session or a Hub session id. "forget"
+deletes the Hub copy after you confirm (--yes without a terminal) and stops sync
+for the local session, whose files stay.
 
 Shell:
   keryx shell -c                   Continue the last session no other shell has open
