@@ -13,7 +13,10 @@ It does:
   or when you run a command (`manual`);
 - keep the Hub copy in step with the local session: new lines are appended, and
   if the local history is rewound or rewritten the Hub copy is replaced;
-- show you the state of every session in `keryx sessions list`.
+- show you the state of every session in `keryx sessions list`;
+- let you read the Hub copies, share them with your project and delete them in
+  the **Session library** of the Hub web application
+  ([below](#the-session-library-in-the-hub-web-application)).
 
 It does not:
 
@@ -101,11 +104,56 @@ recognise would not be removed, so keep secrets out of conversations.
 ## Who can read it
 
 - A synced session is **private to you** by default: other people on the
-  project cannot list or read it. There is no command or screen to share one
-  yet.
+  project, a shared access token and an agent credential cannot list or read it.
+- You can **share** it with the project in the Hub web application. A session
+  shared with the project can be read by everyone who can open the project, and
+  that includes a shared access token and an agent credential. Only you, as its
+  owner, can change who reads it or delete it. You can take the sharing back at
+  any time and the session is private again.
 - Synced history is stored on the Hub **without application-level encryption**,
-  and **the Hub operator can read it**. Sync only to a Hub whose operator you
-  trust with that history.
+  and **whoever runs the Hub can read all of it**, private sessions too. Sync
+  only to a Hub whose operator you trust with that history.
+
+## The session library in the Hub web application
+
+Open a project in the Hub web application and choose **Session library** in the
+project's navigation. It lists the synced sessions of that project that you are
+allowed to read, in the order the Hub gives them, fifty at a time (**Show
+more** loads the next fifty). A row shows the title (or "Untitled session"),
+who owns the session, whether it is private or shared with the project, the
+machine it was synced from, when it was synced, and the branch and commit it
+was synced at. Your own sessions are marked "Yours". Above the list the page
+repeats who can read synced history.
+
+- **What you see.** Your own sessions, private or shared, and the sessions that
+  other people shared with the project. A private session of someone else is not
+  in the list. If you sign in with a shared token instead of your own account,
+  you see only the sessions shared with the project, and the page says that your
+  own sessions need a personal sign-in.
+- **Reading a session.** Choose a row to open it. The transcript is read-only:
+  roles are labelled, a tool call shows its name with the arguments folded away,
+  a tool result is folded, and a line whose output was withheld says that the
+  full output stayed on the machine it came from. Long sessions load 200 lines
+  at a time with **Show more lines**. While the upload of a session is still in
+  progress the page says that the end of the history may be missing. You cannot
+  continue a session here; this page only reads the copy.
+- **Sharing and taking back.** On a session of yours, **Who can read this
+  session** offers "Only me" and "Project". Choosing "Project" asks you to
+  confirm first, naming who will be able to read it. Choosing "Only me" takes
+  effect at once. Only the owner sees this control.
+- **Deleting.** **Delete from the Hub** asks you to confirm. It removes the Hub
+  copy and cannot be undone. The session on your machine is not touched, and
+  Keryx stops syncing it (`stopped`, reason `session-deleted`). If you open a
+  session you deleted, the page tells you when it was deleted and whether by you
+  or by the retention rule.
+- **Nothing is kept on the device.** The page holds the sessions it shows in the
+  memory of the open tab only. It writes nothing of a session to the browser's
+  local storage, session storage, IndexedDB or cache, and the application's
+  service worker never caches Hub data. Signing out drops what the tab holds.
+
+The address of an open session is `?project=<id>&view=library&synced=<session id>`,
+so you can bookmark or pass on the link to a session; whoever opens it still
+needs to be allowed to read that session.
 
 ## The states you will see
 
@@ -193,10 +241,11 @@ on the Hub: its metadata, no history.
 ## Deleting a Hub copy
 
 The Hub deletes a copy when its owner deletes it or when the administrator has
-set a retention period and the copy has not been synced for that many days. When
-a copy is deleted, Keryx stops syncing that session (`stopped`) and does not
-create it again. There is no command and no Hub screen for you to delete a copy
-yet; both are later phases.
+set a retention period and the copy has not been synced for that many days. You
+delete a copy of yours in the session library (see above); a command to do it
+from the terminal is a later phase. Deleting removes the Hub copy only: the
+local session stays. When a copy is deleted, Keryx stops syncing that session
+(`stopped`) and does not create it again.
 
 ## Sessions that never sync
 
@@ -243,11 +292,17 @@ sync` is a command you run yourself and is not affected.
 - `keryx sessions sync <id>` refuses a session that has no record of an
   interactive turn made with sync on; complete one more turn in it first.
 - There is no restore yet: a Hub copy cannot be opened as a local session on
-  this or another machine, and there is no command to list or share the copies.
+  this or another machine. The session library only reads a copy, and there is
+  no terminal command to list, share or delete the copies; you do those in the
+  Hub web application.
+- `keryx hub status` does not yet state who can read synced history; the
+  Hub web application does, on the session library and in its data access panel.
+- A running terminal session does not link to its stored copy: open the library
+  and find the session in the list.
 - The desktop app shows the sync state of a session but has no control for it;
   set the mode with `keryx hub session-sync`.
-- Sessions are copied, not shared: a Hub copy is private to you and written only
-  by the installation that created it.
+- A Hub copy is written only by the installation that created it, and it is
+  private to you until you share it.
 
 The design and the wire protocol are in
 [`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)

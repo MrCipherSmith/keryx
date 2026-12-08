@@ -1,5 +1,5 @@
 # Hub session sync, shared metaproject and phone client — implementation plan
-Version: 0.2.1
+Version: 0.2.2
 
 Status: spec ready; implementation started 2026-12-07. Each phase is its own
 Flow, initialized when it starts, and lands as its own pull request into the
@@ -7,6 +7,13 @@ package branch.
 
 Phase P2b (outbox, sender, commands and client reactions) is implemented in a
 pull request into the package branch; it is not merged and not released.
+
+Phase P4b (session library and visibility control in the Hub web application) is
+implemented in a pull request into the package branch; it is not merged and not
+released. Of AC-31, AC-32 and AC-26 it delivers the library, the read of a stored
+session after its live share ended, and the statement in the web application;
+the `keryx hub status` sentence of AC-26 and a link from a live shell to its
+stored copy are not delivered (specification section 7.2).
 
 ## Order and dependencies
 

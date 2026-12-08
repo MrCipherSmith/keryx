@@ -52,6 +52,18 @@ A cell is `<language>-<size>`: `en` or `ru`, and `320` (320x568, touch), `375` (
 - Mutation retries are explicit. An identical uncertain operation retains its idempotency key; capacity fails closed rather than evicting unresolved keys.
 - Cloudflare bootstrap occurs once per attempt; failures require explicit retry. SSO-disabled deployments retain token login. Legacy shared-token principals are labeled as shared token access rather than verified personal profiles.
 
+## Session library
+
+The project tab `library` ("Session library", after "Sessions") reads the synced sessions of the open project that the signed-in principal may see: a list, a read-only transcript, and for the owner a visibility control and delete. The page uses the routes of [protocol.md](../../docs/requirements/hub-session-sync/protocol.md) as they are; the Hub gained no route, storage or authorization code for it. The code is `src/features/session-library/`, the texts are `src/i18n/library.en.ts` and `library.ru.ts`, and its own styles carry the `session-library` prefix.
+
+- Address: `?project=<id>&view=library`, and `&synced=<hubSessionId>` for an open session. The separate parameter keeps a live `session` id from ever being read as a stored one; `synced` is read only on the `library` view of a project.
+- Every principal that can open the project sees the tab. A shared sign-in lists the sessions shared with the project and is told that its own sessions need a per-person sign-in. The owner is the principal whose id equals `session.ownerId`; only the owner gets the visibility control and delete, and a refusal the Hub still returns is shown as its own message.
+- Query keys start with the client scope, so a sign-out drops the data. Nothing of a session is written to `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and no draft holds it. The address carries the session id and nothing else of it.
+- The list loads 50 sessions at a time and a transcript 200 lines at a time, each with a "Show more" control. A line of an unknown shape is shown as folded JSON text, never dropped.
+- Tests: `tests/session-library.case.tsx` (list, open session, owner controls, failure and race states), `tests/session-library-transcript.case.tsx` (line shapes and paging) and `tests/session-library-storage.case.tsx` (no browser store is touched), with the fake Hub in `tests/session-library-support.tsx`. The Hub side of the same behaviour, through the browser path, is `src/hub/session-sync/web-library.http.test.ts`, and the sentences of the data access panel are pinned in `src/hub/data-access-statement.test.ts`.
+
+Not part of this page: continuing or restoring a session, a link from a live shell to its stored copy (the live-shell summary carries no session identifier), and the `keryx hub status` statement of who can read synced history.
+
 ## Workspace presentation
 
 Global Machines and Flows views keep authorized project ownership. Machine cards aggregate paginated session reads; a plus sign marks incomplete session counts. Flow context is the active run association, never an assumed permanent session property. Criterion counts and human acceptance are shown separately; per-criterion evidence coverage is not available in the current API.

@@ -1,8 +1,9 @@
 # Hub session sync, shared metaproject and phone client
-Version: 0.3.1
+Version: 0.3.2
 
 Status: spec ready — all owner decisions settled 2026-12-07; implementation started, nothing merged yet. Each phase is its own Flow.
 Phase P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch; it is not merged and not released.
+Phase P4b (the session library of the Hub web application: list, read-only transcript, visibility control and delete for the owner, and the statement of who can read synced history in the web application) is implemented in a pull request into the package branch; it is not merged and not released. It does not deliver the `keryx hub status` sentence or a link from a live shell to its stored copy; see specification section 7.2.
 
 ## Purpose
 
