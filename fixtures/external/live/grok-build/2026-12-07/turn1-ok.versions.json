@@ -1,0 +1,17 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "-s",
+    "<keryx-assigned uuid>"
+  ],
+  "prompt": "Remember the code word PELICAN. Do not use any tools. Reply with exactly: OK",
+  "notes": "First turn of a session whose id the caller assigned with -s; the init line echoes it. Exit 0, empty stderr."
+}

@@ -1,0 +1,14 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "agent",
+    "--no-leader",
+    "stdio"
+  ],
+  "prompt": "(none: no prompt is sent)",
+  "notes": "A new process: initialize → session/load of the session from acp-permission-reject. The load succeeds; no prompt was sent, so it spends nothing."
+}
