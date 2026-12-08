@@ -183,48 +183,89 @@ export function buildRestoreOriginNotice(facts: RestoreOriginNoticeFacts): strin
 }
 
 /**
- * A stored notice begins with its opening, after the bracketed envelope of the host that wrote it, if it had
- * one. The envelope is read loosely: a later scrub may have put a bracketed placeholder inside it.
+ * A notice this machine stored begins with its opening, after the bracketed envelope of the host that wrote
+ * it, if it had one. The envelope is read loosely: a later scrub may have put a bracketed placeholder inside
+ * it. A notice another machine wrote is read by `RESTORED_NOTICE_ENVELOPE` instead.
  */
 const ENVELOPE = "(?:\\[[^\\n]{1,200}?\\] )?";
 const STORED_NOTICE = new RegExp(`^${ENVELOPE}${NOTICE_OPENING.replace(/[.]/g, "\\.")}`);
-const NOTICE_ENVELOPE = new RegExp(`^${ENVELOPE}(?=${NOTICE_OPENING.replace(/[.]/g, "\\.")})`);
 
 // ── A note another machine wrote ────────────────────────────────────────────
 //
 // A session restored here may have been restored before: the machine it was restored on wrote its own note
 // into the history and uploaded it with the rest. Those two lines arrive marked `restored`, like every line
-// of a restore. They are told from other restored lines by their whole text, never by how they begin: every
-// line of a record is one the record builder writes, and every sentence of a notice is one of the notice's
-// own. A line that only starts like the note and goes on with other text is not one.
+// of a restore. They are told from other restored lines by their whole text, never by how they begin, and
+// the whole text has to be one the builders above write: a line taken for the note is kept out of what a
+// client replays to the person while the model still reads it, so anything more in it would be read unseen.
+
+/**
+ * The envelope of a restored notice: the shells' control marker and one space, and nothing else.
+ *
+ * The marker is `[keryx shell — control nudge · <nonce>]` (`harnessEnvelopePrefix` in `src/commands/agent.ts`).
+ * The nonce is nine random bytes as base64url, twelve characters (`generateControlNonce`), or `[nonce]`
+ * where a later scrub replaced it (`CONTROL_NONCE_PLACEHOLDER`). The label and the placeholder are written
+ * out here because this module does not import from the commands; `src/acp/restore-origin-note.server.test.ts`
+ * holds this pattern to the shells' own functions.
+ */
+const RESTORED_NOTICE_ENVELOPE = /^\[keryx shell — control nudge · (?:[A-Za-z0-9_-]{12}|\[nonce\])\] /;
 
 /** A quoted value as `quoted` writes it: on one line, its own quotes and backslashes escaped. */
 const QUOTED = '"(?:[^"\\\\\\n]|\\\\[^\\n])*"';
-const QUOTED_OR_UNKNOWN = `(?:${UNKNOWN}|${QUOTED})`;
+const QUOTED_OR_UNKNOWN = `(${UNKNOWN}|${QUOTED})`;
 const YES_NO_OR_UNKNOWN = `(?:yes|no|${UNKNOWN})`;
-/** Every line `buildRestoreOriginRecord` writes after the header. */
-const RECORD_LINE = new RegExp(
-  "^- (?:" +
-    `(?:Origin machine|Original project path|Current project path|Restoring into another repository confirmed at): ${QUOTED}` +
-    `|(?:Repository|Branch|Commit): recorded ${QUOTED_OR_UNKNOWN}, current ${QUOTED_OR_UNKNOWN}` +
-    `|Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}` +
-    ")$",
-);
 
-function isWholeRecord(content: string): boolean {
-  const [header, ...lines] = content.split("\n");
-  return header === RESTORE_ORIGIN_RECORD_HEADER && lines.length > 0 && lines.every((line) => RECORD_LINE.test(line));
+const oneValue = (label: string): RegExp => new RegExp(`^- ${label}: (${QUOTED})$`);
+const recordedAndCurrentValues = (label: string): RegExp => new RegExp(`^- ${label}: recorded ${QUOTED_OR_UNKNOWN}, current ${QUOTED_OR_UNKNOWN}$`);
+
+/** The lines `buildRestoreOriginRecord` always writes after the header, in its order; each group is one value. */
+const RECORD_LINES: readonly RegExp[] = [
+  oneValue("Origin machine"),
+  oneValue("Original project path"),
+  oneValue("Current project path"),
+  recordedAndCurrentValues("Repository"),
+  recordedAndCurrentValues("Branch"),
+  recordedAndCurrentValues("Commit"),
+  new RegExp(`^- Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}$`),
+];
+/** The line it writes last, for a restore into another repository the person confirmed. */
+const CONFIRMATION_LINE = oneValue("Restoring into another repository confirmed at");
+
+/** `true` when `written` is a value as the builder writes one: `unknown`, or the JSON of a string that is its own `oneLineText` at the bound. */
+function isBuilderValue(written: string): boolean {
+  if (written === UNKNOWN) return true;
+  let value: unknown;
+  try {
+    value = JSON.parse(written);
+  } catch {
+    return false;
+  }
+  return typeof value === "string" && quoted(value) === written;
 }
 
-const WITHHELD_STATEMENT = /^[1-9][0-9]{0,8} tool outputs? of the earlier conversation w(?:as|ere) withheld: (?:its|their) full text stayed on the origin machine\.$/;
+/** `true` when `content` is a record `buildRestoreOriginRecord` can write: its lines, once each and in its order. */
+function isWholeRecord(content: string): boolean {
+  const [header, ...lines] = content.split("\n");
+  if (header !== RESTORE_ORIGIN_RECORD_HEADER) return false;
+  if (lines.length !== RECORD_LINES.length && lines.length !== RECORD_LINES.length + 1) return false;
+  return lines.every((line, index) => {
+    const values = (RECORD_LINES[index] ?? CONFIRMATION_LINE).exec(line);
+    return values !== null && values.slice(1).every(isBuilderValue);
+  });
+}
 
-/** `true` when `content` is a notice `buildRestoreOriginNotice` can write, after a host's envelope if it has one. */
+const WITHHELD_COUNT = /^([1-9][0-9]{0,8}) tool outputs? of the earlier conversation /;
+const REPOSITORIES = Object.keys(REPOSITORY_STATEMENT) as RestoreOriginNoticeFacts["repository"][];
+
+/** `true` when `content` is the notice `buildRestoreOriginNotice` writes for some facts, after the shells' marker if it has one. */
 function isWholeNotice(content: string): boolean {
-  const lines = content.replace(NOTICE_ENVELOPE, "").split("\n");
-  // The sentences of the notice with every optional one in: a real notice is some of them, each as written.
-  const all = buildRestoreOriginNotice({ repository: "same", withheldOutputs: 0, requiresToolReplay: true }).split("\n");
-  const sentences = new Set([...all, ...Object.values(REPOSITORY_STATEMENT).filter((statement) => statement !== undefined)]);
-  return lines[0] === all[0] && lines.every((line) => sentences.has(line) || WITHHELD_STATEMENT.test(line));
+  const notice = content.replace(RESTORED_NOTICE_ENVELOPE, "");
+  // The count is the one fact that is not of a closed set: it is read from the text, and the text is then held to what the builder writes for it.
+  const stated = notice
+    .split("\n")
+    .map((line) => WITHHELD_COUNT.exec(line)?.[1])
+    .find((count) => count !== undefined);
+  const withheldOutputs = stated === undefined ? 0 : Number(stated);
+  return REPOSITORIES.some((repository) => [false, true].some((requiresToolReplay) => buildRestoreOriginNotice({ repository, withheldOutputs, requiresToolReplay }) === notice));
 }
 
 /**
@@ -238,7 +279,12 @@ function isWholeNotice(content: string): boolean {
  * A line that came with a restored session (`restored: true`) is the note of an
  * earlier restore, on another machine, and is one too. Another machine wrote it,
  * so it is held to more: its whole text has to be what the note's builders
- * write, with nothing added. A line this machine wrote is known by its opening.
+ * write. A record is the header and the builder's lines, each once and in the
+ * builder's order, every value one line of printable text within the builder's
+ * bound. A notice is the builder's sentences for some set of facts, bare or
+ * after the shells' control marker, and after no other envelope. Any other line
+ * is not the note and is replayed like any restored line of the harness. A line
+ * this machine wrote is known by its opening.
  */
 export function isRestoreOriginNoteLine(message: NormalizedMessage): boolean {
   if (message.role !== "user" || message.injected !== true || message.provenance !== "harness") return false;

@@ -18,6 +18,30 @@ export function printableLine(value: string): string {
   return value.replace(UNPRINTABLE, " ").replace(/\s+/g, " ").trim();
 }
 
+/** A character the cleaning leaves and a reader sees: not white space, and none of the ones `UNPRINTABLE` names. */
+const VISIBLE = "[^\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]";
+/**
+ * What a title loses: every character `UNPRINTABLE` names (the capture), except a zero-width joiner or
+ * non-joiner that stands between two visible characters, which is matched first and put back.
+ */
+const UNPRINTABLE_IN_TITLE = new RegExp(`(?<=${VISIBLE})[\\u200c\\u200d](?=${VISIBLE})|([\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}])`, "gu");
+
+/**
+ * A line as the printable text of a session title, of any length: `printableLine`, except that a zero-width
+ * joiner (U+200D) or non-joiner (U+200C) between two visible characters stays. Joined emoji and words of
+ * Persian or an Indic script are written with one, and a title is mostly a person's own first line. Neither
+ * character moves or hides the text around it; a joiner at either end, beside white space, beside another
+ * joiner or beside a character that is taken out goes with the rest.
+ *
+ * For a title only. A Hub record value (`oneLineText`) keeps no joiner at all.
+ */
+export function printableTitleLine(value: string): string {
+  return value
+    .replace(UNPRINTABLE_IN_TITLE, (kept: string, removed: string | undefined) => (removed === undefined ? kept : " "))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * A value from outside as text on one line: no control or format character,
  * runs of white space as one space, at most `maxChars` characters (a longer

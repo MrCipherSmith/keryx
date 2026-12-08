@@ -11,7 +11,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { SessionLine, SyncedSessionGit } from "../../hub/session-sync/contract";
 import { origin } from "../../hub/session-sync/hub-harness.test-support";
-import { createSession, listSessions, loadArchive, loadContext, persistHistory } from "../store";
+import { createSession, listSessions, loadArchive, loadContext, persistHistory, titleFromPrompt } from "../store";
 import { EMPTY_PREFIX_DIGEST } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 import { HubSyncClient, type HubSyncFetch } from "./hub-client";
@@ -281,11 +281,14 @@ describe("a session on the Hub becomes a new local session", () => {
   });
 
   // A Hub title the store reads as "no title yet" would be replaced by the store's own derivation from the first line.
+  // The first line is longer than a title, so the two derivations differ: the restore keeps 60 characters of
+  // it, the store 58. Only a title the restore chose itself, and the store kept, has the 60.
   test.each(["New session", "Untitled session", "[delegate x"])(
-    "a Hub title the store would replace (%p) is not handed to it: the session is named after its first line, without that line's control characters",
+    "a Hub title the store would replace (%p) is not handed to it: the session is named after its first line as the restore cuts it, without that line's control characters",
     async (title) => {
+      const first = `x\u001b[2J\u001b]0;owned\u0007‮ tail ${"y".repeat(60)}`;
       const lines: SessionLine[] = [
-        { role: "user", content: "x\u001b[2J\u001b]0;owned\u0007‮ tail", ts: "2026-12-06T10:00:00.000Z", kind: "message" },
+        { role: "user", content: first, ts: "2026-12-06T10:00:00.000Z", kind: "message" },
         { role: "assistant", content: "ok", ts: "2026-12-06T10:00:01.000Z", kind: "message" },
       ];
       const id = await seed({ title, lines, context: null });
@@ -295,12 +298,35 @@ describe("a session on the Hub becomes a new local session", () => {
 
       const stored = listSessions(b.source, b.ws.dataDir)[0]?.title ?? "";
       expect(stored).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
-      expect(stored).toBe("x [2J ]0;owned tail");
+      expect(stored).toBe(`x [2J ]0;owned tail ${"y".repeat(39)}…`);
+      expect(Array.from(stored)).toHaveLength(60);
+      // What the store would have put in its place, had it been handed the Hub's title.
+      expect(titleFromPrompt(first)).toBe(`x [2J ]0;owned tail ${"y".repeat(37)}…`);
       expect(result.session.title).toBe(stored);
       // A later save keeps it: the store has no reason to derive a title of its own.
       const history = { context: loadContext(b.source, result.session.id, b.ws.dataDir), archive: loadArchive(b.source, result.session.id, b.ws.dataDir) };
       persistHistory({ summary: result.session, dir: result.sessionDir }, history.context, { archive: history.archive });
       expect(listSessions(b.source, b.ws.dataDir)[0]?.title).toBe(stored);
+    },
+  );
+
+  test.each(["New session", "Untitled session"])(
+    "a first line that reads as a title the store would replace (%p) does not name the session either: it gets a title of its own, which the store keeps",
+    async (first) => {
+      const lines: SessionLine[] = [
+        { role: "user", content: first, ts: "2026-12-06T10:00:00.000Z", kind: "message" },
+        { role: "assistant", content: "ok", ts: "2026-12-06T10:00:01.000Z", kind: "message" },
+      ];
+      const id = await seed({ title: "", lines, context: null });
+      const b = bench();
+
+      const result = restored(await b.run(id));
+
+      expect(result.session.title).toBe("Restored session");
+      expect(listSessions(b.source, b.ws.dataDir)[0]?.title).toBe("Restored session");
+      const history = { context: loadContext(b.source, result.session.id, b.ws.dataDir), archive: loadArchive(b.source, result.session.id, b.ws.dataDir) };
+      persistHistory({ summary: result.session, dir: result.sessionDir }, history.context, { archive: history.archive });
+      expect(listSessions(b.source, b.ws.dataDir)[0]?.title).toBe("Restored session");
     },
   );
 

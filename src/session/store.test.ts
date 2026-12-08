@@ -46,6 +46,38 @@ test("titleFromPrompt takes control and format characters out of a title, and le
   expect(titleFromPrompt(`${"x".repeat(56)}🚀${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
 });
 
+test("titleFromPrompt keeps a joiner between two visible characters: joined emoji and words written with one are unchanged", () => {
+  const family = "\u{1f468}‍\u{1f469}‍\u{1f467}";
+  const rainbowFlag = "\u{1f3f3}️‍\u{1f308}";
+  // Persian "mikhaham", written with a zero-width non-joiner, and a Devanagari conjunct held apart by a zero-width joiner.
+  const persian = "می‌خواهم";
+  const devanagari = "क्‍ष";
+  for (const text of [family, rainbowFlag, persian, devanagari, `family plan ${family} for the trip`, `pride ${rainbowFlag} banner`]) {
+    expect(titleFromPrompt(text)).toBe(text);
+  }
+});
+
+test("titleFromPrompt takes out a joiner with nothing visible on one side of it, and every other format character", () => {
+  // Joiners alone are no title.
+  expect(titleFromPrompt("‍")).toBe("Untitled session");
+  expect(titleFromPrompt("‌‍‍ ‌")).toBe("Untitled session");
+  // At either end, doubled, or beside a character that is itself taken out.
+  expect(titleFromPrompt("‍ab‌")).toBe("ab");
+  expect(titleFromPrompt("a‍‍b")).toBe("a b");
+  expect(titleFromPrompt("a ‍ b")).toBe("a b");
+  expect(titleFromPrompt("a\u001b‍b")).toBe("a b");
+  expect(titleFromPrompt("a‍‮b")).toBe("a b");
+  // ESC, BEL, a direction override, an isolate, a byte order mark, a soft hyphen, a zero-width space, a tag character.
+  const hostile = "a\u001bb\u0007c‮d⁦e﻿f­g​h\u{e0041}i j k";
+  expect(titleFromPrompt(hostile)).toBe("a b c d e f g h i j k");
+  // A joiner that stays does not shield what stands beside it.
+  const mixed = titleFromPrompt("x‍y‮‍⁦z‌w");
+  expect(mixed).toBe("x‍y z‌w");
+  expect(mixed.replace(/[‌‍]/g, "")).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  // A cut never leaves a joiner hanging in front of the ellipsis.
+  expect(titleFromPrompt(`${"x".repeat(56)}‍${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
+});
+
 test("a title the store derives from the first line holds no control or format characters, when stored and when repaired", () => {
   const dataDir = tempData();
   const proj = mkdtempSync(path.join(tmpdir(), "keryx-title-"));

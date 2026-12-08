@@ -31,7 +31,7 @@ import {
 } from "./paths";
 import { readSlate, type Slate } from "./slate";
 import { redactSensitiveText } from "../security/redact";
-import { printableLine } from "./sync/hub-text";
+import { printableTitleLine } from "./sync/hub-text";
 
 export const SESSION_SCHEMA_VERSION = 1 as const;
 
@@ -482,9 +482,11 @@ function readSummaryFile(file: string): SessionSummary | undefined {
  *
  * Control and format characters are taken out here, not where a title is printed: the line may be
  * another machine's text (a restored session), and every derived title goes through this function.
+ * The one format character that stays is a joiner between two visible characters (`printableTitleLine`):
+ * a joined emoji or a word written with one names a session as the person typed it.
  */
 export function titleFromPrompt(content: string): string {
-  const one = printableLine(content);
+  const one = printableTitleLine(content);
   if (one.length === 0) {
     return "Untitled session";
   }
@@ -492,7 +494,8 @@ export function titleFromPrompt(content: string): string {
   // A cut between the two halves of a character outside the basic plane would leave half of it.
   const last = one.charCodeAt(56);
   const cut = last >= 0xd800 && last <= 0xdbff ? 56 : 57;
-  return `${one.slice(0, cut)}…`;
+  // A joiner the cut leaves last has nothing after it to join.
+  return `${one.slice(0, cut).replace(/[‌‍]+$/, "")}…`;
 }
 
 /**
