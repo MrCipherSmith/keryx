@@ -301,26 +301,39 @@ async function openAddressed() {
   expect(await screen.findByText("Already said in the terminal")).toBeInTheDocument();
 }
 
-test("a shell that carries a stored copy offers Open in library, which opens that session in the library", async () => {
+test("a shell that carries a stored copy offers Open in session library, which opens that session in the library", async () => {
   detail.shell = { ...shell, syncedSessionId: "hub-session-9" };
   await openAddressed();
-  fireEvent.click(await screen.findByRole("button", { name: "Open in library" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open in session library" }));
   expect(window.location.search).toBe("?project=p&view=library&synced=hub-session-9");
   expect(window.location.search).not.toContain("shell=");
   resetNavigation();
 });
 
-test("a shell without a stored copy offers no Open in library", async () => {
+test("a shell without a stored copy offers no Open in session library", async () => {
   await openAddressed();
-  expect(screen.queryByText("Open in library")).not.toBeInTheDocument();
+  expect(screen.queryByText("Open in session library")).not.toBeInTheDocument();
   resetNavigation();
 });
 
-test("Open in library disappears when a later read no longer carries the stored copy", async () => {
+test("Open in session library disappears when a later read no longer carries the stored copy", async () => {
   detail.shell = { ...shell, syncedSessionId: "hub-session-9" };
   await openAddressed();
-  expect(await screen.findByRole("button", { name: "Open in library" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Open in session library" })).toBeInTheDocument();
   detail.shell = shell;
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Open in library" })).not.toBeInTheDocument(), { timeout: 2_500 });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open in session library" })).not.toBeInTheDocument(), { timeout: 2_500 });
+  resetNavigation();
+});
+
+test("Open in session library releases held control before it leaves for the library", async () => {
+  detail.shell = { ...shell, syncedSessionId: "hub-session-9" };
+  await openAddressed();
+  fireEvent.click(await screen.findByRole("button", { name: "Claim control" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Claim control" })).not.toBeInTheDocument());
+  expect(owner).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open in session library" }));
+  await waitFor(() => expect(releases).toBe(1));
+  expect(owner).toBeNull();
+  expect(window.location.search).toBe("?project=p&view=library&synced=hub-session-9");
   resetNavigation();
 });

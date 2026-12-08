@@ -276,9 +276,12 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
     if (shell?.id) title.current?.focus({ preventScroll: true });
   }, [shell?.id]);
 
-  function detach() {
+  function leave(exit: () => void) {
     if (owns) void control.mutateAsync("release").catch(() => undefined);
-    onDetach();
+    exit();
+  }
+  function detach() {
+    leave(onDetach);
   }
 
   function openCommands(fromSlash = false) {
@@ -373,8 +376,8 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
       </header>
       {shell && <div className="session-location"><Monitor size={13} /><span>{shell.machineName}</span><span>/</span><span>{shell.checkoutId}</span></div>}
       {shell?.syncedSessionId && <div>
-        <Button variant="secondary"
-          onClick={() => navigate({ tab: "library", sessionId: undefined, liveShellId: undefined, syncedSessionId: shell.syncedSessionId })}>
+        <Button variant="secondary" disabled={control.isPending}
+          onClick={() => leave(() => navigate({ tab: "library", sessionId: undefined, liveShellId: undefined, syncedSessionId: shell.syncedSessionId }))}>
           {t("liveShells.openInLibrary")}
         </Button>
       </div>}
