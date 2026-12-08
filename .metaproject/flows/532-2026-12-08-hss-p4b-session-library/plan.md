@@ -35,7 +35,7 @@ Rejected alternatives:
 7. The owner is `session.ownerId === principal.id`. A non-owner sees no control. A refusal the Hub still returns (`not-owner`, `not-found`, `session-deleted`) is shown as its own message.
 8. A deleted session opened by its owner (410 with tombstone) shows when and by whom (owner or retention) it was deleted. Anyone else gets "not found or not shared with you".
 9. Nothing of a session is written to `localStorage`, `sessionStorage`, IndexedDB or the Cache API; data lives in the in-memory query cache and is dropped on sign-out with the client scope.
-10. Statement of AC-26: three sentences are appended to the data access panel (what is stored and that it is not encrypted by the application; who reads `private` and `project` sessions, agents and shared tokens included; that whoever runs the Hub reads all of it). The library page repeats the short form above the list.
+10. Statement of AC-26 (web part): four sentences are appended to the data access panel (what is stored and that it is not encrypted by the application; who reads `private` and `project` sessions, agents and shared tokens included; that whoever runs the Hub reads all of it). The library page repeats the short form above the list.
 
 ## State × event matrix
 

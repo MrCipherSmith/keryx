@@ -86,4 +86,4 @@ Hub web application (`apps/hub-web`):
 - Browser test, not in CI: `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-375,en-320,ru-375,en-desktop`.
 - Known at base, not ours: `bun run --cwd apps/hub-web typecheck` fails on `src/review/board-badges.ts(62,5)`.
 
-Sibling phases: P2b (client uploader, pull request 1396) is not merged; nothing here depends on it. Test data is seeded through the P1 routes.
+Sibling phases: P2b (client uploader, pull request 1396) was open when this flow started and was merged into `docs/hub-session-sync` (`f6c2e822a`) while it ran; nothing here depends on it. Test data is seeded through the P1 routes.

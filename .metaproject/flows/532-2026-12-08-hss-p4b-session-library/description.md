@@ -27,7 +27,7 @@ product also does not yet say in the web application who can read synced history
 
 ## Outcome criteria
 
-- not measured — a storage reader for a feature whose upload side (P2b) is not merged yet; there is
+- not measured — a storage reader for a feature whose upload side (P2b) is merged into the package branch but not released; there is
   no usage to observe before the owner trial (V12).
 
 ## Out of Scope
@@ -35,8 +35,8 @@ product also does not yet say in the web application who can read synced history
 - Restore (`sessions pull`), the "From Hub" picker and the sharing commands of the CLI (P3).
 - Web Push (P5), Telegram links (P6b).
 - Any Hub route, storage or authorization change. The P1 routes are used as they are.
-- `keryx hub status` text (specification section 6, last item): it lives in `src/commands`, which
-  P2b is changing in an open pull request.
+- `keryx hub status` text (specification section 6, last item): it lives in `src/commands`, outside
+  this phase's paths. It is assigned to phase P3 (decision of the program session, 2026-12-08).
 - A link from a live shell to its stored copy: the live-shell summary carries no session identifier
   to match on (`src/remote-control/live-shell.ts` `LiveShellSummary`).
 - The carried `apps/hub-web` items: the `src/review/board-badges.ts` typecheck failure and the stale

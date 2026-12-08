@@ -1,0 +1,112 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "slice-04 is test and fixture code only: the browser-script helpers and the session-library fixture (browser-support.mjs), steps 11-17 of mobile-pwa.e2e.mjs, the in-memory Hub of the unit tests (session-library-support.tsx) and five case files. Read in full against the sources they exercise (hooks.ts, list.tsx, transcript.tsx, api.ts keys and page sizes, both library catalogs, styles.css touch rule, vitest.config.ts). No blocker or major: no assertion was found that contradicts the code, the in-memory Hub's paging and generation arithmetic is consistent with what the tests assert, and mocks are restored by `restoreMocks: true`. One minor (the new fixture process cannot clean up when it is ended during start-up, which is the only moment the start-up timeout ends it) and one info (a comment and an unasserted measurement in step 17 that disagree with the stated offline decision). Not run: nothing was executed (exec_budget_s 0); the browser script's pass is taken from the PR description, not observed.",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "line": null,
+      "quote": "  process.on(\"SIGINT\", stop);\n  process.on(\"SIGTERM\", stop);\n  await new Promise(() => {});",
+      "problem": "`runLibraryFixture` installs its SIGTERM/SIGINT handlers only after the Hub is started, both people are signed in, five sessions are seeded, the certificate is made and the ready line is printed. `startFixture` ends a fixture that is not ready in time with `child.kill(\"SIGTERM\")`, and that timer is cleared the moment the ready line arrives, so the timeout's SIGTERM can only ever arrive while no handler is installed. The process then dies by the default action and `release()` never runs. The parent cannot remove the directory either: its path is known only from the ready line (`ready.root`), which never came. The comment in `startFixture` on that path says \"The fixture removes its own processes and files on SIGTERM\", which is not true of this fixture at the only time that path sends the signal.",
+      "impact": "A start-up that exceeds `readyMs` (or a Ctrl-C of the script during start-up) leaves `keryx-library-fixture-*` in the temporary directory with the Hub data directory, `roles.json`, `edge-key.pem` and `edge-cert.pem`. The Hub and the edge live in the fixture process and die with it, so no process is left; only files. No input that makes start-up exceed 90 s is shown, hence minor. The cost is to whoever debugs a hung start and to the next fixture written from this one: the trial fixture has the same shape.",
+      "suggested_fix": "Register the two signal handlers before the first acquisition (right after `mkdtempSync`), with `stop` calling `release()`; `release` already tolerates an undefined `hub` and `edge`. Then the timeout's SIGTERM removes the directory as the `startFixture` comment says.",
+      "evidence": "apps/hub-web/tests/browser-support.mjs: `const directory = mkdtempSync(path.join(realpathSync(tmpdir()), \"keryx-library-fixture-\"));` is the first statement of the work; `process.on(\"SIGTERM\", stop);` follows `console.log(JSON.stringify({ kind: LIBRARY_READY, root: directory, ...` . In `startFixture`: `const timer = setTimeout(() => { late = true; ... child.kill(\"SIGTERM\");` and `if (value.kind === readyKind) { clearTimeout(timer); resolve(value); }`; `[\"fixture files\", () => rmSync(ready.root, { recursive: true, force: true })]` is reachable only after `ready` resolved. Sibling with the same order: src/lib/hub-machine/trial.test-support.ts:181 (`console.log(JSON.stringify({kind:'trial-ready',...}));let stopping=false;...process.on('SIGTERM',stop);`), pre-existing and not in this diff.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "library-fixture-signal-handlers-after-ready",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/hub-web/tests/browser-support.mjs (runLibraryFixture, in-diff)",
+          "src/lib/hub-machine/trial.test-support.ts:181 (pre-existing, same order)"
+        ],
+        "enumeration_method": "The fixtures `startFixture` can start are its two `command` values: the default (src/lib/hub-machine/trial.test-support.ts) and `startLibraryFixture` (browser-support.mjs with --session-library-fixture). `keryx ctx rg --all \"SIGTERM|SIGINT\"` over trial.test-support.ts, and the slice text for browser-support.mjs."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "line": null,
+      "quote": "    // The page may read the list again by itself once it is back online, which takes Retry away before it is pressed.",
+      "problem": "Step 17's comment allows the page to read the list by itself after the connection returns, while the code under test and the PR description say it does not (hooks.ts: \"With this mode the query library also does not read again by itself when the connection returns: Retry does\"). The step measures `requestsAfterRetry` but no assertion reads it: the only assertion is `!!pressedAt && listRequests.length > 0`, which counts every list request since the listener was attached, whoever caused it.",
+      "impact": "None on behaviour today: with `networkMode: \"always\"` the query library does not refetch on reconnect, and the Retry button is disabled while a read is in flight, so an automatic read would in practice make the click fail and the assertion with it. The stated decision \"the library does not read again by itself\" is nevertheless not asserted directly in the browser step, and the comment tells the next reader the opposite. Asks for no change.",
+      "suggested_fix": "Optional: reword the comment to the decision, and either assert `requestsAfterRetry === listRequests.length` (every list read followed the press) or drop the unused measurement.",
+      "evidence": "apps/hub-web/tests/mobile-pwa.e2e.mjs: `cell.measured.library.backOnline = { retryPressed: !!pressedAt, listRequests: listRequests.length, requestsAfterRetry: ... }` then `expect(\"back online, Retry was pressed and the list was asked for again\", !!pressedAt && listRequests.length > 0, ...)`. apps/hub-web/src/features/session-library/hooks.ts:14-20 (`ATTEMPT_OFFLINE = { networkMode: \"always\" }`); apps/hub-web/src/features/session-library/list.tsx:51 (`disabled={list.isFetching}`).",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "e2e-step17-reconnect-read-not-asserted",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Parent ref: `main`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`
+- Scope mode: `explicit-hash-range` (supplied slice `slice-04`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`)
+- Spec compliance gate: ran against the payload's AC1-AC10 for the files of this slice only. AC2, AC8 and the transcript part of AC4 have tests here that assert what the criteria name; AC1, AC3 and the rest of AC4 are verified by `tests/session-library.case.tsx`, AC5-AC6 by `src/hub/session-sync/web-library.http.test.ts`; neither file is in this slice and neither was judged.
+
+### Summary
+The slice holds only tests and their support code. The fixture, the in-memory Hub and the assertions are consistent with the sources they exercise; nothing was found that asserts the wrong value or that a correct implementation would fail. One minor defect in the new fixture's clean-up on a failed start, one info note on step 17.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 1  |  info: 1
+
+### Spec Gaps (blocker)
+None detected in this slice.
+
+### Logic Bugs
+None detected.
+
+### Async & Concurrency
+- [F-001] minor — `apps/hub-web/tests/browser-support.mjs`, `runLibraryFixture`: signal handlers are installed after start-up, so the start-up timeout's SIGTERM ends the process without `release()`, and the temporary directory (Hub data, `roles.json`, edge key and certificate) stays. Fix: register the handlers right after `mkdtempSync`.
+
+### Error Handling
+None detected. (`void release().then(() => process.exit(0), () => process.exit(1))` handles its rejection; the edge's forwarding `fetch` has no timeout by a stated reason and is ended by `request.signal`.)
+
+### Null / Undefined Safety
+None detected. (`ready.targets ?? []` covers the library fixture's ready line, which carries no `targets`.)
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+- [F-002] info — `apps/hub-web/tests/mobile-pwa.e2e.mjs`, step 17: the comment says the page may read the list by itself after reconnect, the code and the PR say it does not; `requestsAfterRetry` is measured and never asserted. No change asked.
+
+### Checked and found sound
+- `touchSizeOfStylesheet`: the pattern lands on `apps/hub-web/src/styles.css:746-748` (`.hub-button, .workspace-tools .hub-button { min-width: 44px; min-height: 44px; }`), the first `.hub-button` rule of that media block.
+- `longArchive`: 8 shaped lines + 441 plain + 1 last = `LIBRARY_ARCHIVE_LINES` (450), three pages of 200, matching `ARCHIVE_PAGE_SIZE = 200` in `api.ts:16`.
+- Fold and heading locators that match by substring (`Output` / `Вывод`, `Tool result` / `Результат инструмента`) collide with no other summary or heading text in either catalog.
+- `goOffline` leaves `navigator.onLine` mocked if a test ends before `backOnline()`; `restoreMocks: true` in `apps/hub-web/vitest.config.ts` restores it, and `afterEach(restoreConnection)` resets the query library's own state.
+- The hard-coded query key in `session-library-transcript.case.tsx` (`[1, "synced-session-archive", "p1", "s-open"]`) is tied to `mountLibrary`'s `scopeKey: 1`; a mismatch would make that test fail, not pass.
+
+### Not verified
+- Nothing was run. The browser script (steps 11-17) and the Vitest cases were read, not executed; "all green" is the round's test output and the PR description.
+- The Hub side the fixture calls (`startHub`, the sync contract's digest and path helpers, the per-person sign-in route) was not read; whether the seeded `expectedGeneration: 0` and the edge's header handling match the Hub is taken from the reported passing run.
+- `apps/hub-web/tests/session-library.case.tsx` is outside this slice and was not reviewed.
+
+### Suggested Patches
+None warranted beyond the one-line move described in F-001.
+
+### Routing audit
+- graph_used: no — not-relevant (the payload's `layers` block already named the one affected file; the slice is test code with no dependants)
+- wiki_used: no — not-relevant (no intent question the diff and PR description left open)
+- ctx_used: yes (`keryx ctx rg` for the stylesheet rule, mock restoration, signal handlers, query keys)
+- raw_rg_used: no

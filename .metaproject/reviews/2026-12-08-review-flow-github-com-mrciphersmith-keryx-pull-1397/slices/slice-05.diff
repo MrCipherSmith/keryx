@@ -1,0 +1,1762 @@
+--- apps/hub-web/tests/session-library.case.tsx
+@@ 1,785 @@
++import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { readFileSync } from "node:fs";
++import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
++import i18n from "../src/i18n";
++import { App, queryClient } from "../src/app/App";
++import { navigate } from "../src/app/navigation";
++import { parseCssRules } from "./css-rules";
++import libraryEn from "../src/i18n/library.en";
++import libraryRu from "../src/i18n/library.ru";
++import { formatDate } from "../src/i18n/format";
++import { resetClient } from "../src/api/client";
++import {
++  colleague,
++  deferred,
++  failure,
++  fakeHub,
++  goOffline,
++  mountLibrary,
++  owner,
++  reply,
++  restoreConnection,
++  session,
++  shared,
++} from "./session-library-support";
++
++const mine = session("s-mine", { title: "Refactor the parser" });
++const theirs = session("s-theirs", {
++  title: "Release notes",
++  ownerId: colleague.id,
++  ownerLabel: colleague.email,
++  visibility: "project",
++  origin: { installationId: "install-2", localSessionId: "local-2", machineLabel: "build-box", projectPath: "/srv/project" },
++  git: { remote: "origin", branch: "release/1.2", head: "fedcba9876543210", dirty: false },
++  syncedAt: "2026-12-02T08:15:00.000Z",
++});
++const row = (id: string) => screen.getByTestId("synced-session-" + id);
++const announcer = () => screen.getByTestId("session-library-announcer");
++
++beforeEach(async () => {
++  resetClient();
++  localStorage.clear();
++  await act(() => i18n.changeLanguage("en"));
++});
++afterEach(restoreConnection);
++
++describe("session library: the list", () => {
++  test("shows exactly the sessions the Hub lists, each with title, owner, visibility, machine, synced time and git state", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine, session("s-untitled", { title: "" })] });
++    mountLibrary(owner);
++    expect(await screen.findByRole("heading", { level: 1, name: "Session library" })).toBeInTheDocument();
++    await screen.findByRole("button", { name: "Refactor the parser" });
++    expect(screen.getAllByTestId(/^synced-session-/).map((item) => item.dataset.testid)).toEqual([
++      "synced-session-s-theirs",
++      "synced-session-s-mine",
++      "synced-session-s-untitled",
++    ]);
++    const other = within(row("s-theirs"));
++    expect(other.getByRole("button", { name: "Release notes" })).toBeInTheDocument();
++    expect(other.getByText("Owner: colleague@example.test")).toBeInTheDocument();
++    expect(other.getByText("Shared with the project")).toBeInTheDocument();
++    expect(other.getByText("Machine: build-box")).toBeInTheDocument();
++    expect(other.getByText("Synced " + formatDate(theirs.syncedAt, "en"))).toBeInTheDocument();
++    expect(other.getByText("release/1.2 @ fedcba9")).toBeInTheDocument();
++    expect(other.queryByText("Yours")).not.toBeInTheDocument();
++    const own = within(row("s-mine"));
++    expect(own.getByText("Yours")).toBeInTheDocument();
++    expect(own.getByText("Private")).toBeInTheDocument();
++    expect(own.getByText("Owner: owner@example.test")).toBeInTheDocument();
++    expect(within(row("s-untitled")).getByRole("button", { name: "Untitled session" })).toBeInTheDocument();
++    expect(hub.calls).toEqual([{ method: "GET", url: "/hub/v1/projects/p1/synced-sessions?limit=50" }]);
++  });
++
++  test("states above the list who can read synced history", async () => {
++    fakeHub({ sessions: [mine] });
++    mountLibrary(owner);
++    const statement = await screen.findByText(/stored on this Hub without application-level encryption/);
++    expect(statement.textContent).toMatch(/private session can be read by its owner/);
++    expect(statement.textContent).toMatch(/agents and shared tokens included/);
++    expect(statement.textContent).toMatch(/whoever runs the Hub can read all of it/);
++    const firstRow = await screen.findByTestId("synced-session-s-mine");
++    expect(statement.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  });
++
++  test("loads further pages while the Hub reports more, appending below the rows already shown", async () => {
++    const hub = fakeHub({ sessions: [session("a"), session("b"), session("c")], listPage: 2 });
++    mountLibrary(owner);
++    await screen.findByTestId("synced-session-b");
++    expect(screen.queryByTestId("synced-session-c")).not.toBeInTheDocument();
++    const gate = deferred();
++    hub.intercept = (call) => (call.url.includes("cursor=") ? gate.promise : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
++    const busy = await screen.findByRole("button", { name: "Loading…" });
++    expect(busy).toBeDisabled();
++    expect(screen.getAllByTestId(/^synced-session-/)).toHaveLength(2);
++    await act(async () => gate.release(reply({ sessions: [session("c")] })));
++    await screen.findByTestId("synced-session-c");
++    expect(screen.getAllByTestId(/^synced-session-/).map((item) => item.dataset.testid)).toEqual([
++      "synced-session-a",
++      "synced-session-b",
++      "synced-session-c",
++    ]);
++    expect(hub.calls.map((call) => call.url)).toEqual([
++      "/hub/v1/projects/p1/synced-sessions?limit=50",
++      "/hub/v1/projects/p1/synced-sessions?limit=50&cursor=2",
++    ]);
++    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
++  });
++
++  test("an empty list says so; a shared sign-in also learns that own sessions need a personal sign-in", async () => {
++    fakeHub({ sessions: [] });
++    const first = mountLibrary(owner);
++    expect(await screen.findByText("No synced sessions are visible to you in this project yet.")).toBeInTheDocument();
++    expect(screen.queryByText(/need a per-person sign-in/)).not.toBeInTheDocument();
++    first.view.unmount();
++    mountLibrary(shared);
++    expect(await screen.findByText("No synced sessions are visible to you in this project yet.")).toBeInTheDocument();
++    expect(screen.getByText(/Your own sessions need a per-person sign-in/)).toBeInTheDocument();
++  });
++
++  test("a shared sign-in sees the project sessions the Hub lists and the sentence about own sessions", async () => {
++    fakeHub({ sessions: [theirs] });
++    mountLibrary(shared);
++    expect(await screen.findByRole("button", { name: "Release notes" })).toBeInTheDocument();
++    expect(screen.getByText(/Your own sessions need a per-person sign-in/)).toBeInTheDocument();
++    expect(screen.queryByText("Yours")).not.toBeInTheDocument();
++  });
++
++  test("a failed first load names the cause, stays until a retry succeeds, and retry re-fetches", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    hub.intercept = () => failure("hub-busy", 503);
++    mountLibrary(owner);
++    expect(await screen.findByText(/The sessions could not be loaded\..*\(hub-busy\)/)).toBeInTheDocument();
++    expect(screen.queryByText("No synced sessions are visible to you in this project yet.")).not.toBeInTheDocument();
++    const gate = deferred();
++    hub.intercept = () => gate.promise;
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    await waitFor(() => expect(hub.count("GET", /synced-sessions/)).toBe(2));
++    expect(screen.getByText(/The sessions could not be loaded\..*\(hub-busy\)/)).toBeInTheDocument();
++    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
++    await act(async () => gate.release(failure("internal-error", 500)));
++    expect(await screen.findByText(/The sessions could not be loaded\..*\(internal-error\)/)).toBeInTheDocument();
++    hub.intercept = undefined;
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    expect(await screen.findByRole("button", { name: "Refactor the parser" })).toBeInTheDocument();
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++    expect(hub.count("GET", /synced-sessions/)).toBe(3);
++  });
++
++  test("a failed re-read keeps the rows already shown beside the error", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    const page = mountLibrary(owner);
++    await screen.findByRole("button", { name: "Refactor the parser" });
++    hub.intercept = () => failure("hub-stopping", 503);
++    await act(() => page.client.invalidateQueries());
++    expect(await screen.findByText(/The sessions could not be loaded\..*\(hub-stopping\)/)).toBeInTheDocument();
++    expect(screen.getByRole("button", { name: "Refactor the parser" })).toBeInTheDocument();
++    hub.intercept = undefined;
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument());
++    expect(screen.getByRole("button", { name: "Refactor the parser" })).toBeInTheDocument();
++  });
++
++  test("a failed next page keeps the loaded rows, shows the error beside the control, and retry asks the same cursor", async () => {
++    const hub = fakeHub({ sessions: [session("a"), session("b"), session("c")], listPage: 2 });
++    mountLibrary(owner);
++    await screen.findByTestId("synced-session-b");
++    hub.intercept = (call) => (call.url.includes("cursor=") ? failure("internal-error", 500) : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
++    const error = await screen.findByText(/More sessions could not be loaded\..*\(internal-error\)/);
++    expect(screen.getAllByTestId(/^synced-session-/)).toHaveLength(2);
++    const control = screen.getByRole("button", { name: "Show more" });
++    expect(control).toBeEnabled();
++    expect(error.parentElement).toContainElement(control);
++    expect(screen.queryByText(/^The sessions could not be loaded/)).not.toBeInTheDocument();
++    hub.intercept = undefined;
++    fireEvent.click(control);
++    await screen.findByTestId("synced-session-c");
++    expect(screen.queryByText(/More sessions could not be loaded/)).not.toBeInTheDocument();
++    expect(hub.calls.filter((call) => call.url.includes("cursor=")).map((call) => call.url)).toEqual([
++      "/hub/v1/projects/p1/synced-sessions?limit=50&cursor=2",
++      "/hub/v1/projects/p1/synced-sessions?limit=50&cursor=2",
++    ]);
++  });
++
++  test("changing the project shows the new project's list, with no row and no late reply of the old one", async () => {
++    const hub = fakeHub({
++      sessions: [session("old-1", { title: "Old project session" }), session("new-1", { projectId: "p2", title: "New project session" })],
++    });
++    const page = mountLibrary(owner);
++    await screen.findByRole("button", { name: "Old project session" });
++    page.navigate({ projectId: "p2" });
++    expect(await screen.findByRole("button", { name: "New project session" })).toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: "Old project session" })).not.toBeInTheDocument();
++    expect(hub.calls.map((call) => call.url)).toEqual([
++      "/hub/v1/projects/p1/synced-sessions?limit=50",
++      "/hub/v1/projects/p2/synced-sessions?limit=50",
++    ]);
++  });
++
++  test("a reply or an error of the old project does not follow into the new one", async () => {
++    const hub = fakeHub({ sessions: [session("new-1", { projectId: "p2", title: "New project session" })] });
++    const gate = deferred();
++    hub.intercept = (call) => (call.url.includes("/projects/p1/") ? gate.promise : undefined);
++    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
++    const page = mountLibrary(owner);
++    page.navigate({ projectId: "p2" });
++    await screen.findByRole("button", { name: "New project session" });
++    await act(async () => gate.release(failure("internal-error", 500)));
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++    expect(screen.getAllByTestId(/^synced-session-/)).toHaveLength(1);
++    expect(errors).not.toHaveBeenCalled();
++  });
++
++  test("a reply that lands after the page was left writes nothing to the screen and raises no error", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    const gate = deferred();
++    hub.intercept = () => gate.promise;
++    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
++    const page = mountLibrary(owner);
++    page.view.unmount();
++    await act(async () => gate.release(reply({ sessions: [mine] })));
++    expect(document.body.textContent).not.toContain("Refactor the parser");
++    expect(errors).not.toHaveBeenCalled();
++  });
++
++  test("opening a row puts the session id into the location, and going back returns focus to that row", async () => {
++    fakeHub({ sessions: [theirs, mine] });
++    const page = mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    expect(page.location().syncedSessionId).toBe("s-mine");
++    const title = await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
++    await waitFor(() => expect(document.activeElement).toBe(title));
++    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
++    expect(page.location().syncedSessionId).toBeUndefined();
++    const back = await screen.findByRole("button", { name: "Refactor the parser" });
++    await waitFor(() => expect(document.activeElement).toBe(back));
++  });
++
++  test("a session the Hub returns on two pages is shown once, where it first appeared", async () => {
++    const hub = fakeHub({ sessions: [session("a"), session("b")], listPage: 2 });
++    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
++    hub.intercept = (call) => {
++      if (call.url.includes("cursor=")) return reply({ sessions: [session("b"), session("c")] });
++      return reply({ sessions: [session("a"), session("b")], nextCursor: "next" });
++    };
++    mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
++    await screen.findByTestId("synced-session-c");
++    expect(screen.getAllByTestId(/^synced-session-/).map((item) => item.dataset.testid)).toEqual([
++      "synced-session-a",
++      "synced-session-b",
++      "synced-session-c",
++    ]);
++    expect(errors).not.toHaveBeenCalled();
++  });
++
++  test("the page renders in Russian when that is the language", async () => {
++    fakeHub({ sessions: [] });
++    await act(() => i18n.changeLanguage("ru"));
++    mountLibrary(owner);
++    expect(await screen.findByRole("heading", { level: 1, name: "Библиотека сессий" })).toBeInTheDocument();
++  });
++});
++
++describe("session library: owner controls", () => {
++  const group = () => screen.getByRole("group", { name: "Who can read this session" });
++  const pressed = (name: string) => within(group()).getByRole("button", { name }).getAttribute("aria-pressed");
++
++  test("only the owner is offered the visibility control and delete", async () => {
++    fakeHub({ sessions: [theirs, mine] });
++    const own = mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
++    expect(await screen.findByRole("group", { name: "Who can read this session" })).toBeInTheDocument();
++    expect(screen.getByRole("button", { name: "Delete from the Hub" })).toBeInTheDocument();
++    own.view.unmount();
++
++    const other = mountLibrary(owner, { syncedSessionId: "s-theirs" });
++    await screen.findByRole("heading", { level: 1, name: "Release notes" });
++    await screen.findByText("Shared with the project");
++    expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Only me|^Project$/ })).not.toBeInTheDocument();
++    other.view.unmount();
++
++    mountLibrary(shared, { syncedSessionId: "s-theirs" });
++    await screen.findByText("Shared with the project");
++    expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
++  });
++
++  test("the controls are absent while the session is loading", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    const gate = deferred();
++    hub.intercept = () => gate.promise;
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
++    await act(async () => gate.release(reply({ session: mine })));
++    expect(await screen.findByRole("group", { name: "Who can read this session" })).toBeInTheDocument();
++  });
++
++  test("sharing with the project asks in place, names who will read, and shows the new value here and in the list", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByRole("group", { name: "Who can read this session" });
++    expect(pressed("Only me")).toBe("true");
++    fireEvent.click(within(group()).getByRole("button", { name: "Project" }));
++    const confirm = screen.getByRole("group", { name: /Share “Refactor the parser” with the project\?/ });
++    expect(confirm.textContent).toMatch(/Everyone with access to this project will be able to read it, agents and shared tokens included/);
++    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" }));
++    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
++    expect(hub.count("POST", /visibility/)).toBe(0);
++    expect(document.activeElement).toBe(within(group()).getByRole("button", { name: "Project" }));
++
++    fireEvent.click(within(group()).getByRole("button", { name: "Project" }));
++    const gate = deferred();
++    hub.intercept = (call) => (call.method === "POST" ? gate.promise : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Share with the project" }));
++    await waitFor(() => expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled());
++    expect(within(group()).getByRole("button", { name: "Only me" })).toBeDisabled();
++    expect(pressed("Only me")).toBe("true");
++    hub.intercept = undefined;
++    await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
++    await waitFor(() => expect(pressed("Project")).toBe("true"));
++    expect(pressed("Only me")).toBe("false");
++    expect(hub.calls.find((call) => call.method === "POST")).toEqual({
++      method: "POST",
++      url: "/hub/v1/projects/p1/synced-sessions/s-mine/visibility",
++      body: { visibility: "project" },
++    });
++    expect(screen.getByTestId("synced-session-announcer").textContent).toBe("“Refactor the parser” is now shared with the project.");
++    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
++    expect(screen.getAllByText("Shared with the project").length).toBeGreaterThan(0);
++
++    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
++    expect(await within(await screen.findByTestId("synced-session-s-mine")).findByText("Shared with the project")).toBeInTheDocument();
++  });
++
++  test("moving back to only me is immediate", async () => {
++    const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByRole("group", { name: "Who can read this session" });
++    expect(pressed("Project")).toBe("true");
++    fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
++    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
++    await waitFor(() => expect(pressed("Only me")).toBe("true"));
++    expect(hub.calls.find((call) => call.method === "POST")?.body).toEqual({ visibility: "private" });
++    expect(screen.getByTestId("synced-session-announcer").textContent).toBe("Only you can read “Refactor the parser” now.");
++  });
++
++  test("choosing the value the session already has sends nothing", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByRole("group", { name: "Who can read this session" });
++    fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
++    await act(async () => undefined);
++    expect(hub.count("POST", /visibility/)).toBe(0);
++  });
++
++  for (const [code, status, message] of [
++    ["not-owner", 403, /Only the owner of a session can change it\. \(not-owner\)/],
++    ["not-found", 404, /not found or is not shared with you\. \(not-found\)/],
++    ["session-deleted", 410, /was deleted from the Hub\. \(session-deleted\)/],
++    ["project-scope-denied", 403, /does not cover this project\. \(project-scope-denied\)/],
++  ] as const)
++    test(`a visibility change refused with ${code} keeps the old value and shows its own message beside the control`, async () => {
++      const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
++      hub.intercept = (call) => (call.method === "POST" ? failure(code, status) : undefined);
++      mountLibrary(owner, { syncedSessionId: "s-mine" });
++      await screen.findByRole("group", { name: "Who can read this session" });
++      // A real click focuses the button; jsdom's synthetic one does not.
++      within(group()).getByRole("button", { name: "Only me" }).focus();
++      fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
++      const alert = await screen.findByRole("alert");
++      expect(alert.textContent).toMatch(/^The visibility could not be changed\./);
++      expect(alert.textContent).toMatch(message);
++      expect(alert.textContent).not.toMatch(/did not confirm/);
++      expect(group().parentElement).toContainElement(alert);
++      expect(pressed("Project")).toBe("true");
++      expect(within(group()).getByRole("button", { name: "Only me" })).toBeEnabled();
++      expect(screen.getByTestId("synced-session-announcer").textContent).toBe("");
++      await waitFor(() =>
++        expect(document.activeElement).toBe(within(group()).getByRole("button", { name: "Only me" })),
++      );
++    });
++
++  test("a visibility reply lost in transit releases the control, says the result is unknown and re-reads the session", async () => {
++    const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
++    hub.intercept = (call) => {
++      if (call.method === "POST") throw new TypeError("network down");
++      return undefined;
++    };
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByRole("group", { name: "Who can read this session" });
++    const reads = hub.count("GET", /synced-sessions\/s-mine$/);
++    fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
++    const alert = await screen.findByRole("alert");
++    expect(alert.textContent).toMatch(/The visibility could not be changed\..*\(network-error\)/);
++    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
++    await waitFor(() => expect(hub.count("GET", /synced-sessions\/s-mine$/)).toBe(reads + 1));
++    expect(pressed("Project")).toBe("true");
++    expect(within(group()).getByRole("button", { name: "Only me" })).toBeEnabled();
++    expect(within(group()).getByRole("button", { name: "Project" })).toBeEnabled();
++  });
++
++  test("a lost visibility reply that the Hub had applied is settled by the re-read: the new value shows and the error leaves", async () => {
++    const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
++    hub.intercept = (call) => {
++      if (call.method !== "POST") return undefined;
++      hub.answer(call);
++      throw new TypeError("network down");
++    };
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByRole("group", { name: "Who can read this session" });
++    fireEvent.click(within(group()).getByRole("button", { name: "Only me" }));
++    await waitFor(() => expect(pressed("Only me")).toBe("true"));
++    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
++    expect(screen.getByTestId("synced-session-announcer").textContent).toBe("Only you can read “Refactor the parser” now.");
++  });
++
++  test("delete asks in place, says what it does, then returns to a list without the row and announces it", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine] });
++    const page = mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    const confirm = screen.getByRole("group", { name: /Delete “Refactor the parser” from the Hub\?/ });
++    expect(confirm.textContent).toMatch(/The Hub copy is removed, the session on your machine stays, sync stops for it, and this cannot be undone/);
++    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" }));
++    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
++    expect(hub.count("DELETE", /./)).toBe(0);
++    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete from the Hub" }));
++
++    fireEvent.click(screen.getByRole("button", { name: "Delete from the Hub" }));
++    const gate = deferred();
++    hub.intercept = (call) => (call.method === "DELETE" ? gate.promise : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    await waitFor(() => expect(screen.getByRole("button", { name: "Deleting…" })).toBeDisabled());
++    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
++    hub.intercept = undefined;
++    await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
++    await waitFor(() => expect(page.location().syncedSessionId).toBeUndefined());
++    expect(hub.calls.find((call) => call.method === "DELETE")).toEqual({
++      method: "DELETE",
++      url: "/hub/v1/projects/p1/synced-sessions/s-mine",
++    });
++    await screen.findByRole("button", { name: "Release notes" });
++    expect(screen.queryByTestId("synced-session-s-mine")).not.toBeInTheDocument();
++    expect(announcer().textContent).toBe("“Refactor the parser” was deleted from the Hub.");
++    expect(announcer()).toHaveAttribute("role", "status");
++    await waitFor(() => expect(document.activeElement).toBe(announcer()));
++    expect(JSON.stringify(page.client.getQueryCache().getAll().map((query) => query.state.data))).not.toContain("Refactor the parser");
++  });
++
++  for (const [code, status, message] of [
++    ["not-owner", 403, /Only the owner of a session can change it\. \(not-owner\)/],
++    ["agent-read-only", 403, /read-only\. \(agent-read-only\)/],
++    ["hub-busy", 503, /The Hub is busy\. Try again in a moment\. \(hub-busy\)/],
++  ] as const)
++    test(`a delete refused with ${code} stays on the session with the error beside the control`, async () => {
++      const hub = fakeHub({ sessions: [mine], lines: { "s-mine": [{ role: "user", content: "Keep this line" }] } });
++      hub.intercept = (call) => (call.method === "DELETE" ? failure(code, status) : undefined);
++      const page = mountLibrary(owner, { syncedSessionId: "s-mine" });
++      fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++      fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++      const alert = await screen.findByRole("alert");
++      expect(alert.textContent).toMatch(/^The session could not be deleted\./);
++      expect(alert.textContent).toMatch(message);
++      expect(page.location().syncedSessionId).toBe("s-mine");
++      expect(screen.getByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
++      expect(await screen.findByText("Keep this line")).toBeInTheDocument();
++      const again = screen.getByRole("button", { name: "Delete from the Hub" });
++      expect(again).toBeEnabled();
++      expect(again.parentElement?.parentElement).toContainElement(alert);
++      await waitFor(() => expect(document.activeElement).toBe(again));
++    });
++
++  test("a delete reply lost in transit releases the control, says the result is unknown, and re-reads the session and the list", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine] });
++    hub.intercept = (call) => {
++      if (call.method === "DELETE") throw new TypeError("network down");
++      return undefined;
++    };
++    const page = mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    const reads = hub.count("GET", /synced-sessions\/s-mine$/);
++    const lists = hub.count("GET", /synced-sessions\?/);
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    const alert = await screen.findByRole("alert");
++    expect(alert.textContent).toMatch(/The session could not be deleted\..*\(network-error\)/);
++    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
++    await waitFor(() => expect(hub.count("GET", /synced-sessions\/s-mine$/)).toBe(reads + 1));
++    await waitFor(() => expect(hub.count("GET", /synced-sessions\?/)).toBe(lists + 1));
++    expect(page.location().syncedSessionId).toBe("s-mine");
++    expect(screen.getByRole("button", { name: "Delete from the Hub" })).toBeEnabled();
++  });
++
++  test("a lost delete reply that the Hub had applied is settled by the re-read: the session shows as deleted and leaves the list", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine] });
++    hub.intercept = (call) => {
++      if (call.method !== "DELETE") return undefined;
++      hub.answer(call);
++      throw new TypeError("network down");
++    };
++    mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    expect(await screen.findByText(/You deleted this session from the Hub on /)).toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
++    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
++    await screen.findByRole("button", { name: "Release notes" });
++    await waitFor(() => expect(screen.queryByTestId("synced-session-s-mine")).not.toBeInTheDocument());
++  });
++
++  test("a delete answered after the person went back still removes the row and takes them nowhere", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine] });
++    const gate = deferred();
++    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
++    const page = mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    hub.intercept = (call) => (call.method === "DELETE" ? gate.promise : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    await waitFor(() => expect(hub.count("DELETE", /./)).toBe(1));
++    page.navigate({ syncedSessionId: "s-theirs" });
++    await screen.findByRole("heading", { level: 1, name: "Release notes" });
++    hub.intercept = undefined;
++    await act(async () => gate.release(hub.answer(hub.calls.find((call) => call.method === "DELETE")!)));
++    expect(page.location().syncedSessionId).toBe("s-theirs");
++    expect(screen.getByRole("heading", { level: 1, name: "Release notes" })).toBeInTheDocument();
++    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
++    await screen.findByRole("button", { name: "Release notes" });
++    await waitFor(() => expect(screen.queryByTestId("synced-session-s-mine")).not.toBeInTheDocument());
++    expect(errors).not.toHaveBeenCalled();
++  });
++
++  test("the list shows a change and a delete at once, before its own re-read has answered", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine, session("s-second", { title: "Second of mine" })] });
++    mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    const group = await screen.findByRole("group", { name: "Who can read this session" });
++    const lists = hub.count("GET", /synced-sessions\?/);
++    // From here every list read hangs: what the list shows can only come from the replies of the two actions.
++    hub.intercept = (call) => (call.method === "GET" && /synced-sessions\?/.test(call.url) ? new Promise<Response>(() => undefined) : undefined);
++    fireEvent.click(within(group).getByRole("button", { name: "Project" }));
++    fireEvent.click(screen.getByRole("button", { name: "Share with the project" }));
++    await waitFor(() => expect(within(group).getByRole("button", { name: "Project" })).toHaveAttribute("aria-pressed", "true"));
++    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
++    expect(within(await screen.findByTestId("synced-session-s-mine")).getByText("Shared with the project")).toBeInTheDocument();
++    expect(hub.count("GET", /synced-sessions\?/)).toBeGreaterThan(lists);
++
++    fireEvent.click(screen.getByRole("button", { name: "Second of mine" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    await screen.findByRole("button", { name: "Refactor the parser" });
++    expect(screen.queryByTestId("synced-session-s-second")).not.toBeInTheDocument();
++    expect(screen.getAllByTestId(/^synced-session-/)).toHaveLength(2);
++  });
++
++  test("session and project ids are encoded in every route", async () => {
++    const odd = session("a/b c", { projectId: "p/1", title: "Odd id" });
++    const hub = fakeHub({ sessions: [odd] });
++    mountLibrary(owner, { projectId: "p/1", syncedSessionId: "a/b c" });
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    await waitFor(() => expect(hub.count("DELETE", /./)).toBe(1));
++    expect(hub.calls.map((call) => call.method + " " + call.url)).toEqual(
++      expect.arrayContaining([
++        "GET /hub/v1/projects/p%2F1/synced-sessions/a%2Fb%20c",
++        "GET /hub/v1/projects/p%2F1/synced-sessions/a%2Fb%20c/archive?fromSeq=0&limit=200",
++        "DELETE /hub/v1/projects/p%2F1/synced-sessions/a%2Fb%20c",
++      ]),
++    );
++  });
++});
++
++describe("session library: without a connection", () => {
++  const listReads = /synced-sessions\?/;
++  const sessionReads = /synced-sessions\/s-mine$/;
++  const retry = () => screen.getByRole("button", { name: "Retry" });
++
++  test("opened offline, the list shows the connection error with Retry; Retry fails again while offline and loads the list once online", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine] });
++    mountLibrary(owner, { syncedSessionId: "s-theirs" });
++    await screen.findByRole("heading", { level: 1, name: "Release notes" });
++    const backOnline = goOffline(hub);
++    fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
++    expect(await screen.findByText(/The sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(screen.queryAllByTestId(/^synced-session-/)).toHaveLength(0);
++    expect(hub.count("GET", listReads)).toBe(1);
++
++    fireEvent.click(retry());
++    await waitFor(() => expect(hub.count("GET", listReads)).toBe(2));
++    await waitFor(() => expect(retry()).toBeEnabled());
++    expect(screen.getByText(/The sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++
++    backOnline();
++    fireEvent.click(retry());
++    expect(await screen.findByRole("button", { name: "Refactor the parser" })).toBeInTheDocument();
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++    expect(hub.count("GET", listReads)).toBe(3);
++  });
++
++  test("offline, a further list page fails beside its control with the loaded rows kept, and loads once online", async () => {
++    const hub = fakeHub({ sessions: [session("a"), session("b"), session("c")], listPage: 2 });
++    mountLibrary(owner);
++    await screen.findByTestId("synced-session-b");
++    const backOnline = goOffline(hub);
++    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
++    expect(await screen.findByText(/More sessions could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(screen.getAllByTestId(/^synced-session-/)).toHaveLength(2);
++    expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
++    backOnline();
++    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
++    await screen.findByTestId("synced-session-c");
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++  });
++
++  test("a session opened offline shows the connection error with Retry; Retry fails again while offline and loads the session once online", async () => {
++    const hub = fakeHub({ sessions: [mine] });
++    mountLibrary(owner);
++    const open = await screen.findByRole("button", { name: "Refactor the parser" });
++    const backOnline = goOffline(hub);
++    fireEvent.click(open);
++    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(hub.count("GET", sessionReads)).toBe(1);
++
++    fireEvent.click(retry());
++    await waitFor(() => expect(hub.count("GET", sessionReads)).toBe(2));
++    await waitFor(() => expect(retry()).toBeEnabled());
++    expect(screen.getByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++
++    backOnline();
++    fireEvent.click(retry());
++    expect(await screen.findByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
++    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument());
++  });
++
++  test("a visibility change attempted offline ends as result unknown, with the re-read failing in sight and the control released", async () => {
++    const hub = fakeHub({ sessions: [session("s-mine", { title: "Refactor the parser", visibility: "project" })] });
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    const group = await screen.findByRole("group", { name: "Who can read this session" });
++    const reads = hub.count("GET", sessionReads);
++    goOffline(hub);
++    fireEvent.click(within(group).getByRole("button", { name: "Only me" }));
++    const alert = await screen.findByRole("alert");
++    expect(alert.textContent).toMatch(/The visibility could not be changed\..*\(network-error\)/);
++    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
++    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(hub.count("GET", sessionReads)).toBe(reads + 1);
++    expect(within(group).getByRole("button", { name: "Project" })).toHaveAttribute("aria-pressed", "true");
++    expect(within(group).getByRole("button", { name: "Only me" })).toBeEnabled();
++    await waitFor(() => expect(retry()).toBeEnabled());
++  });
++
++  test("a delete attempted offline ends as result unknown, with the re-read of the session and of the list failing and the control released", async () => {
++    const hub = fakeHub({ sessions: [theirs, mine] });
++    const page = mountLibrary(owner);
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Delete from the Hub" }));
++    const reads = hub.count("GET", sessionReads);
++    const lists = hub.count("GET", listReads);
++    const backOnline = goOffline(hub);
++    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++    const alert = await screen.findByRole("alert");
++    expect(alert.textContent).toMatch(/The session could not be deleted\..*\(network-error\)/);
++    expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/);
++    expect(await screen.findByText(/The session could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(hub.count("GET", sessionReads)).toBe(reads + 1);
++    await waitFor(() => expect(hub.count("GET", listReads)).toBe(lists + 1));
++    expect(page.location().syncedSessionId).toBe("s-mine");
++    expect(screen.getByRole("button", { name: "Delete from the Hub" })).toBeEnabled();
++
++    backOnline();
++    fireEvent.click(retry());
++    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument());
++    expect(screen.getByRole("heading", { level: 1, name: "Refactor the parser" })).toBeInTheDocument();
++  });
++});
++
++describe("session library: texts", () => {
++  function leaves(value: unknown, prefix = ""): Record<string, string> {
++    if (typeof value === "string") return { [prefix]: value };
++    if (typeof value !== "object" || value === null) throw new Error("Unsupported locale value at " + prefix);
++    return Object.assign({}, ...Object.entries(value).map(([key, item]) => leaves(item, prefix ? prefix + "." + key : key)));
++  }
++  const variables = (text: string) => [...text.matchAll(/\{\{\s*([^}]+)\s*\}\}/g)].map((match) => match[1]!.trim()).sort();
++
++  test("the library catalogs hold the same nonempty keys and interpolation variables in English and Russian", () => {
++    const english = leaves(libraryEn);
++    const russian = leaves(libraryRu);
++    expect(Object.keys(english).sort()).toEqual(Object.keys(russian).sort());
++    for (const [key, value] of Object.entries(english)) {
++      expect(value.trim(), key).not.toBe("");
++      expect(russian[key]?.trim(), key).not.toBe("");
++      expect(variables(russian[key]!), key).toEqual(variables(value));
++    }
++  });
++
++  test("both languages are registered under the library namespace", () => {
++    expect(i18n.getResource("en", "library", "title")).toBe("Session library");
++    expect(i18n.getResource("ru", "library", "title")).toBe("Библиотека сессий");
++  });
++
++  test("every refusal these routes can answer has its own message in the library namespace", () => {
++    for (const code of [
++      "not-found",
++      "session-deleted",
++      "not-owner",
++      "project-scope-denied",
++      "invalid-request",
++      "agent-read-only",
++      "agent-scope-denied",
++      "hub-busy",
++      "hub-stopping",
++      "internal-error",
++    ])
++      expect(i18n.getResource("en", "library", "errors." + code), code).toEqual(expect.any(String));
++  });
++});
++
++
++describe("session library: in the application shell", () => {
++  test("the tab follows Sessions in the project navigation and opens the library of that project", async () => {
++    queryClient.clear();
++    const hub = fakeHub({ sessions: [mine] });
++    const answer = hub.answer;
++    hub.intercept = (call) => {
++      if (call.url.endsWith("/hub/v1/session")) return reply({ principal: owner });
++      if (call.url.endsWith("/hub/v1/projects"))
++        return reply({ projects: [{ id: "p1", name: "Project one", description: "", version: 1, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] });
++      return call.url.includes("/synced-sessions") ? answer(call) : failure("not-found", 404);
++    };
++    navigate({ projectId: "p1", tab: "sessions" }, true);
++    render(<App />);
++    const tab = await screen.findByRole("button", { name: "Session library" });
++    const labels = within(tab.closest("nav")!).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
++    expect(labels[labels.indexOf("Sessions") + 1]).toBe("Session library");
++    expect(tab.querySelector("svg")).not.toBeNull();
++    fireEvent.click(tab);
++    expect(window.location.search).toBe("?project=p1&view=library");
++    expect(tab).toHaveAttribute("aria-current", "page");
++    expect(await screen.findByRole("heading", { level: 1, name: "Session library" })).toBeInTheDocument();
++    fireEvent.click(await screen.findByRole("button", { name: "Refactor the parser" }));
++    expect(window.location.search).toBe("?project=p1&view=library&synced=s-mine");
++    await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
++    fireEvent.click(tab);
++    expect(window.location.search).toBe("?project=p1&view=library");
++    navigate({ projectId: null, tab: "overview" }, true);
++  });
++});
++
++// jsdom applies no stylesheet and has no layout, so this pins the rules the 375 and 320 px browser run measures.
++describe("session library: the stylesheet", () => {
++  const rules = parseCssRules(readFileSync("src/features/session-library/session-library.css", "utf8"));
++  const touch = "@media (max-width: 767px), (pointer: coarse)";
++  const declared = (selector: string, media?: string) =>
++    rules.filter((rule) => rule.selector === selector && (media ? rule.media.includes(media) : rule.media.length === 0));
++
++  test("every control of the feature has the touch size under the one condition the application uses", () => {
++    for (const selector of [".session-library-open", ".session-library .hub-button"]) {
++      const [rule] = declared(selector, touch);
++      expect(rule?.decls.get("min-height"), selector).toBe("44px");
++      expect(rule?.decls.get("min-width"), selector).toBe("44px");
++    }
++    expect(declared(".session-library-fold > summary", touch)[0]?.decls.get("min-height")).toBe("44px");
++    expect([...new Set(rules.flatMap((rule) => rule.media))]).toEqual([touch]);
++    expect(rules.some((rule) => rule.layered)).toBe(false);
++  });
++
++  test("long text wraps or scrolls inside its own block, and nothing sets a width a phone cannot give", () => {
++    for (const selector of [".session-library-open", ".session-library-facts > span", ".session-library-access", ".session-library-confirm"])
++      expect(declared(selector)[0]?.decls.get("overflow-wrap"), selector).toBe("anywhere");
++    const fold = declared(".session-library-fold > pre")[0]!;
++    expect(fold.decls.get("white-space")).toBe("pre-wrap");
++    expect(fold.decls.get("overflow-wrap")).toBe("anywhere");
++    expect(fold.decls.get("overflow")).toBe("auto");
++    for (const rule of rules) {
++      const width = rule.decls.get("min-width") ?? "0";
++      expect(["0", "44px"], rule.selector).toContain(width);
++      expect(rule.decls.has("width"), rule.selector).toBe(false);
++    }
++  });
++});
+
+--- docs/docs/guides/team-hub-session-sync.md
+@@ 1,39 @@
+ # Session sync to the Team Hub
+ 
+ Session sync copies the history of your interactive Keryx sessions to a Team
+ Hub, so that a copy of each conversation exists off your machine. It is off
+ until you turn it on for a checkout, and it never slows a turn: the history is
+ sent in the background, or when you ask.
+ 
+ ## What it does, and what it does not
+ 
+ It does:
+ 
+ - copy the history of a session to the Hub after each completed turn (`auto`),
+   or when you run a command (`manual`);
+ - keep the Hub copy in step with the local session: new lines are appended, and
+   if the local history is rewound or rewritten the Hub copy is replaced;
+-- show you the state of every session in `keryx sessions list`.
++- show you the state of every session in `keryx sessions list`;
++- let you read the Hub copies, share them with your project and delete them in
++  the **Session library** of the Hub web application
++  ([below](#the-session-library-in-the-hub-web-application)).
+ 
+ It does not:
+ 
+ - run anything. The Hub stores copies. It never runs a session, and it does not
+   become the owner of one: your local session store stays the only place a
+   session is written.
+ - let you open a session from the Hub on another machine. Restoring a Hub copy
+   as a new local session is a later phase and is **not available yet**.
+ - send your uncommitted file changes, your rewind snapshots, or any reasoning.
+ - upload a session of an unattended run, a scheduled run or an external agent.
+ 
+ ## Before you start
+ 
+ - **A Hub that has per-person sign-in and a release with session sync.** A
+   Hub where everyone signs in with the shared operator token has no individual
+   accounts, so it cannot issue personal tokens and cannot be used for session
+   sync. [Self-hosting the Team Hub](../team-hub-deployment.md) describes which
+   install modes have per-person sign-in.
+ - **A personal token.** Sign in to the Hub web application with your own
+   account, open **Personal tokens**, type a name (for example the machine it is
+
+--- docs/docs/guides/team-hub-session-sync.md
+@@ 87,176 @@
+ - from the session summary only: the title, the created and updated times, the
+   provider, the model, the message counts, the compaction count and the parent
+   session id;
+ - from the checkout: the repository remote reduced to host and path (no scheme,
+   no credentials, no `.git`), the branch, the `HEAD` commit and whether the
+   working copy has uncommitted changes;
+ - the absolute path of the project, as text to display, and the name of the
+   machine (its host name).
+ 
+ Never uploaded: reasoning text, the provider's reasoning replay data, the slate
+ and its archive, the rewind snapshots, preservation data, the session lease,
+ spilled tool-output files, the delegate and remote-turn logs, the project key
+ and the Telegram remote-control record.
+ 
+ Redaction removes credentials Keryx recognises. A secret in a form it does not
+ recognise would not be removed, so keep secrets out of conversations.
+ 
+ ## Who can read it
+ 
+ - A synced session is **private to you** by default: other people on the
+-  project cannot list or read it. There is no command or screen to share one
+-  yet.
++  project, a shared access token and an agent credential cannot list or read it.
++- You can **share** it with the project in the Hub web application. A session
++  shared with the project can be read by everyone who can open the project, and
++  that includes a shared access token and an agent credential. Only you, as its
++  owner, can change who reads it or delete it. You can take the sharing back at
++  any time and the session is private again.
+ - Synced history is stored on the Hub **without application-level encryption**,
+-  and **the Hub operator can read it**. Sync only to a Hub whose operator you
+-  trust with that history.
++  and **whoever runs the Hub can read all of it**, private sessions too. Sync
++  only to a Hub whose operator you trust with that history.
++
++## The session library in the Hub web application
++
++Open a project in the Hub web application and choose **Session library** in the
++project's navigation. It lists the synced sessions of that project that you are
++allowed to read, in the order the Hub gives them, fifty at a time (**Show
++more** loads the next fifty). A row shows the title (or "Untitled session"),
++who owns the session, whether it is private or shared with the project, the
++machine it was synced from, when it was synced, and the branch and commit it
++was synced at. Your own sessions are marked "Yours". Above the list the page
++repeats who can read synced history.
++
++- **What you see.** Your own sessions, private or shared, and the sessions that
++  other people shared with the project. A private session of someone else is not
++  in the list. If you sign in with a shared token instead of your own account,
++  you see only the sessions shared with the project, and the page says that your
++  own sessions need a personal sign-in.
++- **Reading a session.** Choose a row to open it. The transcript is read-only:
++  roles are labelled, a tool call shows its name with the arguments folded away,
++  a tool result is folded, and a line whose output was withheld says that the
++  full output stayed on the machine it came from. Long sessions load 200 lines
++  at a time with **Show more lines**. While the upload of a session is still in
++  progress the page says that the end of the history may be missing. You cannot
++  continue a session here; this page only reads the copy.
++- **Sharing and taking back.** On a session of yours, **Who can read this
++  session** offers "Only me" and "Project". Choosing "Project" asks you to
++  confirm first, naming who will be able to read it. Choosing "Only me" takes
++  effect at once. Only the owner sees this control.
++- **Deleting.** **Delete from the Hub** asks you to confirm. It removes the Hub
++  copy and cannot be undone. The session on your machine is not touched, and
++  Keryx stops syncing it (`stopped`, reason `session-deleted`). If you open a
++  session you deleted, the page tells you when it was deleted and whether by you
++  or by the retention rule.
++- **Nothing is kept on the device.** The page holds the sessions it shows in the
++  memory of the open tab only. It writes nothing of a session to the browser's
++  local storage, session storage, IndexedDB or cache, and the application's
++  service worker never caches Hub data. Signing out drops what the tab holds.
++
++The address of an open session is `?project=<id>&view=library&synced=<session id>`,
++so you can bookmark or pass on the link to a session; whoever opens it still
++needs to be allowed to read that session.
+ 
+ ## The states you will see
+ 
+ `keryx sessions list` has a `SYNC` column when at least one listed session has
+ a sync state, and in `--json` every row has a `sync` field. A session that is `failing`, `blocked` or `stopped` also has a
+ `! sync <state>: <reason>: <last error>` line under its row. The shell where a
+ session is open also prints one line, starting `Session sync:`, when that
+ session turns `failing`, `blocked` or `stopped`, with the reason, the last error
+ and what to do, and one line when it is sent again after such a problem; it says
+ nothing for `pending` and `retrying`. A problem that was recorded while the
+ session was not open in that shell is printed when the session is opened. The
+ desktop app shows the state of a session as a label that starts with `Hub sync`
+ (`Hub sync pending`, `Hub synced`, `Hub sync blocked` and so on); a problem label
+ carries the reason and what to do as its tooltip.
+ 
+ | State | Meaning | What to do |
+ |---|---|---|
+ | blank | The session has never been synced: sync was off, or no turn has completed since you turned it on. | Nothing. |
+ | `pending` | History is waiting to be sent. | With `auto` it is sent shortly after the turn; with `manual`, run `keryx sessions sync`. |
+ | `synced` | The Hub holds everything the last completed turn produced. | Nothing. |
+
+--- docs/docs/guides/team-hub-session-sync.md
+@@ 224,268 @@
+ gives no usable answer for two sessions in a row, the command stops there, says
+ how many more sessions were not tried, and leaves them queued. Sessions that
+ have failed least are tried first. A session sent by id that fails with nothing
+ queued for it is not retried by itself; the line says to run the command again. The options and the JSON output are in the
+ [CLI reference](../cli-reference.md#sessions).
+ 
+ ## Limits
+ 
+ The Hub administrator sets size limits. Unless the administrator changed them,
+ a request may be at most 8 MiB, a single history line at most 1 MiB, a session
+ at most 100,000 history lines, and everything one person has stored on the Hub
+ at most 2 GiB. Keryx checks your session against the limits before it sends the
+ history. A session over a limit stops with a message that names the limit, the
+ maximum and the actual value, and it is never truncated or partly sent. A
+ session that has never been synced and breaks a limit can leave an empty copy
+ on the Hub: its metadata, no history.
+ 
+ ## Deleting a Hub copy
+ 
+ The Hub deletes a copy when its owner deletes it or when the administrator has
+-set a retention period and the copy has not been synced for that many days. When
+-a copy is deleted, Keryx stops syncing that session (`stopped`) and does not
+-create it again. There is no command and no Hub screen for you to delete a copy
+-yet; both are later phases.
++set a retention period and the copy has not been synced for that many days. You
++delete a copy of yours in the session library (see above); a command to do it
++from the terminal is a later phase. Deleting removes the Hub copy only: the
++local session stays. When a copy is deleted, Keryx stops syncing that session
++(`stopped`) and does not create it again.
+ 
+ ## Sessions that never sync
+ 
+ In every mode, a session of an unattended run, of a scheduled run, or of an
+ external agent is not synced, and neither is a `keryx shell` run that is not
+ interactive (input that is not a terminal, or a one-shot prompt). A checkout
+ that is not connected to a Hub, or whose mode is `off`, syncs nothing. Only the
+ Keryx installation that created a Hub copy writes to it.
+ 
+ ## Several checkouts and several Hubs
+ 
+ The queue of unsent history belongs to the Keryx installation, not to one
+ checkout, so a running shell also sends what another checkout left queued. It
+ does that only for a checkout whose binding names the same Hub address and the
+ same token variable as the checkout the shell runs in. History queued for a
+ different Hub, or for a binding that names another variable, waits for a shell
+ or a `keryx sessions sync` run in its own checkout, so the token in your
+ environment is not sent to a Hub of a checkout you are not working in. A token
+ is sent to the Hub of the checkout you work in under the variable its binding
+ names: if two checkouts bound to different Hubs name the same variable, give one
+
+--- docs/docs/guides/team-hub-session-sync.md
+@@ 275,310 @@
+ failures; it is tried again at growing delays, and when the Hub is reachable
+ again the missed history is sent. An exiting shell waits at most 3 seconds for
+ the Hub; if the Hub has not answered by then the session shows `retrying` with
+ "The process ended before the Hub answered." and is sent by the next shell. A repeated request does not create duplicate
+ lines on the Hub.
+ 
+ ## Turn it off for one process
+ 
+ Setting `KERYX_SESSION_SYNC=off` in the environment of a `keryx shell` or
+ `keryx acp` process turns the background client off for that process, whatever
+ the checkout's mode: nothing is recorded and nothing is sent. `keryx sessions
+ sync` is a command you run yourself and is not affected.
+ 
+ ## Known limits
+ 
+ - The binding is looked up at the checkout root. A connection made only from a
+   subdirectory is not used.
+ - `keryx sessions sync <id>` refuses a session that has no record of an
+   interactive turn made with sync on; complete one more turn in it first.
+ - There is no restore yet: a Hub copy cannot be opened as a local session on
+-  this or another machine, and there is no command to list or share the copies.
++  this or another machine. The session library only reads a copy, and there is
++  no terminal command to list, share or delete the copies; you do those in the
++  Hub web application.
++- `keryx hub status` does not yet state who can read synced history; the
++  Hub web application does, on the session library and in its data access panel.
++- A running terminal session does not link to its stored copy: open the library
++  and find the session in the list.
+ - The desktop app shows the sync state of a session but has no control for it;
+   set the mode with `keryx hub session-sync`.
+-- Sessions are copied, not shared: a Hub copy is private to you and written only
+-  by the installation that created it.
++- A Hub copy is written only by the installation that created it, and it is
++  private to you until you share it.
+ 
+ The design and the wire protocol are in
+ [`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)
+ on GitHub. The commands are listed in the [CLI reference](../cli-reference.md#sessions)
+ and [`hub`](../cli-reference.md#hub).
+
+--- docs/requirements/hub-session-sync/README.md
+@@ 1,26 @@
+ # Hub session sync, shared metaproject and phone client
+-Version: 0.3.1
++Version: 0.3.2
+ 
+ Status: spec ready — all owner decisions settled 2026-12-07; implementation started, nothing merged yet. Each phase is its own Flow.
+ Phase P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch; it is not merged and not released.
++Phase P4b (the session library of the Hub web application: list, read-only transcript, visibility control and delete for the owner, and the statement of who can read synced history in the web application) is implemented in a pull request into the package branch; it is not merged and not released. It does not deliver the `keryx hub status` sentence or a link from a live shell to its stored copy; see specification section 7.2.
+ 
+ ## Purpose
+ 
+ Make an always-on Team Hub the place where Keryx clients keep a restorable copy
+ of their sessions and of the project's shared metaproject knowledge, and give
+ the operator a simple phone client for sessions that run in `keryx shell` and
+ the desktop app.
+ 
+ The Hub stores and shares. It does not execute agents, and it does not become
+ the owner of a running session: the local session store stays the only writer.
+ A session copied to the Hub can be opened on any other client as a new local
+ session that carries the conversation context.
+ 
+ ## Documents
+ 
+ - [Product requirements](prd.md)
+ - [Specification and acceptance criteria](specification.md)
+ - [Implementation plan](implementation-plan.md)
+ - [Wire protocol](protocol.md)
+ - [Decisions and evidence](brainstorm.md)
+
+--- docs/requirements/hub-session-sync/implementation-plan.md
+@@ 1,37 @@
+ # Hub session sync, shared metaproject and phone client — implementation plan
+-Version: 0.2.1
++Version: 0.2.2
+ 
+ Status: spec ready; implementation started 2026-12-07. Each phase is its own
+ Flow, initialized when it starts, and lands as its own pull request into the
+ package branch.
+ 
+ Phase P2b (outbox, sender, commands and client reactions) is implemented in a
+ pull request into the package branch; it is not merged and not released.
+ 
++Phase P4b (session library and visibility control in the Hub web application) is
++implemented in a pull request into the package branch; it is not merged and not
++released. Of AC-31, AC-32 and AC-26 it delivers the library, the read of a stored
++session after its live share ended, and the statement in the web application;
++the `keryx hub status` sentence of AC-26 and a link from a live shell to its
++stored copy are not delivered (specification section 7.2).
++
+ ## Order and dependencies
+ 
+ | Phase | Delivers | Depends on | Acceptance criteria |
+ |---|---|---|---|
+ | P0 | Owner freeze of this package and its decisions in [brainstorm.md](brainstorm.md) — done 2026-12-07 | — | — |
+ | P1 | Personal tokens; Hub storage, routes, ownership and visibility checks, limits, retention, delete | P0 | AC-6, AC-13, AC-33 |
+ | P2 | Client upload: turn-completed signal, outbox, sender, redaction on upload, `sessions sync`, client reaction to limits and deletion | P1 | AC-1 – AC-5, AC-7, AC-14, AC-15, AC-27 – AC-29 |
+ | P3 | Restore: `sessions list --hub`, `sessions pull`, sharing commands, origin note, git comparison, picker group in shell and desktop | P2 | AC-8 – AC-12, AC-30 |
+ | P4 | Hub web session library and mobile layouts; manifest, service worker | P2 | AC-19, AC-20, AC-26, AC-31, AC-32 |
+ | P5 | Web Push: keys, subscriptions, triggers, presence suppression | P4 | AC-21 – AC-23 |
+ | P6 | Desktop live share to the Hub; Telegram links | P4 | AC-24, AC-25 |
+ | P7 | Shared metaproject kinds and import secret scan | P0 | AC-16 – AC-18 |
+ 
+ P1–P3 are the session-sync core and should ship together as the first usable
+ result. P4–P6 are the phone client. P7 is independent and gated on its own
+ owner decision.
+ 
+ Delivery splits, so that work not blocked by P1 starts early:
+ 
+ - P2a — turn-completed signal and upload serializer (no network); P2b — outbox,
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 1,22 @@
+ # Hub session sync, shared metaproject and phone client — specification
+-Version: 0.3.2
++Version: 0.3.3
+ 
+ Status: spec ready; implementation started 2026-12-07. Every surface below is
+ planned until the phase that delivers it is merged. Statements about
+ current behaviour cite the source path they were read from.
+ 
+ ## 1. Identity
+ 
+ - Package: `hub-session-sync`.
+ - Three capabilities, shippable separately: **session sync** (sections 3–7),
+   **shared metaproject kinds** (section 8), **phone client** (section 9).
+ - Terms:
+   - *local session* — a directory in the local session store
+     (`src/session/store.ts`).
+   - *synced session* — the Hub copy of one local session.
+   - *origin installation* — the Keryx installation that created a synced
+     session and is the only one allowed to append to it.
+   - *restore* — creating a new local session from a synced session.
+ 
+ ## 2. Current state the design starts from
+ 
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 327,375 @@
+   only when its input is a terminal and it was not given a one-shot prompt. The
+   agent server signals a completed turn for its `shell` profile, the one the
+   desktop app uses, and not for its `editor` profile.
+ - Process. The sender subscribes to the turn-completed signal, records the turn
+   in the outbox and returns; the upload runs in the background, one session at a
+   time, under a per-session lock. In `auto` mode it drains, shortly after start,
+   the entries an earlier process left behind. When `keryx shell` or `keryx acp`
+   exits it first records the last turn and then waits at most 3 seconds for one
+   drain. `KERYX_SESSION_SYNC=off` turns the client off for one
+   process: no subscription, no timer, no file read or written, whatever the
+   mode. `keryx sessions sync` is not affected by it.
+ - Command. `keryx sessions sync [<id>]` prints one result per session and exits
+   with 1 when sync is off, the checkout is not connected or its binding cannot
+   be read, the session is unknown or any session was not sent; it exits with 0 when every session named was sent
+   or was up to date, and also when nothing was waiting. The options and the JSON
+   shape are in the CLI reference, sections `sessions` and `hub`.
+ - Section 7, what P2b delivers. Of the table in section 7 only
+   `keryx sessions sync [<id>]` is delivered, together with the `SYNC` column and
+   the `sync` field of `keryx sessions list --json`. `keryx sessions list --hub`,
+   `pull`, `share`, `forget` and the "From Hub" picker group belong to phase P3,
+-  and the session library of the Hub web application to phase P4b; none of them
+-  exists yet, so a Hub copy cannot be restored, shared or deleted from a client.
++  and the session library of the Hub web application to phase P4b; at the time
++  of P2b none of them existed, so a Hub copy could not be restored, shared or
++  deleted from a client. Section 7.2 records what P4b then delivered.
+ - Statement on stored history. `keryx hub session-sync manual` and `auto` print
+   that synced history is private to its author by default, is stored without
+   application-level encryption and can be read by the Hub operator. `keryx hub
+-  status` and the Hub web application do not state it yet, so the part of
+-  section 6 and AC-26 that names them is not delivered by this phase.
++  status` and the Hub web application did not state it at the time of P2b, so
++  the part of section 6 and AC-26 that names them was not delivered by that
++  phase. Section 7.2 records what P4b changed.
+ - Whose entries a process sends. The outbox stays one per installation
+   (section 3.2), but a sender acts only on the entries of its own checkouts
+   (the one the shell runs in, and each checkout a turn was signalled for) and of
+   a checkout whose binding names the same Hub address and the same token
+   variable. An entry of any other checkout is neither sent nor removed nor
+   waited for by that process, so the token in one environment is not sent to
+   the Hub of a checkout the process does not work in. For its own checkouts a
+   process sends the value of the variable each binding names: two checkouts
+   bound to different Hubs under the same variable name get the same value, and
+   keeping them apart is left to the binding (`--token-env`).
+ - Sending by id. `keryx sessions sync <id>` uploads a session only with a
+   record that it is interactive: an outbox entry or a sync state (or a summary
+   that states an interactive run mode; nothing writes one yet). A session with
+   none of them is refused as `unconfirmed`; it gets an outbox entry at its next
+   interactive turn made in `manual` or `auto` mode.
+ - Binding. `keryx hub session-sync` reads and writes the binding of the
+   checkout root wherever it is run, the one the sender reads. A submit and a
+   pull re-read the stored binding before they write and change only their own
+   field, and a reconnect keeps the stored mode, so a command that started
+   earlier does not undo a mode change. The read and the write are not under a
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 376,483 @@
+   lock: two commands that write in the same instant can still lose one field.
+ - Outbox writes. Each change of an entry is made under a lock file beside it.
+   When the lock is not free within 1.5 seconds an enqueue is written anyway,
+   so that a turn is never lost, and a failure record or a removal is skipped.
+ - Exit. A process that is not interactive (`keryx shell --print`, the
+   line-mode shell with input that is not a terminal, `keryx acp --profile
+   editor`) runs no sender; a full-screen attempt that falls back to such a run
+   stops the one it started, without a flush. When the
+   3 seconds of the exit flush pass with an upload unanswered, that attempt is
+   recorded once as a transport failure with the normal backoff.
+ - Stopping early. A bare `keryx sessions sync` stops at the first outcome that
+   holds for the whole checkout (the token, the identity, the project scope, sync
+   disabled on the Hub) and reports how many queued sessions it did not try;
+   they keep their entries and their attempt counts. A transport failure is
+   taken as the Hub's only at the second one in a row: one can be the session's
+   own (an answer that cannot be read, a request that timed out), so the next
+   session is still tried. The background sender applies the same rule per Hub
+   within one pass. Both take the sessions with the fewest failed attempts
+   first.
+ 
++### 7.2 Delivery state, phase P4b
++
++Delivery state: phase P4b implements the last row of the table in section 7, the
++session library of the Hub web application, in a pull request into the package
++branch. It is not merged and not released; until it is, the rule in the header
++applies. It changes nothing on the Hub: the page reads and writes through the
++routes of [protocol.md](protocol.md), and the Hub tests of this phase only prove
++through the browser path (session cookie, Hub origin) what the page relies on
++(`src/hub/session-sync/web-library.http.test.ts`). The source is
++`apps/hub-web/src/features/session-library/`; the texts are
++`apps/hub-web/src/i18n/library.en.ts` and `library.ru.ts`. These notes describe
++the code; they do not change a requirement or an acceptance criterion in
++section 11.
++
++What the page does.
++
++- Place and address. A project tab `library` after `sessions`. An open session
++  is addressed by `?project=<id>&view=library&synced=<hubSessionId>`; the
++  separate parameter keeps a live `session` id from being read as a stored one.
++  Every principal that can open the project sees the tab. A shared sign-in sees
++  the sessions shared with the project and one sentence that its own sessions
++  need a per-person sign-in.
++- List. Pages of 50 through `limit` and `cursor`, in the Hub's order, "Show
++  more" while `nextCursor` is present. A row shows the title (or a placeholder),
++  owner label, visibility, origin machine label, synced time, and branch with
++  short commit; the caller's own sessions are marked.
++- Transcript. Archive pages of 200 lines from `fromSeq`, "Show more" while
++  `hasMore`. Roles are labelled, a tool call shows its name with arguments
++  folded, a tool result is folded, a line with withheld output says that the
++  full output stayed on the origin machine, a compaction line is labelled as a
++  summary, and a line of unknown shape is shown as folded text and not dropped.
++  While `uploadComplete` is false a notice says the upload is still in progress.
++  Nothing on the page continues or restores a session.
++- Owner controls. Only the owner (`session.ownerId` equal to the principal id)
++  sees them. Visibility has two choices; moving to `project` asks for
++  confirmation in place and names who will be able to read, moving back to
++  `private` is immediate. Delete asks for confirmation that says the Hub copy is
++  removed, the local session stays, sync stops for it and this cannot be undone.
++  A refusal the Hub still returns (`not-owner`, `not-found`, `session-deleted`)
++  is shown as its own message; a lost reply is reported as an unknown result and
++  the session is read again.
++- Deleted sessions. The owner who opens a deleted session sees when and by whom
++  (owner or retention) it was deleted; anyone else sees "not found or not shared
++  with you".
++- Nothing of a session is written to `localStorage`, `sessionStorage`, IndexedDB
++  or the Cache API; the data lives in the in-memory query cache and is dropped
++  with the client scope on sign-out.
++- Statement on stored history (AC-26, web part). The page repeats above the
++  list, and the data access panel states, that synced history is stored without
++  application-level encryption, who can read a `private` and a `project`
++  session (agents and shared tokens included for the latter), and that whoever
++  runs the Hub can read all of it. The sentences are pinned against the Hub's
++  behaviour in `src/hub/data-access-statement.test.ts`.
++
++What P4b did not deliver.
++
++- The `keryx hub status` sentence of section 6 and AC-26. The statement is in
++  the Hub web application only; `keryx hub status` does not state it yet.
++- A link from a live shell to its stored copy. The live-shell summary carries
++  no session identifier, so the page cannot know which stored session a live
++  shell belongs to; AC-32 is met by the library listing the stored session once
++  the live share has ended, not by a link between the two views.
++- Restore, `keryx sessions list --hub`, `pull`, `share` and `forget`, and the
++  "From Hub" picker group (phase P3), Web Push (P5), and the desktop live share
++  and Telegram links (P6).
++- Not verified here: a real device, and a Hub with real data; the browser tests
++  run against fixtures.
++
+ ## 8. Shared metaproject kinds
+ 
+ Delivery state: phase P7 implements this section in a pull request into the
+ package branch. It is not merged and not released; until it is, the rule in the
+ header applies and this section describes planned behaviour. The source paths
+ below are where the pull request puts it.
+ 
+ ### 8.1 Kinds and checkout roots
+ 
+ The document kind set is closed: `wiki | spec | memory | rule | skill |
+ decision` (`src/hub/document-kinds.ts`). The Hub import route, the client's
+ cache validation and the Hub MCP tool descriptions all read that one list.
+ 
+ Import reads these checkout-relative roots:
+ 
+ | Kind | Checkout root | File types | Source of the root |
+ |---|---|---|---|
+ | `spec` | `openspec/specs`, `openspec/changes` | `.md` | unchanged from the starting state (section 2) |
+ | `decision` | `.metaproject/wiki/decisions` | `.md` | `.metaproject/modules/gdwiki.md` (page type `decision`) |
+ | `wiki` | the rest of `.metaproject/wiki` | `.md` | `.metaproject/modules/gdwiki.md` |
+
+--- src/hub/data-access-statement.test.ts
+@@ 1,37 @@
+ /** Tripwire for the "who can read session data" statement of the Hub web application. The statement is prose in two
+  * catalogs and cannot follow the code by itself, so some of the facts it relies on are pinned
+  * here against the running Hub: the roles of people, the identity behind a shared token, and that an agent credential or a
+  * bare token gets no session read. What is stored, what a machine credential reads and where a shared shell is held were
+  * checked by reading the code and are not pinned. */
+ import { describe, expect, test } from "bun:test";
+-import { randomBytes } from "node:crypto";
+-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
++import { createHash, randomBytes, randomUUID } from "node:crypto";
++import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join, resolve } from "node:path";
+ import type { Principal } from "./contracts";
+ import { createHubApplication } from "./server";
++import {
++  EMPTY_ARCHIVE_DIGEST, extendPrefixDigest, syncedSessionAppendPath, syncedSessionArchivePath, syncedSessionContextPath, syncedSessionPath, syncedSessionsPath,
++  type AppendRequest, type CreateSyncedSessionRequest, type SessionLine,
++} from "./session-sync/contract";
++import { bearer, createSyncHarness } from "./session-sync/hub-harness.test-support";
+ 
+ const STATEMENT = "The data access statement of the web application relies on this fact. If the change is intended, correct `dataAccess.statements` in " +
+   "apps/hub-web/src/i18n/common.en.ts and apps/hub-web/src/i18n/common.ru.ts first, then this test.";
+ /** Runs the assertions and, when one fails, says which texts depend on the fact. */
+ async function pinned(fact: string, assertions: () => void | Promise<void>): Promise<void> {
+   try { await assertions(); } catch (cause) {
+     throw new Error(`${fact}\n${STATEMENT}\n${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+   }
+ }
+ 
+ const ORIGIN = "https://hub.example";
+ // A compile-time pin of the same set: a new role does not type-check until it is sorted into people or agents here.
+ const ROLES: Record<Principal["role"], Principal["kind"]> = { operator: "human", reviewer: "human", agent: "agent" };
+ 
+ async function withHub(run: (hub: { fetch(request: Request): Response | Promise<Response>; tokens: { operator: string; reviewer: string; agent: string } }) => Promise<void>) {
+   const dir = mkdtempSync(join(tmpdir(), "hub-data-access-"));
+   const tokens = { operator: randomBytes(32).toString("hex"), reviewer: randomBytes(32).toString("hex"), agent: randomBytes(32).toString("hex") };
+   const app = createHubApplication({ dataDir: dir, operatorToken: tokens.operator, reviewerToken: tokens.reviewer, agentToken: tokens.agent });
+   try { await run({ fetch: (request) => app.fetch(request), tokens }); } finally { app.close(); rmSync(dir, { recursive: true, force: true }); }
+ }
+
+--- src/hub/data-access-statement.test.ts
+@@ 65,187 @@
+     withHub((hub) => pinned("Reading sessions requires the browser session of a person; an agent credential cannot sign in.", async () => {
+       const refused = await hub.fetch(signIn(hub.tokens.agent));
+       expect(refused.status).toBe(403);
+       expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("human-required");
+       const person = await hub.fetch(signIn(hub.tokens.reviewer));
+       const cookie = person.headers.get("set-cookie")!.split(";")[0]!;
+       const created = await hub.fetch(new Request(ORIGIN + "/hub/v1/projects", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + hub.tokens.operator, "Idempotency-Key": "data-access-statement-project" }, body: JSON.stringify({ name: "Statement" }) }));
+       expect(created.status).toBeLessThan(300);
+       const project = (await created.json()) as { id?: string; project?: { id: string } };
+       const sessions = ORIGIN + `/hub/v2/projects/${project.id ?? project.project!.id}/sessions`;
+       // A reviewer, signed in as a person, reads the session list of a project.
+       const read = await hub.fetch(new Request(sessions, { headers: { Cookie: cookie } }));
+       expect(read.status).toBe(200);
+       for (const token of [hub.tokens.agent, hub.tokens.operator, hub.tokens.reviewer]) {
+         const bare = await hub.fetch(new Request(sessions, { headers: { Authorization: "Bearer " + token } }));
+         expect(bare.status).toBe(403);
+         expect(((await bare.json()) as { error: { code: string } }).error.code).toBe("human-session-required");
+       }
+     })));
+ });
++
++// ---------------------------------------------------------------------------
++// Synced session history: the sentences about the session library
++// ---------------------------------------------------------------------------
++
++const digestOf = (value: string): string => createHash("sha256").update(value).digest("hex");
++const INSTALLATION = "installation-statement";
++type Reader = "another person" | "shared operator token" | "shared reviewer token" | "bootstrap agent" | "named agent";
++const READERS: readonly Reader[] = ["another person", "shared operator token", "shared reviewer token", "bootstrap agent", "named agent"];
++
++/** A Hub with an owner, another person of the project and every kind of shared or agent credential, and two synced
++ * sessions of the owner (one private, one visible to the project) whose lines carry a marker text. */
++async function withSyncedHub(run: (hub: {
++  readers: Record<Reader, Record<string, string>>;
++  read(route: "get" | "archive" | "context", id: string, headers: Record<string, string>): Promise<Response>;
++  marker: string;
++  sessions: { private: string; project: string };
++  databaseBytes(): string;
++}) => Promise<void>): Promise<void> {
++  const reviewerToken = "reviewer-" + "r".repeat(64);
++  const namedAgentToken = "named-" + "n".repeat(64);
++  const h = createSyncHarness({
++    prefix: "hub-data-access-sync-",
++    roles: [{ email: "owner@example.com", role: "operator" }, { email: "member@example.com", role: "operator" }],
++    config: (directory) => {
++      const agentCredentialsFile = join(directory, "agents.json");
++      writeFileSync(agentCredentialsFile, JSON.stringify({ agents: [] }), { mode: 0o600 });
++      chmodSync(agentCredentialsFile, 0o600);
++      return { reviewerToken, agentCredentialsFile };
++    },
++  });
++  try {
++    const owner = await h.signIn();
++    const member = await h.signIn({ sub: "person-b", email: "member@example.com" });
++    const created = await h.call("/hub/v1/projects", "POST", { ...owner.headers, "Idempotency-Key": randomUUID() }, { name: "Library statement" });
++    expect(created.status).toBeLessThan(300);
++    const projectId = ((await created.json()) as { id: string }).id;
++    const ownerToken = await h.createValue(owner, { name: "owner laptop" });
++    const memberToken = await h.createValue(member, { name: "member laptop" });
++    const agentsFile = join(h.directory, "agents.json");
++    writeFileSync(agentsFile, JSON.stringify({ agents: [{ id: "named-agent", tokenDigest: digestOf(namedAgentToken), projectIds: [projectId], readOnly: false }] }), { mode: 0o600 });
++    chmodSync(agentsFile, 0o600);
++    const marker = "marker-" + randomUUID();
++    const ownerHeaders = bearer(ownerToken.value);
++    const seed = async (visibility: "private" | "project"): Promise<string> => {
++      const request: CreateSyncedSessionRequest = {
++        installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "owner laptop", projectPath: "/work/repo", visibility,
++        meta: { title: `${visibility}-${marker}`, provider: "fake", model: "fake-model", createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z", messageCounts: { user: 1, assistant: 0 }, compactionCount: 0, git: { remote: "https://git.example/team/repo.git", branch: "main", head: "a".repeat(40), dirty: false } },
++      };
++      const response = await h.call(syncedSessionsPath(projectId), "POST", ownerHeaders, request);
++      expect(response.status).toBe(201);
++      const id = ((await response.json()) as { session: { id: string } }).session.id;
++      const lines: SessionLine[] = [{ type: "message", role: "user", content: `${visibility} ${marker}`, ts: 1_700_000_000_000 }];
++      const append: AppendRequest = {
++        operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST,
++        lines, resultPrefixDigest: lines.reduce(extendPrefixDigest, EMPTY_ARCHIVE_DIGEST), context: { contextVersion: 1, lines },
++      };
++      expect((await h.call(syncedSessionAppendPath(projectId, id), "POST", ownerHeaders, append)).status).toBe(200);
++      return id;
++    };
++    const sessions = { private: await seed("private"), project: await seed("project") };
++    const paths = { get: syncedSessionPath, archive: syncedSessionArchivePath, context: syncedSessionContextPath };
++    await run({
++      readers: {
++        "another person": bearer(memberToken.value), "shared operator token": bearer(h.config.operatorToken), "shared reviewer token": bearer(reviewerToken),
++        "bootstrap agent": bearer(h.config.agentToken), "named agent": bearer(namedAgentToken),
++      },
++      read: (route, id, headers) => h.call(paths[route](projectId, id), "GET", headers),
++      marker, sessions, databaseBytes: () => h.databaseBytes(),
++    });
++  } finally { h.close(); }
++}
++
++describe("facts behind the sentences about the synced session library", () => {
++  test("a private synced session is read by its owner only: another person, a shared token and an agent get 404", () =>
++    withSyncedHub((hub) => pinned("A private synced session answers not-found to everyone but its owner, whatever the credential.", async () => {
++      for (const reader of READERS)
++        for (const route of ["get", "archive", "context"] as const) {
++          const response = await hub.read(route, hub.sessions.private, hub.readers[reader]);
++          const text = await response.text();
++          expect([reader, route, response.status]).toEqual([reader, route, 404]);
++          expect(text).not.toContain(hub.marker);
++        }
++    })));
++
++  test("a project-visible synced session is read by everyone who can open the project, a shared token and an agent included", () =>
++    withSyncedHub((hub) => pinned("A synced session visible to the project is readable by another person, shared tokens and agents of that project.", async () => {
++      for (const reader of READERS)
++        for (const route of ["get", "archive", "context"] as const) {
++          const response = await hub.read(route, hub.sessions.project, hub.readers[reader]);
++          const text = await response.text();
++          expect([reader, route, response.status]).toEqual([reader, route, 200]);
++          if (route !== "get") expect(text).toContain(hub.marker);
++        }
++    })));
++
++  test("synced history is stored as plain text in the Hub database, private sessions included", () =>
++    withSyncedHub((hub) => pinned("Synced rows are stored without application-level encryption: the Hub database file holds them as readable text.", () => {
++      const bytes = hub.databaseBytes();
++      expect(bytes).toContain(`private ${hub.marker}`);
++      expect(bytes).toContain(`project ${hub.marker}`);
++    })));
++});
+
+--- src/hub/session-sync/web-library.http.test.ts
+@@ 1,306 @@
++import { afterAll, beforeAll, describe, expect, test } from "bun:test";
++import { randomUUID } from "node:crypto";
++import type { RemoteSocketData } from "../contracts";
++import {
++  EMPTY_ARCHIVE_DIGEST, extendPrefixDigest, syncedSessionAppendPath, syncedSessionArchivePath, syncedSessionContextPath, syncedSessionPath, syncedSessionsPath,
++  syncedSessionVisibilityPath,
++  type AppendRequest, type CreateSyncedSessionRequest, type SessionLine, type SetVisibilityRequest, type SyncedSession, type SyncedSessionMeta,
++} from "./contract";
++import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "./hub-harness.test-support";
++
++/**
++ * The browser path to synced sessions (hub-session-sync phase 4b): every
++ * request here is shaped the way apps/hub-web/src/api/client.ts sends it, the
++ * session cookie of a per-person sign-in, the Hub origin, X-Requested-With, and
++ * an Idempotency-Key on every request that is not a GET. Sessions are seeded
++ * through the sync routes the way a shell does (personal token), then read and
++ * changed through the cookie.
++ *
++ * AC5: private by default is enforced by the Hub on this path, and a refusal for
++ * a private session is the answer for an identifier that does not exist.
++ * AC6: a synced session outlives its live share: the live shell leaves the live
++ * list, the library still lists the session and still returns its archive.
++ */
++
++type Reader = { name: string; call: Web };
++type Web = (path: string, method?: string, body?: unknown) => Promise<Response>;
++type Answer = { status: number; body: { error?: { code: string; message: string }; sessions?: SyncedSession[]; session?: SyncedSession; lines?: unknown[] } };
++
++const CLIENT_HEADERS = { Origin: origin, "X-Requested-With": "XMLHttpRequest" };
++const LIVE_PROJECT = (projectId: string): string => `/hub/v2/projects/${projectId}/live-shells`;
++const INSTALLATION = "installation-one";
++
++let h: SyncHarness;
++let projectId: string;
++let owner: Person;
++let other: Person;
++let ownerToken: string;
++let ownerWeb: Web;
++let otherWeb: Web;
++let operatorWeb: Web;
++let agentWeb: Web;
++
++/** A request the way the web client sends it: a Hub origin, the CSRF marker, and an Idempotency-Key unless it is a GET. */
++const browser = (headers: Record<string, string>): Web => (path, method = "GET", body) =>
++  h.call(path, method, { ...headers, ...CLIENT_HEADERS, ...(method === "GET" ? {} : { "Idempotency-Key": randomUUID() }) }, body);
++/** The session cookie of the sign-in; the Access edge adds the signed assertion to every request the browser makes, which the Hub checks beside the cookie. */
++const cookieOf = (person: Person): Web => browser({ Cookie: person.cookie, "Cf-Access-Jwt-Assertion": person.jwt });
++
++beforeAll(async () => {
++  h = createSyncHarness({
++    prefix: "hub-web-library-",
++    roles: [{ email: "owner@example.com", role: "operator" }, { email: "member@example.com", role: "operator" }],
++  });
++  owner = await h.signIn();
++  other = await h.signIn({ sub: "person-b", email: "member@example.com" });
++  ownerWeb = cookieOf(owner);
++  otherWeb = cookieOf(other);
++  const project = await ownerWeb("/hub/v1/projects", "POST", { name: "Web library" });
++  expect(project.status).toBeLessThan(300);
++  projectId = ((await project.json()) as { id: string }).id;
++  ownerToken = (await h.createValue(owner, { name: "owner laptop" })).value;
++
++  // A browser session of the shared bootstrap token, and an agent bearer token: neither is a person.
++  const login = await h.call("/hub/v1/session", "POST", { Origin: origin }, { token: h.config.operatorToken });
++  expect(login.status).toBe(200);
++  operatorWeb = browser({ Cookie: login.headers.get("set-cookie")!.split(";")[0]! });
++  agentWeb = browser(bearer(h.config.agentToken));
++});
++afterAll(() => { h?.close(); });
++
++const meta = (title: string): SyncedSessionMeta => ({
++  title, provider: "fake", model: "fake-model", createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z",
++  messageCounts: { user: 1, assistant: 1 }, compactionCount: 0,
++  git: { remote: "https://git.example/team/repo.git", branch: "main", head: "a".repeat(40), dirty: false },
++});
++const line = (text: string): SessionLine => ({ type: "message", role: "user", content: text, ts: 1_700_000_000_000 });
++
++/** Seeds a session the way a shell syncs it: personal token, create then append two lines with a context window. Private unless asked. */
++async function seed(visibility: "private" | "project" = "private"): Promise<{ id: string; title: string }> {
++  const sync = browser(bearer(ownerToken));
++  const title = `library-${randomUUID()}`;
++  const create: CreateSyncedSessionRequest = {
++    installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "owner laptop", projectPath: "/work/repo", meta: meta(title), visibility,
++  };
++  const created = await sync(syncedSessionsPath(projectId), "POST", create);
++  expect(created.status).toBe(201);
++  const id = ((await created.json()) as { session: SyncedSession }).session.id;
++  const lines = [line("first"), line("second")];
++  const append: AppendRequest = {
++    operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_ARCHIVE_DIGEST,
++    lines, resultPrefixDigest: lines.reduce(extendPrefixDigest, EMPTY_ARCHIVE_DIGEST), context: { contextVersion: 1, lines: [line("window")] },
++  };
++  expect((await sync(syncedSessionAppendPath(projectId, id), "POST", append)).status).toBe(200);
++  return { id, title };
++}
++
++async function answer(response: Response): Promise<Answer> {
++  const text = await response.text();
++  return { status: response.status, body: text ? JSON.parse(text) : {} };
++}
++const code = (a: Answer): string => `${a.status} ${a.body.error?.code ?? "ok"}`;
++
++const READ_AND_OWNER_ROUTES = ["list", "get", "archive", "context", "visibility", "delete"] as const;
++type RouteName = (typeof READ_AND_OWNER_ROUTES)[number];
++
++/** One route for one session id, as the library page calls it. `visibility` always asks for the opposite of "private" so a wrongly allowed call would change state. */
++function route(web: Web, name: RouteName, id: string): Promise<Answer> {
++  const path = {
++    list: syncedSessionsPath(projectId), get: syncedSessionPath(projectId, id), archive: syncedSessionArchivePath(projectId, id),
++    context: syncedSessionContextPath(projectId, id), visibility: syncedSessionVisibilityPath(projectId, id), delete: syncedSessionPath(projectId, id),
++  }[name];
++  const method = name === "visibility" ? "POST" : name === "delete" ? "DELETE" : "GET";
++  const body = name === "visibility" ? ({ visibility: "project" } satisfies SetVisibilityRequest) : undefined;
++  return web(path, method, body).then(answer);
++}
++const listed = async (web: Web, id: string): Promise<boolean> => (await route(web, "list", id)).body.sessions!.some((session) => session.id === id);
++
++/** The owner's view of a session through the cookie: proves a refused call left it untouched. */
++async function ownerView(id: string): Promise<{ visibility: string; archiveLines: number }> {
++  const session = await route(ownerWeb, "get", id);
++  const archive = await route(ownerWeb, "archive", id);
++  expect(session.status).toBe(200);
++  expect(archive.status).toBe(200);
++  return { visibility: session.body.session!.visibility, archiveLines: archive.body.lines!.length };
++}
++
++describe("AC5: another signed-in person on the browser path", () => {
++  test("the owner's own cookie reads, shares and un-shares, so a refusal below is about the actor and not the request shape", async () => {
++    const { id } = await seed();
++    expect(await listed(ownerWeb, id)).toBe(true);
++    expect([(await route(ownerWeb, "get", id)).status, (await route(ownerWeb, "archive", id)).status, (await route(ownerWeb, "context", id)).status]).toEqual([200, 200, 200]);
++    expect((await route(ownerWeb, "visibility", id)).body.session!.visibility).toBe("project");
++    expect((await ownerWeb(syncedSessionVisibilityPath(projectId, id), "POST", { visibility: "private" })).status).toBe(200);
++    expect((await ownerWeb(syncedSessionPath(projectId, id), "DELETE")).status).toBe(200);
++  });
++
++  test("a private session is not listed, and every read and owner route answers exactly as for an identifier that does not exist", async () => {
++    const { id, title } = await seed();
++    const missing = randomUUID();
++    for (const name of READ_AND_OWNER_ROUTES) {
++      if (name === "list") continue;
++      const refused = await route(otherWeb, name, id);
++      const absent = await route(otherWeb, name, missing);
++      expect(`${name}: ${code(refused)}`).toBe(`${name}: 404 not-found`);
++      expect(`${name}: ${code(absent)}`).toBe(`${name}: 404 not-found`);
++      // The same status, the same code and the same words: the refusal says nothing about the session.
++      expect({ name, refused: { ...refused.body.error, message: refused.body.error!.message.replaceAll(id, "<id>") } })
++        .toEqual({ name, refused: { ...absent.body.error, message: absent.body.error!.message.replaceAll(missing, "<id>") } });
++      expect(JSON.stringify(refused.body)).not.toContain(title);
++    }
++    expect(await listed(otherWeb, id)).toBe(false);
++    expect(await ownerView(id)).toEqual({ visibility: "private", archiveLines: 2 });
++  });
++
++  test("once the owner shares it the other person can list and read it, and still cannot change or delete it", async () => {
++    const { id } = await seed();
++    expect((await ownerWeb(syncedSessionVisibilityPath(projectId, id), "POST", { visibility: "project" } satisfies SetVisibilityRequest)).status).toBe(200);
++
++    expect(await listed(otherWeb, id)).toBe(true);
++    for (const name of ["get", "archive", "context"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 200 ok`);
++    expect((await route(otherWeb, "archive", id)).body.lines).toHaveLength(2);
++
++    for (const name of ["visibility", "delete"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 403 not-owner`);
++    // Neither refused call changed anything.
++    expect(await ownerView(id)).toEqual({ visibility: "project", archiveLines: 2 });
++  });
++
++  test("made private again, the other person cannot list or read it and is refused as for a missing identifier", async () => {
++    const { id } = await seed("project");
++    expect(await listed(otherWeb, id)).toBe(true);
++    expect((await ownerWeb(syncedSessionVisibilityPath(projectId, id), "POST", { visibility: "private" } satisfies SetVisibilityRequest)).status).toBe(200);
++
++    expect(await listed(otherWeb, id)).toBe(false);
++    for (const name of ["get", "archive", "context", "visibility", "delete"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 404 not-found`);
++    expect(await ownerView(id)).toEqual({ visibility: "private", archiveLines: 2 });
++  });
++
++  test("a deleted session is gone for the other person and is not revived by their refused delete", async () => {
++    const { id } = await seed("project");
++    expect((await ownerWeb(syncedSessionPath(projectId, id), "DELETE")).status).toBe(200);
++    expect(await listed(otherWeb, id)).toBe(false);
++    for (const name of ["get", "archive", "context"] as const) expect(`${name}: ${code(await route(otherWeb, name, id))}`).toBe(`${name}: 404 not-found`);
++  });
++
++  test("a request without the person's cookie is not a reader of a private session either", async () => {
++    const { id } = await seed();
++    const anonymous = browser({});
++    const answers = await Promise.all(["get", "archive", "context"].map((name) => route(anonymous, name as RouteName, id)));
++    for (const a of answers) expect([401, 403]).toContain(a.status);
++  });
++});
++
++describe("AC5: the bootstrap browser session and an agent token are readers of a project session and non-readers of a private one", () => {
++  const readers = (): Reader[] => [{ name: "bootstrap-token browser session", call: operatorWeb }, { name: "agent token", call: agentWeb }];
++
++  test("project-visible: both list and read it, and neither may change or delete it", async () => {
++    const { id } = await seed("project");
++    for (const { name, call } of readers()) {
++      expect(await listed(call, id)).toBe(true);
++      for (const route_ of ["get", "archive", "context"] as const) expect(`${name} ${route_}: ${code(await route(call, route_, id))}`).toBe(`${name} ${route_}: 200 ok`);
++      expect((await route(call, "archive", id)).body.lines).toHaveLength(2);
++      for (const route_ of ["visibility", "delete"] as const) expect(`${name} ${route_}: ${code(await route(call, route_, id))}`).toBe(`${name} ${route_}: 403 not-owner`);
++    }
++    expect(await ownerView(id)).toEqual({ visibility: "project", archiveLines: 2 });
++  });
++
++  test("private: both see nothing, and every other route is refused as for a missing identifier", async () => {
++    const { id } = await seed();
++    for (const { name, call } of readers()) {
++      expect(await listed(call, id)).toBe(false);
++      for (const route_ of ["get", "archive", "context", "visibility", "delete"] as const) {
++        expect(`${name} ${route_}: ${code(await route(call, route_, id))}`).toBe(`${name} ${route_}: 404 not-found`);
++        expect(`${name} ${route_} (missing): ${code(await route(call, route_, randomUUID()))}`).toBe(`${name} ${route_} (missing): 404 not-found`);
++      }
++    }
++    expect(await ownerView(id)).toEqual({ visibility: "private", archiveLines: 2 });
++  });
++});
++
++// ---------------------------------------------------------------------------
++// AC6
++// ---------------------------------------------------------------------------
++
++const NativeWebSocket = WebSocket as unknown as { new (url: string, options: Bun.WebSocketOptions): WebSocket };
++
++/** Hub in front of the harness application on a real port, only for the machine WebSocket a live share needs; everything else keeps going through the harness. */
++async function onlineMachine(): Promise<{ machineId: string; secret: string; close(): void }> {
++  const app = h.app;
++  const server = Bun.serve<RemoteSocketData>({
++    websocket: app.websocket!, hostname: "127.0.0.1", port: 0,
++    fetch: (request, srv) => new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, srv) : app.fetch(request),
++  });
++  const pairing = await ownerWeb("/hub/v2/machines/pairings", "POST", { displayName: "Share machine", projectIds: [projectId] });
++  expect(pairing.status).toBe(200);
++  const { code: pairingCode } = (await pairing.json()) as { code: string };
++  const enrolled = await h.call("/hub/v2/machines/enroll", "POST", { Origin: origin }, { code: pairingCode, agentVersion: "test-v2", ledgerId: "ledger-1" });
++  expect(enrolled.status).toBe(200);
++  const machine = (await enrolled.json()) as { machineId: string; secret: string };
++
++  const socket = new NativeWebSocket(`${server.url.origin.replace("http", "ws")}/hub/v2/machines/socket`, { protocols: ["keryx.hub.machine.v2"], headers: { Authorization: `Bearer ${machine.secret}` } });
++  const frames: Record<string, unknown>[] = [];
++  const waiters: { type: string; resolve: (frame: Record<string, unknown>) => void }[] = [];
++  socket.addEventListener("message", (event) => {
++    const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
++    const at = waiters.findIndex((waiter) => waiter.type === frame.type);
++    if (at >= 0) waiters.splice(at, 1)[0]!.resolve(frame); else frames.push(frame);
++  });
++  const next = (type: string): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
++    const at = frames.findIndex((frame) => frame.type === type);
++    if (at >= 0) { resolve(frames.splice(at, 1)[0]!); return; }
++    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 3000);
++    waiters.push({ type, resolve: (frame) => { clearTimeout(timer); resolve(frame); } });
++  });
++  await new Promise<void>((resolve, reject) => {
++    socket.addEventListener("open", () => resolve(), { once: true });
++    socket.addEventListener("error", () => reject(new Error("Machine upgrade failed")), { once: true });
++  });
++  let epoch = 0;
++  const send = (type: string, payload: unknown): void => socket.send(JSON.stringify({ v: 2, type, messageId: randomUUID(), epoch, payload }));
++  send("hello", { machineId: machine.machineId, ledgerId: "ledger-1", daemonId: "daemon-1", agentVersion: "test-v2", capabilities: ["keryx-native-v1"], lastHubSequence: 0, runCursors: [], sessionCursors: [] });
++  epoch = (await next("welcome")).epoch as number;
++  send("inventory", { inventoryVersion: 1, checkouts: [{ projectId, checkoutId: "checkout", localBindingId: "binding", label: "Share checkout", headSha: "b".repeat(40), clean: true, available: true, busy: false, agentProfiles: [] }] });
++  send("heartbeat", { daemonId: "daemon-1" });
++  await next("heartbeat-ack");
++  return { ...machine, close: () => { socket.close(); void server.stop(true); } };
++}
++
++describe("AC6: a synced session outlives its live share", () => {
++  test("the live shell is listed while shared and gone once ended, and the synced session is still listed with its archive", async () => {
++    const { id } = await seed("project");
++    const machine = await onlineMachine();
++    try {
++      const shellId = randomUUID();
++      const machinePath = `/hub/v2/machines/${machine.machineId}/live-shells/${shellId}`;
++      const machineCall = (method: string, body?: unknown): Promise<Response> =>
++        h.call(machinePath, method, { Authorization: `Bearer ${machine.secret}`, "Idempotency-Key": randomUUID() }, body);
++      const liveList = async (web: Web): Promise<string[]> => {
++        const response = await web(LIVE_PROJECT(projectId));
++        expect(response.status).toBe(200);
++        return ((await response.json()) as { shells: { id: string }[] }).shells.map((shell) => shell.id);
++      };
++
++      expect(await liveList(otherWeb)).not.toContain(shellId);
++      const shared = await machineCall("POST", { projectId, checkoutId: "checkout", title: "Shared shell", busy: false });
++      expect(shared.status).toBe(200);
++      expect(await liveList(ownerWeb)).toContain(shellId);
++      expect(await liveList(otherWeb)).toContain(shellId);
++      expect(await listed(otherWeb, id)).toBe(true);
++
++      expect((await machineCall("DELETE")).status).toBe(200);
++      expect(await liveList(ownerWeb)).not.toContain(shellId);
++      expect(await liveList(otherWeb)).not.toContain(shellId);
++      expect((await h.call(`${LIVE_PROJECT(projectId)}/${shellId}`, "GET", { Cookie: other.cookie, "Cf-Access-Jwt-Assertion": other.jwt, ...CLIENT_HEADERS })).status).toBe(404);
++
++      for (const web of [ownerWeb, otherWeb]) {
++        expect(await listed(web, id)).toBe(true);
++        const archive = await route(web, "archive", id);
++        expect(code(archive)).toBe("200 ok");
++        expect(archive.body.lines).toHaveLength(2);
++        expect((await route(web, "get", id)).body.session).toMatchObject({ id, visibility: "project", nextSeq: 2 });
++      }
++    } finally {
++      machine.close();
++    }
++  });
++});

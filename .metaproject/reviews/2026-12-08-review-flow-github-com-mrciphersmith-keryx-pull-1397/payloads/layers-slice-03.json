@@ -1,0 +1,326 @@
+{
+  "version": 1,
+  "files": [
+    "apps/hub-web/CONTRACTS.md",
+    "apps/hub-web/README.md",
+    "apps/hub-web/src/api/client.ts",
+    "apps/hub-web/src/app/App.tsx",
+    "apps/hub-web/src/app/data-access.tsx",
+    "apps/hub-web/src/app/navigation.ts",
+    "apps/hub-web/src/features/session-library/api.ts",
+    "apps/hub-web/src/features/session-library/facts.tsx",
+    "apps/hub-web/src/features/session-library/hooks.ts",
+    "apps/hub-web/src/features/session-library/list.tsx",
+    "apps/hub-web/src/features/session-library/owner-controls.tsx",
+    "apps/hub-web/src/features/session-library/session-library.css",
+    "apps/hub-web/src/features/session-library/session-view.tsx",
+    "apps/hub-web/src/features/session-library/transcript-model.ts",
+    "apps/hub-web/src/features/session-library/transcript.tsx",
+    "apps/hub-web/src/features/session-library/view.tsx",
+    "apps/hub-web/src/i18n/common.en.ts",
+    "apps/hub-web/src/i18n/common.ru.ts",
+    "apps/hub-web/src/i18n/index.ts",
+    "apps/hub-web/src/i18n/library.en.ts",
+    "apps/hub-web/src/i18n/library.ru.ts"
+  ],
+  "prHead": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+  "graphCommit": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+  "maxBytes": 8192,
+  "affected": {
+    "depth": 1,
+    "files": [
+      "apps/hub-web/src/api/hooks.ts",
+      "apps/hub-web/src/api/remote-hooks.ts",
+      "apps/hub-web/src/api/remote.ts",
+      "apps/hub-web/src/app/hub-context.tsx",
+      "apps/hub-web/src/features/acceptance/canonical.tsx",
+      "apps/hub-web/src/features/acceptance/legacy-history.tsx",
+      "apps/hub-web/src/features/acceptance/legacy.tsx",
+      "apps/hub-web/src/features/acceptance/use-legacy-decision.ts",
+      "apps/hub-web/src/features/context.tsx",
+      "apps/hub-web/src/features/global-flows.tsx",
+      "apps/hub-web/src/features/managed-work/adapter.ts",
+      "apps/hub-web/src/features/managed-work/attention-target.ts",
+      "apps/hub-web/src/features/managed-work/demo.ts",
+      "apps/hub-web/src/features/managed-work/flow-review.tsx",
+      "apps/hub-web/src/features/managed-work/legacy.tsx",
+      "apps/hub-web/src/features/managed-work/native-selection.tsx",
+      "apps/hub-web/src/features/managed-work/operation.tsx",
+      "apps/hub-web/src/features/managed-work/overview-attention.tsx",
+      "apps/hub-web/src/features/managed-work/quick-start.tsx",
+      "apps/hub-web/src/features/managed-work/updates.tsx",
+      "apps/hub-web/src/features/managed-work/view.tsx"
+    ]
+  },
+  "symbols": [
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "name": "ApiError",
+      "kind": "class",
+      "line": 2,
+      "callers": [
+        "App (apps/hub-web/src/app/App.tsx:679)",
+        "LegacyReviewHistory (apps/hub-web/src/features/acceptance/legacy-history.tsx:11)",
+        "acceptancePreview (apps/hub-web/src/features/managed-work/demo.ts:292)",
+        "apps/hub-web/src/api/remote.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "name": "constructor",
+      "kind": "method",
+      "line": 3,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "name": "onAuthLoss",
+      "kind": "function",
+      "line": 16,
+      "callers": [
+        "invalidateAuthentication (apps/hub-web/src/api/client.ts:178)",
+        "lost (apps/hub-web/src/api/client.ts:32)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "name": "setAuthLossHandler",
+      "kind": "function",
+      "line": 19,
+      "callers": [
+        "App (apps/hub-web/src/app/App.tsx:679)",
+        "apps/hub-web/tests/auth.case.tsx",
+        "apps/hub-web/tests/breadcrumb.case.tsx",
+        "apps/hub-web/tests/client.case.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "name": "resetClient",
+      "kind": "function",
+      "line": 22,
+      "callers": [
+        "App (apps/hub-web/src/app/App.tsx:679)",
+        "acceptanceFixture (apps/hub-web/tests/flow-acceptance.fixture.tsx:16)",
+        "apps/hub-web/tests/auth.case.tsx",
+        "apps/hub-web/tests/breadcrumb.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "name": "getClientScope",
+      "kind": "function",
+      "line": 29,
+      "callers": [
+        "sendChat (apps/hub-web/src/features/remote/work.tsx:300)",
+        "sendNative (apps/hub-web/src/features/remote/work.tsx:263)",
+        "useLegacyDecision (apps/hub-web/src/features/acceptance/use-legacy-decision.ts:32)",
+        "useQuickStart (apps/hub-web/src/features/managed-work/quick-start.tsx:21)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "name": "RemoteUpdates",
+      "kind": "function",
+      "line": 140,
+      "callers": [],
+      "callees": [
+        "useRemoteEvents (apps/hub-web/src/api/remote-hooks.ts:50)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "name": "bootstrap",
+      "kind": "function",
+      "line": 158,
+      "callers": [
+        "App (apps/hub-web/src/app/App.tsx:679)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "name": "PersonalSettings",
+      "kind": "function",
+      "line": 201,
+      "callers": [],
+      "callees": [
+        "closeMenu (apps/hub-web/src/app/App.tsx:387)",
+        "getJson (apps/hub-web/src/api/client.ts:136)",
+        "isPerPersonSignIn (apps/hub-web/src/app/hub-context.tsx:8)",
+        "postJson (apps/hub-web/src/api/client.ts:139)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "name": "Locale",
+      "kind": "function",
+      "line": 240,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "name": "InterfacePreferences",
+      "kind": "function",
+      "line": 268,
+      "callers": [],
+      "callees": [
+        "contains (src/session/native-runtime-production.ts:69)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "name": "close",
+      "kind": "function",
+      "line": 271,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/data-access.tsx",
+      "name": "DataAccessStatement",
+      "kind": "function",
+      "line": 12,
+      "callers": [],
+      "callees": [
+        "close (apps/hub-web/src/app/data-access.tsx:20)",
+        "contains (src/session/native-runtime-production.ts:69)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/src/app/data-access.tsx",
+      "name": "close",
+      "kind": "function",
+      "line": 20,
+      "callers": [
+        "DataAccessStatement (apps/hub-web/src/app/data-access.tsx:12)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/data-access.tsx",
+      "name": "closeOutside",
+      "kind": "function",
+      "line": 27,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/data-access.tsx",
+      "name": "closeOnEscape",
+      "kind": "function",
+      "line": 32,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/data-access.tsx",
+      "name": "closeOnFocusElsewhere",
+      "kind": "function",
+      "line": 39,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "name": "read",
+      "kind": "function",
+      "line": 47,
+      "callers": [
+        "apps/hub-web/src/app/navigation.ts",
+        "emit (apps/hub-web/src/app/navigation.ts:78)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "name": "emit",
+      "kind": "function",
+      "line": 78,
+      "callers": [
+        "navigate (apps/hub-web/src/app/navigation.ts:83)"
+      ],
+      "callees": [
+        "read (apps/hub-web/src/app/navigation.ts:47)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "name": "navigate",
+      "kind": "function",
+      "line": 83,
+      "callers": [
+        "resetNavigation (apps/hub-web/src/app/navigation.ts:125)"
+      ],
+      "callees": [
+        "emit (apps/hub-web/src/app/navigation.ts:78)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "name": "resetNavigation",
+      "kind": "function",
+      "line": 125,
+      "callers": [
+        "App (apps/hub-web/src/app/App.tsx:679)",
+        "apps/hub-web/tests/navigation.case.tsx"
+      ],
+      "callees": [
+        "navigate (apps/hub-web/src/app/navigation.ts:83)"
+      ]
+    }
+  ],
+  "relatedTests": [
+    "apps/hub-web/tests/auth.case.tsx",
+    "apps/hub-web/tests/breadcrumb.case.tsx",
+    "apps/hub-web/tests/client.case.ts",
+    "apps/hub-web/tests/data-access.case.tsx",
+    "apps/hub-web/tests/flow-acceptance.case.tsx",
+    "apps/hub-web/tests/flow-acceptance.fixture.tsx",
+    "apps/hub-web/tests/legacy-decision.case.tsx",
+    "apps/hub-web/tests/live-shells.case.tsx",
+    "apps/hub-web/tests/localization.case.ts",
+    "apps/hub-web/tests/machine-cards.case.tsx",
+    "apps/hub-web/tests/managed-native-message.case.tsx",
+    "apps/hub-web/tests/managed-work-advanced.case.tsx",
+    "apps/hub-web/tests/managed-work.case.tsx",
+    "apps/hub-web/tests/navigation.case.tsx",
+    "apps/hub-web/tests/pending-recovery.case.tsx",
+    "apps/hub-web/tests/personal-tokens-shell.case.tsx",
+    "apps/hub-web/tests/personal-tokens.case.tsx",
+    "apps/hub-web/tests/project-overview.case.tsx",
+    "apps/hub-web/tests/quick-start.case.tsx",
+    "apps/hub-web/tests/remote-client.case.ts",
+    "apps/hub-web/tests/remote-controller.case.tsx"
+  ],
+  "wiki": [],
+  "memory": [],
+  "truncated": [
+    {
+      "section": "affected",
+      "shown": 21,
+      "total": 82,
+      "command": "keryx gdgraph affected 'apps/hub-web/CONTRACTS.md' --depth 2 --data-dir '.metaproject/reviews/2026-12-08-review-flow-github-com-mrciphersmith-keryx-pull-1397/layers/graph'"
+    },
+    {
+      "section": "symbols",
+      "shown": 21,
+      "total": 54,
+      "command": "keryx gdgraph symbol '<name>' --data-dir '.metaproject/reviews/2026-12-08-review-flow-github-com-mrciphersmith-keryx-pull-1397/layers/graph'"
+    },
+    {
+      "section": "relatedTests",
+      "shown": 21,
+      "total": 47,
+      "command": "keryx test related 'apps/hub-web/CONTRACTS.md'"
+    }
+  ],
+  "unavailable": []
+}

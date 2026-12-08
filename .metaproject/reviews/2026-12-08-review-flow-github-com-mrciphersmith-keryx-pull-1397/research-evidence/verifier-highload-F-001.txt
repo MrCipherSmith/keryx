@@ -1,0 +1,56 @@
+STATUS: DONE
+
+```json keryx:verifications
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "1 finding, 0 executed, 1 site-checked, 0 unverifiable. F-001 (review-highload, major): the shape exists at both named sites and the installed query library behaves as the finding says; the visibility leg is reachable through the page, the delete leg is not (the page leaves the session view, which cancels the read). Nothing was run, so the interleaving itself is not observed.",
+  "verifications": [
+    {
+      "finding": "F-001",
+      "verdict": "confirmed",
+      "method": "site-check",
+      "evidence": "Sites read at head f8ed34b3c. apps/hub-web/src/features/session-library/hooks.ts:92 (sessionChanged) and :98 (sessionDeleted) call client.setQueryData on libraryKeys.session(...); the only invalidation after either is rereadList (hooks.ts:88, list key only). `keryx ctx rg -n --all \"cancelQueries\" apps/hub-web/src/features/session-library` -> 0 matches. Library, @tanstack/query-core 5.105.0 (package.json:3): queryClient.ts:315-317 setQueryData -> query.setData(data, { manual: true }); query.ts:961-976 the 'success' reducer resets fetchStatus to 'idle' only when !action.manual, and nothing in setData touches #retryer, so a running fetch stays alive; query.ts:869-880 that fetch then does `const data = await retryer.start()` ... `this.setData(data)` with no check of what was written meanwhile, so its answer replaces the manual write. queryClient.ts:535-548 with query.ts:714-716: invalidateQueries/refetchQueries default cancelRefetch true and cancel a running fetch of a query that has data, so an invalidation of the session key after the write would close the gap, as the finding says. Reachability of the visibility leg: owner-controls.tsx:61-69 the catch calls cache.reread(session.id) (hooks.ts:104-106, void invalidateQueries on the session key, not awaited) and finally sets busy to null; every control is gated on `busy !== null` only (owner-controls.tsx:113, 143, 154, 168, 179), none on the query's isFetching, so the owner can act again while that re-read is out. session-view.tsx:64 Retry is disabled by read.isFetching but OwnerControls at :76-78 render whenever read.data is live, so they are enabled during a Retry refetch after a background error; transcript.tsx:139 Reload calls hooks.ts:68-71, which invalidates the session key, again with controls enabled. Nothing reads the session again afterwards: App.tsx:151 staleTime 15000, refetchOnWindowFocus false, and hooks.ts:20 networkMode 'always' makes refetchOnReconnect default to false (queryClient.ts:1110-1112). Not reachable as written for the delete leg: owner-controls.tsx:88-90 calls onDeleted right after the write, view.tsx:26-30 navigates off the session, the last observer is removed, and because the query function reads `signal` (hooks.ts:50) query.ts:635-644 cancels the fetch with revert, restoring #revertState, which query.ts:974 set to the manually written tombstone. NOT executed: no test, build or script was run (the dispatch forbids it); the out-of-order arrival is derived from source, not observed."
+    }
+  ],
+  "stats": { "confirmed": 1, "refuted": 0, "unverifiable": 0, "not_checked": 0 }
+}
+```
+
+# Verification Report
+
+Verdict on F-001: **confirmed** (site-check), with the delete half not reachable through the page. Severity I would keep: **major**. A verifier cannot change severity or the finding's text; the narrowing below is prose for the orchestrator.
+
+## Method mix
+- execution: 0 (the dispatch allows no tests, builds or scripts)
+- site-check: 1
+- reasoning (capped to unverifiable): 0
+- not checked: 0
+
+## Confirmed
+[F-001] `sessionChanged` / `sessionDeleted` write with `setQueryData` and never cancel a running read of the same key.
+
+- **The sites exist.** `hooks.ts:92` and `hooks.ts:98` are the two writes; `rereadList` (`hooks.ts:88`) invalidates the list key only. A search for `cancelQueries` in the feature returns nothing.
+- **The library does what the finding says** (`@tanstack/query-core` 5.105.0):
+  - A manual write leaves the fetch running: `queryClient.ts:317` passes `manual: true`, and `query.ts:966-970` skips the `fetchStatus: 'idle'` reset for manual writes.
+  - The running fetch then writes its own answer unconditionally: `query.ts:869` and `query.ts:880`.
+  - `invalidateQueries` does cancel a running refetch by default: `queryClient.ts:541` and `query.ts:714-716`. The suggested fix is therefore sound.
+- **A person can reach it for visibility.** Three ways to have a read out while the controls are enabled:
+  - Lost reply: `owner-controls.tsx:62` starts the re-read without awaiting it, and `:69` releases `busy`. The controls check `busy` only (`:143`, `:154`, `:168`, `:179`).
+  - Retry: `session-view.tsx:64` disables only the Retry button; the owner controls at `:76-78` stay enabled whenever live data is held.
+  - Transcript reload: `transcript.tsx:139` calls `hooks.ts:68-71`, which invalidates the session key.
+- **Nothing corrects it afterwards.** `App.tsx:151` sets a 15 s stale time and no refetch on focus; `networkMode: "always"` (`hooks.ts:20`) turns off refetch on reconnect (`queryClient.ts:1110-1112`).
+
+## Narrowing (not a refutation)
+- **The delete leg does not hold through the page.** After a confirmed delete, `owner-controls.tsx:90` calls `onDeleted`, and `view.tsx:26-30` navigates off the session. Removing the last observer cancels the read with revert (`query.ts:635-644`), and the revert state is the tombstone just written (`query.ts:974`). The finding's "deleted session shows as live" outcome would need the late answer to land between the cache write and the unmount.
+- **The visibility window is narrow.** The re-read must be answered by the Hub before the second change is applied and arrive after that change's reply. The owner needs one click (to private) or two (to project, with the confirm step) inside that window. This is plausible on the degraded link that lost the first reply, which is the stated trigger, but it is not a common path.
+
+## Severity
+Major fits `## Severity (canonical)` (`review-orchestrator/SKILL.md:750-778`): the finding names a trigger and an outcome a user would call wrong (the page shows "Private" for a session the Hub shares). It is not one of the four blocker shapes: the Hub's stored and returned state is correct; only the browser's cached view is wrong.
+
+## Not verified
+- No test, build or script was run. The out-of-order arrival is derived from the feature code and the library source, not observed. An executed check would be a case in `apps/hub-web/tests/session-library.case.tsx` that holds the re-read open across a second confirmed change, run through `keryx review verify-run`.
+- The Hub side (`src/hub/session-sync/http.ts`, reads answered outside the mutation queue) was not read. The claim does not depend on it: the re-read is sent before the second change.
+- The test file was not read to confirm that no existing case covers the interleaving.
+
+Routing audit: graph_used: no (not-relevant, the files were named in the dispatch); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

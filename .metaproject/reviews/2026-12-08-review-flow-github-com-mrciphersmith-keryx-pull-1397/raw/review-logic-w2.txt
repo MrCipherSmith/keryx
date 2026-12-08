@@ -1,0 +1,155 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "slice-02 holds only records of flow 532 (seven dispatch files, flow.json, the resolved-context files, results T6, T9, T10, T12, T13). Every claim in them about the code that I could check against the head holds, apart from the ones already listed as known. No blocker or major. Two minor record defects and three info notes.",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T13.json",
+      "line": null,
+      "quote": "\"created_at\": \"2026-12-08T03:15:00Z\",",
+      "problem": "All seven dispatch files (T5, T6, T7, T9, T10, T12, T13) carry the same provenance.created_at, 2026-12-08T03:15:00Z, and flow.json contradicts it for each of them. T5, T6 and T7 were started at 03:12:29 to 03:12:30, before the stated creation time. T12 was added at 03:34:46, T9 started at 03:38:54, and T13 was added at 04:01:38. The T13 dispatch text quotes finding F-001 of results/T9.json, which could not exist at 03:15.",
+      "impact": "The creation time of a dispatch cannot be used to order it against the flow history or against the result it answers; anyone auditing the run from these records gets a wrong sequence.",
+      "suggested_fix": "Write the real creation time into each dispatch, or drop the field from these records if the tool that writes them does not know it.",
+      "evidence": "dispatch/T5.json, T6.json, T7.json, T9.json, T10.json, T12.json, T13.json: `\"created_at\": \"2026-12-08T03:15:00Z\"`. flow.json history: `\"at\": \"2026-12-08T03:12:29.581Z\" ... \"T5: started (attempt 1)\"`, `\"at\": \"2026-12-08T04:01:38.638Z\" ... \"task-added\" ... \"T13: ...\"`.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "flow-532-dispatch-created-at-constant",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T12.json",
+      "line": null,
+      "quote": "\"not_verified\": [\"bun scripts/build-hub-web.ts --check (bundle is rebuilt by the orchestrator)\"]",
+      "problem": "results/T12.json and results/T10.json are not in the shape their dispatches ask for (`\"schema\": \"subagent-result\"`). src/gdskills/contracts/subagent-result.schema.json requires contract_version, run_id, dispatch_id, acceptance, artifacts, findings, questions, errors, metrics and timestamp_utc, wants changed_files as objects with path and change, and refuses other top-level keys. Both files lack those fields, list changed_files as plain strings and add keys of their own (verification, not_verified, not_checked, notes, task, project_context_applied). The T12 dispatch assigns AC4 and AC10, and its result has no acceptance entry for either.",
+      "impact": "The record does not say, per criterion, whether T12 met AC4 and AC10; that is only in free text. A tool that validates or reads results by the schema rejects or skips these two files, while T6, T9 and T13 follow it.",
+      "suggested_fix": "Rewrite the two results in the subagent-result shape, with an acceptance entry for AC4 and AC10 in T12, or record in the journal that they were accepted in free form.",
+      "evidence": "dispatch/T12.json: `\"schema\": \"subagent-result\"`. src/gdskills/contracts/subagent-result.schema.json lines 6 to 21: `\"additionalProperties\": false, \"required\": [\"contract_version\", \"run_id\", \"dispatch_id\", \"status\", \"summary\", \"acceptance\", ...]`. results/T12.json has the keys status, summary, changed_files, verification, project_context_applied, not_verified only.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "flow-532-results-t10-t12-not-subagent-result",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+      "line": null,
+      "quote": "\"title\": \"Review of the full diff, fix round, independent delta review\",",
+      "problem": "The dependency lists of flow.json do not match the order the work needed. T11 (review) depends on T5, T6, T7 and T8 only, not on the browser run T9, the documentation T10 or the fix tasks T12 and T13. T9 depends on T6 only, while its dispatch tells the worker that the committed bundle is current, which is the output of T8. T13 has no dependency though it fixes a finding of T9.",
+      "impact": "None at the head: every task except T11 is done. The record would have let the review start before the browser run and both fixes.",
+      "suggested_fix": "Add T9, T10, T12 and T13 to the dependsOn of T11, and T8 to that of T9, when the tasks are added.",
+      "evidence": "flow.json, T11: `\"dependsOn\": [\"T5\", \"T6\", \"T7\", \"T8\"]`; T9: `\"dependsOn\": [\"T6\"]`; T12 and T13: `\"dependsOn\": []`. dispatch/T9.json: `src/hub/web-assets.generated.ts is current; do not rebuild it`.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "flow-532-dependson-gaps",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+      "line": null,
+      "quote": "\"Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.\",",
+      "problem": "All seven dispatch files point the worker at `rules/process/git-concurrency.mdc`. No file exists at that path at the head; the rule is `.metaproject/rules/process/git-concurrency.mdc`.",
+      "impact": "A worker that opens the path as written finds nothing. The two prohibitions are repeated in the same sentence, so the working rule still reached the worker.",
+      "suggested_fix": "Write the path with its `.metaproject/` prefix in the dispatch template.",
+      "evidence": "`git show HEAD:rules/process/git-concurrency.mdc` fails; `git show HEAD:.metaproject/rules/process/git-concurrency.mdc` succeeds. Every other path the seven dispatches name in files_to_read and context_refs exists at the head.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "flow-532-dispatch-dead-rule-path",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+      "line": null,
+      "quote": "No tests are needed for prose; if the repository has a docs check that can run locally in under two minutes, run it and report.",
+      "problem": "The T10 dispatch gives two instructions that cannot both be followed: the task says no tests are needed, and its constraints say `Tests first: write the tests, run them and record that they fail for the intended reason, then make them pass. Report the red and the green run in your result.` The T5 dispatch has the same pair: its task says the first run may already pass, its constraints demand a recorded red run.",
+      "impact": "The worker has to choose which sentence to obey. Both chose the task text and said so (results/T10.json: `tests-first not applicable to prose, per dispatch`), so nothing was lost here.",
+      "suggested_fix": "Leave the tests-first constraint out of dispatches whose intent is docs or a test of existing behaviour.",
+      "evidence": "dispatch/T10.json and dispatch/T5.json, last entry of constraints, against their task.description.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "flow-532-dispatch-tests-first-contradiction",
+      "location_class": "in-diff"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 3 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Parent ref: `docs/hub-session-sync`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`
+- Scope mode: supplied slice (slice-02, read in full); the diff was not rebuilt
+- Spec compliance gate: skipped for this slice. It holds flow records only, and no acceptance criterion is implemented in them.
+
+### Summary
+slice-02 is the record half of flow 532: seven dispatch files, flow.json, the resolved-context files and five worker results. I judged them as records and checked their claims about the code against the head. The claims hold; what I found is two defects of the records themselves and three notes.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 3
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+None detected in this slice.
+
+### Async & Concurrency
+None detected.
+
+### Error Handling
+None detected.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+- [F-002] minor: results T10 and T12 are not in the `subagent-result` shape their dispatches ask for; T12 has no acceptance entry for AC4 and AC10.
+
+### Edge Cases
+- [F-001] minor: every dispatch carries the same created_at, 03:15:00Z, which flow.json contradicts for all seven.
+- [F-003] info: dependsOn of T11 and T9 leaves out tasks they needed.
+- [F-004] info: the dispatches name `rules/process/git-concurrency.mdc`, a path that does not exist.
+- [F-005] info: T10 and T5 dispatches demand a red run and say none is needed.
+
+### Claims checked against the code and found true
+- results/T13.json: `networkMode: "always"` is spread into the three reads in `apps/hub-web/src/features/session-library/hooks.ts` and is set nowhere else under `apps/hub-web/src`; the visibility change and the delete are plain requests; the query client is at `apps/hub-web/src/app/App.tsx:149`.
+- results/T12.json: `ApiError` has a read-only optional `detail`; `readSession` takes the tombstone from the one 410 reply and checks its shape; there is no second request.
+- results/T6.json, decisions 5, 12 and 13: the re-read after a refused or unknown result, the 4xx and 5xx split, and `syncedSessionId` read only with `view=library` and dropped by `navigate()` on another tab.
+- results/T9.json: the `[role="status"]` rule is in `session-library.css`.
+- results/T10.json: specification section 7.2 exists.
+- Totals: 565 web tests in this round's test output, matching T13; 9 tests in `web-library.http.test.ts`.
+- flow.json `baseBranch`: `docs/hub-session-sync` points at the PR base commit.
+
+### Not verified
+- The per-file test counts in results/T13.json (45 and 27). A static count of test calls gave 41 and 27; the search pattern may miss a call split over lines, and no test was run (exec budget 0).
+- The browser runs, the mutation runs and the red runs the results describe, and the scratch-directory artefacts they list as existing.
+- The `sha256` and `bytes` values in the resolved-context files.
+- The journal, plan.md and tasks.md are outside slice-02; I read the journal for context only.
+
+### Suggested Patches
+None.
+
+### Routing audit
+- graph_used: not-relevant (the slice is flow records; no caller or dependency question came up)
+- wiki_used: not-relevant (no question of intent the records did not answer)
+- ctx_used: yes (`keryx ctx rg` for every search)
+- raw_rg_used: no. One raw `git show` and `git log` call was made with the escape marker, for path existence and the commit list.

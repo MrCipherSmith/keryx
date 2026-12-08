@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 56,
+  "droppedKey": "c4628d4dcca446b2",
+  "fileBytes": {
+    ".metaproject/flows/178-2026-08-19-external-agent-runtime/journal.md": 63480,
+    ".metaproject/flows/480-2026-11-01-implement-collaborative-hub-work-metadat/review-fixes/dispositions.json": 305290,
+    ".metaproject/flows/480-2026-11-01-implement-collaborative-hub-work-metadat/review-fixes/dispositions.md": 191892,
+    ".metaproject/flows/526-2026-12-06-hss-p2a-client-groundwork/plan.md": 2668,
+    ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/context.md": 3661,
+    ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/dispatch/T7.json": 11236,
+    ".metaproject/flows/530-2026-12-06-hub-session-sync-p6a-desktop-live-share-/description.md": 1884,
+    ".metaproject/flows/530-2026-12-06-hub-session-sync-p6a-desktop-live-share-/journal.md": 6734,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/canonical-findings.json": 129004,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/consolidated-findings.json": 160570,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/findings.json": 176141,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/raw/review-layout-w1.txt": 10573,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/report.md": 183177,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/research.json": 62399,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/scope.json": 296514,
+    ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/slices/slice-01.diff": 143568,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/blast-brief.txt": 14603,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/blast-radius.json": 155990,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/br.err": 4138,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/degradation-brief.txt": 10043,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/scope.json": 461727,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/slices/slice-01.diff": 107641,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/tests-list.txt": 3074,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/tests-to-run.json": 11368,
+    ".metaproject/reviews/2026-12-07-review-flow-branch/raw/delta-desktop-r2.txt": 9031,
+    ".metaproject/reviews/2026-12-07-review-flow-branch/raw/delta-desktop-r4.txt": 10645,
+    ".metaproject/reviews/2026-12-07-review-flow-branch/raw/review-architecture-w4.txt": 3611,
+    ".metaproject/reviews/2026-12-07-review-flow-branch/raw/review-frontend-w2.txt": 6622,
+    ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/scope.json": 1231536,
+    ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/slices/slice-07.diff": 83630,
+    "apps/hub-web/src/api/hooks.ts": 737,
+    "apps/hub-web/src/features/managed-work/amendments.tsx": 10561,
+    "apps/hub-web/src/features/managed-work/attempt-detail.tsx": 9496,
+    "apps/hub-web/src/features/managed-work/contribute.tsx": 23119,
+    "apps/hub-web/src/features/managed-work/create-flow.tsx": 3723,
+    "apps/hub-web/src/features/managed-work/decision-form.tsx": 5738,
+    "apps/hub-web/src/features/managed-work/native-selection.tsx": 6072,
+    "apps/hub-web/src/features/managed-work/observations.tsx": 4812,
+    "apps/hub-web/src/features/managed-work/quick-start.tsx": 6019,
+    "apps/hub-web/src/features/managed-work/revision-editor.tsx": 8995,
+    "apps/hub-web/src/features/managed-work/revision-review.tsx": 5539,
+    "apps/hub-web/src/features/managed-work/work-panels.tsx": 9324,
+    "apps/hub-web/src/features/project-deletion.tsx": 3976,
+    "apps/hub-web/src/features/project-overview.css": 7392,
+    "apps/hub-web/src/features/remote/chat-send.ts": 6330,
+    "apps/hub-web/src/features/remote/fork.tsx": 2976,
+    "apps/hub-web/src/features/remote/recovery.tsx": 6359,
+    "apps/hub-web/src/features/remote/runs.tsx": 8562,
+    "apps/hub-web/src/features/remote/session-run-context.tsx": 11684,
+    "apps/hub-web/src/features/remote/session-workspace.tsx": 20353,
+    "apps/hub-web/src/features/remote/settings.tsx": 12581,
+    "apps/hub-web/src/features/remote/use-run-timeline.ts": 1385,
+    "apps/hub-web/src/main.tsx": 341,
+    "apps/hub-web/src/styles.css": 22086,
+    "bench/rules-ab/suites/ui/diff/u02.diff": 8666,
+    "deploy/team-hub/Dockerfile.dockerignore": 1060
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        "apps/hub-web/src/features/managed-work/native-selection.tsx",
+        "apps/hub-web/src/features/managed-work/quick-start.tsx",
+        "apps/hub-web/src/features/project-deletion.tsx",
+        "apps/hub-web/src/features/project-overview.css",
+        "apps/hub-web/src/features/remote/chat-send.ts",
+        "apps/hub-web/src/styles.css",
+        ".metaproject/flows/178-2026-08-19-external-agent-runtime/journal.md"
+      ],
+      "bytes": 115355
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        ".metaproject/flows/480-2026-11-01-implement-collaborative-hub-work-metadat/review-fixes/dispositions.json"
+      ],
+      "bytes": 305290
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        ".metaproject/flows/480-2026-11-01-implement-collaborative-hub-work-metadat/review-fixes/dispositions.md"
+      ],
+      "bytes": 191892
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        ".metaproject/flows/526-2026-12-06-hss-p2a-client-groundwork/plan.md",
+        ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/context.md",
+        ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/dispatch/T7.json",
+        ".metaproject/flows/530-2026-12-06-hub-session-sync-p6a-desktop-live-share-/description.md",
+        ".metaproject/flows/530-2026-12-06-hub-session-sync-p6a-desktop-live-share-/journal.md"
+      ],
+      "bytes": 26183
+    },
+    {
+      "id": "chunk-005",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/canonical-findings.json"
+      ],
+      "bytes": 129004
+    },
+    {
+      "id": "chunk-006",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/consolidated-findings.json"
+      ],
+      "bytes": 160570
+    },
+    {
+      "id": "chunk-007",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/findings.json"
+      ],
+      "bytes": 176141
+    },
+    {
+      "id": "chunk-008",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/raw/review-layout-w1.txt"
+      ],
+      "bytes": 10573
+    },
+    {
+      "id": "chunk-009",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/report.md"
+      ],
+      "bytes": 183177
+    },
+    {
+      "id": "chunk-010",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/research.json"
+      ],
+      "bytes": 62399
+    },
+    {
+      "id": "chunk-011",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/scope.json"
+      ],
+      "bytes": 296514
+    },
+    {
+      "id": "chunk-012",
+      "files": [
+        ".metaproject/reviews/2026-11-04-review-flow-github-com-mrciphersmith-keryx-pull-1124/slices/slice-01.diff"
+      ],
+      "bytes": 143568
+    },
+    {
+      "id": "chunk-013",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/blast-brief.txt"
+      ],
+      "bytes": 14603
+    },
+    {
+      "id": "chunk-014",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/blast-radius.json"
+      ],
+      "bytes": 155990
+    },
+    {
+      "id": "chunk-015",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/br.err",
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/degradation-brief.txt"
+      ],
+      "bytes": 14181
+    },
+    {
+      "id": "chunk-016",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/scope.json"
+      ],
+      "bytes": 461727
+    },
+    {
+      "id": "chunk-017",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/slices/slice-01.diff",
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/tests-list.txt",
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/tests-to-run.json",
+        ".metaproject/reviews/2026-12-07-review-flow-branch/raw/delta-desktop-r2.txt",
+        ".metaproject/reviews/2026-12-07-review-flow-branch/raw/delta-desktop-r4.txt",
+        ".metaproject/reviews/2026-12-07-review-flow-branch/raw/review-architecture-w4.txt"
+      ],
+      "bytes": 145370
+    },
+    {
+      "id": "chunk-018",
+      "files": [
+        ".metaproject/reviews/2026-12-07-review-flow-branch/raw/review-frontend-w2.txt"
+      ],
+      "bytes": 6622
+    },
+    {
+      "id": "chunk-019",
+      "files": [
+        ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/scope.json"
+      ],
+      "bytes": 1231536
+    },
+    {
+      "id": "chunk-020",
+      "files": [
+        ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/slices/slice-07.diff",
+        "apps/hub-web/src/api/hooks.ts",
+        "apps/hub-web/src/main.tsx",
+        "bench/rules-ab/suites/ui/diff/u02.diff",
+        "deploy/team-hub/Dockerfile.dockerignore",
+        "apps/hub-web/src/features/managed-work/revision-review.tsx",
+        "apps/hub-web/src/features/managed-work/work-panels.tsx",
+        "apps/hub-web/src/features/remote/settings.tsx",
+        "apps/hub-web/src/features/managed-work/contribute.tsx"
+      ],
+      "bytes": 144997
+    },
+    {
+      "id": "chunk-021",
+      "files": [
+        "apps/hub-web/src/features/managed-work/amendments.tsx",
+        "apps/hub-web/src/features/managed-work/revision-editor.tsx",
+        "apps/hub-web/src/features/remote/recovery.tsx",
+        "apps/hub-web/src/features/managed-work/attempt-detail.tsx",
+        "apps/hub-web/src/features/managed-work/observations.tsx",
+        "apps/hub-web/src/features/remote/runs.tsx",
+        "apps/hub-web/src/features/remote/session-run-context.tsx",
+        "apps/hub-web/src/features/remote/session-workspace.tsx",
+        "apps/hub-web/src/features/remote/use-run-timeline.ts",
+        "apps/hub-web/src/features/managed-work/create-flow.tsx",
+        "apps/hub-web/src/features/managed-work/decision-form.tsx",
+        "apps/hub-web/src/features/remote/fork.tsx"
+      ],
+      "bytes": 94644
+    }
+  ]
+}

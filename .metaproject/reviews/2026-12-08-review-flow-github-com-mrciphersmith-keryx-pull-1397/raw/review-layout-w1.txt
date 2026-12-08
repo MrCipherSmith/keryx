@@ -1,0 +1,96 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-layout",
+  "summary": "slice-03 read in full (the session-library feature, its stylesheet, the tab wiring and the two catalogs). The supplied browser measurements (Chrome 158, real Hub, head f8ed34b3c) show no sideways scroll on any of the 14 library screens in any of the four cells (scrollWidth equals clientWidth: 375/375, 320/320, 375/375, 1366/1366), and in the three phone cells every library control is at least 44 px high and at least 55.88 px wide. The fixture carries the worst-case content for wrapping: a 658-character unbroken token in a user and an assistant line, a path of about 356 characters in a tool call, a minified tool output of about 846 characters (apps/hub-web/tests/browser-support.mjs, LIBRARY_TEXT), and two titles with an unbroken identifier wider than a phone screen. No measured defect, so no blocker, major or minor. Two info findings name what was not measured: the Russian catalog at 320 px, and the library states the browser run never reaches. I ran no measurement myself (exec budget 0); every number below comes from layout-measurements.json.",
+  "findings": [
+    {
+      "id": "LY-001",
+      "severity": "info",
+      "file": "apps/hub-web/src/i18n/library.ru.ts",
+      "line": null,
+      "quote": "showMoreLines: \"Показать следующие строки\",",
+      "problem": "Unverified: the worst real case of this page, the longest catalog at the narrowest supported width, was not measured. The run has the cells en-375, en-320, ru-375 and en-desktop; there is no ru-320 cell. The Russian labels of the library's buttons are longer than the English ones (\"Показать следующие строки\" 25 characters against \"Show more lines\" 15; \"Подтвердить удаление\" against \"Confirm delete\"; \"Загрузить историю заново\" against \"Reload the transcript\"; \"Назад к библиотеке сессий\" against \"Back to the session library\"), and `.hub-button` is an inline-flex box with no wrapping rule of its own in this feature.",
+      "impact": "Rule 2 and Rule 3 of layout-rendering.mdc ask for 320 px with the longest real translation. Nothing measured says the Russian page clips or scrolls sideways at 320 px, and nothing measured says it does not. Reading the stylesheet, the button rows wrap (`.session-library-choice, .session-library-actions { flex-wrap: wrap }`, `.session-library-more { flex-wrap: wrap }`) and the inner width at 320 px is 258 px (measured fold width in en-320), which the longest Russian button should fit; that is reasoning, not a measurement.",
+      "suggested_fix": "Add the cell to the checked set and record it: `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=ru-320`. The script already accepts any `<language>-<size>` pair, so no code change is needed. If it passes, list ru-320 among the cells in apps/hub-web/README.md and the PR's \"Browser run\" line.",
+      "evidence": "layout-measurements.json, cells[].cell = [\"en-375\", \"en-320\", \"ru-375\", \"en-desktop\"]. Measured where both exist: library-share-confirmation smallest control 64.48 px (en-375, en-320) against 68.69 px (ru-375); library-offline smallest control 55.88 px (en) against 89.19 px (ru-375); library-other-persons-session 196.25 px (en) against 209.95 px (ru-375). Session row at en-320: 262 x 88 px; tool call fold at en-320: 258 x 44 px. No ru row exists at 320 px.",
+      "confidence": "high",
+      "reviewer": "review-layout",
+      "dedupe_key": "session-library:ru-320-not-measured",
+      "blocking_merge": false,
+      "location_class": "pr-process",
+      "publication": "finding"
+    },
+    {
+      "id": "LY-002",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/session-library/session-library.css",
+      "line": null,
+      "quote": ".session-library-more > p {\n  min-width: 0;\n  flex: 1 1 14rem;\n}",
+      "problem": "Unverified: several rendered states of the library have boxes of their own and were never on screen in the browser run, so their geometry at 320 px and 375 px is not measured. (a) The failed-next-page row: `.session-library-more` with a button and a `flex: 1 1 14rem` alert paragraph beside it, in the list and in the transcript. (b) The re-uploaded-session row: the `generationChanged` paragraph, the \"Reload the transcript\" button and \"Show more lines\" in one `.session-library-more`. (c) The owner-control failures: `.session-library-error` under the visibility choice and under delete, with the `uncertain` sentence appended. (d) The shared-token notice above the list, and the list's own \"Show more\" (the fixture has 5 sessions, the page size is 50). (e) The 404, 410 and upload-incomplete notices of an open session, and an open session, transcript page, visibility change or delete while offline.",
+      "impact": "AC9 (no horizontal scroll and touch-size controls at 375 px and 320 px) is shown for the screens the run reaches, not for these. The PR's own \"Not verified\" list names (d) and the offline part of (e); it does not name (a), (b), (c) or the 404/410/upload-incomplete notices. By the stylesheet each of these wraps (`overflow-wrap: anywhere` on `.session-library-error`, `.session-library-more > [role=\"alert\"]` and `.session-library-confirm`; `min-width: 0` on the paragraph; `flex-wrap: wrap` on the row), so I expect no overflow; that expectation is not a measurement.",
+      "suggested_fix": "Either extend steps 11-17 of apps/hub-web/tests/mobile-pwa.e2e.mjs to reach these states and call `libraryScreen(...)` on each (a refused visibility change and a refused delete through route interception; a failed archive page the same way; a seeded list of more than 50 sessions; a shared-token sign-in), or add (a), (b), (c) and the 404/410/upload-incomplete notices to the PR's \"Not verified\" list so the gap is on record.",
+      "evidence": "layout-measurements.json, keys of cells[].measured.library: library-list, library-session-opened, library-transcript, library-transcript-folds-open, library-transcript-end, library-share-confirmation, library-session-shared, library-list-after-sharing, library-list-private-again, library-delete-confirmation, library-list-after-delete, library-other-persons-session, library-offline, library-online-again. None of them is a failed-next-page, re-uploaded, refused-change, shared-token, 404, 410 or upload-incomplete screen. apps/hub-web/tests/mobile-pwa.e2e.mjs calls `libraryScreen` only for those 14 names.",
+      "confidence": "high",
+      "reviewer": "review-layout",
+      "dedupe_key": "session-library:states-not-measured",
+      "blocking_merge": false,
+      "location_class": "pr-process",
+      "publication": "finding"
+    }
+  ],
+  "slices": ["slice-03"],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 }
+}
+```
+
+## Summary
+
+No measured layout defect in slice-03. Two `info` findings, both about what was not measured.
+
+### Measurements read (layout-measurements.json; Chrome 158, real Hub, head f8ed34b3c)
+
+Command: `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-375,en-320,ru-375,en-desktop`. All four cells passed.
+
+```
+cell        viewport   scrollWidth/clientWidth (all 14 library screens)   smallest control (w x h)
+en-375      375x812    375 / 375                                          55.88 x 44
+en-320      320x568    320 / 320                                          55.88 x 44
+ru-375      375x812    375 / 375                                          68.69 x 44
+en-desktop  1366 wide  1366 / 1366                                        55.88 x 25 (no touch floor on desktop)
+```
+
+```
+element                         en-375       en-320       ru-375       en-desktop
+session row button              317 x 67     262 x 88     317 x 67     698.23 x 25
+tool call fold summary          313 x 44     258 x 44     313 x 44     700 x 26
+share confirmation, smallest    64.48 x 44   64.48 x 44   68.69 x 44   64.48 x 26
+delete confirmation, smallest   64.48 x 44   64.48 x 44   68.69 x 44   64.48 x 32
+offline Retry                   55.88 x 44   55.88 x 44   89.19 x 44   55.88 x 32
+```
+
+The row button growing from 67 px to 88 px tall between 375 px and 320 px is the long title wrapping to one more line, which is the intended behaviour for a title with an unbroken identifier.
+
+### Checked against the stylesheet and found consistent with the numbers
+
+- Unbroken text: `overflow-wrap: anywhere` with `min-width: 0` on the row title, the facts, the heading, the status line, the confirmation, the fold summary and the fold body; `.session-message` is `24px minmax(0, 1fr)`, so the message column can shrink.
+- The phone rule `.session-library-open { min-width: 44px }` replaces the `min-width: 0` of the base rule; the button still shrinks to its wrapped content (measured 262 px in a 262 px row at 320 px).
+- `.session-library-transcript .session-transcript-body { max-height: none; overflow: visible }` removes the inner scroller of the live transcript, so the page is the only vertical scroller; the fold body keeps its own (`max-height: 24rem; overflow: auto`), which is the two-dimensional-content exception.
+- Markdown in assistant lines: images are replaced by their alt text, tables are `display: block; overflow: auto`, code blocks get `max-width: 100%; overflow-x: auto`.
+- The empty status region is `empty:sr-only`, so it takes no row and no gap in the grid of the owner's controls.
+- Direction: the new stylesheet uses logical properties only (`border-block-*`, `padding-inline`, `margin-block-start`, `text-align: start`). The application ships English and Russian only, so no right-to-left host exists to measure.
+
+### Not verified
+
+- I ran no browser and no probe: the dispatch is read-only with an exec budget of 0. Every number is the orchestrator's.
+- Russian at 320 px (LY-001).
+- The states listed in LY-002.
+- The run's sideways-scroll check on library screens is `document.documentElement.scrollWidth <= clientWidth` plus control sizes; it does not look for text clipped inside a box. I found no `overflow: hidden` or `truncate` on a library element in the slice, so nothing there can clip silently, but that is a reading of the stylesheet.
+
+Routing audit: graph_used: no (not-relevant, the slice and three named stylesheets were enough); wiki_used: no (not-relevant, a rendered-geometry question); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

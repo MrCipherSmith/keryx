@@ -1,0 +1,84 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "slice-05 holds no component or store source: it is apps/hub-web/tests/session-library.case.tsx, the session sync guide, three requirements documents and two Hub test files. Read against the feature source it exercises (view.tsx, list.tsx, session-view.tsx, owner-controls.tsx, hooks.ts, api.ts, transcript.tsx, navigation.ts, library.en.ts). No blocker and no major. One minor in the test file (one Response object answers two requests) and one info question (focus return is pinned for the page's Back button only, not for the browser's). The frontend claims of the guide and of specification 7.2 that I checked match the code. The application has no MobX, so the MobX laws have nothing to apply to; the Hub-side tests are outside this lens and were read but not judged.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "line": null,
+      "quote": "await act(async () => gate.release(reply({ session: mine })));",
+      "problem": "In the test \"the controls are absent while the session is loading\" the intercept is `hub.intercept = () => gate.promise` for every request and is never narrowed or removed, and the gate is released with one Response object. The session read consumes that Response. Once the session is live, LibraryTranscript mounts and its archive request receives the same, already-read Response (whose body is also session-shaped, not an archive page).",
+      "impact": "No wrong product behaviour: the test passes because it asserts only on the controls. The cost is for the next editor: the transcript of this test ends in a failed or malformed read that nobody intended, so an assertion added later in this test about the transcript, an alert or console output fails for a reason that is not in the code under test. The sibling tests avoid it by filtering the intercept on the request (`call.url.includes(\"cursor=\")`, `call.method === \"POST\"`).",
+      "suggested_fix": "Gate only the session read, as the sibling tests do: `hub.intercept = (call) => (/synced-sessions\\/s-mine$/.test(call.url) ? gate.promise : undefined)`, or set `hub.intercept = undefined` before releasing the gate.",
+      "evidence": "apps/hub-web/tests/session-library-support.tsx: the fetch mock returns `(await hub.intercept?.(call)) ?? answer(call)`, so every call gets the gate's Response; `deferred()` resolves one Response. apps/hub-web/src/api/client.ts:97 reads the reply with `await response.json()`. apps/hub-web/src/features/session-library/session-view.tsx:79 mounts `<LibraryTranscript>` only when the session is live, and hooks.ts `useSessionArchive` then requests the archive. Read, not run (exec budget 0): what the second `json()` on a consumed Response produces in this runner was not observed.",
+      "confidence": "medium",
+      "reviewer": "review-frontend",
+      "dedupe_key": "session-library.case:controls-absent-while-loading:shared-response",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "line": null,
+      "quote": "test(\"opening a row puts the session id into the location, and going back returns focus to that row\", async () => {",
+      "problem": "The focus return to the opened row is pinned only for the page's own \"Back to the session library\" button. Opening a row pushes a history entry, so the browser's Back also returns to the list, and on that path the row is not focused: view.tsx sets `setListFocus(null)` in `onOpen` and sets `{ row: openId }` only inside `onBack`, which the popstate path never calls. Is focus return on the browser's Back intended? The site is view.tsx, outside this slice, and no requirement I read states it either way.",
+      "impact": "None claimed. A keyboard or screen-reader user who leaves an open session with the browser's Back lands with focus on the document body instead of the row; whether that is a defect depends on an intent the package does not state.",
+      "suggested_fix": "If it is intended to hold for both paths: record the opened row in `onOpen` (`setListFocus({ row: sessionId })`) instead of in `onBack`, and add a case that leaves through the location rather than the button.",
+      "evidence": "apps/hub-web/src/features/session-library/view.tsx:21-25 (`onBack` sets `setListFocus({ row: openId })`) and :38-42 (`onOpen` sets `setListFocus(null)`); apps/hub-web/src/app/navigation.ts:82 `window.addEventListener(\"popstate\", emit)` and :122 `pushState`; list.tsx:27-29 focuses only when `initialFocus` is set. Read, not run.",
+      "confidence": "medium",
+      "reviewer": "review-frontend",
+      "dedupe_key": "session-library:list-focus-on-browser-back",
+      "location_class": "in-diff",
+      "publication": "question"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+## Frontend Review
+
+### Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, supplied slice (slice-05), read in full
+- Changed files in the slice: 7 (1 web test file, 4 documents, 2 Hub test files)
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 1
+- Info: 1
+
+### Findings
+- **F-001 (minor)** `apps/hub-web/tests/session-library.case.tsx`, test "the controls are absent while the session is loading": the unfiltered intercept hands one already-read Response to the archive request that follows the session read. The test still passes; the transcript in it ends in an unintended failed read. Fix: gate only the session read.
+- **F-002 (info, question)** same file, test "opening a row puts the session id into the location…": focus return to the row is pinned for the page's Back button only; with the browser's Back, `view.tsx` has `listFocus` null and nothing is focused. Intended?
+
+### Clean areas (checked, nothing to report)
+- Guide and specification 7.2 against the frontend code: page sizes 50 and 200 (`api.ts`), address `?project=&view=library&synced=` (`navigation.ts` reads `synced` only on the `library` view of a project), owner-only controls (`session-view.tsx`: `live.ownerId === principal.id`), share asks and "Only me" is immediate (`owner-controls.tsx` `choose`), the deleted notice by owner or retention (`DeletedNotice`, `tombstoneOf`), the shared sign-in sentence (`list.tsx`), "signing out drops what the tab holds" (`App.tsx:691-692` `cancelQueries` and `clear`; query keys start with `scopeKey`).
+- Mock lifetime in the test file: `vitest.config.ts` sets `restoreMocks: true`, so the `console.error` and `fetch` spies do not leak between tests; `afterEach(restoreConnection)` resets the query library's online state.
+- The texts test: both catalogs compared for keys, non-empty values and interpolation variables; the error codes it lists all exist in `library.en.ts`.
+
+### Not covered, and why
+- MobX laws (observer, actions, stores, `public` members): the Hub web application uses React Query and component state, no MobX; nothing to apply.
+- Frontend law 3 (API call in a component) concerns `owner-controls.tsx`, which is not in this slice; not reported from here.
+- `src/hub/data-access-statement.test.ts` and `src/hub/session-sync/web-library.http.test.ts` are Hub-side tests: read in full, outside this lens, not judged.
+- `.metaproject/rules/stacks/react/code-style-patterns.mdc`, the MobX and Storybook rules named by the contract do not exist in this checkout (only `stacks/ts-js-node`); `.metaproject/rules/project/activity/review.mdc` is absent, so `.metaproject/rules/activity/review.mdc` was used.
+- Nothing was run (exec budget 0): both findings rest on reading the code, not on an observed run. The payload's layers block had no affected files, wiki pages or memory entries.
+
+### Routing audit
+- graph_used: no (not-relevant: the slice's files and the feature directory were named by the payload; the payload's layers block was read)
+- wiki_used: no (not-relevant: payload wiki layer empty; intent came from the PR context and the documents in the slice)
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx read`)
+- raw_rg_used: no

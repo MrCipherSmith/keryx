@@ -1,0 +1,101 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice-03 (web application sources of the session library, navigation, API client, i18n, CONTRACTS.md, README.md) read in full. The feature is layered the way the rest of apps/hub-web is: api.ts does I/O, hooks.ts owns the query cache, components render, and the dependency direction is feature -> app/api/components/i18n, never the reverse. App.tsx reaches the feature only through a lazy import of its view. No blocker and no major. One minor: the new feature is the first code outside features/remote that imports that feature's internal files (a component and its whole stylesheet) and then overrides its class names. One info: the route builders of the sync contract are restated by hand in the browser code, with a correct stated reason and no unit-level pin.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "line": null,
+      "quote": "import { ChatTranscript, type ChatTranscriptEntry } from \"../remote/session-transcript\";\nimport \"../remote/session-workspace.css\";",
+      "problem": "The session-library feature imports two internal files of the remote feature instead of its public surface. The public surface of remote is apps/hub-web/src/features/remote.tsx, which exports only MachinesView, SessionsView and RunsView; ChatTranscript is not exported there. The feature also loads remote's whole stylesheet (session-workspace.css) and its own stylesheet then overrides remote's class names: session-library.css has `.session-library-transcript .session-transcript-body { max-height: none; min-height: 0; overflow: visible; }` and `.session-library-transcript .session-message-content`. The markup in transcript.tsx is written against remote's classes (`session-message`, `session-avatar`, `session-message-header`, `session-message-content`, `session-transcript`, `session-transcript-header`). This is the condition `Another module's internal files imported instead of its index exports` of .metaproject/rules/core/clean-architecture.mdc, and it sits beside the CONTRACTS.md sentence that feature-local styles `must use a feature-specific class prefix`.",
+      "impact": "No defect today; the cost lands on the next editor of features/remote. A rename or a layout change of `.session-transcript-body` or `.session-message*` in session-workspace.css, made for the live session workspace, silently changes or breaks the library transcript (for example the override that removes the inner scroller stops matching and a long history gets a second scroll box on a phone), and nothing in features/remote says a second feature depends on these names. ChatTranscript is also session-specific inside: its runtime rejects a submit with `Submit through the Hub session composer`, a sentence about a composer the library does not have.",
+      "suggested_fix": "Give the shared part an owner both features may import. Move ChatTranscript and ChatTranscriptEntry (lines 12-52 of features/remote/session-transcript.tsx, which need nothing from session-timeline) to a shared module such as src/components/chat-transcript.tsx, and move the transcript rules it needs (`.session-transcript*`, `.session-thread`, `.session-message*`, `.session-avatar`) from session-workspace.css to a stylesheet that module imports; give the viewport a prop or a modifier class for `the page scrolls, not the box` instead of overriding it from session-library.css. Re-exporting ChatTranscript from features/remote.tsx would remove the internal path but would pull the lazy remote chunk into the library chunk, so the shared module is the better place.",
+      "evidence": "Enumerated with `keryx ctx rg \"features/remote/|\\.\\./remote/\" apps/hub-web/src`: 2 matches, both in apps/hub-web/src/features/session-library/transcript.tsx (lines 7 and 8), reported complete. Before this change no file outside features/remote imported from inside it; App.tsx imports `../features/remote` (the facade). features/remote.tsx read at head: three export lines, none of them ChatTranscript. `keryx ctx rg \"session-workspace.css|session-transcript-body|session-message-content\" apps/hub-web/src --all`: the stylesheet is imported by remote/live-shells.tsx, remote/session-workspace.tsx and, new, session-library/transcript.tsx; `.session-transcript-body` is set by remote/session-transcript.tsx line 45 and overridden at session-library.css line 139. The frontend layer rule the skill names (.metaproject/rules/stacks/react/code-style-patterns.mdc) does not exist in this project (rules/stacks holds only ts-js-node), so the rating comes from the skill's row `Cross-module coupling: minor` and the clean-architecture.mdc Review severities row; no concrete defect is named, so it is not major.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "session-library-imports-remote-internals",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/hub-web/src/features/session-library/transcript.tsx:7",
+          "apps/hub-web/src/features/session-library/transcript.tsx:8",
+          "apps/hub-web/src/features/session-library/session-library.css:139",
+          "apps/hub-web/src/features/session-library/session-library.css:147"
+        ],
+        "enumeration_method": "keryx ctx rg \"features/remote/|\\.\\./remote/\" apps/hub-web/src (2 matches, complete) for the imports; keryx ctx rg \"session-workspace.css|session-transcript-body|session-message-content\" apps/hub-web/src --all for the class-name overrides outside features/remote"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "line": null,
+      "quote": "const collectionPath = (projectId: string) => \"/projects/\" + encodeURIComponent(projectId) + \"/synced-sessions\";",
+      "problem": "The route builders of src/hub/session-sync/contract.ts (syncedSessionsPath, syncedSessionPath, syncedSessionVisibilityPath, syncedSessionArchivePath, lines 337-360) are restated by hand in the browser code, and a third time as a regular expression in the fake Hub of the web tests (apps/hub-web/tests/session-library-support.tsx line 96). The reason given in the comment and in CONTRACTS.md is correct: contract.ts line 1 is `import { createHash } from \"node:crypto\"`, so the browser bundle can take only its types. The builders themselves use only `encodeURIComponent` and `HUB_API_PREFIX`; the one user of createHash is `sha256Hex` at line 368.",
+      "impact": "None today. If a route of the contract changes, the web client and its fake Hub keep agreeing with each other and the unit suite stays green; only apps/hub-web/tests/mobile-pwa.e2e.mjs, which check:hub-web does not run, meets the real Hub. A deliberate choice with a sound reason, so no change is asked for in this pull request.",
+      "suggested_fix": "When the contract is next touched: move the route builders and HUB_API_PREFIX to a module with no node import (for example src/hub/session-sync/routes.ts, re-exported from contract.ts) and import them in api.ts as values, the way features/managed-work/quick-contract.ts takes QUICK_MODES from src/hub/work/quick-modes. Or add one case that compares api.ts's paths with the contract's builders.",
+      "evidence": "keryx ctx rg over src/hub/session-sync/contract.ts: `createHash` at lines 1 and 368 only; `HUB_API_PREFIX = \"/hub/v1\"` at 326, `const segment = ... encodeURIComponent(value)` at 328. keryx ctx rg \"contract|synced-sessions|hub/v1\" apps/hub-web/tests/session-library-support.tsx: a type import from the contract at line 8 and the literal route regex at line 96; no test compares the mirrored paths with the contract's builders. Precedent for a value import from src into the web bundle: apps/hub-web/src/features/managed-work/quick-contract.ts line 7.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "dedupe_key": "session-library-route-builders-mirrored",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "finding"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Parent ref: `main`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: supplied slice (slice-03), diff mode
+- Stack detected: React with TanStack Query (no MobX, no NestJS in this slice)
+
+### Summary
+The session library is a self-contained feature folder with I/O in `api.ts`, cache ownership in `hooks.ts` and rendering in the components; the application shell reaches it through one lazy import, and the shared client gained only an optional `detail` field. The one structural cost is that the feature takes its transcript shell and styles from inside `features/remote`. The hand-written mirror of the route builders is deliberate and its reason holds.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 1  |  info: 1
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+None detected. `src/app` and `src/api` do not import the feature's internals except the lazy view import in `App.tsx`; the feature imports `src/hub/session-sync/contract` as types only (every such import in the slice is `import type`).
+
+### Module Boundary Violations
+- [F-001] minor: `session-library/transcript.tsx` imports `../remote/session-transcript` and `../remote/session-workspace.css`, and `session-library.css` overrides remote's class names. First import of remote internals from outside that feature.
+- [F-002] info: route builders of the sync contract restated in `session-library/api.ts`; deliberate, reason correct, no unit-level pin.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A: neither detected in this slice.
+
+### Not verified
+- Nothing was run (exec budget 0): no build, no tests. Findings rest on the slice and on files read at the head.
+- The frontend layer rule the skill refers to, `.metaproject/rules/stacks/react/code-style-patterns.mdc`, is absent in this project, and so is `.metaproject/rules/project/activity/review.mdc`; `.metaproject/rules/activity/review.mdc` and `core/clean-architecture.mdc` were read instead. Placement of derivation inside components (for example the generation filter in `transcript.tsx`) was therefore not rated.
+- Whether the shared transcript markup could be split without changing the live session workspace was not tried; the suggested fix of F-001 is a direction, not a tested patch.
+- The graph layer was used only as supplied in the payload; no `keryx gdgraph` query was run. The wiki and memory layers of the payload were empty.
+
+Routing audit: graph_used: payload layers only; wiki_used: no (payload wiki empty, not relevant to a boundary check); ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no.

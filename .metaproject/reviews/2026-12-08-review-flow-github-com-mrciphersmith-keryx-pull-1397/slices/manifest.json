@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "maxBytes": 150000,
+  "waveBytes": 150000,
+  "source": "diff",
+  "slices": [
+    {
+      "id": "slice-01",
+      "path": "slice-01.diff",
+      "bytes": 36006,
+      "contentHash": "c4d1fe014ea6c8bf671c804045f1f45298447e97349d817bf0f0fb8d3becbb10",
+      "files": [
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/description.md",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/tasks.md"
+      ],
+      "domain": ".metaproject [docs]",
+      "split": "domain",
+      "roles": [
+        "review-logic",
+        "review-style"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-02",
+      "path": "slice-02.diff",
+      "bytes": 144681,
+      "contentHash": "2deb9167a3ff36b0131061405256f8079b9d14006f0afa4ac676362e85a2abbc",
+      "files": [
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T12.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T13.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T5.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T6.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T7.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T9.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T10.implement.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T12.implement.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T7.implement.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T10.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T12.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T13.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T5.test.json",
+        ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T9.test.json"
+      ],
+      "domain": ".metaproject, .metaproject [test]",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T12.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T13.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T5.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T6.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T7.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T9.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T10.implement.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T12.implement.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T7.implement.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T10.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T12.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T13.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+          "risk class auth/permissions: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json"
+        ]
+      }
+    },
+    {
+      "id": "slice-03",
+      "path": "slice-03.diff",
+      "bytes": 108065,
+      "contentHash": "b1da0bf7cc65cea9fcaffd00a9fd39d8680ea6f1d74105c7fea35d9b26c30477",
+      "files": [
+        "apps/hub-web/CONTRACTS.md",
+        "apps/hub-web/README.md",
+        "apps/hub-web/src/api/client.ts",
+        "apps/hub-web/src/app/App.tsx",
+        "apps/hub-web/src/app/data-access.tsx",
+        "apps/hub-web/src/app/navigation.ts",
+        "apps/hub-web/src/features/session-library/api.ts",
+        "apps/hub-web/src/features/session-library/facts.tsx",
+        "apps/hub-web/src/features/session-library/hooks.ts",
+        "apps/hub-web/src/features/session-library/list.tsx",
+        "apps/hub-web/src/features/session-library/owner-controls.tsx",
+        "apps/hub-web/src/features/session-library/session-library.css",
+        "apps/hub-web/src/features/session-library/session-view.tsx",
+        "apps/hub-web/src/features/session-library/transcript-model.ts",
+        "apps/hub-web/src/features/session-library/transcript.tsx",
+        "apps/hub-web/src/features/session-library/view.tsx",
+        "apps/hub-web/src/i18n/common.en.ts",
+        "apps/hub-web/src/i18n/common.ru.ts",
+        "apps/hub-web/src/i18n/index.ts",
+        "apps/hub-web/src/i18n/library.en.ts",
+        "apps/hub-web/src/i18n/library.ru.ts"
+      ],
+      "domain": "apps [docs], apps",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-layout",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-ui-ux"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/api.ts",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/facts.tsx",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/hooks.ts",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/list.tsx",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/owner-controls.tsx",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/session-library.css",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/session-view.tsx",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/transcript-model.ts",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/transcript.tsx",
+          "risk class auth/permissions: apps/hub-web/src/features/session-library/view.tsx",
+          "source code: apps/hub-web/src/api/client.ts, apps/hub-web/src/app/App.tsx, apps/hub-web/src/app/data-access.tsx (+15)"
+        ]
+      }
+    },
+    {
+      "id": "slice-04",
+      "path": "slice-04.diff",
+      "bytes": 129505,
+      "contentHash": "31f989abbbb26f57257c1aaf31586da8e067f502aec27d5ec4cc5316354e15c2",
+      "files": [
+        "apps/hub-web/tests/browser-support.mjs",
+        "apps/hub-web/tests/client.case.ts",
+        "apps/hub-web/tests/data-access.case.tsx",
+        "apps/hub-web/tests/localization.case.ts",
+        "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+        "apps/hub-web/tests/navigation.case.tsx",
+        "apps/hub-web/tests/session-library-storage.case.tsx",
+        "apps/hub-web/tests/session-library-support.tsx",
+        "apps/hub-web/tests/session-library-transcript.case.tsx"
+      ],
+      "domain": "apps [test]",
+      "split": "file",
+      "roles": [
+        "review-architecture",
+        "review-frontend",
+        "review-logic",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-05",
+      "path": "slice-05.diff",
+      "bytes": 107261,
+      "contentHash": "4d1583341a513adb8133a6588677ae838ffd40858ead6edd37f36b9b98cac0f2",
+      "files": [
+        "apps/hub-web/tests/session-library.case.tsx",
+        "docs/docs/guides/team-hub-session-sync.md",
+        "docs/requirements/hub-session-sync/README.md",
+        "docs/requirements/hub-session-sync/implementation-plan.md",
+        "docs/requirements/hub-session-sync/specification.md",
+        "src/hub/data-access-statement.test.ts",
+        "src/hub/session-sync/web-library.http.test.ts"
+      ],
+      "domain": "apps [test], docs [docs], src/hub [test]",
+      "split": "file",
+      "roles": [
+        "review-frontend",
+        "review-logic",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    }
+  ],
+  "omissions": [
+    {
+      "path": "src/hub/web-assets.generated.ts",
+      "reason": "generated",
+      "detail": "generated: filename ends with \".generated.ts\"",
+      "bytes": 0
+    }
+  ],
+  "totals": {
+    "slices": 5,
+    "bytes": 525518,
+    "files": 63,
+    "omittedFiles": 1,
+    "omittedBytes": 0,
+    "droppedBlocks": 0
+  },
+  "host": "claude-code"
+}

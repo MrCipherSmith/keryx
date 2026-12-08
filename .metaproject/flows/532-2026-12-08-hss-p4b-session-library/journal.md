@@ -90,3 +90,34 @@ The parent session reported that phase P2b (pull request 1396) is merged into `d
 - T9 closes with this: its step 17 now passes.
 - 2026-12-08T04:11:23.376Z - task-done: T13: Fix: opened offline, the library shows the connection error with Retry instead of loading forever
 - 2026-12-08T04:11:23.704Z - task-done: T9: Browser run of the library at 375 px and 320 px
+- 2026-12-08T04:49:42.952Z - task-added: T14: Fix round 1 (web): confirmed change wins over an older read; a session refused with 404 leaves the page and the cache; focus on browser Back; UI minors; surviving mutants
+- 2026-12-08T04:49:43.274Z - task-added: T15: Fix round 1 (Hub tests, browser fixture, delivery state): each test sends what its title claims; AC-32 not proven in P4b; web part of AC-26, status sentence owned by P3
+- 2026-12-08T04:49:43.582Z - task-attempt: T11: started (attempt 1) — review round 1 of PR 1397: 32 reviewer dispatches, verifier, premise judge, mutation pass
+- 2026-12-08T04:49:43.888Z - task-attempt: T14: started (attempt 1)
+- 2026-12-08T04:49:44.203Z - task-attempt: T15: started (attempt 1)
+
+## T11 — review round 1 of pull request 1397 (head `f8ed34b3c`)
+
+Package: `.metaproject/reviews/2026-12-08-review-flow-github-com-mrciphersmith-keryx-pull-1397`.
+
+- 32 reviewer dispatches over 12 lenses (27 planned; five of the pull-request contract lens added by `keryx review next`, one of them dispatched twice because its first reply was not in a readable form). One verifier pass, one premise pass, one mutation pass.
+- Result after merging duplicates: 62 findings — 0 blocker, 2 major, 34 minor, 26 info. Majors: R1-009 (a session the Hub answers 404 for on a re-read stays on screen from the cache) and R1-015 (a confirmed visibility change can be overwritten by an older read still in flight; verifier: confirmed by site-check for the visibility leg, the delete leg is not reachable through the page).
+- Premise judge: 35 upheld, 1 challenged (R1-038, folded tool output stays mounted while closed). It is held for the operator and not fixed.
+- Mutation pass: 26 mutants, 14 killed, 12 survived; each survivor is an item of T14.
+- Readiness is NOT READY and stays so for an operator: the blast-radius chunk passes were not run (56 files cut by the cap, none changed by this pull request); the frontend lens names three stack rule files this project does not have, so its scope is recorded incomplete; the held finding has no operator answer; `review complete` and publishing are operator acts.
+
+Decisions of the program session received during the round (2026-12-08):
+
+- The cached transcript staying visible after a session becomes unreadable is a must-fix in this pull request (private by default is an owner decision).
+- The browser's Back must return focus to the opened row as the page's Back button does.
+- AC-32 must not be recorded as proven by the Hub test that shares an unrelated live shell: the test is renamed, and AC-32 is recorded as not proven in P4b. The link from a live shell to its stored session belongs to the phase that gives a live share a Hub session identifier (P6).
+- The `keryx hub status` sentence of AC-26 is assigned to P3; P4b delivers the web part of AC-26.
+
+Corrections of this package made with the round (findings about the records):
+
+- `plan.md` decision 10 said three sentences; four were appended. `tasks.md` gained rows T12 to T15. `context.md` and `description.md` said P2b was not merged.
+- `results/T6.json` and `results/T9.json` describe the state before T12 and T13: T6 reported the two-request read of a deleted session that T12 replaced, T9 reported the offline defect that T13 fixed. They are left as written.
+- `results/T10.json` and `results/T12.json` are free-form, not in the `subagent-result` shape their dispatches name; they were accepted as written. T12's coverage of AC4 and AC10 is in its `verification` text. No result file exists for T5 and T7: their workers reported in the session and the outcome is in the journal entries above.
+- The `provenance.created_at` of all seven dispatch files is one constant, `2026-12-08T03:15:00Z`, written by the orchestrator by hand; the true order is the history in `flow.json`. The `timestamp_utc` of results T6, T9 and T13 was written by the workers and is later than the commit that holds them; the commit times are authoritative. The dispatch files name `rules/process/git-concurrency.mdc`; the file is `.metaproject/rules/process/git-concurrency.mdc`.
+- 2026-12-08T05:10:25.222Z - task-done: T14: Fix round 1 (web): confirmed change wins over an older read; a session refused with 404 leaves the page and the cache; focus on browser Back; UI minors; surviving mutants
+- 2026-12-08T05:10:25.565Z - task-done: T15: Fix round 1 (Hub tests, browser fixture, delivery state): each test sends what its title claims; AC-32 not proven in P4b; web part of AC-26, status sentence owned by P3

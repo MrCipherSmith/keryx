@@ -1,0 +1,94 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "Slice-03 read in full (hub-web client, navigation, the whole session-library feature, i18n catalogs, README and CONTRACTS). No blocker or major. Three minor findings, all on the open-session transcript and all scaled by the number of loaded archive lines: a date formatter built per line per render, every loaded archive page fetched again when a session is reopened after the 15 s stale time, and the full text of every tool output mounted while its fold is closed. None was measured: exec_budget_s is 0, so each cost is a reasoned count, not a timing. The two findings handed over as known (transcript re-map and re-render on each further page; list re-read after an owner action) are not repeated.",
+  "findings": [
+    {
+      "id": "PERF-W2-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "line": null,
+      "quote": "const time = entry.ts ? formatDate(entry.ts, language) : undefined;",
+      "problem": "Each transcript line with a timestamp calls formatDate, and formatDate (apps/hub-web/src/i18n/format.ts:1, not changed by this PR) builds a new Intl.DateTimeFormat on every call: `new Intl.DateTimeFormat(language==='ru'?'ru-RU':'en-GB',{dateStyle:'medium',timeStyle:'short'}).format(date)`. renderEntry runs inside the `render` closure of every entry, so the formatter is built once per loaded line on every render of the transcript, not once per language.",
+      "impact": "Hot path: every render of ChatTranscript's messages, times the loaded lines (200 per archive page, the Hub allows up to 100000 lines per archive, src/hub/session-sync/contract.ts:94). Constructing a locale formatter is far costlier than calling `format` on an existing one, so the per-render cost of a long transcript grows with a constant this line can remove. It multiplies the already-known re-render of every loaded line on each further page. Not measured.",
+      "suggested_fix": "Build the formatter once per language and reuse it: a module-level cache in i18n/format.ts keyed by locale (two entries), so every caller benefits, or a `useMemo` formatter in LibraryTranscript passed to renderEntry.",
+      "evidence": "transcript.tsx: `const time = entry.ts ? formatDate(entry.ts, language) : undefined;` inside renderEntry, called from `render: () => renderEntry(entry, t, language)`; format.ts:1 constructs `new Intl.DateTimeFormat(...)` per call. The same helper is called once per list row in facts.tsx (`formatDate(session.syncedAt, language)`), 50 rows per list page.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "session-library:formatDate-per-line-intl-construct",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "PERF-W2-002",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "line": null,
+      "quote": "getNextPageParam: (last) => (last.hasMore && last.nextSeq > last.fromSeq ? last.nextSeq : undefined),",
+      "problem": "The archive infinite query keeps every loaded page under the query client's defaults (`staleTime: 15000` in App.tsx, default cache retention of five minutes, no `maxPages`, no `refetchOnMount` override). An infinite query that is stale when its view mounts again is read again page by page, in sequence, for every page it holds. Leaving an open session and opening it again more than 15 seconds later therefore requests every archive page the person had loaded, not the first one. `Retry` (`query.refetch()`) after a failed read of a session with cached pages does the same.",
+      "impact": "Path: reopening a session within the cache retention after reading P pages costs P sequential GETs of 200 lines each (a line may be up to 1 MiB, src/hub/session-sync/contract.ts:93) and one full re-map and re-render when they land, for content that is append-only within a generation. The cost is on the Hub and on a phone connection, and grows with how far the person had read. The size of real archives on a deployment is not known to me, so this is `minor`, not `major`. The query library's behaviour is stated from its documented contract for version 5 (package.json pins 5.105.0); I did not run it.",
+      "suggested_fix": "Give the archive query its own freshness: `staleTime: Infinity` (the stored lines of one generation do not change; the generation check and `reload` already cover a re-upload) or `refetchOnMount: false`, and drop the pages when the session view is left (`gcTime: 0`, as features/remote/live-shells.tsx:145 does) so a reopened session starts from its first page.",
+      "evidence": "hooks.ts useSessionArchive: `useInfiniteQuery({ ...ATTEMPT_OFFLINE, queryKey, queryFn: ..., initialPageParam: 0, getNextPageParam: ... })` with no staleTime, gcTime, maxPages or refetchOnMount; App.tsx: `queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15000 }`; `keryx ctx rg \"maxPages|gcTime|refetchOnMount\" apps/hub-web/src` finds only live-shells.tsx:145. The list query (`useSyncedSessionList`) has the same shape on return from a session; its re-read cost is the finding already known from the first slice and is not counted again here.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "session-library:archive-refetch-all-pages-on-remount",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "PERF-W2-003",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "line": null,
+      "quote": "<pre>{text}</pre>",
+      "problem": "Fold puts the whole text of a tool call's arguments, a tool result or an unknown line into the DOM as a `<pre>` child of a closed `<details>`. The text is mounted, and reconciled on every re-render of the line, whether or not the person ever opens the fold.",
+      "impact": "Per tool line, times the loaded lines. Tool output is the bulk of a coding session's archive and one stored line may be up to 1 MiB (src/hub/session-sync/contract.ts:93, `DEFAULT_MAX_LINE_BYTES`); a page is 200 lines. Each such text is held twice (query cache and a DOM text node) and compared again on every render of the transcript, for content that is hidden by default. On a phone this is memory and render time spent on text nobody asked to see. Not measured; no real archive size is known, hence `minor`.",
+      "suggested_fix": "Render the body only while the fold is open: track `open` from the `toggle` event of `<details>` and mount `<pre>{text}</pre>` when it is true.",
+      "evidence": "transcript.tsx Fold: `<details className=\"session-library-fold\"><summary>{label}</summary><pre>{text}</pre></details>`, used for `entry.json` (unknown line), `entry.text` (tool result) and `call.arguments` (each tool call).",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "session-library:fold-mounts-hidden-text",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 0 }
+}
+```
+
+## Performance Review
+
+### Scope
+- Branch `feat-/hss-p4b-session-library-16e68e`, base `f6c2e822a`, head `f8ed34b3c`, diff mode, slice-03 only (read in full, both halves).
+- Read beside the slice, for the code the changed lines call: `apps/hub-web/src/i18n/format.ts`, `apps/hub-web/src/components/Markdown.tsx`, `apps/hub-web/src/features/remote/session-transcript.tsx`; limits looked up in `src/hub/session-sync/contract.ts`.
+
+### Summary
+- blocker: 0 | major: 0 | minor: 3 | info: 0
+
+### Findings
+- **PERF-W2-001 (minor)** `transcript.tsx`: a new `Intl.DateTimeFormat` per timestamped line on every render of the transcript. Fix: one cached formatter per language.
+- **PERF-W2-002 (minor)** `hooks.ts` `useSessionArchive`: a reopened session reads every previously loaded archive page again after 15 s. Fix: `staleTime: Infinity` or `refetchOnMount: false`, and `gcTime: 0`.
+- **PERF-W2-003 (minor)** `transcript.tsx` `Fold`: the full text of every folded tool output is mounted while closed. Fix: mount the body only when the fold is open.
+
+### Clean areas (checked, no finding)
+- CLI and TUI hot paths, database queries and indexes, synchronous blocking: no such code in this slice.
+- Bundle: the feature is behind `lazy(() => import("../features/session-library/view"))`; `api.ts` takes the Hub contract as `import type` only; `Archive` is a named icon import.
+- Leaks: no listener, timer or subscription added; `OwnerControls` clears its mounted flag; every query function passes the abort signal.
+- Pagination: list pages of 50 and archive pages of 200, both explicit.
+- `listedSessions` on each list render and the fresh ref callbacks of `useFocusAfterRender` are linear in the loaded rows and cheap; no finding.
+- `api/client.ts`, `navigation.ts`, `data-access.tsx`, the i18n catalogs, README and CONTRACTS: nothing with a cost.
+
+### Not verified
+- Nothing was run or timed (exec_budget_s 0). All three costs are reasoned counts.
+- The refetch-all-pages behaviour of the query library in PERF-W2-002 is taken from its documented version 5 contract, not from its source or a run.
+- `git log` on the shared files was refused by the routing hook and not retried; that the three helper files are unchanged by this PR rests on their absence from the payload's `scope.files`.
+
+Routing audit: graph_used: no (not-relevant, the payload's layers block sufficed) | wiki_used: no (not-relevant) | ctx_used: yes (`keryx ctx rg`) | raw_rg_used: no
