@@ -8,6 +8,7 @@
 
 import { lstat, readdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
+import { writeFileAtomic } from "../lib/fs";
 import { runGit } from "../worktree/git";
 import { removeWorktree } from "../worktree/remove";
 
@@ -47,12 +48,71 @@ export async function removePackageCheckouts(projectRoot: string, packageDir: st
   return result;
 }
 
-/** A scratch checkout a review round left behind, found by {@link findLeftoverCheckouts}. */
+/**
+ * A scratch checkout a review round left behind, found by {@link findLeftoverCheckouts}. `interrupted` marks one whose
+ * removal was started and cut off (the process died): what is left of it is removed whatever the round's state.
+ */
 export type LeftoverCheckout =
   /** A linked worktree of the project inside one of its review packages; `closed` says whether that round is closed. */
-  | { kind: "package"; path: string; package: string; closed: boolean }
+  | { kind: "package"; path: string; package: string; closed: boolean; interrupted?: true }
   /** A copy of such a checkout inside a Desktop attempt: a plain directory, never a registered worktree. */
-  | { kind: "attempt"; path: string; attempt: string };
+  | { kind: "attempt"; path: string; attempt: string; interrupted?: true };
+
+// Removals that were started and not finished.
+//
+// Deleting a checkout is not one step: its `.git` entry can go before its files, and git can forget a worktree whose
+// directory still holds them. What is left then looks like neither a worktree nor an attempt copy, and nothing would
+// find it again. So a removal writes the path down first and takes it off when the directory is gone. The list for a
+// project lives in the clone's git directory, which a cloned repository cannot ship; the one for attempt copies lives
+// beside the attempt store. Both hold absolute paths, and a path is only acted on where a checkout may be.
+
+async function projectPendingFile(projectRoot: string): Promise<string | undefined> {
+  const common = await runGit(projectRoot, ["rev-parse", "--git-common-dir"]).catch(() => undefined);
+  if (common === undefined || common.code !== 0 || common.stdout.trim() === "") return undefined;
+  return path.join(path.resolve(projectRoot, common.stdout.trim()), "keryx-review-checkouts-removing.json");
+}
+
+const attemptsPendingFile = (attemptsRoot: string): string => path.join(path.dirname(path.resolve(attemptsRoot)), "review-attempt-checkouts-removing.json");
+
+async function readPending(file: string | undefined): Promise<string[]> {
+  if (file === undefined) return [];
+  try {
+    const raw = JSON.parse(await readFile(file, "utf8")) as unknown;
+    return Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Rewrite the list through `change`. A list that cannot be written is not an error: the removal itself still runs. */
+async function changePending(file: string | undefined, change: (paths: string[]) => string[]): Promise<void> {
+  if (file === undefined) return;
+  try {
+    const next = [...new Set(change(await readPending(file)))];
+    if (next.length === 0) await rm(file, { force: true });
+    else await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+  } catch {
+    // best effort
+  }
+}
+
+const isDirectory = (target: string): Promise<boolean> => lstat(target).then(stats => stats.isDirectory(), () => false);
+
+/** `<package>/<inside…>` when `real` lies inside a review package, deeper than the package directory itself. */
+function insidePackage(reviews: string, real: string): { name: string } | undefined {
+  const relative = path.relative(reviews, real);
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+  const [name, ...inside] = relative.split(path.sep);
+  return name === undefined || inside.length === 0 ? undefined : { name };
+}
+
+/** The attempt id when `real` is `<attempts>/<id>/package/<name>`. */
+function insideAttempt(attempts: string, real: string): { attempt: string } | undefined {
+  const relative = path.relative(attempts, real);
+  const [attempt, holder, ...rest] = relative.split(path.sep);
+  if (relative.startsWith("..") || path.isAbsolute(relative) || attempt === undefined || holder !== "package" || rest.length !== 1) return undefined;
+  return { attempt };
+}
 
 async function packageClosed(packageDir: string): Promise<boolean> {
   try {
@@ -67,26 +127,39 @@ async function packageClosed(packageDir: string): Promise<boolean> {
  * The checkouts earlier rounds left on this machine. Closing a round removes its own (above) and an attempt no longer
  * copies one; this finds what was left before either held, and what a round that was never closed still keeps:
  * - linked worktrees of the project inside `<project>/.metaproject/reviews/<package>/`;
- * - directories holding a `.git` entry at the top of `<attempts>/<id>/package/`, when `attemptsRoot` is given.
+ * - directories holding a `.git` entry at the top of `<attempts>/<id>/package/`, when `attemptsRoot` is given;
+ * - what a removal that was cut off left in either place, whether or not it still looks like a checkout.
  * Reads only; never throws.
  */
 export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: string): Promise<LeftoverCheckout[]> {
   const found: LeftoverCheckout[] = [];
   const reviews = await canonical(path.join(projectRoot, ".metaproject", "reviews"));
+  const pending = new Set(await Promise.all((await readPending(await projectPendingFile(projectRoot))).map(canonical)));
+  const cut = (real: string): { interrupted?: true } => (pending.has(real) ? { interrupted: true } : {});
   const listed = await runGit(projectRoot, ["worktree", "list", "--porcelain"]).catch(() => undefined);
   if (listed !== undefined && listed.code === 0) {
     const paths = listed.stdout.split("\n").filter(line => line.startsWith("worktree ")).map(line => line.slice("worktree ".length));
     for (const candidate of paths.slice(1)) {
       const real = await canonical(candidate);
-      const relative = path.relative(reviews, real);
-      if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) continue;
-      const [name, ...inside] = relative.split(path.sep);
       // The package directory itself is never a checkout to remove; only what lies inside it.
-      if (name === undefined || inside.length === 0) continue;
-      found.push({ kind: "package", path: real, package: name, closed: await packageClosed(path.join(reviews, name)) });
+      const holder = insidePackage(reviews, real);
+      if (holder === undefined) continue;
+      found.push({ kind: "package", path: real, package: holder.name, closed: await packageClosed(path.join(reviews, holder.name)), ...cut(real) });
     }
   }
+  // What git no longer lists but a cut-off removal left on disk.
+  for (const real of pending) {
+    const holder = insidePackage(reviews, real);
+    if (holder === undefined || found.some(checkout => checkout.path === real) || !(await isDirectory(real))) continue;
+    found.push({ kind: "package", path: real, package: holder.name, closed: await packageClosed(path.join(reviews, holder.name)), interrupted: true });
+  }
   if (attemptsRoot !== undefined) {
+    const store = await canonical(attemptsRoot);
+    const pendingCopies = new Set(await Promise.all((await readPending(attemptsPendingFile(attemptsRoot))).map(canonical)));
+    for (const real of pendingCopies) {
+      const holder = insideAttempt(store, real);
+      if (holder !== undefined && (await isDirectory(real))) found.push({ kind: "attempt", path: real, attempt: holder.attempt, interrupted: true });
+    }
     const attempts = await readdir(attemptsRoot).catch(() => [] as string[]);
     for (const attempt of attempts.sort()) {
       const pkg = path.join(attemptsRoot, attempt, "package");
@@ -94,6 +167,7 @@ export async function findLeftoverCheckouts(projectRoot: string, attemptsRoot?: 
         const candidate = path.join(pkg, entry);
         const stats = await lstat(candidate).catch(() => undefined);
         if (stats === undefined || !stats.isDirectory()) continue;
+        if (found.some(checkout => checkout.path === candidate || checkout.path === path.join(store, attempt, "package", entry))) continue;
         if (await lstat(path.join(candidate, ".git")).then(() => true, () => false)) found.push({ kind: "attempt", path: candidate, attempt });
       }
     }
@@ -126,7 +200,8 @@ async function packageIdleMs(packageDir: string, now: number): Promise<number | 
  * be reading it. `openIdleDays` removes such a checkout too once nothing in its package changed for that many days:
  * a round nobody closed and nobody touches is abandoned, and it is the one kind closing a round never cleans.
  * Once `signal` is aborted no further checkout is started; those not reached are in none of the three lists.
- * Never throws.
+ * Each removal is written down before it starts and taken off when the directory is gone, so one that is cut off is
+ * found and finished by the next call. Never throws.
  */
 export async function removeLeftoverCheckouts(
   projectRoot: string, checkouts: readonly LeftoverCheckout[],
@@ -140,17 +215,45 @@ export async function removeLeftoverCheckouts(
     const idle = await packageIdleMs(path.join(reviews, name), (options.now?.() ?? new Date()).getTime());
     return idle !== undefined && idle >= options.openIdleDays * DAY_MS;
   };
+  const projectPending = await projectPendingFile(projectRoot);
+  const copiesPending = options.attemptsRoot === undefined ? undefined : attemptsPendingFile(options.attemptsRoot);
+  // Entries whose directory is gone were finished by a removal that died before it could take them off; entries
+  // that name anything but a place a checkout may be were never written by a removal. Both are dropped.
+  const mayHold: Array<[string | undefined, (real: string) => boolean]> = [
+    [projectPending, real => insidePackage(reviews, real) !== undefined],
+    [copiesPending, real => attempts !== undefined && insideAttempt(attempts, real) !== undefined],
+  ];
+  for (const [file, allowed] of mayHold) {
+    const recorded = await readPending(file);
+    const live: string[] = [];
+    for (const entry of recorded) if (allowed(await canonical(entry)) && (await isDirectory(entry))) live.push(entry);
+    if (live.length !== recorded.length) await changePending(file, () => live);
+  }
   for (const checkout of checkouts) {
     if (options.signal?.aborted === true) break;
     try {
       if (checkout.kind === "package") {
-        if (!checkout.closed && options.includeOpen !== true && !(await abandoned(checkout.package))) { result.kept.push(checkout); continue; }
-        await removeWorktree({ cwd: projectRoot, name: checkout.path, force: true });
+        if (checkout.interrupted !== true && !checkout.closed && options.includeOpen !== true && !(await abandoned(checkout.package))) { result.kept.push(checkout); continue; }
+        const real = await canonical(checkout.path);
+        if (insidePackage(reviews, real) === undefined) throw new Error("not a directory inside a review package");
+        await changePending(projectPending, paths => [...paths, real]);
+        try {
+          await removeWorktree({ cwd: projectRoot, name: checkout.path, force: true });
+        } catch (error) {
+          // Git may have forgotten the worktree already (a prune after a removal that was cut off): then what is
+          // left is a plain directory inside a review package. Anything git still lists stays a failure.
+          const listed = await runGit(projectRoot, ["worktree", "list", "--porcelain"]).catch(() => undefined);
+          const paths = listed === undefined || listed.code !== 0 ? undefined : listed.stdout.split("\n").filter(line => line.startsWith("worktree ")).map(line => line.slice("worktree ".length));
+          if (paths === undefined || (await Promise.all(paths.map(canonical))).includes(real)) throw error;
+        }
+        await rm(real, { recursive: true, force: true });
+        await changePending(projectPending, paths => paths.filter(entry => entry !== real));
       } else {
-        const relative = attempts === undefined ? ".." : path.relative(attempts, await canonical(checkout.path));
-        const [, holder, ...rest] = relative.split(path.sep);
-        if (relative.startsWith("..") || path.isAbsolute(relative) || holder !== "package" || rest.length !== 1) throw new Error("not a directory of an attempt's package");
+        const real = await canonical(checkout.path);
+        if (attempts === undefined || insideAttempt(attempts, real) === undefined) throw new Error("not a directory of an attempt's package");
+        await changePending(copiesPending, paths => [...paths, real]);
         await rm(checkout.path, { recursive: true, force: true });
+        await changePending(copiesPending, paths => paths.filter(entry => entry !== real));
       }
       result.removed.push(checkout);
     } catch (error) {

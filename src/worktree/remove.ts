@@ -3,7 +3,7 @@
 // `--force`, free its ports, and let git remove it.
 
 import { existsSync } from "node:fs";
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { assertGitRevision } from "../lib/git-revision";
 import { readCheckout, readCheckoutFile, type Checkout } from "./checkout";
@@ -124,7 +124,13 @@ export async function removeWorktree(opts: RemoveOptions): Promise<RemoveResult>
   // A registered worktree whose directory is gone has nothing left to promote or lose:
   // skip the checks and let git forget it.
   const missing = !existsSync(target.path);
-  if (!missing) {
+  // A registered worktree whose `.git` entry is gone is what a removal cut off half way leaves behind. Git refuses to
+  // remove it and nothing in it can be checked for unsaved work, so only --force deletes what is left.
+  const broken = !missing && !existsSync(path.join(target.path, ".git"));
+  if (broken && !force) {
+    throw new Error(`${path.basename(targetRoot)} is not a working tree any more (its .git entry is gone); pass --force to delete what is left of it`);
+  }
+  if (!missing && !broken) {
     const unpromoted = await listUnpromoted(targetRoot, opts);
     if (!force && (unpromoted.memory.length > 0 || unpromoted.learning.length > 0)) {
       throw new WorktreeRemoveRefusal(
@@ -141,10 +147,11 @@ export async function removeWorktree(opts: RemoveOptions): Promise<RemoveResult>
     }
   }
 
-  const checkout = missing ? await readCheckoutOfMissing(context.commonDir, target.path) : await readCheckout(targetRoot);
+  const checkout = missing || broken ? await readCheckoutOfMissing(context.commonDir, target.path) : await readCheckout(targetRoot);
+  if (broken) await rm(target.path, { recursive: true, force: true });
   const removed = await runGit(context.mainRoot, ["worktree", "remove", "--force", "--", target.path]);
   if (removed.code !== 0) {
-    if (!missing) throw new Error(`git worktree remove failed: ${removed.stderr.trim() || removed.stdout.trim()}`);
+    if (!missing && !broken) throw new Error(`git worktree remove failed: ${removed.stderr.trim() || removed.stdout.trim()}`);
     const pruned = await runGit(context.mainRoot, ["worktree", "prune"]);
     if (pruned.code !== 0) throw new Error(`git worktree prune failed: ${pruned.stderr.trim() || pruned.stdout.trim()}`);
   }

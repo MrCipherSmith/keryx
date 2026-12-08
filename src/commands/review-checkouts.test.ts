@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createFixture, fixtureGit, type Fixture } from "../worktree/test-support";
 import { findLeftoverCheckouts, removeLeftoverCheckouts } from "../review/package-checkouts";
@@ -132,4 +132,64 @@ test("a removal whose signal is aborted starts no further checkout", async () =>
   expect(existsSync(first) && existsSync(second)).toBe(true);
   const all = await removeLeftoverCheckouts(fixture.main, found, { attemptsRoot: attempts, signal: stopping.signal });
   expect(all.removed).toHaveLength(2);
+});
+
+// What a removal that was cut off leaves, and the record it wrote before it started.
+const pendingFile = (): string => path.join(fixture.main, ".git", "keryx-review-checkouts-removing.json");
+
+test("a checkout whose removal was cut off after its .git entry went is still removed", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  const checkout = round("round-1", "closed");
+  // The state a killed `git worktree remove` leaves: the .git entry goes first, the files stay, git still lists it.
+  rmSync(path.join(checkout, ".git"));
+  expect(existsSync(path.join(checkout, "README.md")) || existsSync(checkout)).toBe(true);
+
+  expect(await runReviewCheckouts(["--remove"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: removed 1, kept 0, failed 0");
+  expect(existsSync(checkout)).toBe(false);
+  expect(fixtureGit(fixture.base, fixture.main, ["worktree", "list"])).not.toContain("head-worktree");
+  expect(existsSync(pendingFile())).toBe(false);
+});
+
+test("what git already forgot is found through the removal's record and removed, even for a round that is not closed", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  const checkout = round("round-1", "draft");
+  writeFileSync(pendingFile(), JSON.stringify([realpathSync(checkout)]));
+  rmSync(path.join(checkout, ".git"));
+  fixtureGit(fixture.base, fixture.main, ["worktree", "prune"]);
+  expect(fixtureGit(fixture.base, fixture.main, ["worktree", "list"])).not.toContain("head-worktree");
+
+  expect(await runReviewCheckouts([], deps)).toBe(0);
+  expect(lines[1]).toBe(`  ${path.join(".metaproject", "reviews", "round-1", "head-worktree")} (round not closed; its removal was cut off)`);
+
+  lines = [];
+  expect(await runReviewCheckouts(["--remove"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: removed 1, kept 0, failed 0");
+  expect(existsSync(checkout)).toBe(false);
+  expect(existsSync(pendingFile())).toBe(false);
+});
+
+test("an attempt copy that lost its .git entry mid-removal is found through the record; a record never reaches outside", async () => {
+  const deps = { cwd: fixture.main, attemptsRoot: attempts, log };
+  const copy = path.join(attempts, "a1", "package", "head-worktree");
+  mkdirSync(path.join(copy, "src"), { recursive: true });
+  const copiesPending = path.join(fixture.base, "review-attempt-checkouts-removing.json");
+  // Directories no removal may touch, named by forged records: a package's evidence is inside a package, so only a
+  // record made by a removal can name it; everything outside the two stores is ignored whatever the record says.
+  const outside = path.join(fixture.main, "kept-outside");
+  const attemptItself = path.join(attempts, "a1");
+  mkdirSync(outside);
+  writeFileSync(copiesPending, JSON.stringify([realpathSync(copy), realpathSync(outside), realpathSync(attemptItself), realpathSync(fixture.main)]));
+  writeFileSync(pendingFile(), JSON.stringify([realpathSync(outside), realpathSync(fixture.main), path.join(realpathSync(fixture.main), ".metaproject", "reviews")]));
+
+  expect(await runReviewCheckouts([], deps)).toBe(0);
+  expect(lines).toEqual(["review checkouts: 1 left", "  attempt a1: head-worktree (removal was cut off)", expect.stringContaining("Remove them with")]);
+
+  lines = [];
+  expect(await runReviewCheckouts(["--remove"], deps)).toBe(0);
+  expect(lines[0]).toBe("review checkouts: removed 1, kept 0, failed 0");
+  expect(existsSync(copy)).toBe(false);
+  expect(existsSync(outside) && existsSync(attemptItself) && existsSync(path.join(fixture.main, ".git"))).toBe(true);
+  // The forged entries are gone with the finished one.
+  expect(existsSync(copiesPending) || existsSync(pendingFile())).toBe(false);
 });

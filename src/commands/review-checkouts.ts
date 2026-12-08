@@ -60,9 +60,10 @@ function idleDaysOf(args: readonly string[]): number | undefined {
 }
 
 function describe(checkout: LeftoverCheckout, projectRoot: string): string {
+  const cut = checkout.interrupted === true ? "; its removal was cut off" : "";
   return checkout.kind === "package"
-    ? `${path.relative(projectRoot, checkout.path)} (${checkout.closed ? "closed round" : "round not closed"})`
-    : `attempt ${checkout.attempt}: ${path.basename(checkout.path)}`;
+    ? `${path.relative(projectRoot, checkout.path)} (${checkout.closed ? "closed round" : "round not closed"}${cut})`
+    : `attempt ${checkout.attempt}: ${path.basename(checkout.path)}${cut === "" ? "" : " (removal was cut off)"}`;
 }
 
 /** Runs the command; returns the process exit code. */
