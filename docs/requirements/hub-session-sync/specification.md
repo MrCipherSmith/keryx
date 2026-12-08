@@ -670,8 +670,9 @@ open; they describe what P5 does.
   and an approval that disappears with no Hub-delivered answer, were done at the
   terminal. Either marks the shell as locally active at that moment and holds
   back pushes for that shell, for every recipient, until the window ends; the Hub
-  cannot tell who sat at the terminal. A session started from the Hub has no
-  terminal.
+  cannot tell who sat at the terminal. A stop sent through the Hub that ends a
+  pending approval counts as a Hub-delivered answer, not as activity at the
+  terminal. A session started from the Hub has no terminal.
 - Presence in a Hub page. The page reports presence only while a session view is
   mounted and the document is visible: at once, then every 20 seconds, and again
   when the document becomes visible. The Hub keeps it in memory.
@@ -683,6 +684,10 @@ open; they describe what P5 does.
   its id; a shell whose first update already carries an approval counts as having
   started waiting. When one update starts both an approval and a question, the
   approval push is sent.
+- Question. A live shell reports one state for "waiting for the person at the
+  machine": a question, or an approval the terminal did not share with the Hub.
+  Both send `question-waiting`, and its text says the answer is needed at the
+  machine, because the Hub cannot give it.
 - Share lost. A busy live shell that the Hub removes because its heartbeat
   expired. A shell the terminal removes itself is an unshare, not a loss. Shells
   held in memory when the Hub restarts are gone without a push.
@@ -708,8 +713,10 @@ open; they describe what P5 does.
   page opens with permission granted and holds a browser subscription the Hub
   does not list, it registers it again.
 
-Not proven in P5: delivery to a real phone and to any real push service, since
-the tests call a local push endpoint; any browser other than Chrome; and the
+Not proven in P5: delivery to a real phone and through any real push service,
+since the Hub tests call a local push endpoint and the browser run only
+subscribed at a real one; a real click on a system notification; any browser
+other than Chrome; and the
 limits recorded for P4a, a proxy that rewrites assets blocks service worker
 installation and the live deployment's edge has no WebSocket upgrade.
 

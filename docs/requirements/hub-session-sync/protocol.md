@@ -3,7 +3,7 @@ Version: 0.3.3
 
 Status: the Hub side is implemented by phase P1; the client phases consume it. This document describes the contract as the Hub implements it.
 
-The push routes of phase P5 (section "Push notifications" at the end) are described from the same kind of module, `src/hub/push/contract.ts`. They are implemented in a pull request into the package branch that is not merged and not released; the presence route and the triggers were written from the phase plan while another change was still in progress and are marked as not verified in that section.
+The push routes of phase P5 (section "Push notifications" at the end) are described from the same kind of module, `src/hub/push/contract.ts`. They are implemented in a pull request into the package branch that is not merged and not released.
 
 The wire contract is code: `src/hub/session-sync/contract.ts` holds the request and response types, the error codes, the default limits, the route builders and the digest functions. It imports nothing but `node:crypto`, so client code uses it without the Hub server. This document describes the same contract in prose; where the two differ, the module is wrong or this document is, and the difference is a defect to fix. Request validation lives in `src/hub/session-sync/requests.ts`, the authorization decision in `authorization.ts`, the synced-session and settings routes in `http.ts`, and the digest-relevant storage rules in `storage.ts`. The personal-token routes are in `personal-tokens-http.ts` and their storage is `personal-tokens.ts`. All of these are in the same directory.
 
@@ -380,7 +380,7 @@ Create is therefore idempotent for a client that lost the reply: it repeats the 
 
 ### Presence
 
-Written from the plan. `POST /push/presence` tells the Hub that a signed-in person is looking at one session right now. `kind` is `shell` (a live shell) or `session` (a Hub session) and `id` the live shell id or the Hub session id. The caller must be able to open the project, else 404 `not-found`. The Hub keeps `(person, kind, id)` and the time in memory only; nothing is stored and a restart forgets it. The page reports at once when the session view is shown and the document is visible, again every 20 seconds, and when the document becomes visible again. The window in which a report holds notifications back is `KERYX_HUB_PUSH_PRESENCE_SECONDS`.
+`POST /push/presence` tells the Hub that a signed-in person is looking at one session right now. `kind` is `shell` (a live shell) or `session` (a Hub session) and `id` the live shell id or the Hub session id. The caller must be able to open the project, else 404 `not-found`. The Hub keeps `(person, kind, id)` and the time in memory only; nothing is stored and a restart forgets it. The page reports at once when the session view is shown and the document is visible, again every 20 seconds, and when the document becomes visible again. The window in which a report holds notifications back is `KERYX_HUB_PUSH_PRESENCE_SECONDS`. `projectId` and `id` are strings of 1 to 200 characters; anything else is 400. The Hub does not check that the session exists, and a reviewer may report: a report only holds a notification back and reveals nothing.
 
 ### The push message
 
@@ -458,7 +458,7 @@ The Hub's general codes (`origin-denied`, `access-denied`, `method-not-allowed`,
 
 ### What triggers a push
 
-Written from the plan; not verified here. Recipients, the hold-back and the exact triggers are decisions recorded in specification section 9.2. In short: a push goes to every device of each person whose role, read from the roles file at send time, is operator and who can open the project; a live shell or a Hub-started session starts waiting for an approval or a question, a turn finishes, or a busy live share is lost; a person who reported presence for that session, or who was active at the terminal, within the window gets none. Each trigger sends one push per device, and a repeated unchanged update sends nothing.
+Recipients, the hold-back and the exact triggers are decisions recorded in specification section 9.2. In short: a push goes to every device of each person whose role, read from the roles file at send time, is operator and who can open the project; a live shell or a Hub-started session starts waiting for an approval or a question, a turn finishes, or a busy live share is lost; a person who reported presence for that session, or who was active at the terminal, within the window gets none. Each trigger sends one push per device, and a repeated unchanged update sends nothing. `question-waiting` is sent when a live shell reports that it waits for the person at the machine, which is a question or an approval the terminal did not share with the Hub; the Hub cannot answer it, and the notification says so.
 
 ### Key storage
 
