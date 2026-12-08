@@ -5,6 +5,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A reply that Anthropic cuts off at the output-token limit before any tool call no longer ends the turn as if it were finished. The shell prints `[output limit]` and asks the model to carry on in smaller steps, at most twice in a row. After that a `[warning]` says the reply was not completed and names the setting to raise. At the round limit there is no nudge, only the warning. (#1390, #1395)
+- Claude models with adaptive thinking get room for thinking on top of the output budget, so thinking no longer uses up the budget before the answer starts. The room never raises the request above 24192 output tokens and is not added to a budget of 1024 or less. (#1390, #1395)
+- In `auto` mode, when a question from the model is answered without asking you, the model is told to carry on with that choice instead of repeating the question in its reply, and to name it in its final report as a choice you can overrule. (#1390)
+
 ## [0.4.69] - 2026-12-05
 
 **Keryx Desktop 0.2.33** bundles Keryx CLI 0.4.69.
