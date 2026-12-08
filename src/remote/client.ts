@@ -292,6 +292,8 @@ export class RemoteClient {
   private readonly inFlight = new Set<number>();
   /** The register request in flight, so `close` can wait for it and deregister what it created. */
   private registering: Promise<void> | undefined;
+  /** The register or heartbeat request in flight, each of which states the Hub link; at most one at a time. */
+  private linkRequest: Promise<void> | undefined;
   private inboundChain: Promise<void> = Promise.resolve();
   private readonly waiters = new Map<string, { resolve: (answer: PressedApproval) => void; timer: ReturnType<typeof setTimeout>; claim?: (answer: PressedApproval) => boolean }>();
   private readonly earlyDecisions = new Map<string, { pressed: PressedApproval; timer: ReturnType<typeof setTimeout> }>();
@@ -699,11 +701,13 @@ export class RemoteClient {
   }
 
   private async heartbeat(): Promise<void> {
-    if (this.stopped || this.name === undefined) {
+    // A tick that finds a link-carrying request still on its way waits for the next one: serve applies the
+    // link that arrives last, so two statements of it must not overlap and cross.
+    if (this.stopped || this.name === undefined || this.linkRequest !== undefined) {
       return;
     }
     try {
-      const response = await this.post("heartbeat", { sessionId: this.options.sessionId, ...this.statedHubLink() });
+      const response = await this.carryingLink(() => this.post("heartbeat", { sessionId: this.options.sessionId, ...this.statedHubLink() }));
       if (response.ok) {
         this.lastHeartbeatAt = Date.now();
       }
@@ -713,6 +717,23 @@ export class RemoteClient {
       }
     } catch {
       // Unreachable serve: the stream loop is already dealing with it.
+    }
+  }
+
+  /**
+   * Run one request that states the Hub link, holding the slot until it settles. The slot is taken before
+   * the first await, so a caller that has just seen it free owns it.
+   */
+  private async carryingLink<T>(send: () => Promise<T>): Promise<T> {
+    let release: () => void = () => undefined;
+    this.linkRequest = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      return await send();
+    } finally {
+      this.linkRequest = undefined;
+      release();
     }
   }
 
@@ -874,14 +895,20 @@ export class RemoteClient {
       const capability = await probe.json().catch(() => ({})) as { exactOwner?: unknown };
       if (!probe.ok || capability.exactOwner !== true) throw new FatalClientError("unsupported-owner", "serve does not support exact owner registration");
     }
-    const body: RegisterBody = {
-      ...(this.options.owner === undefined || this.threadId === undefined ? {} : { expectedThreadId: this.threadId }),
-      sessionId: this.options.sessionId,
-      project: this.options.project,
-      ...(this.assignedName !== undefined ? { name: this.assignedName } : this.options.name === undefined ? {} : { name: this.options.name }),
-      ...this.statedHubLink(),
-    };
-    const response = await this.post("register", body);
+    // Wait for a heartbeat still on its way, so the two never state the link at once.
+    while (this.linkRequest !== undefined) {
+      await this.linkRequest;
+    }
+    const response = await this.carryingLink(() => {
+      const body: RegisterBody = {
+        ...(this.options.owner === undefined || this.threadId === undefined ? {} : { expectedThreadId: this.threadId }),
+        sessionId: this.options.sessionId,
+        project: this.options.project,
+        ...(this.assignedName !== undefined ? { name: this.assignedName } : this.options.name === undefined ? {} : { name: this.options.name }),
+        ...this.statedHubLink(),
+      };
+      return this.post("register", body);
+    });
     if (response.ok) {
       const result = (await response.json()) as RegisterResponse;
       if (this.options.owner !== undefined && result.exactOwner !== true) throw new FatalClientError("unsupported-owner", "serve did not confirm exact owner registration");

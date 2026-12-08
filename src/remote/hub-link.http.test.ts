@@ -60,6 +60,11 @@ function storeCopy(dir: string, hubSessionId = SESSION): void {
   writeSessionSyncState(dir, { hubUrl: HUB, hubProjectId: PROJECT, hubSessionId, generation: 1, seq: 4, contextVersion: 1, prefixDigest: "digest" });
 }
 
+/** The link as serve writes it into a topic: the fixed label, then the host the link leads to. */
+function anchor(link: string): string {
+  return `<a href="${link.replaceAll("&", "&amp;")}">Open on the Hub</a> (→ <code>${new URL(link).host}</code>)`;
+}
+
 /** The link targets of one message as Telegram receives them: the `href` values, entities decoded. */
 function linkTargets(html: string): string[] {
   return [...html.matchAll(/<a href="([^"]*)">/g)].map((match) => (match[1] as string).replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"));
@@ -164,7 +169,7 @@ describe("a session with a stored copy on the Hub", () => {
     const sent = rig.api.sentTo(threadId);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.parseMode).toBe("HTML");
-    expect(sent[0]?.text).toBe(`${OPENED}\n<a href="${LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`);
+    expect(sent[0]?.text).toBe(`${OPENED}\n${anchor(LINK)}`);
     const targets = linkTargets(sent[0]?.text ?? "");
     expect(targets).toHaveLength(1);
     expect(targets[0] === `${HUB}/?project=${PROJECT}&view=library&synced=${SESSION}`).toBe(true);
@@ -193,7 +198,7 @@ describe("a session with a stored copy on the Hub", () => {
     // The first upload is acknowledged: the Hub minted the session identifier.
     storeCopy(dir);
     await until(() => texts(rig, threadId).length === 2, "the announcement");
-    expect(texts(rig, threadId)[1]).toBe(`${ANNOUNCEMENT}: <a href="${LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`);
+    expect(texts(rig, threadId)[1]).toBe(`${ANNOUNCEMENT}: ${anchor(LINK)}`);
     expect(allLinkTargets(rig, threadId)).toEqual([LINK]);
 
     await beats.next(3);
@@ -251,7 +256,7 @@ describe("a session with a stored copy on the Hub", () => {
     await goAwayAndReturn(rig, clock, beats, threadId);
     await closeAndArchive(rig, client, threadId);
 
-    const line = `\n<a href="${LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`;
+    const line = `\n${anchor(LINK)}`;
     expect(texts(rig, threadId)).toEqual([`${OPENED}${line}`, `${UNAVAILABLE}${line}`, `${RETURNED}${line}`, `${CLOSED}${line}`]);
     expect(allLinkTargets(rig, threadId)).toEqual([LINK, LINK, LINK, LINK]);
   });
@@ -269,7 +274,7 @@ describe("a session with a stored copy on the Hub", () => {
 
     expect((await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), body)).status).toBe(200);
     await until(() => texts(rig, threadId).some((text) => text.startsWith("Remote control attached")), "the attached note");
-    expect(texts(rig, threadId).at(-1)).toBe(`Remote control attached: release.\n<a href="${LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`);
+    expect(texts(rig, threadId).at(-1)).toBe(`Remote control attached: release.\n${anchor(LINK)}`);
     expect(allLinkTargets(rig, threadId)).toEqual([LINK, LINK, LINK]);
   });
 
@@ -283,7 +288,7 @@ describe("a session with a stored copy on the Hub", () => {
 
     expect((await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { ...body, hubLink: OTHER_LINK })).status).toBe(200);
     expect(persistedRecords(rig)[0]?.hubLink).toBe(OTHER_LINK);
-    expect(texts(rig, threadId)).toEqual([`${OPENED}\n<a href="${LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`, `${ANNOUNCEMENT}: <a href="${OTHER_LINK.replaceAll("&", "&amp;")}">Open on the Hub</a>`]);
+    expect(texts(rig, threadId)).toEqual([`${OPENED}\n${anchor(LINK)}`, `${ANNOUNCEMENT}: ${anchor(OTHER_LINK)}`]);
     expect(allLinkTargets(rig, threadId)).toEqual([LINK, OTHER_LINK]);
 
     // Registering again with the link it already has says nothing more.
@@ -302,10 +307,66 @@ describe("a session with a stored copy on the Hub", () => {
     await until(() => texts(rig, threadId).some((text) => text.startsWith("Session unavailable")), "the unavailable note");
 
     expect((await post("heartbeat", { sessionId: "sess-hl-0008", hubLink: OTHER_LINK })).status).toBe(200);
-    const line = (link: string) => `\n<a href="${link.replaceAll("&", "&amp;")}">Open on the Hub</a>`;
+    const line = (link: string) => `\n${anchor(link)}`;
     expect(texts(rig, threadId)).toEqual([`${OPENED}${line(LINK)}`, `${UNAVAILABLE}${line(LINK)}`, `${RETURNED}${line(OTHER_LINK)}`]);
     expect(texts(rig, threadId).some((text) => text.startsWith(ANNOUNCEMENT))).toBe(false);
     expect(persistedRecords(rig)[0]?.hubLink).toBe(OTHER_LINK);
+  });
+
+  test("link-carrying requests of one client never overlap, so a changed link cannot be stated out of order", async () => {
+    const rig = newRig();
+    await rig.startServe();
+    let link: string = LINK;
+    let concurrent = 0;
+    let most = 0;
+    const slow = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = String(input);
+      if (!url.endsWith(remoteRoutePath("register")) && !url.endsWith(remoteRoutePath("heartbeat"))) {
+        return fetch(input, init);
+      }
+      concurrent += 1;
+      most = Math.max(most, concurrent);
+      try {
+        // Slower than the beat, so a tick arrives while the previous request is still on its way.
+        await new Promise((resolve) => setTimeout(resolve, 6 * FAST_BEAT_MS));
+        return await fetch(input, init);
+      } finally {
+        concurrent -= 1;
+      }
+    }) as typeof fetch;
+    const client = rig.makeClient({ sessionId: "sess-hl-0040", project: "/work/app", name: "release", onLine: () => undefined, hubLink: () => link, fetchImpl: slow, heartbeatMs: FAST_BEAT_MS });
+    const threadId = await started(client);
+    link = OTHER_LINK;
+    await until(() => persistedRecords(rig)[0]?.hubLink === OTHER_LINK, "the new link to reach serve");
+    expect(most).toBe(1);
+    expect(texts(rig, threadId)).toEqual([`${OPENED}\n${anchor(LINK)}`, `${ANNOUNCEMENT}: ${anchor(OTHER_LINK)}`]);
+  });
+
+  test("a client without a reader states nothing: the link a session already has survives its heartbeats", async () => {
+    const rig = newRig();
+    await rig.startServe();
+    const first = rig.makeClient({ sessionId: "sess-hl-0041", project: "/work/app", name: "release", onLine: () => undefined, hubLink: () => LINK, heartbeatMs: FAST_BEAT_MS });
+    const threadId = await started(first);
+    expect(persistedRecords(rig)[0]?.hubLink).toBe(LINK);
+    await first.drop();
+
+    const beats = heartbeats();
+    const silent = rig.makeClient({ sessionId: "sess-hl-0041", project: "/work/app", name: "release", onLine: () => undefined, fetchImpl: beats.fetchImpl, heartbeatMs: FAST_BEAT_MS });
+    expect(await started(silent)).toBe(threadId);
+    await beats.next(3);
+    expect(persistedRecords(rig)[0]?.hubLink).toBe(LINK);
+    expect(allLinkTargets(rig, threadId)).toEqual([LINK]);
+  });
+
+  test("the topic shows the host the link leads to, whatever the host is", async () => {
+    const rig = newRig();
+    const serve = await rig.startServe();
+    const foreign = `http://my_hub.corp.example.test:8443/team/?project=${PROJECT}&view=library&synced=${SESSION}`;
+    const opened = await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { sessionId: "sess-hl-0042", project: "/work/app", name: "release", hubLink: foreign });
+    expect(opened.status).toBe(200);
+    const threadId = (opened.body as { threadId: number }).threadId;
+    expect(texts(rig, threadId)).toEqual([`${OPENED}\n${anchor(foreign)}`]);
+    expect(texts(rig, threadId)[0]).toContain("(→ <code>my_hub.corp.example.test:8443</code>)");
   });
 
   test("a realistic address passes the redactor unchanged", () => {
@@ -470,6 +531,9 @@ describe("the serve does not trust the link a shell reports", () => {
     ["a host in capitals, not the form the address parser writes", `https://HUB.EXAMPLE.TEST/?project=${PROJECT}&view=library&synced=${SESSION}`],
     ["dot segments in the path", `${HUB}/a/../?project=${PROJECT}&view=library&synced=${SESSION}`],
     ["a relative address", `/?project=${OTHER_SESSION}&view=library&synced=${SESSION}`],
+    ["a trailing empty pair", `${LINK}&`],
+    ["a doubled separator", `${HUB}/?project=${PROJECT}&&view=library&synced=${SESSION}`],
+    ["a percent-encoded key name", `${HUB}/?%70roject=${PROJECT}&view=library&synced=${SESSION}`],
     ["an empty string", ""],
     ["a number", 7],
     ["an object", { href: LINK }],

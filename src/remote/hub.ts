@@ -219,9 +219,19 @@ type StatusNote = "opened" | "attached" | "returned" | "unavailable" | "archived
  */
 const NOTES_WITH_HUB_LINK: ReadonlySet<StatusNote> = new Set<StatusNote>(["opened", "attached", "returned", "unavailable", "archived"]);
 
-/** A text link, never a URL button: every keyboard in this channel is callback buttons only. */
+/**
+ * A text link, never a URL button: every keyboard in this channel is callback buttons only. The label is
+ * fixed, so the host the shell named is written after it (as `hostMarker` does for other links) and the
+ * reader sees where the link leads. In a code span, since a host may hold characters Markdown reads as emphasis.
+ */
 function hubLinkLine(link: string): string {
-  return `[Open on the Hub](${link})`;
+  let host = "";
+  try {
+    host = new URL(link).host;
+  } catch {
+    // A link that does not parse is not one serve keeps; the line then has no host to show.
+  }
+  return host === "" ? `[Open on the Hub](${link})` : `[Open on the Hub](${link}) (→ \`${host}\`)`;
 }
 
 function statusNoteText(note: StatusNote, text: string, hubLink: string | undefined): string {
