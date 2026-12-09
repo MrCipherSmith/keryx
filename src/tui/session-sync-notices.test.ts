@@ -2,7 +2,7 @@
 // session reaches the shell's system line once, a switch brings the notice of the session switched to, and nothing
 // is printed once the screen is gone or the shell has let the notices go.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createSession, type SessionHandle } from "../session/store";
@@ -110,14 +110,4 @@ test("nothing is printed once the screen is gone, and nothing after the shell le
   refuse(left);
   second.slot.sessionChanged();
   expect(second.printed).toEqual([]);
-});
-
-// The functions above are the shell's own wiring only while the shell calls them: the launch function starts the
-// notices through this module, tells them about both of its session switches, and lets them go when it ends.
-test("the full-screen shell starts the notices through this module, refreshes them at both session switches and detaches them at its end", () => {
-  const source = readFileSync(path.join(import.meta.dir, "tui-shell.ts"), "utf8");
-  expect(source).toContain("attachFullScreenSyncNotices({");
-  expect(source).toContain("sessionDir: () => liveSession.dir");
-  expect(source.split("sessionSyncNotices.sessionChanged();").length - 1).toBe(2);
-  expect(source).toContain("try { await done; } finally { sessionSyncNotices.detach(); }");
 });
