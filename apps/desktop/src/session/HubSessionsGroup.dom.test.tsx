@@ -284,9 +284,16 @@ test("a repository mismatch asks with both repositories; No opens nothing and se
 
   await click(rowButton("Title a"));
   await k.pulls()[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" } });
+  const read = dialog()!.textContent ?? "";
   await click(buttonByText(dialog()!, "Restore here"));
   expect(dialog()).toBeNull();
-  expect(k.pulls()[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: true });
+  // The request carries exactly the two repositories the dialog named.
+  const confirmed = (k.pulls()[2]!.params as { confirmRepositoryMismatch: { recorded: string; current: string } }).confirmRepositoryMismatch;
+  expect(k.pulls()[2]!.params).toEqual({
+    cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" },
+  });
+  expect(read).toContain(confirmed.recorded);
+  expect(read).toContain(confirmed.current);
   expect(k.opened).toEqual([]);
   await k.pulls()[2]!.answer({ sessionId: "restored-after-yes" });
   expect(k.opened).toEqual(["restored-after-yes"]);

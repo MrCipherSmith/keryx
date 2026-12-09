@@ -108,6 +108,7 @@ const HIDDEN: HubSessionsState = {
   status: "hidden", rows: [], reason: null, truncated: false, skipped: 0, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null,
 };
 const UNKNOWN_FORM = "keryx answered in a form this app does not know.";
+const UNCONFIRMED = "Could not restore the session: keryx did not take the answer for the repositories it asked about.";
 
 /** The reason keryx gives for a project that has no Team Hub: not a fault, so the group is not drawn for it. */
 const NOT_CONNECTED = "not-connected";
@@ -422,8 +423,9 @@ export class HubSessions {
         return { reason: "open-failed", message: `The restored session could not be opened; choose it again to restore it anew: ${errMessage(error)}` };
       }
     }
-    const send = async (confirmed: boolean): Promise<ReadPull> => {
-      const params = { cwd: target.cwd, hubSessionId: row.id, ...(confirmed ? { confirmRepositoryMismatch: true } : {}) };
+    // A yes goes back as the two repositories the person was shown, so keryx restores into those and no others.
+    const send = async (confirmed?: HubRepositoryQuestion): Promise<ReadPull> => {
+      const params = { cwd: target.cwd, hubSessionId: row.id, ...(confirmed !== undefined ? { confirmRepositoryMismatch: { recorded: confirmed.recorded, current: confirmed.current } } : {}) };
       // The request has no deadline of its own: one that ran out would drop the answer, and keryx may still write
       // the session. It ends with the answer or with the connection.
       const stop = (this.deps.later ?? onTheClock)(overdue, hubSessionsTimeouts.pullMs);
@@ -435,12 +437,21 @@ export class HubSessions {
         stop();
       }
     };
-    let answer = await send(false);
-    if ("confirm" in answer) {
-      // Nothing was created yet. Only a yes, for the list the row was chosen from, sends the pull again.
-      if (!live() || !(await this.ask(answer.confirm, row)) || !live()) return null;
-      answer = await send(true);
-      if ("confirm" in answer) answer = { refused: { reason: "invalid-answer", message: `Could not restore the session: ${UNKNOWN_FORM}` } };
+    let answer = await send();
+    let confirmed: HubRepositoryQuestion | undefined;
+    while ("confirm" in answer) {
+      const shown = answer.confirm;
+      // The same two repositories again: keryx did not take the yes to them. That is the case for a name this
+      // window could not show as it is written, which a person cannot confirm; asking again would never end.
+      if (confirmed !== undefined && confirmed.recorded === shown.recorded && confirmed.current === shown.current) {
+        answer = { refused: { reason: "invalid-answer", message: UNCONFIRMED } };
+        break;
+      }
+      // Nothing was created yet. Only a yes, for the list the row was chosen from, sends the pull again. Other
+      // repositories than the ones confirmed (the record or the checkout changed meanwhile) are a new question.
+      if (!live() || !(await this.ask(shown, row)) || !live()) return null;
+      confirmed = shown;
+      answer = await send(shown);
     }
     if ("refused" in answer) return answer.refused;
     // keryx has written the session, whatever became of the list since: the row must not make a second copy.

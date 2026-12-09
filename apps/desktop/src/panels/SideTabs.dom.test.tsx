@@ -326,7 +326,7 @@ test("FRONTEND-W13-001: a restore from the Hub asks its repository question with
   expect(document.querySelector(".session-sidebar")).toBeNull();
   await click(Array.from(dialog!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Restore here")!);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: true });
+  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: null } });
   await act(async () => { sent[2]!.answer({ sessionId: "restored-local" }); await pulled; });
   expect(opened).toEqual(["restored-local"]);
 });
@@ -359,7 +359,7 @@ test("a remote host's window draws the From Hub group, so a row pulled there get
   expect(dialog?.textContent).toContain("Recorded elsewhere");
   await click(Array.from(dialog!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Restore here")!);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: true });
+  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: null } });
   await act(async () => { sent[2]!.answer({ sessionId: "restored-on-host" }); });
   expect(opened).toEqual(["restored-on-host"]);
   expect(document.querySelector('.hub-session-item[aria-busy="true"]')).toBeNull();

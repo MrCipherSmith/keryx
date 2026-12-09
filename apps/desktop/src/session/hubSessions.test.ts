@@ -637,7 +637,11 @@ describe("pull", () => {
     w.questions[0]!.answer(true);
     expect(w.hub.state.question).toBeNull();
     await settle();
-    expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: true });
+    // The yes names the two repositories the person was shown, and nothing else.
+    expect(w.sent[2]!.params).toEqual({
+      cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" },
+    });
+    expect((w.sent[2]!.params as { confirmRepositoryMismatch: unknown }).confirmRepositoryMismatch).toEqual(w.questions[0]!.question);
     w.sent[2]!.answer({ sessionId: "new-local" });
     await pulled;
     expect(w.opened).toEqual(["new-local"]);
@@ -677,7 +681,7 @@ describe("pull", () => {
     expect(w.hub.state.restoringId).toBeNull();
     w.hub.answer(true);
     await settle();
-    expect(w.sent[3]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: true });
+    expect(w.sent[3]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/a", current: null } });
     w.sent[3]!.answer({ sessionId: "a-local" });
     await slow;
     expect(w.opened).toEqual(["a-local"]);
@@ -712,7 +716,7 @@ describe("pull", () => {
     expect(c.sent[1]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a" });
   });
 
-  test("keryx asking again after a confirmed pull is a refusal, not a second question", async () => {
+  test("keryx asking about the same repositories again after a yes to them is a refusal, not a second question", async () => {
     const w = await loaded([row("a")]);
     const pulled = w.hub.pull(row("a"));
     w.sent[1]!.answer({ confirm: { recorded: "one", current: "two" } });
@@ -720,6 +724,71 @@ describe("pull", () => {
     w.questions[0]!.answer(true);
     await settle();
     w.sent[2]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await pulled;
+    expect(w.questions).toHaveLength(1);
+    expect(w.sent).toHaveLength(3);
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state.refusal).toEqual({
+      rowId: "a", reason: "invalid-answer", message: "Could not restore the session: keryx did not take the answer for the repositories it asked about.",
+    });
+  });
+
+  test("SEC-W15-001: other repositories after a yes are a new question, and each yes carries only the pair it answered", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" } });
+    await settle();
+    w.questions[0]!.answer(true);
+    await settle();
+    expect(w.sent[2]!.params).toEqual({
+      cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" },
+    });
+    // The checkout names another repository by now: keryx asks about that one instead of restoring into it.
+    w.sent[2]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: "git.example.test/third/place" } });
+    await settle();
+    expect(w.opened).toEqual([]);
+    expect(w.questions).toHaveLength(2);
+    expect(w.questions[1]!.question).toEqual({ recorded: "git.example.test/team/repo", current: "git.example.test/third/place" });
+    expect(w.hub.state.restoringId).toBe("a");
+    w.questions[1]!.answer(true);
+    await settle();
+    expect(w.sent[3]!.params).toEqual({
+      cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/third/place" },
+    });
+    w.sent[3]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual(["new-local"]);
+    expect(w.hub.state).toMatchObject({ restoringId: null, refusal: null, question: null });
+  });
+
+  test("SEC-W15-001: a No to the second question sends nothing more", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "one", current: null } });
+    await settle();
+    w.questions[0]!.answer(true);
+    await settle();
+    w.sent[2]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await settle();
+    w.questions[1]!.answer(false);
+    await pulled;
+    expect(w.sent).toHaveLength(3);
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state).toMatchObject({ restoringId: null, refusal: null, question: null });
+  });
+
+  test("SEC-W15-001: a repository name the window cannot show as written is sent as shown, so keryx does not take the yes and nothing is restored", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    const written = { recorded: "git.example.test/\u202eteam/repo", current: null };
+    w.sent[1]!.answer({ confirm: written });
+    await settle();
+    expect(w.questions[0]!.question).toEqual({ recorded: "git.example.test/ team/repo", current: null });
+    w.questions[0]!.answer(true);
+    await settle();
+    // What goes back is what the person read, not the name with the hidden character.
+    expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/ team/repo", current: null } });
+    w.sent[2]!.answer({ confirm: written });
     await pulled;
     expect(w.questions).toHaveLength(1);
     expect(w.opened).toEqual([]);
