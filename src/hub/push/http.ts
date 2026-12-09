@@ -7,7 +7,7 @@ import {
 } from "./contract";
 import { canonicalEndpoint } from "./endpoint-policy";
 import { receivesPushes } from "./notifier";
-import { toPushDevice, type PushSubscriptionRepository } from "./subscriptions";
+import type { PushSubscriptionRepository } from "./subscriptions";
 import { decodeBase64Url, isP256PublicKey } from "./web-push";
 
 type Identity = { actor: Principal; cookie: boolean };
@@ -113,7 +113,7 @@ export function createPushHttp(dependencies: Dependencies) {
         return respond({ ...config(), receives: receivesPushes(person) } satisfies PushConfigResponse);
       }
       if (path.length === 2 && path[1] === "subscriptions") {
-        if (request.method === "GET") return respond({ subscriptions: subscriptions.list(person.id).map(toPushDevice) } satisfies ListPushSubscriptionsResponse);
+        if (request.method === "GET") return respond({ subscriptions: subscriptions.list(person.id) } satisfies ListPushSubscriptionsResponse);
         if (request.method !== "POST") return methodNotAllowed();
         if (!available()) refuse(409, "push-unavailable", "Notifications are not available on this Hub");
         const input = parseCreate(await readJson(request, PUSH_REQUEST_MAX_BYTES), endpointHosts);
@@ -121,7 +121,7 @@ export function createPushHttp(dependencies: Dependencies) {
           const owner = await current();
           const outcome = subscriptions.save({ ...input, ownerId: owner.id, issuer: owner.issuer, subject: owner.subject, email: owner.email }, new Date(now()).toISOString());
           if (outcome.kind === "limit-reached") refuse(409, "subscription-limit-reached", "Remove a device before adding another");
-          return respond({ subscription: toPushDevice(outcome.subscription) } satisfies CreatePushSubscriptionResponse, 201);
+          return respond({ subscription: outcome.subscription } satisfies CreatePushSubscriptionResponse, 201);
         });
       }
       if (path.length === 3 && path[1] === "subscriptions") {
@@ -130,7 +130,7 @@ export function createPushHttp(dependencies: Dependencies) {
           const owner = await current();
           const removed = subscriptions.revoke(owner.id, path[2]!); // Present: the path has three segments.
           if (!removed) refuse(404, "not-found", "Device not found");
-          return respond({ subscription: toPushDevice(removed) } satisfies RevokePushSubscriptionResponse);
+          return respond({ subscription: removed } satisfies RevokePushSubscriptionResponse);
         });
       }
       if (path.length === 2 && path[1] === "presence") {

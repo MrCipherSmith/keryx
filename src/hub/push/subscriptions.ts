@@ -2,15 +2,19 @@ import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { PUSH_DEVICE_LIMIT, type PushDevice, type PushLocale } from "./contract";
 
-/** The identity a principal is rebuilt from at send time, as a personal token stores it. */
-export type PushOwner = { ownerId: string; issuer: string; subject: string; email: string };
+import type { PushOwner } from "./port";
 
-/** A subscription as stored: the device its owner sees, plus the endpoint, the browser keys and the owner's identity. */
+export type { PushOwner } from "./port";
+
+/**
+ * A subscription as stored: the device its owner sees, plus the endpoint, the browser keys and the owner's identity.
+ * Only `get` returns it, for the sender; what an owner-facing route gets is a `PushDevice`, mapped here.
+ */
 export type StoredPushSubscription = PushDevice & PushOwner & { endpoint: string; p256dh: string; auth: string };
 
 export type NewPushSubscription = PushOwner & { endpoint: string; p256dh: string; auth: string; deviceName: string; locale: PushLocale };
 
-export type PushSubscriptionSaveOutcome = { kind: "saved"; subscription: StoredPushSubscription } | { kind: "limit-reached" };
+export type PushSubscriptionSaveOutcome = { kind: "saved"; subscription: PushDevice } | { kind: "limit-reached" };
 
 export function migratePushSubscriptions(db: Database): void {
   db.exec(
@@ -22,7 +26,7 @@ export function migratePushSubscriptions(db: Database): void {
 export const endpointDigestOf = (endpoint: string): string => createHash("sha256").update(endpoint, "utf8").digest("hex");
 
 /** What the owner may see of a stored subscription. */
-export function toPushDevice(stored: StoredPushSubscription): PushDevice {
+function toPushDevice(stored: StoredPushSubscription): PushDevice {
   return {
     id: stored.id, deviceName: stored.deviceName, endpointDigest: stored.endpointDigest, locale: stored.locale, createdAt: stored.createdAt,
     ...(stored.lastDeliveredAt === undefined ? {} : { lastDeliveredAt: stored.lastDeliveredAt }),
@@ -58,40 +62,41 @@ export function pushSubscriptionRepository(db: Database) {
         if (existing?.ownerId === input.ownerId) {
           const replaced: StoredPushSubscription = { ...existing, ...input };
           update.run(JSON.stringify(replaced), existing.id);
-          return { kind: "saved", subscription: replaced };
+          return { kind: "saved", subscription: toPushDevice(replaced) };
         }
         if ((ownerCount.get(input.ownerId)?.count ?? 0) >= PUSH_DEVICE_LIMIT) return { kind: "limit-reached" };
         if (existing) removeById.run(existing.id);
         const subscription: StoredPushSubscription = { id: randomUUID(), ...input, endpointDigest, createdAt: at };
         insert.run(subscription.id, subscription.ownerId, endpointDigest, JSON.stringify(subscription));
-        return { kind: "saved", subscription };
+        return { kind: "saved", subscription: toPushDevice(subscription) };
       })();
     },
     /** The owner's subscriptions, newest first. */
-    list(ownerId: string): StoredPushSubscription[] {
-      return byOwner.all(ownerId).map(parse);
+    list(ownerId: string): PushDevice[] {
+      return byOwner.all(ownerId).map((row) => toPushDevice(parse(row)));
     },
-    /** One subscription by id, whoever owns it; `undefined` once it is revoked or removed. */
+    /** One subscription by id as stored, whoever owns it, for the sender; `undefined` once it is revoked or removed. */
     get(id: string): StoredPushSubscription | undefined {
       const row = byId.get(id);
       return row ? parse(row) : undefined;
     },
     /** Removes one of the owner's subscriptions. `undefined` when the id is not the owner's. */
-    revoke(ownerId: string, id: string): StoredPushSubscription | undefined {
-      return db.transaction((): StoredPushSubscription | undefined => {
+    revoke(ownerId: string, id: string): PushDevice | undefined {
+      return db.transaction((): PushDevice | undefined => {
         const row = byId.get(id);
         const stored = row ? parse(row) : undefined;
         if (stored?.ownerId !== ownerId) return undefined;
         removeById.run(id);
-        return stored;
+        return toPushDevice(stored);
       })();
     },
     /** Removes a subscription the push service reported gone. */
     remove(id: string): void {
       removeById.run(id);
     },
-    recordDelivery(id: string, at: string): void {
-      stamp.run(at, id);
+    /** Stores when each named subscription last took a message, in one transaction; a row removed meanwhile is passed over. */
+    recordDeliveries(entries: readonly (readonly [id: string, at: string])[]): void {
+      db.transaction(() => { for (const [id, at] of entries) stamp.run(at, id); })();
     },
     /** Every person who holds a subscription, once, with the identity of their newest one. */
     owners(): PushOwner[] {

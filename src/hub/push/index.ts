@@ -1,15 +1,16 @@
 import type { Principal } from "../contracts";
-import { PUSH_PRESENCE_SECONDS_DEFAULT, PUSH_PRESENCE_SECONDS_MAX, PUSH_PRESENCE_SECONDS_MIN, type PushConfigResponse, type PushNotice, type PushUnavailableReason } from "./contract";
+import { PUSH_PRESENCE_SECONDS_DEFAULT, PUSH_PRESENCE_SECONDS_MAX, PUSH_PRESENCE_SECONDS_MIN, type PushConfigResponse, type PushNotice } from "./contract";
 import { isEndpointHostEntry } from "./endpoint-policy";
 import { createPushHttp } from "./http";
 import type { PushKeyRepository } from "./keys";
 import { createPushNotifier } from "./notifier";
 import { createPushSender, type PushCounters, type PushFetch } from "./sender";
-import type { PushOwner, PushSubscriptionRepository } from "./subscriptions";
+import type { HubPushPort, PushAvailability, PushOwner } from "./port";
+import type { PushSubscriptionRepository } from "./subscriptions";
 import type { RandomBytes, ServerKeys } from "./web-push";
 
 export type { PushCounters, PushFetch } from "./sender";
-export type { PushOwner } from "./subscriptions";
+export type { HubPushPort, PushAvailability, PushOwner } from "./port";
 
 /** `HubServerConfig.push`. */
 export type PushConfig = {
@@ -23,8 +24,6 @@ export type PushConfig = {
 
 /** `HubServerConfig.pushDependencies`: the test seam. The clock is the server's own. */
 export type PushDependencies = { fetch?: PushFetch; randomBytes?: RandomBytes };
-
-export type PushAvailability = { available: true } | { available: false; reason: PushUnavailableReason };
 
 /** The values `KERYX_HUB_PUSH_PRESENCE_SECONDS` takes, in words, for the messages that refuse another. */
 export const PUSH_PRESENCE_SECONDS_RULE = `0 or an integer between ${PUSH_PRESENCE_SECONDS_MIN} and ${PUSH_PRESENCE_SECONDS_MAX}`;
@@ -58,8 +57,11 @@ type Dependencies = {
   /** The Hub's public origin, when it has one. */
   publicOrigin: string | undefined;
   dependencies: PushDependencies | undefined;
-  /** A person's principal as of now, role re-read from the roles file; throws when the person may no longer sign in. */
-  principal: (owner: PushOwner) => Principal;
+  /**
+   * Reads the roles file once and returns the lookup of a person's principal from that reading; the lookup throws when
+   * the person may no longer sign in. The notifier calls it once per trigger.
+   */
+  principals: () => (owner: PushOwner) => Principal;
   /** May the principal open the project: it exists and is inside the principal's project list, when there is one. */
   canOpenProject: (actor: Principal, projectId: string) => boolean;
   authenticate: (request: Request) => Promise<Identity>;
@@ -99,7 +101,7 @@ export function createHubPush(input: Dependencies) {
     const ids = [...new Set(message.ownerIds)].flatMap((ownerId) => subscriptions.list(ownerId).map((subscription) => subscription.id));
     sender.send(ids, message.notice);
   };
-  const notifier = createPushNotifier({ owners, notify, principal: input.principal, presenceSeconds: config.presenceSeconds, now });
+  const notifier = createPushNotifier({ owners, notify, principals: input.principals, presenceSeconds: config.presenceSeconds, now });
   const http = createPushHttp({
     subscriptions, endpointHosts: config.endpointHosts, authenticate, serialized, readJson, respond, now,
     canOpenProject: input.canOpenProject, present: notifier.present,
@@ -137,3 +139,5 @@ export function createHubPush(input: Dependencies) {
 }
 
 export type HubPush = ReturnType<typeof createHubPush>;
+// The application carries the port; the assembly must keep satisfying it.
+null as unknown as HubPush satisfies HubPushPort;

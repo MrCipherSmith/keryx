@@ -209,7 +209,7 @@ test("a person narrowed to another project gets none: the recipient rule alone, 
   const people = [{ ownerId: "inside", issuer: "https://issuer.example", subject: "inside", email: "inside@example.com" }, { ownerId: "outside", issuer: "https://issuer.example", subject: "outside", email: "outside@example.com" }];
   const notifier = createPushNotifier({
     owners: () => people, notify: (message) => { sent.push([...message.ownerIds]); }, presenceSeconds: 60, now: () => hub.h.now(),
-    principal: (person) => ({ id: person.ownerId, kind: "human", role: "operator", projectIds: [person.ownerId === "inside" ? hub.project.id : "another-project"] }),
+    principals: () => (person) => ({ id: person.ownerId, kind: "human", role: "operator", projectIds: [person.ownerId === "inside" ? hub.project.id : "another-project"] }),
   });
   notifier.trigger({ type: "approval-waiting", kind: "shell", projectId: hub.project.id, id: "shell-1" });
   expect(sent).toEqual([["inside"]]);

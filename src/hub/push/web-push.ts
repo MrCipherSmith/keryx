@@ -125,6 +125,8 @@ export type PushRequestInput = {
   subject: string;
   /** `exp` of the token, in seconds. */
   expiresAt: number;
+  /** A server token already signed for this endpoint's origin; signed here when absent. A token depends on the origin, not on the message. */
+  token?: string;
   randomBytes?: RandomBytes;
 };
 
@@ -134,7 +136,7 @@ export function pushRequest(input: PushRequestInput): { headers: Record<string, 
   const authSecret = decodeBase64Url(input.auth, AUTH_SECRET_BYTES);
   if (!clientPublicKey || !authSecret) throw new Error("cannot build the push request: the stored subscription keys are malformed");
   const body = encryptPushPayload({ plaintext: Buffer.from(JSON.stringify(input.message), "utf8"), clientPublicKey, authSecret, ...(input.randomBytes ? { randomBytes: input.randomBytes } : {}) });
-  const token = serverToken({ keys: input.keys, audience: new URL(input.endpoint).origin, subject: input.subject, expiresAt: input.expiresAt });
+  const token = input.token ?? serverToken({ keys: input.keys, audience: new URL(input.endpoint).origin, subject: input.subject, expiresAt: input.expiresAt });
   return {
     headers: {
       Authorization: `vapid t=${token}, k=${input.keys.publicKey}`,

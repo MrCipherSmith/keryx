@@ -65,6 +65,7 @@ test("a person who reported presence in a session inside the window gets no push
 test("a repeated presence report moves the window forward", async () => {
   await open();
   const mine = await device(hub, hub.owner);
+  const theirs = await device(hub, await other());
   const shell = await askingShell();
   await present(hub.owner, shell);
   await elapse(hub, WINDOW_MS - 1, [shell]);
@@ -72,6 +73,8 @@ test("a repeated presence report moves the window forward", async () => {
   await elapse(hub, WINDOW_MS - 1, [shell]);
   await shell.ask();
   expect(await types(shell, mine)).toEqual([]);
+  // The question was announced: the other operator's device has it.
+  expect(await types(shell, theirs)).toEqual(["question-waiting"]);
 });
 
 test("presence in one session does not suppress a push for another, nor for a session of the other kind with the same id", async () => {
@@ -235,7 +238,7 @@ test("presence is for a per-person browser session only", async () => {
   const foreign = await hub.h.call(pushPresencePath(), "POST", { ...hub.owner.headers, Origin: "https://elsewhere.example" }, body);
   expect(foreign.status).toBe(403);
   expect(await errorCode(foreign)).toBe("origin-denied");
-  // A reviewer may open the project, so the report is taken; it earns no push either way.
+  // A reviewer may open the project, so the report is taken. That a reviewer gets no push is pinned in notifier.test.ts.
   const reviewer = await hub.signIn({ sub: "reviewer", email: "reviewer@example.com" });
   expect((await report(reviewer, body)).status).toBe(200);
 });
@@ -289,13 +292,15 @@ function rowCounts(dataDir: string): Record<string, number> {
 test("fifty presence reports with distinct idempotency keys store nothing", async () => {
   await open();
   const mine = await device(hub, hub.owner);
+  const theirs = await device(hub, await other());
   const shell = await askingShell();
   const before = rowCounts(hub.dataDir);
   const bytesBefore = hub.h.databaseBytes().length;
   for (let index = 0; index < 50; index += 1) await present(hub.owner, shell);
   expect(rowCounts(hub.dataDir)).toEqual(before);
   expect(hub.h.databaseBytes().length).toBe(bytesBefore);
-  // The reports were taken all the same.
+  // The reports were taken all the same: the question reaches the other operator and not the person who is present.
   await shell.ask();
   expect(await types(shell, mine)).toEqual([]);
+  expect(await types(shell, theirs)).toEqual(["question-waiting"]);
 });

@@ -13,7 +13,7 @@ function scene(overrides: Partial<Parameters<typeof createPushNotifier>[0]> = {}
   const sent: { ownerIds: readonly string[]; notice: PushNotice }[] = [];
   const notifier = createPushNotifier({
     owners: () => [owner("a"), owner("b")], notify: (message) => { sent.push(message); },
-    principal: (person) => operator(person.ownerId), presenceSeconds: 60, now: () => clock, ...overrides,
+    principals: () => (person) => operator(person.ownerId), presenceSeconds: 60, now: () => clock, ...overrides,
   });
   return { notifier, sent, advance: (milliseconds: number) => { clock += milliseconds; } };
 }
@@ -40,14 +40,14 @@ test("a principal narrowed to other projects, a reviewer and an agent may not co
 });
 
 test("an owner whose principal cannot be rebuilt gets nothing and the others still do", () => {
-  const { notifier, sent } = scene({ principal: (person) => { if (person.ownerId === "a") throw new Error("not in the roles file"); return operator(person.ownerId); } });
+  const { notifier, sent } = scene({ principals: () => (person) => { if (person.ownerId === "a") throw new Error("not in the roles file"); return operator(person.ownerId); } });
   notifier.trigger(notice);
   expect(sent).toEqual([{ ownerIds: ["b"], notice }]);
   expect(errors).not.toHaveBeenCalled();
 });
 
 test("nothing is handed to the sender when nobody is left", () => {
-  const { notifier, sent } = scene({ principal: () => ({ id: "r", kind: "human", role: "reviewer" }) });
+  const { notifier, sent } = scene({ principals: () => () => ({ id: "r", kind: "human", role: "reviewer" }) });
   notifier.trigger(notice);
   expect(sent).toEqual([]);
 });
@@ -194,4 +194,32 @@ test("marks made with a group are bounded per group: a full group drops its own 
   registry.mark("x3", "x");
   expect(["x1", "x2", "x3", "y1", "free"].map((key) => registry.recent(key))).toEqual([false, true, true, true, true]);
   expect(registry.size()).toBe(4);
+});
+
+test("one trigger reads the roles once, however many people hold a device", () => {
+  let readings = 0, lookups = 0;
+  const people = Array.from({ length: 50 }, (_, index) => owner(`person-${index}`));
+  const { notifier, sent } = scene({
+    owners: () => people,
+    principals: () => { readings += 1; return (person) => { lookups += 1; return operator(person.ownerId); }; },
+  });
+  notifier.trigger(notice);
+  expect({ readings, lookups }).toEqual({ readings: 1, lookups: 50 });
+  expect(sent[0]?.ownerIds).toHaveLength(50);
+  notifier.trigger(notice);
+  // Read again for the next trigger: a role changed in between is seen.
+  expect(readings).toBe(2);
+});
+
+test("a person whose page shows the session costs no role lookup, and a trigger with nobody else reads no roles", () => {
+  let readings = 0;
+  const looked: string[] = [];
+  const { notifier, sent } = scene({ principals: () => { readings += 1; return (person) => { looked.push(person.ownerId); return operator(person.ownerId); }; } });
+  notifier.present("a", notice);
+  notifier.trigger(notice);
+  expect(looked).toEqual(["b"]);
+  notifier.present("b", notice);
+  notifier.trigger(notice);
+  expect(readings).toBe(1);
+  expect(sent).toEqual([{ ownerIds: ["b"], notice }]);
 });

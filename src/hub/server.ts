@@ -13,6 +13,7 @@ import { fail, HubFailure, hubMutate, hubRead, object, returnLegacyFlow, sha256,
 import { deliverRevision, inspectGitPublication } from "./git-delivery";
 import { openHubStore } from "./store";
 import { webAssets } from "./web";
+import { hasProjectAccess } from "./session-sync/authorization";
 import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREFIX, SESSION_SYNC_LIMIT_ENV, type SessionSyncLimits } from "./session-sync/contract";
 import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
 import { createHubPush, isPresenceSeconds, PUSH_PRESENCE_SECONDS_RULE, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
@@ -105,11 +106,13 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     store.personalTokens.recordUse(stored, now());
     return stored.projectIds ? { ...person, projectIds: [...stored.projectIds] } : person;
   }
-  function accessPrincipal(identity: VerifiedAccessIdentity): Principal {
+  /** One reading of the roles file. */
+  function accessRoles(): ReturnType<typeof readAccessRoles> {
     if (!config.cloudflareAccess) fail(401, "unauthorized", "Authentication required");
-    let roles;
-    try { roles = readAccessRoles(config.cloudflareAccess.rolesFile); }
+    try { return readAccessRoles(config.cloudflareAccess.rolesFile); }
     catch { fail(503, "access-unavailable", "Cloudflare Access role mapping is unavailable"); }
+  }
+  function accessPrincipal(identity: VerifiedAccessIdentity, roles = accessRoles()): Principal {
     const role = roles.get(identity.email);
     if (!role) fail(403, "access-denied", "Your Cloudflare identity is not authorized for Hub");
     return { id: `cloudflare:${sha256(JSON.stringify([identity.issuer, identity.subject]))}`, kind: "human", role, email: identity.email, issuer: identity.issuer, subject: identity.subject };
@@ -143,9 +146,17 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '', sessionKey(request) ?? '',
   ];
   const push = createHubPush({ keys: store.push.keys, subscriptions: store.push.subscriptions, config: resolvePushConfig(config.push), publicOrigin: config.publicOrigin, dependencies: config.pushDependencies, authenticate, serialized, readJson, respond: json, now,
-    // A push goes to whoever may control the session now: the role is read again for every trigger, as for a personal token.
-    principal: (owner) => accessPrincipal({ issuer: owner.issuer, subject: owner.subject, email: owner.email, expiresAt: Number.MAX_SAFE_INTEGER }),
-    canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && (!actor.projectIds || actor.projectIds.includes(projectId)) });
+    // A push goes to whoever may control the session now: the roles file is read again for every trigger, as for a personal
+    // token, and once per trigger, not once per person. A file that cannot be read fails every lookup of that trigger.
+    principals: () => {
+      let roles: ReturnType<typeof readAccessRoles> | undefined, failure: unknown;
+      try { roles = accessRoles(); } catch (error) { failure = error; }
+      return (owner) => {
+        if (!roles) throw failure;
+        return accessPrincipal({ issuer: owner.issuer, subject: owner.subject, email: owner.email, expiresAt: Number.MAX_SAFE_INTEGER }, roles);
+      };
+    },
+    canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && hasProjectAccess(actor, projectId) });
   const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,
     observers: { now,
       liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }), localActivity: (event) => push.locallyActive(event.shellId) },
