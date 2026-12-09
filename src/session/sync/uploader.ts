@@ -273,8 +273,8 @@ const BLOCKED_MESSAGES: Record<UploadBlockedReason, string> = {
   "binding-changed":
     "This session was synced to another Hub or Hub project than the one this checkout is bound to now. It is never uploaded to a Hub it was not created on.",
   "session-quota-reached":
-    "The Hub already holds as many synced sessions of yours as one person may hold, so it did not create this one. Nothing was sent. " +
-    "Delete sessions you no longer need from the Hub; this one is sent after that.",
+    "The Hub already holds as many synced sessions of yours as one person may hold, deleted ones included, so it did not create this one. Nothing was sent. " +
+    "Deleting a session does not free room. Ask the Hub operator, or sync to another Hub.",
 };
 
 const blockedBy = (reason: UploadBlockedReason): UploadOutcome => blocked(reason, BLOCKED_MESSAGES[reason]);

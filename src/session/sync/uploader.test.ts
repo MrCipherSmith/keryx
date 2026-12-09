@@ -1442,11 +1442,15 @@ describe("sync disabled by the administrator", () => {
     expect(outcome).toMatchObject({ kind: "blocked", reason: "session-quota-reached" });
     const { message } = outcome as { message: string };
     expect(message).toContain("as many synced sessions of yours as one person may hold");
-    expect(message).toContain("Delete sessions you no longer need from the Hub");
-    expect(blockedAction("session-quota-reached", "KERYX_HUB_TOKEN")).toContain("keryx sessions forget <id>");
+    expect(message).toContain("deleted ones included");
+    expect(message).toContain("Deleting a session does not free room");
+    expect(message).not.toContain("Delete sessions you no longer need");
+    const action = blockedAction("session-quota-reached", "KERYX_HUB_TOKEN");
+    expect(action).toContain("does not free room");
+    expect(action).toContain("Hub operator");
     expect(creates).toBe(1);
     expect(on.waits).toEqual([]);
-    // Nothing is recorded against the session: it is sent once there is room.
+    // Nothing is recorded against the session: it is tried again on the next sync.
     expect(stateText(local.dir)).toBeUndefined();
     expect(await upload(w, wire(w.h), local)).toMatchObject({ kind: "synced", linesSent: 2 });
   });

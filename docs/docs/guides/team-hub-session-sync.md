@@ -639,8 +639,11 @@ sync` is a command you run yourself and is not affected.
   provider.
 - One person may hold at most 100,000 sessions on a Hub, deleted ones included.
   At that limit `keryx sessions sync` reports `session-quota-reached`. It
-  still syncs the sessions already on the Hub and keeps new ones queued until
-  there is room.
+  still syncs the sessions already on the Hub. Deleting a session with
+  `keryx sessions forget` does not free room, because the Hub keeps a record of
+  each deleted session so that it is never created again. New sessions stay
+  queued and are not sent; ask the Hub operator, or sync to another Hub. The
+  limit is not configurable.
 
 The design and the wire protocol are in
 [`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)
