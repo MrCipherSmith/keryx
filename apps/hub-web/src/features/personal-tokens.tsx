@@ -8,20 +8,23 @@ import type {
   ListPersonalTokensResponse,
   PersonalToken,
   RevokePersonalTokenResponse,
-} from "../../../../src/hub/session-sync/contract";
+} from "../../../../src/hub/session-sync/wire";
+import {
+  HUB_API_PREFIX,
+  PERSONAL_TOKEN_NAME_MAX,
+  personalTokenPath,
+  personalTokensPath,
+} from "../../../../src/hub/session-sync/wire";
 import { isPerPersonSignIn, useHub } from "../app/hub-context";
 import { useFocusAfterRender, useMounted } from "../components/focus";
 import { Button, EmptyState, Field, Input, Notice, PageHeading, Panel } from "../components/ui";
 import { formatDate } from "../i18n/format";
 
-/**
- * Mirrors PERSONAL_TOKEN_NAME_MAX in src/hub/session-sync/contract.ts. That module imports
- * node:crypto, so the browser bundle takes only its types; keep the two numbers equal.
- * (maxLength counts UTF-16 units, so it can be stricter than the Hub for astral characters.)
- */
-const NAME_MAX = 100;
-/** Mirrors personalTokensPath() in the contract, without the /hub/v1 prefix the client adds. */
-const path = "/personal-tokens";
+/** maxLength counts UTF-16 units, so it can be stricter than the Hub for astral characters. */
+const NAME_MAX = PERSONAL_TOKEN_NAME_MAX;
+/** The contract's routes without the /hub/v1 prefix, which the client adds. */
+const path = personalTokensPath().slice(HUB_API_PREFIX.length);
+const tokenPath = (tokenId: string) => personalTokenPath(tokenId).slice(HUB_API_PREFIX.length);
 
 /** The value lives in component state only: never in a query cache, a draft store, storage or a log. */
 type ShownValue = { tokenId: string; value: string };
@@ -138,7 +141,7 @@ export function PersonalTokensView() {
     setAnnouncement("");
     try {
       const result = await deleteJson<RevokePersonalTokenResponse>(
-        path + "/" + encodeURIComponent(token.id),
+        tokenPath(token.id),
       );
       upsert(result.token, false);
       if (mounted.current) {
