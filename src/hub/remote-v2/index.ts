@@ -12,6 +12,7 @@ import { drainSessionQueue } from "./queue";
 import { createRemoteReader } from "./read-model";
 import { createSessionOperations } from "./session-operations";
 import { createLiveShells, liveShellTurnOriginHeader, type LiveShellObserver } from "./live-shells";
+import { createPushAllowance } from "./push-allowance";
 import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader } from "../../remote-control/live-shell";
 import { randomBytes } from "node:crypto";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
@@ -31,7 +32,7 @@ export type RemoteTransportObservation={peer:"machine"|"browser";frameBytes:numb
 /** A Hub-started session a person waits on: an approval request was applied as waiting, or a machine event ended its run. */
 export type SessionTransition = { type: "approval-waiting" | "turn-finished"; projectId: string; sessionId: string };
 /** Optional listeners for what people are notified about. Each is called synchronously after the state is stored, returns at once and does not throw. `now` is the clock of live shells. */
-export type RemoteObservers = { liveShells?: LiveShellObserver; sessionTransition?(event: SessionTransition): void; now?: () => number };
+export type RemoteObservers = { liveShells?: LiveShellObserver; sessionTransition?(event: SessionTransition): void; /** A session transition was not offered because its machine is over its allowance: nobody was told. */ sessionThrottled?(event: SessionTransition): void; now?: () => number };
 export type RemotePorts = { observers?: RemoteObservers; managedExecution?:ManagedExecutionPort; workManagementEnabled?:boolean; observeTransport?:(observation:RemoteTransportObservation)=>void; store: HubStore; human(request: Request): Promise<HumanAuthority>; authorityValid(auth: HumanAuthority, projectId?: string, readOnly?: boolean): boolean; checkOrigin(request: Request): void; transportAllowed(request: Request): boolean; serialized<T>(action: () => Promise<T>): Promise<T> };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 const mutationKey = (request: Request) => { const key = request.headers.get("idempotency-key"); if (!key || key.length > 200 || [...key].some((char) => char.charCodeAt(0) < 32)) fail(400, "idempotency-key-required", "Bounded operation key required"); return key; };
@@ -57,7 +58,8 @@ export function createRemoteControl(ports: RemotePorts) {
   const attempts = new Map<string, { count: number; reset: number }>();
   const managedExecution=ports.managedExecution;
   const online = (machineId: string) => { const socket = machines.get(machineId); return !!socket && socket.data.kind === "machine" && socket.data.daemonId !== null && socket.readyState === 1; };
-  const liveShells = createLiveShells(ports, online, { ...(ports.observers?.liveShells ? { observer: ports.observers.liveShells } : {}), ...(ports.observers?.now ? { now: ports.observers.now } : {}) });
+  const pushAllowance = createPushAllowance(ports.observers?.now ?? Date.now);
+  const liveShells = createLiveShells(ports, online, { allowance: pushAllowance, ...(ports.observers?.liveShells ? { observer: ports.observers.liveShells } : {}), ...(ports.observers?.now ? { now: ports.observers.now } : {}) });
   const deps: SessionDependencies = { online, checkoutShared: liveShells.checkoutShared, authorityValid: ports.authorityValid, ...(managedExecution?{beforeAdmission:managedExecution.beforeAdmission, admitted:managedExecution.admitted}:{}) };
   const profileConsent = new Map<string, { epoch: number; profiles: Map<string, number> }>();
   const humanRead = createRemoteReader(store, deps, record => {
@@ -475,7 +477,11 @@ export function createRemoteControl(ports: RemotePorts) {
         });
         for (const value of outgoing) send(socket, value);
         // Committed: the transaction above returned. A push never waits inside it.
-        if (transition) ports.observers?.sessionTransition?.(transition);
+        if (transition && ports.observers?.sessionTransition) {
+          // The machine reports its own run events: they share its allowance with its live shells.
+          const observer = ports.observers; const event = transition;
+          if (pushAllowance.take(data.machineId, () => { observer.sessionTransition!(event); return { result: undefined, used: true }; }) === "dropped") observer.sessionThrottled?.(event);
+        }
         if(frame.type==="hello"||frame.type==="inventory"||frame.type==="capability-page") { const m=store.remote.get<MachineRecord>("remote_machine",data.machineId);if(m)invalidateMachine(m); if(frame.type==='inventory'||frame.type==='capability-page')for(const row of store.remote.all<SessionRow>('remote_session',{machineId:data.machineId}))if(frame.type==='inventory'||row.record.projectId===frame.payload.projectId&&row.record.checkoutId===frame.payload.checkoutId&&row.record.agentProfileId===frame.payload.agentProfileId)for(const resource of ['config','command-catalogue'] as const)invalidate(row.record.projectId,resource,row.record.sessionId,row.notificationVersion??0); }
         if (frame.type === "hello" && socket.data.kind === "machine" && !socket.data.daemonId) socket.close(1008, "Local ledger recovery required");
         if (frame.type === "session-event" || frame.type === "capability-page" || frame.type === "heartbeat") dispatch();

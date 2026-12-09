@@ -160,7 +160,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,
     observers: { now,
       liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }, event.onlyFor), localActivity: (event) => push.locallyActive(event.shellId), throttled: () => push.throttled() },
-      sessionTransition: (event) => push.trigger({ type: event.type, kind: "session", projectId: event.projectId, id: event.sessionId }) },
+      sessionTransition: (event) => { push.trigger({ type: event.type, kind: "session", projectId: event.projectId, id: event.sessionId }); }, sessionThrottled: () => push.throttled() },
     workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
     transportAllowed(request) { const origin = new URL(config.publicOrigin ?? request.url); return origin.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(origin.hostname); },
     async human(request) { const identity = await authenticate(request); if (!identity.cookie || identity.actor.kind !== "human") fail(403, "human-session-required", "Current human browser session required"); const key = sessionKey(request); if (!key) fail(401, "unauthorized", "Session required"); return { actor: identity.actor, sessionDigest: sha256(key) }; },

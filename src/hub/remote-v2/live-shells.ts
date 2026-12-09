@@ -16,6 +16,7 @@ import type { FrameOf } from "../../remote-control/protocol";
 import { fail, sha256 } from "../domain";
 import { operator, scoped } from "./guards";
 import { decideSessionAccess, sessionTarget } from "../session-sync/authorization";
+import { createPushAllowance, type PushAllowance } from "./push-allowance";
 import type { RemotePorts } from "./index";
 import type { HumanAuthority, MachineRecord, SessionRow } from "./model";
 import { redact } from "./results";
@@ -36,10 +37,7 @@ export const liveShellTurnOriginHeader = "Keryx-Live-Shell-Turn-Origin";
 export type LiveShellTurnOrigin = "operator" | "automatic";
 type ShellUpdate = LiveShellUpdate & { turnOrigin?: LiveShellTurnOrigin };
 
-/** Push triggers one machine may cause in a row before the rest are dropped. */
-export const LIVE_SHELL_TRANSITION_BURST = 30;
-/** One more trigger is allowed again after this long, so a machine sustains thirty a minute. */
-export const LIVE_SHELL_TRANSITION_REFILL_MS = 2_000;
+export { LIVE_SHELL_TRANSITION_BURST, LIVE_SHELL_TRANSITION_REFILL_MS } from "./push-allowance";
 const record = (value: unknown, keys: string[]): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.keys(value).some(key => !keys.includes(key))) {
@@ -338,36 +336,26 @@ function discardPending(shell: LiveShell, pending: Pending): void {
 export function createLiveShells(
   ports: Pick<RemotePorts, "store" | "authorityValid">,
   online: (id: string) => boolean,
-  options: { observer?: LiveShellObserver; now?: () => number } = {},
+  options: { observer?: LiveShellObserver; now?: () => number; allowance?: PushAllowance } = {},
 ) {
   const shells = new Map<string, LiveShell>();
   const { observer } = options;
   const clock = options.now ?? Date.now;
-  /** Per machine: the triggers it may still cause and when that was counted. A machine at its full allowance has no entry. */
-  const allowances = new Map<string, { left: number; at: number }>();
+  const allowance = options.allowance ?? createPushAllowance(clock);
 
   /**
-   * Offers a transition to the observer, within the machine's allowance. A machine reports its own state, so the
-   * number of people it can have told is bounded here, per machine and not per shell: a new shell id does not
-   * start a new count. `dropped`: the machine is over its allowance and nobody was told.
+   * Offers a transition to the observer, within the machine's allowance (shared with every other path that ends in a
+   * push). `dropped`: the machine is over its allowance and nobody was told.
    */
   function offer(machineId: string, event: LiveShellTransition): LiveShellTransitionOutcome | "dropped" {
     if (!observer) return "offered";
-    const now = clock();
-    const held = allowances.get(machineId);
-    const left = held ? Math.min(LIVE_SHELL_TRANSITION_BURST, held.left + Math.floor((now - held.at) / LIVE_SHELL_TRANSITION_REFILL_MS)) : LIVE_SHELL_TRANSITION_BURST;
-    // Whole refill steps only: the remainder of a step stays counted towards the next one.
-    const at = held && left < LIVE_SHELL_TRANSITION_BURST ? held.at + Math.floor((now - held.at) / LIVE_SHELL_TRANSITION_REFILL_MS) * LIVE_SHELL_TRANSITION_REFILL_MS : now;
-    if (left <= 0) {
+    // Held at the terminal: nobody was told, so nothing is used up.
+    const taken = allowance.take(machineId, () => { const outcome = observer.transition(event); return { result: outcome, used: outcome === "offered" }; });
+    if (taken === "dropped") {
       observer.throttled?.(event);
       return "dropped";
     }
-    const outcome = observer.transition(event);
-    // Held at the terminal: nobody was told, so nothing is used up.
-    const remaining = outcome === "offered" ? left - 1 : left;
-    if (remaining >= LIVE_SHELL_TRANSITION_BURST) allowances.delete(machineId);
-    else allowances.set(machineId, { left: remaining, at });
-    return outcome;
+    return taken.result;
   }
 
   /**
@@ -664,6 +652,6 @@ export function createLiveShells(
 
   return {
     forMachine, read, mutate, expire: () => expire(), checkoutShared,
-    close: () => { shells.clear(); allowances.clear(); },
+    close: () => { shells.clear(); allowance.clear(); },
   };
 }
