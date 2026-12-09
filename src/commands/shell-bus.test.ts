@@ -766,9 +766,15 @@ describe("runAgentRepl bus wiring (source-text audit)", () => {
     // Widened for flow 354's L-14 fix (the `lastToolOutput`/`lastToolName`
     // reset lands ahead of this window's own content, inside the same branch).
     const newBlock = replBody.slice(newIndex, newIndex + 1800);
-    const setSessionIndex = newBlock.indexOf("await bus?.setSession(live.summary.id);");
+    // `/new` hands its "New session" line to the step it shares with `/sessions`, which sets the bus session
+    // before it prints that line.
+    expect(newBlock).toMatch(/await adoptSwitchedSession\(opened, \(handle\) => `New session /);
+    const adoptStart = replBody.indexOf("const adoptSwitchedSession = async (");
+    const adoptBody = replBody.slice(adoptStart, replBody.indexOf("const releaseLease = ", adoptStart));
+    const setSessionIndex = adoptBody.indexOf("await bus?.setSession(live.summary.id);");
+    expect(adoptStart).toBeGreaterThanOrEqual(0);
     expect(setSessionIndex).toBeGreaterThanOrEqual(0);
-    expect(setSessionIndex).toBeLessThan(newBlock.indexOf("New session"));
+    expect(setSessionIndex).toBeLessThan(adoptBody.indexOf("agentIo.onSystem?.(notice(live));"));
   });
 
   test("/bus is dispatched through the shared runBusSlashCommand helper", () => {

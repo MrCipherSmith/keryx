@@ -235,7 +235,7 @@ export async function sessionsListHubCommand(args: readonly string[], deps: Sess
     io.write(`  ${pad("ID", 38)}${pad("VISIBILITY", 12)}${pad("OWNER", 18)}${pad("MACHINE", 18)}${pad("SYNCED", 18)}${pad("GIT", 24)}TITLE`);
     for (const row of rows) {
       io.write(
-        `${row.fromThisInstallation ? "* " : "  "}${safe(row.id).padEnd(38)}${pad(row.visibility, 12)}${pad(clip(safe(row.ownerLabel), 16), 18)}` +
+        `${row.fromThisInstallation ? "* " : "  "}${safe(row.id).padEnd(38)}${pad(safe(row.visibility), 12)}${pad(clip(safe(row.ownerLabel), 16), 18)}` +
           `${pad(clip(safe(row.machineLabel), 16), 18)}${pad(safe(row.syncedAt.slice(0, 16).replace("T", " ")), 18)}${pad(safe(gitCell(row.git)), 24)}${safe(row.title)}`,
       );
     }

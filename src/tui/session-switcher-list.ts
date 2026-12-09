@@ -128,7 +128,8 @@ export function mountSessionSwitcherList(
     // One row up, wrapping from the first row to the last, is a move up; anything else is read by its sign.
     const up = index === (restingIndex - 1 + count) % count || (index !== (restingIndex + 1) % count && index < restingIndex);
     const next = nextSessionRow(shown, index, up ? -1 : 1);
-    select(next ?? index);
+    // No session row to go to: the highlight is put back where `apply` rests it, never on a Hub state row.
+    select(next ?? firstSessionRow(shown) ?? 0);
   });
 
   sel.on(otui.SelectRenderableEvents.ITEM_SELECTED, () => {

@@ -135,7 +135,6 @@ describe("runReadlineSessions against the Hub", () => {
     expect(run.questions).toHaveLength(1);
 
     if (run.choice.kind !== "switch") throw new Error(`expected a session to switch to, got ${JSON.stringify(run.choice)}`);
-    expect(run.choice.restored).toBe(true);
     expect(run.choice.sessionId).not.toBe(source.local.id);
     expect(sessionsOf(here).sort()).toEqual([mine.id, run.choice.sessionId].sort());
     expect(loadContext(here.cwd, run.choice.sessionId, here.dataDir).map((line) => line.content)).toEqual(turns(4, "readline stored on the Hub").map((line) => line.content));
@@ -152,7 +151,7 @@ describe("runReadlineSessions against the Hub", () => {
 
     const run = await drive(here, [(printed) => numberOf(printed, "readline older local")], { fetch: wire.fetch });
 
-    expect(run.choice).toEqual({ kind: "switch", sessionId: older.id, restored: false });
+    expect(run.choice).toEqual({ kind: "switch", sessionId: older.id });
     expect(sessionsOf(here)).toEqual([older.id]);
     // Only the listing was read: no session record, no archive.
     expect(wire.log.map((exchange) => exchange.route)).toEqual(["synced-sessions"]);
@@ -170,6 +169,44 @@ describe("runReadlineSessions against the Hub", () => {
     expect(sessionsOf(here)).toEqual([mine.local.id]);
   });
 
+  // SEC-W17-001: both Hub lines of the list are escaped for the terminal. The character below is one the picker's own
+  // cleaner leaves in and the terminal escape rewrites, so only the escape at the print site keeps it out.
+  const INVISIBLE = "\u3164";
+
+  test("a Hub row whose title carries an invisible character is printed without it", async () => {
+    await uploaded(installation(), "readline escape row title");
+    const here = installation();
+    const tampered: HubSyncFetch = async (input, init) => {
+      const answer = await direct(input, init);
+      const text = (await answer.text()).replaceAll("readline escape row title", `readline escape${INVISIBLE} row title`);
+      return new Response(text, { status: answer.status, headers: answer.headers });
+    };
+
+    const run = await drive(here, [""], { fetch: tampered });
+
+    const row = run.printed.split("\n").find((line) => line.includes("readline escape") && line.includes("row title"));
+    expect(row).toBeDefined();
+    expect(row).toMatch(/^\s*\d+\.\s/);
+    expect(run.printed).not.toContain(INVISIBLE);
+  });
+
+  test("the line shown in place of the Hub rows is printed without an invisible character the Hub put into its refusal", async () => {
+    const here = installation();
+    const refusing: HubSyncFetch = async () =>
+      new Response(JSON.stringify({ error: { code: "not-a-known-code", message: `refused${INVISIBLE} for a reason` } }), {
+        status: 418, headers: { "content-type": "application/json" },
+      });
+
+    const run = await drive(here, [], { fetch: refusing });
+
+    const line = run.printed.split("\n").find((candidate) => candidate.includes("not available:"));
+    expect(line).toBeDefined();
+    // The Hub's own words reached the line, without the character.
+    expect(line).toContain("refused");
+    expect(line).toContain("for a reason");
+    expect(run.printed).not.toContain(INVISIBLE);
+  });
+
   test("a checkout that is not connected: the group is one line with the reason, and a local row can still be chosen", async () => {
     const here = installation();
     const mine = here.session({ title: "readline local while offline" });
@@ -183,7 +220,33 @@ describe("runReadlineSessions against the Hub", () => {
     expect(lines[headingAt + 1]).toContain("not available:");
     expect(lines[headingAt + 1]).toContain("keryx hub connect");
     expect(lines.filter((line) => /^\s*\d+\.\s/.test(line))).toHaveLength(1);
-    expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id, restored: false });
+    expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id });
+  });
+
+  test("the local rows are printed while the Hub's answer is still held back, and the From Hub group follows when it arrives", async () => {
+    const here = installation();
+    const mine = here.session({ title: "readline local before the Hub answers" });
+    mine.write(turns(2));
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // Resolved when the handler asks the Hub: by then it has printed everything it prints before the Hub's answer.
+    let asked: () => void = () => {};
+    const hubAsked = new Promise<void>((resolve) => { asked = resolve; });
+    const printed: string[] = [];
+
+    const run = drive(here, [""], {
+      fetch: (input, init) => { asked(); return held.then(() => direct(input, init)); },
+      print: (text) => { printed.push(text); },
+    });
+    await hubAsked;
+
+    const before = printed.join("");
+    expect(before).toContain("readline local before the Hub answers");
+    expect(before).not.toContain("From Hub");
+
+    release();
+    await run;
+    expect(printed.join("")).toContain("From Hub");
   });
 
   test("a missing token and a Hub that cannot be reached each print their own reason; the local rows stay", async () => {
@@ -200,7 +263,7 @@ describe("runReadlineSessions against the Hub", () => {
     expect(unreachable.printed).toContain("not available: The Hub did not answer");
     for (const run of [noToken, unreachable]) {
       expect(run.printed).not.toContain(w.token.value);
-      expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id, restored: false });
+      expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id });
     }
   });
 

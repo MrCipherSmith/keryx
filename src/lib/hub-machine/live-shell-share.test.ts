@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { allowCheckout, saveEnrollment } from "./config";
-import { hubApprovalAnswerable, hubApprovalKindEligible, liveShellHistory, LiveShellShare, type LiveShellHost, type LiveShellShareState } from "./live-shell-share";
+import { liveShellHistory, LiveShellShare, type LiveShellHost, type LiveShellShareState } from "./live-shell-share";
 
 const previous: NormalizedMessage[] = [
   { role: "user", content: "Original terminal question" },
@@ -211,37 +211,6 @@ const baseHost = (overrides: Partial<LiveShellHost> = {}): LiveShellHost => ({
   ...overrides,
 });
 
-test("approval eligibility accepts one exact plain summary and refuses every other shape", () => {
-  expect(hubApprovalAnswerable("echo one\nsecond line\tTabbed")).toBe(true);
-  expect(hubApprovalAnswerable("echo one", { alwaysAsk: false, untrustedOrigin: false })).toBe(true);
-  expect(hubApprovalAnswerable("")).toBe(false);
-  expect(hubApprovalAnswerable("  \n ")).toBe(false);
-  expect(hubApprovalAnswerable("x".repeat(liveShellLimits.approvalSummaryBytes + 1))).toBe(false);
-  expect(hubApprovalAnswerable("x".repeat(liveShellLimits.approvalSummaryBytes))).toBe(true);
-  expect(hubApprovalAnswerable("echo \u0007bell")).toBe(false);
-  expect(hubApprovalAnswerable("echo \u202eflipped")).toBe(false);
-  expect(hubApprovalAnswerable("-----BEGIN PRIVATE KEY-----")).toBe(false);
-  expect(hubApprovalAnswerable("curl -H 'Authorization: Bearer " + "ghp_" + "a1B".repeat(12) + "'")).toBe(false);
-  expect(hubApprovalAnswerable("echo one", { alwaysAsk: true })).toBe(false);
-  expect(hubApprovalAnswerable("echo one", { untrustedOrigin: true })).toBe(false);
-});
-
-test("approval kinds: a floor refuses both, the shell-only floors refuse a shell command and not a patch", () => {
-  expect(hubApprovalKindEligible("patch", {})).toBe(true);
-  expect(hubApprovalKindEligible("shell", {})).toBe(true);
-  const none = { destructive: false, credentials: false, publishLease: false, humanConfirmation: false, hcLaunch: false, foreignRoot: false };
-  expect(hubApprovalKindEligible("patch", none)).toBe(true);
-  expect(hubApprovalKindEligible("shell", none)).toBe(true);
-  for (const floor of ["destructive", "credentials", "publishLease"] as const) {
-    expect({ floor, patch: hubApprovalKindEligible("patch", { ...none, [floor]: true }) }).toEqual({ floor, patch: false });
-    expect({ floor, shell: hubApprovalKindEligible("shell", { ...none, [floor]: true }) }).toEqual({ floor, shell: false });
-  }
-  for (const floor of ["humanConfirmation", "hcLaunch", "foreignRoot"] as const) {
-    expect({ floor, patch: hubApprovalKindEligible("patch", { ...none, [floor]: true }) }).toEqual({ floor, patch: true });
-    expect({ floor, shell: hubApprovalKindEligible("shell", { ...none, [floor]: true }) }).toEqual({ floor, shell: false });
-  }
-});
-
 test("a poll that fails after the host stopped owning the session closes the share: off is reported and the Hub is told", async () => {
   const states: LiveShellShareState[] = [];
   const ended = Promise.withResolvers<void>();
@@ -304,7 +273,7 @@ test("reports connecting, shared, lost, shared and off once per change; a throwi
       if (states.length === 3) sharedAgain.resolve();
       throw new Error("observer failure");
     },
-  }), { url: server.url.href, headers: {}, projectId: "project", checkoutId: "checkout" });
+  }), { url: server.url.href, headers: {}, projectId: "project", checkoutId: "checkout" }, { pollMs: 20 });
   try {
     expect(share.state).toBe("connecting");
     share.start();
@@ -319,7 +288,7 @@ test("reports connecting, shared, lost, shared and off once per change; a throwi
     await share.close();
     await server.stop(true);
   }
-}, 15_000);
+}, 8_000);
 
 test("ends in off when the Hub revokes the share", async () => {
   const states: LiveShellShareState[] = [];
@@ -412,7 +381,12 @@ test("open reads enrollment from the given config directory", async () => {
   }
 }, 8_000);
 
-type SyncedHubOptions = { announce?: boolean; rejectField?: boolean | ((id: unknown) => boolean) };
+type SyncedHubOptions = {
+  announce?: boolean;
+  rejectField?: boolean | ((id: unknown) => boolean);
+  /** Answer 400 to any update this predicate accepts, whatever field is at fault; also announces the context capability. */
+  rejectUpdate?: (body: Record<string, unknown>) => boolean;
+};
 
 /** A Hub stub that records every poll body, optionally announces the stored-copy capability, optionally rejects the field. */
 function syncedHub(options: SyncedHubOptions = {}) {
@@ -427,8 +401,10 @@ function syncedHub(options: SyncedHubOptions = {}) {
       if ("syncedSessionId" in body && (typeof refuses === "function" ? refuses(body.syncedSessionId) : refuses === true)) {
         return new Response(null, { status: 400 });
       }
+      if (options.rejectUpdate?.(body) === true) return new Response(null, { status: 400 });
       const headers = new Headers();
       if (options.announce !== false) headers.set(liveShellSyncedHeader, "1");
+      if (options.rejectUpdate !== undefined) headers.set(liveShellContextHeader, "1");
       return Response.json({ command: null }, { headers });
     },
   });
@@ -499,6 +475,10 @@ test("a copy on another Hub address or in another project is never reported", as
     const seen = hub.bodies.length;
     await hub.waitFor(() => hub.bodies.length >= seen + 3);
     expect(hub.bodies.some((body) => "syncedSessionId" in body)).toBe(false);
+
+    // The same share reports the copy once it names this Hub and project: the report path was live all along.
+    copy = copyOf(hub.server.url.origin);
+    await hub.waitFor(() => hub.bodies.some((body) => body.syncedSessionId === STORED));
   } finally {
     await share.close();
     await hub.server.stop(true);
@@ -603,6 +583,45 @@ test("a refused identifier is not sent again, while a different identifier later
     await hub.server.stop(true);
   }
 }, 8_000);
+
+test("a 400 caused by another optional field does not refuse the stored-copy identifier", async () => {
+  // The Hub refuses every update that carries a context; the identifier is innocent.
+  const hub = syncedHub({ rejectUpdate: (body) => "context" in body });
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(hub.server.url.origin), inspect: () => ({ commands: [{ name: "status", description: "Show status" }] }) }),
+    hub.registration(),
+    { pollMs: 20 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => hub.bodies.filter((body) => body.syncedSessionId === STORED && !("context" in body)).length >= 2);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("past 64 refused identifiers the share reports no stored copy at all", async () => {
+  const refused = new Set<unknown>();
+  const hub = syncedHub({ rejectField: (id) => { refused.add(id); return true; } });
+  let n = 0;
+  const share = new LiveShellShare(
+    baseHost({ storedCopy: () => copyOf(hub.server.url.origin, "project", `00000000-0000-4000-8000-${String(n++).padStart(12, "0")}`) }),
+    hub.registration(),
+    { pollMs: 5 },
+  );
+  try {
+    share.start();
+    await hub.waitFor(() => refused.size === 64);
+    const seen = hub.bodies.length;
+    await hub.waitFor(() => hub.bodies.length >= seen + 5);
+    expect(refused.size).toBe(64);
+    expect(hub.bodies.slice(seen).some((body) => "syncedSessionId" in body)).toBe(false);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 15_000);
 
 /** Whether a share enrolled at `enrolled` reports a copy whose sync state names the Hub as `bound`. */
 async function reportsCopy(enrolled: string, bound: string): Promise<boolean> {

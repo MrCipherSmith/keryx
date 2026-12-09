@@ -54,8 +54,7 @@ export interface ReadlineSessionsInput extends HubPickerCheckout {
 
 /** What the shell does next: switch to a session of the checkout, or stay where it is. */
 export type ReadlineSessionsChoice =
-  /** `restored`: the session was just created from the Hub's copy. */
-  | { kind: "switch"; sessionId: string; restored: boolean }
+  | { kind: "switch"; sessionId: string }
   | { kind: "none" };
 
 type Target = { kind: "local"; sessionId: string } | { kind: "hub"; hubSessionId: string };
@@ -75,8 +74,8 @@ function localLine(number: number, summary: SessionSummary, open: boolean): stri
   return `  ${number}. ${safe(clip(summary.title, MAX_LOCAL_TITLE_CHARS))}  ·  ${shortSessionId(summary.id)} · updated ${safe(updated)} · ${messages}${open ? "  (open)" : ""}\n`;
 }
 
-/** Prints the list and returns what each number stands for, in order. */
-function printList(input: ReadlineSessionsInput, local: readonly SessionSummary[], group: HubPickerGroup): Target[] {
+/** Prints the local part of the list, which needs nothing from the Hub, and returns what each number stands for. */
+function printLocalList(input: ReadlineSessionsInput, local: readonly SessionSummary[]): Target[] {
   const targets: Target[] = [];
   const listed = local.slice(0, READLINE_SESSIONS_LOCAL_LIMIT);
   input.print(listed.length > 0 ? "Sessions of this checkout:\n" : "No saved sessions in this project.\n");
@@ -85,23 +84,25 @@ function printList(input: ReadlineSessionsInput, local: readonly SessionSummary[
     input.print(localLine(targets.length, summary, summary.id === input.currentSessionId));
   }
   if (local.length > listed.length) input.print(`  … and ${local.length - listed.length} older: keryx sessions list\n`);
+  return targets;
+}
 
+/** Prints the "From Hub" part after the local rows and adds its rows to `targets`, numbered on from them. */
+function printHubList(input: ReadlineSessionsInput, group: HubPickerGroup, targets: Target[]): void {
   input.print(`${HUB_PICKER_HEADING}:\n`);
   if (group.kind !== "rows") {
-    input.print(`  ${hubPickerGroupLine(group) ?? ""}\n`);
-    return targets;
+    input.print(`  ${safe(hubPickerGroupLine(group) ?? "")}\n`);
+    return;
   }
   const hubListed = group.rows.slice(0, READLINE_SESSIONS_HUB_LIMIT);
   for (const row of hubListed) {
     targets.push({ kind: "hub", hubSessionId: row.hubSessionId });
-    // The row's text is already clean and bounded (`hubPickerRowOf`).
-    input.print(`  ${targets.length}. ${row.label}\n`);
+    input.print(`  ${targets.length}. ${safe(row.label)}\n`);
   }
   const unlisted = group.rows.length - hubListed.length;
   // The picker read one page: when the Hub holds more than that page, the count is a lower bound.
   if (unlisted > 0) input.print(`  … and ${group.truncated ? "at least " : ""}${unlisted} more on the Hub: keryx sessions list --hub\n`);
   else if (group.truncated) input.print(`  ${HUB_PICKER_TRUNCATED_LINE}\n`);
-  return targets;
 }
 
 /** The target a typed line names: whole digits, from 1 to the length of the list. */
@@ -140,7 +141,7 @@ async function restore(input: ReadlineSessionsInput, hubSessionId: string): Prom
     return NONE;
   }
   input.print(`Restored from the Hub as a new local session ${shortSessionId(result.sessionId)} · ${safe(result.title)}\n`);
-  return { kind: "switch", sessionId: result.sessionId, restored: true };
+  return { kind: "switch", sessionId: result.sessionId };
 }
 
 /**
@@ -149,12 +150,14 @@ async function restore(input: ReadlineSessionsInput, hubSessionId: string): Prom
  * there is nothing to choose.
  */
 export async function runReadlineSessions(input: ReadlineSessionsInput): Promise<ReadlineSessionsChoice> {
-  const group = await loadHubPickerGroup({
+  // Started first so the Hub works while the local rows, which need no network, are printed.
+  const pendingGroup = loadHubPickerGroup({
     ...checkoutOf(input),
     ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}),
     ...(input.waitSignal !== undefined ? { waitSignal: input.waitSignal } : {}),
   });
-  const targets = printList(input, listSessions(input.cwd, input.dataDir), group);
+  const targets = printLocalList(input, listSessions(input.cwd, input.dataDir));
+  printHubList(input, await pendingGroup, targets);
   if (targets.length === 0) return NONE;
 
   const line = ((await input.prompt("Open which session? Type its number, or press Enter to cancel: ")) ?? "").trim();
@@ -169,5 +172,5 @@ export async function runReadlineSessions(input: ReadlineSessionsInput): Promise
     input.print("That session is already open.\n");
     return NONE;
   }
-  return { kind: "switch", sessionId: target.sessionId, restored: false };
+  return { kind: "switch", sessionId: target.sessionId };
 }

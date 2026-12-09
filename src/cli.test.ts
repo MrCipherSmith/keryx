@@ -300,11 +300,11 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     // Session sync (flow 531): `keryx sessions sync` joins the existing sessions line.
     [
       "  keryx sessions list|fork <id>|export <id>|path\n",
-      "  keryx sessions list|fork <id>|export <id>|path|sync [<id>]\n",
+      "  keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>\n",
     ],
     [
       "                                               List / branch / export sessions for the current project\n",
-      "                                               List / branch / export sessions for the current project; sync sends history to the Team Hub\n",
+      "                                               List / branch / export sessions for the current project; sync, pull, share and forget use the Team Hub\n",
     ],
   ];
 
@@ -637,7 +637,7 @@ test("a group's usage is its own lines — including the indented descriptions t
   expect(skills).not.toContain("keryx flow init");
 
   const sessions = groupUsage("sessions");
-  expect(sessions).toContain("keryx sessions list|fork <id>|export <id>|path");
+  expect(sessions).toContain("keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>");
   expect(sessions).toContain("List / branch / export sessions for the current project");
 
   expect(groupUsage("not-a-command")).toBeUndefined();
@@ -1063,5 +1063,19 @@ describe("<verb> --help is the verb's complete current help", () => {
     // `keryx help <verb>` and `<verb> <sub> --help` print the same complete text.
     const viaHelp = await runBun([cliPath, "help", verb]);
     for (const text of expected) expect(viaHelp).toContain(text);
+  }, 20_000);
+
+  // `sessions` stays intercepted (its `pull`, `share` and `forget` do not check `--help`),
+  // so the complete text has to come from the handler's printer, not the flat usage slice.
+  test.each([
+    "--help",
+    "-h",
+    "pull --help",
+    "share --help",
+    "forget --help",
+    "list --hub --help",
+  ])("sessions %s names the Hub subcommands", async (rest) => {
+    const output = await runBun([cliPath, "sessions", ...rest.split(" ")]);
+    for (const text of ["sessions pull", "sessions share", "sessions forget", "list --hub"]) expect(output).toContain(text);
   }, 20_000);
 });

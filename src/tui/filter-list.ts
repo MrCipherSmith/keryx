@@ -1,6 +1,7 @@
 // The type-to-filter list machinery shared by every TUI picker: `/model`'s
-// `pickModelInTui` (`tui-shell.ts`), the session switcher, and — flow 305 —
-// `/routing`'s flat model picker. Extracted out of `tui-shell.ts` (which owns
+// `pickModelInTui` (`tui-shell.ts`) and — flow 305 — `/routing`'s flat model
+// picker. The session switcher keeps its own copy of this machinery, with the
+// session-row rules it needs (`session-switcher-list.ts`). Extracted out of `tui-shell.ts` (which owns
 // no imports from the `*-inspector.ts` modal files, only the reverse) so a
 // NEW modal module can reuse it without a `tui-shell.ts` <-> modal import
 // cycle. Behavior is unchanged from the version that lived inline in

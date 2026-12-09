@@ -207,7 +207,7 @@ describe("two people on one project (AC5)", () => {
     const seen = listJson(await asGuest(sessionsListHubCommand, wsB, ["--hub", "--json"]));
     const row = seen.sessions.find((entry) => entry.id === hubId);
     expect(row).toMatchObject({ title: "alpha-secret-title", visibility: "project", machineLabel: "owner-laptop", fromThisInstallation: false, ownerId: w.person.principalId });
-    expect(String(row?.ownerLabel).length).toBeGreaterThan(0);
+    expect(row).toMatchObject({ ownerLabel: expect.stringMatching(/\S/) });
     const pulled = await asGuest(sessionsPullCommand, wsB, [hubId]);
     expect(pulled.code).toBe(0);
     const [restored] = localSessionsOf(wsB);
@@ -421,6 +421,27 @@ describe("pull: what is printed", () => {
 });
 
 describe("list --hub (AC7)", () => {
+  // SEC-W17-001: every Hub-supplied cell is escaped for the terminal, the visibility cell too. The character is one the
+  // terminal escape rewrites and that a terminal draws as nothing, so only the escape keeps it out of the row.
+  test("a visibility value that carries an invisible character and a terminal sequence is printed escaped", async () => {
+    const wsA = space();
+    const { hubId } = await publish(wsA, "visibility-escape-title");
+    const INVISIBLE = "\u3164";
+    const tampered: NonNullable<SessionsHubDeps["fetch"]> = async (input, init) => {
+      const answer = await syncWire(w.h).fetch(input, init);
+      const text = (await answer.text()).replaceAll('"visibility":"private"', `"visibility":"pri${INVISIBLE}vate\\u001b[31m"`);
+      return new Response(text, { status: answer.status, headers: answer.headers });
+    };
+    const result = await asOwner(sessionsListHubCommand, wsA, ["--hub"], { fetch: tampered });
+    expect(result.code).toBe(0);
+    const row = result.out.find((line) => line.includes(hubId));
+    expect(row).toBeDefined();
+    // The tampered value reached the row, and the character is shown as its escape, not sent as it is.
+    expect(row).toContain("pri\\u3164");
+    expect(row).not.toContain(INVISIBLE);
+    expect(row).not.toContain("\u001b");
+  });
+
   test("one row per visible session with owner, visibility, machine, synced time and git state; the session of this installation is marked", async () => {
     const wsA = space();
     const { hubId } = await publish(wsA, "columns-title", ORIGIN_GIT, "owner-laptop");
@@ -645,7 +666,7 @@ describe("forget and an upload of the same session", () => {
 
     // What the command told the person is what the disk says once the upload has returned.
     const stopAfterUpload = readSessionSyncState(local.dir)?.stopped?.code;
-    expect(stopAfterUpload).toBe(raced!.code === 0 ? "session-deleted" : undefined);
+    expect(stopAfterUpload).toBeUndefined();
     // It refused, in words and under --json, and asked the Hub to delete nothing.
     expect(raced!.code).toBe(1);
     expect(raced!.err).toHaveLength(1);

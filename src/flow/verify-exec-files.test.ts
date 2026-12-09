@@ -9,7 +9,6 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const FLOWS_DIR = path.join(REPO_ROOT, ".metaproject", "flows");
 const EXEC_LINE = /\[verify:\s*exec\s+`([^`]+)`/g;
 const TEST_FILE = /(?:^|\s)((?:\.\/)?[\w./@-]+\.test\.tsx?)(?=\s|$)/g;
-const WORKING_DIRECTORY = /^\s*cd\s+([\w./@-]+)\s+&&\s+/;
 
 // Flow 375 froze verify commands for board tests that were never written under these names.
 // Frozen criteria are not edited here; the operator decides whether to write the tests or re-seal the criteria.
@@ -24,21 +23,32 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
 
 const CD_SEGMENT = /^cd\s+([\w./@-]+)$/;
 const CWD_FLAG = /(?:^|\s)--cwd[=\s]([\w./@-]+)(?=\s|$)/;
+// A part may open a subshell or a quoted shell (`(cd x`, `sh -c 'cd x`) and a later part closes it (`bun test y.test.ts'`, `... )`).
+const OPENING = /^(?:(?:sh|bash)\s+-c\s+['"]|\()+\s*/;
+const CLOSING = /\s*['")]+$/;
 
 /** The test files a verify command names, each resolved against the directory its own part of the command runs in. */
 function namedTestFiles(command: string): string[] {
-  // A leading `cd <dir> && ` and a later `cd <dir>` part move every part after them; `--cwd <dir>` moves only its own part.
-  let cwd = command.match(WORKING_DIRECTORY)?.[1] ?? ".";
+  // Every `cd <dir>` part moves the parts after it, inside the subshell or quoted shell it was opened in; `--cwd <dir>` moves only its own part.
+  let cwd = ".";
+  const outer: string[] = [];
   const files: string[] = [];
-  for (const [index, raw] of command.split("&&").entries()) {
-    const part = raw.trim();
-    const moved = part.match(CD_SEGMENT)?.[1];
-    if (moved !== undefined) {
-      if (index > 0) cwd = path.join(cwd, moved);
-      continue;
+  for (const raw of command.split("&&")) {
+    let part = raw.trim();
+    const opening = part.match(OPENING)?.[0];
+    if (opening !== undefined) {
+      outer.push(cwd);
+      part = part.slice(opening.length);
     }
-    const partCwd = path.join(cwd, part.match(CWD_FLAG)?.[1] ?? ".");
-    for (const m of part.matchAll(TEST_FILE)) files.push(path.join(partCwd, m[1]!));
+    const closing = part.match(CLOSING)?.[0];
+    if (closing !== undefined) part = part.slice(0, part.length - closing.length);
+    const moved = part.match(CD_SEGMENT)?.[1];
+    if (moved !== undefined) cwd = path.join(cwd, moved);
+    else {
+      const partCwd = path.join(cwd, part.match(CWD_FLAG)?.[1] ?? ".");
+      for (const m of part.matchAll(TEST_FILE)) files.push(path.join(partCwd, m[1]!));
+    }
+    if (closing !== undefined && outer.length > 0) cwd = outer.pop()!;
   }
   return files;
 }
@@ -86,4 +96,26 @@ test("the scan recognises exec lines and test-file tokens", () => {
   expect(found).toEqual(["src/a/b.test.ts", "src/c.test.tsx"]);
   expect(namedTestFiles("cd apps/desktop && bun test src/platform/metaproject.test.ts"))
     .toEqual(["apps/desktop/src/platform/metaproject.test.ts"]);
+});
+
+test("each test file is resolved against the directory its own part runs in", () => {
+  // A later `cd` moves the parts after it.
+  expect(namedTestFiles("bun test src/a.test.ts && cd apps/desktop && bun test src/b.test.ts"))
+    .toEqual(["src/a.test.ts", "apps/desktop/src/b.test.ts"]);
+  // Chained `cd` parts join.
+  expect(namedTestFiles("cd apps/x && cd sub && bun test c.test.ts")).toEqual(["apps/x/sub/c.test.ts"]);
+  // No spaces round `&&`: the first `cd` is read by the same rule as any other.
+  expect(namedTestFiles("cd a&&bun test x.test.ts")).toEqual(["a/x.test.ts"]);
+  // `--cwd` moves only its own part.
+  expect(namedTestFiles("bun test src/a.test.ts && bun test --cwd apps/desktop src/b.test.ts && bun test src/c.test.ts"))
+    .toEqual(["src/a.test.ts", "apps/desktop/src/b.test.ts", "src/c.test.ts"]);
+  expect(namedTestFiles("bun --cwd apps/desktop test src/a.test.ts")).toEqual(["apps/desktop/src/a.test.ts"]);
+  // Quoted and parenthesised shapes.
+  expect(namedTestFiles("sh -c 'cd apps/desktop && bun test src/reviews/ReviewPanel.dom.test.tsx'"))
+    .toEqual(["apps/desktop/src/reviews/ReviewPanel.dom.test.tsx"]);
+  expect(namedTestFiles("bun test src/a.test.ts && (cd apps/desktop && bun test src/b.test.ts)"))
+    .toEqual(["src/a.test.ts", "apps/desktop/src/b.test.ts"]);
+  // A subshell does not move what follows it.
+  expect(namedTestFiles("(cd apps/desktop && bun test src/b.test.ts) && bun test src/a.test.ts"))
+    .toEqual(["apps/desktop/src/b.test.ts", "src/a.test.ts"]);
 });

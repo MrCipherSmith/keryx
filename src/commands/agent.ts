@@ -1760,11 +1760,23 @@ export function scrubControlNonce(text: string, nonce: string): string {
  * A history that enters a running host from outside it (a session switched to, a session restored
  * from the Team Hub) with the host's nonce scrubbed from every line. A history loaded when the host
  * starts cannot hold a nonce made after it was written; one loaded later can, because the nonce
- * leaves the machine inside uploaded nudge lines. A line without the nonce is the same object.
+ * leaves the machine inside uploaded nudge lines. The arguments of an assistant's tool calls are text a
+ * provider request is built from as well, so they are scrubbed with the content. A line without the
+ * nonce is the same object.
  */
 export function scrubControlNonceFromHistory(messages: readonly NormalizedMessage[], nonce: string | undefined): NormalizedMessage[] {
   if (nonce === undefined || nonce.length === 0) return [...messages];
-  return messages.map((message) => (message.content.includes(nonce) ? { ...message, content: scrubControlNonce(message.content, nonce) } : message));
+  return messages.map((message) => {
+    const inCalls = message.toolCalls?.some((call) => call.arguments.includes(nonce)) === true;
+    if (!inCalls && !message.content.includes(nonce)) return message;
+    return {
+      ...message,
+      content: scrubControlNonce(message.content, nonce),
+      ...(inCalls && message.toolCalls !== undefined
+        ? { toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: scrubControlNonce(call.arguments, nonce) })) }
+        : {}),
+    };
+  });
 }
 
 /**
@@ -2538,6 +2550,48 @@ function requestMessages(deps: Pick<AgentDeps, "provider">, history: NormalizedM
   return sent === history ? [...history] : sent;
 }
 
+/** Appends the origin note of a restored session to `history` when this turn is the one that owes it. Never throws. */
+async function addOriginNoteOfRestoredSession(
+  io: Pick<AgentIO, "onHistoryChange">,
+  deps: AgentDeps,
+  history: NormalizedMessage[],
+  options: RunAgentTurnOptions,
+  controlNonce: string,
+): Promise<void> {
+  if ((options.origin ?? "operator") !== "operator" || deps.subagentBudget !== undefined) return;
+  const added = await addRestoreOriginNote({
+    history,
+    sessionDir: liveSessionDir(options) ?? options.planDir?.(),
+    cwd: deps.cwd ?? process.cwd(),
+    requiresToolReplay: deps.provider.describe().requiresToolReplay === true,
+    envelope: (notice) => wrapHarnessNudge(notice, controlNonce),
+    outsideText: (record) => scrubControlNonce(record, controlNonce),
+    now: deps.now ?? (() => new Date().toISOString()),
+  });
+  if (added > 0) io.onHistoryChange?.("user");
+}
+
+/**
+ * The origin note of a restored session, given before the host records where the turn starts.
+ *
+ * `runAgentTurn` gives the note itself, as the first thing the turn adds to the history. A host that keeps a
+ * rewind point per turn records that point before it calls `runAgentTurn`, so the note would lie behind the
+ * point: a rewind to the first turn would cut it away, and it is given once only. Such a host calls this
+ * first, with the options it is about to hand to `runAgentTurn`; the turn then finds the note already given.
+ *
+ * A host without a control nonce of its own leaves the note to the turn, which makes the nonce the note's
+ * envelope has to carry.
+ */
+export async function addRestoreOriginNoteBeforeTurn(
+  io: Pick<AgentIO, "onHistoryChange">,
+  deps: AgentDeps,
+  history: NormalizedMessage[],
+  options: RunAgentTurnOptions,
+): Promise<void> {
+  if (deps.controlNonce === undefined) return;
+  await addOriginNoteOfRestoredSession(io, deps, history, options, deps.controlNonce);
+}
+
 export async function runAgentTurn(
   io: AgentIO,
   deps: AgentDeps,
@@ -2606,17 +2660,7 @@ export async function runAgentTurn(
   // shell and the agent server all run their turns through here; a turn with no session directory (a subagent,
   // an unattended run) and a session that was not restored get nothing. Only the shell's own sentences go in
   // its envelope: what the Hub recorded is another machine's text, and is a line of data without the marker.
-  if ((options.origin ?? "operator") === "operator" && deps.subagentBudget === undefined && await addRestoreOriginNote({
-    history,
-    sessionDir: liveSessionDir(options) ?? options.planDir?.(),
-    cwd: deps.cwd ?? process.cwd(),
-    requiresToolReplay: deps.provider.describe().requiresToolReplay === true,
-    envelope: (notice) => wrapHarnessNudge(notice, controlNonce),
-    outsideText: (record) => scrubControlNonce(record, controlNonce),
-    now: deps.now ?? (() => new Date().toISOString()),
-  }) > 0) {
-    io.onHistoryChange?.("user");
-  }
+  await addOriginNoteOfRestoredSession(io, deps, history, options, controlNonce);
   const automaticReview = asksForAutomaticReview(deps, options, userLine);
   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
   const turnOptions: RunAgentTurnOptions =

@@ -8,7 +8,7 @@
 // No test here reads a clock. Every bound a wait has (the picker's wait for the list, a request's timeout) is a
 // signal that never fires, so a wait that ends was ended by what the test did; a wait the code should have ended
 // and did not leaves the test unsettled, and the runner's own limit turns it red. Order is set by gates the test
-// opens. The one timer left is the pause between two redraws in `shows`.
+// opens. A wait for the screen is the renderer's own frame promise.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { commandsForMode } from "../commands/agent-commands";
@@ -70,18 +70,21 @@ const isListing = (input: Parameters<HubSyncFetch>[0]): boolean => String(input)
 
 /**
  * A Hub that never answers: a request ends only when its own signal does, the way a cancelled fetch fails.
- * `listAsked` and `restoreAsked` open when the first request of each kind is with the Hub.
+ * `listAsked` and `restoreAsked` open when the first request of each kind is with the Hub; `listSignals` holds the
+ * signal each listing request was sent with.
  */
-function silentHub(): { fetch: HubSyncFetch; listAsked: Promise<void>; restoreAsked: Promise<void> } {
+function silentHub(): { fetch: HubSyncFetch; listAsked: Promise<void>; restoreAsked: Promise<void>; listSignals: AbortSignal[] } {
   const list = gate();
   const restore = gate();
+  const listSignals: AbortSignal[] = [];
   const fetch: HubSyncFetch = (input, init) => new Promise<Response>((_resolve, reject) => {
     (isListing(input) ? list : restore).open();
     const signal = init?.signal ?? undefined;
+    if (isListing(input) && signal !== undefined) listSignals.push(signal);
     if (signal?.aborted === true) reject(signal.reason);
     else signal?.addEventListener("abort", () => { reject(signal.reason); }, { once: true });
   });
-  return { fetch, listAsked: list.opened, restoreAsked: restore.opened };
+  return { fetch, listAsked: list.opened, restoreAsked: restore.opened, listSignals };
 }
 
 function checkoutOf(ws: Workspace, overrides: Partial<HubPickerCheckout> = {}): HubPickerCheckout {
@@ -148,6 +151,43 @@ describe("the wait for the Hub's list", () => {
 
     expect(await choosing).toBeUndefined();
     expect(await list).toMatchObject({ kind: "unavailable", reason: "no-answer" });
+  });
+
+  test("a switcher closed before the Hub answered ends the request, whether a local row or Esc closed it", async () => {
+    for (const closedWith of ["sess-local-11111111", undefined]) {
+      const hub = silentHub();
+      // The switch itself is never stopped and no bound fires: only the closed switcher can end the request.
+      const { input } = recording({
+        checkout: checkoutOf(installation(), { fetch: hub.fetch }),
+        localCount: 1,
+        waitSignal: never,
+        openSwitcher: async () => {
+          await hub.listAsked;
+          expect(hub.listSignals.map((signal) => signal.aborted)).toEqual([false]);
+          return closedWith;
+        },
+      });
+
+      expect(await chooseSessionWithHub({ ...input, signal: new AbortController().signal })).toBe(closedWith);
+      expect(hub.listSignals.map((signal) => signal.aborted)).toEqual([true]);
+    }
+  });
+
+  test("a switcher that closes before the Hub's list arrived prints no notice, even with no local session", async () => {
+    const hub = silentHub();
+    const { input, seen } = recording({
+      checkout: checkoutOf(installation(), { fetch: hub.fetch }),
+      localCount: 0,
+      waitSignal: never,
+      // The stand-in for the switcher: closed by the person while the list is still awaited.
+      openSwitcher: async () => {
+        await hub.listAsked;
+        return undefined;
+      },
+    });
+
+    expect(await chooseSessionWithHub(input)).toBeUndefined();
+    expect(seen.notes).toEqual([]);
   });
 });
 
@@ -238,15 +278,9 @@ describe.skipIf(OTUI === undefined)("on the real shell chrome and Session Switch
     });
   }
 
-  /** Redraws until the screen holds `text`. The pause between two redraws lets the work the screen waits for run; nothing is asserted on it. */
-  async function shows(setup: { flush: () => Promise<void>; captureCharFrame: () => string }, text: string): Promise<string> {
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      await setup.flush();
-      const frame = setup.captureCharFrame();
-      if (frame.includes(text)) return frame;
-      await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
-    }
-    throw new Error(`the screen never showed "${text}":\n${setup.captureCharFrame()}`);
+  /** Waits on the renderer's own frame promise until the screen holds `text`; the runner's limit ends a wait that never does. */
+  async function shows(setup: { waitForFrame: (predicate: (frame: string) => boolean) => Promise<string> }, text: string): Promise<string> {
+    return setup.waitForFrame((frame) => frame.includes(text));
   }
 
   test("the switcher is open in the same turn as the command, with the local rows and the Hub's list loading; a line typed meanwhile is not sent", async () => {

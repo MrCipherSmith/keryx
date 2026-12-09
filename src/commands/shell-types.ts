@@ -61,6 +61,12 @@ export interface ShellSessionOpts {
    */
   busSurface?: PresenceSurface;
   /**
+   * True only when a person drives this chat: the full-screen chat, or the
+   * readline chat on a terminal with no one-shot prompt. Unset means not
+   * interactive, so the session-sync signal reports the run as unattended.
+   */
+  interactive?: boolean;
+  /**
    * Written by the REPL with the bus client it joined (mirrors `leaseBox`),
    * so a caller outside the loop (the readline SIGINT/SIGTERM handler) can
    * call `leave()` synchronously before `process.exit` (specification §5.4).

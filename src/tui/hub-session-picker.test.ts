@@ -161,6 +161,8 @@ describe("pickedSession", () => {
   test("a Hub session id is taken whole, whatever characters it holds", () => {
     const [, row] = mergeHubPickerOptions([], { kind: "rows", rows: [hubRow("odd/id @hub/heading", "Odd")], truncated: false });
     expect(pickedSession(row?.value)).toEqual({ kind: "hub", hubSessionId: "odd/id @hub/heading" });
+    // A Hub value with nothing after its prefix names no session.
+    expect(pickedSession("@hub/session/")).toEqual({ kind: "none" });
   });
 });
 
@@ -231,11 +233,12 @@ async function loadOpenTui(): Promise<{ core: typeof import("@opentui/core"); te
 }
 const OTUI = await loadOpenTui();
 
+const summary = (id: string, title: string): SessionSummary => ({
+  id, title, projectPath: "/work/repo", projectKey: "fixture-project-key", createdAt: "2026-12-08T10:00:00.000Z", updatedAt: "2026-12-08T11:00:00.000Z",
+  messageCount: 2, archiveMessageCount: 2, compactCount: 0, schemaVersion: SESSION_SCHEMA_VERSION,
+});
+
 describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group", () => {
-  const summary = (id: string, title: string): SessionSummary => ({
-    id, title, projectPath: "/work/repo", projectKey: "fixture-project-key", createdAt: "2026-12-08T10:00:00.000Z", updatedAt: "2026-12-08T11:00:00.000Z",
-    messageCount: 2, archiveMessageCount: 2, compactCount: 0, schemaVersion: SESSION_SCHEMA_VERSION,
-  });
   const SESSIONS = [summary("sess-local-11111111", "Local parser work")];
 
   async function open(group: HubPickerGroup, sessions: SessionSummary[] = SESSIONS) {
@@ -358,8 +361,25 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group",
     }
   });
 
-  test("the local row above the group still opens the local session", async () => {
+  test("a filter that matches no session leaves the highlight on the placeholder: Down does not move it onto the Hub's line, and Enter closes the switcher", async () => {
+    const h = await open({ ...ROWS, truncated: true });
+    try {
+      await h.setup.mockInput.pressKeys([..."zzz"]);
+      await h.setup.flush();
+      expect(h.setup.captureCharFrame()).toContain("keryx sessions list --hub");
 
+      h.setup.mockInput.pressArrow("down");
+      await h.setup.flush();
+      h.setup.mockInput.pressEnter();
+      await h.setup.flush();
+
+      expect(pickedSession(await h.chosen)).toEqual({ kind: "none" });
+    } finally {
+      h.close();
+    }
+  });
+
+  test("the local row above the group still opens the local session", async () => {
     const unavailable = await open({ kind: "unavailable", reason: "not-connected", message: "This checkout is not connected to a Team Hub." });
     try {
       const frame = unavailable.setup.captureCharFrame();
@@ -375,10 +395,6 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal with the group",
 });
 
 describe.skipIf(OTUI === undefined)("the Session Switcher modal while the Hub's list is awaited", () => {
-  const summary = (id: string, title: string): SessionSummary => ({
-    id, title, projectPath: "/work/repo", projectKey: "fixture-project-key", createdAt: "2026-12-08T10:00:00.000Z", updatedAt: "2026-12-08T11:00:00.000Z",
-    messageCount: 2, archiveMessageCount: 2, compactCount: 0, schemaVersion: SESSION_SCHEMA_VERSION,
-  });
   const TWO = [summary("sess-local-11111111", "Local parser work"), summary("sess-local-22222222", "Local lexer work")];
 
   async function open(sessions: SessionSummary[], signal?: AbortSignal) {
@@ -587,14 +603,15 @@ describe.skipIf(OTUI === undefined)("the Session Switcher modal while the Hub's 
 
   test("rows that arrive after the shell was torn down paint nothing and throw nothing", async () => {
     const h = await open(TWO);
-    const remounted = h.setup.renderer.root.findDescendantById("sp-sel");
     h.close();
+    const onClose = h.setup.renderer.root.findDescendantById("sp-sel");
 
     // An error thrown while the rows are taken in would fail this test as an unhandled rejection.
     await h.arrive(ROWS).catch(() => {});
     await new Promise<void>((resolve) => { setImmediate(resolve); });
 
-    expect(remounted).toBeDefined();
+    // The rows were not taken in: no list was mounted again over the torn-down tree, and the switcher did not answer.
+    expect(h.setup.renderer.root.findDescendantById("sp-sel")).toBe(onClose);
     expect(h.isSettled()).toBe(false);
   });
 });

@@ -8,9 +8,13 @@ import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
 import { emitSessionSyncSignal } from "../session/sync/signal";
-import { hubSessionLinkOf } from "../session/sync/hub-link";
+import { hubApprovalAnswerable, hubApprovalKindEligible } from "../lib/hub-machine/approval-policy";
+import { cachedByFile } from "../lib/file-keyed-cache";
+import { hubSessionLink } from "../session/sync/hub-link";
+import { SESSION_SYNC_STATE_FILE } from "../session/sync/state";
 import { storedCopyOf } from "../session/sync/stored-copy";
-import { sessionSyncNoticesSlot, subscribeSessionSyncNotices } from "../session/sync/status";
+import { sessionSyncNoticesSlot } from "../session/sync/status";
+import { attachFullScreenSyncNotices } from "./session-sync-notices";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -55,6 +59,8 @@ import { executeReasoningCommand } from "../session/commands/reasoning";
 // whenever there is no TTY, the package is absent, or the renderer fails to init.
 import { describeAutomaticReviewMode } from "../commands/automatic-review";
 import type { AgentDeps, AgentIO } from "../commands/agent";
+import { beginRewindableTurn } from "../commands/rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import {
   agentContextWindow,
   describeReasoningEffortSource,
@@ -4218,6 +4224,8 @@ export type PickModelOptions = {
 // that file's header) — imported at the top of this file now, alongside the
 // rest of this module's imports.
 
+// The session switcher's rows. Its list is `mountSessionSwitcherList` in
+// `./session-switcher-list`, a copy of the shared filter list with the session-row rules.
 interface SessionPickerOption {
   value: string;
   label: string;
@@ -4660,9 +4668,6 @@ export async function launchTuiAgentShell(opts: {
     historyModal = undefined;
   };
   let hubShare: LiveShellShare | undefined;
-  // Set once the lazily loaded Hub transport is in; no share can exist before it.
-  let hubApprovalRule: typeof import("../lib/hub-machine/live-shell-share").hubApprovalAnswerable | undefined;
-  let hubApprovalKindRule: typeof import("../lib/hub-machine/live-shell-share").hubApprovalKindEligible | undefined;
   let startingHubShare: AbortController | undefined;
   const closeHubShare = () => {
     startingHubShare?.abort();
@@ -6552,7 +6557,7 @@ export async function launchTuiAgentShell(opts: {
         let presented: typeof hubApprovalDock;
         // Share decisions only when Hub can show the entire, unchanged action.
         const canAnswer = eligible && race === undefined && turnId !== undefined &&
-          hubApprovalRule?.(summary, { alwaysAsk: meta?.alwaysAsk, untrustedOrigin: meta?.untrustedOrigin });
+          hubApprovalAnswerable(summary, { alwaysAsk: meta?.alwaysAsk, untrustedOrigin: meta?.untrustedOrigin });
         return {
           onSelectReady: (select: (id: string) => boolean) => {
             const share = hubShare;
@@ -6725,7 +6730,7 @@ export async function launchTuiAgentShell(opts: {
         chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
         setMainAgent("blocked", "approval", { kind: "permission", text: "apply_patch: review the diff" });
         addCauseLine(tool, meta);
-        const hub = hubControls(patch, "allow", meta !== undefined && hubApprovalKindRule?.("patch", {
+        const hub = hubControls(patch, "allow", meta !== undefined && hubApprovalKindEligible("patch", {
           destructive: meta.destructive, credentials: meta.credentials, publishLease: meta.publishLease,
         }) === true);
         const id = await chrome.withOverlay(() =>
@@ -6997,7 +7002,7 @@ export async function launchTuiAgentShell(opts: {
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
       addCauseLine(tool, meta);
       const hub = hubControls(cmd, "once", SHELL_TOOL_NAMES.has(tool) && meta !== undefined &&
-        hubApprovalKindRule?.("shell", {
+        hubApprovalKindEligible("shell", {
           destructive, credentials: ev.credentials, publishLease: ev.publishLease, humanConfirmation: ev.sacReviewConfirmation,
           hcLaunch: ev.hcLaunch !== undefined, foreignRoot: ev.foreignRoot !== undefined,
         }) === true);
@@ -7483,6 +7488,15 @@ export async function launchTuiAgentShell(opts: {
     let liveSession!: SessionHandle;
     // Session sync notices for the open session. Subscribed once the shell takes input; until then a switch has nothing to refresh.
     const sessionSyncNotices = sessionSyncNoticesSlot();
+    // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+    const turnMark = sessionTurnMarker();
+    // The Hub copy of the open session, asked on a timer by the Hub share and the remote-control heartbeat. Its
+    // record changes only when an upload writes it (this process or `keryx sessions sync` in another), so it is
+    // read again only when the record's file changed, or the open session did.
+    const storedCopyOfOpenSession = cachedByFile(
+      () => joinPath(liveSession.dir, SESSION_SYNC_STATE_FILE),
+      () => storedCopyOf(liveSession.dir),
+    );
     let history: NormalizedMessage[] = [];
     let archive: NormalizedMessage[] = [];
     const nativeHistory = (): readonly NormalizedMessage[] => archive.length > 0 ? archive : history;
@@ -7627,7 +7641,9 @@ export async function launchTuiAgentShell(opts: {
       history = opened.history;
       archive = opened.archive.length > 0 ? [...opened.archive] : [...opened.history];
       // A history that enters this running shell may carry the shell's own control nonce (it leaves the
-      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model.
+      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model. A scrubbed
+      // line differs from the stored one: the next checkpoint rewrites it, and a synced session is then sent
+      // whole again (a replace upload). That is the price of never storing a line the shell would trust.
       history = scrubControlNonceFromHistory(history, deps.controlNonce);
       archive = scrubControlNonceFromHistory(archive, deps.controlNonce);
       nextArchiveIndex = history.length;
@@ -11470,9 +11486,29 @@ export async function launchTuiAgentShell(opts: {
           if (foregroundOperation.accepts(operation)) onContextCompaction(result);
         } };
         guardCollector.reset(line);
-        syncArchive();
-        rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: line });
         const foregroundIo = createForegroundAgentIoFacade(foregroundOperation, operation, io, telegramTurn ? telegramTurnIo : fromHub ? hubTurnIo : {});
+        // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first
+        // turn keeps the note. The note is asked for with the origin and the session the turn below is given, and
+        // through the facade of this operation, so a turn that is no longer the accepted one reports nothing. The
+        // first turn of a restored session waits here for the state of the checkout: a turn stopped during that
+        // wait is not run and gets no point.
+        const turnStopped = (): boolean => turnSignal.aborted || !foregroundOperation.accepts(operation);
+        if (!turnStopped()) {
+          await beginRewindableTurn({
+            io: foregroundIo, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: line,
+            cancelled: turnStopped,
+            turn: {
+              ...(agentShaped ? { origin: "agent-message" as const } : origin === "operator" ? {} : { origin }),
+              ...(slateSession !== undefined ? { slateSession } : {}),
+            },
+          });
+        }
+        if (!foregroundOperation.accepts(operation)) {
+          foregroundOperation.settle(operation);
+          if (!foregroundOperation.isDisposed) stopBusy();
+          return;
+        }
+        if (!turnSignal.aborted) turnMark.open(liveSession.dir);
         const onToolCall = foregroundIo.onToolCall;
         foregroundIo.onToolCall = (name, input) => {
           sharedTurn.preview = "";
@@ -11516,13 +11552,17 @@ export async function launchTuiAgentShell(opts: {
         turnUsageSlot.clear(turnUsageSink);
         const accepted = settleForegroundOperation(foregroundOperation, operation);
         if (!accepted) {
+          turnMark.close();
           if (!foregroundOperation.isDisposed) stopBusy();
           return;
         }
         // Flow 376: the reply of a Telegram-originated turn goes back to the topic
         // (a no-op for any other turn). Cancelled and failed turns say so there.
         void remoteQueue.turnSettled({ failed: turnFailed, aborted: turnSignal.aborted });
-        if (foregroundOperation.isDisposed) return;
+        if (foregroundOperation.isDisposed) {
+          turnMark.close();
+          return;
+        }
         refreshRewindSidebar();
         const worked = formatDuration(Date.now() - startedAt);
         stopBusy();
@@ -11592,6 +11632,8 @@ export async function launchTuiAgentShell(opts: {
         } catch {
           // best-effort persist
         }
+        // The settled turn is on disk: from here its files may be copied.
+        turnMark.close();
         if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "turn-completed", handle: liveSession, surface: "shell-tui", interactive: true });
         transcript.add(
           new otui.TextRenderable(r, { id: `w${uid++}`, content: otui.t`${dimChunk(otui, `worked for ${worked}`)}`, marginTop: 1 }),
@@ -11908,13 +11950,11 @@ export async function launchTuiAgentShell(opts: {
       startingHubShare = pending;
       try {
         const transport = await import("../lib/hub-machine/live-shell-share");
-        hubApprovalRule = transport.hubApprovalAnswerable;
-        hubApprovalKindRule = transport.hubApprovalKindEligible;
         if (pending.signal.aborted || destroyed || !sessionLease.canPersist()) return;
         hubModels = undefined;
         const share = transport.LiveShellShare.open(sessionCwd, {
           sessionId: () => liveSession.summary.id,
-          storedCopy: () => storedCopyOf(liveSession.dir),
+          storedCopy: storedCopyOfOpenSession,
           history: nativeHistory,
           preview: () => currentHubTurn() !== undefined && !foregroundOperation.signal.aborted ? hubTurn?.preview : undefined,
           isBusy: hubShellBusy,
@@ -11985,7 +12025,7 @@ export async function launchTuiAgentShell(opts: {
       host: {
         sessionId: () => liveSession.summary.id,
         project: () => sessionCwd,
-        hubLink: () => hubSessionLinkOf(liveSession.dir),
+        hubLink: () => hubSessionLink(storedCopyOfOpenSession()),
         isBusy: shellIsBusy,
         // The streaming loop writes the assistant message in place while a turn runs: only then is
         // the newest answer in `history` unfinished. A queued line or another holder of the lease
@@ -12196,7 +12236,12 @@ export async function launchTuiAgentShell(opts: {
 
     // Session sync notices for the open session, printed the way the Hub live-share notices are. Subscribing prints
     // the problem that session already has, so one recorded during the startup picker is not lost.
-    sessionSyncNotices.attach(subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\n`); }));
+    attachFullScreenSyncNotices({
+      slot: sessionSyncNotices,
+      sessionDir: () => liveSession.dir,
+      print: (text) => { io.onSystem?.(text); },
+      destroyed: () => destroyed,
+    });
     try { await done; } finally { sessionSyncNotices.detach(); }
     return true;
   } catch {
