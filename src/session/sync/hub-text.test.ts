@@ -9,16 +9,16 @@ test("control and format characters and line separators are taken out, and white
 });
 
 test("a Hub value keeps no joiner, wherever it stands: only a title a person's own line names keeps one", () => {
-  expect(oneLineText("a‍b \u{1f468}‍\u{1f469} c‌d", 200)).toBe("a b \u{1f468} \u{1f469} c d");
-  expect(printableLine("a‍b")).toBe("a b");
+  expect(oneLineText("a\u200db \u{1f468}\u200d\u{1f469} c\u200cd", 200)).toBe("a b \u{1f468} \u{1f469} c d");
+  expect(printableLine("a\u200db")).toBe("a b");
 });
 
 test("a title line keeps a joiner between two visible characters and nothing else the plain cleaning takes out", () => {
-  expect(printableTitleLine("  a‍b \u{1f468}‍\u{1f469}\n c‌d  ")).toBe("a‍b \u{1f468}‍\u{1f469} c‌d");
-  expect(printableTitleLine("‍a‍‍b‌ ‍")).toBe("a b");
-  expect(printableTitleLine("a\u001b‍b‮‌c﻿ d")).toBe("a b c d");
+  expect(printableTitleLine("  a\u200db \u{1f468}\u200d\u{1f469}\n c\u200cd  ")).toBe("a\u200db \u{1f468}\u200d\u{1f469} c\u200cd");
+  expect(printableTitleLine("\u200da\u200d\u200db\u200c \u200d")).toBe("a b");
+  expect(printableTitleLine("a\u001b\u200db\u202e\u200cc\ufeff\u2028d")).toBe("a b c d");
   // Without a joiner in it, a line is cleaned as any other value is.
-  const dirty = "  first\u001b[2J\u0007 second\r\n\tthird fourth‮fifth​  ";
+  const dirty = "  first\u001b[2J\u0007 second\r\n\tthird\u2028fourth\u202efifth\u200b  ";
   expect(printableTitleLine(dirty)).toBe(printableLine(dirty));
 });
 

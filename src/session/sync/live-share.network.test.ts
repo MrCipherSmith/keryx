@@ -18,6 +18,7 @@ import { allowCheckout, saveEnrollment } from "../../lib/hub-machine/config";
 import { LiveShellShare, type LiveShellShareState } from "../../lib/hub-machine/live-shell-share";
 import type { LiveShellDetail, LiveShellSummary } from "../../remote-control/live-shell";
 import { canonicalLine } from "./canonical";
+import { ISOLATED_GIT_OPTIONS, isolatedGitEnvironment } from "./fixture.test-support";
 import { turns, workspace, type Workspace } from "./sender.test-support";
 import { ensureInstallationId, readSessionSyncState } from "./state";
 import { storedCopyOf } from "./stored-copy";
@@ -110,7 +111,8 @@ test("AC-32 joined: a session the sync client uploaded and the live share shared
   // The same checkout, enrolled as the machine the Hub knows, shares the session live.
   const configDir = path.join(configRoot, "config");
   mkdirSync(configDir, { mode: 0o700 });
-  expect(Bun.spawnSync(["git", "-C", local.cwd, "init", "-q"]).exitCode).toBe(0);
+  // Neither the machine's nor the user's git configuration is read: a template directory there would put its hooks into the fixture.
+  expect(Bun.spawnSync(["git", ...ISOLATED_GIT_OPTIONS, "-C", local.cwd, "init", "-q"], { env: isolatedGitEnvironment() }).exitCode).toBe(0);
   saveEnrollment(configDir, { hubUrl: machine.origin, machineId: machine.machineId, secret: machine.secret });
   allowCheckout(configDir, { projectId, checkoutId: CHECKOUT_ID, cwd: local.cwd, profileId: "native" });
   const states: LiveShellShareState[] = [];

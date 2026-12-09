@@ -12,6 +12,7 @@ import type { NormalizedMessage } from "../../harness/provider/types";
 import type { HubServerConfig } from "../../hub/server";
 import { syncedSessionsListPath, type SessionLine, type SyncedSession } from "../../hub/session-sync/contract";
 import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
+import { commitHistoryCheckpoint, readPendingHistory } from "../preservation";
 import { createSession, persistHistory, type SessionHandle } from "../store";
 import { canonicalLine } from "./canonical";
 import { HubSyncClient, type HubSyncFetch } from "./hub-client";
@@ -213,10 +214,24 @@ export function workspace(prefix: string): Workspace {
 export const turns = (count: number, label = "turn"): NormalizedMessage[] =>
   Array.from({ length: count }, (_, index) => ({ role: index % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `${label} ${index}` }));
 
+/**
+ * Puts `text` where the store reads a session's summary from: into the history checkpoint when the
+ * session has one (the store reads that before the file), and into `summary.json` otherwise. Any
+ * text goes, so a test can leave a summary that cannot be used.
+ */
+export function writeSummaryText(sessionDir: string, text: string): void {
+  const checkpoint = readPendingHistory(sessionDir);
+  if (checkpoint === undefined) {
+    writeFileSync(path.join(sessionDir, "summary.json"), text);
+    return;
+  }
+  commitHistoryCheckpoint(sessionDir, { ...checkpoint.files, "summary.json": text });
+}
+
 /** Rewrites a session's summary with extra fields. The summary format has `runMode`; a test sets it here to read it back. */
 export function patchSummary(sessionDir: string, patch: Record<string, unknown>): void {
-  const file = path.join(sessionDir, "summary.json");
-  writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), ...patch }));
+  const current = readPendingHistory(sessionDir)?.files["summary.json"] ?? readFileSync(path.join(sessionDir, "summary.json"), "utf8");
+  writeSummaryText(sessionDir, JSON.stringify({ ...(JSON.parse(current) as Record<string, unknown>), ...patch }));
 }
 
 // ── Reading the Hub back ────────────────────────────────────────────────────
@@ -284,11 +299,26 @@ export class FakeTimers implements SessionSyncTimers {
   }
 }
 
-/** Waits for a state by yielding to the event loop; fails instead of waiting forever. */
+const UNTIL_LIMIT_MS = 10_000;
+const UNTIL_TURNS_PER_PAUSE = 200;
+
+/**
+ * Waits for a state by yielding to the event loop; fails instead of waiting forever.
+ *
+ * The limit is time, not a count of turns: the sender reads and writes files
+ * between a signal and its upload, and a count of turns that passes in a few
+ * milliseconds ends before that work does on a machine where a turn is cheap.
+ * A short real pause between runs of turns lets the file work finish.
+ */
 export async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  for (let turn = 0; turn < 20_000; turn += 1) {
+  const limit = Date.now() + UNTIL_LIMIT_MS;
+  for (let turn = 1; Date.now() < limit; turn += 1) {
     if (await check()) return;
-    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    if (turn % UNTIL_TURNS_PER_PAUSE === 0) {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 1); });
+    } else {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
   }
   throw new Error(`timed out waiting for ${what}`);
 }

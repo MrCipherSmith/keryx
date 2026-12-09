@@ -1017,3 +1017,57 @@ test("flow 534: the restored and outputWithheld line flags survive a load-then-p
     rmSync(proj, { recursive: true, force: true });
   }
 });
+
+test("a fork of a restored session keeps the origin record, and a note that was not handed over yet stays pending for the fork", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-fork-"));
+  try {
+    const restored = createSession({ cwd: proj, dataDir, title: "restored", restoredFrom: RESTORED_FROM });
+    persistHistory(restored, [{ role: "user", content: "from the other machine", restored: true }]);
+
+    // Forked before the first turn: the note was never given, so the fork still owes it.
+    const early = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir });
+    expect(early.handle.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(readSessionRestoredFrom(early.handle.dir)).toEqual(RESTORED_FROM);
+    expect(findSession(proj, early.handle.summary.id, dataDir)?.parentSessionId).toBe(restored.summary.id);
+
+    // The first turn hands the note over: two lines of this machine after the restored one, then the turn itself.
+    expect(clearRestoreNotePending(restored.dir)).toBe(true);
+    persistHistory(restored, [
+      { role: "user", content: "from the other machine", restored: true },
+      { role: "user", content: "the record", provenance: "harness", injected: true },
+      { role: "user", content: "the notice", provenance: "harness", injected: true },
+      { role: "user", content: "the first prompt here" },
+    ]);
+    const { notePending: _pending, ...withoutPending } = RESTORED_FROM;
+    // Forked after the note was handed over: the record travels, the note is not owed twice.
+    const late = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir });
+    expect(readSessionRestoredFrom(late.handle.dir)).toEqual(withoutPending);
+    expect(readSessionRestoredFrom(forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir, throughArchiveCount: 3 }).handle.dir)).toEqual(withoutPending);
+    // Forked at a point before the note lines: the fork has restored lines and no note, so it owes one of its own.
+    const before = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir, throughArchiveCount: 1 });
+    expect(loadArchive(proj, before.handle.summary.id, dataDir).map((line) => line.content)).toEqual(["from the other machine"]);
+    expect(readSessionRestoredFrom(before.handle.dir)).toEqual(RESTORED_FROM);
+    expect(clearRestoreNotePending(before.handle.dir)).toBe(true);
+    // Handing the note over in the fork leaves the source's record as it was.
+    expect(clearRestoreNotePending(early.handle.dir)).toBe(true);
+    expect(readSessionRestoredFrom(restored.dir)).toEqual(withoutPending);
+
+    // A session that was never restored forks without a record.
+    const plain = createSession({ cwd: proj, dataDir, title: "plain" });
+    expect("restoredFrom" in forkSession({ cwd: proj, sourceIdOrPrefix: plain.summary.id, dataDir }).handle.summary).toBe(false);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("titleFromPrompt reads only the start of a long line, and the title is the one the whole line gives", () => {
+  // Control characters fill the first scan window, so the title text lies past it.
+  expect(titleFromPrompt(`${"\u0007".repeat(5_000)}the title text`)).toBe("the title text");
+  // A long line of visible text: decided by its first characters, whatever follows.
+  expect(titleFromPrompt("word ".repeat(40_000))).toBe(`${"word ".repeat(12).slice(0, 57)}…`);
+  expect(titleFromPrompt(`${"x".repeat(1_024)}\u001b`)).toBe(`${"x".repeat(57)}…`);
+  // A character of two code units across the scan boundary is not halved into the title.
+  expect(titleFromPrompt(`${" ".repeat(1_023)}\u{1f680} launch`)).toBe("\u{1f680} launch");
+});

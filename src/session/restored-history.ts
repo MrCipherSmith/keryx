@@ -31,7 +31,9 @@
 //     a tool name is bounded to `NAME_MAX_CHARS`; a result text to `RESTORED_RESULT_MAX_CHARS`,
 //     with `RESTORED_TRUNCATION_MARK` when it was cut;
 //   - every line of a result is indented, so a result that quotes the header or a record line
-//     cannot pose as one: a record line starts at column 0 with "- ".
+//     cannot pose as one: a record line starts at column 0 with "- ". A line of a result ends at
+//     any line terminator (`LINE_BREAK`), not at a line feed only;
+//   - a cut never halves a character of two code units (`cutAt`).
 //
 // This runs on the request, never on the history: the input array and its lines are not changed,
 // and the stored context and archive keep the structured lines.
@@ -39,7 +41,7 @@
 // Pure: no I/O.
 
 import type { NormalizedMessage, NormalizedToolCall } from "../harness/provider/types";
-import { argDigest } from "./prune";
+import { WHITE_SPACE_RUN, argDigest } from "./prune";
 
 /** Most characters of one result text a record carries. */
 export const RESTORED_RESULT_MAX_CHARS = 2_000;
@@ -70,17 +72,38 @@ export interface SimplifyRestoredOptions {
   requiresToolReplay?: boolean;
 }
 
+/**
+ * Where a line of text ends for some reader: CR LF as one break, then a line feed, a carriage return, a
+ * vertical tab, a form feed, the next-line control and the line and paragraph separators.
+ */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point: a result is another machine's text
+const LINE_BREAK = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/;
+/** The line terminators `JSON.stringify` leaves as they are. */
+const RAW_IN_JSON = /[\u0085\u2028\u2029]/g;
+
+/**
+ * The first `max` code units of `text`, or one fewer when that would end on the first half of a
+ * character of two code units: such a character is left out whole.
+ */
+function cutAt(text: string, max: number): string {
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/** A text at most {@link RESTORED_RESULT_MAX_CHARS} long, with {@link RESTORED_TRUNCATION_MARK} when it was cut. */
+function boundedText(content: string): string {
+  return content.length <= RESTORED_RESULT_MAX_CHARS ? content : `${cutAt(content, RESTORED_RESULT_MAX_CHARS)}${RESTORED_TRUNCATION_MARK}`;
+}
+
 function boundedName(name: string): string {
-  const oneLine = name.replace(/\s+/g, " ").trim();
-  return oneLine.length <= NAME_MAX_CHARS ? oneLine : `${oneLine.slice(0, NAME_MAX_CHARS - 1)}…`;
+  const oneLine = name.replace(WHITE_SPACE_RUN, " ").trim();
+  return oneLine.length <= NAME_MAX_CHARS ? oneLine : `${cutAt(oneLine, NAME_MAX_CHARS - 1)}…`;
 }
 
 /** The result text, cut at the bound and indented line by line; nothing for an empty text. */
 function resultLines(content: string): string[] {
   if (content.length === 0) return [];
-  const bounded =
-    content.length <= RESTORED_RESULT_MAX_CHARS ? content : `${content.slice(0, RESTORED_RESULT_MAX_CHARS)}${RESTORED_TRUNCATION_MARK}`;
-  return bounded.split("\n").map((line) => `${RESULT_INDENT}${line}`);
+  return boundedText(content).split(LINE_BREAK).map((line) => `${RESULT_INDENT}${line}`);
 }
 
 /** The outcome of a call and its result text; a call without a result says so. */
@@ -105,21 +128,40 @@ function carried(message: NormalizedMessage): Pick<NormalizedMessage, "provenanc
   };
 }
 
+/** The restored result lines of one call id, in history order, and how many of them are spent. */
+interface ResultQueue {
+  indices: number[];
+  next: number;
+}
+
 /**
  * For each restored tool round, the index of the result line that answers each of its calls.
  * `answered` holds every result index that some call claimed.
+ *
+ * One pass over the history collects the result lines by call id; each call then takes the first
+ * line of its id that comes after its own assistant line. The rounds are visited in history order,
+ * so a result line that a round passed over lies before every later round too and is never looked
+ * at again.
  */
 function pairRestoredResults(messages: readonly NormalizedMessage[]): { resultOf: Map<NormalizedToolCall, number>; answered: Set<number> } {
+  const queues = new Map<string, ResultQueue>();
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== "tool" || message.restored !== true || message.toolCallId === undefined) continue;
+    const queue = queues.get(message.toolCallId);
+    if (queue === undefined) queues.set(message.toolCallId, { indices: [index], next: 0 });
+    else queue.indices.push(index);
+  }
   const resultOf = new Map<NormalizedToolCall, number>();
   const answered = new Set<number>();
   for (const [index, message] of messages.entries()) {
     if (!isRestoredToolRound(message)) continue;
     for (const call of message.toolCalls) {
-      const resultIndex = messages.findIndex(
-        (candidate, at) =>
-          at > index && !answered.has(at) && candidate.role === "tool" && candidate.restored === true && candidate.toolCallId === call.id,
-      );
-      if (resultIndex === -1) continue;
+      const queue = queues.get(call.id);
+      if (queue === undefined) continue;
+      while (queue.next < queue.indices.length && queue.indices[queue.next]! <= index) queue.next += 1;
+      const resultIndex = queue.indices[queue.next];
+      if (resultIndex === undefined) continue;
+      queue.next += 1;
       resultOf.set(call, resultIndex);
       answered.add(resultIndex);
     }
@@ -136,11 +178,12 @@ export function isRestoredSystemLine(message: NormalizedMessage): boolean {
  * The text of a restored system line as it is given to a provider and shown to the person: the
  * header, then the text as one JSON string, cut at {@link RESTORED_RESULT_MAX_CHARS} with
  * {@link RESTORED_TRUNCATION_MARK} when it was longer. As a JSON string the text is on one line,
- * so nothing in it can start a line or pose as the header.
+ * so nothing in it can start a line or pose as the header: the three line terminators that
+ * `JSON.stringify` leaves raw are written as their `\u` escapes, which parse back to the same text.
  */
 export function restoredSystemLineText(content: string): string {
-  const bounded = content.length <= RESTORED_RESULT_MAX_CHARS ? content : `${content.slice(0, RESTORED_RESULT_MAX_CHARS)}${RESTORED_TRUNCATION_MARK}`;
-  return `${RESTORED_SYSTEM_LINE_HEADER}\n${JSON.stringify(bounded)}`;
+  const quoted = JSON.stringify(boundedText(content)).replace(RAW_IN_JSON, (raw) => `\\u${raw.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `${RESTORED_SYSTEM_LINE_HEADER}\n${quoted}`;
 }
 
 /**

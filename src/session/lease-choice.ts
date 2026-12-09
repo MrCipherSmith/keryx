@@ -29,7 +29,9 @@ export function leasedChoiceRows(error: Pick<SessionLeasedError, "state">): Leas
 }
 
 // A title may be another machine's text (a session restored from the Team Hub), and both shells print these
-// lines: what a terminal would act on is shown as a visible escape.
+// lines: what a terminal would act on is shown as a visible escape. The same rule as every other line that
+// prints a session title (`keryx sessions list`, "Resumed session"), so one title reads the same everywhere;
+// a joiner or an emoji variation selector in a title is shown as its escape here as it is there.
 const shown = (title: string): string => terminalSafe(title).text;
 
 /** `Session <id> · <title> is open in <holder>[ (stale)].` */

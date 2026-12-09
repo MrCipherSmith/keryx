@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { restoreUploadedLine, restoreUploadedLines } from "./restore-lines";
+import { type RestoreLineResult, restoreUploadedLine, restoreUploadedLines } from "./restore-lines";
 import type { UploadLine } from "./upload-serializer";
 
 /** One uploaded line carrying every field the upload form allows. */
@@ -72,6 +72,21 @@ describe("an uploaded line becomes a history line", () => {
     expect(result).toEqual({
       ok: true,
       message: { role: "assistant", content: "text", toolCalls: [{ id: "c", name: "n", arguments: "{}" }], restored: true },
+    });
+  });
+
+  test("an optional field of the right kind with a value the upload form does not write is left behind too", () => {
+    const bare: RestoreLineResult = { ok: true, message: { role: "tool", content: "out", restored: true } };
+    // A step is a whole number above zero; a time and a call identifier are text that is not empty.
+    for (const trailStep of [1.5, -1, 0, Number.NaN, Number.POSITIVE_INFINITY, "3", true]) {
+      expect(restoreUploadedLine({ role: "tool", content: "out", trailStep }, 0)).toEqual(bare);
+    }
+    expect(restoreUploadedLine({ role: "tool", content: "out", ts: "" }, 0)).toEqual(bare);
+    expect(restoreUploadedLine({ role: "tool", content: "out", toolCallId: "" }, 0)).toEqual(bare);
+    // The smallest values that are kept.
+    expect(restoreUploadedLine({ role: "tool", content: "out", trailStep: 1, ts: "t", toolCallId: "c" }, 0)).toEqual({
+      ok: true,
+      message: { role: "tool", content: "out", ts: "t", toolCallId: "c", trailStep: 1, restored: true },
     });
   });
 

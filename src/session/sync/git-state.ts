@@ -134,8 +134,8 @@ function gitEnvironment(): NodeJS.ProcessEnv {
  */
 const GIT_QUERY_OPTIONS: readonly string[] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
-/** Standard output of one git query in `cwd`, or `undefined` when git failed, timed out or is not installed. */
-async function gitQuery(cwd: string, args: readonly string[]): Promise<string | undefined> {
+/** Standard output of one git query in `cwd`, or `undefined` when git failed, timed out, was stopped by `signal` or is not installed. */
+async function gitQuery(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<string | undefined> {
   try {
     const { stdout } = await execFileAsync("git", [...GIT_QUERY_OPTIONS, ...args], {
       cwd,
@@ -143,56 +143,86 @@ async function gitQuery(cwd: string, args: readonly string[]): Promise<string | 
       timeout: GIT_QUERY_TIMEOUT_MS,
       maxBuffer: GIT_QUERY_MAX_BYTES,
       windowsHide: true,
+      // An aborted signal ends the child process, not only the wait for it.
+      ...(signal !== undefined ? { signal } : {}),
     });
     return stdout;
   } catch {
-    // A non-zero exit is how git answers "no" (not a work tree, detached HEAD,
-    // no commit yet); each caller reads `undefined` as that answer.
+    // A non-zero exit is how git answers "no" (not a work tree); each caller reads `undefined` as that answer.
     return undefined;
   }
 }
 
-async function readRemote(cwd: string): Promise<string | undefined> {
-  const listed = await gitQuery(cwd, ["remote"]);
+async function readRemote(cwd: string, signal?: AbortSignal): Promise<string | undefined> {
+  const listed = await gitQuery(cwd, ["remote"], signal);
   const names = (listed ?? "").split("\n").map((name) => name.trim()).filter((name) => name.length > 0);
   const name = names.includes("origin") ? "origin" : names[0];
   if (name === undefined) {
     return undefined;
   }
   // `--`: a remote's name comes from the checkout's configuration and may start with a dash.
-  const url = await gitQuery(cwd, ["remote", "get-url", "--", name]);
+  const url = await gitQuery(cwd, ["remote", "get-url", "--", name], signal);
   return url === undefined ? undefined : normalizeGitRemote(url);
+}
+
+/** What git prints in place of a branch name on a detached `HEAD`. A branch of exactly this name reads as detached. */
+const DETACHED_HEAD = "(detached)";
+
+/**
+ * Branch, commit and the uncommitted-changes flag out of `git status --porcelain=v2 --branch`.
+ * The header lines start with `# `: `# branch.oid` holds the commit id, or `(initial)` before
+ * the first commit; `# branch.head` holds the branch, or `(detached)`. Every other line is one
+ * changed or untracked path.
+ */
+function parseStatus(output: string): Pick<CheckoutGitState, "branch" | "head" | "dirty"> {
+  let branch: string | undefined;
+  let head: string | undefined;
+  let dirty = false;
+  for (const line of output.split("\n")) {
+    if (line.length === 0) continue;
+    if (!line.startsWith("# ")) {
+      dirty = true;
+    } else if (line.startsWith("# branch.oid ")) {
+      const id = line.slice("# branch.oid ".length).trim();
+      if (/^[0-9a-f]{40,64}$/.test(id)) head = id;
+    } else if (line.startsWith("# branch.head ")) {
+      const name = line.slice("# branch.head ".length).trim();
+      if (name.length > 0 && name !== DETACHED_HEAD) branch = name;
+    }
+  }
+  return { ...(branch !== undefined ? { branch } : {}), ...(head !== undefined ? { head } : {}), dirty };
 }
 
 /**
  * The git state of the checkout at `cwd`, or `undefined` when `cwd` is not
- * inside a git work tree, git is not available, or the working-copy status
- * could not be read. Never throws.
+ * inside a git work tree, git is not available, the working-copy status
+ * could not be read, or `signal` was aborted. Never throws.
+ *
+ * One status query answers the work tree, the branch, the commit and the
+ * changes; the remote is read only after it answered. `signal` ends the
+ * running git process: a caller that is stopping waits for none of them.
  *
  * A failed status is `undefined` for the whole state rather than
  * `dirty: false`: "no uncommitted changes" would be a statement nobody
  * observed. Untracked files that are not ignored count as changes.
  */
-export async function collectCheckoutGitState(cwd: string): Promise<CheckoutGitState | undefined> {
-  const inside = await gitQuery(cwd, ["rev-parse", "--is-inside-work-tree"]);
-  if (inside?.trim() !== "true") {
+function stopped(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+export async function collectCheckoutGitState(cwd: string, signal?: AbortSignal): Promise<CheckoutGitState | undefined> {
+  if (stopped(signal)) {
     return undefined;
   }
-  const [remote, branch, head, status] = await Promise.all([
-    readRemote(cwd),
-    gitQuery(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
-    gitQuery(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]),
-    gitQuery(cwd, ["status", "--porcelain"]),
-  ]);
+  // `--no-ahead-behind`: the distance to the upstream branch is not recorded, and counting it walks history.
+  const status = await gitQuery(cwd, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind"], signal);
   if (status === undefined) {
     return undefined;
   }
-  const branchName = branch?.trim() ?? "";
-  const headId = head?.trim() ?? "";
-  return {
-    ...(remote !== undefined ? { remote } : {}),
-    ...(branchName.length > 0 ? { branch: branchName } : {}),
-    ...(/^[0-9a-f]{40,64}$/.test(headId) ? { head: headId } : {}),
-    dirty: status.trim().length > 0,
-  };
+  const remote = await readRemote(cwd, signal);
+  // A stop between the queries leaves a state read in part: it is not answered as the whole one.
+  if (stopped(signal)) {
+    return undefined;
+  }
+  return { ...(remote !== undefined ? { remote } : {}), ...parseStatus(status) };
 }

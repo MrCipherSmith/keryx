@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -161,6 +161,83 @@ describe("collectCheckoutGitState", () => {
     const head = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
 
     expect(await collectCheckoutGitState(repo)).toEqual({ remote: "git.example.test/org/upstream", head, dirty: false });
+  });
+
+  test("the git directory itself is not a work tree and has no git state", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+
+    expect(await collectCheckoutGitState(path.join(repo, ".git"))).toBeUndefined();
+  });
+
+  test("a staged change counts as an uncommitted change, and an ignored file does not", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, ".gitignore"), "ignored.txt\n");
+    await git(repo, "add", ".gitignore");
+    await git(repo, "commit", "-q", "--no-verify", "-m", "first");
+    await writeFile(path.join(repo, "ignored.txt"), "x\n");
+
+    expect((await collectCheckoutGitState(repo))?.dirty).toBe(false);
+
+    await writeFile(path.join(repo, "staged.txt"), "x\n");
+    await git(repo, "add", "staged.txt");
+    expect((await collectCheckoutGitState(repo))?.dirty).toBe(true);
+  });
+
+  test("a branch that shares its name with a tag is reported by its own name", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+    await writeFile(path.join(repo, "a.txt"), "one\n");
+    await git(repo, "add", "a.txt");
+    await git(repo, "commit", "-q", "--no-verify", "-m", "first");
+    await git(repo, "tag", "trunk");
+
+    expect(await collectCheckoutGitState(repo)).toMatchObject({ branch: "trunk", dirty: false });
+  });
+
+  test("a signal that is already aborted starts no git process", async () => {
+    const repo = await tempDir();
+    await git(repo, "init", "-q", "-b", "trunk");
+
+    expect(await collectCheckoutGitState(repo, AbortSignal.abort())).toBeUndefined();
+    expect(await collectCheckoutGitState(repo, new AbortController().signal)).toEqual({ branch: "trunk", dirty: false });
+  });
+
+  test("an aborted signal ends the running git process, and the state is not answered", async () => {
+    if (process.platform === "win32") return;
+    const repo = await tempDir();
+    const bin = await tempDir();
+    const started = path.join(bin, "started");
+    // The stand-in for a git that hangs: it says which process it is, then does nothing for far longer than the query timeout.
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\necho $$ > ${JSON.stringify(started)}\nexec sleep 60\n`, { mode: 0o755 });
+    const caller = new AbortController();
+    const searchPath = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${searchPath ?? ""}`;
+    try {
+      const pending = collectCheckoutGitState(repo, caller.signal);
+      while (!existsSync(started) || (await readFile(started, "utf8")).trim().length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      const pid = Number((await readFile(started, "utf8")).trim());
+      const abortedAt = Date.now();
+      caller.abort();
+
+      expect(await pending).toBeUndefined();
+      // Well inside the 5 seconds a query may take: the stop ended it, not the timeout.
+      expect(Date.now() - abortedAt).toBeLessThan(2_000);
+      const alive = (): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let turn = 0; turn < 200 && alive(); turn += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(alive()).toBe(false);
+    } finally {
+      if (searchPath === undefined) delete process.env.PATH;
+      else process.env.PATH = searchPath;
+    }
   });
 
   test("a file-system monitor command planted in the repository's configuration is not run", async () => {

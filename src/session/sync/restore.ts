@@ -36,10 +36,10 @@ import { rmSync } from "node:fs";
 import type { NormalizedMessage } from "../../harness/provider/types";
 import type { SyncedSessionGit } from "../../hub/session-sync/contract";
 import { resolveProjectRoot, sessionDir } from "../paths";
-import { createSession, isInjectedUserMessage, isReplaceableTitle, persistHistory, type SessionRepositoryMismatch, type SessionRestoredFrom, type SessionSummary } from "../store";
+import { createSession, isInjectedUserMessage, isReplaceableTitle, persistHistory, type SessionRecordedModel, type SessionRepositoryMismatch, type SessionRestoredFrom, type SessionSummary } from "../store";
 import { canonicalLine, contextDigest, EMPTY_CONTEXT_DIGEST, prefixDigest } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
-import { HubSyncClient, HubSyncRequestError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
+import { HubSyncClient, HubSyncRequestError, HubSyncTransportError, sameHubAddress, type HubSyncFetch } from "./hub-client";
 import { describeHubFailure, type HubFailureReason } from "./hub-library";
 import { oneLineText } from "./hub-text";
 import { restoreUploadedLines } from "./restore-lines";
@@ -73,6 +73,14 @@ export interface RestoreHubSessionInput {
   collectGitState: (projectPath: string) => Promise<CheckoutGitState | undefined>;
   /** Asked once, and only when the repositories differ. `false` ends the restore with nothing created. */
   confirmRepositoryMismatch: (question: RepositoryMismatchQuestion) => Promise<boolean>;
+  /**
+   * Whether this machine can run the provider and model the session was recorded with. Asked once,
+   * before anything is written, with the Hub record's values. `false`: the new session is created
+   * without a provider and a model, so it starts on this machine's default model, and the result and
+   * the origin record name the model that was left out. Not given, or a check that throws: nothing
+   * is known about this machine, and the recorded model is kept as it is.
+   */
+  isModelConfigured?: (recorded: SessionRecordedModel) => boolean | Promise<boolean>;
   /** Archive lines asked for per page; the Hub's default when not given. */
   archivePageLimit?: number;
   /** The store's write path; the real one when not given. A test passes one that fails. */
@@ -117,6 +125,8 @@ export interface RestoredHubSession {
   /** Restored lines whose spilled output stayed on the origin machine. */
   withheldOutputs: number;
   comparison: RepositoryComparison;
+  /** The recorded model, when this machine cannot run it: the session has none and starts on the local default. */
+  modelUnavailable?: SessionRecordedModel;
 }
 
 export interface RestoreRefused {
@@ -186,7 +196,6 @@ interface Checkouts {
   targetRoot: string;
 }
 
-const sameAddress = (a: string, b: string): boolean => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
 async function bindingOf(resolve: SessionSyncBindingResolver, root: string, which: "This checkout" | "The target checkout"): Promise<SessionSyncBinding> {
   let binding: SessionSyncBinding | undefined;
@@ -208,7 +217,7 @@ async function resolveCheckouts(input: RestoreHubSessionInput): Promise<Checkout
   const binding = await bindingOf(input.resolveBinding, sourceRoot, "This checkout");
   if (targetRoot === sourceRoot) return { binding, targetRoot };
   const target = await bindingOf(input.resolveBinding, targetRoot, "The target checkout");
-  if (!sameAddress(target.url, binding.url) || target.projectId !== binding.projectId) {
+  if (!sameHubAddress(target.url, binding.url) || target.projectId !== binding.projectId) {
     throw new RestoreRefusal(
       "different-project",
       "The target checkout is connected to another Hub project or another Hub address than this checkout, so nothing was downloaded. " +
@@ -406,10 +415,12 @@ function writeSession({ input, targetRoot, session, history, restoredFrom }: Wri
   // The identifier is made here, so the directory is known even when the store fails before it returns one.
   const id = randomUUID();
   const directory = sessionDir(targetRoot, id, input.dataDir);
+  // A model this machine cannot run is not adopted: with neither field the session starts on the local default.
+  const adopt = restoredFrom.modelUnavailable === undefined;
   const identity = {
     title: restoredTitle(session, history),
-    ...(session.provider.length > 0 ? { provider: session.provider } : {}),
-    ...(session.model.length > 0 ? { model: session.model } : {}),
+    ...(adopt && session.provider.length > 0 ? { provider: session.provider } : {}),
+    ...(adopt && session.model.length > 0 ? { model: session.model } : {}),
   };
   try {
     const created = store.createSession({ cwd: targetRoot, id, restoredFrom, ...identity, ...(input.dataDir !== undefined ? { dataDir: input.dataDir } : {}) });
@@ -421,6 +432,26 @@ function writeSession({ input, targetRoot, session, history, restoredFrom }: Wri
     } catch {
       // best effort: the directory could not be written, and may not be removable either
     }
+    return undefined;
+  }
+}
+
+/**
+ * The line a person reads when a restored session did not take its recorded model. The values are
+ * the Hub's, already bounded and free of control characters by the restore.
+ */
+export function modelUnavailableLine(recorded: SessionRecordedModel): string {
+  const named = [recorded.provider, recorded.model].filter((part) => part.length > 0).join(" / ");
+  return `The model this session was recorded with (${named}) is not configured on this machine, so the session starts on this machine's default model.`;
+}
+
+/** The recorded model when the caller's check says this machine cannot run it; nothing when it can, or when nothing is known. */
+async function unavailableModel(input: RestoreHubSessionInput, session: SessionRecord): Promise<SessionRecordedModel | undefined> {
+  if (input.isModelConfigured === undefined || (session.provider.length === 0 && session.model.length === 0)) return undefined;
+  const recorded: SessionRecordedModel = { provider: session.provider, model: session.model };
+  try {
+    return (await input.isModelConfigured(recorded)) ? undefined : recorded;
+  } catch {
     return undefined;
   }
 }
@@ -462,6 +493,7 @@ async function restore(input: RestoreHubSessionInput): Promise<RestoreHubSession
     repositoryMismatch = { recorded, current: current ?? "", confirmedAt: input.now().toISOString() };
   }
 
+  const modelUnavailable = await unavailableModel(input, session);
   const restoredFrom: SessionRestoredFrom = {
     hubUrl: binding.url,
     hubSessionId: session.id,
@@ -473,6 +505,7 @@ async function restore(input: RestoreHubSessionInput): Promise<RestoreHubSession
     restoredAt: input.now().toISOString(),
     withheldOutputs: history.withheldOutputs,
     ...(repositoryMismatch !== undefined ? { repositoryMismatch } : {}),
+    ...(modelUnavailable !== undefined ? { modelUnavailable } : {}),
     notePending: true,
   };
   const written = writeSession({ input, targetRoot, session, history, restoredFrom });
@@ -488,6 +521,7 @@ async function restore(input: RestoreHubSessionInput): Promise<RestoreHubSession
     archiveLines: history.archive.length,
     withheldOutputs: history.withheldOutputs,
     comparison,
+    ...(modelUnavailable !== undefined ? { modelUnavailable } : {}),
   };
 }
 

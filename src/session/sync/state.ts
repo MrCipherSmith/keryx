@@ -7,9 +7,14 @@
 //                            its archive the server has acknowledged, and, once
 //                            syncing stopped for good, the `stopped` record
 //                            (session deleted on the server, or a size limit).
-//                            An unreadable `stopped` reads as stopped, never as
+//                            In a state file that is otherwise valid, a `stopped`
+//                            that cannot be read reads as stopped, never as
 //                            absent, so a stopped session cannot upload again
-//                            until a person clears it.
+//                            until a person clears it. A file whose counters or
+//                            identifiers are damaged reads as no state at all,
+//                            stop record included: nothing in it can be trusted,
+//                            and an upload that starts from no state asks the
+//                            Hub, which refuses a session it has deleted.
 //   installation identifier  `<dataDir>/sync/installation.json` — created once,
 //                            names the origin installation.
 //
@@ -289,12 +294,32 @@ export function readInstallationId(dataDir?: string): string | undefined {
   }
 }
 
+/** How often, and how far apart, a file that reads as damaged is read again before it is taken as damaged. */
+const INSTALLATION_REREADS = 3;
+const INSTALLATION_REREAD_PAUSE_MS = 20;
+
+/**
+ * The installation file, read again a few times while it reads as damaged. On a
+ * filesystem without hard links another process publishes the file by creating
+ * it and then writing it, so for a moment it exists and is empty: that is a
+ * file being written, not a damaged identity.
+ */
+function readInstallationSettled(file: string, pause: () => void): InstallationRead {
+  let read = readInstallation(file);
+  for (let again = 0; read.kind === "bad" && again < INSTALLATION_REREADS; again += 1) {
+    pause();
+    read = readInstallation(file);
+  }
+  return read;
+}
+
 /** Publish `body` at `file` only if nothing is there yet. True when this call won. */
 function publishExclusive(file: string, body: string): boolean {
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     // Fully written before it becomes visible under the final name, so a
-    // concurrent reader never sees a half-written identifier.
+    // concurrent reader never sees a half-written identifier. The fallback
+    // below cannot promise that; `readInstallationSettled` is the reader's side of it.
     writeOwnerOnlyFile(temporary, body);
     try {
       linkSync(temporary, file);
@@ -319,11 +344,12 @@ function publishExclusive(file: string, body: string): boolean {
  *
  * Two concurrent creators agree: the first to publish wins and the other
  * re-reads. A file that exists but is malformed is never replaced; this throws
- * `InstallationIdUnreadableError` instead.
+ * `InstallationIdUnreadableError` instead. `pause` is what waits between two
+ * looks at a file that reads as damaged; a test passes its own.
  */
-export function ensureInstallationId(dataDir?: string): string {
+export function ensureInstallationId(dataDir?: string, pause: () => void = () => { Bun.sleepSync(INSTALLATION_REREAD_PAUSE_MS); }): string {
   const file = installationFile(dataDir);
-  const existing = readInstallation(file);
+  const existing = readInstallationSettled(file, pause);
   if (existing.kind === "ok") return existing.id;
   if (existing.kind === "bad") throw new InstallationIdUnreadableError(file, existing.detail);
 
@@ -334,7 +360,7 @@ export function ensureInstallationId(dataDir?: string): string {
     2,
   )}\n`;
   publishExclusive(file, body);
-  const settled = readInstallation(file);
+  const settled = readInstallationSettled(file, pause);
   if (settled.kind === "ok") return settled.id;
   throw new InstallationIdUnreadableError(file, settled.kind === "bad" ? settled.detail : "missing after creation");
 }

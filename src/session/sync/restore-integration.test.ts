@@ -341,7 +341,6 @@ describe("the shape of the download", () => {
   });
 });
 
-/** What the session store itself writes into a session directory, and nothing else. */
 /**
  * What the session store itself writes into a session directory, and nothing else: the summary,
  * the three history files, and the history checkpoint `persistHistory` commits them through

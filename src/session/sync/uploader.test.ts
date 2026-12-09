@@ -1,3 +1,4 @@
+import { blockedAction } from "./status";
 import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -26,7 +27,15 @@ import { buildSyncFixtureSession } from "./fixture.test-support";
 import { HubSyncClient, HubSyncRequestError, type HubSyncFetch } from "./hub-client";
 import { SESSION_SYNC_STATE_FILE, clearSessionSyncState, readSessionSyncState, writeSessionSyncState } from "./state";
 import { serializeSessionForUpload } from "./upload-serializer";
-import { UPLOAD_LOCK_HEARTBEAT_MS, UPLOAD_LOCK_STALE_MS, sessionSyncLockPath, uploadSession, type UploadOutcome, type UploadSessionInput } from "./uploader";
+import {
+  TRANSPORT_RESEND_DELAYS_MS,
+  UPLOAD_LOCK_HEARTBEAT_MS,
+  UPLOAD_LOCK_STALE_MS,
+  sessionSyncLockPath,
+  uploadSession,
+  type UploadOutcome,
+  type UploadSessionInput,
+} from "./uploader";
 
 /**
  * `uploadSession` against the real Hub application in this process. No Hub
@@ -98,6 +107,8 @@ type Wire = {
   hooks: ((exchange: Exchange) => Promise<void>)[];
   fetch: HubSyncFetch;
   timeoutSignal: (milliseconds: number) => AbortSignal;
+  /** The waits the uploader asked for before a resend, in order; none of them is waited. */
+  waits: number[];
   sent(route: string): Exchange[];
   mutations(): Exchange[];
 };
@@ -133,7 +144,7 @@ function wire(h: SyncHarness): Wire {
     return response;
   };
   return {
-    log, faults, hooks, fetch,
+    log, faults, hooks, fetch, waits: [],
     timeoutSignal: () => {
       const controller = new AbortController();
       controllers.set(controller.signal, controller);
@@ -205,6 +216,9 @@ async function upload(w: World, on: Wire, local: { dir: string }, overrides: Par
     fetch: on.fetch,
     timeoutSignal: on.timeoutSignal,
     now: () => new Date(w.h.now()),
+    // No real clock: a wait before a resend is recorded and not waited, and its jitter is the middle of the range.
+    wait: async (milliseconds) => { on.waits.push(milliseconds); },
+    random: () => 0.5,
     ...overrides,
   };
   const outcome = await uploadSession(input);
@@ -603,6 +617,39 @@ describe("upload of one session", () => {
     expect(outcome).toMatchObject({ kind: "failed", code: "transport", retryable: true });
     expect(summaryOf(on)).toEqual(["GET settings -", "GET settings -", "GET settings -"]);
     expect(stateText(local.dir)).toBeUndefined();
+    // One wait before each resend, none after the last try.
+    expect(on.waits).toEqual([...TRANSPORT_RESEND_DELAYS_MS]);
+  });
+
+  test("the wait before a resend is jittered between half and one and a half times its value", async () => {
+    const local = localSession();
+    local.write(turns(2));
+    const waitsWith = async (random: number): Promise<number[]> => {
+      const on = wire(w.h);
+      on.faults.push({ when: () => true, kind: "before", times: 3 });
+      expect(await upload(w, on, local, { random: () => random })).toMatchObject({ kind: "failed", code: "transport" });
+      return on.waits;
+    };
+    expect(TRANSPORT_RESEND_DELAYS_MS).toEqual([200, 800]);
+    expect(await waitsWith(0)).toEqual([100, 400]);
+    expect(await waitsWith(1)).toEqual([300, 1200]);
+  });
+
+  test("an answer that came and cannot be used is not asked for again: one request, no wait, a retryable failure", async () => {
+    const local = localSession();
+    local.write(turns(2));
+    const on = wire(w.h);
+    let requests = 0;
+    // What a proxy in front of the Hub answers with: a page, with a success status.
+    const proxy: HubSyncFetch = async () => {
+      requests += 1;
+      return new Response("<html>sign in</html>", { status: 200 });
+    };
+    const outcome = await upload(w, on, local, { fetch: proxy });
+    expect(outcome).toMatchObject({ kind: "failed", code: "transport", retryable: true });
+    expect((outcome as { message: string }).message).toContain("invalid-response");
+    expect(requests).toBe(1);
+    expect(on.waits).toEqual([]);
   });
 
   test("a request that never answers ends with the timeout and is a retryable failure", async () => {
@@ -712,6 +759,78 @@ describe("upload of one session", () => {
     }
     expect(seen).toHaveLength(1);
     expect(seen[0]!).toBeGreaterThan(longAgo.getTime() + UPLOAD_LOCK_STALE_MS);
+  });
+
+  test("the lock is refreshed before each request, without waiting for the refresh interval", async () => {
+    const local = localSession();
+    local.write(turns(2));
+    const lock = plantableLock(local.dir);
+    const longAgo = new Date(Date.now() - 2 * UPLOAD_LOCK_STALE_MS);
+    const seen: number[] = [];
+    const on = wire(w.h);
+    on.hooks.push(async () => {
+      // What the lock's time is when a request leaves; then it is made to look old for the next one.
+      seen.push(statSync(lock).mtimeMs);
+      utimesSync(lock, longAgo, longAgo);
+    });
+    expect(await upload(w, on, local)).toMatchObject({ kind: "synced", linesSent: 2 });
+    expect(summaryOf(on)).toEqual(["GET settings 200", "POST create 201", "POST append 200"]);
+    expect(seen).toHaveLength(3);
+    expect(seen.every((time) => time > longAgo.getTime() + UPLOAD_LOCK_STALE_MS)).toBe(true);
+  });
+
+  test("a holder whose lock was taken over mid-upload writes no state, leaves the other's lock alone and ends as `busy`", async () => {
+    const local = localSession();
+    local.write(turns(2));
+    await upload(w, wire(w.h), local);
+    const before = stateText(local.dir);
+    local.write(turns(5));
+
+    const lock = plantableLock(local.dir);
+    const on = wire(w.h);
+    on.hooks.push(async (exchange) => {
+      // While the append is on its way another process takes the lock, as it would after this one's lock went stale.
+      if (exchange.route === "append") writeFileSync(lock, "the-new-holder");
+    });
+    const outcome = await upload(w, on, local);
+    try {
+      expect(outcome).toMatchObject({ kind: "failed", code: "busy", retryable: true });
+      // The Hub accepted the lines; the receipt was not written over the state the new holder owns.
+      expect(on.sent("append").map((exchange) => exchange.status)).toEqual([200]);
+      expect(stateText(local.dir)).toBe(before);
+      expect(readFileSync(lock, "utf8")).toBe("the-new-holder");
+    } finally {
+      rmSync(lock, { force: true });
+    }
+
+    // The next upload finds the Hub ahead of the state, adopts its counters and sends nothing twice.
+    expect(await upload(w, wire(w.h), local)).toMatchObject({ kind: "synced", linesSent: 0, seq: 5 });
+    expect((await expectHubEqualsLocal(w, local)).lines).toHaveLength(5);
+  });
+
+  test("a holder whose lock was taken over records no stop either", async () => {
+    const local = localSession();
+    local.write(turns(2));
+    const first = await upload(w, wire(w.h), local);
+    const before = stateText(local.dir);
+    expect((await w.h.call(syncedSessionPath(w.projectId, (first as { hubSessionId: string }).hubSessionId), "DELETE", bearer(w.token.value))).status).toBe(200);
+    local.write(turns(3));
+
+    const lock = plantableLock(local.dir);
+    const on = wire(w.h);
+    on.hooks.push(async (exchange) => {
+      if (exchange.route === "append") writeFileSync(lock, "the-new-holder");
+    });
+    const outcome = await upload(w, on, local);
+    try {
+      expect(on.sent("append").map((exchange) => exchange.status)).toEqual([410]);
+      expect(outcome).toMatchObject({ kind: "failed", code: "busy", retryable: true });
+      expect(stateText(local.dir)).toBe(before);
+    } finally {
+      rmSync(lock, { force: true });
+    }
+    // With the lock its own again the refusal is recorded.
+    expect(await upload(w, wire(w.h), local)).toMatchObject({ kind: "stopped", code: "session-deleted" });
   });
 
   // ── Sessions that cannot be read, and bindings that changed ───────────────
@@ -1299,6 +1418,37 @@ describe("sync disabled by the administrator", () => {
     } finally {
       await setProject(true);
     }
+  });
+
+  test("the Hub holds as many sessions of this person as it allows: blocked with its own reason, said in words, not stopped and not asked again in the call", async () => {
+    const local = localSession();
+    local.write(turns(2));
+    const on = wire(w.h);
+    let creates = 0;
+    // What the Hub answers to a create past the per-person bound: 413, this code, no limit detail.
+    const atTheBound: HubSyncFetch = async (input, init) => {
+      if (init.method === "POST" && new URL(input).pathname.endsWith("/synced-sessions")) {
+        creates += 1;
+        return Response.json(
+          { error: { code: "quota-exceeded", message: "This person already holds as many synced sessions as one person may hold on this Hub" } },
+          { status: 413 },
+        );
+      }
+      return on.fetch(input, init);
+    };
+
+    const outcome = await upload(w, on, local, { fetch: atTheBound });
+
+    expect(outcome).toMatchObject({ kind: "blocked", reason: "session-quota-reached" });
+    const { message } = outcome as { message: string };
+    expect(message).toContain("as many synced sessions of yours as one person may hold");
+    expect(message).toContain("Delete sessions you no longer need from the Hub");
+    expect(blockedAction("session-quota-reached", "KERYX_HUB_TOKEN")).toContain("keryx sessions forget <id>");
+    expect(creates).toBe(1);
+    expect(on.waits).toEqual([]);
+    // Nothing is recorded against the session: it is sent once there is room.
+    expect(stateText(local.dir)).toBeUndefined();
+    expect(await upload(w, wire(w.h), local)).toMatchObject({ kind: "synced", linesSent: 2 });
   });
 
   test("disabled between the settings read and the upload: the Hub's refusal is blocked with the matching reason and the session is not stopped", async () => {

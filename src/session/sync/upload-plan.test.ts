@@ -72,7 +72,7 @@ function acknowledge(ack: Acknowledged, step: SendStep): Acknowledged {
 }
 
 function sendOf(step: Step): SendStep {
-  if (step.kind === "refresh" || step.kind === "done") throw new Error(`expected a request, got ${step.kind}`);
+  if (step.kind === "refresh" || step.kind === "done" || step.kind === "unsendable") throw new Error(`expected a request, got ${step.kind}`);
   return step;
 }
 const appendOf = (step: Step): AppendRequest => {
@@ -150,7 +150,9 @@ describe("metadata strings are clipped to the protocol's bounds", () => {
   });
 });
 
-describe("restoredFrom in the metadata (AC6)", () => {
+// "AC6" is acceptance criterion 6 of flow 534 (restore), which is AC-30 of the specification
+// (docs/requirements/hub-session-sync/specification.md); it is not the specification's AC-6.
+describe("restoredFrom in the metadata (flow 534 AC6 / spec AC-30)", () => {
   const ORIGIN = { hubSessionId: "hub-session-origin", generation: 2, seq: 14 };
   const restoredUpload = (restoredFrom: unknown): UploadMaterial =>
     materialOf(uploadOf(lines(4), lines(2), { restoredFrom } as Partial<UploadSummary>), ROOMY, undefined, NOW);
@@ -260,6 +262,53 @@ describe("localLimitViolation", () => {
     expect(message).toContain("the maximum is 1200");
     // The same line under a limit that leaves room for the envelope is fine.
     expect(localLimitViolation(material(archive, lines(1), { maxRequestBytes: 4000 }), fresh(), INSTALLATION)).toBeUndefined();
+  });
+
+  describe("a line that fits a chunk only while the counters are short", () => {
+    const REQUEST_MARGIN_BYTES = 256;
+    /** The bytes of a chunk before its lines, with `expectedNextSeq: 0`: taken from a chunk the planner made. */
+    const chunkEnvelopeBytes = (): number => {
+      const chunk = appendOf(nextStep(material(lines(12, 200), lines(2), { maxRequestBytes: 1600 }), fresh(), INSTALLATION));
+      expect(chunk).toMatchObject({ more: true, expectedNextSeq: 0 });
+      return bytes({ ...chunk, lines: [] });
+    };
+    /**
+     * Ten short lines, then one of exactly the size a chunk with a one-digit `expectedNextSeq` can still carry. The
+     * chunk that would carry it comes after the first ten, with `expectedNextSeq: 10`: one byte less room.
+     */
+    const windowed = (): UploadMaterial => {
+      const size = 2000;
+      const archive = [...lines(10), line(10, 100)];
+      archive[10] = line(10, 100 + size - bytes(archive[10]));
+      expect(bytes(archive[10])).toBe(size);
+      return material(archive, lines(2), { maxRequestBytes: size + chunkEnvelopeBytes() + REQUEST_MARGIN_BYTES, maxLineBytes: size });
+    };
+
+    test("it is refused before anything is sent, as a request-size violation that names the line", () => {
+      const message = localLimitViolation(windowed(), fresh(), INSTALLATION);
+      expect(message).toContain("a request carrying archive line 10 alone");
+      expect(message).toContain("request-bytes");
+      // Shorter by the digits the widest counters add, it fits every chunk the upload can plan.
+      const m = windowed();
+      const archive = [...m.upload.archive.lines];
+      archive[10] = line(10, 100 + 2000 - bytes(line(10, 100)) - 32);
+      expect(localLimitViolation(material(archive, lines(2), m.limits), fresh(), INSTALLATION)).toBeUndefined();
+    });
+
+    test("past the check, the planner never plans a chunk without a line: the step is unsendable and names the limit", () => {
+      const m = windowed();
+      const planner = new StepPlanner(m, INSTALLATION);
+      const first = sendOf(planner.next(fresh()));
+      expect(first.kind).toBe("append");
+      expect(first.body).toMatchObject({ more: true, expectedNextSeq: 0 });
+      expect((first.body as AppendRequest).lines).toHaveLength(10);
+
+      const step = planner.next(acknowledge(fresh(), first));
+      expect(step.kind).toBe("unsendable");
+      const { message } = step as { message: string };
+      expect(message).toContain("a request carrying archive line 10 alone");
+      expect(message).toContain(`the maximum is ${m.limits.maxRequestBytes}, the actual value is ${m.limits.maxRequestBytes + 1}`);
+    });
   });
 
   test("a context window that fits no request beside the metadata is a request-size violation", () => {
@@ -416,7 +465,11 @@ describe("nextStep", () => {
 
   test("an upload in many requests hashes each archive line once: the planner folds the prefix digest forward", () => {
     const COUNT = 60;
-    /** The material with every read of a canonical line counted: one read is one line hashed. */
+    /**
+     * The material with every read of a canonical line counted. A line is read to be hashed, so the count is an upper
+     * bound of the hashing done; `run` checks every digest a request states, so no line is hashed fewer times than once.
+     * The totals are asserted exactly: one read more is a line hashed twice, and one fewer a digest that was not checked.
+     */
     const counted = (): { m: UploadMaterial; plain: readonly string[]; hashed: () => number } => {
       const base = material(lines(COUNT, 200), lines(2), { maxRequestBytes: 1600 });
       const plain = base.upload.archive.canonical;

@@ -2,9 +2,10 @@
 // (docs/requirements/hub-session-sync/specification.md, section 5.1).
 //
 // Reads a session directory and returns its history and summary in upload
-// form. No network, no git process (the git state is passed in), no writes.
+// form. No network, no git process (the git state of the checkout is not this
+// module's: `upload-plan.ts` puts it into the request metadata), no writes.
 //
-// Four rules shape the output:
+// Six rules shape the output:
 //
 // - ALLOWLIST. An uploaded line is built from the known transcript fields, one
 //   by one. A field a later version adds to the transcript stays on the
@@ -16,6 +17,25 @@
 //   carried, a restored session has no slate to frame, and the nonce is a
 //   control value, so such a line is not uploaded at all. It is counted in
 //   `withheldLines`, apart from the lines that could not be read.
+// - NO CONTROL NONCE. A control nudge is an ordinary history line that starts
+//   with the marker `[keryx shell — control nudge · <nonce>]`. The line is
+//   uploaded; the nonce in the marker is replaced with the placeholder the
+//   host itself uses for a scrubbed nonce, so the value that tells a genuine
+//   nudge of a running shell from imitated text does not reach the Hub copy.
+// - IDENTIFIERS AND TIMES BY SHAPE. A tool call's id and name and a line's
+//   tool call id are copied as they are only when they are opaque identifiers
+//   (letters, digits and `_ . : -`) that no credential detector recognises; any
+//   other value goes through the scrubber like text. The identifiers stay as
+//   written because a result is matched to its call by them. A time is copied
+//   only when it is an ISO time and is left out otherwise.
+//
+//   The summary's provider and model are identifiers too (the same letters and
+//   `/ @`, starting with a letter or digit, so not an absolute path) and are
+//   never read as text: the detectors for personal data take the date in a
+//   model id for a phone number, and a restore would then adopt a model that
+//   does not exist. A provider or model outside the shape, or one a credential
+//   detector recognises, is replaced whole with a fixed placeholder. A parent
+//   session that is not an identifier is left out.
 // - PATHS BEFORE REDACTION. Tool-result text names the spill file, a collapsed
 //   record names tool-output files, a forked session carries its source's
 //   lines, and every such path runs through the sessions tree, where the
@@ -50,10 +70,9 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
-import { redactSensitiveText } from "../../security/service";
+import { detectSecrets, redactSensitiveText } from "../../security/service";
 import { readPendingHistory } from "../preservation";
 import { canonicalLine, contextDigest, prefixDigest } from "./canonical";
-import type { CheckoutGitState } from "./git-state";
 
 export const SESSION_UPLOAD_SCHEMA_VERSION = 1 as const;
 
@@ -123,23 +142,29 @@ export interface SessionUpload {
   /** The original absolute project path, a display string only. */
   projectPath: string;
   summary: UploadSummary;
-  /** Exactly what the caller passed; its `remote` is already normalized. */
-  git?: CheckoutGitState;
   /** The archive; the context's lines when the session has no archive of its own, as the store reads it. */
   archive: {
     lines: UploadLine[];
     /** `canonicalLine` of each uploaded line, in order. */
     canonical: string[];
-    prefixDigest: string;
+    /**
+     * The prefix digest of all the lines. Computed when it is first read, not when the session is
+     * serialized: an upload never reads it (the step planner hashes each line for the request that
+     * carries it), so serializing does not hash the whole archive a second time.
+     */
+    readonly prefixDigest: string;
   };
   context: {
     lines: UploadLine[];
     /** Context digest of the whole context window (seeded apart from the archive). */
     digest: string;
   };
-  /** Lines of either file the store's loader would also skip: not JSON, or without a known role and text. */
+  /**
+   * Lines of either file the store's loader would also skip: not JSON, or without a known role and text.
+   * A diagnostic count: no upload outcome reports it yet, so such a line is left out of the Hub copy silently.
+   */
   skippedLines: number;
-  /** Working-memory frame lines of either file, left on the machine on purpose. */
+  /** Working-memory frame lines of either file, left on the machine on purpose. A diagnostic count, as `skippedLines` is. */
   withheldLines: number;
 }
 
@@ -241,6 +266,43 @@ function parseSummary(text: string, file: string): ParsedSummary {
 }
 
 const optionalString = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
+
+/** A time as the store writes it (`Date.prototype.toISOString`), or with a numeric offset. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+/** An opaque identifier: no whitespace, no path separator, no `%` of an encoded project key. */
+const IDENTIFIER = /^[A-Za-z0-9_.:-]{1,200}$/;
+
+/** `value` when it is an ISO time; a field that holds anything else is not a time and is left out. */
+const isoTimeOrUndefined = (value: unknown): string | undefined => (typeof value === "string" && ISO_TIME.test(value) ? value : undefined);
+
+/** A provider or model name: an identifier that may also hold `/` and `@` and starts with a letter or digit. */
+const MODEL_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,199}$/;
+/** A drive-letter path (`C:/models/x`) has the letters of a model name and is not one. */
+const DRIVE_PATH = /^[A-Za-z]:\//;
+/** What stands for a provider or model the upload does not carry as written. */
+export const WITHHELD_MODEL_FIELD = "[withheld]";
+
+/** Whether a detector for credentials recognises one in `value`. The detectors for personal data are not asked. */
+const holdsCredential = (value: string): boolean => detectSecrets(value).length > 0;
+
+/**
+ * An identifier as it is. A value that is not shaped like one, or that a credential detector
+ * recognises (a token has the letters of an identifier), is text and goes through the scrubber.
+ */
+function identifierOrScrubbed(value: string, scrub: (text: string) => string): string {
+  return IDENTIFIER.test(value) && !holdsCredential(value) ? value : scrub(value);
+}
+
+/** A provider or model as written when it is a name; the placeholder for any other value; `undefined` when absent. */
+function modelFieldOrWithheld(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  return MODEL_IDENTIFIER.test(value) && !DRIVE_PATH.test(value) && !holdsCredential(value) ? value : WITHHELD_MODEL_FIELD;
+}
+
+/** A session id as written when it is an identifier; left out otherwise, because no other text names a session. */
+function sessionIdOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" && IDENTIFIER.test(value) && !holdsCredential(value) ? value : undefined;
+}
 const countOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 
@@ -260,11 +322,11 @@ function toUploadRestoredFrom(value: unknown): UploadSummary["restoredFrom"] {
 
 /** The allowed summary fields, with the same defaults the store applies when it reads a summary. */
 function toUploadSummary(fields: Record<string, unknown>, scrub: (text: string) => string): UploadSummary {
-  const createdAt = optionalString(fields.createdAt);
-  const updatedAt = optionalString(fields.updatedAt);
-  const provider = optionalString(fields.provider);
-  const model = optionalString(fields.model);
-  const parentSessionId = optionalString(fields.parentSessionId);
+  const createdAt = isoTimeOrUndefined(fields.createdAt);
+  const updatedAt = isoTimeOrUndefined(fields.updatedAt);
+  const provider = modelFieldOrWithheld(fields.provider);
+  const model = modelFieldOrWithheld(fields.model);
+  const parentSessionId = sessionIdOrUndefined(fields.parentSessionId);
   const messageCount = countOr(fields.messageCount, 0);
   const restoredFrom = toUploadRestoredFrom(fields.restoredFrom);
   return {
@@ -440,8 +502,20 @@ function createSessionPathWithholder(sessionDir: string): (text: string) => stri
 }
 
 /**
+ * The marker of a control nudge with a real nonce in it. The label, the nonce's form (nine random
+ * bytes as base64url: twelve characters) and the placeholder are those of `harnessEnvelopePrefix`,
+ * `generateControlNonce` and `CONTROL_NONCE_PLACEHOLDER` in `src/commands/agent.ts`; they are
+ * written out here because this layer does not import the command layer, as `restore-note.ts`
+ * does for the same marker.
+ */
+const CONTROL_NUDGE_MARKER = /\[keryx shell — control nudge · [A-Za-z0-9_-]{12}\]/g;
+const CONTROL_NUDGE_MARKER_WITHOUT_NONCE = "[keryx shell — control nudge · [nonce]]";
+
+/**
  * Builds the text scrubber for one session: paths into a sessions tree, then
- * the project key in each of its spellings, then redaction to a fixed point.
+ * the project key in each of its spellings, then the nonce of a control-nudge
+ * marker, then redaction to a fixed point. The nonce goes before the redaction
+ * pass, which could mask a part of it and leave the rest.
  */
 function createUploadTextScrubber(sessionDir: string, projectKey: string): (text: string) => string {
   const withholdSessionPaths = createSessionPathWithholder(sessionDir);
@@ -451,7 +525,7 @@ function createUploadTextScrubber(sessionDir: string, projectKey: string): (text
     for (const key of keys) {
       scrubbed = scrubbed.split(key).join(PROJECT_KEY_WITHHELD_MARKER);
     }
-    return redactToFixedPoint(scrubbed);
+    return redactToFixedPoint(scrubbed.replace(CONTROL_NUDGE_MARKER, CONTROL_NUDGE_MARKER_WITHOUT_NONCE));
   };
 }
 
@@ -480,7 +554,7 @@ function toUploadToolCalls(value: unknown, scrub: (text: string) => string): Upl
     if (typeof id !== "string" || id.length === 0 || typeof name !== "string" || name.length === 0) {
       continue;
     }
-    calls.push({ id, name, arguments: typeof args === "string" ? scrub(args) : "" });
+    calls.push({ id: identifierOrScrubbed(id, scrub), name: identifierOrScrubbed(name, scrub), arguments: typeof args === "string" ? scrub(args) : "" });
   }
   return calls.length > 0 ? calls : undefined;
 }
@@ -500,16 +574,17 @@ function toUploadLine(stored: Record<string, unknown>, scrub: (text: string) => 
   }
   const toolCalls = toUploadToolCalls(stored.toolCalls, scrub);
   const { trailStep } = stored;
+  const ts = isoTimeOrUndefined(stored.ts);
   return {
     role: role as UploadLine["role"],
     content: scrub(content),
-    ...(typeof stored.ts === "string" && stored.ts.length > 0 ? { ts: stored.ts } : {}),
+    ...(ts !== undefined ? { ts } : {}),
     ...(stored.kind === "message" || stored.kind === "compaction" ? { kind: stored.kind } : {}),
     ...(stored.source === "telegram" ? { source: stored.source } : {}),
     ...(PROVENANCES.has(stored.provenance) ? { provenance: stored.provenance as NonNullable<UploadLine["provenance"]> } : {}),
     ...(stored.injected === true ? { injected: true as const } : {}),
     ...(toolCalls !== undefined ? { toolCalls } : {}),
-    ...(typeof stored.toolCallId === "string" && stored.toolCallId.length > 0 ? { toolCallId: stored.toolCallId } : {}),
+    ...(typeof stored.toolCallId === "string" && stored.toolCallId.length > 0 ? { toolCallId: identifierOrScrubbed(stored.toolCallId, scrub) } : {}),
     ...(stored.isError === true ? { isError: true as const } : {}),
     ...(stored.collapsed === true ? { collapsed: true as const } : {}),
     ...(typeof trailStep === "number" && Number.isInteger(trailStep) && trailStep > 0 ? { trailStep } : {}),
@@ -532,7 +607,7 @@ function toUploadLines(text: string, scrub: (text: string) => string): { lines: 
     try {
       parsed = JSON.parse(raw);
     } catch {
-      skipped += 1; // a corrupt line: skipped as the store's loader skips it, and counted so the caller can say so
+      skipped += 1; // a corrupt line: skipped as the store's loader skips it, and counted (see `skippedLines`)
       continue;
     }
     const stored = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
@@ -561,7 +636,7 @@ function toUploadLines(text: string, scrub: (text: string) => string): { lines: 
  * or not a session summary, when a transcript is present but unreadable, or
  * when a history checkpoint is damaged.
  */
-export function serializeSessionForUpload(sessionDir: string, options?: { git?: CheckoutGitState }): SessionUpload {
+export function serializeSessionForUpload(sessionDir: string): SessionUpload {
   const texts = readSessionFileTexts(sessionDir);
   const summary = parseSummary(texts.summary, texts.summaryFile);
   const scrub = createUploadTextScrubber(sessionDir, summary.projectKey);
@@ -572,13 +647,20 @@ export function serializeSessionForUpload(sessionDir: string, options?: { git?: 
   // an empty archive for such a session would state a history the store does not see.
   const archive = { lines: ownArchive.lines.length > 0 ? ownArchive.lines : context.lines };
   const canonical = archive.lines.map(canonicalLine);
+  let archiveDigest: string | undefined;
   return {
     schemaVersion: SESSION_UPLOAD_SCHEMA_VERSION,
     localSessionId: summary.id,
     projectPath: summary.projectPath,
     summary: toUploadSummary(summary.fields, scrub),
-    ...(options?.git !== undefined ? { git: options.git } : {}),
-    archive: { lines: archive.lines, canonical, prefixDigest: prefixDigest(canonical) },
+    archive: {
+      lines: archive.lines,
+      canonical,
+      get prefixDigest(): string {
+        archiveDigest ??= prefixDigest(canonical);
+        return archiveDigest;
+      },
+    },
     context: { lines: context.lines, digest: contextDigest(context.lines.map(canonicalLine)) },
     skippedLines: ownArchive.skipped + context.skipped,
     withheldLines: ownArchive.withheld + context.withheld,

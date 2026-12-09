@@ -44,6 +44,7 @@ describe("hubSessionLink", () => {
   test.each([
     ["user info", "https://user:secret@hub.example.test"],
     ["a user name alone", "https://user@hub.example.test"],
+    ["a password alone", "https://:secret@hub.example.test"],
     ["a query", "https://hub.example.test/?token=abc"],
     ["an empty query", "https://hub.example.test/?"],
     ["a fragment", "https://hub.example.test/#section"],

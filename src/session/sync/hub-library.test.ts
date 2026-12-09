@@ -195,6 +195,23 @@ describe("listing", () => {
     expect(calls).toBeLessThanOrEqual(3);
   });
 
+  test("a visibility that is not one of the two known values is listed as private, and none of its text is kept", async () => {
+    const id = await seed("odd visibility");
+    // What answers here stands in for anything that is not the Hub of this repository: the real page, with one field rewritten.
+    const rewritten = (visibility: unknown): HubSyncFetch => async (input, init) => {
+      const page = (await (await w.h.app.fetch(new Request(input, init))).json()) as { sessions: Record<string, unknown>[] };
+      return Response.json({ ...page, sessions: page.sessions.map((session) => ({ ...session, visibility })) });
+    };
+    const visibilityThrough = async (visibility: unknown): Promise<unknown> =>
+      (await listHubSessions({ ...ownerTarget(), fetch: rewritten(visibility) })).rows.find((row) => row.id === id)?.visibility;
+
+    expect(await visibilityThrough("project")).toBe("project");
+    expect(await visibilityThrough("private")).toBe("private");
+    for (const odd of ["everyone\u001b[2J\u001b]0;owned\u0007", "PROJECT", "", 7, null, { toString: "project" }]) {
+      expect(await visibilityThrough(odd)).toBe("private");
+    }
+  });
+
   test("an answer that is not a list is an invalid response", async () => {
     const odd: HubSyncFetch = async () => Response.json({ sessions: "none" });
     const error = await caught(() => listHubSessions({ ...ownerTarget(), fetch: odd }));

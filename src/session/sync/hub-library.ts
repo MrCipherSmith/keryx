@@ -160,7 +160,9 @@ function toRow(session: SyncedSession, installationId: string | undefined): HubS
     title: session.title,
     ownerLabel: session.ownerLabel,
     ownerId: session.ownerId,
-    visibility: session.visibility,
+    // Anything but the one known value is private: a row never claims more sharing than the Hub stated, and
+    // never holds text of the Hub's choosing where a shell prints one of two words.
+    visibility: session.visibility === "project" ? "project" : "private",
     machineLabel: session.origin.machineLabel,
     projectPath: session.origin.projectPath,
     installationId: session.origin.installationId,
