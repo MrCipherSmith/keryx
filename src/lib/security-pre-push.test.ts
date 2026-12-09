@@ -280,3 +280,64 @@ for (const scenario of ["inherited", "modified", "other-remote", "published-only
     }
   }, 60_000);
 }
+
+test("the published-content filter asks git once, however many branches the remote has", async () => {
+  const hook = renderSecurityPrePushHook();
+  // No loop of diffs over the tips and no early-exit grep fed by a printf (it broke the pipe on every candidate).
+  expect(hook).not.toContain("for published_tip in");
+  expect(hook).not.toContain("grep -Fqx");
+  expect(hook).toContain("git cat-file --batch-check");
+
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-prepush-tips-"));
+  try {
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
+    const git = (...args: string[]) => {
+      const proc = Bun.spawnSync({ cmd: ["git", ...args], cwd: root, env, stdout: "pipe", stderr: "pipe" });
+      expect(proc.exitCode).toBe(0);
+      return new TextDecoder().decode(proc.stdout).trim();
+    };
+    git("init", "-q");
+    await writeFile(path.join(root, "base.txt"), "base\n");
+    git("add", "."); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    // 120 distinct remote branches, one of which publishes shared.txt and "with space.txt" as the feature has them.
+    await writeFile(path.join(root, "shared.txt"), "published\n");
+    await writeFile(path.join(root, "with space.txt"), "published too\n");
+    git("add", "."); git("commit", "-qm", "publish");
+    const published = git("rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", published);
+    const tree = git("rev-parse", `${base}^{tree}`);
+    for (let i = 0; i < 120; i++) git("update-ref", `refs/remotes/origin/b${i}`, git("commit-tree", tree, "-p", base, "-m", `branch ${i}`));
+    git("checkout", "-qb", "feature", base);
+    git("update-ref", "refs/remotes/origin/feature", base);
+    git("merge", "--no-edit", published);
+    await writeFile(path.join(root, "new.txt"), "new\n");
+    await writeFile(path.join(root, "edited.txt"), "committed\n");
+    git("add", "."); git("commit", "-qm", "feature work");
+    const head = git("rev-parse", "HEAD");
+    // Published as the feature has it, then edited in the working tree: the scan reads the working copy, so it stays.
+    git("update-ref", "refs/remotes/origin/edited", head);
+    await writeFile(path.join(root, "edited.txt"), "not committed\n");
+
+    const binDir = path.join(root, "bin");
+    await mkdir(binDir);
+    const scanLog = path.join(root, "scanned.log");
+    await writeFile(path.join(binDir, "keryx"), ["#!/bin/sh", 'if [ "$1" = security ] && [ "$2" = scan ]; then',
+      `  printf '%s\\n' "$3" >> "${scanLog}"`, "fi", "exit 0", ""].join("\n"));
+    await chmod(path.join(binDir, "keryx"), 0o755);
+    const file = path.join(root, "hook");
+    await writeFile(file, `#!/bin/sh\n${hook}`);
+    const started = Date.now();
+    const proc = Bun.spawnSync({ cmd: ["sh", file, "origin"], cwd: root, env: { ...env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      stdin: new TextEncoder().encode(`refs/heads/feature ${head} refs/heads/feature ${base}\n`), stdout: "pipe", stderr: "pipe" });
+    expect(proc.exitCode).toBe(0);
+    expect(new TextDecoder().decode(proc.stderr)).not.toContain("Broken pipe");
+    const scanned = (await Bun.file(scanLog).text().catch(() => "")).trim().split("\n").filter(Boolean).sort();
+    // shared.txt is on origin/main as pushed and new.txt on origin/edited, so neither is read again. A path with a blank
+    // is not asked about and stays, and so does the file edited after it was published.
+    expect(scanned).toEqual(["edited.txt", "with space.txt"]);
+    expect(Date.now() - started).toBeLessThan(20_000);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 120_000);
