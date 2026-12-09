@@ -206,8 +206,12 @@ function parseStatus(output: string): Pick<CheckoutGitState, "branch" | "head" |
  * `dirty: false`: "no uncommitted changes" would be a statement nobody
  * observed. Untracked files that are not ignored count as changes.
  */
+function stopped(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 export async function collectCheckoutGitState(cwd: string, signal?: AbortSignal): Promise<CheckoutGitState | undefined> {
-  if (signal?.aborted === true) {
+  if (stopped(signal)) {
     return undefined;
   }
   // `--no-ahead-behind`: the distance to the upstream branch is not recorded, and counting it walks history.
@@ -217,7 +221,7 @@ export async function collectCheckoutGitState(cwd: string, signal?: AbortSignal)
   }
   const remote = await readRemote(cwd, signal);
   // A stop between the queries leaves a state read in part: it is not answered as the whole one.
-  if (signal?.aborted === true) {
+  if (stopped(signal)) {
     return undefined;
   }
   return { ...(remote !== undefined ? { remote } : {}), ...parseStatus(status) };

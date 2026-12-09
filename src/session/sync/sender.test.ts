@@ -1252,7 +1252,7 @@ describe("what first queues a session", () => {
     expect(r.outcomes).toEqual([]);
     for (const local of [empty, older]) {
       expect(readSessionSyncState(local.dir)).toBeUndefined();
-      expect(sessionSyncStatus(local.dir, ws.dataDir).state).toBe("none");
+      expect(sessionSyncStatus(local.dir, { dataDir: ws.dataDir }).state).toBe("none");
     }
     expect(await hubSessionIds(w)).toEqual(known);
 

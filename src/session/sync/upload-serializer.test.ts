@@ -222,7 +222,7 @@ describe("serializeSessionForUpload on the fixture session", () => {
     if (git === undefined) throw new Error("the fixture checkout has no git state");
     const upload = serializeSessionForUpload(fixture.sessionDir);
     expect("git" in upload).toBe(false);
-    expect(metaOf(upload, git, "2026-01-01T00:00:00.000Z").git).toEqual(git);
+    expect<unknown>(metaOf(upload, git, "2026-01-01T00:00:00.000Z").git).toEqual(git);
   });
 
   test("tool calls and tool results are uploaded in full, redacted", () => {
