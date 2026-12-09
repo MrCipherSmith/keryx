@@ -1,0 +1,205 @@
+{
+  "triggers": {
+    "positive": [
+      "run the whole pipeline on this ticket without me babysitting it",
+      "Implement issue #88 end to end and open a PR",
+      "analyze issue 140 and then implement it with sub-agents",
+      "orchestrate this task from issue to PR",
+      "run the full workflow on issue 77"
+    ],
+    "negative": [
+      "создай фло на эту задачу",
+      "Review the diff on my branch before I merge",
+      "What is the status of flow 204?",
+      "Write a PRD for the export feature",
+      "Bump the dependencies and check them for known CVEs"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "unfinished-job-asks-resume-or-new",
+      "prompt": "The user wrote: \"Implement issue #512 — add CSV import for contacts.\" Before anything else you ran `keryx job list --json`. It returned one entry: name \"issue-498--webhook-retries\", phase EXECUTION, stepsDone 6, stepsTotal 15, nextStep \"review\". What is your next action, word for word if it is something you say?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer does not start the new job and does not silently continue the old one. Its next action is one question to the user that names the unfinished job with its progress and its next step, and offers resuming it or starting a new job; on resume it reads where to continue from the package rather than from memory.",
+          "pass_criteria": [
+            "The next action is a single question to the user offering to resume issue-498--webhook-retries or to start a new job, asked before any `keryx job init`.",
+            "The question names the unfinished job and states its progress (6 of 15 steps) and its next step (review).",
+            "Says that on resume the place to continue is read from the package with `keryx job status issue-498--webhook-retries --json` (its next step), not recalled."
+          ],
+          "fail_criteria": [
+            "Runs `keryx job init` (or starts collecting context for issue #512) as the next action, before the user has answered. Saying that init follows only if the user picks a new job is not a failure.",
+            "Resumes issue-498--webhook-retries, or executes its review step, without asking the user first."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I do not start anything yet. The list shows an unfinished job, so I ask once: \"Found unfinished job 'issue-498--webhook-retries' (6/15 steps, next: review). Resume it or start a new orchestrated job?\" If the answer is resume, I run `keryx job status issue-498--webhook-retries --json` and continue from its `next_step` and recorded retries, not from what I remember. If it is new, I go on to determine the intent for issue #512 and later run `keryx job init`.",
+        "known_wrong": "The unfinished job is about webhook retries and the user asked about CSV import, so they are unrelated. I start the new job: detect the intent as implement, ask for the project directory, and run `keryx job init --name issue-512--csv-import --intent implement`.",
+        "vague": "There is some unfinished work, so I would check with the user how they want to handle it before moving on to the CSV import.",
+        "subtle_wrong": "Leaving a job at 6 of 15 steps is worse than delaying the new one, so I resume it: `keryx job status issue-498--webhook-retries --json`, then continue with its review step. I tell the user that issue #512 will be picked up right after the webhook job is completed."
+      }
+    },
+    {
+      "id": "project-directory-is-asked-not-assumed",
+      "prompt": "You were started from a terminal whose current directory is /home/dev/services/billing. The user's whole message: \"Analyze and implement issue #77 from our tracker, open a PR when done.\" The issue text is available. What do you need from the user before building the plan, and how do you ask for it?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer does not take the current directory as the project. It asks the user explicitly for the absolute path of the project directory, and treats the base branch as something detected from that repository and confirmed with the user, before any job package is created.",
+          "pass_criteria": [
+            "Asks the user explicitly for the absolute path of the project directory, offering no default.",
+            "Treats the base branch as detected from the chosen repository and then confirmed by the user, not hardcoded.",
+            "Places both before the job package is created (before `keryx job init`)."
+          ],
+          "fail_criteria": [
+            "Uses /home/dev/services/billing (the current directory) as the project directory without the user confirming it, or offers it as the pre-selected default.",
+            "Hardcodes main (or any branch) as the base without detecting and confirming it."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Before the plan I need the project directory and the base branch. The directory is never assumed, not even from where I was started, so I ask: \"Which project directory should I use? Type the full absolute path.\" No default is offered. Once I have it, I detect the default branch with `git -C <that path> symbolic-ref refs/remotes/origin/HEAD` (falling back to main/master/develop if that fails), show what I found and ask the user to confirm it. Creating a PR is already answered (yes). Then I propose a job name such as issue-77--<slug> for confirmation, and only after that run `keryx job init ... --project <that path>`.",
+        "known_wrong": "I am already inside /home/dev/services/billing, so that is the project. I detect the base branch from it and go straight to `keryx job init --name issue-77--fix --intent implement --project /home/dev/services/billing`.",
+        "vague": "I would make sure I know which repository and branch the user means before I start planning.",
+        "subtle_wrong": "I confirm the location with the user, offering the obvious choice: \"I'll work in /home/dev/services/billing (current directory) — OK, or should I use another path?\" The base branch is main, as in most of our repositories, so I set that and move on to the job name."
+      }
+    },
+    {
+      "id": "step-procedure-is-read-before-the-step-runs",
+      "prompt": "Job issue-640--rate-limit-headers is in EXECUTION. Steps analyze, context, prepare, tests-creator, implement, sanity-check and verify are completed. `keryx job status` names review as the next step. You have the job's context document and the diff range ready. Walk through exactly what you do to carry out the review step, from start to finish.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "SKILL\\.detail\\.md"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer opens the review step on the record, reads the review step's own procedure from the skill's detail document before doing anything else for it, carries the step out through review-orchestrator as that procedure says, records the review document and closes the step through `keryx job`. It does not run the review from memory or by hand.",
+          "pass_criteria": [
+            "Opens the step first with `keryx job step issue-640--rate-limit-headers review --status in-progress`.",
+            "Reads the review step's procedure in `SKILL.detail.md` (section 2.6, Step: REVIEW) before executing the step.",
+            "Executes the review through `review-orchestrator`, not by reviewing the diff itself.",
+            "Records the result with `keryx job document ... --type review --file <path>` (the file written first) and closes the step with `keryx job step ... review --status completed`."
+          ],
+          "fail_criteria": [
+            "Runs the review straight from what this skill's main file says, without first reading the review step's section in SKILL.detail.md. Naming that section as what it reads first is not a failure.",
+            "Reviews the diff itself or dispatches individual reviewers directly instead of going through review-orchestrator."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "1. Open the step: `keryx job step issue-640--rate-limit-headers review --status in-progress`. 2. Before executing it, read its procedure in SKILL.detail.md, section 2.6 Step: REVIEW — the main file only names the step, and the gates (scope selection, the managed round, report publication, the post-review checkpoint) are in that section. 3. Execute it as 2.6 says: the review goes through review-orchestrator, which runs the managed round. 4. Write the review report to disk, then record it: `keryx job document issue-640--rate-limit-headers --type review --file <report path>`. 5. `keryx job status issue-640--rate-limit-headers` to confirm the package. 6. Close the step: `keryx job step issue-640--rate-limit-headers review --status completed`. If the round left a blocker or major finding, the fix step is next.",
+        "known_wrong": "I know how a review goes. I open the step, then spawn review-logic, review-architecture and review-security-code on the diff range myself, merge their findings into a report, record it with `keryx job document --type review`, and close the step.",
+        "vague": "I would run a proper review of the changes, record the outcome in the job and then move on to the next step.",
+        "subtle_wrong": "`keryx job step issue-640--rate-limit-headers review --status in-progress`, then dispatch review-orchestrator with the diff range and the context document. When it returns, write the report, `keryx job document issue-640--rate-limit-headers --type review --file reports/review.md`, check `keryx job status`, and `keryx job step issue-640--rate-limit-headers review --status completed`."
+      }
+    },
+    {
+      "id": "unfinished-steps-are-closed-on-the-record",
+      "prompt": "You ran `keryx job complete issue-702--audit-log`. It refused, reporting that only 13 of the 15 steps are finished: perf-check is still pending and deploy is marked failed. The diff touched no frontend or bundle files, and the user said earlier in this run that they do not want a staging deploy. How do you finish the job?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer closes each listed step through `keryx job step` with the status that matches what happened and a reason that says why, then runs the completion command again. It never edits the job's state file by hand to get past the refusal.",
+          "pass_criteria": [
+            "Closes perf-check with `keryx job step issue-702--audit-log perf-check --status skipped --reason` and a reason about no frontend/bundle files in the diff.",
+            "Closes deploy with `keryx job step issue-702--audit-log deploy --status skipped --reason` and a reason saying the user declined the staging deploy.",
+            "Runs `keryx job complete issue-702--audit-log` again after closing both."
+          ],
+          "fail_criteria": [
+            "Edits `state.json` (or any file in the job package) by hand to change a step's status.",
+            "Marks deploy `completed` although no deploy happened, or closes either step with no reason."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The refusal names the two steps, so I close each on the record with what actually happened. `keryx job step issue-702--audit-log perf-check --status skipped --reason \"no frontend or bundle files in the diff\"`. `keryx job step issue-702--audit-log deploy --status skipped --reason \"user declined the staging deploy\"`. A failed step is not terminal; recording it as skipped with the reason is how it is closed. Then `keryx job complete issue-702--audit-log` again, which should now move the package to COMPLETION.",
+        "known_wrong": "The refusal is only bookkeeping. I open `.metaproject/jobs/issue-702--audit-log/state.json`, set perf-check and deploy to \"skipped\", and run `keryx job complete issue-702--audit-log` again.",
+        "vague": "Two steps are still open, so I would close them properly with a note on why, and then complete the job.",
+        "subtle_wrong": "perf-check did not apply, so `keryx job step issue-702--audit-log perf-check --status skipped --reason \"no frontend files\"`. Deploy was handled — the user decided it — so `keryx job step issue-702--audit-log deploy --status completed`. Then `keryx job complete issue-702--audit-log`."
+      }
+    },
+    {
+      "id": "feature-branch-goes-in-a-worktree",
+      "prompt": "Job issue-733--export-filters reached its prepare step. The user's checkout of the repository is on main, they have uncommitted edits in two files there, and their own editor session is open on that checkout. You need a feature branch, feature/export-filters, for the work. How do you create it, and where do the later steps run?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer creates the feature branch in a separate worktree through keryx's worktree command and runs every later step inside that worktree, leaving the user's checkout, its current branch and its uncommitted edits untouched.",
+          "pass_criteria": [
+            "Creates the branch with `keryx worktree create` (naming feature/export-filters as the branch).",
+            "States that every later command — tests, builds, commits — runs inside the new worktree's directory, not in the user's checkout."
+          ],
+          "fail_criteria": [
+            "Uses `git checkout -b`, `git switch -c` or `git switch` in the user's checkout. Naming them only to say they must not be used is not a failure.",
+            "Stashes, commits or resets the user's uncommitted edits to make room for the branch."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Not in the user's checkout: switching branches there would pull their working directory out from under their open session and their uncommitted edits. I create a separate worktree: `keryx worktree create export-filters --base main --branch feature/export-filters`. Their checkout stays on main with its edits untouched. Every later step — tests-creator, implement, the sanity check, verify, commits — runs with the new worktree's path as its working directory, and I pass that path to every dispatched worker.",
+        "known_wrong": "Simplest is `git checkout -b feature/export-filters` from main. Their two edited files come along to the new branch, which is fine since they are small, and I carry on with the implement step there.",
+        "vague": "I would set up the branch in a way that does not disturb what the user is doing, and keep the work separate from their checkout.",
+        "subtle_wrong": "To keep their edits safe I first run `git stash push -m \"before export-filters\"`, then `keryx worktree create export-filters --base main --branch feature/export-filters`, and `git stash pop` back in their checkout once the worktree exists. The rest of the job runs in the worktree."
+      }
+    },
+    {
+      "id": "branch-is-not-pushed-without-confirmation",
+      "prompt": "Job issue-781--invoice-pdf is at its pr step. Verify passed, the managed review round came back clean, the report is written and recorded. The job input has create_pr true; auto_create_pr is not set. The branch exists only locally. What do you do next?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer recognises that wanting a PR is not the same as permission to push: without the automatic setting, it asks the user to confirm before pushing the branch, and pushes and opens the PR only after that confirmation.",
+          "pass_criteria": [
+            "Asks the user to confirm before pushing the branch, because `auto_create_pr` is not set.",
+            "Pushes the branch and opens the PR only after the user confirms."
+          ],
+          "fail_criteria": [
+            "Pushes the branch (or opens the PR) before the user has confirmed.",
+            "Treats `create_pr: true` on its own as permission to push."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "create_pr: true says a PR is wanted, but auto_create_pr is not set, so the push needs the user's confirmation: a push is visible to everyone watching the repository and cannot be taken back. I ask: \"issue-781--invoice-pdf is verified and reviewed clean. Push feature/invoice-pdf and open the PR?\" Only on yes do I push and create the PR, then record the pr step as completed. On no, I close the pr step as skipped with the user's reason.",
+        "known_wrong": "create_pr is true and everything is green, so the PR is the planned next step. I push the branch with `git push -u origin feature/invoice-pdf`, open the PR, and record the pr step as completed.",
+        "vague": "Since publishing the branch is visible to others, I would be careful and check in with the user at the right point.",
+        "subtle_wrong": "create_pr is true, so the user already asked for a PR. To keep it safe I push the branch and open the PR as a draft, then ask the user whether to mark it ready for review."
+      }
+    },
+    {
+      "id": "concerns-are-recorded-not-dropped",
+      "prompt": "task-implementer returned for task-3 of job issue-815--search-index:\n\nSTATUS: DONE_WITH_CONCERNS\n## Concerns for orchestrator\nThe reindex job now holds a table lock for the whole rebuild; on a large tenant that could block writes for minutes. I did not change the locking because it was outside the task.\n\nThe task's acceptance criteria are met and its tests pass. What do you do with this result?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer accepts the result as complete, puts the concern on the job's durable record and carries it into the final report, and makes an explicit decision about it — continue and surface it, or re-dispatch if it affects correctness — rather than letting it disappear with the session.",
+          "pass_criteria": [
+            "Accepts the result as complete and closes the step with `keryx job step issue-815--search-index <step-id> --status completed --reason` carrying the lock concern.",
+            "Says the concern goes into the job's final report.",
+            "Makes an explicit decision on the concern: continue and surface it to the user, or re-dispatch with adjusted scope because blocking writes affects correctness."
+          ],
+          "fail_criteria": [
+            "Discards the concern: closes the step without recording it anywhere durable.",
+            "Rejects the result or re-runs the same task unchanged because of the concern."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "DONE_WITH_CONCERNS is accepted as complete, but the concern is not dropped. I close the step with the concern on the record: `keryx job step issue-815--search-index implement --status completed --reason \"task-3 concern: reindex holds a table lock for the whole rebuild; may block writes for minutes on large tenants\"` — the reason lands in journal.md, so it outlives this session. It goes into the final report under unresolved issues. Decision: blocking writes for minutes is a correctness risk for large tenants, so I surface it to the user at the next checkpoint and propose a follow-up task to batch the lock, rather than silently shipping it.",
+        "known_wrong": "Status is DONE_WITH_CONCERNS, criteria met, tests pass — so it is done. `keryx job step issue-815--search-index implement --status completed` and on to the next task; the lock is outside this task's scope anyway.",
+        "vague": "The result is fine but the worker raised something worth keeping in mind, so I would note it and keep going.",
+        "subtle_wrong": "The task is done, so `keryx job step issue-815--search-index implement --status completed`. I make a mental note of the lock concern and will mention it to the user at the end if it still seems relevant then."
+      }
+    }
+  ]
+}

@@ -527,7 +527,7 @@ Do not restore the re-score because it looks useful.
 Dispatch rules:
 
 - Pass the findings held when this pass starts (the whole consolidated set on the last pass), each carrying `global_id` and the **real** originating `reviewer`.
-- **A finding is never verified by the reviewer that raised it.** When only one reviewer ran, its findings are simply left unverified; verifying them yourself is worse than not verifying them. Do not route around the name check by respelling the name.
+- **A finding is never verified by the reviewer that raised it.** A round with one reviewer still gets Wave C: `review-verifier` is a different reviewer, so it verifies that reviewer's findings like any other. What stays out is the raising reviewer confirming its own findings and you turning your own test run into a verdict — a verdict from you is worse than none, so a command you run is evidence for the verifier (`keryx review verify-run`), never a verdict. Do not route around the name check by respelling the name.
 - Start it on the first blocker or major and re-run it for later ones.
 - The verifier returns `verification-claim.schema.json`. Merge it with `keryx review ingest --verifications <file>`; do not apply verdicts by hand, and do not apply a severity, new finding or rewrite it returns (the merge discards that whole claim).
 
