@@ -5,6 +5,36 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.71] - 2026-12-09
+
+**Keryx Desktop 0.2.35** bundles Keryx CLI 0.4.71.
+
+### Added
+
+- Desktop: the Review panel has a Findings section above Rounds. It lists what is open on the latest reviewed head by severity, what a later round found fixed and what did not stand, and says for each finding whether it is new in the latest round, was re-checked in a later one or is carried without a re-check. A group shows ten findings before Show more. The section has not yet been looked at in the running application. (#1442)
+- Desktop: model routing is set in **Settings → Routing**: the automatic routing switch (the same as `/route on|off`) and the Strong / Middle / Light tiers. `/routing` without arguments and **Check model routing** in Reviews open this tab; the dialog is removed. The tab needs a shown session. (#1433)
+- Desktop: when the pull request took new commits after a session review, the publication dialog opened from the session's card offers **Update review to `<sha>`** for the session's current round. (#1437)
+- Behaviour scenarios for `keryx skills eval` and `keryx skills judge-check` for five core skills: `flow-orchestrator`, `job-orchestrator`, `review-orchestrator`, `review-pr-feedback` and `context-collector`. (#1428, #1434, #1436, #1443)
+
+### Changed
+
+- A session is named from your request as its first turn starts, not when the turn ends. A Desktop review session is titled `Review #<PR> · <request or repository>`. The sidebar row's tooltip is the request; the date is the tooltip of the row's time. (#1438)
+- A review package of a pull request is named `<owner>-<repo>-pr-<number>`, so two pull requests of one repository no longer share a package name. (#1431)
+- `job-orchestrator`, `review-orchestrator`, `review-pr-feedback` and `context-collector` keep the procedures of single steps and conditional sections in `SKILL.detail.md`, and `SKILL.md` names the section to read and when. (#1426)
+- `review-orchestrator` sends a lone reviewer's blocker and major findings to `review-verifier` instead of leaving them unverified. (#1434)
+- `context-collector` and `feature-analyzer` no longer tell a dispatched subagent to stop, and `context-collector` reports a partial context as `DONE_WITH_CONCERNS`. `job-orchestrator` runs `interview` in its own session. (#1440)
+
+### Fixed
+
+- The security pre-push hook picks the files to scan with one git read instead of a loop over every branch of the remote: 9.8 s instead of 210.9 s on a remote with 757 branch tips, and no `printf: write error: Broken pipe` lines. A path with a blank in its name and a very large push are scanned without the filter. A hook already installed in a project changes when keryx installs its hooks again. (#1441)
+- A session review of one pull request no longer loses the finished round of another: the `review-orchestrator` skill forbids removing a review package, a finished attempt keeps its row when a later round reuses its number at another head, the round number never falls below the one `review.json` records, and a draft that a new round replaces is closed as cancelled. (#1431, #1439)
+- A pull request that moves while its review runs keeps its Review. Completion, the `review_complete` card and publication read the head with `git ls-remote` when the tracker gives no answer; a reviewer you left out by a recorded decision no longer turns the update round into a full review; Desktop's **Update review** plans the delta from the reviewed head and reports the earlier findings as fixed, still open or new. (#1442)
+- A Desktop review that runs in a live session keeps the model pools of its launch when the project's copy of the `review-orchestrator` skill is old: a reviewer started with `model_tier` and no `expected_model` takes the pool of that tier. (#1435)
+- Desktop: the Reviews panel shows a finished session review's report and its **Review publication** button. (#1429)
+- Desktop: a round of a session review is one card in the session. It stays pinned above the composer while the round runs and shows when the round started and finished, its time limit and its state. (#1432, #1437)
+- Desktop: the Send button stays on the composer's row. The send shortcut is in the button's tooltip, and a long reason why sending is off no longer pushes the button to a new line. (#1432, #1437)
+- `keryx skills eval` and `keryx skills judge-check` grade a judge reply that writes its reasoning before the verdict object, and say when a reply was cut off at the output limit. (#1430)
+
 ## [0.4.70] - 2026-12-08
 
 **Keryx Desktop 0.2.34** bundles Keryx CLI 0.4.70.
