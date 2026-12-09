@@ -23,7 +23,7 @@ import { keryxPlanStatus } from "./planStaleness";
 import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
 import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
 import { SESSION_SYNC, readSessionSyncState, sameSessionSync, type SessionSyncView } from "./sessionSync";
-import { readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
+import { isRemoteSource, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
 
 /** Where a user message was typed when not in this window. */
 export type MessageSource = RemoteTurn["source"];
@@ -594,7 +594,10 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       // The turn it starts is counted above; the line itself is keryx's, not the operator's: no bubble.
       if (isTerminalContinuation(c._meta)) return true;
       if (MEDIA_BLOCKS.has(c.content?.type)) return pushBlock(d, "user", c.content);
-      const source = d.remoteTurn?.source ?? ((c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source === "telegram" ? "telegram" : undefined);
+      // On a replay there is no live turn: the mark comes from what keryx stored with the message, for every source
+      // the window can name. keryx stores it for Telegram today; a Hub mark is replayed once keryx stores that too.
+      const stored = (c._meta as { keryx?: { source?: unknown } } | undefined)?.keryx?.source;
+      const source = d.remoteTurn?.source ?? (isRemoteSource(stored) ? stored : undefined);
       const messageId = c.messageId ?? (d.remoteTurn ? remoteTurnMessageId(d.remoteTurn) : undefined);
       return appendChunk(d, "user", blockText(c.content), messageId, source);
     }

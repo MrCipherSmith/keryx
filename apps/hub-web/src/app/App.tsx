@@ -48,6 +48,7 @@ import { useDraftStore } from "../state/drafts";
 import { HubContext, isPerPersonSignIn } from "./hub-context";
 import { DataAccessStatement } from "./data-access";
 import {
+  isPersonalTab,
   navigate,
   resetNavigation,
   tabs,
@@ -412,8 +413,7 @@ function Shell({
     if (menu)
       navRef.current?.querySelector("button")?.focus();
   }, [menu]);
-  /** Pages of the signed-in person, not of a project: they need nothing from the project list. */
-  const personalPage = location.tab === "tokens" || location.tab === "notifications";
+  const personalPage = isPersonalTab(location.tab);
   const switchProject = (nextProjectId: string | null) => {
     navigate({
       projectId: nextProjectId,

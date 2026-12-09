@@ -1,6 +1,7 @@
 // The opt-in live share of one session to the Team Hub, as the window sees it: keryx's state updates and
 // the turns the Hub starts. Mirrors `KERYX_HUB_SHARE_UPDATE` / `KERYX_HUB_SHARE_TURN_UPDATE` in
-// src/acp/protocol.ts (the wire is the contract, so these are copies, not imports).
+// src/acp/protocol.ts (the wire is the contract, so these are copies, not imports; hubContract.test.ts holds the
+// copies to keryx's own names).
 
 import { COMMAND_METHOD } from "../acp/commands";
 import type { SessionUpdate } from "../acp/types";
@@ -9,7 +10,8 @@ import type { SessionUpdate } from "../acp/types";
 export const HUB_SHARE = "_keryx/hub_share";
 export const HUB_SHARE_TURN = "_keryx/hub_share/turn";
 
-const STATES = ["off", "connecting", "shared", "lost"] as const;
+export const HUB_SHARE_STATES = ["off", "connecting", "shared", "lost"] as const;
+const STATES = HUB_SHARE_STATES;
 export type HubShareState = (typeof STATES)[number];
 
 /** Which way a `hub on` / `hub off` command turns the share. */
@@ -100,9 +102,17 @@ export interface HubShareCommand {
   phase: "flight" | "held";
   /** keryx reported the command's outcome while it was in flight, so a lost answer leaves nothing to wait for. */
   settled: boolean;
-  /** The held phase's backstop. */
-  timer?: ReturnType<typeof setTimeout>;
+  /** Calls the held phase's backstop off. */
+  stop?: () => void;
 }
+
+/** Runs `run` after `ms`; the function it returns calls that off. */
+export type Later = (run: () => void, ms: number) => () => void;
+
+const onTheClock: Later = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
 
 /**
  * The window's `hub on` / `hub off` commands: at most one per session, from the click until the command is over.
@@ -112,6 +122,9 @@ export interface HubShareCommand {
  */
 export class HubShareCommands {
   private readonly bySession = new Map<string, HubShareCommand>();
+
+  /** `later` is the hold's clock: the real one unless a test gives its own, as `HubSessions` takes it. */
+  constructor(private readonly later: Later = onTheClock) {}
 
   /** A command starts. Null when the session's earlier one is not over: one at a time. */
   begin(sessionId: string, command: HubShareDirection): HubShareCommand | null {
@@ -148,7 +161,7 @@ export class HubShareCommands {
   hold(sessionId: string, record: HubShareCommand, ms: number, onBackstop: () => void): boolean {
     if (!this.owns(sessionId, record) || record.phase !== "flight") return false;
     record.phase = "held";
-    record.timer = setTimeout(() => {
+    record.stop = this.later(() => {
       if (this.end(sessionId, record)) onBackstop();
     }, ms);
     return true;
@@ -157,7 +170,7 @@ export class HubShareCommands {
   /** The command is over. False when it already was. */
   end(sessionId: string, record: HubShareCommand): boolean {
     if (!this.owns(sessionId, record)) return false;
-    clearTimeout(record.timer);
+    record.stop?.();
     this.bySession.delete(sessionId);
     return true;
   }
@@ -166,7 +179,7 @@ export class HubShareCommands {
   drop(sessionId?: string): void {
     for (const [id, record] of this.bySession) {
       if (sessionId !== undefined && id !== sessionId) continue;
-      clearTimeout(record.timer);
+      record.stop?.();
       this.bySession.delete(id);
     }
   }

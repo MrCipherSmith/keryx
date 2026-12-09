@@ -119,12 +119,12 @@ describe('data access statement in the signed-in shell', () => {
     test(`states what a notification carries, who relays it and what the Hub keeps in ${language}`, async () => {
       await act(() => i18n.changeLanguage(language));
       expect(dataAccessStatements).toContain('notifications');
-      const sentence = (catalogs[language].statements as Record<string, string>).notifications;
+      const sentence = catalogs[language].statements.notifications;
       expect(sentence).toBeTruthy();
       render(<App />);
       fireEvent.click(await screen.findByRole('button', { name: catalogs[language].open }));
       const dialog = screen.getByRole('dialog', { name: catalogs[language].title });
-      expect(dialog).toHaveTextContent(sentence!);
+      expect(dialog).toHaveTextContent(sentence);
       // The panel's lead names notifications, so the sentence is not out of place under it.
       expect(catalogs[language].lead).toMatch(language === 'en' ? /notifications/ : /уведомлени/);
       const facts = language === 'en'

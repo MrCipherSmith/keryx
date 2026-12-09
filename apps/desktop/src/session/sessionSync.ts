@@ -1,13 +1,14 @@
 // How the copy of one session's history to the Team Hub stands, as the window sees it: keryx's
 // `_keryx/session_sync` updates. Mirrors `KERYX_SESSION_SYNC_UPDATE` in src/acp/protocol.ts (the wire is the
-// contract, so these are copies, not imports). Read-only: the window shows the state and asks for nothing.
+// contract, so these are copies, not imports; hubContract.test.ts holds the copies to keryx's own names). Read-only: the window shows the state and asks for nothing.
 
 import type { SessionUpdate } from "../acp/types";
 
 /** The state update, and the extension keryx lists in `initialize._meta.keryx.extensions` when it reports sync. */
 export const SESSION_SYNC = "_keryx/session_sync";
 
-const STATES = ["none", "pending", "synced", "retrying", "failing", "blocked", "stopped"] as const;
+export const SESSION_SYNC_STATES = ["none", "pending", "synced", "retrying", "failing", "blocked", "stopped"] as const;
+const STATES = SESSION_SYNC_STATES;
 export type SessionSyncState = (typeof STATES)[number];
 
 /** What the window shows for one session's sync, as keryx last said it. */
@@ -50,6 +51,14 @@ const PROBLEMS: ReadonlySet<SessionSyncState> = new Set<SessionSyncState>(["retr
 /** Whether the state is one a person may have to act on. */
 export function sessionSyncNeedsAttention(state: SessionSyncState): boolean {
   return PROBLEMS.has(state);
+}
+
+/**
+ * Whether the sync has stopped copying until a person acts: failing, blocked or stopped. Retrying is keryx trying
+ * again on its own, so it asks nothing of the person yet.
+ */
+export function sessionSyncHalted(state: SessionSyncState): boolean {
+  return state === "failing" || state === "blocked" || state === "stopped";
 }
 
 /** The word in the title bar: nothing for a session that was never queued, a quiet word otherwise. */

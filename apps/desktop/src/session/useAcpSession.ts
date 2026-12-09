@@ -398,11 +398,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * per command carries all of it, so a release (`drop(sessionId)`), a new connection and the window's close
    * (`drop()`) end the command, its hold and the hold's timer in one place.
    */
-  const hubShareCommands = useRef(new HubShareCommands());
-  useEffect(() => {
-    const commands = hubShareCommands.current;
-    return () => commands.drop();
-  }, []);
+  const [hubShareCommands] = useState(() => new HubShareCommands());
+  useEffect(() => () => hubShareCommands.drop(), [hubShareCommands]);
 
   const acceptUpdate = useCallback(
     (u: RoutedUpdate) => {
@@ -423,7 +420,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         const last = reg.hubShares.get(u.sessionId);
         reg.hubShares.set(u.sessionId, hubShare);
         // Only a state that is the command's outcome ends a held command; keryx has spoken, so its note goes.
-        if (hubShareCommands.current.report(u.sessionId, hubShare, last)) dispatch({ t: "hubShareCommand", sessionId: u.sessionId, pending: false, note: null });
+        if (hubShareCommands.report(u.sessionId, hubShare, last)) dispatch({ t: "hubShareCommand", sessionId: u.sessionId, pending: false, note: null });
       }
       if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
         typeof u.update.requestId === "string") dialogs.dropRequest(u.sessionId, u.update.requestId);
@@ -453,7 +450,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     (params: unknown) => {
       const sid = (params as { sessionId?: unknown } | null)?.sessionId;
       if (typeof sid !== "string" || !live.current.reg.release(sid)) return;
-      hubShareCommands.current.drop(sid);
+      hubShareCommands.drop(sid);
       dialogs.dropSession(sid);
       setReviewDrafts(previous => previous.filter(draft => draft.sessionId !== sid));
       dispatch({ t: "released", sessionId: sid });
@@ -833,7 +830,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       setExtensions([]);
       setCanPrepareIssue(false);
       l.reg.reset();
-      hubShareCommands.current.drop();
+      hubShareCommands.drop();
       setReviewDrafts([]);
       setFatal(null);
       setFatalHidden(false);
@@ -931,7 +928,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             l.initialized = false;
             l.usable = false;
             l.reg.reset();
-            hubShareCommands.current.drop();
+            hubShareCommands.drop();
             setReviewDrafts([]);
             dispatch({ t: "connectionReset" });
             const usageError =
@@ -1288,10 +1285,12 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     if (!(await loadSession(sessionId))) throw new Error("keryx could not load it. Open it from the session list.");
   };
   const [hubStore] = useState(() => new HubSessions({ opened: (sessionId) => openRestored.current(sessionId) }));
-  // Another connection or project, or the window closing: what was listed and asked for the one before is void.
-  useEffect(() => () => { void hubStore.load(null, ""); }, [hubStore, extensions, cwd]);
-  /** What the group needs: that state, this connection and this project. */
-  const hubSessions = useMemo(() => ({ store: hubStore, extensions, cwd, request: rpc }), [hubStore, extensions, cwd, rpc]);
+  // This hook owns what the store is pointed at. Another connection or project voids what was listed and asked for
+  // the one before; the window closing voids it too. The group only says when it is on screen.
+  useEffect(() => { hubStore.point({ extensions, request: rpc }, cwd); }, [hubStore, extensions, cwd, rpc]);
+  useEffect(() => () => hubStore.point(null, ""), [hubStore]);
+  /** What the group and the restore question need: that state. */
+  const hubSessions = useMemo(() => ({ store: hubStore }), [hubStore]);
   const telegramSession = useCallback(async (sessionId: string, operation: "status" | "attach" | "detach", topicName?: string) => {
     const l = live.current;
     const client = l.client;
@@ -1324,7 +1323,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const setHubShare = useCallback(async (sessionId: string, on: boolean): Promise<void> => {
     const l = live.current;
     const client = l.client;
-    const commands = hubShareCommands.current;
+    const commands = hubShareCommands;
     if (!client || !l.reg.held.has(sessionId) || !supportsHubShare(l.extensions)) return;
     const command = on ? "on" : "off";
     const record = commands.begin(sessionId, command);
@@ -1445,7 +1444,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       }
       if (l.client !== client) return true;
       l.reg.release(sessionId);
-      hubShareCommands.current.drop(sessionId);
+      hubShareCommands.drop(sessionId);
       dialogs.dropSession(sessionId);
       setReviewDrafts(previous => previous.filter(draft => draft.sessionId !== sessionId));
       const wasShown = l.reg.shown === sessionId;

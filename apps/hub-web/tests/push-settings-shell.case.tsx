@@ -185,6 +185,40 @@ describe("sign-out and this device's subscription", () => {
     await signedOut();
   });
 
+  test("a device list that answers after the two seconds sends no revoke into the sign-in that is ending", async () => {
+    stubBrowser({ permission: "granted", endpoint: here });
+    const state = hub();
+    let answerList: (response: Response) => void = () => undefined;
+    let answerEnd: (response: Response) => void = () => undefined;
+    const listRead = /\/hub\/v1\/push\/subscriptions$/;
+    const sessionEnd = /\/hub\/v1\/session$/;
+    state.intercept = (call) => {
+      if (call.method === "GET" && listRead.test(call.url)) return new Promise<Response>((resolve) => (answerList = resolve));
+      // What the Hub answers a revoke it handles after it removed the session.
+      if (isRevoke(call)) return failure("unauthorized", 401);
+      if (call.method === "DELETE" && sessionEnd.test(call.url)) return new Promise<Response>((resolve) => (answerEnd = resolve));
+      return undefined;
+    };
+    render(<App />);
+    const button = await screen.findByRole("button", { name: "Sign out" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(button);
+    const turn = () => act(() => new Promise<void>((resolve) => setImmediate(resolve)));
+    for (let turns = 0; turns < 200 && state.count("GET", listRead) === 0; turns++) await turn();
+    expect(state.count("GET", listRead)).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    expect(state.count("DELETE", sessionEnd)).toBe(1);
+    // The list answers now, while the sign-out's own request is still out.
+    answerList(reply({ subscriptions: [phone, thisDevice] }));
+    for (let turns = 0; turns < 20; turns++) await turn();
+    expect(state.count("DELETE", revokeOfThisDevice)).toBe(0);
+    answerEnd(reply({ ok: true }));
+    vi.useRealTimers();
+    await signedOut();
+    expect(state.count("DELETE", revokeOfThisDevice)).toBe(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   test("with no subscription in this browser the sign-out revokes nothing", async () => {
     stubBrowser({ permission: "granted" });
     const state = hub();
