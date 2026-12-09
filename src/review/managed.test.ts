@@ -2119,6 +2119,24 @@ describe("ingest into an existing package defaults to its recorded head (flow 45
   });
 });
 
+describe("a pull request's default package name", () => {
+  const options = (ref: string) => ({ cwd: ROOT, mode: "review-flow" as const, reportText: "# Round\n", findings: [],
+    target: { kind: "pr" as const, ref, base: "a".repeat(40), head: "b".repeat(40) }, now: new Date("2026-12-09T07:20:01Z") });
+
+  test("carries the pull request number however long the repository name is", async () => {
+    await fresh();
+    const repository = "https://github.com/acme-corp/billing-frontend";
+    const first = await createManagedReviewPackage(options(`${repository}/pull/9410`));
+    const other = await createManagedReviewPackage(options(`${repository}/pull/9549`));
+    expect(first.reviewId).toBe("2026-12-09-review-flow-acme-corp-billing-frontend-pr-9410");
+    expect(other.reviewId).toBe("2026-12-09-review-flow-acme-corp-billing-frontend-pr-9549");
+    // A second round of the same pull request on the same day still takes the next directory.
+    expect((await createManagedReviewPackage(options(`${repository}/pull/9410`))).reviewId).toBe(`${first.reviewId}-r02`);
+    const long = await createManagedReviewPackage(options(`https://github.com/an-organisation-with-a-long-name/a-repository-with-a-longer-name/pull/7/files`));
+    expect(long.reviewId).toMatch(/^2026-12-09-review-flow-an-organisation-with-a-long-name-a-pr-7$/);
+  });
+});
+
 describe("named PR packages keep one revision", () => {
   const ref = "https://github.com/example/project/pull/19";
   const base = "a".repeat(40), head = "b".repeat(40), otherHead = "c".repeat(40);
