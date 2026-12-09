@@ -260,6 +260,12 @@ function PersonalPushSettings() {
         return;
       }
       await exclusive(() => subscribeAndRegister(publicKey, deviceName));
+    } catch {
+      // The browser refused the turn itself (the lock request was rejected): nothing was subscribed.
+      if (mounted.current) {
+        setProblem({ kind: "browser" });
+        focus("enable");
+      }
     } finally {
       void settled();
       if (mounted.current) setEnabling(false);
@@ -330,10 +336,11 @@ function PersonalPushSettings() {
     setAnnouncement("");
     const digest = browser.subscription?.digest;
     // Only the subscription this page shows; what the browser holds after that is read from the browser.
+    // A browser that refuses the turn itself (a rejected lock request) released nothing.
     const [released, left] = await exclusive(async () => [
       digest === undefined || (await releaseBrowser(digest)),
       await heldNow(),
-    ] as const);
+    ] as const).catch(() => [false, null] as const);
     if (!mounted.current) return;
     setReleasing(false);
     if (released) {

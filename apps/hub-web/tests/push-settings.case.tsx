@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
@@ -821,6 +822,45 @@ describe("notifications page: the browser's one subscription is shared by every 
     expect(hub.count("POST", /./)).toBe(0);
     expect(browser.state.subscription?.endpoint).toBe(here);
   });
+
+  describe("a browser that rejects the request for the turn between tabs", () => {
+    beforeEach(() => {
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: { request: () => Promise.reject(new Error("the lock manager refused")) },
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "locks");
+    });
+
+    test("Enable says the browser could not subscribe and can be pressed again", async () => {
+      const browser = stubBrowser({ permission: "granted" });
+      const hub = fakePushHub();
+      mount();
+      fireEvent.click(await screen.findByRole("button", { name: en.enable }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(en.enableBrowserFailed);
+      const button = screen.getByRole("button", { name: en.enable });
+      expect(button).toBeEnabled();
+      await waitFor(() => expect(button).toHaveFocus());
+      expect(browser.subscribe).not.toHaveBeenCalled();
+      expect(hub.count("POST", /./)).toBe(0);
+    });
+
+    test("Remove from this browser says it was not removed and neither it nor Enable stays blocked", async () => {
+      const browser = stubBrowser({ permission: "granted", endpoint: here });
+      fakePushHub({ others: [thisDevice] });
+      mount(second);
+      fireEvent.click(await screen.findByRole("button", { name: en.removeHeld }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(en.removeHeldFailed);
+      const button = screen.getByRole("button", { name: en.removeHeld });
+      expect(button).toBeEnabled();
+      await waitFor(() => expect(button).toHaveFocus());
+      expect(screen.getByRole("button", { name: en.enable })).toBeEnabled();
+      expect(browser.unsubscribe).not.toHaveBeenCalled();
+      expect(browser.state.subscription?.endpoint).toBe(here);
+    });
+  });
 });
 
 describe("notifications page: a role the Hub does not notify", () => {
@@ -1160,7 +1200,7 @@ describe("notifications page: layout contract", () => {
       });
 
   test("a button of the application is at least 44 px high and wide at phone widths and never keeps its text on one line", () => {
-    const rules = parseCssRules(readFileSync("src/styles.css", "utf8"));
+    const rules = parseCssRules(readFileSync(path.resolve(__dirname, "../src/styles.css"), "utf8"));
     const forButton = rules.filter((rule) => selectorAlternatives(rule.selector).includes(".hub-button"));
     const touch = forButton.filter((rule) => rule.media.includes("@media (max-width: 767px), (pointer: coarse)"));
     expect(touch.map((rule) => [rule.decls.get("min-height"), rule.decls.get("min-width")])).toEqual([["44px", "44px"]]);

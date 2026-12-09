@@ -14,9 +14,11 @@ describe("the start and release helpers of the real-browser scripts", () => {
   });
 
   it("does not take a ready line printed after the time ran out", async () => {
-    const lateReady = `setTimeout(() => console.log(JSON.stringify({ kind: "trial-ready", root: "/nowhere" })), 600); setInterval(() => undefined, 1000)`;
-    await expect(startFixture({ command: [process.execPath, "-e", lateReady], readyMs: 200 })).rejects.toThrow(/fixture-not-ready/);
-  });
+    // The child outlives the SIGTERM of the timeout, prints its ready line after it and only then exits: without
+    // the guard on late lines the start would resolve with that line.
+    const lateReady = `process.on("SIGTERM", () => undefined); setTimeout(() => console.log(JSON.stringify({ kind: "trial-ready", root: "/nowhere" })), 1500); setTimeout(() => process.exit(0), 2500)`;
+    await expect(startFixture({ command: [process.execPath, "-e", lateReady], readyMs: 300 })).rejects.toThrow(/fixture-not-ready/);
+  }, 30_000);
 
   it("resolves with the ready line of a fixture that prints it in time", async () => {
     const ready = `console.log(JSON.stringify({ kind: "trial-ready", root: "/nowhere", targets: [] })); setInterval(() => undefined, 1000)`;
