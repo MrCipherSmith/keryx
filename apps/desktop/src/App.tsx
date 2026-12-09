@@ -27,7 +27,7 @@ import { ReviewBoard, type ReviewTabIndicator } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
-import { RoutingDialog } from "./shell/RoutingDialog";
+import { RoutingSettings } from "./shell/RoutingSettings";
 import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
 import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
@@ -771,12 +771,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     }
     setView("session");
   }, [s.loadSession]);
-  const [routingSession, setRoutingSession] = useState<string | null>(null);
   const checkReviewRouting = useCallback(async (sessionId: string) => {
     await acp.current.ensureReviewConnection();
     await openOriginReviewSession(sessionId);
-    setRoutingSession(sessionId);
-  }, [openOriginReviewSession]);
+    openSettings("routing");
+  }, [openOriginReviewSession, openSettings]);
   const resumingSessions = useRef(new Set<string>());
   const resumeInterruptedReview = useCallback(async (key: DeskRunKey, review: ReviewSummary) => {
     const id = review.sessionId;
@@ -880,9 +879,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [startSessionReview, advanceSessionReview]);
 
   const draftReview = s.reviewDraftRequest;
-  useEffect(() => {
-    if (routingSession !== null && (routingSession !== state.sessionId || view !== "session")) setRoutingSession(null);
-  }, [routingSession, state.sessionId, view]);
   const sessionFlow = state.sessions.find(session => session.sessionId === state.sessionId);
   const shownSubject = (sessionFlow && sessionFlags(sessionFlow).subject) ?? (state.sessionId ? s.pendingSubjects.get(state.sessionId) : undefined);
   const shownFlowDir = sessionFlow && sessionFlags(sessionFlow).flow;
@@ -1015,7 +1011,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
+        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />
@@ -1078,18 +1074,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       </div>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={state.sessionId ? <RoutingSettings key={state.sessionId} sessionId={state.sessionId} models={reviewModels} rpc={s.rpc} /> : undefined} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>
       ) : null}
 
-      {view === "session" && routingSession !== null && routingSession === state.sessionId &&
-        !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
-        <RoutingDialog key={routingSession} sessionId={routingSession} models={reviewModels} rpc={s.rpc}
-          onClose={() => setRoutingSession(null)} />}
-
-      {view === "session" && !(routingSession && routingSession === state.sessionId) && draftReview && !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
+      {view === "session" && draftReview && !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
         <ReviewLaunchDialog key={JSON.stringify([draftReview.nonce, reviewViewer])} flows={flows.cards} defaultFlow={flowId}
           initialTarget={reviewLaunchTarget(draftReview.target, shownSubject)} models={reviewModels} loadTargets={loadReviewTargets}
           onApply={async (key, revision, options) => {
