@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { NormalizedMessage } from "../../harness/provider/types";
-import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellContext, type LiveShellUpdate } from "../../remote-control/live-shell";
+import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, liveShellTurnOriginHeader, type LiveShellCommand, type LiveShellContext, type LiveShellUpdate } from "../../remote-control/live-shell";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { liveShellTurnOriginHeader as hubTurnOriginHeader } from "../../hub/remote-v2/live-shells";
 import { allowCheckout, saveEnrollment } from "./config";
 import { liveShellHistory, LiveShellShare, type LiveShellHost, type LiveShellShareState } from "./live-shell-share";
 
@@ -667,4 +668,133 @@ test("an address that does not parse matches nothing, not even the same text", a
   expect(await reportsCopy("https://hub.example.test", "hub.example.test")).toBe(false);
   expect(await reportsCopy("not an address", "not an address")).toBe(false);
   expect(await reportsCopy("https://hub.example.test", "")).toBe(false);
+}, 8_000);
+// --- The terminal says what started a turn, to a Hub that asked ---
+
+type OriginHubOptions = {
+  /** Whether the reply to the poll at this index announces the turn origin. Default: every reply does. */
+  announce?: (index: number) => boolean;
+  /** Answer 400 to every update that carries `turnOrigin`. */
+  refuse?: boolean;
+};
+
+/** A Hub stub that records every poll body, announces the turn origin as told, and delivers queued commands. */
+function originHub(options: OriginHubOptions = {}) {
+  const bodies: Array<Record<string, unknown>> = [];
+  const queue: LiveShellCommand[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      if (request.method === "DELETE") return new Response(null, { status: 204 });
+      const index = bodies.push(await request.json() as Record<string, unknown>) - 1;
+      if (options.refuse === true && "turnOrigin" in bodies[index]!) return new Response(null, { status: 400 });
+      const headers = new Headers();
+      if (options.announce?.(index) ?? true) headers.set(liveShellTurnOriginHeader, "1");
+      return Response.json({ command: queue.shift() ?? null }, { headers });
+    },
+  });
+  const registration = { url: new URL("/hub/v2/machines/demo/live-shells/" + randomUUID(), server.url).href, headers: {}, projectId: "project", checkoutId: "checkout" };
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 5000;
+    while (!done() && Date.now() < deadline) await Bun.sleep(5);
+    expect(done()).toBe(true);
+  };
+  const naming = (turnId: string) => bodies.filter((body) => body.turnId === turnId);
+  return { bodies, server, registration, waitFor, naming, send: (command: LiveShellCommand) => { queue.push(command); } };
+}
+
+/** A host whose turn the test drives: a local turn with what the host says started it, or the turn a Hub message starts. */
+function drivenHost() {
+  const state: { turnId: string | undefined; origin: "operator" | "automatic" | undefined } = { turnId: undefined, origin: undefined };
+  const hubTurn = randomUUID();
+  const host = baseHost({
+    isBusy: () => state.turnId !== undefined,
+    turnId: () => state.turnId,
+    turnOrigin: () => state.origin,
+    submit: () => {
+      // The host does not say what started this turn: the share knows it came from the Hub.
+      state.turnId = hubTurn;
+      state.origin = undefined;
+      return true;
+    },
+  });
+  const local = (origin: "operator" | "automatic" | undefined): string => {
+    state.turnId = randomUUID();
+    state.origin = origin;
+    return state.turnId;
+  };
+  const idle = (): void => { state.turnId = undefined; state.origin = undefined; };
+  return { host, hubTurn, local, idle };
+}
+
+test("the client names the turn-origin header as the Hub does", () => {
+  expect(liveShellTurnOriginHeader).toBe(hubTurnOriginHeader);
+});
+
+test("a Hub that asked for the turn origin is told operator for a turn typed at the terminal and automatic for a Hub message's turn", async () => {
+  const hub = originHub();
+  const shell = drivenHost();
+  // A turn typed at the terminal is already running when the share opens.
+  const typed = shell.local("operator");
+  const share = new LiveShellShare(shell.host, hub.registration, { pollMs: 20 });
+  try {
+    share.start();
+    await hub.waitFor(() => hub.naming(typed).length >= 3);
+    // The first poll goes before the Hub said it takes the field.
+    expect("turnOrigin" in hub.bodies[0]!).toBe(false);
+    expect(hub.naming(typed).slice(1).map((body) => body.turnOrigin)).toEqual(["operator", "operator"]);
+
+    shell.idle();
+    await hub.waitFor(() => hub.bodies.at(-1)?.busy === false);
+    hub.send({ id: operationId(), kind: "message", text: "from the phone" });
+    await hub.waitFor(() => hub.naming(shell.hubTurn).length >= 2);
+    expect(hub.naming(shell.hubTurn).map((body) => body.turnOrigin)).toEqual(["automatic", "automatic"]);
+
+    // A later turn the host says nothing about is not taken for the Hub's: the Hub infers it, as before.
+    const unnamed = shell.local(undefined);
+    await hub.waitFor(() => hub.naming(unnamed).length >= 2);
+    expect(hub.naming(unnamed).some((body) => "turnOrigin" in body)).toBe(false);
+    // An idle update never carries the field: the Hub refuses it without a turn.
+    expect(hub.bodies.filter((body) => body.turnId === undefined).some((body) => "turnOrigin" in body)).toBe(false);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a Hub that did not ask for the turn origin never receives it, for a typed turn or a Hub message's turn", async () => {
+  const hub = originHub({ announce: () => false });
+  const shell = drivenHost();
+  const typed = shell.local("operator");
+  const share = new LiveShellShare(shell.host, hub.registration, { pollMs: 20 });
+  try {
+    share.start();
+    await hub.waitFor(() => hub.naming(typed).length >= 3);
+    shell.idle();
+    await hub.waitFor(() => hub.bodies.at(-1)?.busy === false);
+    hub.send({ id: operationId(), kind: "message", text: "from the phone" });
+    await hub.waitFor(() => hub.naming(shell.hubTurn).length >= 2);
+    expect(hub.bodies.some((body) => "turnOrigin" in body)).toBe(false);
+    expect(share.connected).toBe(true);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
+}, 8_000);
+
+test("a Hub that stops taking the turn origin is not sent it again until it asks again, and the share recovers", async () => {
+  // A Hub downgraded behind the same address: it asked once, then refuses the field and no longer asks.
+  const hub = originHub({ announce: (index) => index === 0, refuse: true });
+  const shell = drivenHost();
+  const typed = shell.local("operator");
+  const share = new LiveShellShare(shell.host, hub.registration, { pollMs: 20 });
+  try {
+    share.start();
+    await hub.waitFor(() => hub.naming(typed).length >= 6);
+    expect(hub.bodies.filter((body) => "turnOrigin" in body)).toHaveLength(1);
+    await hub.waitFor(() => share.connected);
+  } finally {
+    await share.close();
+    await hub.server.stop(true);
+  }
 }, 8_000);

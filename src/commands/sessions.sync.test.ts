@@ -451,6 +451,45 @@ describe("keryx sessions sync: when a session is not sent", () => {
     await expectHubEqualsLocal(w, local);
   });
 
+  test("the Hub's bound on sessions per person: one create is tried, a session already on the Hub still syncs, the other new one is not tried, said once, exit 1", async () => {
+    const ws = space();
+    const onHub = ws.session();
+    onHub.write(turns(2));
+    expect((await run(w, ws, "manual", [driven(onHub).id])).code).toBe(0);
+    const fresh = [ws.session(), ws.session()];
+    for (const local of fresh) local.write(turns(2));
+    onHub.write(turns(3));
+    for (const local of [...fresh, onHub]) queue(ws, local);
+
+    const seen: { creates: string[] } = { creates: [] };
+    const wire = syncWire(w.h);
+    const atTheBound: NonNullable<SessionsSyncDeps["fetch"]> = async (input, init) => {
+      if (init.method === "POST" && new URL(input).pathname.endsWith("/synced-sessions")) {
+        seen.creates.push(input);
+        return Response.json(
+          { error: { code: "quota-exceeded", message: "This person already holds as many synced sessions as one person may hold on this Hub" } },
+          { status: 413 },
+        );
+      }
+      return wire.fetch(input, init);
+    };
+    const result = await run(w, ws, "manual", [], { fetch: atTheBound });
+
+    expect(result.code).toBe(1);
+    expect(seen.creates).toHaveLength(1);
+    expect(lineOf(result, onHub)).toContain("sent 1 line (appended)");
+    const quotaLines = result.out.filter((line) => line.includes("session-quota-reached"));
+    // The refused session's own line, and one line for the new session that was not tried.
+    expect(quotaLines).toHaveLength(2);
+    expect(result.out.filter((line) => line.includes("more new session was not sent"))).toHaveLength(1);
+    expect(result.text).toContain("keryx sessions forget <id>");
+    expect(result.text).not.toContain("were not tried");
+    // Both new sessions stay queued, the one on the Hub is done.
+    expect(entryOf(ws, onHub)).toBeUndefined();
+    for (const local of fresh) expect(entryOf(ws, local)).toBeDefined();
+    expect(fresh.filter((local) => readSessionSyncState(local.dir) === undefined)).toHaveLength(2);
+  });
+
   test("a shared credential: blocked, the line says a personal token from the Hub web application is needed, no session data is sent", async () => {
     const ws = space();
     const local = ws.session();

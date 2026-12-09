@@ -12,7 +12,7 @@ import type { PermissionMode } from "../commands/permission-mode";
 import type { NormalizedEvent, ProviderPort } from "../harness/provider/types";
 import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
 import { LINKED_PROJECTS_PATH } from "../lib/linked-projects";
-import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellUpdate } from "../remote-control/live-shell";
+import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, liveShellTurnOriginHeader, type LiveShellCommand, type LiveShellOriginUpdate } from "../remote-control/live-shell";
 import { hubShareMessages, hubShareUsage } from "../tui/remote-control-text";
 import { AcpHubShares, trackHubPreview, type AcpHubShareDeps, type AcpHubShareTurn } from "./hub-share";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
@@ -28,14 +28,14 @@ afterEach(removeFixtureFiles);
 /** The fake token the transport's own tests use; assembled so no scanner reads it as a credential. */
 const FIXTURE_TOKEN = "ghp_" + "a1B".repeat(12);
 
-type Post = { readonly raw: string; readonly update: LiveShellUpdate };
+type Post = { readonly raw: string; readonly update: LiveShellOriginUpdate };
 
 /** A Hub that records what a machine sends it. `until` settles on the request that makes it true. */
 function fakeHub() {
   const posts: Post[] = [];
   const queue: LiveShellCommand[] = [];
   const waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
-  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false, refusing: false, refused: 0, dropping: false, dropped: 0 };
+  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false, refusing: false, refused: 0, dropping: false, dropped: 0, announceTurnOrigin: false };
   const stopped = Promise.withResolvers<void>();
   const settle = (): void => {
     for (const waiter of [...waiters]) {
@@ -62,11 +62,13 @@ function fakeHub() {
         return new Response(null, { status: 204 });
       }
       const raw = await request.text();
-      posts.push({ raw, update: JSON.parse(raw) as LiveShellUpdate });
+      posts.push({ raw, update: JSON.parse(raw) as LiveShellOriginUpdate });
       const failing = state.failing;
       settle();
       if (failing) return new Response("unavailable", { status: 500 });
-      return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1", [liveShellSyncedHeader]: "1" } });
+      const headers: Record<string, string> = { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1", [liveShellSyncedHeader]: "1" };
+      if (state.announceTurnOrigin) headers[liveShellTurnOriginHeader] = "1";
+      return Response.json({ command: queue.shift() ?? null }, { headers });
     },
   });
   const server = serve(0);
@@ -100,7 +102,7 @@ function fakeHub() {
     until,
     /** The next poll delivers `command`. */
     send: (command: LiveShellCommand): void => { queue.push(command); },
-    last: (): LiveShellUpdate | undefined => posts.at(-1)?.update,
+    last: (): LiveShellOriginUpdate | undefined => posts.at(-1)?.update,
     /** No request gets an answer from now on: connections in use are cut, and each new one is closed at once. */
     unreachable: (): void => {
       state.dropping = true;
@@ -391,6 +393,48 @@ describe("the stored copy of a shared session", () => {
       await t.share();
       await t.hub.until(() => t.hub.posts.length >= 4);
       expect(t.hub.posts.some((post) => "syncedSessionId" in post.update)).toBe(false);
+    } finally {
+      await t.close();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("what started a shared turn", () => {
+  const turnOf = (extra: Partial<AcpHubShareTurn> = {}): AcpHubShareTurn => ({ hubTurnId: randomUUID(), cancelled: false, permissionRequestIds: new Set(), ...extra });
+  /** The origins the Hub was told for `turn`, once the share named it in a few updates. */
+  const toldFor = async (t: ReturnType<typeof standalone>, turn: AcpHubShareTurn): Promise<unknown[]> => {
+    t.world.turn = turn;
+    const naming = () => t.hub.posts.filter((post) => post.update.turnId === turn.hubTurnId);
+    await t.hub.until(() => naming().length >= 2);
+    return naming().map((post) => post.update.turnOrigin);
+  };
+
+  test("a Hub that asked is told operator for the client's prompt, automatic for a Telegram turn or one the server names automatic", async () => {
+    const t = standalone();
+    try {
+      t.hub.state.announceTurnOrigin = true;
+      await t.share();
+      expect(await toldFor(t, turnOf())).toEqual(["operator", "operator"]);
+      expect(await toldFor(t, turnOf({ telegramGeneration: "generation-1" }))).toEqual(["automatic", "automatic"]);
+      expect(await toldFor(t, turnOf({ hubTurnOrigin: "automatic" }))).toEqual(["automatic", "automatic"]);
+      // A slot that is not a model turn names no turn, so it says nothing about one.
+      t.world.turn = { cancelled: false, permissionRequestIds: new Set() };
+      const seen = t.hub.posts.length;
+      await t.hub.until(() => t.hub.posts.length >= seen + 3);
+      expect(t.hub.last()?.turnId).toBeUndefined();
+      expect("turnOrigin" in t.hub.last()!).toBe(false);
+    } finally {
+      await t.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("a Hub that did not ask is never told the origin", async () => {
+    const t = standalone();
+    try {
+      await t.share();
+      await toldFor(t, turnOf());
+      await toldFor(t, turnOf({ telegramGeneration: "generation-1" }));
+      expect(t.hub.posts.some((post) => "turnOrigin" in post.update)).toBe(false);
     } finally {
       await t.close();
     }

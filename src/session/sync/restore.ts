@@ -8,12 +8,16 @@
 //
 //   1. the binding of the checkout the command runs in and of the target checkout;
 //   2. the session record: an upload still in progress is not restored;
-//   3. the context, then every page of the archive, each stating the generation of 2;
-//   4. the session record again: it must not have moved since 2;
-//   5. the digests of the downloaded lines against the ones the Hub states;
-//   6. every line converted (`restore-lines.ts`): an invalid one refuses the restore;
-//   7. the recorded repository against the target checkout's, with a question
-//      to the person when they differ;
+//   3. the recorded repository against the target checkout's, with a question
+//      to the person when they differ. Asked here, before the history is read:
+//      the record and one local git query are all it needs, and a no (or an
+//      agent server's first request, which answers with the question) then
+//      costs one small request instead of the whole download;
+//   4. the context, then every page of the archive, each stating the generation of 2;
+//   5. the session record again: it must not have moved since 2;
+//   6. the digests of the downloaded lines against the ones the Hub states;
+//   7. every line converted (`restore-lines.ts`): an invalid one refuses the restore,
+//      so a yes to the question of 3 can still end in a refusal;
 //   8. only now the session, through the store's normal write path
 //      (`createSession`, `persistHistory`), removed again if a write fails;
 //   9. the new session, the comparison and the counts.
@@ -43,6 +47,7 @@ import { HubSyncClient, HubSyncRequestError, HubSyncTransportError, sameHubAddre
 import { describeHubFailure, type HubFailureReason } from "./hub-library";
 import { oneLineText } from "./hub-text";
 import { restoreUploadedLines } from "./restore-lines";
+import { WITHHELD_MODEL_FIELD } from "./upload-serializer";
 import type { SessionSyncBinding, SessionSyncBindingResolver } from "./sender";
 
 // ── What goes in and what comes out ─────────────────────────────────────────
@@ -265,6 +270,16 @@ interface SessionRecord {
   git: SyncedSessionGit;
 }
 
+/**
+ * The provider and model as a restore reads them. The uploading machine sends `[withheld]`
+ * (`WITHHELD_MODEL_FIELD`) in place of a value that was not a plain model name; that is no
+ * recorded model, and half a pair is none either: both are then empty, so nothing is adopted
+ * and no note names the placeholder.
+ */
+function recordedModelOf(provider: string, model: string): SessionRecordedModel {
+  return provider === WITHHELD_MODEL_FIELD || model === WITHHELD_MODEL_FIELD ? { provider: "", model: "" } : { provider, model };
+}
+
 function sessionRecord(value: unknown): SessionRecord {
   const broken = invalidAnswer("the session record is not in the expected form");
   if (!isRecord(value) || !isRecord(value.origin) || !isRecord(value.git)) throw broken;
@@ -277,11 +292,12 @@ function sessionRecord(value: unknown): SessionRecord {
   if (typeof remote !== "string" || typeof branch !== "string" || typeof head !== "string" || typeof dirty !== "boolean") throw broken;
   // The identifier is asked for again and stored: it is refused when it is not one, never rewritten.
   if (!HUB_SESSION_ID.test(id)) throw broken;
+  const recorded = recordedModelOf(oneLineText(provider, MAX_PROVIDER_CHARS), oneLineText(model, MAX_MODEL_CHARS));
   return {
     id, generation, nextSeq, prefixDigest: prefix, contextDigest: context, uploadComplete,
     title: oneLineText(title, MAX_TITLE_CHARS),
-    provider: oneLineText(provider, MAX_PROVIDER_CHARS),
-    model: oneLineText(model, MAX_MODEL_CHARS),
+    provider: recorded.provider,
+    model: recorded.model,
     machineLabel: oneLineText(machineLabel, MAX_MACHINE_LABEL_CHARS),
     projectPath: oneLineText(projectPath, MAX_PROJECT_PATH_CHARS),
     git: { remote: oneLineText(remote, MAX_REMOTE_CHARS), branch: oneLineText(branch, MAX_BRANCH_CHARS), head: oneLineText(head, MAX_HEAD_CHARS), dirty },
@@ -341,11 +357,18 @@ interface Download {
   context: unknown[] | undefined;
 }
 
-async function download(client: HubSyncClient, hubSessionId: string, pageLimit: number | undefined): Promise<Download> {
+/** The session record of step 2; an upload still in progress refuses the restore. */
+async function readSessionRecord(client: HubSyncClient, hubSessionId: string): Promise<SessionRecord> {
   const session = sessionRecord(await client.getSession(hubSessionId));
   if (!session.uploadComplete) {
     throw new RestoreRefusal("upload-in-progress", "This session is still being uploaded from the machine it was written on. Try again when that upload has finished.");
   }
+  return session;
+}
+
+/** Steps 4 to 6: the lines of the session `session` describes, checked against it. */
+async function download(client: HubSyncClient, session: SessionRecord, pageLimit: number | undefined): Promise<Download> {
+  const hubSessionId = session.id;
   // In this order on purpose (plan.md, restore sequence): the context first, then the archive.
   const context = await readContextLines(client, session);
   const archive = await readArchiveLines(client, session, pageLimit);
@@ -468,16 +491,17 @@ async function restore(input: RestoreHubSessionInput): Promise<RestoreHubSession
     ...(input.fetch !== undefined ? { fetch: input.fetch } : {}),
     ...(input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
   });
-  let downloaded: Download;
-  try {
-    downloaded = await download(client, input.hubSessionId, input.archivePageLimit);
-  } catch (error) {
-    const failure = describeHubFailure(error, { tokenEnv: binding.tokenEnv });
-    if (failure === undefined) throw error;
-    return refused(failure.reason, failure.message);
-  }
-  const { session } = downloaded;
-  const history = convert(downloaded);
+  // A failure of the Hub becomes the refusal it describes; anything else is thrown as it is.
+  const fromHub = async <T>(step: () => Promise<T>): Promise<T> => {
+    try {
+      return await step();
+    } catch (error) {
+      const failure = describeHubFailure(error, { tokenEnv: binding.tokenEnv });
+      if (failure === undefined) throw error;
+      throw new RestoreRefusal(failure.reason, failure.message);
+    }
+  };
+  const session = await fromHub(() => readSessionRecord(client, input.hubSessionId));
 
   const comparison = compareRepository(session.git, await input.collectGitState(targetRoot));
   let repositoryMismatch: SessionRepositoryMismatch | undefined;
@@ -492,6 +516,8 @@ async function restore(input: RestoreHubSessionInput): Promise<RestoreHubSession
     }
     repositoryMismatch = { recorded, current: current ?? "", confirmedAt: input.now().toISOString() };
   }
+
+  const history = convert(await fromHub(() => download(client, session, input.archivePageLimit)));
 
   const modelUnavailable = await unavailableModel(input, session);
   const restoredFrom: SessionRestoredFrom = {

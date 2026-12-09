@@ -8,7 +8,9 @@ import { randomUUID } from "node:crypto";
 import { origin } from "../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
 import { listSessions, resolveProjectRoot, sessionDir } from "../session";
+import type { SessionRecordedModel } from "../session/store";
 import type { CheckoutGitState } from "../session/sync/git-state";
+import { modelUnavailableLine } from "../session/sync/restore";
 import { shareHubSession } from "../session/sync/hub-library";
 import type { SessionSyncBinding } from "../session/sync/sender";
 import {
@@ -280,9 +282,12 @@ describe("_keryx/hub_session_pull", () => {
     await shareWithProject(hubId);
     const elsewhere = { collectGitState: async (): Promise<CheckoutGitState> => ({ ...ORIGIN_GIT, remote: OTHER_REPO }) };
 
-    const asked = await asGuest(wsB, elsewhere).pull({ cwd: wsB.cwd, hubSessionId: hubId });
+    const first = asGuest(wsB, elsewhere);
+    const asked = await first.pull({ cwd: wsB.cwd, hubSessionId: hubId });
     expect(asked).toEqual({ confirm: { recorded: REPO, current: OTHER_REPO } });
     expect(localIds(wsB)).toEqual([]);
+    // Asked on the session record alone (review PERF-W6-001): the history is not read until the yes.
+    expect(first.wire.log.map((exchange) => exchange.route)).toEqual([hubId]);
     // `false` is not a confirmation either.
     expect(await asGuest(wsB, elsewhere).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch: false })).toEqual(asked);
     expect(localIds(wsB)).toEqual([]);
@@ -291,6 +296,25 @@ describe("_keryx/hub_session_pull", () => {
     expect(localIds(wsB)).toEqual([confirmed.sessionId]);
     const summary = listSessions(wsB.cwd, wsB.dataDir)[0];
     expect(summary?.restoredFrom?.repositoryMismatch).toEqual({ recorded: REPO, current: OTHER_REPO, confirmedAt: NOW });
+  });
+
+  test("a session recorded with a model this server cannot run: the server's check is asked, and the answer names the pair with its line", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "far-model");
+    await shareWithProject(hubId);
+    const asked: SessionRecordedModel[] = [];
+
+    const answer = (await asGuest(wsB, { isModelConfigured: (recorded) => { asked.push(recorded); return false; } }).pull({ cwd: wsB.cwd, hubSessionId: hubId })) as {
+      sessionId: string; modelUnavailable?: { provider: string; model: string; message: string };
+    };
+
+    expect(asked).toHaveLength(1);
+    expect(answer.modelUnavailable).toEqual({ ...asked[0]!, message: modelUnavailableLine(asked[0]!) });
+    expect(listSessions(wsB.cwd, wsB.dataDir)[0]?.model).toBeUndefined();
+    const wsC = space();
+    const kept = (await asGuest(wsC, { isModelConfigured: () => true }).pull({ cwd: wsC.cwd, hubSessionId: hubId })) as Record<string, unknown>;
+    expect(Object.keys(kept)).toEqual(["sessionId"]);
   });
 
   // Review SEC-W15-001: the yes is tied to the repositories the person was shown.

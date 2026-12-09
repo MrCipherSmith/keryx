@@ -33,7 +33,7 @@
 // git state collector and the question to the person.
 
 import { resolveProjectRoot } from "../paths";
-import { listSessions, type SessionRecordedModel } from "../store";
+import { createSession, listSessions, persistHistory, type SessionRecordedModel } from "../store";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import { connectHubLibrary, describeHubFailure, listHubSessions, type HubConnection, type HubConnectionRefusal, type HubFailureReason, type HubSessionRow } from "./hub-library";
@@ -303,9 +303,8 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
         ? { timeoutSignal: (milliseconds: number) => AbortSignal.any([requestSignal(milliseconds), signal]) }
         : input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
       now: input.now ?? (() => new Date()),
-      // The git state is read after the download and before the session is written: the last point where a
-      // stop can still keep the session from being created. A stop does not wait for git: the collector is
-      // handed the signal to end its processes, and the restore goes on without its answer.
+      // A stop does not wait for git: the collector is handed the signal to end its processes, and the
+      // restore goes on without its answer.
       collectGitState: async (projectPath) => {
         if (signal === undefined) return collectGitState(projectPath);
         signal.throwIfAborted();
@@ -313,6 +312,12 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
         signal.throwIfAborted();
         return state;
       },
+      // Checked last, right before the first byte is written: a stop that lands while the history is read or
+      // converted still keeps the session from being created. The restore answers the throw as `write-failed`
+      // with nothing kept, which reads as cancelled below.
+      ...(signal !== undefined
+        ? { store: { createSession: (options: Parameters<typeof createSession>[0]) => { signal.throwIfAborted(); return createSession(options); }, persistHistory } }
+        : {}),
       confirmRepositoryMismatch: input.confirmRepositoryMismatch,
       ...(input.isModelConfigured !== undefined ? { isModelConfigured: input.isModelConfigured } : {}),
     });

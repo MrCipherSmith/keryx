@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { clearSessionTurnOpen, markSessionTurnOpen } from "../../lib/session-turn-mark";
 import { readSessionRunFacts } from "../store";
 import { projectSessionSyncSettingsPath, syncedSessionPath } from "../../hub/session-sync/contract";
 import { bearer, origin } from "../../hub/session-sync/hub-harness.test-support";
@@ -921,6 +922,65 @@ describe("the drain", () => {
 
     // The other process is done: the next look sends what is left.
     rmSync(lock);
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("a session with an open turn is not uploaded: the entry is untouched, nothing is sent, and it is looked at again soon", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(2));
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    const before = readFileSync(entryFileOf(ws, local), "utf8");
+    // A shell (this process stands for it) has a turn of the session running.
+    markSessionTurnOpen(local.dir);
+    try {
+      for (let pass = 0; pass < OUTBOX_MAX_ATTEMPTS + 1; pass += 1) await drain(r);
+      expect(readFileSync(entryFileOf(ws, local), "utf8")).toBe(before);
+      expect(r.wire.log).toEqual([]);
+      expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "failed", code: "busy" });
+      expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([15_000]);
+    } finally {
+      clearSessionTurnOpen(local.dir);
+    }
+
+    // The turn has settled: the next look sends the session.
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+  });
+
+  test("a session a turn wrote while the sender read it is not uploaded: no later request is sent and the entry is not counted", async () => {
+    const ws = space();
+    let wrote = false;
+    const local = ws.session();
+    const r = rig(w, ws, "auto", {
+      fetch: (input, init) => {
+        r.urls.push(input);
+        // A turn of a shell in another process writes the session right after the upload's first request.
+        if (!wrote) {
+          wrote = true;
+          local.write(turns(3));
+        }
+        return r.wire.fetch(input, init);
+      },
+    });
+    local.write(turns(2));
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    const before = readFileSync(entryFileOf(ws, local), "utf8");
+
+    await r.sender.flush(FLUSH_MS);
+    expect(wrote).toBe(true);
+    // Only the request made before the write went out.
+    expect(r.urls).toHaveLength(1);
+    expect(readFileSync(entryFileOf(ws, local), "utf8")).toBe(before);
+    expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "failed", code: "busy" });
+
+    // The next look reads the settled files and sends them.
     await drain(r);
     expect(entryOf(ws, local)).toBeUndefined();
     await expectHubEqualsLocal(w, local);

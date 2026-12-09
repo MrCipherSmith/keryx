@@ -20,7 +20,7 @@
 //
 // The shell passes in everything that draws or reads a key.
 
-import { loadHubPickerGroup, restoreFromPicker, type HubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
+import { loadHubPickerGroup, restoreFromPicker, type HubPickerCheckout, type HubPickerGroup, type RestoreFromPickerInput } from "../session/sync/hub-picker";
 import type { RepositoryMismatchQuestion } from "../session/sync/restore";
 import { emptySessionPickerNotice, pickedSession, restoreOutcomeNotice } from "./hub-session-picker";
 
@@ -43,6 +43,8 @@ export interface ChooseSessionWithHubInput {
   guard: <T>(run: () => Promise<T>) => Promise<T>;
   /** Asks whether to restore a session recorded in another repository. Anything but a yes is a no. */
   askRepositoryMismatch: (question: RepositoryMismatchQuestion) => Promise<boolean>;
+  /** Whether this machine can run the model a restored session was recorded with (`hubRestoreModelCheck`). */
+  isModelConfigured?: RestoreFromPickerInput["isModelConfigured"];
   focusComposer: () => void;
   /** Prints text into the transcript. The text ends its own lines. */
   notify: (text: string) => void;
@@ -102,6 +104,7 @@ export async function chooseSessionWithHub(input: ChooseSessionWithHubInput): Pr
     hubSessionId: picked.hubSessionId,
     ...(signal !== undefined ? { signal } : {}),
     confirmRepositoryMismatch: input.askRepositoryMismatch,
+    ...(input.isModelConfigured !== undefined ? { isModelConfigured: input.isModelConfigured } : {}),
   }));
   if (stopped()) return undefined;
   input.focusComposer();

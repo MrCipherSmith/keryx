@@ -8,10 +8,13 @@ import {
   liveShellLimits,
   liveShellStreamHeader,
   liveShellSyncedHeader,
+  liveShellTurnOriginHeader,
   type LiveShellCommand,
   type LiveShellContext,
   type LiveShellDecision,
   type LiveShellMessage,
+  type LiveShellOriginUpdate,
+  type LiveShellTurnOrigin,
   type LiveShellUpdate,
 } from "../../remote-control/live-shell";
 import { parseClosedJson } from "../../remote-control/protocol";
@@ -41,6 +44,12 @@ export interface LiveShellHost {
   invoke?(name: string): { output?: string } | false | Promise<{ output?: string } | false>;
   selectModel?(candidateId: string): boolean | Promise<boolean>;
   answerApproval?(approvalId: string, decision: LiveShellDecision): boolean;
+  /**
+   * What started the current turn, when the host knows: a person at the terminal (`operator`) or nothing a person
+   * did there (`automatic`). When the host does not say, a turn this share started from a Hub message is `automatic`
+   * and any other turn is left to the Hub to infer. A throwing reader counts as not saying.
+   */
+  turnOrigin?(): LiveShellTurnOrigin | undefined;
   /** The session's stored copy on a Hub, if it has one. A throwing reader counts as none. */
   storedCopy?(): LiveShellStoredCopy | undefined;
   /** Title shown in Hub; defaults to `Keryx shell · <first 8 of session id>`. */
@@ -221,6 +230,16 @@ export class LiveShellShare {
   #supportsSynced = false;
   /** Identifiers the Hub refused with a 400: none of them is sent again during this opt-in; another one is. */
   readonly #syncedRefused = new Set<string>();
+  /** The Hub announced it accepts `turnOrigin`. */
+  #supportsTurnOrigin = false;
+  /**
+   * A Hub message was submitted and the turn it starts has not been seen yet; `before` is the turn that ran then,
+   * if any. The next other turn a poll sees is that message's turn. A poll that sees the shell idle ends the wait:
+   * the turn, if any, already came and went.
+   */
+  #hubTurnAwaited: { before: string | undefined } | undefined;
+  /** The turn a Hub message started, once a poll saw it. */
+  #hubTurnId: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
@@ -324,10 +343,32 @@ export class LiveShellShare {
       : undefined;
   }
 
+  /** What started the turn `turnId` names, as far as this share or its host knows. Tracks the Hub's turn on every poll. */
+  #turnOrigin(turnId: string | undefined, busy: boolean): LiveShellTurnOrigin | undefined {
+    const awaited = this.#hubTurnAwaited;
+    if (awaited !== undefined && turnId !== undefined && turnId !== awaited.before) {
+      this.#hubTurnId = turnId;
+      this.#hubTurnAwaited = undefined;
+    } else if (awaited !== undefined && !busy && turnId === undefined) {
+      this.#hubTurnAwaited = undefined;
+    }
+    if (turnId === undefined) return undefined;
+    let origin: LiveShellTurnOrigin | undefined;
+    try {
+      origin = this.host.turnOrigin?.();
+    } catch {
+      origin = undefined;
+    }
+    if (origin === "operator" || origin === "automatic") return origin;
+    return turnId === this.#hubTurnId ? "automatic" : undefined;
+  }
+
   async #poll(): Promise<void> {
     const { url, headers, projectId, checkoutId } = this.registration;
     const turnId = this.host.turnId();
     const busy = this.host.isBusy();
+    const knownOrigin = this.#turnOrigin(turnId, busy);
+    const turnOrigin = this.#supportsTurnOrigin ? knownOrigin : undefined;
     const rawPreview = this.#supportsStream && busy && turnId !== undefined ? this.host.preview?.() : undefined;
     const preview = rawPreview ? sharedPreview(rawPreview) : undefined;
     const messages = liveShellHistory(this.host.history(), turnId !== undefined);
@@ -338,9 +379,10 @@ export class LiveShellShare {
     const context = this.#supportsContext ? this.host.inspect?.() : undefined;
     const wireAck = ack && !this.#supportsContext ? { id: ack.id, status: ack.status } : ack;
     const syncedSessionId = this.#syncedSessionId();
-    const update: LiveShellUpdate = {
+    const update: LiveShellOriginUpdate = {
       projectId, checkoutId, title: this.#title(), busy,
       ...(turnId !== undefined ? { turnId } : {}),
+      ...(turnOrigin !== undefined ? { turnOrigin } : {}),
       ...(preview ? { preview } : {}),
       ...(publish ? { messages } : {}),
       ...(context !== undefined ? { context: sharedContext(context) } : {}),
@@ -359,9 +401,11 @@ export class LiveShellShare {
         this.#supportsContext = false;
       }
       if (response.status === 400 && preview !== undefined) this.#supportsStream = false;
+      // A Hub that no longer takes the origin (a downgrade behind the same address) announces support again if it does.
+      if (response.status === 400 && turnOrigin !== undefined) this.#supportsTurnOrigin = false;
       // Blame the stored-copy identifier only when no other optional field rode along: the Hub answers 400 for
       // any malformed part, and those siblings were just dropped above, so the next poll isolates the identifier.
-      const otherOptional = context !== undefined || wireAck?.output !== undefined || preview !== undefined;
+      const otherOptional = context !== undefined || wireAck?.output !== undefined || preview !== undefined || turnOrigin !== undefined;
       if (response.status === 400 && syncedSessionId !== undefined && !otherOptional) this.#syncedRefused.add(syncedSessionId);
       if ([401, 403, 404, 410].includes(response.status) && this.active) {
         this.host.notice(`◇ Hub sharing ended (HTTP ${response.status}).`);
@@ -385,6 +429,7 @@ export class LiveShellShare {
     this.#supportsContext = supportsContext;
     this.#supportsStream = response.headers.get(liveShellStreamHeader) === "1";
     this.#supportsSynced = response.headers.get(liveShellSyncedHeader) === "1";
+    this.#supportsTurnOrigin = response.headers.get(liveShellTurnOriginHeader) === "1";
     this.#lastFailure = undefined;
     if (publish) {
       this.#lastHistory = snapshot;
@@ -432,8 +477,13 @@ export class LiveShellShare {
 
   async #apply(command: LiveShellCommand): Promise<{ output?: string } | false> {
     switch (command.kind) {
-      case "message":
-        return !this.host.isBusy() && this.host.submit(command.text) ? {} : false;
+      case "message": {
+        if (this.host.isBusy()) return false;
+        const before = this.host.turnId();
+        if (!this.host.submit(command.text)) return false;
+        this.#hubTurnAwaited = { before };
+        return {};
+      }
       case "stop":
         return this.host.turnId() === command.turnId && this.host.stop(command.turnId) ? {} : false;
       case "invoke":

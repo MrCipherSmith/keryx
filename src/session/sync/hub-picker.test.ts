@@ -438,21 +438,19 @@ describe("the caller's signal ends the wait and the restore", () => {
     }
   });
 
-  test("a stop that arrives once the session is written does not unsay it: the session exists and is answered as opened", async () => {
-    const source = await uploaded(installation(), "picker stopped after the write began");
+  test("a stop that lands after the repository was compared and the history read still keeps the session from being created", async () => {
+    const source = await uploaded(installation(), "picker stopped before the write");
     const reader = installation();
     const caller = new AbortController();
 
     const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
       signal: caller.signal,
-      // The clock is read for the session's record, after the last point a stop is looked at and with no wait
-      // before the write: a stop from here cannot keep the session from being created.
+      // The clock is read for the session's record, after the download and the git state and before the write.
       now: () => { caller.abort(); return new Date(NOW); },
     }));
 
-    if (result.kind !== "opened") throw new Error(`expected an opened session, got ${JSON.stringify(result)}`);
-    expect(caller.signal.aborted).toBe(true);
-    expect(sessionsOf(reader)).toEqual([result.sessionId]);
+    expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(sessionsOf(reader)).toEqual([]);
   });
 });
 

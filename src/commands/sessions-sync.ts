@@ -28,6 +28,7 @@ import {
   type SessionSyncRef,
   type SessionSyncUploadOverrides,
 } from "../session/sync/sender";
+import { readSessionSyncState } from "../session/sync/state";
 import { blockedAction } from "../session/sync/status";
 import type { UploadBlockedReason } from "../session/sync/uploader";
 
@@ -75,6 +76,19 @@ const CHECKOUT_WIDE_BLOCKS: ReadonlySet<UploadBlockedReason> = new Set<UploadBlo
 /** Whether the next session of the same checkout would meet the same outcome: a block that holds for the whole checkout. */
 function holdsForEverySession(outcome: SessionSyncOutcome): boolean {
   return outcome.kind === "blocked" && CHECKOUT_WIDE_BLOCKS.has(outcome.reason);
+}
+
+/**
+ * Whether the session has no Hub session yet, so its upload would have to create one. The Hub's per-person bound on
+ * synced sessions refuses only creates; a session with a recorded Hub session still syncs. A state that cannot be read
+ * is not known to be missing, so the session is still tried.
+ */
+function needsCreate(sessionDir: string): boolean {
+  try {
+    return readSessionSyncState(sessionDir) === undefined;
+  } catch {
+    return false;
+  }
 }
 
 function outcomeWords({ target, outcome, queued }: SessionResult, tokenEnv: string): string {
@@ -172,12 +186,13 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
   }
 
   /** `notAttempted`: queued sessions the run did not try, because the outcome before them holds for every session of the checkout. */
-  const finish = (mode: SessionSyncBinding["mode"], results: SessionResult[], refusal?: Refusal, note?: string, notAttempted = 0): number => {
+  const finish = (mode: SessionSyncBinding["mode"], results: SessionResult[], refusal?: Refusal, note?: string, notAttempted = 0, quotaSkipped = 0): number => {
     const tokenEnv = binding?.tokenEnv ?? "";
     if (asJson) {
       write(JSON.stringify({
         schemaVersion: 1, project, mode, results: results.map((result) => resultJson(result, tokenEnv)),
         ...(notAttempted > 0 ? { notAttempted } : {}),
+        ...(quotaSkipped > 0 ? { notSentSessionQuota: quotaSkipped } : {}),
         ...(refusal !== undefined ? { refusal } : {}),
       }, null, 2));
     } else {
@@ -190,9 +205,16 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
         const [were, would, stay] = notAttempted === 1 ? ["session was", "it", "It stays"] : ["sessions were", "each", "They stay"];
         write(`${notAttempted} more ${were} not tried: the same would happen to ${would}. ${stay} queued; run \`keryx sessions sync\` again.`);
       }
+      if (quotaSkipped > 0) {
+        const [were, they] = quotaSkipped === 1 ? ["new session was", "it is"] : ["new sessions were", "each is"];
+        write(
+          `${quotaSkipped} more ${were} not sent (session-quota-reached): the Hub would refuse to create ${quotaSkipped === 1 ? "it" : "them"} too, and sessions already on the Hub were still synced. ` +
+          `${blockedAction("session-quota-reached", tokenEnv)} Once there is room, ${they} sent by \`keryx sessions sync\`; ${quotaSkipped === 1 ? "it stays" : "they stay"} queued.`,
+        );
+      }
       if (note !== undefined) write(note);
     }
-    return refusal !== undefined || notAttempted > 0 || results.some(({ outcome }) => outcome.kind !== "synced") ? 1 : 0;
+    return refusal !== undefined || notAttempted > 0 || quotaSkipped > 0 || results.some(({ outcome }) => outcome.kind !== "synced") ? 1 : 0;
   };
 
   if (bindingUnreadable) {
@@ -230,8 +252,15 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
    * neither adds to the row nor ends it.
    */
   let unanswered = 0;
+  /** The Hub refused to create a session for the person's bound: sessions that would need a create are not tried again. */
+  let quotaReached = false;
+  let quotaSkipped = 0;
   // One after another: each upload takes the session's lock and the Hub's answer decides the next request.
   for (const target of targets) {
+    if (quotaReached && needsCreate(target.sessionDir)) {
+      quotaSkipped += 1;
+      continue;
+    }
     // Asked before the read and again at every request: the upload reads the files after its first request, and a
     // turn of a shell in another process can start, or start and settle, in between. A request that finds the
     // session disturbed is not sent, and the outbox entry is left as it was.
@@ -257,7 +286,8 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
     const signal = hubSignal(outcome);
     if (signal === "unanswered") unanswered += 1;
     else if (signal === "answered") unanswered = 0;
+    if (outcome.kind === "blocked" && outcome.reason === "session-quota-reached") quotaReached = true;
     if (holdsForEverySession(outcome) || unanswered >= HUB_UNREACHABLE_AFTER) break;
   }
-  return finish(binding.mode, results, undefined, undefined, targets.length - results.length);
+  return finish(binding.mode, results, undefined, undefined, targets.length - results.length - quotaSkipped, quotaSkipped);
 }

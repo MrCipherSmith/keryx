@@ -108,3 +108,32 @@ export function findAcpModelChoice(
   const byModel = choices.filter((choice) => choice.modelId === requested);
   return byModel.length === 1 ? byModel[0] : undefined;
 }
+
+/**
+ * Whether a recorded provider and model is one of this server's choices: the launch model, or a choice of the list
+ * (`list` is awaited at most `timeoutMs` when no `listed` is at hand). With no list to ask, or a list that fails or
+ * does not arrive in time, nothing is known and this throws: a caller that must not guess keeps the recorded model.
+ */
+export async function isRecordedModelAChoice(
+  recorded: { readonly provider: string; readonly model: string },
+  from: {
+    readonly launch: AcpModelChoice;
+    readonly listed?: readonly AcpModelChoice[];
+    readonly list?: () => Promise<readonly AcpModelChoice[]>;
+    readonly timeoutMs: number;
+  },
+): Promise<boolean> {
+  const value = acpModelValue(recorded.provider, recorded.model);
+  if (value === from.launch.value) return true;
+  if (from.listed !== undefined) return findAcpModelChoice(from.listed, value, false) !== undefined;
+  if (from.list === undefined) throw new Error("this server has no model list to ask");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("the model list did not arrive in time")), from.timeoutMs);
+  });
+  try {
+    return findAcpModelChoice(await Promise.race([from.list(), timedOut]), value, false) !== undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}

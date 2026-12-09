@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
 import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
-import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellUpdate } from "../remote-control/live-shell";
+import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, liveShellTurnOriginHeader, type LiveShellCommand, type LiveShellOriginUpdate } from "../remote-control/live-shell";
 import { BRIEF, claudeSessionOf, claudeTurn, gate, report, scriptedSpawn, testConfig } from "./child-channel.test-helpers";
 import { loadAcpFixtureProvider } from "./fixture-provider";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -36,7 +36,7 @@ afterEach(async () => {
 
 /** A Hub that records what the machine sends it and answers each poll with the next queued command. */
 function fakeHub() {
-  const posts: LiveShellUpdate[] = [];
+  const posts: LiveShellOriginUpdate[] = [];
   const queue: LiveShellCommand[] = [];
   const waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
   const server = Bun.serve({
@@ -44,13 +44,13 @@ function fakeHub() {
     port: 0,
     async fetch(request) {
       if (request.method === "DELETE") return new Response(null, { status: 204 });
-      posts.push(JSON.parse(await request.text()) as LiveShellUpdate);
+      posts.push(JSON.parse(await request.text()) as LiveShellOriginUpdate);
       for (const waiter of [...waiters]) {
         if (!waiter.done()) continue;
         waiters.splice(waiters.indexOf(waiter), 1);
         waiter.resolve();
       }
-      return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1", [liveShellSyncedHeader]: "1" } });
+      return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1", [liveShellSyncedHeader]: "1", [liveShellTurnOriginHeader]: "1" } });
     },
   });
   return {
@@ -59,7 +59,7 @@ function fakeHub() {
     /** Settles on the poll that makes `done` true. */
     until: (done: () => boolean): Promise<void> => (done() ? Promise.resolve() : new Promise((resolve) => waiters.push({ done, resolve }))),
     send: (command: LiveShellCommand): void => { queue.push(command); },
-    last: (): LiveShellUpdate | undefined => posts.at(-1),
+    last: (): LiveShellOriginUpdate | undefined => posts.at(-1),
     ack: (id: string) => posts.map((post) => post.ack).find((ack) => ack?.id === id),
     stop: (): Promise<void> => server.stop(true),
   };
@@ -167,6 +167,13 @@ test("a wake turn in a session shared to the Hub is the session's own turn: the 
   // The wake turn holds the session in its model call. The Hub is told so, with the id a Stop would name.
   await s.hub.until(() => s.hub.last()?.busy === true && s.hub.last()?.turnId !== undefined);
   expect(s.hub.last()?.turnId).toMatch(TURN_ID);
+  // Nobody at the desktop started it (review LOGIC-W35-001): every update that names it says so; the prompt typed
+  // before it was the client's own.
+  const wakeTurnId = s.hub.last()?.turnId;
+  const origins = (turnId: string | undefined) => [...new Set(s.hub.posts.filter((post) => post.turnId === turnId).map((post) => post.turnOrigin))];
+  expect(origins(wakeTurnId)).toEqual(["automatic"]);
+  const typedTurnId = s.hub.posts.find((post) => post.turnId !== undefined && post.turnId !== wakeTurnId)?.turnId;
+  if (typedTurnId !== undefined) expect(origins(typedTurnId)).toEqual(["operator"]);
 
   // A message from the Hub now is refused, and starts nothing.
   const refused = operationId();
