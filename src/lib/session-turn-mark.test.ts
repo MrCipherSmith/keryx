@@ -121,3 +121,16 @@ test("a file that appears after the watch was taken disturbs it", () => {
   writeFileSync(path.join(dir, "archive.jsonl"), "one\n");
   expect(watch.disturbed()).toBe(true);
 });
+
+test("a turn's late close leaves alone the mark a later turn of the same process wrote", () => {
+  const first = sessionTurnMarker();
+  const second = sessionTurnMarker();
+  first.open(dir);
+  // The next turn of this process marks the session before the first one's fallback close runs.
+  second.open(dir);
+  first.close();
+  expect(sessionTurnOpen(dir)).toBe(true);
+  second.close();
+  expect(sessionTurnOpen(dir)).toBe(false);
+  expect(existsSync(path.join(dir, SESSION_TURN_MARK_FILE))).toBe(false);
+});

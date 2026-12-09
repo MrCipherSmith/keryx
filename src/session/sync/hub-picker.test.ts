@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { origin } from "../../hub/session-sync/hub-harness.test-support";
-import { listSessions, loadArchive } from "../store";
+import { createSession, listSessions, loadArchive, persistHistory } from "../store";
 import type { CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import { shareHubSession, type HubSessionRow } from "./hub-library";
@@ -445,14 +445,45 @@ describe("the caller's signal ends the wait and the restore", () => {
 
     const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
       signal: caller.signal,
-      // The clock is read for the session's record, after the last point a stop is looked at and with no wait
-      // before the write: a stop from here cannot keep the session from being created.
-      now: () => { caller.abort(); return new Date(NOW); },
+      // The stop lands after the last point it is looked at: the session's directory and summary are written.
+      store: {
+        createSession: (options) => { const created = createSession(options); caller.abort(); return created; },
+        persistHistory,
+      },
     }));
 
     if (result.kind !== "opened") throw new Error(`expected an opened session, got ${JSON.stringify(result)}`);
     expect(caller.signal.aborted).toBe(true);
     expect(sessionsOf(reader)).toEqual([result.sessionId]);
+  });
+
+  test("a model check that has not answered when the caller stops does not hold the restore: it is cancelled and nothing is kept", async () => {
+    const source = await uploaded(installation(), "picker stopped during the model check");
+    const reader = installation();
+    const caller = new AbortController();
+
+    const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+      signal: caller.signal,
+      isModelConfigured: () => { caller.abort(); return new Promise<boolean>(() => {}); },
+    }));
+
+    expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(sessionsOf(reader)).toEqual([]);
+  });
+
+  test("a stop that lands after the repository was compared and the history read still keeps the session from being created", async () => {
+    const source = await uploaded(installation(), "picker stopped before the write");
+    const reader = installation();
+    const caller = new AbortController();
+
+    const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+      signal: caller.signal,
+      // The clock is read for the session's record, after the download and the git state and before the write.
+      now: () => { caller.abort(); return new Date(NOW); },
+    }));
+
+    expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(sessionsOf(reader)).toEqual([]);
   });
 });
 

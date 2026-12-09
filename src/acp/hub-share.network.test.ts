@@ -11,6 +11,7 @@ import { fixture, publishCapabilities, success, type Fixture } from "../hub/remo
 import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
 import type { LiveShellDetail, LiveShellSummary } from "../remote-control/live-shell";
 import { hubShareMessages } from "../tui/remote-control-text";
+import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, KERYX_HUB_SHARE_TURN_UPDATE, KERYX_HUB_SHARE_UPDATE } from "./protocol";
 import type { Frame } from "./server-harness.test-helpers";
@@ -25,17 +26,24 @@ const CHECKOUT_ID = "checkout";
 const COUNTED_COMMAND = "echo ran >> runs.log";
 const text = hubShareMessages("desktop");
 
-/** Counts every request this process sends to `origin`, and passes each one through unchanged. */
-function countRequests(origin: string): { readonly count: () => number; readonly restore: () => void } {
+/**
+ * Counts every request this process sends to `origin`, and passes each one through unchanged. The bodies of the
+ * machine's live-shell updates are kept, so a test can read what the share told the Hub.
+ */
+function countRequests(origin: string): { readonly count: () => number; readonly updates: () => Record<string, unknown>[]; readonly restore: () => void } {
   const original = globalThis.fetch;
   let seen = 0;
+  const posted: Record<string, unknown>[] = [];
   const counting = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith(origin)) seen += 1;
+    if (url.startsWith(`${origin}/hub/v2/machines/`) && url.includes("/live-shells/") && init?.method === "POST" && typeof init.body === "string") {
+      posted.push(JSON.parse(init.body) as Record<string, unknown>);
+    }
     return original(input, init);
   };
   globalThis.fetch = Object.assign(counting, { preconnect: original.preconnect });
-  return { count: () => seen, restore: () => { globalThis.fetch = original; } };
+  return { count: () => seen, updates: () => [...posted], restore: () => { globalThis.fetch = original; } };
 }
 
 interface Joined {
@@ -44,6 +52,8 @@ interface Joined {
   readonly sessionId: string;
   /** Requests this process has sent to the Hub, the test's own included. */
   readonly sent: () => number;
+  /** The live-shell updates the share has sent the Hub, in order. */
+  readonly posted: () => Record<string, unknown>[];
   readonly command: (args: string) => Promise<Frame>;
   readonly states: () => unknown[];
   readonly live: () => Promise<LiveShellSummary[]>;
@@ -86,6 +96,7 @@ async function join(rounds: readonly Round[] = []): Promise<Joined> {
     joined = {
       hub, h, sessionId, close,
       sent: requests.count,
+      posted: requests.updates,
       command: (args) => {
         const id = h.request(KERYX_ACP_EXTENSION_METHODS.command, { sessionId, name: "remote-control", args });
         return h.waitFor((f) => f.id === id && f.method === undefined);
@@ -201,6 +212,41 @@ describe("AC1 — a shared desktop session is driven through the Hub's human rou
     expect(settled.delivery).toMatchObject({ kind: "answer-approval", status: "applied" });
     expect(settled.context?.approval).toBeUndefined();
     expect(readFileSync(runLog, "utf8")).toBe("ran\n");
+  }, TIMEOUT_MS);
+});
+
+describe("the share tells a Hub that asks what started each turn", () => {
+  /** Waits until the share has told the Hub about a running turn; answers the updates that name it. */
+  const namedTurn = async (s: Joined, turnId?: string): Promise<Record<string, unknown>[]> => {
+    const naming = (): Record<string, unknown>[] =>
+      s.posted().filter((update) => (turnId === undefined ? typeof update["turnId"] === "string" : update["turnId"] === turnId));
+    return eventually("updates that name the running turn", async () => naming(), (found) => found.length >= 2);
+  };
+
+  test("a turn the desktop client prompted is told to the Hub as the operator's", async () => {
+    const s = await join([toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")]);
+    await shareOn(s);
+    const promptId = s.h.prompt(s.sessionId, "go");
+    // The ask holds the turn open, so the share's polls see it running.
+    const ask = await s.h.waitFor(isAsk);
+    const named = await namedTurn(s);
+    expect(named.map((update) => update["turnOrigin"])).toEqual(named.map(() => "operator"));
+    s.h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce } } });
+    await s.h.waitFor(replyTo(promptId));
+  }, TIMEOUT_MS);
+
+  test("a turn a message sent through the Hub started is told to the Hub as automatic", async () => {
+    const s = await join([toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")]);
+    const shell = await shareOn(s);
+    const clientId = await claim(s, shell.id);
+    await s.act(shell.id, "message", { clientId, text: "Message from the Hub" });
+    const started = await s.h.waitFor((f) => isUpdate(KERYX_HUB_SHARE_TURN_UPDATE)(f) && updateOf(f)["phase"] === "started");
+    const turnId = updateOf(started)["turnId"] as string;
+    const ask = await s.h.waitFor(isAsk);
+    const named = await namedTurn(s, turnId);
+    expect(named.map((update) => update["turnOrigin"])).toEqual(named.map(() => "automatic"));
+    s.h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce } } });
+    await s.h.waitFor((f) => isUpdate(KERYX_HUB_SHARE_TURN_UPDATE)(f) && updateOf(f)["phase"] === "finished");
   }, TIMEOUT_MS);
 });
 

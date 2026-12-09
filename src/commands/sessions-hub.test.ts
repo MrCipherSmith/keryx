@@ -13,6 +13,8 @@ import { origin } from "../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
 import { createSession, listSessions, sessionDir, shortSessionId } from "../session";
 import type { CheckoutGitState } from "../session/sync/git-state";
+import type { SessionRecordedModel } from "../session/store";
+import { modelUnavailableLine } from "../session/sync/restore";
 import { enqueueOutboxEntry, readOutboxEntry } from "../session/sync/outbox";
 import type { SessionSyncBinding } from "../session/sync/sender";
 import {
@@ -404,6 +406,26 @@ describe("pull: what is printed", () => {
       uncommittedChanges: { recorded: true, current: false }, repositoryDiffers: false,
     });
     expect(payload.resume).toBe(`keryx shell -r ${other!.summary.id.replace(/-/g, "").slice(-8)}`);
+  });
+
+  test("a session recorded with a model this machine cannot run: the check is asked, the session has no model, and one line (and --json) names the pair", async () => {
+    const { hubId } = await publish(space(), "pull-model");
+    await asOwner(sessionsShareCommand, space(), [hubId, "--project"]);
+    const asked: SessionRecordedModel[] = [];
+    const isModelConfigured = (recorded: SessionRecordedModel): boolean => { asked.push(recorded); return false; };
+
+    const wsB = space();
+    const result = await asGuest(sessionsPullCommand, wsB, [hubId], { isModelConfigured });
+    expect(result.code).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(result.text).toContain(modelUnavailableLine(asked[0]!));
+    expect(localSessionsOf(wsB)[0]!.summary.model).toBeUndefined();
+
+    const asJson = await asGuest(sessionsPullCommand, space(), [hubId, "--json"], { isModelConfigured });
+    expect((JSON.parse(asJson.text) as Record<string, unknown>).modelUnavailable).toEqual(asked[0]);
+
+    const configured = await asGuest(sessionsPullCommand, space(), [hubId], { isModelConfigured: () => true });
+    expect(configured.text).not.toContain("is not configured on this machine");
   });
 
   test("a session that does not exist, and a Hub that does not answer: one line on stderr, exit 1, nothing created", async () => {

@@ -31,7 +31,9 @@ import {
   restoreFromPicker,
   type HubPickerCheckout,
   type HubPickerGroup,
+  type RestoreFromPickerInput,
 } from "../session/sync/hub-picker";
+import { modelUnavailableLine } from "../session/sync/restore";
 
 /** Local sessions listed; the newest first. The rest are named by their count. */
 export const READLINE_SESSIONS_LOCAL_LIMIT = 20;
@@ -47,6 +49,8 @@ export interface ReadlineSessionsInput extends HubPickerCheckout {
   prompt: (question: string) => Promise<string | undefined>;
   now?: () => Date;
   collectGitState?: (projectPath: string) => Promise<CheckoutGitState | undefined>;
+  /** Whether this machine can run the model a restored session was recorded with (`hubRestoreModelCheck`). */
+  isModelConfigured?: RestoreFromPickerInput["isModelConfigured"];
   /** The longest the Hub's list is waited for. */
   waitMs?: number;
   waitSignal?: (milliseconds: number) => AbortSignal;
@@ -129,6 +133,7 @@ async function restore(input: ReadlineSessionsInput, hubSessionId: string): Prom
     ...(input.now !== undefined ? { now: input.now } : {}),
     ...(input.collectGitState !== undefined ? { collectGitState: input.collectGitState } : {}),
     hubSessionId,
+    ...(input.isModelConfigured !== undefined ? { isModelConfigured: input.isModelConfigured } : {}),
     // The end of input is a no: nothing is created without a typed yes.
     confirmRepositoryMismatch: async (question) => /^y(es)?$/i.test(((await input.prompt(`${describeRepositoryMismatch(question)} [y/N] `)) ?? "").trim()),
   });
@@ -141,6 +146,7 @@ async function restore(input: ReadlineSessionsInput, hubSessionId: string): Prom
     return NONE;
   }
   input.print(`Restored from the Hub as a new local session ${shortSessionId(result.sessionId)} · ${safe(result.title)}\n`);
+  if (result.modelUnavailable !== undefined) input.print(`${safe(modelUnavailableLine(result.modelUnavailable))}\n`);
   return { kind: "switch", sessionId: result.sessionId };
 }
 

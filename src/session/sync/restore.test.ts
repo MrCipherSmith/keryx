@@ -5,6 +5,7 @@
 // the Hub never sees, an answer altered on its way back, a session changed on the
 // Hub between two requests of one restore.
 
+import { WITHHELD_MODEL_FIELD } from "./upload-serializer";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -69,7 +70,7 @@ const contents = (lines: readonly { content?: unknown }[]): unknown[] => lines.m
 const direct: HubSyncFetch = (input, init) => w.h.app.fetch(new Request(input, init));
 const ownerClient = (): HubSyncClient => new HubSyncClient({ hubUrl: origin, projectId: w.projectId, token: () => w.token.value, fetch: direct });
 
-type Seed = { lines?: SessionLine[]; context?: SessionLine[] | null; git?: SyncedSessionGit; more?: boolean; title?: string };
+type Seed = { lines?: SessionLine[]; context?: SessionLine[] | null; git?: SyncedSessionGit; more?: boolean; title?: string; provider?: string; model?: string };
 
 /** A session of the first person on the Hub, written the way an upload writes it. */
 async function seed(options: Seed = {}): Promise<string> {
@@ -78,7 +79,7 @@ async function seed(options: Seed = {}): Promise<string> {
   const { session } = await client.createSession({
     installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "origin-machine", projectPath: "/work/origin-repo",
     meta: {
-      title: options.title ?? "Deploy log review", provider: "fixture-provider", model: "fixture-model",
+      title: options.title ?? "Deploy log review", provider: options.provider ?? "fixture-provider", model: options.model ?? "fixture-model",
       createdAt: "2026-12-06T10:00:00.000Z", updatedAt: "2026-12-06T10:05:00.000Z",
       messageCounts: { context: 2, archive: lines.length }, compactionCount: 1,
       git: options.git ?? RECORDED_GIT,
@@ -473,6 +474,49 @@ describe("the recorded repository and the target checkout's (AC4)", () => {
     expect(message).toContain("git.example.test/team/repo");
     expect(b.sessionDirs()).toEqual([]);
     expect(b.wire.mutations()).toEqual([]);
+    // Asked on the session record alone: a no costs one small request, not the whole history.
+    expect(b.wire.log.map((exchange) => exchange.route)).toEqual([id]);
+  });
+
+  test("another repository, confirmed: the history is read after the yes, once", async () => {
+    const id = await seed();
+    const b = bench();
+    b.git = OTHER_REPOSITORY;
+    b.answer = true;
+    let routesAtQuestion: string[] | undefined;
+
+    restored(await b.run(id, {
+      targetCwd: b.target,
+      confirmRepositoryMismatch: async (question) => {
+        b.questions.push(question);
+        routesAtQuestion = b.wire.log.map((exchange) => exchange.route);
+        return true;
+      },
+    }));
+
+    expect(routesAtQuestion).toEqual([id]);
+    expect(b.wire.log.map((exchange) => exchange.route)).toEqual([id, "context", "archive", id]);
+  });
+
+  test("another repository, confirmed, and the session changes while it is read: refused after the yes, nothing kept", async () => {
+    const id = await seed();
+    const b = bench();
+    b.git = OTHER_REPOSITORY;
+    b.answer = true;
+    b.wire.hooks.push(async (exchange) => {
+      if (exchange.route !== "archive") return;
+      const session = await ownerClient().getSession(id);
+      await ownerClient().append(id, {
+        operationId: randomUUID(), installationId: INSTALLATION, expectedGeneration: session.generation, expectedNextSeq: session.nextSeq,
+        expectedPrefixDigest: session.prefixDigest, lines: [{ role: "user", content: "a turn after the yes" }],
+      });
+    });
+
+    const { reason } = refusal(await b.run(id, { targetCwd: b.target }));
+
+    expect(b.questions).toHaveLength(1);
+    expect(reason).toBe("changed-during-download");
+    expect(b.sessionDirs()).toEqual([]);
   });
 
   test("another repository, confirmed: the session is created and the summary records both repositories and the time", async () => {
@@ -870,6 +914,28 @@ describe("the recorded model and this machine", () => {
       expect(result.session).toMatchObject({ provider: "fixture-provider", model: "fixture-model" });
       expect(result.modelUnavailable).toBeUndefined();
       expect(result.session.restoredFrom?.modelUnavailable).toBeUndefined();
+    }
+  });
+
+  test("the placeholder of a withheld value is no recorded model: nothing is adopted, nothing is asked, and no line names it", async () => {
+    const pairs = [
+      { provider: WITHHELD_MODEL_FIELD, model: WITHHELD_MODEL_FIELD },
+      { provider: "fixture-provider", model: WITHHELD_MODEL_FIELD },
+      { provider: WITHHELD_MODEL_FIELD, model: "fixture-model" },
+    ];
+    for (const pair of pairs) {
+      const id = await seed(pair);
+      const b = bench();
+      let asked = 0;
+
+      const result = restored(await b.run(id, { isModelConfigured: () => { asked += 1; return false; } }));
+
+      expect({ pair, asked }).toEqual({ pair, asked: 0 });
+      expect(result.modelUnavailable).toBeUndefined();
+      expect(result.session.provider).toBeUndefined();
+      expect(result.session.model).toBeUndefined();
+      expect(result.session.restoredFrom?.modelUnavailable).toBeUndefined();
+      expect(JSON.stringify(listSessions(b.source, b.ws.dataDir))).not.toContain(WITHHELD_MODEL_FIELD);
     }
   });
 

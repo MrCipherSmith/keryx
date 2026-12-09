@@ -33,9 +33,11 @@ import {
   type HubConnection,
   type HubSessionRow,
 } from "../session/sync/hub-library";
-import { restoreHubSession, type RecordedAndCurrent, type RepositoryComparison, type RepositoryMismatchQuestion, type RestoredHubSession } from "../session/sync/restore";
+import { modelUnavailableLine, restoreHubSession, type RecordedAndCurrent, type RepositoryComparison, type RepositoryMismatchQuestion, type RestoredHubSession } from "../session/sync/restore";
 import { hubBindingResolver, type SessionSyncBindingResolver } from "../session/sync/sender";
 import { readInstallationId } from "../session/sync/state";
+import type { SessionRecordedModel } from "../session/store";
+import { hubRestoreModelCheck } from "./hub-restore-model";
 
 export interface SessionsHubDeps {
   cwd?: string;
@@ -60,6 +62,11 @@ export interface SessionsHubDeps {
   listPageSize?: number;
   /** Most pages of the listing read before it is cut (tests use a small one). */
   listMaxPages?: number;
+  /**
+   * Whether this machine can run the model a pulled session was recorded with (`hubRestoreModelCheck`). When not
+   * given, the shell's check runs, unless `env` was handed in: a caller with its own environment brings its own check.
+   */
+  isModelConfigured?: (recorded: SessionRecordedModel) => boolean | Promise<boolean>;
 }
 
 /** Why a command ended without doing what was asked; `reason` is stable, `message` is for a person. */
@@ -337,6 +344,7 @@ function printRestored(io: Io, restored: RestoredHubSession, hubSessionId: strin
           schemaVersion: 1, hubSessionId, sessionId: session.id, shortId: short, title: session.title, project: session.projectPath,
           contextLines: restored.contextLines, archiveLines: restored.archiveLines, withheldOutputs: restored.withheldOutputs,
           repositoryMismatchConfirmed: confirmed, comparison: comparisonJson(restored.comparison), resume,
+          ...(restored.modelUnavailable !== undefined ? { modelUnavailable: restored.modelUnavailable } : {}),
         },
         null,
         2,
@@ -353,6 +361,7 @@ function printRestored(io: Io, restored: RestoredHubSession, hubSessionId: strin
   if (origin !== undefined) io.write(`  origin:     ${safe(origin.originMachineLabel)} (${safe(origin.originProjectPath)})`);
   for (const line of comparisonLines(restored.comparison)) io.write(line);
   if (confirmed) io.write("You confirmed the restore into a different repository; the session records it with the time.");
+  if (restored.modelUnavailable !== undefined) io.write(safe(modelUnavailableLine(restored.modelUnavailable)));
   io.write("A pulled session is a new local session: it has no slate and no rewind data, and its first turn carries a note naming where it came from.");
   io.write(targetGiven ? `Continue it in ${safe(session.projectPath)}: ${resume}` : `Continue it with: ${resume}`);
 }
@@ -379,6 +388,7 @@ export async function sessionsPullCommand(args: readonly string[], deps: Session
   const { hubSessionId } = resolved;
 
   let needsYes = false;
+  const isModelConfigured = deps.isModelConfigured ?? (deps.env === undefined ? hubRestoreModelCheck() : undefined);
   const result = await restoreHubSession({
     hubSessionId,
     sourceCwd: io.cwd,
@@ -390,6 +400,7 @@ export async function sessionsPullCommand(args: readonly string[], deps: Session
     ...(deps.timeoutSignal !== undefined ? { timeoutSignal: deps.timeoutSignal } : {}),
     now: io.now,
     collectGitState: io.collectGitState,
+    ...(isModelConfigured !== undefined ? { isModelConfigured } : {}),
     confirmRepositoryMismatch: async (question) => {
       if (parsed.yes) return true;
       if (io.isTerminal) return io.confirm(mismatchQuestion(question));

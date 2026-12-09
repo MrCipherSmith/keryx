@@ -471,6 +471,9 @@ import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showCompos
 import { mountFilterList } from "./filter-list";
 import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
 import { chooseSessionWithHub } from "./hub-session-switch";
+import { shellTurnOrigin } from "./hub-turn-origin";
+import type { LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
+import { hubRestoreModelCheck } from "../commands/hub-restore-model";
 import { mountSessionSwitcherList } from "./session-switcher-list";
 import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
 import { createShellChrome, createShellRenderer, selectThemeColors, SIDEBAR_TEXT_WIDTH, type ShellChrome } from "./shell-chrome";
@@ -7478,7 +7481,8 @@ export async function launchTuiAgentShell(opts: {
       permissionMode: () => "ask",
       mcpGrantsApply: () => false,
     };
-    let hubTurn: { token: ForegroundOperationToken; id: string; preview: string } | undefined;
+    // `origin`: what started the turn, for a Hub that asks (`shellTurnOrigin`).
+    let hubTurn: { token: ForegroundOperationToken; id: string; preview: string; origin: LiveShellTurnOrigin } | undefined;
     const currentHubTurn = (): string | undefined =>
       hubTurn !== undefined && foregroundOperation.accepts(hubTurn.token) ? hubTurn.id : undefined;
 
@@ -7671,6 +7675,7 @@ export async function launchTuiAgentShell(opts: {
         guard: chrome.withOverlay,
         askRepositoryMismatch: async (question) =>
           (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
+        isModelConfigured: hubRestoreModelCheck(),
         focusComposer: () => { input.focus(); },
         notify: (text) => { io.onSystem?.(text); },
       });
@@ -11209,7 +11214,10 @@ export async function launchTuiAgentShell(opts: {
       sessions.clear();
       deps.resetSubagentBudget?.();
       const operation = foregroundOperation.begin();
-      const sharedTurn = { token: operation, id: crypto.randomUUID(), preview: "" };
+      const sharedTurn = {
+        token: operation, id: crypto.randomUUID(), preview: "",
+        origin: shellTurnOrigin({ origin, source, agentShaped }),
+      };
       hubTurn = sharedTurn;
       // Flow 376: a turn that came from Telegram has its reply, its approvals and its run
       // time limit handled by the bridge; every other turn resets that state.
@@ -11959,6 +11967,7 @@ export async function launchTuiAgentShell(opts: {
           preview: () => currentHubTurn() !== undefined && !foregroundOperation.signal.aborted ? hubTurn?.preview : undefined,
           isBusy: hubShellBusy,
           turnId: currentHubTurn,
+          turnOrigin: () => (currentHubTurn() !== undefined ? hubTurn?.origin : undefined),
           submit: (text) => {
             if (destroyed || sessionTransferInProgress || !sessionLease.canPersist()) return false;
             runLine(text, "operator", "hub");

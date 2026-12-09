@@ -33,7 +33,7 @@
 // git state collector and the question to the person.
 
 import { resolveProjectRoot } from "../paths";
-import { listSessions, type SessionRecordedModel } from "../store";
+import { createSession, listSessions, persistHistory, type SessionRecordedModel } from "../store";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import { connectHubLibrary, describeHubFailure, listHubSessions, type HubConnection, type HubConnectionRefusal, type HubFailureReason, type HubSessionRow } from "./hub-library";
@@ -145,6 +145,12 @@ const NO_ANSWER = (milliseconds: number): string =>
 const LIST_FAILED = "The sessions on the Hub could not be listed. Run `keryx sessions list --hub` to see why.";
 const LIST_CANCELLED = "The list was closed before the Hub answered.";
 
+/** `check`, ended by `signal` (a throw: the restore keeps the recorded model). */
+function stoppable(check: NonNullable<RestoreHubSessionInput["isModelConfigured"]>, signal: AbortSignal | undefined): NonNullable<RestoreHubSessionInput["isModelConfigured"]> {
+  if (signal === undefined) return check;
+  return (recorded) => unlessStopped(Promise.resolve().then(() => check(recorded)), signal);
+}
+
 /**
  * The answer of `work`, or a throw of the signal's reason as soon as `signal` is aborted, whichever comes first.
  * Work that lost is left to end by itself, and what it then answers or throws is dropped.
@@ -252,6 +258,8 @@ export interface RestoreFromPickerInput extends HubPickerCheckout {
    * (`RestoreHubSessionInput.isModelConfigured`). Without it the recorded pair is adopted as it is.
    */
   isModelConfigured?: RestoreHubSessionInput["isModelConfigured"];
+  /** The store's write path; the real one when not given. A test passes one that stops the caller mid-write. */
+  store?: NonNullable<RestoreHubSessionInput["store"]>;
 }
 
 export type RestoreFromPickerRefusalReason = Exclude<RestoreRefusalReason, "repository-mismatch-declined"> | "cancelled" | "failed";
@@ -290,6 +298,7 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
   if (stopped()) return RESTORE_CANCELLED;
   const requestSignal = input.timeoutSignal ?? ((milliseconds: number) => AbortSignal.timeout(milliseconds));
   const collectGitState = input.collectGitState ?? collectCheckoutGitState;
+  const store = input.store ?? { createSession, persistHistory };
   try {
     const result = await restoreHubSession({
       hubSessionId: input.hubSessionId,
@@ -303,9 +312,8 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
         ? { timeoutSignal: (milliseconds: number) => AbortSignal.any([requestSignal(milliseconds), signal]) }
         : input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
       now: input.now ?? (() => new Date()),
-      // The git state is read after the download and before the session is written: the last point where a
-      // stop can still keep the session from being created. A stop does not wait for git: the collector is
-      // handed the signal to end its processes, and the restore goes on without its answer.
+      // A stop does not wait for git: the collector is handed the signal to end its processes, and the
+      // restore goes on without its answer.
       collectGitState: async (projectPath) => {
         if (signal === undefined) return collectGitState(projectPath);
         signal.throwIfAborted();
@@ -313,8 +321,16 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
         signal.throwIfAborted();
         return state;
       },
+      // Checked last, right before the first byte is written: a stop that lands while the history is read or
+      // converted still keeps the session from being created. The restore answers the throw as `write-failed`
+      // with nothing kept, which reads as cancelled below.
+      ...(signal !== undefined
+        ? { store: { createSession: (options: Parameters<typeof createSession>[0]) => { signal.throwIfAborted(); return store.createSession(options); }, persistHistory: store.persistHistory } }
+        : input.store !== undefined ? { store } : {}),
       confirmRepositoryMismatch: input.confirmRepositoryMismatch,
-      ...(input.isModelConfigured !== undefined ? { isModelConfigured: input.isModelConfigured } : {}),
+      // The check does not hold the restore past the caller's stop: a stopped check is "cannot tell", and the
+      // stop is then answered at the write.
+      ...(input.isModelConfigured !== undefined ? { isModelConfigured: stoppable(input.isModelConfigured, signal) } : {}),
     });
     // A session written before the stop exists, and is answered as what it is.
     if (stopped() && result.kind !== "restored") return RESTORE_CANCELLED;
