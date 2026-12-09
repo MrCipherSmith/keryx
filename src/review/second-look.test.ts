@@ -11,7 +11,7 @@ import { reviewCommand } from "../commands/review";
 import { secondLookSource } from "../commands/review-slice";
 import { deltaRoundCut, renumberSlices } from "./round-cut";
 import { emptyRangeWarning, findPreviousRound, resolveBase, subtractHunks, defaultGitRunner, weakReasons, type PriorRoundDeps, type RoundCandidate } from "./prior-round";
-import { previousRoundFacts, type RoundRecord } from "./round-record";
+import { operatorSkippedReviewers, previousRoundFacts, type RoundRecord } from "./round-record";
 import { estimateRound } from "./estimate";
 import { fixSliceRoles, partitionRegionsBySecondLook, secondLookClaimBacked, splitCounts, tagSecondLookSlices } from "./round-split";
 import { narrowedSlices } from "./routing-check";
@@ -45,6 +45,29 @@ describe("previousRoundFacts", () => {
     expect(previousRoundFacts({ scopeReviewed: true, dispatch: { notRun: ["Not run: mutation (light round)"] } }, undefined).weak).toEqual([]);
     expect(previousRoundFacts({ scopeReviewed: true, dispatch: { notRun: ["Not run: review-logic — timeout"] } }, undefined).weak[0]).toContain("Not run");
     expect(previousRoundFacts(undefined, { mergeBase: "abc1234" }).mergeBase).toBe("abc1234");
+  });
+
+  test("a reviewer the operator left out for the reviewed head is a decision, not a weakness; any other skip still is", () => {
+    const head = "a".repeat(40);
+    const research = { scopeReviewed: true, dispatch: { skipped: [{ reviewer: "review-pr-contract", reason: "no paired pull request" }], notRun: ["Not run: review-pr-contract — no paired pull request", "Not run: review-logic — timeout"] } };
+    const decision = (over: Record<string, unknown> = {}, subject: Record<string, unknown> = {}) =>
+      ({ schemaVersion: 1, decisions: [{ kind: "reviewer-override", confirmedVia: "desktop-card", quote: "yes", reason: "r", at: "2026-12-09T00:00:00.000Z", ...over, subject: { head, items: ["review-pr-contract"], ...subject } }] });
+
+    const decided = operatorSkippedReviewers(decision(), head);
+    expect([...decided]).toEqual(["review-pr-contract"]);
+    expect(previousRoundFacts(research, undefined, decided).weak).toEqual(['1 "Not run" line(s): Not run: review-logic — timeout']);
+    expect(previousRoundFacts(research, undefined).weak).toHaveLength(2);
+
+    // Another head, no head, no confirmation channel, another kind of decision, or no reviewed head: nobody is named.
+    expect(operatorSkippedReviewers(decision({}, { head: "b".repeat(40) }), head).size).toBe(0);
+    expect(operatorSkippedReviewers(decision({}, { head: undefined }), head).size).toBe(0);
+    expect(operatorSkippedReviewers(decision({ confirmedVia: "" }), head).size).toBe(0);
+    expect(operatorSkippedReviewers(decision({ kind: "mutation-waiver" }), head).size).toBe(0);
+    expect(operatorSkippedReviewers(decision(), null).size).toBe(0);
+    expect(operatorSkippedReviewers(undefined, head).size).toBe(0);
+    // A decision names only the reviewers it was shown: another skipped reviewer keeps the round weak.
+    const wider = { scopeReviewed: true, dispatch: { skipped: [{ reviewer: "review-pr-contract", reason: "x" }, { reviewer: "review-security-code", reason: "y" }] } };
+    expect(previousRoundFacts(wider, undefined, decided).weak).toEqual(["required reviewers skipped (review-security-code)"]);
   });
 });
 
@@ -116,6 +139,25 @@ describe("a delta round's second look, on a throwaway repository", () => {
     expect(second.map((h) => h.file).sort()).toEqual(["src/a/a.ts", "src/c/c.ts"]);
     expect(second.find((h) => h.file === "src/a/a.ts")).toMatchObject({ startLine: 10, endLine: 10 });
     expect(round.weakPrevious).toBeUndefined();
+  });
+
+  test("a reviewer skipped by the operator's recorded decision keeps the update round a delta; the same skip without the decision widens it", async () => {
+    const skipped = { version: 1, scopeReviewed: true, rawReconciled: true, obligations: [], dispatch: { runs: [], skipped: [{ reviewer: "review-pr-contract", reason: "no paired pull request" }], notRun: ["Not run: review-pr-contract — no paired pull request"] } };
+    const decisions = (at: string) => ({ schemaVersion: 1, decisions: [{ kind: "reviewer-override", quote: "yes", reason: "r", confirmedVia: "desktop-card", at: "2026-12-09T00:00:00.000Z", subject: { head: at, items: ["review-pr-contract"] } }] });
+
+    writePackage("r1", { ...GOOD_LEDGER, "research.json": skipped, "operator-decisions.json": decisions(reviewed) });
+    const decided = (await findPreviousRound(TARGET, head, { cwd: root, github: offline, registry: [] })).round;
+    expect(decided.weakPrevious).toBeUndefined();
+    expect(decided.newHunks.map((h) => [h.file, h.startLine, h.endLine])).toEqual([["src/a/a.ts", 190, 190]]);
+    expect((decided.secondLookHunks ?? []).map((h) => h.file).sort()).toEqual(["src/a/a.ts", "src/c/c.ts"]);
+
+    // The agent's own skip, or a decision taken for another head, is still a weaker round.
+    for (const extra of [{}, { "operator-decisions.json": decisions(base) }]) {
+      writePackage("r1", { ...GOOD_LEDGER, "research.json": skipped, "operator-decisions.json": { schemaVersion: 1, decisions: [] }, ...extra });
+      const { round } = await findPreviousRound(TARGET, head, { cwd: root, github: offline, registry: [] });
+      expect(round.weakPrevious).toContain("required reviewers skipped (review-pr-contract)");
+      expect(round.newHunks.map((h) => h.file).sort()).toEqual(["src/a/a.ts", "src/a/a.ts", "src/c/c.ts"]);
+    }
   });
 
   test("a weak previous round (uncovered slices in its ledger): the unchanged code is new, and round.json says why", async () => {

@@ -352,21 +352,47 @@ export type SliceKind = "fix" | "new" | "second-look";
  * What a finished package says about how thoroughly it read its scope: the reasons it was weak (none: no evidence of
  * weakness) and the merge-base its round.json recorded. A package with no ledger dispatch block, or whose ledger does not
  * say scopeReviewed, proves no coverage and counts as weak (the second look is cheap; trusting an unproven round is not).
+ *
+ * `decided` names the reviewers the operator left out on purpose ({@link operatorSkippedReviewers}). Their skip and its
+ * "Not run" line are a recorded decision about the round's reviewer set, not a gap in it: counting them as weakness made
+ * the update round of a pull request re-read the whole range as new code because of a choice the operator had confirmed.
  */
-export function previousRoundFacts(research: unknown, round: unknown): { weak: string[]; mergeBase: string | null | undefined } {
+export function previousRoundFacts(research: unknown, round: unknown, decided: ReadonlySet<string> = new Set()): { weak: string[]; mergeBase: string | null | undefined } {
   const weak: string[] = [];
   const ledger = record(research);
   const dispatch = record(ledger?.dispatch);
   if (dispatch === undefined) weak.push("no ledger dispatch block: nothing shows the round's coverage");
   else if (ledger?.scopeReviewed !== true) weak.push("coverage incomplete or unproven (the ledger's scopeReviewed is not true: uncovered slices or unfinished reviewers)");
   if (dispatch !== undefined) {
-    const skipped = Array.isArray(dispatch.skipped) ? dispatch.skipped.map((entry) => record(entry)?.reviewer).filter((name): name is string => typeof name === "string") : [];
+    const skipped = (Array.isArray(dispatch.skipped) ? dispatch.skipped.map((entry) => record(entry)?.reviewer).filter((name): name is string => typeof name === "string") : [])
+      .filter((name) => !decided.has(name.trim()));
     if (skipped.length > 0) weak.push(`required reviewers skipped (${skipped.join(", ")})`);
-    const notRun = (Array.isArray(dispatch.notRun) ? dispatch.notRun : []).filter((line): line is string => typeof line === "string" && !/^Not run: mutation \(light round\)/.test(line));
+    const notRun = (Array.isArray(dispatch.notRun) ? dispatch.notRun : []).filter((line): line is string => typeof line === "string" && !/^Not run: mutation \(light round\)/.test(line))
+      .filter((line) => ![...decided].some((name) => line.startsWith(`Not run: ${name} `)));
     if (notRun.length > 0) weak.push(`${notRun.length} "Not run" line(s): ${notRun.slice(0, 2).join("; ")}`);
   }
   const base = record(round)?.mergeBase;
   return { weak, mergeBase: typeof base === "string" ? base : base === null ? null : undefined };
+}
+
+/**
+ * The reviewers an operator decision left out of a round: every `reviewer-override` record of the package's
+ * operator-decisions.json that was confirmed by the operator (a card, a terminal, a host question) for the head the
+ * package reviewed. A record for another head, without a head, or without a confirmation channel names nobody. Read
+ * from a package directory on this machine only: a package from the branch's own history could have written it itself.
+ */
+export function operatorSkippedReviewers(decisions: unknown, reviewedHead: string | null): Set<string> {
+  const names = new Set<string>();
+  const list = record(decisions)?.decisions;
+  if (reviewedHead === null || !Array.isArray(list)) return names;
+  for (const entry of list) {
+    const decision = record(entry);
+    const subject = record(decision?.subject);
+    if (decision?.kind !== "reviewer-override" || typeof decision.confirmedVia !== "string" || decision.confirmedVia.trim() === "") continue;
+    if (typeof subject?.head !== "string" || subject.head.toLowerCase() !== reviewedHead.toLowerCase() || !Array.isArray(subject.items)) continue;
+    for (const item of subject.items) if (typeof item === "string" && item.trim() !== "") names.add(item.trim());
+  }
+  return names;
 }
 
 /** The package's prior_findings.json, or [] when it has none or it is unreadable. */

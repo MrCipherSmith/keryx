@@ -323,6 +323,15 @@ function tallyVerdictFindings(loose: readonly Loose[], decisions: readonly Premi
   return { counts, open, minors, info, held, verified, unverified, refuted, dismissed, resolved };
 }
 
+/**
+ * Each ingested finding as the verdict classifies it, in the records' order: the finding and whether it counts (`kept`),
+ * waits on the operator (`held`), or is out (`refuted`, `dismissed`, `resolved`). The same rule as
+ * {@link ingestedFindingCounts}, per finding, for a reader that lists the findings and does not only count them.
+ */
+export function classifyIngestedFindings(records: readonly Record<string, unknown>[]): Array<ReturnType<typeof classify>> {
+  return records.map((record, index) => classify({ record, index, fallbackReviewer: "review-orchestrator" }, []));
+}
+
 /** Historical imports classify only the normalized records they have read from the project artifact. */
 export function ingestedFindingCounts(records: readonly Record<string, unknown>[]) {
   return tallyVerdictFindings(records.map((record, index) => ({ record, index, fallbackReviewer: "review-orchestrator" })), []).counts;

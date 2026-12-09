@@ -125,3 +125,25 @@ test("an update round's state open reopens a closed Review; a start does not", (
   expect(reviewStateOpenCommand({ key, revision, sessionId: "s1" })).not.toContain("--reopen");
   expect(reviewStartTurn({ key, revision, sessionId: "s1", reopen: true })).toContain("--reopen");
 });
+
+test("an update round's turn says it updates the same Review as a delta from the reviewed head; a start says nothing of it", () => {
+  const reviewed = "c".repeat(40);
+  const text = reviewStartTurn({ key, revision, sessionId: "s1", options, reopen: true, updateFrom: reviewed });
+  const lines = text.split("\n");
+  expect(lines).toHaveLength(6);
+  expect(lines[4]).toMatch(/^Launch settings: /);
+  const rule = lines[5]!;
+  expect(rule).toMatch(/^Update: /);
+  expect(rule).toContain(`the Review that read ${reviewed}`);
+  expect(rule).toContain(`keryx review plan --target ${url} --head ${revision.headSha}`);
+  expect(rule).toContain("never `--target branch`, never `--no-prior-round`");
+  expect(rule).toContain("fixed since the last round, still open, new");
+  // The receipt still reads the launch, and the rule is not shown as the user's request.
+  expect(reviewLaunchReceipt(text)).toMatchObject({ pr: "Org/Project #12", headSha: revision.headSha, request: "" });
+  const asked = reviewStartTurn({ key, revision, sessionId: "s1", options, updateFrom: reviewed, request: "look at the store\nand the form" });
+  expect(reviewLaunchReceipt(asked)?.request).toBe("look at the store\nand the form");
+
+  expect(reviewStartTurn({ key, revision, sessionId: "s1", options })).not.toContain("Update: ");
+  // The same head is not an update: there is no delta to plan.
+  expect(reviewStartTurn({ key, revision, sessionId: "s1", options, updateFrom: revision.headSha })).not.toContain("Update: ");
+});

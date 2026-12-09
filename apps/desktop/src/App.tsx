@@ -802,7 +802,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const launchingReviews = useRef(new Map<string, string | null>());
   const [sessionReviewLaunch, noteSessionReviewLaunch] = useState(0);
   const startSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions, owner?: string, prompt?: string,
-    update?: Pick<UpdateRoundTurn, "mode" | "reopen">): Promise<DeskRunSnapshot> => {
+    update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead">): Promise<DeskRunSnapshot> => {
     assertSessionReviewBudget(options);
     if (options?.maxMinutes && !acp.current.supportsReviewDeadline) {
       throw new Error(reviewDeadlineUpgrade(host));
@@ -834,7 +834,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       const deadline = options?.maxMinutes ? Date.now() + options.maxMinutes * 60_000 : undefined;
       const sessionId = await sendReviewTurn(acp.current, target, id => {
         checkAccount();
-        return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }) });
+        return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }), ...(update?.reviewedHead && { updateFrom: update.reviewedHead }) });
       }, deadline,
         { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options);
       // The prompt was accepted. Update the board before a slower status read or a tab switch.
