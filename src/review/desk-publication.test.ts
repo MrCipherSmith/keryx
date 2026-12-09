@@ -814,6 +814,40 @@ async function sessionAttempt(reviewId: string) {
   }
 }
 
+test("a package that takes the name of a removed one leaves the earlier finished attempt alone", async () => {
+  // Round 1 of a pull request: finished, registered, waiting for a publication decision.
+  const first = await sessionAttempt("freed-name");
+  const before = new DeskRunStore();
+  const finished = before.byId(first.id)!.run;
+  before.close();
+  expect(finished.result?.report).toBeTruthy();
+  // Its package directory is removed (another session cleaned up by name), and the next round, on a new head, opens a
+  // package under the freed name. With the earlier package gone it is round 1 again.
+  rmSync(first.pkg, { recursive: true, force: true });
+  cpSync(path.join(directory, "package"), first.pkg, { recursive: true });
+  const manifest = JSON.parse(readFileSync(path.join(first.pkg, "manifest.json"), "utf8"));
+  const nextHead = "c".repeat(40);
+  json(path.join(first.pkg, "manifest.json"), { ...manifest, reviewId: "freed-name", target: { ...manifest.target, head: nextHead } });
+  writeFileSync(path.join(first.pkg, "report.md"), "# Managed Review Report\n\nNo reviewer findings recorded yet.\n");
+  const sessionId = "22222222-2222-4222-8222-222222222222";
+  const register = () => registerSessionPackage({ cwd: project, packageDir: first.pkg, sessionId, resolveKey: async () => key });
+  const draft = await register();
+  if (!("record" in draft)) throw new Error(draft.skipped);
+  expect(draft.record.attemptId).not.toBe(first.id);
+  const store = new DeskRunStore();
+  try {
+    // The finished attempt is what it was: its range, its report, its copied package.
+    expect(store.byId(first.id)?.run).toMatchObject({ state: finished.state, headSha: finished.headSha, result: { report: finished.result!.report } });
+    expect(existsSync(path.join(first.directory, "package", "report.md"))).toBe(true);
+    expect(readFileSync(path.join(first.directory, "package", "report.md"), "utf8")).not.toContain("No reviewer findings recorded yet.");
+    expect(store.byId(draft.record.attemptId)?.run).toMatchObject({ source: "session", sessionId, state: "running", headSha: nextHead });
+  } finally {
+    store.close();
+  }
+  // Registering the new package again refreshes its own attempt.
+  expect(await register()).toEqual({ record: draft.record });
+});
+
 test("a session draft is visible while running, releases the worker slot, and reconciles after ingest", async () => {
   const pkg = path.join(project, ".metaproject", "reviews", "session-draft");
   cpSync(path.join(directory, "package"), pkg, { recursive: true });

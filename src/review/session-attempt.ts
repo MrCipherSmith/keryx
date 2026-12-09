@@ -29,9 +29,14 @@ const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 export type SessionAttemptRecord = { attemptId: string; repositoryId: string; viewer: string; number: number };
 
-/** The Attempt id of one round of one session package for one account: the same package registers as the same Attempt. */
-export function sessionAttemptId(key: DeskRunKey, reviewId: string, round: number): string {
-  const digest = createHash("sha256").update(JSON.stringify(["session", key.repositoryId, key.viewer.toLowerCase(), key.number, reviewId, round]))
+/**
+ * The Attempt id of one round of one session package for one account: the same package registers as the same Attempt.
+ * `head` is given only for a package that reuses the id and round of an Attempt finished on another commit (see
+ * `register`); an id made without it is the one every package registered before that rule has.
+ */
+export function sessionAttemptId(key: DeskRunKey, reviewId: string, round: number, head?: string): string {
+  const digest = createHash("sha256").update(JSON.stringify(["session", key.repositoryId, key.viewer.toLowerCase(), key.number, reviewId, round,
+    ...(head === undefined ? [] : [head.toLowerCase()])]))
     .digest("hex").slice(0, 32);
   // A version-4-shaped UUID: Desktop accepts only UUIDs as attempt ids.
   return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
@@ -122,7 +127,13 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
     return { skipped: "the package belongs to a different GitHub account or repository" };
   }
   const round = readRoundNumber(input.packageDir) ?? 1;
-  const id = sessionAttemptId(key, manifest.reviewId, round);
+  const plain = sessionAttemptId(key, manifest.reviewId, round);
+  // A package directory that was removed frees its name, and the next round of the pull request can take it: the same
+  // review id, and round 1 again because the earlier package is gone. That is another review, on another commit. The
+  // Attempt that finished on the earlier commit keeps its row, its report and its publication; this package gets an
+  // id of its own, the same one on every later registration.
+  const held = store.byId(plain)?.run;
+  const id = held?.result && held.headSha.toLowerCase() !== headSha.toLowerCase() ? sessionAttemptId(key, manifest.reviewId, round, headSha) : plain;
   // `review start --target <pr>` without --base records the base branch (`origin/main`): the PR's base commit at the first
   // registration stands in, and later registrations keep it, so a retargeted PR never re-pins a base nobody reviewed.
   const recorded = manifest.target.base ?? "";

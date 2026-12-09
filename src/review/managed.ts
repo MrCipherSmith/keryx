@@ -3125,10 +3125,25 @@ ${findings
 `;
 }
 
+/**
+ * A pull request URL names its package by repository and number: `<owner>-<repo>-pr-<n>`, the repository cut so the
+ * number always fits. The slug of the whole URL is cut at 40 characters, which for a long repository name fell before
+ * the number: every pull request of that repository then asked for the same directory on the same day, told apart only
+ * by `-r02`, `-r03`, and by nothing at all across two checkouts of the repository. A session that removed "its" package
+ * by that name removed another pull request's finished round, and the next round took the freed name and with it the
+ * earlier round's Desktop attempt.
+ */
+function pullRequestSlug(ref: string): string | undefined {
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/i.exec(ref.trim());
+  if (!match) return undefined;
+  const number = `-pr-${match[2]}`;
+  return `${slugify(match[1]!).slice(0, Math.max(1, 40 - number.length)).replace(/-$/, "")}${number}`;
+}
+
 function defaultReviewId(mode: ManagedReviewMode, kind: string, ref: string, at: string): string {
   const date = at.slice(0, 10);
   const normalizedRef = ref.replace(/^https?:\/\//, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `${date}-${mode === "attach-review" ? kind : mode}-${slugify(normalizedRef || kind)}`;
+  return `${date}-${mode === "attach-review" ? kind : mode}-${pullRequestSlug(ref) ?? slugify(normalizedRef || kind)}`;
 }
 
 /**
