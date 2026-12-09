@@ -469,6 +469,50 @@ test("a list the Hub cut short, and rows this app could not read, are said under
   expect(host.querySelector(".hub-sessions-more")).toBeNull();
 });
 
+test("the notes are said without rows too: every listed session unreadable, and a cut list whose rows are all local", async () => {
+  const more = (): string[] => Array.from(host.querySelectorAll(".hub-sessions-more")).map((e) => e.textContent ?? "");
+  const k = keryx();
+  await draw(k);
+  await k.sent[0]!.answer({ sessions: [{ id: "unreadable" }, { id: "another" }] });
+  expect(line()).toBe("No sessions on the Hub");
+  expect(more()).toEqual(["2 sessions on the Hub could not be read by this version of the app."]);
+
+  await draw(null);
+  await drawLoaded([], { localIds: ["local-1"] });
+  const cut = keryx();
+  await draw(cut, { localIds: ["local-1"] });
+  await cut.sent[0]!.answer({ sessions: [row("mine", { fromThisInstallation: true, localSessionId: "local-1" })], truncated: true });
+  expect(rowTitles()).toEqual([]);
+  expect(line()).toBe("No other sessions on the Hub");
+  expect(more()).toEqual(["The Hub holds more sessions than are listed here. See them all with keryx sessions list --hub."]);
+  // Folded, the group is its heading alone.
+  await draw(cut, { localIds: ["local-1"], folded: true });
+  expect(more()).toEqual([]);
+});
+
+test("a project connected to a Team Hub while the window was away gets its group when the window takes focus again", async () => {
+  const notConnected = { unavailable: { reason: "not-connected", message: "This checkout is not connected to a Team Hub." } };
+  const focus = (): Promise<void> => act(async () => { window.dispatchEvent(new Event("focus")); });
+  const k = keryx();
+  await draw(k);
+  await k.sent[0]!.answer(notConnected);
+  expect(group()).toBeNull();
+  await focus();
+  expect(k.lists()).toHaveLength(2);
+  // Asked quietly: no group and no loading line while the answer is awaited, and none for the same answer.
+  expect(group()).toBeNull();
+  await focus();
+  expect(k.lists()).toHaveLength(2);
+  await k.lists()[1]!.answer(notConnected);
+  expect(group()).toBeNull();
+  await focus();
+  await k.lists()[2]!.answer({ sessions: [row("a")] });
+  expect(rowTitles()).toEqual(["Title a"]);
+  // A list that is shown is not asked for again by a focus.
+  await focus();
+  expect(k.lists()).toHaveLength(3);
+});
+
 test("the search narrows the rows by title, owner or machine; a group with no match is not drawn", async () => {
   const k = await drawLoaded([row("a", { title: "Parser rewrite" }), row("b", { ownerLabel: "Parsival" }), row("c", { machineLabel: "build-box" })]);
   await draw(k, { query: "PARS" });

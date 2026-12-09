@@ -170,6 +170,53 @@ describe("load", () => {
     expect(c.sent).toHaveLength(1);
   });
 
+  test("recheck asks again only for a project found not connected, one request at a time, and draws only a changed answer", async () => {
+    const notConnected = { unavailable: { reason: "not-connected", message: "Not connected." } };
+    const w = world();
+    const c = connection();
+    // Nothing held, a list being read, and a list that is shown: nothing is asked.
+    await w.hub.recheck();
+    const done = w.hub.load(c.connection, "/work/here");
+    await w.hub.recheck();
+    expect(c.sent).toHaveLength(1);
+    c.sent[0]!.answer(notConnected);
+    await done;
+
+    const before = w.states.length;
+    const first = w.hub.recheck();
+    void w.hub.recheck();
+    expect(c.sent.map((s) => s.params)).toEqual([{ cwd: "/work/here" }, { cwd: "/work/here" }]);
+    c.sent[1]!.answer(notConnected);
+    await first;
+    // The same answer, and a request that failed, change nothing on screen.
+    const failed = w.hub.recheck();
+    c.sent[2]!.fail(new Error("keryx is not running"));
+    await failed;
+    expect(w.states).toHaveLength(before);
+    expect(w.hub.state.status).toBe("hidden");
+
+    const connected = w.hub.recheck();
+    c.sent[3]!.answer({ sessions: [row("a")] });
+    await connected;
+    expect(w.hub.state).toMatchObject({ status: "loaded", rows: [{ id: "a" }] });
+    await w.hub.recheck();
+    expect(c.sent).toHaveLength(4);
+
+    // An answer for the project before is dropped.
+    const other = connection();
+    const loading = w.hub.load(other.connection, "/work/one");
+    other.sent[0]!.answer(notConnected);
+    await loading;
+    const late = w.hub.recheck();
+    const next = w.hub.load(other.connection, "/work/two");
+    other.sent[1]!.answer({ sessions: [row("late")] });
+    await late;
+    expect(w.hub.state.status).toBe("loading");
+    other.sent[2]!.answer({ sessions: [] });
+    await next;
+    expect(w.hub.state.status).toBe("empty");
+  });
+
   test("the answer says when the Hub holds more than it lists; without the field it does not", async () => {
     const w = world();
     const c = connection();

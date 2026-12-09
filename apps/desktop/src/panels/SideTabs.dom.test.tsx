@@ -329,14 +329,40 @@ test("FRONTEND-W13-001: a restore from the Hub asks its repository question with
   expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: true });
   await act(async () => { sent[2]!.answer({ sessionId: "restored-local" }); await pulled; });
   expect(opened).toEqual(["restored-local"]);
-  // A remote conversation has no Hub restore: its view draws no question.
-  let other: Promise<void> = Promise.resolve();
-  await act(async () => { other = store.pull({ ...hubRow, syncedAt: "2026-03-10T13:00:00.000Z" }); });
-  await act(async () => { sent[3]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } }); });
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+test("a remote host's window draws the From Hub group, so a row pulled there gets its question and the answer goes on with the restore", async () => {
+  const { HubSessions, HUB_SESSIONS, HUB_SESSION_PULL } = await import("../session/hubSessions");
+  const sent: { method: string; params: unknown; answer(value: unknown): void }[] = [];
+  const opened: string[] = [];
+  const store = new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); }, later: () => () => {} });
+  const request = <T,>(method: string, params?: unknown) => new Promise<T>((resolve) => { sent.push({ method, params, answer: (value) => resolve(value as T) }); });
+  store.point({ extensions: [HUB_SESSIONS, HUB_SESSION_PULL], request }, "/p");
+  await act(() => void prefs.setPrefs({ sessionSidebar: true }));
   await mount({ hubStore: store, host: "ssh-box" });
+  expect(document.querySelector('[aria-label="Remote conversation"]')).not.toBeNull();
+  // The sidebar's group asked for the list of this window's project.
+  expect(sent.map((s) => [s.method, s.params])).toEqual([[HUB_SESSIONS, { cwd: "/p" }]]);
+  await act(async () => {
+    sent[0]!.answer({ sessions: [{
+      id: "h1", title: "Recorded elsewhere", ownerLabel: "Owner", visibility: "private", machineLabel: "laptop", projectPath: "/work/repo",
+      syncedAt: "2026-03-10T12:00:00.000Z", git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: false }, lineCount: 4, fromThisInstallation: false,
+    }] });
+  });
+  const hubRowButton = document.querySelector<HTMLButtonElement>(".hub-session-item");
+  expect(hubRowButton?.textContent).toContain("Recorded elsewhere");
+  await click(hubRowButton!);
+  expect(sent[1]!.params).toEqual({ cwd: "/p", hubSessionId: "h1" });
+  await act(async () => { sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } }); });
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Restore into another repository?");
+  expect(dialog?.textContent).toContain("Recorded elsewhere");
+  await click(Array.from(dialog!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Restore here")!);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  await act(async () => { store.answer(false); await other; });
+  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: true });
+  await act(async () => { sent[2]!.answer({ sessionId: "restored-on-host" }); });
+  expect(opened).toEqual(["restored-on-host"]);
+  expect(document.querySelector('.hub-session-item[aria-busy="true"]')).toBeNull();
 });
 
 test("the session sync state is drawn in the title bar beside the Team Hub switch for a local conversation, and not for a remote host or a keryx without the extension", async () => {

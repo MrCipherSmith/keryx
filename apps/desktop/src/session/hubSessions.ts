@@ -229,6 +229,9 @@ export class HubSessions {
   private aimed: Target | null = null;
   /** How many groups are on screen. */
   private shown = 0;
+  /** The list held says the project has no Team Hub: `recheck` asks again, quietly. */
+  private unconnected = false;
+  private rechecking = false;
   /** The questions of the restores that wait for the person, oldest first; `state.question` is the first. */
   private readonly asking: Asked[] = [];
   /**
@@ -290,6 +293,7 @@ export class HubSessions {
     const generation = (this.generation += 1);
     // The questions of the list before this one are a no: nothing was created for them.
     for (const asked of this.asking.splice(0)) asked.resolve(false);
+    this.unconnected = false;
     if (connection === null || !supportsHubSessions(connection.extensions)) {
       this.target = null;
       this.set(HIDDEN);
@@ -305,9 +309,37 @@ export class HubSessions {
       list = { unavailable: { reason: "request-failed", message: `Could not read the sessions on the Hub: ${errMessage(error)}` } };
     }
     if (generation !== this.generation) return;
+    this.apply(list);
+  }
+
+  /**
+   * A project that had no Team Hub may have been connected since (`keryx hub connect`): asks again, without drawing
+   * anything unless the answer changed. keryx answers this from the checkout's own settings, so it is cheap; the
+   * group calls it when the window takes focus. Does nothing for a list in any other state.
+   */
+  async recheck(): Promise<void> {
+    const { target, generation } = this;
+    if (!this.unconnected || this.rechecking || target === null) return;
+    this.rechecking = true;
+    let list: ReadList;
+    try {
+      list = readList(await target.connection.request<unknown>(HUB_SESSIONS, { cwd: target.cwd }, hubSessionsTimeouts.listMs));
+    } catch {
+      // Still hidden: a check nobody asked for reports no failure.
+      return;
+    } finally {
+      this.rechecking = false;
+    }
+    if (generation !== this.generation || !this.unconnected) return;
+    if ("unavailable" in list && list.unavailable.reason === NOT_CONNECTED) return;
+    this.apply(list);
+  }
+
+  private apply(list: ReadList): void {
     const none = { rows: [], truncated: false, skipped: 0 };
+    this.unconnected = "unavailable" in list && list.unavailable.reason === NOT_CONNECTED;
     // A project with no Team Hub has no group: the list stays held, so it is not asked for again at each draw.
-    if ("unavailable" in list && list.unavailable.reason === NOT_CONNECTED) this.set({ ...this.current, ...none, status: "hidden", reason: null });
+    if (this.unconnected) this.set({ ...this.current, ...none, status: "hidden", reason: null });
     else if ("unavailable" in list) this.set({ ...this.current, ...none, status: "unavailable", reason: list.unavailable.message });
     else this.set({ ...this.current, ...list, status: list.rows.length > 0 ? "loaded" : "empty", reason: null });
   }

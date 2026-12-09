@@ -66,6 +66,13 @@ export const HubSessionsGroup = memo(function HubSessionsGroup({ hub, rows, sear
   const state = useHubSessionsState(store);
   // While the group is on screen the store reads the list it does not hold yet. Nothing is undone when the group leaves.
   useEffect(() => store?.present(), [store]);
+  // A project connected to a Team Hub while the window was in the background gets its group when the person comes back.
+  useEffect(() => {
+    if (store === null) return;
+    const recheck = (): void => { void store.recheck(); };
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, [store]);
 
   if (store === null || state === null || state.status === "hidden") return null;
   const listed = state.status === "loaded" || state.status === "empty";
@@ -99,7 +106,6 @@ export const HubSessionsGroup = memo(function HubSessionsGroup({ hub, rows, sear
         {line ?? `${counted(rows.length)} from the Hub`}
       </p>
       {folded || line !== null ? null : (
-        <>
           <ul className="session-group-list">
             {rows.map((row) => {
               // Past its wait the restore is still keryx's to finish: the row shows it and lets the others go on.
@@ -132,14 +138,14 @@ export const HubSessionsGroup = memo(function HubSessionsGroup({ hub, rows, sear
               );
             })}
           </ul>
-          {state.truncated ? (
-            <p className="hub-sessions-more">The Hub holds more sessions than are listed here. See them all with keryx sessions list --hub.</p>
-          ) : null}
-          {state.skipped > 0 ? (
-            <p className="hub-sessions-more">{counted(state.skipped)} on the Hub could not be read by this version of the app.</p>
-          ) : null}
-        </>
       )}
+      {/* Said with or without rows: a list with no readable or no other row is exactly where these explain it. */}
+      {!folded && state.truncated ? (
+        <p className="hub-sessions-more">The Hub holds more sessions than are listed here. See them all with keryx sessions list --hub.</p>
+      ) : null}
+      {!folded && state.skipped > 0 ? (
+        <p className="hub-sessions-more">{counted(state.skipped)} on the Hub could not be read by this version of the app.</p>
+      ) : null}
     </li>
   );
 });
