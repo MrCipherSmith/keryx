@@ -3,7 +3,11 @@ import { prInfo } from "../platform/commands";
 import { fetchReviewBoard } from "../platform/review";
 import type { FlowCard } from "../platform/commands";
 
-export type SessionReviewLink = SessionReviewSummary;
+/**
+ * `joinedRound`: the review.json round this run-store attempt belongs to, set where the two are shown as one card
+ * (reviewPlacement.ts). The round says whether the review still runs; the attempt can read finished while it does.
+ */
+export type SessionReviewLink = SessionReviewSummary & { joinedRound?: NonNullable<SessionReviewSummary["savedRound"]>; joinedInterrupted?: true };
 
 export function parseReviewTarget(raw: string): { repo?: string; number: number } | undefined {
   const value = raw.trim();

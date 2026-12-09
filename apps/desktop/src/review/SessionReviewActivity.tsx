@@ -4,7 +4,7 @@ import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
 import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
-import { pendingManualQuestions, ReviewProgress, runStatusLabel } from "./ReviewProgress";
+import { pendingManualQuestions, ReviewProgress, RUN_STATE_LABEL, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
 import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
@@ -36,8 +36,8 @@ export function sessionReviewPublication(cwd: string, key: SessionReviewLink["ke
 export type ContinueReviewTurn = (link: SessionReviewLink, note: string, deadline?: number) => boolean | Promise<boolean>;
 
 /** The compact line of a round's card: round, verdict and finding counts, the parts a collapsed card keeps. */
-export function compactSummary(run: DeskRun): string {
-  const parts = [`Round ${run.round ?? 1}`];
+export function compactSummary(run: DeskRun, round = run.round ?? 1): string {
+  const parts = [`Round ${round}`];
   if (run.result?.verdict) parts.push(`verdict ${run.result.verdict}`);
   const findings = run.result?.findingsKnown === false ? undefined : run.result?.findings;
   if (findings) {
@@ -224,11 +224,15 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       setError(message);
     } finally { inFlight.current = false; }
   }, [cwd, link, reviewRun]);
-  const pending = !run || runActive(run);
+  // The round in review.json outlives what the run store says of its attempt: a report registered half way settles the
+  // attempt while the session goes on reviewing. Until the round itself is finished the card stays live and pinned.
+  const joined = link.joinedRound;
+  const roundRunning = current && !link.joinedInterrupted && joined?.state === "running";
+  const pending = !run || runActive(run) || roundRunning;
   // Placement follows the round's state once it is known: running, waiting on the user's answer, or (the current round)
   // waiting on the user to continue or to decide on publication pins the card; anything else is history. A run that
   // vanished or can no longer be read unpins it.
-  const active = run ? reviewCardPinned(run, current, canContinue) : error ? false : undefined;
+  const active = run ? roundRunning || reviewCardPinned(run, current, canContinue) : error ? false : undefined;
   useEffect(() => {
     if (active !== undefined) onActiveChange?.(link.id, active);
   }, [active, link.id, onActiveChange]);
@@ -323,12 +327,13 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   }, [cwd, link, reviewRun]);
 
   const prefix = `Review #${link.key.number}`;
-  const status = run ? runStatusLabel(run) : "Checking review status…";
+  const stillReviewing = !!run && roundRunning && !runActive(run);
+  const status = !run ? "Checking review status…" : stillReviewing ? RUN_STATE_LABEL.running : runStatusLabel(run);
   const questions = run ? pendingManualQuestions(run) : [];
   const awaitAnswer = questions.length > 0;
   const terminal = !!run && !runActive(run);
-  const needsPublication = run?.publication === "pending";
-  const canResume = !!run && canContinue && canContinueDeskRun(run);
+  const needsPublication = !stillReviewing && run?.publication === "pending";
+  const canResume = !!run && !stillReviewing && canContinue && canContinueDeskRun(run);
   const sessionLabel = needsPublication ? "Review publication" : terminal ? "View review result" : "Review details";
   const events = history?.events ?? run?.coordinatorActivity ?? [];
   const before = history ? history.before : run?.coordinatorActivityBefore;
@@ -377,8 +382,8 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       } : undefined}>
         <div className="session-review-heading">
           <strong role="status"><span className="session-review-number">{prefix}</span> <span className="session-review-state"
-            data-tone={statusTone(run, awaitAnswer)}>{status}</span></strong>
-      {run && <span className="session-review-summary">{compactSummary(run)}{!current && " · Earlier round"}</span>}
+            data-tone={stillReviewing ? "active" : statusTone(run, awaitAnswer)}>{status}</span></strong>
+      {run && <span className="session-review-summary">{compactSummary(run, joined?.savedRound ?? joined?.round)}{!current && " · Earlier round"}</span>}
         </div>
         {(needsPublication || canResume || awaitAnswer) && <span className="badge review-publication-pending">Action required</span>}
         {run && <div className="review-action-row">
