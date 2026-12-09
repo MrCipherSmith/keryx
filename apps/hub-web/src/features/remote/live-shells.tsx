@@ -125,14 +125,23 @@ function isUncertain(error: unknown) {
   return error instanceof ApiError && (error.status === 0 || error.status >= 500);
 }
 
-const refusalCodes: readonly LiveShellControlRefusalCode[] = [
-  "session-author-required", "machine-pairing-required", "session-author-unknown", "session-author-mismatch",
-];
+/**
+ * Every code the Hub refuses control with. Typed against the wire type, so a code missing here does not compile;
+ * a test pins the wire type to the Hub's own list, so a fifth code there fails that test.
+ */
+export const LIVE_SHELL_REFUSAL_CODES = {
+  "session-author-required": true,
+  "machine-pairing-required": true,
+  "session-author-unknown": true,
+  "session-author-mismatch": true,
+} as const satisfies Record<LiveShellControlRefusalCode, true>;
 /** The reason a write was refused because this person may not control the shell, as the Hub's read would give it. */
 function controlRefusal(error: unknown): LiveShellControlRefusalCode | undefined {
   if (!(error instanceof ApiError) || error.status !== 403) return undefined;
-  return refusalCodes.find((code) => code === error.code);
+  return Object.hasOwn(LIVE_SHELL_REFUSAL_CODES, error.code) ? error.code as LiveShellControlRefusalCode : undefined;
 }
+/** When each read of a shell was started: a read that started before a refused write cannot overrule it. */
+const readStarts = new WeakMap<LiveShellDetail, number>();
 
 function LiveShellPane({ projectId, id, path, onDetach }: {
   projectId: string;
@@ -151,7 +160,12 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
   const detailPath = operationId ? path + "?operationId=" + encodeURIComponent(operationId) : path;
   const detail = useQuery({
     queryKey: [scopeKey, projectId, "remote", "live-shells", id, operationId],
-    queryFn: ({ signal }) => remoteGet<LiveShellDetail>(detailPath, signal),
+    queryFn: async ({ signal }) => {
+      const startedAt = Date.now();
+      const read = await remoteGet<LiveShellDetail>(detailPath, signal);
+      readStarts.set(read, startedAt);
+      return read;
+    },
     placeholderData: keepPreviousData,
     refetchInterval: query => query.state.data?.shell.stopTurnId ? 500 : 1_000,
     gcTime: 0,
@@ -175,12 +189,16 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
   const renewal = useRef<Promise<unknown> | null>(null);
   // Only the author of a shell controls it from the Hub. The Hub says so on every read (`control`); a Hub older
   // than that field says it only by refusing a write, and a write can also lose a race with a change of author.
-  // A refused write counts until a read made after it says control is allowed.
+  // A refused write counts until a read that STARTED after it says control is allowed: a poll already on its way
+  // when the refusal came in carries the Hub's answer from before it.
   const [writeRefusal, setWriteRefusal] = useState<{ reason: LiveShellControlRefusalCode; at: number }>();
   const readControl = detail.data?.control;
+  const readStartedAt = detail.data ? readStarts.get(detail.data) ?? 0 : 0;
   const refusal = readControl && !readControl.allowed ? readControl.reason
-    : writeRefusal && !(readControl?.allowed && detail.dataUpdatedAt > writeRefusal.at) ? writeRefusal.reason
+    : writeRefusal && !(readControl?.allowed && readStartedAt > writeRefusal.at) ? writeRefusal.reason
     : undefined;
+  /** This page holds a lease on the Hub: from a granted claim until its release, whatever the page may do now. */
+  const held = useRef(false);
   const mayControl = operator && !refusal;
   function refused(error: unknown) {
     const reason = controlRefusal(error);
@@ -203,7 +221,8 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
       await remoteMutate<{ ok: true }>("POST", path + "/" + action, { clientId });
       return action === "claim" ? requestedAt + liveShellLimits.controlMs : 0;
     },
-    onSuccess: (until) => {
+    onSuccess: (until, action) => {
+      held.current = action === "claim";
       setDraft(current => ({ ...current, clientId }));
       setLeaseUntil(until);
       setRenewalError(undefined);
@@ -313,7 +332,8 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
   }, [shell?.id]);
 
   function leave(exit: () => void) {
-    if (owns) void control.mutateAsync("release").catch(() => undefined);
+    // Also after a refusal: the lease this page took stays shown as held on the Hub until it is released or runs out.
+    if (owns || (held.current && !ended)) void control.mutateAsync("release").catch(() => undefined);
     exit();
   }
   function detach() {

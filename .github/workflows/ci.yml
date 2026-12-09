@@ -240,15 +240,16 @@ jobs:
 
   typecheck-and-tests:
     name: typecheck-and-tests
-    needs: [static-checks, ac8-full-suite]
+    needs: [static-checks, ac8-full-suite, hub-web-tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require static checks and the test matrix to pass
+      - name: Require static checks, the test matrix and the Hub web tests to pass
         env:
           STATIC_RESULT: ${{ needs.static-checks.result }}
           AC8_RESULT: ${{ needs.ac8-full-suite.result }}
-        run: test "$STATIC_RESULT" = success && test "$AC8_RESULT" = success
+          HUB_WEB_RESULT: ${{ needs.hub-web-tests.result }}
+        run: test "$STATIC_RESULT" = success && test "$AC8_RESULT" = success && test "$HUB_WEB_RESULT" = success
 
   client-matrix:
     # AFC-19's "отдельная матрица": the client surfaces the criterion names —
