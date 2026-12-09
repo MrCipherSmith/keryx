@@ -49,8 +49,18 @@ import { RunnerBuildError, splitRunnerSpec } from "./model-eval-runner";
 /** Thrown when `--judge <spec>` cannot be turned into a usable `Judge` — a `RunnerBuildError` so existing `error instanceof RunnerBuildError` handling (the CLI's `--runner` catch block) also catches this without change. The CLI maps either to exit 1. */
 export class JudgeBuildError extends RunnerBuildError {}
 
-/** The judge's output budget — a verdict is `{"verdict":"pass"|"fail","reason":"<=300 chars"}`, never a long completion, so a generous multi-thousand-token budget (the runner's default) would only let a misbehaving model ramble past the point of being parseable. ~400 tokens comfortably covers the JSON shape plus a 300-character reason. */
-const JUDGE_MAX_OUTPUT_TOKENS = 400;
+/**
+ * The judge's output budget. A bare verdict object measures 120-230 output
+ * tokens (claude-sonnet-5-5, 2026-12-09), but a judge sometimes writes a
+ * reasoning preamble before it despite the system prompt — measured at
+ * ~380 tokens for analysis alone, ~610 with the object. The old 400-token cap
+ * cut those replies off mid-object, so a correct verdict was recorded as an
+ * unparseable `fail`. A budget only bounds the worst case (a compliant reply
+ * costs the same either way), and `parseJudgeVerdict` refuses any reply that
+ * does not END with its verdict object, so a longer ramble is still refused,
+ * never accommodated. The budget is not part of `judgeRequestDigest`.
+ */
+export const JUDGE_MAX_OUTPUT_TOKENS = 2048;
 
 const KNOWN_BUILTIN_PROVIDERS = new Set(["anthropic", "openai", "gemini", "ollama"]);
 
@@ -101,7 +111,7 @@ export function buildEvalJudge(judgeSpec: string, options: BuildEvalJudgeOptions
   const skillId = options.skillId ?? "skill";
   const requestId = `skills-eval-judge-${skillId}`;
 
-  async function callOnce(system: string, user: string): Promise<string> {
+  async function callOnce(system: string, user: string): Promise<{ readonly text: string; readonly truncated: boolean }> {
     const result = await runModelTurn({
       provider,
       model: resolvedModel,
@@ -134,21 +144,29 @@ export function buildEvalJudge(judgeSpec: string, options: BuildEvalJudgeOptions
       // indistinguishable from the judge genuinely grading the answer fail).
       throw new JudgeBuildError(`--judge ${JSON.stringify(judgeSpec)}: provider error: ${result.error.message}`);
     }
-    return result.text;
+    const outputTokens = result.usage?.outputTokens;
+    return { text: result.text, truncated: outputTokens !== undefined && outputTokens >= JUDGE_MAX_OUTPUT_TOKENS };
+  }
+
+  function parseAttempt(reply: { readonly text: string; readonly truncated: boolean }): JudgeVerdict | { readonly error: string } {
+    if (reply.text.trim().length === 0) return { error: "judge returned an empty completion" };
+    const parsed = parseJudgeVerdict(reply.text);
+    if ("error" in parsed && reply.truncated) {
+      return { error: `${parsed.error} — the reply used the whole ${JUDGE_MAX_OUTPUT_TOKENS}-token output budget and was cut off` };
+    }
+    return parsed;
   }
 
   return async (request: JudgeRequest): Promise<JudgeVerdict> => {
     const { system, user } = buildJudgePrompt(request);
 
-    const text = await callOnce(system, user);
-    const firstAttempt = text.trim().length === 0 ? { error: "judge returned an empty completion" } : parseJudgeVerdict(text);
+    const firstAttempt = parseAttempt(await callOnce(system, user));
     if (!("error" in firstAttempt)) return firstAttempt;
 
     // ONE retry (owner decision, plan.md section 5) — a fresh call, not a
     // re-parse of the same text: a transient formatting slip is exactly the
     // kind of thing a second attempt at the SAME prompt can self-correct.
-    const retryText = await callOnce(system, user);
-    const secondAttempt = retryText.trim().length === 0 ? { error: "judge returned an empty completion" } : parseJudgeVerdict(retryText);
+    const secondAttempt = parseAttempt(await callOnce(system, user));
     if (!("error" in secondAttempt)) return secondAttempt;
 
     return { verdict: "fail", reason: "judge returned an unparseable verdict", error: secondAttempt.error };
