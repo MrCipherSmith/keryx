@@ -33,7 +33,28 @@ const RETRY_MS = 15;
 /** How long a release keeps trying to get the guard before it leaves its lock to be judged abandoned. */
 const RELEASE_WAIT_MS = 2 * GUARD_STALE_MS;
 
-export type FileLockOptions = { waitMs?: number; staleMs?: number };
+/**
+ * The time a lock reads and waits on. The real clock is the default; a test passes its own to move time without
+ * waiting for it. `every` runs `tick` repeatedly until the returned function is called; a clock that drives it may
+ * wait for the promise `tick` returns.
+ */
+export type FileLockClock = {
+    now(): number;
+    sleep(ms: number): Promise<void>;
+    every(tick: () => void | Promise<void>, ms: number): () => void;
+};
+
+const realClock: FileLockClock = {
+    now: () => Date.now(),
+    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    every(tick, ms) {
+        const timer = setInterval(() => { void tick(); }, ms);
+        timer.unref();
+        return () => clearInterval(timer);
+    },
+};
+
+export type FileLockOptions = { waitMs?: number; staleMs?: number; clock?: FileLockClock };
 
 /** Thrown when the lock stayed held for the whole wait. */
 export class FileLockBusyError extends Error {
@@ -66,7 +87,7 @@ type Found = { content: string; modified: number };
 
 const code = (error: unknown): string | undefined =>
     typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined;
-const pause = () => new Promise(resolve => setTimeout(resolve, RETRY_MS));
+const pause = (clock: FileLockClock) => clock.sleep(RETRY_MS);
 
 function processRuns(pid: unknown): boolean {
     if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -92,8 +113,8 @@ async function find(path: string): Promise<Found | undefined> {
 }
 
 /** Whether a lock was left behind: its holder is gone, or it is older than a holder lets it get. */
-function abandoned(lock: Found, staleMs: number): boolean {
-    if (Date.now() - lock.modified >= staleMs) return true;
+function abandoned(lock: Found, staleMs: number, clock: FileLockClock): boolean {
+    if (clock.now() - lock.modified >= staleMs) return true;
     let pid: unknown;
     try { pid = (JSON.parse(lock.content) as { pid?: unknown }).pid; }
     catch {
@@ -138,12 +159,12 @@ export async function removeIf(path: string, isJudged: (file: Found) => boolean)
  * serialised by a second exclusive file, so between a remover's judgement and its removal no other remover acts.
  * A guard left by a crash is removed the same conditional way as a lock.
  */
-async function asOnlyRemover(path: string, work: () => Promise<void>): Promise<boolean> {
+async function asOnlyRemover(path: string, work: () => Promise<void>, clock: FileLockClock): Promise<boolean> {
     const guard = `${path}.takeover`;
     const token = randomUUID();
     if (!(await create(guard, token))) {
         const left = await find(guard);
-        const crashed = (file: Found) => file.content === left?.content && Date.now() - file.modified >= GUARD_STALE_MS;
+        const crashed = (file: Found) => file.content === left?.content && clock.now() - file.modified >= GUARD_STALE_MS;
         if (left && crashed(left)) await removeIf(guard, crashed);
         return false;
     }
@@ -153,21 +174,21 @@ async function asOnlyRemover(path: string, work: () => Promise<void>): Promise<b
 }
 
 /** Removes the lock when it still is the judged one; false when another remover held the guard and nothing was judged. */
-function removeLock(path: string, isJudged: (lock: Found) => boolean): Promise<boolean> {
+function removeLock(path: string, isJudged: (lock: Found) => boolean, clock: FileLockClock): Promise<boolean> {
     return asOnlyRemover(path, async () => {
         const lock = await find(path);
         if (lock && isJudged(lock)) await removeIf(path, isJudged);
-    });
+    }, clock);
 }
 
 /** Releases the caller's own lock, and only that: a lock that replaced it after a takeover belongs to somebody else. */
-async function release(path: string, owner: string): Promise<void> {
-    const deadline = Date.now() + RELEASE_WAIT_MS;
+async function release(path: string, owner: string, clock: FileLockClock): Promise<void> {
+    const deadline = clock.now() + RELEASE_WAIT_MS;
     while ((await find(path))?.content === owner) {
-        if (await removeLock(path, lock => lock.content === owner)) return;
+        if (await removeLock(path, lock => lock.content === owner, clock)) return;
         // Left in place it is taken over once it is stale; that beats removing it by path without the guard.
-        if (Date.now() >= deadline) return;
-        await pause();
+        if (clock.now() >= deadline) return;
+        await pause(clock);
     }
 }
 
@@ -181,23 +202,23 @@ async function release(path: string, owner: string): Promise<void> {
 export async function withFileLock<T>(path: string, work: (lock: FileLock) => Promise<T>, options: FileLockOptions = {}): Promise<T> {
     const waitMs = options.waitMs ?? BINDING_LOCK_WAIT_MS;
     const staleMs = options.staleMs ?? BINDING_LOCK_STALE_MS;
+    const clock = options.clock ?? realClock;
     const owner = JSON.stringify({ owner: randomUUID(), pid: process.pid });
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    const deadline = Date.now() + waitMs;
+    const deadline = clock.now() + waitMs;
     while (!(await create(path, owner))) {
         const lock = await find(path);
-        if (lock && abandoned(lock, staleMs)) {
-            await removeLock(path, current => current.content === lock.content && abandoned(current, staleMs));
+        if (lock && abandoned(lock, staleMs, clock)) {
+            await removeLock(path, current => current.content === lock.content && abandoned(current, staleMs, clock), clock);
             if (await create(path, owner)) break;
         }
-        if (Date.now() >= deadline) throw new FileLockBusyError(path);
-        await pause();
+        if (clock.now() >= deadline) throw new FileLockBusyError(path);
+        await pause(clock);
     }
-    const fresh = setInterval(() => {
-        const now = new Date();
-        void find(path).then(lock => (lock?.content === owner ? utimes(path, now, now) : undefined)).catch(() => undefined);
+    const stopFresh = clock.every(() => {
+        const now = new Date(clock.now());
+        return find(path).then(lock => (lock?.content === owner ? utimes(path, now, now) : undefined)).catch(() => undefined);
     }, Math.max(1, Math.floor(staleMs / 3)));
-    fresh.unref();
     const lock: FileLock = {
         async assertHeld(): Promise<void> {
             if ((await find(path))?.content !== owner) throw new FileLockLostError(path);
@@ -205,7 +226,7 @@ export async function withFileLock<T>(path: string, work: (lock: FileLock) => Pr
     };
     try { return await work(lock); }
     finally {
-        clearInterval(fresh);
-        await release(path, owner);
+        stopFresh();
+        await release(path, owner, clock);
     }
 }

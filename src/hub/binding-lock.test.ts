@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BINDING_LOCK_STALE_MS, BINDING_LOCK_WAIT_MS, FileLockBusyError, FileLockLostError, removeIf, withFileLock } from "./binding-lock";
+import { BINDING_LOCK_STALE_MS, BINDING_LOCK_WAIT_MS, FileLockBusyError, FileLockLostError, removeIf, withFileLock, type FileLockClock } from "./binding-lock";
 
 let root: string | undefined;
 afterEach(async () => {
@@ -19,6 +19,56 @@ async function deadPid(): Promise<number> {
     const child = Bun.spawn([process.execPath, "-e", ""]);
     await child.exited;
     return child.pid;
+}
+
+/**
+ * A clock that moves only when the test says so. A lock that waits parks in `sleep`; `drive` moves time on each time
+ * one does, so a wait of seconds takes no time and nothing depends on how fast the machine is. `every` callbacks run
+ * (and are waited for) at the moment their time comes, so a refresh of the lock is on disk before time goes on.
+ */
+function manualClock() {
+    let now = Date.now();
+    const sleepers: { due: number; wake: () => void }[] = [];
+    const intervals: { next: number; every: number; tick: () => void | Promise<void>; stopped: boolean }[] = [];
+    let onSleeper: (() => void) | undefined;
+    const clock: FileLockClock = {
+        now: () => now,
+        sleep: ms => new Promise<void>(resolve => {
+            sleepers.push({ due: now + ms, wake: resolve });
+            onSleeper?.();
+        }),
+        every(tick, ms) {
+            const interval = { next: now + ms, every: ms, tick, stopped: false };
+            intervals.push(interval);
+            return () => { interval.stopped = true; };
+        },
+    };
+    async function advance(ms: number): Promise<void> {
+        const target = now + ms;
+        for (;;) {
+            const due = [...sleepers.map(sleeper => sleeper.due), ...intervals.filter(i => !i.stopped).map(i => i.next)].filter(at => at <= target);
+            if (due.length === 0) break;
+            now = Math.max(now, Math.min(...due));
+            for (const interval of intervals) {
+                while (!interval.stopped && interval.next <= now) { interval.next += interval.every; await interval.tick(); }
+            }
+            for (const sleeper of sleepers.filter(item => item.due <= now)) { sleepers.splice(sleepers.indexOf(sleeper), 1); sleeper.wake(); }
+        }
+        now = target;
+    }
+    /** Resolves once some caller is parked in `sleep`. */
+    const parked = (): Promise<void> => sleepers.length > 0 ? Promise.resolve() : new Promise<void>(resolve => { onSleeper = resolve; });
+    /** Moves time on, `step` at a time, for as long as `work` has not settled. */
+    async function drive<T>(work: Promise<T>, step = 15): Promise<T> {
+        let settled = false;
+        const finished = work.then(() => undefined, () => undefined).then(() => { settled = true; });
+        while (!settled) {
+            await Promise.race([finished, parked()]);
+            if (!settled) await advance(step);
+        }
+        return work;
+    }
+    return { clock, advance, parked, drive };
 }
 
 test("processes that each read, add one and write a shared file lose no update", async () => {
@@ -47,21 +97,28 @@ test("a second caller enters only after the first has left", async () => {
     const order: string[] = [];
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
-    const first = withFileLock(lock, async () => { order.push("first in"); await held; order.push("first out"); });
-    await Bun.sleep(20);
-    const second = withFileLock(lock, async () => { order.push("second in"); });
-    await Bun.sleep(80);
+    const time = manualClock();
+    let firstIn!: () => void;
+    const entered = new Promise<void>(resolve => { firstIn = resolve; });
+    const first = withFileLock(lock, async () => { order.push("first in"); firstIn(); await held; order.push("first out"); });
+    await entered;
+    const second = withFileLock(lock, async () => { order.push("second in"); }, { clock: time.clock });
+    // The second has found the lock taken and is waiting; a long stretch of its time passes and it still is not in.
+    await time.parked();
+    await time.advance(1_000);
+    await time.parked();
     expect(order).toEqual(["first in"]);
     release();
-    await Promise.all([first, second]);
+    await Promise.all([first, time.drive(second)]);
     expect(order).toEqual(["first in", "first out", "second in"]);
 });
 
 test("a lock held for the whole wait refuses with a message that says to try again, and the holder's lock stays", async () => {
     const lock = await lockPath();
+    const time = manualClock();
     await withFileLock(lock, async () => {
-        await expect(withFileLock(lock, async () => "entered", { waitMs: 60 })).rejects.toBeInstanceOf(FileLockBusyError);
-        await expect(withFileLock(lock, async () => "entered", { waitMs: 0 })).rejects.toThrow("try again");
+        await expect(time.drive(withFileLock(lock, async () => "entered", { waitMs: 60, clock: time.clock }))).rejects.toBeInstanceOf(FileLockBusyError);
+        await expect(time.drive(withFileLock(lock, async () => "entered", { waitMs: 0, clock: time.clock }))).rejects.toThrow("try again");
         expect(await exists(lock)).toBe(true);
     });
     expect(await exists(lock)).toBe(false);
@@ -78,8 +135,10 @@ test("a lock older than the stale age is taken over even when its process runs, 
     const lock = await lockPath();
     let finishOld!: () => void;
     const oldWork = new Promise<void>(resolve => { finishOld = resolve; });
-    const old = withFileLock(lock, () => oldWork);
-    await Bun.sleep(20);
+    let oldIn!: () => void;
+    const entered = new Promise<void>(resolve => { oldIn = resolve; });
+    const old = withFileLock(lock, () => { oldIn(); return oldWork; });
+    await entered;
     const past = new Date(Date.now() - 120_000);
     await utimes(lock, past, past);
     await withFileLock(lock, async () => {
@@ -97,7 +156,7 @@ test("waiters that all find an abandoned lock still enter one at a time", async 
     let inside = 0, most = 0, entered = 0;
     await Promise.all(Array.from({ length: 12 }, () => withFileLock(lock, async () => {
         inside += 1; most = Math.max(most, inside); entered += 1;
-        await Bun.sleep(2);
+        await new Promise(resolve => setImmediate(resolve));
         inside -= 1;
     })));
     expect({ most, entered }).toEqual({ most: 1, entered: 12 });
@@ -130,10 +189,20 @@ test("a removal takes only the file that was judged: another file found at the p
 test("a holder that works for longer than the stale age keeps its lock", async () => {
     const lock = await lockPath();
     const order: string[] = [];
-    const long = withFileLock(lock, async () => { order.push("long in"); await Bun.sleep(400); order.push("long out"); }, { staleMs: 90 });
-    await Bun.sleep(20);
-    await withFileLock(lock, async () => { order.push("waiter in"); }, { staleMs: 90, waitMs: 5_000 });
+    const time = manualClock();
+    let finishLong!: () => void;
+    const longWork = new Promise<void>(resolve => { finishLong = resolve; });
+    let longIn!: () => void;
+    const entered = new Promise<void>(resolve => { longIn = resolve; });
+    const long = withFileLock(lock, async () => { order.push("long in"); longIn(); await longWork; order.push("long out"); }, { staleMs: 90, clock: time.clock });
+    await entered;
+    const waiter = withFileLock(lock, async () => { order.push("waiter in"); }, { staleMs: 90, waitMs: 5_000, clock: time.clock });
+    // Several stale ages pass, the holder's refreshes with them; the waiter must not take a lock that is being kept.
+    for (let i = 0; i < 10; i++) { await time.parked(); await time.advance(90); }
+    expect(order).toEqual(["long in"]);
+    finishLong();
     await long;
+    await time.drive(waiter);
     expect(order).toEqual(["long in", "long out", "waiter in"]);
 });
 
@@ -142,9 +211,11 @@ test("a lock left behind under a process id that runs again is taken over inside
     const lock = await lockPath();
     // Nobody keeps this lock fresh: its holder is gone and this process stands in for the one that got its id.
     await writeFile(lock, JSON.stringify({ owner: "gone", pid: process.pid }));
-    const started = Date.now();
-    expect(await withFileLock(lock, async () => "entered", { staleMs: 150, waitMs: 5_000 })).toBe("entered");
-    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    const time = manualClock();
+    const started = time.clock.now();
+    expect(await time.drive(withFileLock(lock, async () => "entered", { staleMs: 150, waitMs: 5_000, clock: time.clock }))).toBe("entered");
+    // It waited out the stale age (on the test's clock) instead of refusing.
+    expect(time.clock.now() - started).toBeGreaterThanOrEqual(100);
 });
 
 test("a holder that slept through its stale age learns before it writes that its lock was taken over", async () => {
@@ -154,13 +225,16 @@ test("a holder that slept through its stale age learns before it writes that its
     let wake!: () => void;
     const asleep = new Promise<void>(resolve => { wake = resolve; });
     // The first holder reads, then its machine sleeps; it checks its lock when it wakes, before the write.
+    let sleeperIn!: () => void;
+    const entered = new Promise<void>(resolve => { sleeperIn = resolve; });
     const sleeper = withFileLock(lock, async held => {
         const read = await readFile(guarded, "utf8");
+        sleeperIn();
         await asleep;
         await held.assertHeld();
         await writeFile(guarded, `${read}+sleeper`);
     });
-    await Bun.sleep(20);
+    await entered;
     const past = new Date(Date.now() - 120_000);
     await utimes(lock, past, past);
     await withFileLock(lock, async held => {

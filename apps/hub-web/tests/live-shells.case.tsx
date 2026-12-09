@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useState } from "react";
 import type { LiveShellDelivery, LiveShellDetail, LiveShellSummary } from "../../../src/remote-control/live-shell";
@@ -39,6 +39,8 @@ let refuseWith: string | null;
 /** When set, the next shell read takes its answer now and gives it only when the gate opens. */
 let readGate: Promise<void> | null;
 let heldReadServed: boolean;
+/** The page parsed the held answer. */
+let heldReadConsumed: boolean;
 
 beforeEach(async () => {
   resetClient();
@@ -61,6 +63,7 @@ beforeEach(async () => {
   refuseWith = null;
   readGate = null;
   heldReadServed = false;
+  heldReadConsumed = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input), "https://hub.invalid");
     const path = url.pathname;
@@ -74,6 +77,15 @@ beforeEach(async () => {
         readGate = null;
         await gate;
         heldReadServed = true;
+        // The signal that the page took the held answer: it reads the body. A test waits on this, not on a delay.
+        const held = Response.json(answer);
+        const parse = held.json.bind(held);
+        held.json = async () => {
+          const parsed = await parse();
+          heldReadConsumed = true;
+          return parsed;
+        };
+        return held;
       }
       return Response.json(answer);
     }
@@ -433,7 +445,10 @@ test("a poll that started before a refused send does not bring control back when
   expect(await screen.findByText(/nobody can control this shell/)).toBeInTheDocument();
   open();
   await waitFor(() => expect(heldReadServed).toBe(true));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => expect(heldReadConsumed).toBe(true));
+  // The page has the stale answer; let the state it sets and the effects it runs settle, without a delay.
+  await act(async () => undefined);
+  await act(async () => undefined);
   expect(screen.queryByRole("button", { name: "Claim control" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
 });

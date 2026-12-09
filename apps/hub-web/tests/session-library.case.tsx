@@ -295,7 +295,9 @@ describe("session library: the list", () => {
       hub.intercept = undefined;
       await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
       await screen.findByRole("button", { name: "Refactor the parser" });
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      // The row is rendered; flush the effects and microtasks that would move focus, without a delay.
+      await act(async () => undefined);
+      await act(async () => undefined);
       expect(document.activeElement).toBe(elsewhere);
     } finally {
       elsewhere.remove();
