@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ApprovalMeta } from "../commands/agent";
@@ -34,7 +35,7 @@ function fakeHub() {
   const posts: Post[] = [];
   const queue: LiveShellCommand[] = [];
   const waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
-  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false, refusing: false, refused: 0 };
+  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false, refusing: false, refused: 0, dropping: false, dropped: 0 };
   const stopped = Promise.withResolvers<void>();
   const settle = (): void => {
     for (const waiter of [...waiters]) {
@@ -47,7 +48,7 @@ function fakeHub() {
     hostname: "127.0.0.1",
     port,
     async fetch(request) {
-      // Refused, not answered: the listener stays bound, so no other process can take the port meanwhile.
+      // Refused with an answer: the request arrives and the Hub says no.
       if (state.refusing) {
         state.refused += 1;
         return new Response("refused", { status: 503 });
@@ -69,7 +70,27 @@ function fakeHub() {
     },
   });
   const server = serve(0);
-  const origin = server.url.origin;
+  // The machine talks to this door, which passes every byte on to the Hub behind it. While `dropping`, it
+  // closes each connection without a byte in answer, so the machine's request fails as a request to a Hub
+  // that is gone does. The door stays bound throughout, so no other process can take the port meanwhile.
+  const open = new Set<Socket>();
+  const door = createServer((socket) => {
+    if (state.dropping) {
+      state.dropped += 1;
+      socket.destroy();
+      return;
+    }
+    const upstream = connect(server.port as number, "127.0.0.1");
+    open.add(socket);
+    socket.on("close", () => { open.delete(socket); upstream.destroy(); });
+    socket.on("error", () => undefined);
+    upstream.on("close", () => socket.destroy());
+    upstream.on("error", () => socket.destroy());
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  });
+  door.listen(0, "127.0.0.1");
+  const origin = `http://127.0.0.1:${(door.address() as AddressInfo).port}`;
   const until = (done: () => boolean): Promise<void> =>
     done() ? Promise.resolve() : new Promise((resolve) => waiters.push({ done, resolve }));
   return {
@@ -80,13 +101,23 @@ function fakeHub() {
     /** The next poll delivers `command`. */
     send: (command: LiveShellCommand): void => { queue.push(command); },
     last: (): LiveShellUpdate | undefined => posts.at(-1)?.update,
-    /** Every request is refused from now on and none is answered; `state.requests` stops counting. */
-    unreachable: (): void => { state.refusing = true; },
+    /** No request gets an answer from now on: connections in use are cut, and each new one is closed at once. */
+    unreachable: (): void => {
+      state.dropping = true;
+      for (const socket of open) socket.destroy();
+    },
+    /** Every request is answered 503 from now on. */
+    refuse: (): void => { state.refusing = true; },
     /** Answers again. */
-    reachable: (): void => { state.refusing = false; },
-    stop: (): Promise<void> => {
+    reachable: (): void => {
+      state.dropping = false;
+      state.refusing = false;
+    },
+    stop: async (): Promise<void> => {
       stopped.resolve();
-      return server.stop(true);
+      for (const socket of open) socket.destroy();
+      await new Promise<void>((resolve) => door.close(() => resolve()));
+      await server.stop(true);
     },
   };
 }
@@ -921,22 +952,23 @@ describe("AC4 — a failing Hub never touches the turn", () => {
 });
 
 describe("AC4 — an unreachable Hub never touches the turn", () => {
-  test("the turn completes while every request is refused, the client sees lost, and shared returns with no new opt-in", async () => {
+  test.each([
+    ["every connection is dropped", "unreachable", "dropped"],
+    ["every request is answered 503", "refuse", "refused"],
+  ] as const)("the turn completes while %s, the client sees lost, and shared returns with no new opt-in", async (_name, away, counted) => {
     const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")] });
     try {
       await shareOn(s);
       const promptId = s.h.prompt(s.sessionId, "go");
       const ask = await s.h.waitFor(isAsk);
-      const answered = s.hub.state.requests;
-      s.hub.unreachable();
+      s.hub[away]();
       await s.h.waitFor(stateIs("lost"));
       s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.allowOnce));
       const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
       expect(reply.result).toEqual({ stopReason: "end_turn" });
       expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
-      // Nothing the Hub answered while it was away: the state came from requests that were never answered.
-      expect(s.hub.state.requests).toBe(answered);
-      expect(s.hub.state.refused).toBeGreaterThan(0);
+      // The machine kept asking and got nothing: `lost` came from requests that failed this way.
+      expect(s.hub.state[counted]).toBeGreaterThan(0);
 
       const lostAt = s.h.frames.findIndex(stateIs("lost"));
       s.hub.reachable();

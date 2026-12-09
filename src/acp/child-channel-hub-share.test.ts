@@ -21,7 +21,7 @@ import { loadAcpFixtureProvider } from "./fixture-provider";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { ACP_CLIENT_METHODS, KERYX_HUB_SHARE_TURN_UPDATE, KERYX_HUB_SHARE_UPDATE } from "./protocol";
 import type { Frame } from "./server-harness.test-helpers";
-import { driveTurn, isUpdate, shellHarness, textRound, toolRound, updateOf, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+import { driveTurn, isUpdate, removeFixtureFiles, shellHarness, textRound, toolRound, updateOf, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 60_000;
 const POLL_MS = 20;
@@ -31,6 +31,7 @@ const managedStart = { task: "notes", brief: BRIEF, runtime: { kind: "external",
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  removeFixtureFiles();
 });
 
 /** A Hub that records what the machine sends it and answers each poll with the next queued command. */

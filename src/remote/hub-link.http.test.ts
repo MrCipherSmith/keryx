@@ -321,7 +321,9 @@ describe("a session with a stored copy on the Hub", () => {
     let most = 0;
     const slow = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = String(input);
-      if (!url.endsWith(remoteRoutePath("register")) && !url.endsWith(remoteRoutePath("heartbeat"))) {
+      const linkBearing = url.endsWith(remoteRoutePath("register")) || url.endsWith(remoteRoutePath("heartbeat"));
+      // A heartbeat sent while another request holds the link states none, and may overlap anything.
+      if (!linkBearing || !("hubLink" in (JSON.parse(String(init?.body)) as Record<string, unknown>))) {
         return fetch(input, init);
       }
       concurrent += 1;
@@ -340,6 +342,61 @@ describe("a session with a stored copy on the Hub", () => {
     await until(() => persistedRecords(rig)[0]?.hubLink === OTHER_LINK, "the new link to reach serve");
     expect(most).toBe(1);
     expect(texts(rig, threadId)).toEqual([`${OPENED}\n${anchor(LINK)}`, `${ANNOUNCEMENT}: ${anchor(OTHER_LINK)}`]);
+  });
+
+  test("a heartbeat that never comes back does not stop the next ones: the gap serve sees stays under the stale threshold", async () => {
+    const rig = newRig();
+    const clock = new ManualClock();
+    await rig.startServe({ service: { now: clock.now, timers: clock } });
+    const route = remoteRoutePath("heartbeat");
+    const arrivals: Array<{ at: number; statesLink: boolean }> = [];
+    let hung = 0;
+    const firstHangs = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (!String(input).endsWith(route)) return fetch(input, init);
+      const statesLink = "hubLink" in (JSON.parse(String(init?.body)) as Record<string, unknown>);
+      if (hung === 0) {
+        // Sent and never answered, for as long as the client waits: the worst a request can do.
+        hung += 1;
+        expect(statesLink).toBe(true);
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      }
+      const response = await fetch(input, init);
+      arrivals.push({ at: clock.now(), statesLink });
+      return response;
+    }) as typeof fetch;
+    let tick: () => void = () => undefined;
+    const client = rig.makeClient({
+      sessionId: "sess-hl-0042",
+      project: "/work/app",
+      name: "release",
+      onLine: () => undefined,
+      hubLink: () => LINK,
+      fetchImpl: firstHangs,
+      every: (_ms, fire) => {
+        tick = fire;
+        return () => undefined;
+      },
+    });
+    const threadId = await started(client);
+    const registeredAt = clock.now();
+
+    // Serve's own sweep runs before each tick, the order that leaves the longest gap.
+    await clock.advance(SESSION_LEASE_HEARTBEAT_MS);
+    tick();
+    await until(() => hung === 1, "the first heartbeat to be sent");
+    for (let beat = 1; beat <= 5; beat += 1) {
+      await clock.advance(SESSION_LEASE_HEARTBEAT_MS);
+      tick();
+      await until(() => arrivals.length === beat, `heartbeat ${beat} after the hung one`);
+    }
+
+    const times = [registeredAt, ...arrivals.map((arrival) => arrival.at)];
+    const gaps = times.slice(1).map((at, index) => at - (times[index] as number));
+    expect(Math.max(...gaps)).toBe(2 * SESSION_LEASE_HEARTBEAT_MS);
+    expect(Math.max(...gaps)).toBeLessThan(STALE_MS);
+    // While the hung request holds the link, the others state none; the link is never stated twice at once.
+    expect(arrivals.map((arrival) => arrival.statesLink)).toEqual([false, false, false, false, false]);
+    expect(texts(rig, threadId).filter((text) => text.startsWith("Session unavailable"))).toEqual([]);
   });
 
   test("a client without a reader states nothing: the link a session already has survives its heartbeats", async () => {
