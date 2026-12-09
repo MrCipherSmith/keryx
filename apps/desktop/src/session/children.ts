@@ -297,7 +297,7 @@ export function wakeNotice(w: ChildWakeParams): string {
   return `${what}. keryx did not start a turn for ${n === 1 ? "it" : "them"} (its limit of automatic turns in a row is reached); ${n === 1 ? "it arrives" : "they arrive"} with your next message.`;
 }
 
-/** A child's permission request (§7.2): `rawInput` carries `child`, `agent` and the request itself. */
+/** A child's permission request (§7.2): `_meta.keryx.child` (set only by keryx's gate) names the child; `rawInput.request` is the request itself. */
 export interface ChildPermission {
   child: string;
   agent?: string;
@@ -306,9 +306,13 @@ export interface ChildPermission {
 }
 
 export function childPermission(req: Pick<PermissionRequest, "toolCall">): ChildPermission | null {
-  const raw = req.toolCall.rawInput;
-  if (!isObj(raw) || typeof raw.child !== "string" || !raw.child.trim()) return null;
-  return { child: raw.child.replace(/^@/, ""), ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}), request: raw.request };
+  // Only keryx's gate sets `_meta.keryx.child`; `rawInput` of an ordinary tool call is the model's own
+  // arguments, so it may carry a `child` key and must never mark a request as a child's.
+  const marker = (req.toolCall._meta as { keryx?: { child?: unknown } } | undefined)?.keryx?.child;
+  if (!isObj(marker) || typeof marker.name !== "string" || !marker.name.trim()) return null;
+  const raw = isObj(req.toolCall.rawInput) ? req.toolCall.rawInput : {};
+  const agent = str(marker.agent) ?? str(raw.agent);
+  return { child: marker.name.replace(/^@/, ""), ...(agent ? { agent } : {}), request: raw.request };
 }
 
 /** Whether the params of a request keryx sent are a managed child's permission request (§2.4, §7.2). */

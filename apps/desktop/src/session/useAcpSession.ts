@@ -519,8 +519,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const client = l.client;
       const sessionId = target ?? l.reg.shown;
-      if (!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.turns.has(sessionId) ||
-        l.reg.remoteTurns.has(sessionId) || (!text.trim() && extra.length === 0)) return false;
+      if (!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) ||
+        (!text.trim() && extra.length === 0)) return false;
       const restoringQuestions = !!issue && "resumeIssueQuestions" in issue;
       const resumingPreparation = !!issue && "resumeIssuePreparation" in issue;
       const sendId = ++sendSequence.current;
@@ -552,8 +552,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     (sessionId: string, results: readonly TerminalResultEntry[]): Promise<DeliveryOutcome> | null => {
       const l = live.current;
       const client = l.client;
-      if (!client || !l.initialized || !l.reg.held.has(sessionId) || l.reg.turns.has(sessionId) ||
-        l.reg.remoteTurns.has(sessionId) || l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;
+      if (!client || !l.initialized || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) ||
+        l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;
       let outcome: DeliveryOutcome = { kind: "done" };
       const params = { prompt: [{ type: "text", text: terminalResultsLine(results) }], _meta: { keryx: { terminalResults: results } } };
       return runTurn(client, sessionId, params, (e) => {
@@ -613,7 +613,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const resumeIssueQuestions = useCallback((sessionId: string): boolean => {
     if (sendPrompt(RESUME_ISSUE_QUESTIONS, sessionId, undefined, false, undefined, { resumeIssueQuestions: true })) return true;
     const reg = live.current.reg;
-    if (!reg.held.has(sessionId) || (!reg.turns.has(sessionId) && !reg.remoteTurns.has(sessionId))) return false;
+    if (!reg.held.has(sessionId) || !reg.hasTurn(sessionId)) return false;
     dispatch({ t: "queueAdd", sessionId, text: RESUME_ISSUE_QUESTIONS, resumeIssueQuestions: true });
     return true;
   }, [dispatch, sendPrompt]);
@@ -633,7 +633,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const arbitrate = useCallback(
     (convs: WindowState["convs"], only?: string) => {
       const l = live.current;
-      const turnRunning = (c: { sessionId: string }) => l.reg.turns.has(c.sessionId) || l.reg.remoteTurns.has(c.sessionId);
+      const turnRunning = (c: { sessionId: string }) => l.reg.hasTurn(c.sessionId);
       const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only) && !l.reg.heldForCaller.has(c.sessionId));
       for (const c of free) {
         const front = pendingQueueSend(c, turnRunning(c));
@@ -1202,7 +1202,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (!client || !l.reg.held.has(sessionId)) return false;
       // A session running a turn gets no review turn (the send is refused as busy), so its mode is left alone and the
       // caller is not held behind a mode change while that turn runs.
-      if (l.reg.turns.has(sessionId) || l.reg.remoteTurns.has(sessionId)) return false;
+      if (l.reg.hasTurn(sessionId)) return false;
       const current = winRef.current.convs[sessionId]?.modes?.currentModeId;
       if (current !== undefined && modeRank(current) >= modeRank(modeId)) return true;
       try {
@@ -1384,7 +1384,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         {
           client: l.client,
           sessionId: sid,
-          busy: (conv?.busy ?? false) || !!conv?.remoteTurn,
+          busy: (conv?.busy ?? false) || !!conv?.remoteTurn || !!conv?.childWake,
           commands: conv?.commands ?? [],
           hasCommandMethod: l.commandMethod,
           queue: conv?.queue ?? [],
@@ -1539,7 +1539,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const resumed = alreadyHeld && pendingQuestions && !l.reg.turns.has(sessionId) ? resumeIssueQuestions(sessionId) : loadResumed;
       if (!resumed) throw new Error("Reopen the linked session and resume Flow preparation.");
       if (initialTurn && !sendPrompt(initialTurn.text, sessionId, undefined, false, undefined, { issueLaunchId: initialTurn.launchId })) {
-        if (!l.reg.turns.has(sessionId) && !l.reg.remoteTurns.has(sessionId)) throw new Error("Reopen the linked session and resume Flow preparation.");
+        if (!l.reg.hasTurn(sessionId)) throw new Error("Reopen the linked session and resume Flow preparation.");
         dispatch({ t: "queueAdd", sessionId, text: initialTurn.text, issueLaunchId: initialTurn.launchId });
       }
       void refreshSessions();
@@ -1579,7 +1579,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const conv = winRef.current.convs[sessionId];
       if (!conv?.queue[index]) return;
       dispatch({ t: "queueFront", sessionId, index });
-      if (conv.busy || conv.remoteTurn) interruptShown(false);
+      if (conv.busy || conv.remoteTurn || conv.childWake) interruptShown(false);
     },
     resumeQueue: () => {
       const sessionId = live.current.reg.shown;
