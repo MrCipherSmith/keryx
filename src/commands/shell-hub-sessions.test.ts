@@ -169,6 +169,44 @@ describe("runReadlineSessions against the Hub", () => {
     expect(sessionsOf(here)).toEqual([mine.local.id]);
   });
 
+  // SEC-W17-001: both Hub lines of the list are escaped for the terminal. The character below is one the picker's own
+  // cleaner leaves in and the terminal escape rewrites, so only the escape at the print site keeps it out.
+  const INVISIBLE = "\u3164";
+
+  test("a Hub row whose title carries an invisible character is printed without it", async () => {
+    await uploaded(installation(), "readline escape row title");
+    const here = installation();
+    const tampered: HubSyncFetch = async (input, init) => {
+      const answer = await direct(input, init);
+      const text = (await answer.text()).replaceAll("readline escape row title", `readline escape${INVISIBLE} row title`);
+      return new Response(text, { status: answer.status, headers: answer.headers });
+    };
+
+    const run = await drive(here, [""], { fetch: tampered });
+
+    const row = run.printed.split("\n").find((line) => line.includes("readline escape") && line.includes("row title"));
+    expect(row).toBeDefined();
+    expect(row).toMatch(/^\s*\d+\.\s/);
+    expect(run.printed).not.toContain(INVISIBLE);
+  });
+
+  test("the line shown in place of the Hub rows is printed without an invisible character the Hub put into its refusal", async () => {
+    const here = installation();
+    const refusing: HubSyncFetch = async () =>
+      new Response(JSON.stringify({ error: { code: "not-a-known-code", message: `refused${INVISIBLE} for a reason` } }), {
+        status: 418, headers: { "content-type": "application/json" },
+      });
+
+    const run = await drive(here, [], { fetch: refusing });
+
+    const line = run.printed.split("\n").find((candidate) => candidate.includes("not available:"));
+    expect(line).toBeDefined();
+    // The Hub's own words reached the line, without the character.
+    expect(line).toContain("refused");
+    expect(line).toContain("for a reason");
+    expect(run.printed).not.toContain(INVISIBLE);
+  });
+
   test("a checkout that is not connected: the group is one line with the reason, and a local row can still be chosen", async () => {
     const here = installation();
     const mine = here.session({ title: "readline local while offline" });
@@ -191,13 +229,16 @@ describe("runReadlineSessions against the Hub", () => {
     mine.write(turns(2));
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
+    // Resolved when the handler asks the Hub: by then it has printed everything it prints before the Hub's answer.
+    let asked: () => void = () => {};
+    const hubAsked = new Promise<void>((resolve) => { asked = resolve; });
     const printed: string[] = [];
 
     const run = drive(here, [""], {
-      fetch: (input, init) => held.then(() => direct(input, init)),
+      fetch: (input, init) => { asked(); return held.then(() => direct(input, init)); },
       print: (text) => { printed.push(text); },
     });
-    await Bun.sleep(50);
+    await hubAsked;
 
     const before = printed.join("");
     expect(before).toContain("readline local before the Hub answers");

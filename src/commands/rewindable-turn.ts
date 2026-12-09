@@ -26,11 +26,22 @@ export interface RewindableTurnStart {
   recorder: Pick<RewindRecorder, "beginTurn">;
   /** The line as the person typed it, shown in the list of rewind points. */
   prompt: string;
+  /**
+   * Asked after the note: true when the turn was stopped while the note was being prepared (the first turn of a
+   * restored session waits for the state of the checkout). Such a turn never runs, so it gets no rewind point.
+   */
+  cancelled?: () => boolean;
 }
 
-/** Gives the origin note a restored session still owes, then records the turn's rewind point behind it. */
-export async function beginRewindableTurn(start: RewindableTurnStart): Promise<void> {
+/**
+ * Gives the origin note a restored session still owes, then records the turn's rewind point behind it. Returns
+ * whether the point was recorded: false for a turn stopped meanwhile. A note given before the stop stays, since it
+ * belongs to the session and is not given twice; the next turn records its point behind it.
+ */
+export async function beginRewindableTurn(start: RewindableTurnStart): Promise<boolean> {
   await addRestoreOriginNoteBeforeTurn(start.io, start.deps, start.history, start.turn);
   start.syncArchive();
+  if (start.cancelled?.() === true) return false;
   start.recorder.beginTurn({ archiveIndex: start.archive().length, prompt: start.prompt });
+  return true;
 }

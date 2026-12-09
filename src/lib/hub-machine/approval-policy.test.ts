@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { canShowExactApproval, liveShellLimits } from "../../remote-control/live-shell";
 import { hubApprovalAnswerable, hubApprovalKindEligible } from "./approval-policy";
-import * as transport from "./live-shell-share";
 
 test("approval eligibility accepts one exact plain summary and refuses every other shape", () => {
   expect(hubApprovalAnswerable("echo one\nsecond line\tTabbed")).toBe(true);
@@ -42,9 +41,4 @@ test("a carriage return is not plain text: the machine and the Hub's own rule ag
   for (const summary of [crlf, "echo one\rrm -rf x", "echo one\ntwo\tx", "echo \u202eflipped"]) {
     expect({ summary, answerable: hubApprovalAnswerable(summary) }).toEqual({ summary, answerable: canShowExactApproval(summary) });
   }
-});
-
-test("the transport module still exports the policy for its importers", () => {
-  expect(transport.hubApprovalAnswerable).toBe(hubApprovalAnswerable);
-  expect(transport.hubApprovalKindEligible).toBe(hubApprovalKindEligible);
 });

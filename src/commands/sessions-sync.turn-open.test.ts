@@ -36,8 +36,9 @@ afterEach(() => {
   for (const ws of workspaces.splice(0)) ws.cleanup();
 });
 
-async function run(ws: Workspace, args: string[]): Promise<{ code: number; out: string[]; wire: Wire }> {
+async function run(ws: Workspace, args: string[], prepare: (wire: Wire) => void = () => {}): Promise<{ code: number; out: string[]; wire: Wire }> {
   const wire = syncWire(w.h);
+  prepare(wire);
   const out: string[] = [];
   const code = await sessionsSyncCommand(args, {
     cwd: ws.cwd,
@@ -105,5 +106,69 @@ test("a session named by id is held back the same way while its turn runs", asyn
   clearSessionTurnOpen(local.dir);
   const after = await run(ws, [local.id]);
   expect(after.code).toBe(0);
+  await expectHubEqualsLocal(w, local);
+});
+
+// The shell is another process: its turn can start after the command asked and before the command reads the files
+// (the upload reads them after its first request).
+test("a turn that starts after the command asked and before it read the files stops the upload: nothing of the session is sent and the entry is as it was", async () => {
+  const ws = workspace("keryx-sessions-sync-turn-open-");
+  workspaces.push(ws);
+  const local = ws.session();
+  local.write(turns(2));
+  enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
+
+  let started = false;
+  const during = await run(ws, [], (wire) => {
+    wire.hooks.push(async () => {
+      if (started) return;
+      started = true;
+      // While the first request is under way the shell starts the next turn and checkpoints it half-way.
+      markSessionTurnOpen(local.dir);
+      local.write(turns(3));
+    });
+  });
+  expect(started).toBe(true);
+  expect(during.code).toBe(1);
+  expect(during.wire.log).toHaveLength(1);
+  expect(during.wire.log[0]?.body).toBeUndefined();
+  expect(during.out).toEqual([expect.stringContaining("A turn of this session is running.")]);
+  expect(readOutboxEntry(local.dir, ws.dataDir)).toMatchObject({ attempts: 0 });
+  expect(readSessionSyncState(local.dir)).toBeUndefined();
+
+  clearSessionTurnOpen(local.dir);
+  const after = await run(ws, []);
+  expect(after.code).toBe(0);
+  expect(after.out[0]).toContain("sent 3 lines");
+  await expectHubEqualsLocal(w, local);
+});
+
+test("a turn that starts and settles while the command is between its question and its read is not sent from that read either", async () => {
+  const ws = workspace("keryx-sessions-sync-turn-open-");
+  workspaces.push(ws);
+  const local = ws.session();
+  local.write(turns(1));
+  enqueueOutboxEntry({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath }, ws.dataDir);
+
+  let wrote = false;
+  const during = await run(ws, [], (wire) => {
+    wire.hooks.push(async () => {
+      if (wrote) return;
+      wrote = true;
+      // A whole turn: the mark is written, the files change, the mark is gone again before the next request.
+      markSessionTurnOpen(local.dir);
+      local.write(turns(2));
+      clearSessionTurnOpen(local.dir);
+    });
+  });
+  expect(during.code).toBe(1);
+  expect(during.wire.log).toHaveLength(1);
+  expect(during.out).toEqual([expect.stringContaining("A turn of this session is running.")]);
+  expect(readOutboxEntry(local.dir, ws.dataDir)).toMatchObject({ attempts: 0 });
+  expect(readSessionSyncState(local.dir)).toBeUndefined();
+
+  const after = await run(ws, []);
+  expect(after.code).toBe(0);
+  expect(after.out[0]).toContain("sent 2 lines");
   await expectHubEqualsLocal(w, local);
 });

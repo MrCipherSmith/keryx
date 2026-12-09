@@ -66,7 +66,10 @@ function shellWith(session: SessionHandle, deps: { controlNonce?: string | undef
   const points: { archiveIndex: number | null; prompt: string }[] = [];
   const changes: string[] = [];
   const syncArchive = (): void => { archive.push(...history.slice(archive.length)); };
-  const begin = (prompt: string, origin?: "agent-message"): Promise<void> => beginRewindableTurn({
+  /** Set to stop the turn that is being started. */
+  const stop = { now: false };
+  const begin = (prompt: string, origin?: "agent-message"): Promise<boolean> => beginRewindableTurn({
+    cancelled: () => stop.now,
     io: { onHistoryChange: (kind) => { changes.push(kind); } },
     deps: { provider: { describe: () => DESCRIPTION }, cwd, now: () => NOW, controlNonce: generateControlNonce(), ...deps } as unknown as AgentDeps,
     history,
@@ -86,7 +89,7 @@ function shellWith(session: SessionHandle, deps: { controlNonce?: string | undef
     history, archive, archiveIndex, canPersist: () => true,
     persist: (nextHistory, nextArchive) => { persistHistory(session, [...nextHistory], { archive: [...nextArchive] }); },
   });
-  return { history, archive, points, changes, begin, turn, rewindTo };
+  return { history, archive, points, changes, begin, turn, rewindTo, stop };
 }
 
 const restoredSession = (): SessionHandle => persistHistory(createSession({ cwd, title: "restored", restoredFrom }), RESTORED, { archive: RESTORED });
@@ -108,6 +111,27 @@ describe("the start of a turn in a shell that keeps rewind points", () => {
     // The shell was told its history changed, so the note is stored before the turn runs.
     expect(shell.changes).toEqual(["user"]);
     expect(readSessionRestoredFrom(session.dir)?.notePending).toBeUndefined();
+  });
+
+  test("a first turn stopped while the note was being prepared leaves no rewind point, and the next turn records its own behind the note", async () => {
+    const session = restoredSession();
+    const shell = shellWith(session);
+
+    // Esc lands while the start of the turn waits for the state of the checkout.
+    const starting = shell.begin("stopped question");
+    shell.stop.now = true;
+    expect(await starting).toBe(false);
+
+    expect(shell.points).toEqual([]);
+    // The note was given and is the session's: it stays, and it is not owed again.
+    expect(shell.history).toHaveLength(RESTORED.length + 2);
+    expect(shell.history.slice(-2).every(isRestoreOriginNoteLine)).toBe(true);
+    expect(readSessionRestoredFrom(session.dir)?.notePending).toBeUndefined();
+
+    shell.stop.now = false;
+    expect(await shell.begin("next question")).toBe(true);
+    expect(shell.history).toHaveLength(RESTORED.length + 2);
+    expect(shell.points).toEqual([{ archiveIndex: RESTORED.length + 2, prompt: "next question" }]);
   });
 
   test("a rewind to that first turn cuts the person's message and keeps the note", async () => {

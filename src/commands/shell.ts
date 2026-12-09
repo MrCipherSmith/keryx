@@ -1014,14 +1014,17 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
    * Session sync: a chat turn settled, or this loop lets the session go. Chat stores a session the same way the
    * agent shell does, so it states the same two moments; only while this process still owns the session.
    */
-  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
-    if (live === undefined || !leaseWatch.canPersist()) return;
+  const emitSessionSync = (type: "turn-completed" | "session-finalized", handle: SessionHandle): void => {
     emitSessionSyncSignal({
       type,
-      handle: live,
+      handle,
       surface: deps.session?.busSurface === "tui" ? "shell-tui" : "shell-readline",
       interactive: deps.session?.interactive === true,
     });
+  };
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live === undefined || !leaseWatch.canPersist()) return;
+    emitSessionSync(type, live);
   };
 
   let closing = false;
@@ -1184,12 +1187,13 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           // §6.2: lease the new session first, release the current one after.
           // A refusal keeps the current session and its lease.
           try {
-            // The outgoing session gets no later turn. Stated before the switch, while this loop still holds its
-            // lease; a refused switch keeps the session, and a second signal for it is only a repeated record.
-            signalSessionSync("session-finalized");
+            const outgoing = leaseWatch.canPersist() ? live : undefined;
             const next = switchLeasedSession(lease, () =>
               openLeased({ cwd: sessionCwd, provider: providerName, model: modelName }),
             );
+            // The switch is taken, so the outgoing session gets no later turn. A refused switch throws above and
+            // finalizes nothing: the session it keeps goes on.
+            if (outgoing !== undefined) emitSessionSync("session-finalized", outgoing);
             holdLease(next.lease);
             live = next.handle;
           } catch (cause) {
@@ -1364,8 +1368,6 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
 
     if (closing) break;
     activeTurn = undefined;
-    // Closed before the saves below state the settled turn: nothing awaits between here and them.
-    turnMark.close();
     // Hand the FULL accumulated reply to a rich wrapper for a markdown re-render
     // (any turn that streamed content, errored or not). No-op when unattached.
     if (accumulated.length > 0) {
@@ -1381,6 +1383,8 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      // The mark goes only after the files hold the settled turn: its reader is another process.
+      turnMark.close();
       signalSessionSync("turn-completed");
     } else if (accumulated.length > 0) {
       // A partial reply streamed before the error: keep it so the history stays
@@ -1389,12 +1393,15 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      // The mark goes only after the files hold the settled turn: its reader is another process.
+      turnMark.close();
       signalSessionSync("turn-completed");
     } else {
       // No reply at all: drop the just-pushed user message so a failed turn leaves
       // no dangling user message (two consecutive user-role messages are rejected
       // by strict providers like the Anthropic Messages API).
       history.pop();
+      turnMark.close();
     }
 
     busWorking = false;

@@ -51,7 +51,8 @@ export interface LiveShellHost {
 
 export type LiveShellShareState = "connecting" | "shared" | "lost" | "off";
 
-// The approval policy lives in its own module; re-exported so existing importers keep working.
+// The approval policy lives in ./approval-policy. This re-export is kept only for src/acp/hub-share.ts, which still reads it
+// from this module; import the policy from ./approval-policy in new code.
 export { hubApprovalAnswerable, hubApprovalKindEligible } from "./approval-policy";
 
 type Registration = {

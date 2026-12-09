@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProviderPort } from "../harness/provider/types";
 import { sessionTurnOpen } from "../lib/session-turn-mark";
+import { openLeasedSession } from "../session/lease";
 import { subscribeSessionSync, type SessionSyncSignal } from "../session/sync/signal";
 import { runShell } from "./shell";
 import type { ShellDeps, ShellSessionOpts } from "./shell-types";
@@ -115,9 +116,33 @@ test("chat: the session carries the turn-open mark while a reply streams, and no
         yield { kind: "model_end" };
       },
     }) as unknown as ProviderPort;
-  await runShell({ lines: (async function* () { yield "question"; })(), write: () => {}, onSystem: () => {} }, deps);
+  // The reply has ended and the turn is not stored yet: a reader in another process must still find the mark.
+  const beforeStore: boolean[] = [];
+  await runShell({
+    lines: (async function* () { yield "question"; })(), write: () => {}, onSystem: () => {},
+    onTurnEnd: () => { beforeStore.push(sessionTurnOpen(path.dirname(leaseBox.current?.lockPath ?? ""))); },
+  }, deps);
 
   expect(duringStream).toEqual([true]);
+  expect(beforeStore).toEqual([true]);
   expect(atSignal).toEqual([false, false]);
   expect(sessionTurnOpen(dir as string)).toBe(false);
+});
+
+test("chat: a /new that is refused does not finalize the session it keeps", async () => {
+  let opens = 0;
+  await chat({
+    cwd, interactive: true,
+    openLeased: (options) => {
+      opens += 1;
+      if (opens === 2) throw new Error("the new session could not be opened");
+      return openLeasedSession(options);
+    },
+  }, ["before the switch", "/new", "after the refused switch"], ["one", "two"]);
+
+  // The session's own open, then the refused one.
+  expect(opens).toBe(2);
+  // The session stayed: both turns and the one finalizer name it, and nothing finalized it at the refused switch.
+  expect(seen.map((signal) => signal.type)).toEqual(["turn-completed", "turn-completed", "session-finalized"]);
+  expect(new Set(seen.map((signal) => signal.sessionId)).size).toBe(1);
 });

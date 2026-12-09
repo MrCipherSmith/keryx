@@ -9,6 +9,7 @@ import {
   SESSION_TURN_MARK_FILE,
   sessionTurnMarker,
   sessionTurnOpen,
+  sessionTurnWatch,
 } from "./session-turn-mark";
 
 let root: string;
@@ -85,4 +86,38 @@ test("a session directory that is gone neither throws nor reports a turn", () =>
   markSessionTurnOpen(gone);
   clearSessionTurnOpen(gone);
   expect(sessionTurnOpen(gone)).toBe(false);
+});
+
+test("a watch is undisturbed while nothing touches the session, and disturbed while a turn is open", () => {
+  writeFileSync(path.join(dir, "context.jsonl"), "one\n");
+  const quiet = sessionTurnWatch(dir);
+  expect(quiet.disturbed()).toBe(false);
+  expect(quiet.disturbed()).toBe(false);
+
+  markSessionTurnOpen(dir);
+  expect(quiet.disturbed()).toBe(true);
+  expect(sessionTurnWatch(dir).disturbed()).toBe(true);
+});
+
+test("a watch stays disturbed after a turn that started and settled since it was taken", () => {
+  writeFileSync(path.join(dir, "context.jsonl"), "one\n");
+  writeFileSync(path.join(dir, "archive.jsonl"), "one\n");
+  for (const name of ["context.jsonl", "archive.jsonl"]) {
+    const watch = sessionTurnWatch(dir);
+    markSessionTurnOpen(dir);
+    writeFileSync(path.join(dir, name), "one\ntwo and more\n");
+    clearSessionTurnOpen(dir);
+    expect(sessionTurnOpen(dir)).toBe(false);
+    expect({ name, disturbed: watch.disturbed() }).toEqual({ name, disturbed: true });
+    // A watch taken after the turn settled sees a quiet session again.
+    expect(sessionTurnWatch(dir).disturbed()).toBe(false);
+    writeFileSync(path.join(dir, name), "one\n");
+  }
+});
+
+test("a file that appears after the watch was taken disturbs it", () => {
+  const watch = sessionTurnWatch(dir);
+  expect(watch.disturbed()).toBe(false);
+  writeFileSync(path.join(dir, "archive.jsonl"), "one\n");
+  expect(watch.disturbed()).toBe(true);
 });

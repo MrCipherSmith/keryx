@@ -4,7 +4,12 @@
 // A shell saves `context.jsonl` and `archive.jsonl` during a turn, so a reader
 // that copies the session elsewhere at that moment copies a history that ends
 // inside a turn. The surface writes the mark before the turn starts and removes
-// it when the turn has settled; a reader asks `sessionTurnOpen` first.
+// it when the turn has settled, after the files hold the settled turn.
+//
+// The writer and the reader are different processes, so one question before the
+// read is not enough: a turn can start, and even settle, between the question
+// and the read. A reader therefore takes `sessionTurnWatch` before it reads and
+// asks `disturbed()` after it has read (and before it sends what it read).
 //
 // The mark names its writer's process and the directory it was written for. A
 // mark whose writer is gone (a killed shell) or that was copied with the
@@ -14,7 +19,7 @@
 // Every function here is best-effort: a mark that cannot be written, read or
 // removed never fails the turn or the reader.
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export const SESSION_TURN_MARK_FILE = "turn-open.json";
@@ -77,6 +82,36 @@ export function clearSessionTurnOpen(sessionDir: string): void {
 export function sessionTurnOpen(sessionDir: string): boolean {
   const mark = readMark(sessionDir);
   return mark !== undefined && mark.dir === path.resolve(sessionDir) && processAlive(mark.pid);
+}
+
+/** The files a turn writes; a change of one of them means a turn wrote the session. */
+const TURN_WRITTEN_FILES = ["context.jsonl", "archive.jsonl"] as const;
+
+function writtenFilesStamp(sessionDir: string): string {
+  return TURN_WRITTEN_FILES.map((name) => {
+    try {
+      const { mtimeMs, size, ino } = statSync(path.join(sessionDir, name));
+      return `${mtimeMs}:${size}:${ino}`;
+    } catch {
+      return "absent";
+    }
+  }).join("|");
+}
+
+/**
+ * A reader's view of one session across its read. Taken before the read; `disturbed()` is true while a turn of
+ * the session runs, and from then on once a turn has written the session since the watch was taken. A reader that
+ * gets `true` must not use what it read: the files may end inside a turn.
+ */
+export function sessionTurnWatch(sessionDir: string): { disturbed: () => boolean } {
+  const before = writtenFilesStamp(sessionDir);
+  let disturbed = sessionTurnOpen(sessionDir);
+  return {
+    disturbed: () => {
+      disturbed ||= sessionTurnOpen(sessionDir) || writtenFilesStamp(sessionDir) !== before;
+      return disturbed;
+    },
+  };
 }
 
 /**

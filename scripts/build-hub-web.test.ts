@@ -220,3 +220,35 @@ test('a source that imports a value from a missing file outside the application 
   expect(existsSync(join(root,'src/hub/web-assets.generated.ts'))).toBe(false);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+// Each import form the bundle can reach an outside file through is followed; `export * from` and the side-effect form have no clause.
+for(const[label,source]of [
+ ['a dynamic import',"export const load = () => import('../../../src/shared/lazy');\n"],
+ ['a dynamic import split over lines',"export const load = () => import(\n  '../../../src/shared/lazy'\n);\n"],
+ ['a side-effect import',"import '../../../src/shared/lazy';\n"],
+ ['a re-export of everything',"export * from '../../../src/shared/lazy';\n"],
+ ['a default import with a type beside it',"import lazy, { type Lazy } from '../../../src/shared/lazy';\nexport const use = (value: Lazy) => [lazy, value];\n"],
+] as const)test('an outside file reached through '+label+' is an input',()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-import-form-'));
+ try{
+  const{app,run}=fixture(root);mkdirSync(join(root,'src/shared'),{recursive:true});const lazy=join(root,'src/shared/lazy.ts');
+  writeFileSync(lazy,'export type Lazy = number;\nexport default 1;\n');writeFileSync(join(app,'src/feature.ts'),source);
+  expect(run().exitCode).toBe(0);expect(run('--check').exitCode).toBe(0);
+  writeFileSync(lazy,readFileSync(lazy,'utf8')+'// changed\n');
+  const stale=run('--check');expect(stale.exitCode).not.toBe(0);expect(stale.stderr.toString()).toContain('Frontend assets are stale');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+// A comment may show an import of a path that does not exist (an example, a removed file): it must not stop the build.
+for(const[label,source]of [
+ ['a line comment',"// was: import { gone } from '../../../src/shared/gone';\nexport const one = 1;\n"],
+ ['a trailing line comment',"export const one = 1; // see import('../../../src/shared/gone')\n"],
+ ['a block comment',"/* import { gone } from '../../../src/shared/gone'; */\nexport const one = 1;\n"],
+ ['a documentation comment',"/**\n * Use it as:\n * import { gone } from '../../../src/shared/gone';\n */\nexport const one = 1;\n"],
+] as const)test('import-shaped text naming a missing file in '+label+' stops neither the build nor the check',()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-comment-import-'));
+ try{
+  const{app,run}=fixture(root);writeFileSync(join(app,'src/feature.ts'),source);
+  const build=run();expect(build.stderr.toString()).not.toContain('which is not a file of this checkout');expect(build.exitCode).toBe(0);expect(run('--check').exitCode).toBe(0);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
