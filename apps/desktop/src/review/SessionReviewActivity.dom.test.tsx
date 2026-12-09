@@ -115,6 +115,38 @@ test("a current durable round reports active while the previous partial round re
   expect(rig.actions).toEqual([]);
 });
 
+test("an attempt settled half way stays live and pinned while its review.json round still runs", async () => {
+  // A report registered in the middle of the review settles the attempt as partial; the session is still reviewing.
+  const settled: DeskRun = { ...partial, source: "session", round: 1, phase: "Session review", reason: "Reviewed in an agent session; its readiness checklist did not pass." };
+  const round: ReviewAttemptSummary = {
+    ...link.revision, id: "review#2", round: 2, savedRound: 2, previousRunId: "review#1", source: "session", state: "running", reviewed: null,
+    coverage: null, findings: null, verdict: null, publication: null, decision: null, flowId: null, tokens: null, awaitingAnswer: false,
+    archived: false, createdAt: "2026-11-20T00:00:00Z", finishedAt: null,
+  };
+  const show = async (target: SessionReviewLink) => {
+    const active = new Map<string, boolean>();
+    await act(() => root.render(null));
+    await act(() => root.render(createElement(SessionReviewActivity, {
+      cwd: "/dev/project", links: [target], visible: true, onContinueTurn: () => true, runCommand: harness(true, settled).runCommand,
+      onActiveChange: (id, value) => active.set(id, value), key: JSON.stringify(target),
+    })));
+    await flush();
+    return { active: active.get(target.id), heading: host.querySelector(".session-review-heading")?.textContent ?? "", text: host.textContent ?? "" };
+  };
+  const live = await show({ ...link, joinedRound: round });
+  expect(live.active).toBe(true);
+  expect(live.heading).toContain("In progress");
+  expect(live.heading).toContain("Round 2");
+  expect(live.heading).not.toContain("Partial");
+  expect(live.text).not.toContain("Action required");
+  // Once the round is finished, or its turn is gone, the attempt speaks for itself again.
+  for (const target of [{ ...link, joinedRound: { ...round, state: "completed" as const } }, { ...link, joinedRound: round, joinedInterrupted: true as const }]) {
+    const done = await show(target);
+    expect(done.heading).toContain("Partial");
+  }
+  await act(() => root.render(null));
+});
+
 test("AC7 Continue review sends the continue turn into the shown session and no review_run continue", async () => {
   const rig = harness(true);
   await render(rig);
