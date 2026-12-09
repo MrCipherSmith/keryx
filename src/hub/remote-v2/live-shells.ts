@@ -248,6 +248,8 @@ export type LiveShellObserver = {
   transition(event: LiveShellTransition): LiveShellTransitionOutcome;
   /** A turn started with no Hub message acknowledged just before it, or an approval was answered with nothing sent through the Hub: somebody is at the terminal. */
   localActivity(event: { projectId: string; shellId: string }): void;
+  /** A transition was not offered because its machine is over its allowance: nobody was told. */
+  throttled?(event: LiveShellTransition): void;
 };
 /** What the shell waits for: an approval the Hub can answer, or an answer only the person at the machine can give. */
 type Waiting = { type: "approval-waiting" | "question-waiting"; key: string };
@@ -325,7 +327,6 @@ export function createLiveShells(
   const clock = options.now ?? Date.now;
   /** Per machine: the triggers it may still cause and when that was counted. A machine at its full allowance has no entry. */
   const allowances = new Map<string, { left: number; at: number }>();
-  let droppedTransitions = 0;
 
   /**
    * Offers a transition to the observer, within the machine's allowance. A machine reports its own state, so the
@@ -340,7 +341,7 @@ export function createLiveShells(
     // Whole refill steps only: the remainder of a step stays counted towards the next one.
     const at = held && left < LIVE_SHELL_TRANSITION_BURST ? held.at + Math.floor((now - held.at) / LIVE_SHELL_TRANSITION_REFILL_MS) * LIVE_SHELL_TRANSITION_REFILL_MS : now;
     if (left <= 0) {
-      droppedTransitions += 1;
+      observer.throttled?.(event);
       return "dropped";
     }
     const outcome = observer.transition(event);
@@ -354,7 +355,8 @@ export function createLiveShells(
   /**
    * The person a shell belongs to, as far as the Hub can know: the owner of the stored session the machine names.
    * `undefined`: the shell names no stored session, so the Hub knows no author. `null`: it names one the Hub does
-   * not hold in this project, so the author is not known and nobody is taken for them.
+   * not hold in this project. The id is the machine's own word, so a name the Hub cannot check proves nothing about
+   * who the author is: nobody is taken for them, the person who may well be the author included.
    */
   function authorOf(shell: LiveShell): string | null | undefined {
     if (!shell.syncedSessionId) return undefined;
@@ -368,6 +370,9 @@ export function createLiveShells(
    */
   function authorOnly(shell: LiveShell, auth: HumanAuthority): void {
     const author = authorOf(shell);
+    // Decided, not a side effect: a shell whose named session the Hub does not hold is read-only for everyone until
+    // the machine names a session the Hub holds or names none. Its own code tells the author why they are refused.
+    if (author === null) fail(403, "session-author-unknown", "This Hub does not hold the stored session this shell names, so nobody can control it from the Hub");
     if (author !== undefined && author !== auth.actor.id) {
       fail(403, "session-author-required", "Only the author of this session can control it from the Hub");
     }
@@ -500,7 +505,8 @@ export function createLiveShells(
     shell.heartbeatAt = clock();
     if (update.messages) shell.messages = update.messages;
     // A lease taken before the machine named the stored session, or before that session changed hands, does not
-    // outlive it: control is the author's alone from the update that names the session.
+    // outlive it: control is the author's alone from the update that names the session. A session the Hub does not
+    // hold has no known author, so every lease ends there, whoever holds it.
     if (shell.lease) {
       const author = authorOf(shell);
       if (author !== undefined && author !== shell.lease.actorId) {
@@ -617,8 +623,6 @@ export function createLiveShells(
 
   return {
     forMachine, read, mutate, expire: () => expire(), checkoutShared,
-    /** Triggers not offered because their machine was over its allowance, since the Hub started. */
-    droppedTransitions: () => droppedTransitions,
     close: () => { shells.clear(); allowances.clear(); },
   };
 }

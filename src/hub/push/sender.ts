@@ -20,7 +20,12 @@ type Dependencies = {
   now: () => number;
   /** How long one request may take; the contract's value unless a test shortens it. */
   requestTimeoutMs?: number;
+  /** Calls `run` once after `ms` unless the returned function is called first; the real timer unless a test drives time itself. */
+  timer?: (run: () => void, ms: number) => () => void;
 };
+
+/** What the sender itself counts; the Hub adds the events that never reached it. */
+export type PushSenderCounters = Omit<PushCounters, "throttled">;
 
 /** `origin` is the push service the subscription's endpoint is on, read when first needed; `null` when the row is gone or its endpoint is no URL. */
 type Job = { subscriptionId: string; notice: PushNotice; origin?: string | null };
@@ -54,7 +59,8 @@ const HOSTS_MAX = 64;
 export function createPushSender(dependencies: Dependencies) {
   const { subscriptions, keys, subject, endpointHosts, fetch: callPushService, randomBytes, now } = dependencies;
   const requestTimeoutMs = dependencies.requestTimeoutMs ?? PUSH_REQUEST_TIMEOUT_MS;
-  const counters: PushCounters = { delivered: 0, removed: 0, failed: 0, refused: 0, dropped: 0, shed: 0 };
+  const startTimer = dependencies.timer ?? ((run: () => void, ms: number) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
+  const counters: PushSenderCounters = { delivered: 0, removed: 0, failed: 0, refused: 0, dropped: 0, shed: 0 };
   const waiting: Job[] = [];
   const settlers = new Set<() => void>();
   const inFlight = new Set<AbortController>();
@@ -136,7 +142,7 @@ export function createPushSender(dependencies: Dependencies) {
     });
     // One controller per request, forgotten when the request ends: nothing accumulates on a signal that lives as long as the Hub.
     const controller = new AbortController();
-    const timer = setTimeout(() => { timing.timedOut = true; controller.abort(new DOMException("The push service did not answer in time", "TimeoutError")); }, requestTimeoutMs);
+    const cancelTimer = startTimer(() => { timing.timedOut = true; controller.abort(new DOMException("The push service did not answer in time", "TimeoutError")); }, requestTimeoutMs);
     inFlight.add(controller);
     try {
       const response = await callPushService(subscription.endpoint, { method: "POST", headers, body: new Uint8Array(body), redirect: "error", signal: controller.signal });
@@ -144,7 +150,7 @@ export function createPushSender(dependencies: Dependencies) {
       void response.body?.cancel().catch(() => undefined);
       return response.status;
     } finally {
-      clearTimeout(timer);
+      cancelTimer();
       inFlight.delete(controller);
     }
   }
@@ -241,7 +247,7 @@ export function createPushSender(dependencies: Dependencies) {
       inFlight.clear();
       notifySettled();
     },
-    counters(): PushCounters {
+    counters(): PushSenderCounters {
       return { ...counters };
     },
   };

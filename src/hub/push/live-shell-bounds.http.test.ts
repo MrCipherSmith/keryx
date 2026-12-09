@@ -56,7 +56,8 @@ test("a machine that reports a finished turn in a new shell again and again tell
   const machine = await loopingMachine();
   for (let round = 0; round < LIVE_SHELL_TRANSITION_BURST * 3; round += 1) await machine.cycle();
   expect(await pushesTo(mine)).toBe(LIVE_SHELL_TRANSITION_BURST);
-  expect(hub.h.app.push!.counters()).toMatchObject({ delivered: LIVE_SHELL_TRANSITION_BURST, dropped: 0 });
+  // What was over the allowance is not lost from sight: it is counted where the other push outcomes are.
+  expect(hub.h.app.push!.counters()).toMatchObject({ delivered: LIVE_SHELL_TRANSITION_BURST, dropped: 0, throttled: LIVE_SHELL_TRANSITION_BURST * 2 });
 });
 
 test("the allowance comes back with time, one trigger per refill step", async () => {

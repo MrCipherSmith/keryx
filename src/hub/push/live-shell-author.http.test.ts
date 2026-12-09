@@ -122,12 +122,36 @@ test("a lease taken before the machine named the stored session ends when it nam
   await success(await write(shell, author, "claim", { clientId: randomUUID() }));
 });
 
-test("a shell that names a stored session the Hub does not hold in this project is controlled by nobody", async () => {
+const AUTHOR_UNKNOWN = "403 session-author-unknown";
+
+test("a shell that names a stored session the Hub does not hold is read-only for everyone, and says so with its own code", async () => {
   const shell = await shareShell(hub);
-  await shell.update({ syncedSessionId: randomUUID() });
+  await shell.update({ syncedSessionId: randomUUID(), messages: [{ role: "user", text: "typed at the terminal" }] });
   for (const person of [author, colleague]) {
-    expect(await refusal(await write(shell, person, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_REQUIRED);
+    expect(await refusal(await write(shell, person, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_UNKNOWN);
+    expect((await detail(shell, person)).messages.map((message) => message.text)).toEqual(["typed at the terminal"]);
   }
+});
+
+test("the author's own lease ends when the machine names a stored session the Hub does not hold, and comes back with the real one", async () => {
+  const shell = await shareShell(hub);
+  const mine = await storedSession();
+  await shell.update({ syncedSessionId: mine });
+  const clientId = randomUUID();
+  await success(await write(shell, author, "claim", { clientId }));
+  const sent = await success<{ operationId: string }>(await write(shell, author, "message", { clientId, text: "queued by the author" }));
+
+  // The machine's word is all the Hub has: a name it cannot check ends control for the author as for anybody.
+  const renamed = await shell.update({ syncedSessionId: randomUUID() });
+  expect(renamed.command).toBeNull();
+  expect((await detail(shell, author)).controllerHeld).toBe(false);
+  expect(await refusal(await write(shell, author, "renew", { clientId }))).toBe(AUTHOR_UNKNOWN);
+  const queued = await success<LiveShellDetail>(await hub.call(`${shell.detailPath}?operationId=${sent.operationId}`, { cookie: author.cookie }));
+  expect(queued.delivery?.status).toBe("rejected");
+
+  await shell.update({ syncedSessionId: mine });
+  await success(await write(shell, author, "claim", { clientId: randomUUID() }));
+  expect(await refusal(await write(shell, colleague, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_REQUIRED);
 });
 
 test("after the author deletes the stored copy the live share is still theirs alone", async () => {

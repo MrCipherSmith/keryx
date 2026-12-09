@@ -24,6 +24,8 @@ export type PushCounters = {
   dropped: number;
   /** Not sent because the push service it is for had just stopped answering. */
   shed: number;
+  /** A live-shell event nobody was told about, because its machine reported more of them than one machine may. */
+  throttled: number;
 };
 
 export type PushAvailability = { available: true } | { available: false; reason: PushUnavailableReason };
@@ -49,6 +51,8 @@ export type HubPushPort = {
   trigger(notice: PushNotice): PushTriggerOutcome;
   /** Somebody is working at the terminal of this live shell: its pushes are held back for everyone for one presence window. */
   locallyActive(shellId: string): void;
+  /** A live-shell event was not offered because its machine is over its allowance; counted as `throttled`. */
+  throttled(): void;
   /** Queues the notice for the named subscriptions and returns at once. */
   sendTo(subscriptionIds: readonly string[], notice: PushNotice): void;
   /** Resolves once nothing waits and nothing is in flight, or at once after `stop`. */

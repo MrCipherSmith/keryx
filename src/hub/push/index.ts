@@ -95,6 +95,7 @@ export function createHubPush(input: Dependencies) {
     now,
   });
   const owners = (): PushOwner[] => subscriptions.owners();
+  let throttled = 0;
   /** Queues the notice for every device of the named owners and returns at once. Sends nothing while push is unavailable. */
   const notify = (message: { ownerIds: readonly string[]; notice: PushNotice }): void => {
     if (stopped || !availability().available) return;
@@ -121,6 +122,8 @@ export function createHubPush(input: Dependencies) {
     trigger: notifier.trigger,
     /** Somebody is working at the terminal of this live shell: its pushes are held back for everyone for one presence window. */
     locallyActive: notifier.locallyActive,
+    /** A live-shell event was not offered because its machine is over its allowance. */
+    throttled(): void { throttled += 1; },
     /** Queues the notice for the named subscriptions and returns at once. */
     sendTo(subscriptionIds: readonly string[], notice: PushNotice): void {
       if (stopped || !availability().available) return;
@@ -133,7 +136,7 @@ export function createHubPush(input: Dependencies) {
       sender.stop();
     },
     counters(): PushCounters {
-      return sender.counters();
+      return { ...sender.counters(), throttled };
     },
   };
 }
