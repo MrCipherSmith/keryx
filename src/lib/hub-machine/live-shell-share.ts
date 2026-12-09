@@ -2,21 +2,8 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import type { NormalizedMessage } from "../../harness/provider/types";
 import { HISTORY_SECRET_PLACEHOLDER, qualifyingHistory } from "../../remote/history";
-import {
-  canShowExactApproval,
-  liveShellContextHeader,
-  liveShellLimits,
-  liveShellStreamHeader,
-  liveShellSyncedHeader,
-  liveShellTurnOriginHeader,
-  type LiveShellCommand,
-  type LiveShellContext,
-  type LiveShellDecision,
-  type LiveShellMessage,
-  type LiveShellOriginUpdate,
-  type LiveShellTurnOrigin,
-  type LiveShellUpdate,
-} from "../../remote-control/live-shell";
+import { canShowExactApproval, liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellContext, type LiveShellDecision, type LiveShellMessage, type LiveShellUpdate } from "../../remote-control/live-shell";
+import { liveShellTurnOriginHeader, type LiveShellOriginUpdate, type LiveShellTurnOrigin } from "../../remote-control/live-shell-origin";
 import { parseClosedJson } from "../../remote-control/protocol";
 import { looksLikeSecret, redactSensitiveText } from "../../security/service";
 import { keryxConfigDir } from "../config-dir";

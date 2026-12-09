@@ -23,18 +23,6 @@ export const liveShellContextHeader = "Keryx-Live-Shell-Context";
 export const liveShellStreamHeader = "Keryx-Live-Shell-Stream";
 /** A Hub that sends this header on a poll reply accepts `syncedSessionId` on later updates. */
 export const liveShellSyncedHeader = "Keryx-Live-Shell-Synced";
-/** A Hub that sends this header on a poll reply accepts `turnOrigin` on later updates. The Hub declares the same name. */
-export const liveShellTurnOriginHeader = "Keryx-Live-Shell-Turn-Origin";
-/**
- * What started a turn, as the terminal says it: a person at the terminal (`operator`), or something else with
- * nobody there (`automatic`) — a message sent through the Hub, a finished background task, a messenger line.
- */
-export type LiveShellTurnOrigin = "operator" | "automatic";
-/**
- * An update that may name what started its turn: `turnOrigin` goes only with a `turnId`, and only to a Hub that
- * announced support. Kept apart from `LiveShellUpdate`, which older Hubs and their tests take as the closed shape.
- */
-export type LiveShellOriginUpdate = LiveShellUpdate & { turnOrigin?: LiveShellTurnOrigin };
 
 /** Invisible direction/formatting characters and CR can disguise a command in a preview. */
 export function canShowExactApproval(preview: string): boolean {

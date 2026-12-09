@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { NormalizedMessage } from "../../harness/provider/types";
-import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, liveShellTurnOriginHeader, type LiveShellCommand, type LiveShellContext, type LiveShellUpdate } from "../../remote-control/live-shell";
+import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellContext, type LiveShellUpdate } from "../../remote-control/live-shell";
+import { liveShellTurnOriginHeader } from "../../remote-control/live-shell-origin";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

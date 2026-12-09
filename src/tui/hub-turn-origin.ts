@@ -2,7 +2,7 @@
 // side is `src/hub/remote-v2/live-shells.ts`). Only a line a person typed at this terminal is `operator`: a Hub
 // holds pushes back for a shell in use at its terminal, and a turn nobody started there must not do that.
 
-import type { LiveShellTurnOrigin } from "../remote-control/live-shell";
+import type { LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
 
 /** `runLine`'s view of a turn: why it runs, where its line came from, and whether the line is another agent's. */
 export interface ShellTurnStart {

@@ -472,7 +472,7 @@ import { mountFilterList } from "./filter-list";
 import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
 import { chooseSessionWithHub } from "./hub-session-switch";
 import { shellTurnOrigin } from "./hub-turn-origin";
-import type { LiveShellTurnOrigin } from "../remote-control/live-shell";
+import type { LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
 import { hubRestoreModelCheck } from "../commands/hub-restore-model";
 import { mountSessionSwitcherList } from "./session-switcher-list";
 import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";

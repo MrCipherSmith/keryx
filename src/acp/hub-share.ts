@@ -11,7 +11,8 @@ import type { LiveShellHost, LiveShellShare, LiveShellShareState, LiveShellStore
 import { extractPatchText } from "../lib/patch-risk";
 import { parseShellExecCommand } from "../lib/shell-permissions";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
-import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellTurnOrigin } from "../remote-control/live-shell";
+import { liveShellLimits, type LiveShellContext, type LiveShellDecision } from "../remote-control/live-shell";
+import { type LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
 import { hubShareMessages } from "../tui/remote-control-text";
 import type { AcpPermissionOption } from "./protocol";
 
