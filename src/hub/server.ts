@@ -181,9 +181,11 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     protectedValues, authenticate, checkOrigin, serialized, now });
   const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config), stopped: () => closed });
   syncedSessions.sweepRetentionAtStart();
-  const retentionTimer = setInterval(() => {
+  /** One retention sweep without waiting for it; it also deletes the session lines that wait to be purged. */
+  const sweepSyncedSessions = (): void => {
     if (!closed) void syncedSessions.sweepRetention().catch((error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"));
-  }, 60 * 60 * 1000);
+  };
+  const retentionTimer = setInterval(sweepSyncedSessions, 60 * 60 * 1000);
   retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
@@ -395,7 +397,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       if (isProjectDeletion) {
         if (currentIdentity.actor.kind !== "human" || currentIdentity.actor.role !== "operator" || currentIdentity.actor.readOnly)
           fail(403, "operator-required", "Project deletion requires an operator");
-        return store.writeTransaction(state => {
+        const deleted = store.writeTransaction(state => {
           const replay = state.replays[replayKey];
           if (replay) {
             if (replay.digest !== bodyDigest) fail(409, "idempotency-conflict", "Idempotency key was already used for another payload");
@@ -419,6 +421,9 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
           state.replays[replayKey] = { digest: bodyDigest, body: result, status: 200 };
           return json(result);
         });
+        // The delete removes a bounded number of session lines in its transaction; the rest must not wait for the hourly sweep.
+        if (store.sessionSync.hasPendingPurge()) sweepSyncedSessions();
+        return deleted;
       }
       const state = store.load(); const replay = state.replays[replayKey];
       if (replay) { if (replay.digest !== bodyDigest) fail(409, "idempotency-conflict", "Idempotency key was already used for another payload"); return json(replay.body, replay.status); }
