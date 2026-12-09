@@ -19,6 +19,7 @@
 // Every function here is best-effort: a mark that cannot be written, read or
 // removed never fails the turn or the reader.
 
+import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -28,6 +29,8 @@ interface TurnMark {
   pid: number;
   dir: string;
   startedAt: string;
+  /** Which turn wrote the mark: one process runs several turns, and a turn removes only its own mark. */
+  turn?: string;
 }
 
 function markPath(sessionDir: string): string {
@@ -41,7 +44,8 @@ function readMark(sessionDir: string): TurnMark | undefined {
     const { pid, dir, startedAt } = parsed as Record<string, unknown>;
     if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
     if (typeof dir !== "string" || typeof startedAt !== "string") return undefined;
-    return { pid, dir, startedAt };
+    const { turn } = parsed as Record<string, unknown>;
+    return { pid, dir, startedAt, ...(typeof turn === "string" ? { turn } : {}) };
   } catch {
     return undefined;
   }
@@ -57,21 +61,25 @@ function processAlive(pid: number): boolean {
   }
 }
 
-/** States that a turn of the session in `sessionDir` runs in this process. */
-export function markSessionTurnOpen(sessionDir: string, now: () => string = () => new Date().toISOString()): void {
+/** States that a turn of the session in `sessionDir` runs in this process; `turn` names that turn. */
+export function markSessionTurnOpen(sessionDir: string, now: () => string = () => new Date().toISOString(), turn?: string): void {
   try {
-    const mark: TurnMark = { pid: process.pid, dir: path.resolve(sessionDir), startedAt: now() };
+    const mark: TurnMark = { pid: process.pid, dir: path.resolve(sessionDir), startedAt: now(), ...(turn !== undefined ? { turn } : {}) };
     writeFileSync(markPath(sessionDir), `${JSON.stringify(mark)}\n`, { mode: 0o600 });
   } catch {
     // Best-effort: without the mark a reader behaves as it did before the mark existed.
   }
 }
 
-/** Removes this process's mark; a mark another process wrote is left alone. */
-export function clearSessionTurnOpen(sessionDir: string): void {
+/**
+ * Removes this process's mark; a mark another process wrote is left alone. Given `turn`, only the mark that turn
+ * wrote is removed: another turn of this process that has since marked the session keeps its mark.
+ */
+export function clearSessionTurnOpen(sessionDir: string, turn?: string): void {
   try {
     const mark = readMark(sessionDir);
     if (mark !== undefined && mark.pid !== process.pid && processAlive(mark.pid)) return;
+    if (turn !== undefined && mark !== undefined && mark.turn !== turn) return;
     rmSync(markPath(sessionDir), { force: true });
   } catch {
     // Best-effort: a mark left behind stops counting when this process ends.
@@ -120,18 +128,19 @@ export function sessionTurnWatch(sessionDir: string): { disturbed: () => boolean
  * the two still clears the right one.
  */
 export function sessionTurnMarker(): { open: (sessionDir: string | undefined) => void; close: () => void } {
-  let marked: string | undefined;
+  let marked: { dir: string; turn: string } | undefined;
   const close = (): void => {
     if (marked === undefined) return;
-    clearSessionTurnOpen(marked);
+    clearSessionTurnOpen(marked.dir, marked.turn);
     marked = undefined;
   };
   return {
     open: (sessionDir) => {
       close();
       if (sessionDir === undefined) return;
-      markSessionTurnOpen(sessionDir);
-      marked = sessionDir;
+      const turn = randomUUID();
+      markSessionTurnOpen(sessionDir, undefined, turn);
+      marked = { dir: sessionDir, turn };
     },
     close,
   };

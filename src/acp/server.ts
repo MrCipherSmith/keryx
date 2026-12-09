@@ -3127,8 +3127,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       permissionRequestIds: new Set(),
       ...(managedReview && { managedReview }),
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
-      // A wake from a child agent starts a turn nobody at the desktop asked for (review LOGIC-W35-001).
-      ...(wake !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
+      // A turn nobody typed is `automatic` to the Hub (review LOGIC-W35-001): a wake from a child agent, and the
+      // turn the client starts by itself to hand back the results of commands the operator ran.
+      ...(wake !== undefined || terminalResults !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
     };
     activeTurns.set(sessionId, turn);

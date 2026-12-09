@@ -37,8 +37,9 @@ export interface AcpHubShareTurn {
   /** Set on a turn a Telegram message started: nobody is at the desktop for it. */
   readonly telegramGeneration?: string;
   /**
-   * What started the turn, when the server says so; it wins over what the share infers. A turn keryx starts by
-   * itself (a child-channel wake, terminal results) is `automatic` and can only be told apart here.
+   * What started the turn, when the server says so; it wins over what the share infers. A turn nobody typed that
+   * arrives as a prompt (a child-channel wake, the client handing back terminal results) is `automatic`, and only
+   * the server can tell it apart.
    */
   readonly hubTurnOrigin?: LiveShellTurnOrigin;
   /** This turn's open client requests: permission asks and questions. */

@@ -111,8 +111,9 @@ export function findAcpModelChoice(
 
 /**
  * Whether a recorded provider and model is one of this server's choices: the launch model, or a choice of the list
- * (`list` is awaited at most `timeoutMs` when no `listed` is at hand). With no list to ask, or a list that fails or
- * does not arrive in time, nothing is known and this throws: a caller that must not guess keeps the recorded model.
+ * (`list` is awaited at most `timeoutMs` when no `listed` is at hand). With no list to ask, a list that fails, does
+ * not arrive in time or names no model but the launch one, nothing is known and this throws: a caller that must not
+ * guess keeps the recorded model.
  */
 export async function isRecordedModelAChoice(
   recorded: { readonly provider: string; readonly model: string },
@@ -125,14 +126,19 @@ export async function isRecordedModelAChoice(
 ): Promise<boolean> {
   const value = acpModelValue(recorded.provider, recorded.model);
   if (value === from.launch.value) return true;
-  if (from.listed !== undefined) return findAcpModelChoice(from.listed, value, false) !== undefined;
+  // A list that holds nothing but the launch model says nothing about any other: that is "cannot tell" too.
+  const judge = (choices: readonly AcpModelChoice[]): boolean => {
+    if (!choices.some((choice) => choice.value !== from.launch.value)) throw new Error("the model list named no model but the launch one");
+    return findAcpModelChoice(choices, value, false) !== undefined;
+  };
+  if (from.listed !== undefined) return judge(from.listed);
   if (from.list === undefined) throw new Error("this server has no model list to ask");
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error("the model list did not arrive in time")), from.timeoutMs);
   });
   try {
-    return findAcpModelChoice(await Promise.race([from.list(), timedOut]), value, false) !== undefined;
+    return judge(await Promise.race([from.list(), timedOut]));
   } finally {
     clearTimeout(timer);
   }

@@ -208,7 +208,9 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
       if (quotaSkipped > 0) {
         const [were, they] = quotaSkipped === 1 ? ["new session was", "it is"] : ["new sessions were", "each is"];
         write(
-          `${quotaSkipped} more ${were} not sent (session-quota-reached): the Hub would refuse to create ${quotaSkipped === 1 ? "it" : "them"} too, and sessions already on the Hub were still synced. ` +
+          // Said only when the run went to the end of the queue: a run that stopped early did not try every stored one.
+          `${quotaSkipped} more ${were} not sent (session-quota-reached): the Hub would refuse to create ${quotaSkipped === 1 ? "it" : "them"} too` +
+          `${notAttempted === 0 ? ", and sessions already on the Hub were still synced" : ""}. ` +
           `${blockedAction("session-quota-reached", tokenEnv)} Once there is room, ${they} sent by \`keryx sessions sync\`; ${quotaSkipped === 1 ? "it stays" : "they stay"} queued.`,
         );
       }

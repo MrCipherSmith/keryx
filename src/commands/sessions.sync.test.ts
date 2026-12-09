@@ -482,12 +482,43 @@ describe("keryx sessions sync: when a session is not sent", () => {
     // The refused session's own line, and one line for the new session that was not tried.
     expect(quotaLines).toHaveLength(2);
     expect(result.out.filter((line) => line.includes("more new session was not sent"))).toHaveLength(1);
+    expect(result.text).toContain("sessions already on the Hub were still synced");
     expect(result.text).toContain("keryx sessions forget <id>");
     expect(result.text).not.toContain("were not tried");
     // Both new sessions stay queued, the one on the Hub is done.
     expect(entryOf(ws, onHub)).toBeUndefined();
     for (const local of fresh) expect(entryOf(ws, local)).toBeDefined();
     expect(fresh.filter((local) => readSessionSyncState(local.dir) === undefined)).toHaveLength(2);
+  });
+
+  test("the bound reached, then the Hub stops answering: the summary does not say the sessions already on the Hub were synced", async () => {
+    const ws = space();
+    const onHub = [ws.session(), ws.session(), ws.session()];
+    for (const local of onHub) {
+      local.write(turns(2));
+      expect((await run(w, ws, "manual", [driven(local).id])).code).toBe(0);
+    }
+    const fresh = [ws.session(), ws.session()];
+    for (const local of fresh) local.write(turns(2));
+    for (const local of onHub) local.write(turns(3));
+    for (const local of [...fresh, ...onHub]) queue(ws, local);
+
+    const wire = syncWire(w.h);
+    let refused = false;
+    const boundThenSilent: NonNullable<SessionsSyncDeps["fetch"]> = async (input, init) => {
+      if (!refused && init.method === "POST" && new URL(input).pathname.endsWith("/synced-sessions")) {
+        refused = true;
+        return Response.json({ error: { code: "quota-exceeded", message: "bound reached" } }, { status: 413 });
+      }
+      if (refused) throw new TypeError("fetch failed: connection refused");
+      return wire.fetch(input, init);
+    };
+    const result = await run(w, ws, "manual", [], { fetch: boundThenSilent });
+
+    expect(result.code).toBe(1);
+    expect(result.out.filter((line) => line.includes("more new session was not sent"))).toHaveLength(1);
+    expect(result.text).toContain("not tried");
+    expect(result.text).not.toContain("still synced");
   });
 
   test("a shared credential: blocked, the line says a personal token from the Hub web application is needed, no session data is sent", async () => {

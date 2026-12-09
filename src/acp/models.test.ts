@@ -64,5 +64,8 @@ describe("isRecordedModelAChoice: a pulled session's recorded model and this ser
     await expect(isRecordedModelAChoice(far, { launch, timeoutMs: 1 })).rejects.toThrow();
     await expect(isRecordedModelAChoice(far, { launch, list: async () => { throw new Error("down"); }, timeoutMs: 1000 })).rejects.toThrow("down");
     await expect(isRecordedModelAChoice(far, { launch, list: () => new Promise(() => {}), timeoutMs: 5 })).rejects.toThrow("in time");
+    // An empty list (the server keeps only the launch model in it) says nothing about the recorded model.
+    await expect(isRecordedModelAChoice(far, { launch, listed: [launch], timeoutMs: 1 })).rejects.toThrow();
+    await expect(isRecordedModelAChoice(far, { launch, list: async () => [], timeoutMs: 1000 })).rejects.toThrow();
   });
 });
