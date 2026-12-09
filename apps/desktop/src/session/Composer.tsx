@@ -583,14 +583,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         ) : null}
         <div className="grow" />
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}
-        <span className="composer-hint truncate" title={disabled ? undefined : sendHint}>{disabled ? (text ? disabledReason : "") : busy ? "" : sendHint}</span>
+        {/* The send keys are the Send button's tooltip: spelled out in the row they pushed the button to a second line. */}
+        {disabled && text && disabledReason ? <span className="composer-hint truncate" title={disabledReason}>{disabledReason}</span> : null}
         {busy ? (
           <button className="send-btn is-stop" onClick={onStop} title="Stop the current turn (Esc)" aria-label="Stop">
             {/* The glyph is a 10/24 square of the icon box: 24 gives a 10px square in the 30px button. */}
             <Icon name="stop" size={24} strokeWidth={0} className="filled" />
           </button>
         ) : (
-          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} title="Send" aria-label="Send">
+          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} title={`Send · ${sendHint}`} aria-label="Send">
             <Icon name="arrowUp" size={16} strokeWidth={2.25} />
           </button>
         )}

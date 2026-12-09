@@ -150,6 +150,22 @@ test("the chip row never overflows: chips shrink and truncate, the hint drops fi
   expect(comp).toMatch(/\.truncate \{[^}]*text-overflow: ellipsis/);
 });
 
+test("the send keys are the Send button's tooltip, and the row keeps its text for the reason sending is off", async () => {
+  await act(() => root.render(null));
+  const ref = createRef<import("./Composer").ComposerHandle>();
+  await act(() => root.render(createElement(Composer, props("hint", ref))));
+  const send = () => host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+  expect(host.querySelector(".composer-hint")).toBeNull();
+  expect(send().title).toBe("Send · Return to send · Shift+Return for a new line");
+  await act(() => root.render(createElement(Composer, { ...props("hint", ref), sendKey: "mod-enter" as const })));
+  expect(send().title).toMatch(/^Send · .+Return to send$/);
+  expect(host.querySelector(".composer-hint")).toBeNull();
+  await act(() => ref.current!.setText("typed before the session closed"));
+  await act(() => root.render(createElement(Composer, { ...props("hint", ref), disabledReason: "This session is closed." })));
+  expect(host.querySelector(".composer-hint")?.textContent).toBe("This session is closed.");
+  await act(() => root.render(null));
+});
+
 test("a long provider or model label carries its full text in the title and truncates", async () => {
   await act(() => root.render(createElement(Composer, props("H", createRef()))));
   const labels = Array.from(host.querySelectorAll<HTMLElement>(".chip-btn .truncate"));
