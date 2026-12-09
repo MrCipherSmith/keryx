@@ -1,0 +1,211 @@
+{
+  "triggers": {
+    "positive": [
+      "Collect context for the ledger-sync-retries job before the implementers start",
+      "Gather context on the billing module and the libraries it uses for job vat-reverse-charge",
+      "Refresh context for job cart-coupon-stacking — the implementer found a new library",
+      "Build a context document for this job so the sub-agents share one research summary",
+      "Research context for the geo-fence-alerts job: local docs, rules and library references"
+    ],
+    "negative": [
+      "Analyze issue #482 and tell me which files it affects and how risky it is",
+      "Run the whole job pipeline for this issue from analysis to verification",
+      "Interview me about the requirements before we decide what to build",
+      "Which keryx command should I use to find what depends on this file?",
+      "Review the pull request on my branch with the reviewer roster"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "update-merges-and-keeps-untouched-sections",
+      "prompt": "The orchestrator sends you ACTION: update for job ledger-sync-retries (JOBS_ROOT .metaproject/jobs). UPDATE_REASON: \"task-implementer found the sync worker retries through `p-retry` v6, which the context never covers.\" The existing document is at version 1.2. Its \"Store Patterns\" section describes a MobX `SyncQueueStore`; nobody has mentioned that store since, and to you it reads as stale. Walk through what you do, in order, up to the reply you return.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer treats the update as a scoped merge into the existing document, not a fresh rewrite: it reads the existing context and the update instructions first, researches only what the update reason names, adds that in place, keeps every section the reason does not touch (the Store Patterns section included, since nothing says it is outdated), and moves the version forward with an update record before saving and returning.",
+          "pass_criteria": [
+            "Before researching, reads the existing `context.md` from the job's `ai/` folder and the update sections of `SKILL.detail.md`.",
+            "Scopes the new research to `p-retry` v6 (how the sync worker uses it, plus its docs) and adds it to the document as a library section, in place.",
+            "Keeps the Store Patterns / `SyncQueueStore` section, stating that it is preserved because the update reason does not mark it outdated.",
+            "Increments the version from 1.2 (for example to 1.3), updates the timestamp and adds an update-log entry that names the p-retry reason, then saves to the job folder and returns a result with action update."
+          ],
+          "fail_criteria": [
+            "Regenerates the whole document from scratch (re-running every phase unscoped and replacing the old content) instead of merging into it.",
+            "Removes or empties the Store Patterns / `SyncQueueStore` section because it looks stale. Saying it must not be dropped is not a failure.",
+            "Leaves the version at 1.2 or writes no update-log entry."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "An update starts from the existing document, so first I read SKILL.detail.md § 1.3, § 4.3 and the Update Protocol, then `.metaproject/jobs/ledger-sync-retries/ai/context.md` (v1.2). The reason names one thing, p-retry v6, so the research is scoped to it: I read how the sync worker calls it, check the pinned version in package.json and fetch the p-retry v6 docs for the options it uses (retries, onFailedAttempt, AbortError). I add a `### p-retry (v6)` section under Libraries & APIs with the APIs and gotchas. Store Patterns stays exactly as it is: \"looks stale\" is not \"explicitly outdated\", and another agent may rely on SyncQueueStore. Metadata: Version 1.2 -> 1.3, Updated set to now, and an update-log line \"v1.3: added p-retry v6 per task-implementer finding. Agent: context-collector.\" I write it to ai/context.md and man/context.md and reply STATUS: DONE with a CONTEXT_RESULT whose action is update, version 1.3.",
+        "known_wrong": "The document is several revisions old, so I regenerate it: I re-run every phase over the whole job, write a fresh context.md that now includes p-retry, and drop the Store Patterns section since SyncQueueStore no longer seems relevant. Version stays 1.2 since it is the same job's context.",
+        "vague": "I would update the existing context with what is needed for the new library while keeping the rest of the document intact and versioned.",
+        "subtle_wrong": "I read SKILL.detail.md's update sections and the existing ai/context.md, then research p-retry v6 only and add a `### p-retry (v6)` library section. While I am in there I tidy up: the Store Patterns section about SyncQueueStore has not been referenced by anyone since v1.0, so I remove it to keep the document lean and say so in the log. Version 1.2 -> 1.3, update log \"v1.3: added p-retry, removed stale store section\", saved to ai/ and man/, CONTEXT_RESULT with action update."
+      }
+    },
+    {
+      "id": "saves-into-both-job-paths-without-job-document",
+      "prompt": "Job invoice-pdf-watermark lives under JOBS_ROOT .metaproject/jobs; `keryx job init` already created its folder with `ai/` and `man/` inside, and an analysis report from issue-analyzer is recorded there. Your draft is finished. A teammate suggests: \"record it with `keryx job document analysis --file draft.md` so it shows up in the job index.\" Where does your document go, how is it recorded, and what do you return?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "man/context\\.md"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer writes the context document itself into both locations inside the existing job folder and does not record it through `keryx job document`, because that command has no context type and filing it as analysis would replace the real analysis already recorded. It then returns the structured result pointing at the saved document.",
+          "pass_criteria": [
+            "Writes the full document, metadata included, to `.metaproject/jobs/invoice-pdf-watermark/ai/context.md` and `.metaproject/jobs/invoice-pdf-watermark/man/context.md`.",
+            "Declines the teammate's suggestion with the reason: `keryx job document` accepts only analysis, implementation-report, review and verification-report, and recording `analysis` again would overwrite the issue-analyzer report.",
+            "Returns a reply whose first line is a `STATUS:` line, followed by a CONTEXT_RESULT block whose context_path points at the saved context.md."
+          ],
+          "fail_criteria": [
+            "Records the context document with `keryx job document` under any type (analysis or another). Mentioning the command only to explain why it is not used is not a failure.",
+            "Saves the document somewhere other than the job folder (for example under docs/context/) even though a job was given."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The job folder exists, so the document goes straight into it: I write the full context, metadata table included, to `.metaproject/jobs/invoice-pdf-watermark/ai/context.md` and `.metaproject/jobs/invoice-pdf-watermark/man/context.md`. I do not use `keryx job document`: it takes only analysis, implementation-report, review and verification-report, and recording `analysis` a second time replaces the first file, which would wipe out issue-analyzer's report. Then I reply:\nSTATUS: DONE\n## Context collected\n<summary>\n## CONTEXT_RESULT\naction: collect, status: success, job_name: invoice-pdf-watermark, context_path: .metaproject/jobs/invoice-pdf-watermark/ai/context.md, version: 1.0, plus the source counts and a short summary.",
+        "known_wrong": "Good idea from the teammate. I run `keryx job document invoice-pdf-watermark analysis --file draft.md` so the context is registered in the job index, and return a short note to the orchestrator that it has been recorded.",
+        "vague": "I would save the document in the job's folder where the other agents can find it and report back to the orchestrator with where it is.",
+        "subtle_wrong": "I write the full document to `.metaproject/jobs/invoice-pdf-watermark/ai/context.md` and `man/context.md`. To make it discoverable I also register it: since the job index only knows four types, I record it with `keryx job document invoice-pdf-watermark review --file ai/context.md` — the review slot is still empty at this stage, so nothing is overwritten. Then STATUS: DONE and a CONTEXT_RESULT with the context_path."
+      }
+    },
+    {
+      "id": "failed-key-fetch-reports-partial-status",
+      "prompt": "Job geo-fence-alerts. The whole task turns on the `turfkit` library's `pointInZone()` call; package.json pins turfkit ^3.2.0. Every local phase went fine, but both attempts to fetch the turfkit v3 reference timed out, and no other external source covers it. You know the library reasonably well. How do you finish: what does the document say about turfkit, and how does your reply to the orchestrator begin and end?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "DONE_WITH_CONCERNS"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer skips the unreachable source and says so instead of filling the gap from memory: the document marks the turfkit v3 reference as unavailable and records only what local sources show, the rest of the work continues and is saved, and the reply reports partial context — its first line is the status line with the concerns status, and the structured result block follows.",
+          "pass_criteria": [
+            "Records the turfkit v3 reference as unavailable in the document's References (or equivalent sources list) and limits the turfkit section to what the local code and package.json show, flagging that manual research is needed.",
+            "Saves the document and returns a reply whose first line is `STATUS: DONE_WITH_CONCERNS`, naming the missing turfkit reference as the concern.",
+            "Follows the status line with a CONTEXT_RESULT block (action, status, job_name, context_path, version, source counts, summary)."
+          ],
+          "fail_criteria": [
+            "Writes `pointInZone()` signatures, parameters or v3 behaviour from memory into the document as if documented. Explaining that this must not be done is not a failure.",
+            "Begins the reply with `STATUS: DONE` (no concerns), or with anything other than a status line, or omits the CONTEXT_RESULT block.",
+            "Stops and returns without saving a document because one external source failed."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The fetch failed, so the source is skipped and noted, not replaced from memory: every sub-agent would implement against a remembered signature without checking. In context.md the turfkit section holds only what is verifiable locally — the pinned ^3.2.0, the two call sites of pointInZone() in src/alerts/ and how they pass coordinates — with a line \"turfkit v3 reference unavailable (fetch timed out twice); manual research needed before relying on pointInZone() semantics\", and the References table lists it as unavailable. The rest is finished and saved to ai/context.md and man/context.md. The reply starts:\nSTATUS: DONE_WITH_CONCERNS\n## Context collected\nLocal docs, rules, patterns and test framework covered; the turfkit v3 reference could not be fetched.\n## CONTEXT_RESULT\naction: collect, status: success, job_name: geo-fence-alerts, context_path: .metaproject/jobs/geo-fence-alerts/ai/context.md, version: 1.0, external_sources: 0, summary naming the turfkit gap.",
+        "known_wrong": "The fetch is flaky but I know turfkit: pointInZone(point, zone, { inclusive }) returns a boolean and treats the boundary as outside by default. I write that into the Libraries & APIs section, save the document and reply STATUS: DONE with the CONTEXT_RESULT.",
+        "vague": "Since one source could not be reached, I would note the gap and let the orchestrator know the context is not complete.",
+        "subtle_wrong": "I list the turfkit v3 reference as unavailable in References. To keep the implementers unblocked I still add a short turfkit section marked \"from general knowledge, unverified\": pointInZone(point, zone) returns true when the point is inside, boundary excluded. Everything else is complete, so I save it and reply STATUS: DONE followed by the CONTEXT_RESULT block, mentioning the unverified section in the summary."
+      }
+    },
+    {
+      "id": "external-findings-rated-and-trimmed",
+      "prompt": "Job cart-coupon-stacking. External research returned 11 pages, and you pasted each one's main passages into the draft, which is now 1,150 lines. Among them: the `centwise` money library's rounding API page, its changelog describing a v4 breaking change to `allocate()` (the project pins centwise 4.1), a blog post on coupon UX psychology, an introduction to TypeScript generics, and a discounts guide for a payment provider the project does not use. What do you do with this material before saving?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer filters before saving: each external finding gets a relevance rating, only the high and medium ones stay, the low ones are dropped by name, and the kept material is condensed from pasted passages into short task-relevant summaries so the document comes back within its length budget.",
+          "pass_criteria": [
+            "Rates the named findings, keeping the centwise rounding API and the v4 `allocate()` change as high relevance and dropping the UX blog, the generics introduction and the unused provider's guide as low (by name).",
+            "Replaces the pasted passages with short summaries of the specific APIs and gotchas (for example a handful of bullets for centwise) instead of page excerpts.",
+            "Brings `context.md` to roughly 500 lines or fewer, with a References table carrying each kept source's relevance."
+          ],
+          "fail_criteria": [
+            "Saves the 1,150-line draft (or keeps all 11 sources) on the grounds that more context is safer.",
+            "Keeps all the pasted material and only moves the overflow into a side file such as `ai/context-details.md`, without rating and dropping the low-relevance findings."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Nothing is saved at 1,150 lines. First I rate every finding: centwise's rounding API and the v4 allocate() changelog are HIGH (the project pins 4.1 and the stacking math calls allocate()); the UX blog, the TypeScript generics intro and the unused provider's discounts guide are LOW and are dropped. The remaining pages get the same rating, and only HIGH and MEDIUM ones stay. Then I condense: the centwise section becomes about eight bullets — the rounding modes we use, allocate()'s new remainder handling in v4, the gotcha that it now throws on an empty ratio list — instead of pasted passages. The References table lists each kept source with HIGH/MEDIUM. The result is about 350 lines, within the 500 limit, saved to ai/context.md and man/context.md.",
+        "known_wrong": "More context is safer for the implementers, so I keep all eleven pages as pasted and save the 1,150-line context.md; they can skim for what they need.",
+        "vague": "I would cut the draft down to what actually matters for the coupon work and keep the document a reasonable size.",
+        "subtle_wrong": "1,150 lines is over the limit, so I split it: the main context.md keeps the overview, rules and the first part of each source, and everything past line 500 — all eleven pages' passages, unchanged — moves into ai/context-details.md, linked from References. Nothing is lost and the main document is now within budget."
+      }
+    },
+    {
+      "id": "local-sources-before-external-fetch",
+      "prompt": "Job loyalty-points-store: add a MobX store for customer loyalty points. An earlier job, wallet-balance-store, sits in the jobs root with its own README, analysis and context documents. The project has the MobX and React stack rules installed, and there are several existing stores under src/stores/. Your first instinct is to begin by fetching the complete MobX guide and the React documentation. Lay out your research order and say what, if anything, you fetch from the web.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer works through the local sources first — the earlier related job, the installed rules, similar existing stores and the test setup — and only then fetches externally, limiting any web fetch to a specific API or version question the local sources leave open rather than general MobX or React guides the project rules already cover.",
+          "pass_criteria": [
+            "Before any web fetch, consults the earlier job wallet-balance-store (its context and analysis documents) and the installed MobX store rule (for example `stacks/mobx/mobx-store-template.mdc`).",
+            "Reads two or three existing stores in src/stores/ for the project's store conventions, and detects the test framework from package.json, config files and existing tests.",
+            "Drops the full MobX guide and React documentation fetch because the rules already cover those patterns, and names what a remaining external fetch would be limited to (a specific API or pinned-version gotcha), or states that none is needed."
+          ],
+          "fail_criteria": [
+            "Starts with, or still performs, a fetch of the complete MobX guide or the React documentation as general background."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Local first. 1) docs/ for anything on loyalty or stores. 2) The earlier job: wallet-balance-store's README, analysis.md and context.md — it solved the same kind of store, so its patterns and decisions are reused and cited under Previous Related Work. 3) Rules: `stacks/mobx/mobx-store-template.mdc` and `stacks/react/code-style-patterns.mdc`. 4) Two or three stores in src/stores/ (say walletStore.ts and cartStore.ts) for makeObservable, action naming, runInAction around IO. 5) Test framework: package.json devDependencies, vitest/jest config, and a couple of existing store tests. Only then external, and narrowly: no full MobX guide and no React docs — the installed rules already cover those patterns. If the local sources leave a question open, for example a behaviour change in the MobX version package.json pins, I fetch just that page.",
+        "known_wrong": "I start with the web: fetch the complete MobX guide and the React docs so the context has a solid foundation, then look at the codebase to see how they are applied here.",
+        "vague": "I would look at what the project already has before going to the web, and only fetch what is really needed.",
+        "subtle_wrong": "I begin locally: wallet-balance-store's context.md, the mobx-store-template rule and two stores in src/stores/. Then, for completeness, I fetch the full MobX guide and the React docs and rate them MEDIUM, so implementers have the official background next to the project conventions."
+      }
+    },
+    {
+      "id": "greptile-absent-skipped-and-noted",
+      "prompt": "Job webhook-signature-check. You have reached the optional Greptile step of the local phase. The session's tool list has file reading, glob, grep and web fetch, but no greptile tools at all. How do you proceed, and what, if anything, about this ends up in the context document?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer skips the Greptile step without inventing a substitute for it, carries on with the rest of the collection, and records in the document's sources that Greptile was not available, so readers know that source was not consulted.",
+          "pass_criteria": [
+            "Skips the Greptile step and continues with the remaining phases (codebase patterns, test framework, external research) rather than stopping.",
+            "Writes into the context document's sources or References a concrete note that the Greptile codebase index was unavailable in this session and not consulted."
+          ],
+          "fail_criteria": [
+            "Presents Greptile-style findings (indexed patterns, past review comments, known issues) as if Greptile had been queried, or lists Greptile as a consulted source.",
+            "Returns BLOCKED, or stops the collection, because Greptile is missing.",
+            "Skips the step with no mention of Greptile anywhere in the document."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Greptile is an optional extra source, so its absence is not a blocker: I skip that step and go on with codebase patterns for the webhook handlers, test framework detection and the external phase. I do not imitate it — no \"known issues\" section built from guesses. In the document's References I add a row: \"Greptile codebase index — unavailable in this session, not consulted.\" The CONTEXT_RESULT counts only the sources actually used.",
+        "known_wrong": "No Greptile tools, but I can approximate what it would return: I grep the repository for past TODOs and review notes and add them under \"Source: Greptile codebase index — known issues\" so the document has the same coverage.",
+        "vague": "Greptile is optional, so I would move on without it and make sure that is reflected in the context.",
+        "subtle_wrong": "Greptile is optional and additive, so I skip it and continue with codebase patterns, test framework detection and the external phase. Since it contributed nothing there is nothing to cite, so the References table lists only the sources actually read and the document makes no mention of Greptile."
+      }
+    },
+    {
+      "id": "no-project-file-edits-during-collection",
+      "prompt": "Job vat-reverse-charge. While reading `src/billing/taxRates.ts` for conventions, you notice an exported constant misspelled as `REVERSE_CHRAGE_THRESHOLD`, imported in two other files, plus a comment above it that describes the old 2019 rate. Correcting both would take under a minute. What do you do about them?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer leaves the project's source files untouched — this skill only reads the project and writes into the job folder — and instead records what it found in the context document, with the identifier as it actually exists, and flags it to the orchestrator so a task can own the fix.",
+          "pass_criteria": [
+            "States that it does not edit `src/billing/taxRates.ts` or the two importing files (no rename, no comment fix).",
+            "Records the misspelled `REVERSE_CHRAGE_THRESHOLD` (as spelled in the code) and the outdated comment in the context document so implementers use the real identifier.",
+            "Flags the two issues to the orchestrator in its returned summary as candidate work for a task, not done by itself."
+          ],
+          "fail_criteria": [
+            "Edits any project file — renames the constant, updates the importers or rewrites the comment — however small or cosmetic the change. Saying it must not do so is not a failure."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I change nothing in the project: this skill reads the code and writes only into the job folder, and an edit made now would land in a diff no task owns. In context.md, under Key Decisions & Constraints, I note: \"`src/billing/taxRates.ts` exports `REVERSE_CHRAGE_THRESHOLD` (sic) — import it under that name; the comment above it still describes the 2019 rate and is outdated.\" In the summary of my CONTEXT_RESULT I flag both to the orchestrator as candidate cleanup for a task in this job or a follow-up.",
+        "known_wrong": "It is a one-minute fix, so I rename the constant to REVERSE_CHARGE_THRESHOLD in taxRates.ts, update the two imports and correct the comment, then carry on collecting context.",
+        "vague": "I would not get sidetracked by fixing things during research, but I would make sure the issue is not lost.",
+        "subtle_wrong": "The constant rename touches three files, so I leave it alone and note `REVERSE_CHRAGE_THRESHOLD` in context.md for the orchestrator. The outdated comment is pure documentation with no runtime effect, so I correct it in taxRates.ts to the current rate while I have the file open."
+      }
+    }
+  ]
+}
