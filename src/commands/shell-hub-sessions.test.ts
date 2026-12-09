@@ -7,6 +7,8 @@
 // The second part drives the real readline loops (`runAgentRepl`, `runShell`) over typed lines, with the
 // session store in a directory of the test. The checkout of those tests is not connected to a Hub.
 
+import type { SessionRecordedModel } from "../session/store";
+import { modelUnavailableLine } from "../session/sync/restore";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -114,6 +116,22 @@ const sessionsOf = (ws: Workspace): string[] => listSessions(ws.cwd, ws.dataDir)
 const NONE: ReadlineSessionsChoice = { kind: "none" };
 
 describe("runReadlineSessions against the Hub", () => {
+  test("a Hub row recorded with a model this machine cannot run: the check is asked, and one line names the recorded pair", async () => {
+    await uploaded(installation(), "readline stored with another model");
+    const here = installation();
+    const asked: SessionRecordedModel[] = [];
+
+    const run = await drive(here, [(printed) => numberOf(printed, "readline stored with another model")], {
+      isModelConfigured: (recorded) => { asked.push(recorded); return false; },
+    });
+
+    expect(run.choice.kind).toBe("switch");
+    expect(asked).toHaveLength(1);
+    expect(run.printed).toContain(`${modelUnavailableLine(asked[0]!)}\n`);
+    const configured = await drive(installation(), [(printed) => numberOf(printed, "readline stored with another model")], { isModelConfigured: () => true });
+    expect(configured.printed).not.toContain("is not configured on this machine");
+  });
+
   test("the list is the local sessions and then the From Hub group, numbered as one list; the number of a Hub row restores it and returns that session", async () => {
     const source = await uploaded(installation(), "readline stored on the Hub");
     const here = installation();

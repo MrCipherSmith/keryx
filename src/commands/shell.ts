@@ -10,6 +10,7 @@ import { hubPickerCheckout } from "../session/sync/hub-picker";
 import { quoteRestoredSystemLines } from "../session/restored-history";
 import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { runReadlineSessions } from "./shell-hub-sessions";
+import { hubRestoreModelCheck } from "./hub-restore-model";
 import { sessionSyncExitFlush, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
 import { sessionSyncNoticesSlot, sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -3255,6 +3256,7 @@ export async function runAgentRepl(
           const choice = await runReadlineSessions({
             ...hubPickerCheckout(sessionCwd),
             ...(live !== undefined ? { currentSessionId: live.summary.id } : {}),
+            isModelConfigured: hubRestoreModelCheck(),
             print: (text) => agentIo.onSystem?.(text),
             prompt: async (question) => {
               out(`${GUTTER}${style.dim(question)}`);

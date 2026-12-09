@@ -12,6 +12,7 @@ import { extractPatchText } from "../lib/patch-risk";
 import { parseShellExecCommand } from "../lib/shell-permissions";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision } from "../remote-control/live-shell";
+import { type LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
 import { hubShareMessages } from "../tui/remote-control-text";
 import type { AcpPermissionOption } from "./protocol";
 
@@ -33,6 +34,14 @@ export interface AcpHubShareTurn {
   /** Assistant message text streamed since the last tool call; never reasoning text. */
   hubPreview?: string;
   readonly cancelled: boolean;
+  /** Set on a turn a Telegram message started: nobody is at the desktop for it. */
+  readonly telegramGeneration?: string;
+  /**
+   * What started the turn, when the server says so; it wins over what the share infers. A turn nobody typed that
+   * arrives as a prompt (a child-channel wake, the client handing back terminal results) is `automatic`, and only
+   * the server can tell it apart.
+   */
+  readonly hubTurnOrigin?: LiveShellTurnOrigin;
   /** This turn's open client requests: permission asks and questions. */
   readonly permissionRequestIds: ReadonlySet<string>;
 }
@@ -247,6 +256,14 @@ export class AcpHubShares {
       storedCopy: () => deps.session(sessionId)?.storedCopy?.(),
       isBusy: busy,
       turnId: () => deps.turn(sessionId)?.hubTurnId,
+      // A turn from a Hub message or a Telegram message has nobody at the desktop; any other model turn the server
+      // does not name is taken as the client's own prompt, typed there.
+      turnOrigin: () => {
+        const turn = deps.turn(sessionId);
+        if (turn?.hubTurnId === undefined) return undefined;
+        if (turn.hubTurnOrigin !== undefined) return turn.hubTurnOrigin;
+        return entry.starting || turn.telegramGeneration !== undefined ? "automatic" : "operator";
+      },
       preview: () => {
         const turn = deps.turn(sessionId);
         return turn === undefined || turn.cancelled ? undefined : turn.hubPreview;

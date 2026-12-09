@@ -25,11 +25,11 @@
 
 import path from "node:path";
 import { resolveProjectRoot } from "../session/paths";
-import { createSession, persistHistory } from "../session/store";
+import { createSession, persistHistory, type SessionRecordedModel } from "../session/store";
 import { collectCheckoutGitState, type CheckoutGitState } from "../session/sync/git-state";
 import type { HubSyncFetch } from "../session/sync/hub-client";
 import { connectHubLibrary, describeHubFailure, listHubSessions, type HubSessionRow } from "../session/sync/hub-library";
-import { restoreHubSession, type RepositoryMismatchQuestion } from "../session/sync/restore";
+import { modelUnavailableLine, restoreHubSession, type RepositoryMismatchQuestion } from "../session/sync/restore";
 import { hubBindingResolver, type SessionSyncBindingResolver } from "../session/sync/sender";
 import { readInstallationId } from "../session/sync/state";
 import { AcpError, invalidParams, type JsonRpcId } from "./jsonrpc";
@@ -69,6 +69,11 @@ export interface AcpHubSessionsHost {
   /** Builds the signal that ends a request after its deadline; tests pass their own. */
   readonly deadlineSignal?: (milliseconds: number) => AbortSignal;
   readonly collectGitState?: (projectPath: string) => Promise<CheckoutGitState | undefined>;
+  /**
+   * Whether this server can run the model a pulled session was recorded with: the server's own model choices. Not
+   * given: the recorded model is kept, and `session/load` names it when it cannot run it.
+   */
+  readonly isModelConfigured?: (recorded: SessionRecordedModel) => boolean | Promise<boolean>;
 }
 
 /** One stored session as `_keryx/hub_sessions` lists it. */
@@ -102,7 +107,11 @@ export interface AcpHubRefusal {
 export type AcpHubSessionsResponse = { sessions: AcpHubSession[]; truncated?: true } | { unavailable: AcpHubRefusal };
 
 export type AcpHubSessionPullResponse =
-  | { sessionId: string }
+  /**
+   * `modelUnavailable`: the session was recorded with a model this server cannot run, so it has none and starts on
+   * the default model; `message` is the one line to show.
+   */
+  | { sessionId: string; modelUnavailable?: { provider: string; model: string; message: string } }
   /** The session was recorded in another repository; `current` is null for a checkout of no known repository. */
   | { confirm: { recorded: string; current: string | null } }
   | { refused: AcpHubRefusal };
@@ -289,7 +298,10 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
     const scope = begin(context?.id, HUB_SESSION_PULL_DEADLINE_MS);
     try {
       if (scope.signal.aborted) return { refused: earlyEndRefusal(scope.ended() ?? "cancelled", HUB_SESSION_PULL_DEADLINE_MS, PULL_WORDS) };
-      // The restore asks at most once, and only after everything was downloaded and checked and before anything is written.
+      // The restore asks at most once, on the session record alone, before the history is downloaded and before
+      // anything is written: a first request that answers with the question costs one small Hub request, and the
+      // history is read once, by the request sent again with the yes. That one can still end in
+      // `changed-during-download` or `digest-mismatch`, answered as any other refusal.
       let asked: RepositoryMismatchQuestion | undefined;
       // The Hub requests stop with the scope; what follows them (the checkout's git state, the write) does not
       // by itself. A request that was cancelled, or whose connection ended, does neither: no one is left to be
@@ -324,6 +336,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
           },
           persistHistory,
         },
+        ...(host.isModelConfigured !== undefined ? { isModelConfigured: host.isModelConfigured } : {}),
         confirmRepositoryMismatch: async (question) => {
           if (confirmed === true) return true;
           // A yes is a yes to the repositories the person was shown, and to no others.
@@ -337,7 +350,13 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
       });
       if (result === undefined || cancelledAtWrite) return cancelledPull;
       // A session that was written is reported, even when the scope ended while it was written.
-      if (result.kind === "restored") return { sessionId: result.session.id };
+      if (result.kind === "restored") {
+        const missing = result.modelUnavailable;
+        return {
+          sessionId: result.session.id,
+          ...(missing !== undefined ? { modelUnavailable: { ...missing, message: modelUnavailableLine(missing) } } : {}),
+        };
+      }
       if (result.reason === "repository-mismatch-declined" && asked !== undefined) {
         return { confirm: { recorded: asked.recorded, current: asked.current ?? null } };
       }

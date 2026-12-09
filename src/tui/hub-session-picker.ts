@@ -28,7 +28,7 @@ import {
   type HubPickerGroup,
   type RestoreFromPickerResult,
 } from "../session/sync/hub-picker";
-import type { RepositoryMismatchQuestion } from "../session/sync/restore";
+import { modelUnavailableLine, type RepositoryMismatchQuestion } from "../session/sync/restore";
 
 /** One row of the switcher: the shape the modal's list takes. */
 export interface SessionPickerRow {
@@ -177,7 +177,10 @@ export function repositoryMismatchChoice(question: RepositoryMismatchQuestion): 
 
 /** What the shell prints after a chosen Hub row was restored, declined or refused. */
 export function restoreOutcomeNotice(result: RestoreFromPickerResult): string {
-  if (result.kind === "opened") return `Restored from the Hub as a new local session ${shortSessionId(result.sessionId)} · ${result.title}\n`;
+  if (result.kind === "opened") {
+    const restored = `Restored from the Hub as a new local session ${shortSessionId(result.sessionId)} · ${result.title}\n`;
+    return result.modelUnavailable === undefined ? restored : `${restored}${terminalSafe(modelUnavailableLine(result.modelUnavailable)).text}\n`;
+  }
   if (result.kind === "declined") return "Nothing was created.\nStaying in the current session.\n";
   return `${terminalSafe(result.message).text}\nStaying in the current session.\n`;
 }

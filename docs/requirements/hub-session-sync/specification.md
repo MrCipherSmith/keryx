@@ -550,13 +550,16 @@ What is delivered, and where it lives.
   `READLINE_SESSIONS_HUB_LIMIT` (20) Hub rows with a line naming how many more
   there are and `keryx sessions list --hub`
   (`src/commands/shell-hub-sessions.ts`). A repository mismatch is asked before
-  anything is created, in both.
+  anything is created, in both. Every restore asks it on the session record
+  alone, before the history is downloaded, so a no costs one small request.
 - Agent server and desktop. Two requests of the shell profile only
   (`src/acp/hub-sessions.ts`): `_keryx/hub_sessions` `{ cwd }` answers
   `{ sessions }` or `{ unavailable: { reason, message } }`;
   `_keryx/hub_session_pull` `{ cwd, hubSessionId, confirmRepositoryMismatch? }`
-  answers `{ sessionId }`, `{ confirm: { recorded, current } }` with nothing
-  created, or `{ refused: { reason, message } }`. The editor profile neither
+  answers `{ sessionId }` (with `modelUnavailable: { provider, model, message }`
+  when the session was recorded with a model the server cannot run and starts
+  on the default one), `{ confirm: { recorded, current } }` with nothing
+  created and only the session record read, or `{ refused: { reason, message } }`. The editor profile neither
   advertises nor serves them. Each request has one deadline for everything it
   asks the Hub (`HUB_SESSIONS_LIST_DEADLINE_MS`, 20 seconds;
   `HUB_SESSION_PULL_DEADLINE_MS`, 120 seconds), and the list reads at most

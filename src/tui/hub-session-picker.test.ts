@@ -6,6 +6,8 @@ import { describe, expect, test } from "bun:test";
 import type { HubPickerGroup, HubPickerRow } from "../session/sync/hub-picker";
 import { commandsForMode } from "../commands/agent-commands";
 import { SESSION_SCHEMA_VERSION, shortSessionId, type SessionSummary } from "../session/store";
+import { terminalSafe } from "../lib/terminal-safe";
+import { modelUnavailableLine } from "../session/sync/restore";
 import { createShellChrome } from "./shell-chrome";
 import { pickSessionInTui } from "./tui-shell";
 import {
@@ -215,6 +217,10 @@ describe("after a Hub row is chosen", () => {
     const id = "33333333-cccc-4ccc-8ccc-333333333333";
     expect(restoreOutcomeNotice({ kind: "opened", sessionId: id, sessionDir: "/data/sessions/key/x", title: "Stored one" })).toBe(`Restored from the Hub as a new local session ${shortSessionId(id)} · Stored one\n`);
     expect(restoreOutcomeNotice({ kind: "declined" })).toBe("Nothing was created.\nStaying in the current session.\n");
+    const recorded = { provider: "far-provider", model: "far\u001b[2J-model" };
+    expect(restoreOutcomeNotice({ kind: "opened", sessionId: id, sessionDir: "/data/sessions/key/x", title: "Stored one", modelUnavailable: recorded })).toBe(
+      `Restored from the Hub as a new local session ${shortSessionId(id)} · Stored one\n${terminalSafe(modelUnavailableLine(recorded)).text}\n`,
+    );
     const refused = restoreOutcomeNotice({ kind: "refused", reason: "not-found", message: "Session not found\u001b[2J or not shared with you." });
     expect(refused).toContain("Session not found");
     expect(refused).toContain("Staying in the current session.");

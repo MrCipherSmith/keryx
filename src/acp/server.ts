@@ -43,6 +43,7 @@ import { buildShellHookRuntime, type ShellHookContext } from "../commands/agent-
 import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, resolveProjectRoot, titleFromPrompt } from "../session";
+import type { SessionRecordedModel } from "../session/store";
 import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
 import {
   readSessionFlags,
@@ -62,6 +63,7 @@ import { emitSessionSyncSignal } from "../session/sync/signal";
 /** Titles a session carries before anything has named it. */
 const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Untitled", ""]);
 import { selfAnsweredLine } from "../lib/terminal-safe";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import type { AcpFsReader } from "./capability-tools";
 import {
@@ -79,6 +81,7 @@ import {
   acpModelConfigOption,
   acpModelValue,
   findAcpModelChoice,
+  isRecordedModelAChoice,
   type AcpModelBinding,
   type AcpModelChoice,
   type AcpModelSource,
@@ -617,6 +620,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly hubTurnId?: string;
     /** Assistant message text since the last tool call, for a shared Hub session. Never reasoning text. */
     hubPreview?: string;
+    /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
+    readonly hubTurnOrigin?: "automatic";
   }
   const activeTurns = new Map<string, AcpActiveTurn>();
 
@@ -3122,6 +3127,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       permissionRequestIds: new Set(),
       ...(managedReview && { managedReview }),
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
+      // A turn nobody typed is `automatic` to the Hub (review LOGIC-W35-001): a wake from a child agent, and the
+      // turn the client starts by itself to hand back the results of commands the operator ran.
+      ...(wake !== undefined || terminalResults !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
     };
     activeTurns.set(sessionId, turn);
@@ -3145,6 +3153,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(hubText) });
     }
     let finishIssueActivity: (() => void) | undefined;
+    // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
+    // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
+    // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
+    const turnMark = sessionTurnMarker();
+    turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     try {
       // The dials `session/new`/`session/load` started — bounded by each
       // server's handshake budget — must have settled before the turn, or the
@@ -3410,6 +3423,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           pendingDelegateNotes.delete(sessionId);
           appendDelegateNotes(sessionId, notes);
         }
+        // The turn's last write is above: the files hold the settled turn. Closed before a wake can start the next
+        // turn, whose own mark this one's close would otherwise remove.
+        turnMark.close();
         // §6.3: a wake turn is announced finished; an envelope that came after this turn's last drain wakes the
         // session now, unless the operator cancelled the turn.
         if (shellProfile) childWakes.turnEnded(sessionId, { wake: wake !== undefined, cancelled: turn.cancelled });
@@ -3421,6 +3437,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           void scan.finally(() => inflight.delete(scan));
         }
       }
+      // A turn whose slot was no longer its own still clears its mark (a no-op once closed above).
+      turnMark.close();
       touch(sessionId);
     }
   }
@@ -3982,7 +4000,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     : undefined;
 
   /** Shell profile: `_keryx/hub_sessions`, `_keryx/hub_session_pull` — the sessions stored on the Team Hub, and the restore of one. */
-  const hubSessions = shellProfile ? createHubSessionsHandlers({ ...options.hubSessions, requireInitialized, dataDir: options.dataDir }) : undefined;
+  /**
+   * Whether a pulled session's recorded model is one of this server's choices (owner decision 3 of the hub session
+   * sync review): the launch model, or a choice of the listed models. With no model source, or a listing that fails
+   * or does not arrive in time, nothing is known: the check throws, the restore keeps the recorded model, and
+   * `session/load` names it if it cannot run it.
+   */
+  const isPulledModelConfigured = (recorded: SessionRecordedModel): Promise<boolean> => {
+    const source = options.models;
+    return isRecordedModelAChoice(recorded, {
+      launch: launchChoice,
+      ...(listedChoices !== undefined ? { listed: listedChoices } : source !== undefined ? { list: () => startListing(source) } : {}),
+      timeoutMs: modelListTimeoutMs,
+    });
+  };
+  const hubSessions = shellProfile
+    ? createHubSessionsHandlers({ isModelConfigured: isPulledModelConfigured, ...options.hubSessions, requireInitialized, dataDir: options.dataDir })
+    : undefined;
 
   /**
    * `$/cancel_request` (shell profile): the client no longer waits for a request. Only the Hub requests can be

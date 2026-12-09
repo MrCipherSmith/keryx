@@ -31,6 +31,7 @@
 import { hostname } from "node:os";
 import path from "node:path";
 import { DEFAULT_HUB_TOKEN_ENV, HubConnector, isEnvName, readSessionSyncMode, type SessionSyncMode } from "../../hub/connector";
+import { sessionTurnWatch } from "../../lib/session-turn-mark";
 import { readSessionRunFacts } from "../store";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import { hubAddress, sameHubAddress, type HubSyncFetch } from "./hub-client";
@@ -255,6 +256,17 @@ const UNEXPECTED_FAILURE: UploadOutcome = {
   message: "The upload stopped on an unexpected error; nothing more was sent.",
   retryable: false,
 };
+/**
+ * A session a turn has open, or wrote while the upload was reading it: its files may end inside a turn, and a
+ * mid-turn checkpoint is never uploaded (5.2). It is the uploader's own "not now" (`busy`): not an attempt, the
+ * outbox entry stays as it is, and the background sender looks at the session again soon.
+ */
+const TURN_RUNNING: UploadOutcome = {
+  kind: "failed",
+  code: "busy",
+  message: "A turn of this session is running. Its history is sent when the turn has completed.",
+  retryable: true,
+};
 
 /** What several rounds of one call sent together; a round that did not sync replaces what came before. */
 function combined(earlier: UploadOutcome | undefined, later: UploadOutcome): UploadOutcome {
@@ -265,6 +277,24 @@ function combined(earlier: UploadOutcome | undefined, later: UploadOutcome): Upl
     linesSent: earlier.linesSent + later.linesSent,
     contextSent: earlier.contextSent || later.contextSent,
   };
+}
+
+/**
+ * One upload round, unless a turn of the session runs. The watch is taken before the read and asked again at every
+ * request: a turn of a shell in another process can start, or start and settle, while the upload reads the files. A
+ * request that finds the session disturbed is not sent, and the round is {@link TURN_RUNNING}. Each round takes its
+ * own watch: a turn that settled during an earlier round's last request left settled files for the next one.
+ */
+async function uploadUnlessTurnRuns(deps: SessionSyncUploadDeps, binding: SessionSyncBinding, ref: SessionSyncRef, retryStopped: boolean): Promise<UploadOutcome> {
+  const watch = sessionTurnWatch(ref.sessionDir);
+  if (watch.disturbed()) return TURN_RUNNING;
+  const send: HubSyncFetch = deps.fetch ?? ((input, init) => fetch(input, init));
+  const guarded: HubSyncFetch = async (input, init) => {
+    if (watch.disturbed()) throw new Error("a turn of the session started during the upload");
+    return send(input, init);
+  };
+  const outcome = await uploadOnce({ ...deps, fetch: guarded }, binding, ref, retryStopped);
+  return outcome.kind === "failed" && watch.disturbed() ? TURN_RUNNING : outcome;
 }
 
 async function uploadOnce(deps: SessionSyncUploadDeps, binding: SessionSyncBinding, ref: SessionSyncRef, retryStopped: boolean): Promise<UploadOutcome> {
@@ -423,7 +453,7 @@ export async function syncSession(
     let outcome: UploadOutcome;
     try {
       // A summary that cannot be read proves nothing about the run kind, so the session is not sent.
-      outcome = run.kind === "unreadable" ? UNREADABLE_SUMMARY : await uploadOnce(deps, binding, ref, options.retryStopped === true);
+      outcome = run.kind === "unreadable" ? UNREADABLE_SUMMARY : await uploadUnlessTurnRuns(deps, binding, ref, options.retryStopped === true);
     } catch {
       // A defect, not an expected condition. Its text may hold anything, so the outbox gets a fixed message.
       outcome = UNEXPECTED_FAILURE;
