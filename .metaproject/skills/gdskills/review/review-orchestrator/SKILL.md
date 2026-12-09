@@ -409,7 +409,7 @@ Scope A answers *is this change correct?*; scope B answers *did this change brea
 
 ### Path Mode
 
-When a path or target is named instead of a diff, read `SKILL.detail.md` § "Path Mode" for how to collect the candidate files and put them through `keryx review scope --path`. Set `SCOPE_MODE: path`; reviewers then check the entire content of each retained file, not only added lines.
+When a path or target is named instead of a diff, read `SKILL.detail.md` § "Path Mode" for how to collect the candidate files and put them through `keryx review scope --path`. Set `SCOPE_MODE: path`; reviewers then check the entire file content — not just added lines — and every finding applies to the current state of the code, not only to changes.
 
 ### Reviewer selection — computed by `keryx review required`
 
