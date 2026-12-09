@@ -100,7 +100,6 @@ test('the address a Telegram message carries opens the library view of that stor
     window.history.replaceState({}, '', address.pathname + address.search);
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  expect(address.search).toBe('?project=p1&view=library&synced=hub-session-7');
   expect(JSON.parse(screen.getByRole('status').textContent ?? '{}')).toMatchObject({
     projectId: 'p1', tab: 'library', syncedSessionId: 'hub-session-7',
   });

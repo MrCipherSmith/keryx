@@ -24,6 +24,7 @@ import {
   shared,
   stubBrowser,
   unstubBrowser,
+  type Call,
 } from "./push-support";
 
 const here = "https://push.example.test/send/this-device";
@@ -129,7 +130,7 @@ describe("notifications page: push not available on the Hub", () => {
   test("revoke works, and a failed revoke is shown inline", async () => {
     stubBrowser();
     const laptop = device("d-laptop", "Old laptop", "https://push.example.test/send/laptop");
-    const hub = fakePushHub({ devices: [phone, laptop], config: { available: false, reason: "disabled" } });
+    const hub = fakePushHub({ devices: [phone, laptop], config: { available: false, reason: "disabled", receives: true } });
     hub.intercept = (call) => (call.method === "DELETE" && call.url.endsWith("/d-laptop") ? failure("internal-error", 500) : undefined);
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Revoke: Phone" }));
@@ -141,7 +142,7 @@ describe("notifications page: push not available on the Hub", () => {
 
   test("a registered browser subscription is not registered again while push is unavailable", async () => {
     stubBrowser({ permission: "granted", endpoint: here });
-    const hub = fakePushHub({ config: { available: false, reason: "disabled" } });
+    const hub = fakePushHub({ config: { available: false, reason: "disabled", receives: true } });
     mount();
     await screen.findByText(en.unavailable.disabled);
     await screen.findByText(en.empty);
@@ -696,6 +697,129 @@ describe("notifications page: the browser holds a subscription the Hub does not 
     expect(hub.count("POST", /./)).toBe(0);
     expect(browser.unsubscribe).not.toHaveBeenCalled();
     expect(browser.subscribe).not.toHaveBeenCalled();
+  });
+});
+
+describe("notifications page: the browser's one subscription is shared by every tab", () => {
+  const otherTab = "https://push.example.test/send/other-tab";
+  /** Holds the answer of one request until the test releases it. */
+  function held(hub: ReturnType<typeof fakePushHub>, method: string, pattern: RegExp) {
+    let release: (response: Response | undefined) => void = () => undefined;
+    const answer = new Promise<Response | undefined>((resolve) => (release = resolve));
+    const before = hub.intercept;
+    let taken = false;
+    hub.intercept = (call) => {
+      if (!taken && call.method === method && pattern.test(call.url)) {
+        taken = true;
+        // Released with nothing, the fake Hub answers the call itself.
+        return answer.then((response) => response ?? fakeAnswer(hub, call));
+      }
+      return before?.(call);
+    };
+    return { release: (response?: Response) => release(response) };
+  }
+  /** What the fake Hub answers a revoke the test let through. */
+  function fakeAnswer(hub: ReturnType<typeof fakePushHub>, call: Call): Response {
+    const id = decodeURIComponent(call.url.split("/").at(-1)!);
+    const subscription = hub.devices.find((item) => item.id === id);
+    if (!subscription) return failure("not-found", 404);
+    hub.devices = hub.devices.filter((item) => item !== subscription);
+    return reply({ subscription });
+  }
+
+  test("a failed Enable releases only the subscription it made: one another tab made meanwhile stays", async () => {
+    const browser = stubBrowser({ permission: "granted" });
+    const hub = fakePushHub();
+    const create = held(hub, "POST", /\/push\/subscriptions$/);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: en.enable }));
+    await waitFor(() => expect(hub.count("POST", /\/push\/subscriptions$/)).toBe(1));
+    // While the Hub is answering, another tab of the profile disables and enables: the browser now holds its subscription.
+    browser.hold(otherTab);
+    create.release(failure("subscription-limit-reached", 409));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.limitReached);
+    expect(browser.unsubscribe).not.toHaveBeenCalled();
+    expect(browser.state.subscription?.endpoint).toBe(otherTab);
+  });
+
+  test("Disable releases only this row's subscription: one another tab made while the Hub answered stays", async () => {
+    const browser = stubBrowser({ permission: "granted", endpoint: here });
+    const hub = fakePushHub({ devices: [thisDevice] });
+    const revoke = held(hub, "DELETE", /\/push\/subscriptions\/d-this$/);
+    mount();
+    fireEvent.click(await within(await screen.findByTestId("push-device-d-this")).findByRole("button", { name: en.disable }));
+    await waitFor(() => expect(hub.count("DELETE", /d-this$/)).toBe(1));
+    browser.hold(otherTab);
+    revoke.release();
+    await waitFor(() => expect(screen.queryByTestId("push-device-d-this")).not.toBeInTheDocument());
+    expect(browser.unsubscribe).not.toHaveBeenCalled();
+    expect(browser.state.subscription?.endpoint).toBe(otherTab);
+    // The page shows what the browser really holds: a subscription the Hub does not list for this person.
+    expect(await screen.findByText(en.held)).toBeInTheDocument();
+  });
+
+  test("a create whose answer is lost after the Hub stored the row removes that row with the subscription", async () => {
+    const browser = stubBrowser({ permission: "granted" });
+    const hub = fakePushHub();
+    hub.intercept = (call) => {
+      if (call.method !== "POST" || !/\/push\/subscriptions$/.test(call.url)) return undefined;
+      hub.devices = [device("d-ghost", "Linux", fresh)];
+      return failure("internal-error", 500);
+    };
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: en.enable }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.enableFailed);
+    expect(browser.state.subscription).toBeNull();
+    expect(hub.count("DELETE", /\/push\/subscriptions\/d-ghost$/)).toBe(1);
+    expect(hub.devices).toEqual([]);
+  });
+
+  test("a create the Hub refused stored nothing, so no row is looked for", async () => {
+    stubBrowser({ permission: "granted" });
+    const hub = fakePushHub();
+    hub.intercept = (call) => (call.method === "POST" ? failure("subscription-limit-reached", 409) : undefined);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: en.enable }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.limitReached);
+    expect(hub.count("DELETE", /./)).toBe(0);
+  });
+
+  test("with the device list not loaded, Enable reads it before it decides whose the held subscription is", async () => {
+    const browser = stubBrowser({ permission: "granted" });
+    const hub = fakePushHub({ devices: [thisDevice] });
+    let healthy = false;
+    hub.intercept = (call) =>
+      !healthy && call.method === "GET" && /\/push\/subscriptions$/.test(call.url) ? failure("internal-error", 500) : undefined;
+    mount();
+    const button = await screen.findByRole("button", { name: en.enable });
+    await screen.findByText(new RegExp(en.loadFailed));
+    // Another tab registered this browser for this person; the page's own list never loaded.
+    browser.hold(here);
+    healthy = true;
+    fireEvent.click(button);
+    expect(await screen.findByText(en.on)).toBeInTheDocument();
+    expect(browser.unsubscribe).not.toHaveBeenCalled();
+    expect(browser.subscribe).not.toHaveBeenCalled();
+    expect(hub.count("POST", /./)).toBe(0);
+    expect(hub.devices).toEqual([thisDevice]);
+  });
+
+  test("while the device list cannot be read, Enable does not replace a subscription the browser holds", async () => {
+    const browser = stubBrowser({ permission: "granted" });
+    const hub = fakePushHub({ devices: [thisDevice] });
+    hub.intercept = (call) =>
+      call.method === "GET" && /\/push\/subscriptions$/.test(call.url) ? failure("internal-error", 500) : undefined;
+    mount();
+    const button = await screen.findByRole("button", { name: en.enable });
+    await screen.findByText(new RegExp(en.loadFailed));
+    browser.hold(here);
+    fireEvent.click(button);
+    await waitFor(() => expect(hub.count("GET", /\/push\/subscriptions$/)).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: en.enabling })).not.toBeInTheDocument());
+    expect(browser.unsubscribe).not.toHaveBeenCalled();
+    expect(browser.subscribe).not.toHaveBeenCalled();
+    expect(hub.count("POST", /./)).toBe(0);
+    expect(browser.state.subscription?.endpoint).toBe(here);
   });
 });
 

@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { vi } from "vitest";
+import { pushPaths, type PushDevice } from "../src/features/push/api";
+
+/** A push route as `fetch` sees it: the application's own path under the prefix the client adds. */
+const route = (path: string) => "/hub/v1" + path;
 
 /** A base64url uncompressed P-256 point as the Hub's `GET /push/config` returns it (65 bytes, first byte 4). */
 export const publicKeyBytes = Uint8Array.from({ length: 65 }, (_, index) => (index === 0 ? 4 : index));
@@ -19,14 +23,8 @@ export const personal = {
 export const reviewer = { ...personal, id: "cloudflare:reviewer", role: "reviewer" as const, email: "reviewer@example.test", subject: "reviewer-subject" };
 export const shared = { id: "human:operator", kind: "human" as const, role: "operator" as const };
 
-export type Device = {
-  id: string;
-  deviceName: string;
-  endpointDigest: string;
-  locale: "en" | "ru";
-  createdAt: string;
-  lastDeliveredAt?: string;
-};
+/** The device row of the application's push module, which takes it from the Hub's contract. */
+export type Device = PushDevice;
 export function device(id: string, deviceName: string, endpoint: string, extra: Partial<Device> = {}): Device {
   return { id, deviceName, endpointDigest: digestOf(endpoint), locale: "en", createdAt: "2026-12-01T10:00:00.000Z", ...extra };
 }
@@ -130,7 +128,8 @@ export function fakePushHub(initial: { devices?: Device[]; others?: Device[]; co
     others: [...(initial.others ?? [])],
     /** The endpoint of every create that took a row away from another person. */
     takeovers: [] as string[],
-    config: initial.config ?? { available: true, publicKey },
+    // The shape the Hub answers with: `receives` is always there.
+    config: initial.config ?? { available: true, publicKey, receives: true },
     calls: [] as Call[],
     /** Answers a call instead of the routes below when it returns a response. */
     intercept: undefined as ((call: Call) => Response | Promise<Response> | undefined) | undefined,
@@ -148,9 +147,9 @@ export function fakePushHub(initial: { devices?: Device[]; others?: Device[]; co
     hub.calls.push(call);
     const custom = hub.intercept?.(call);
     if (custom) return custom;
-    if (call.url === "/hub/v1/push/config") return reply(hub.config);
-    if (call.url === "/hub/v1/push/presence") return reply({ ok: true });
-    if (call.url === "/hub/v1/push/subscriptions") {
+    if (call.url === route(pushPaths.config)) return reply(hub.config);
+    if (call.url === route(pushPaths.presence)) return reply({ ok: true });
+    if (call.url === route(pushPaths.subscriptions)) {
       if (call.method === "GET") return reply({ subscriptions: hub.devices });
       const body = call.body as { endpoint: string; deviceName: string; locale: "en" | "ru" };
       const digest = digestOf(body.endpoint);
@@ -168,7 +167,8 @@ export function fakePushHub(initial: { devices?: Device[]; others?: Device[]; co
       hub.devices = [subscription, ...hub.devices.filter((item) => item.endpointDigest !== digest)];
       return reply({ subscription }, 201);
     }
-    const id = call.url.match(/^\/hub\/v1\/push\/subscriptions\/([^/]+)$/)?.[1];
+    const rows = route(pushPaths.subscriptions) + "/";
+    const id = call.url.startsWith(rows) && !call.url.slice(rows.length).includes("/") ? call.url.slice(rows.length) : undefined;
     if (id && call.method === "DELETE") {
       const subscription = hub.devices.find((item) => item.id === decodeURIComponent(id));
       if (!subscription) return failure("not-found", 404);

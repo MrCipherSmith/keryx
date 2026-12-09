@@ -137,11 +137,29 @@ export async function subscribe(publicKey: string): Promise<BrowserSubscription>
   );
 }
 
-/** Removes this browser's subscription; nothing to do when it holds none. */
-export async function unsubscribe(): Promise<void> {
+/**
+ * Removes this browser's subscription; nothing to do when it holds none.
+ *
+ * The browser holds one subscription for the application, shared by every tab of the profile. With
+ * `onlyDigest` the subscription is removed only while it is still the one of that digest: what
+ * another tab subscribed in the meantime is left alone. Without it whatever is held is removed,
+ * which is what a sign-out wants.
+ */
+export async function unsubscribe(onlyDigest?: string): Promise<void> {
   const subscription = await existing();
   if (!subscription) return;
+  if (onlyDigest !== undefined && (await endpointDigest(subscription.endpoint)) !== onlyDigest) return;
   if (!(await subscription.unsubscribe())) throw new Error("the browser kept its push subscription");
+}
+
+/**
+ * Runs one change of this browser's subscription at a time across the tabs of the profile, where
+ * the browser has Web Locks; elsewhere it just runs. The lock is not held while the person is
+ * asked for the permission.
+ */
+export function exclusive<T>(change: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : (navigator as { locks?: LockManager }).locks;
+  return locks ? (locks.request("keryx-hub-push-subscription", change) as Promise<T>) : change();
 }
 
 const platforms: readonly (readonly [string, RegExp])[] = [

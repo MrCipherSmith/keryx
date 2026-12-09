@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useState } from "react";
 import type { LiveShellDelivery, LiveShellDetail, LiveShellSummary } from "../../../src/remote-control/live-shell";
 import { resetClient } from "../src/api/client";
@@ -287,6 +287,9 @@ test("the pending shell approval sits above the composer and answers the exact q
   }]);
 });
 
+// The address is module state of app/navigation.ts: it goes back to the start even when an assertion above failed.
+afterEach(() => resetNavigation());
+
 function AddressedBrowser() {
   const location = useLocation();
   return <HubContext.Provider value={{ ...context, location, navigate }}>
@@ -306,14 +309,11 @@ test("a shell that carries a stored copy offers Open in session library, which o
   await openAddressed();
   fireEvent.click(await screen.findByRole("button", { name: "Open in session library" }));
   expect(window.location.search).toBe("?project=p&view=library&synced=hub-session-9");
-  expect(window.location.search).not.toContain("shell=");
-  resetNavigation();
 });
 
 test("a shell without a stored copy offers no Open in session library", async () => {
   await openAddressed();
-  expect(screen.queryByText("Open in session library")).not.toBeInTheDocument();
-  resetNavigation();
+  expect(screen.queryByRole("button", { name: "Open in session library" })).not.toBeInTheDocument();
 });
 
 test("Open in session library disappears when a later read no longer carries the stored copy", async () => {
@@ -322,7 +322,6 @@ test("Open in session library disappears when a later read no longer carries the
   expect(await screen.findByRole("button", { name: "Open in session library" })).toBeInTheDocument();
   detail.shell = shell;
   await waitFor(() => expect(screen.queryByRole("button", { name: "Open in session library" })).not.toBeInTheDocument(), { timeout: 2_500 });
-  resetNavigation();
 });
 
 test("Open in session library releases held control before it leaves for the library", async () => {
@@ -335,5 +334,4 @@ test("Open in session library releases held control before it leaves for the lib
   await waitFor(() => expect(releases).toBe(1));
   expect(owner).toBeNull();
   expect(window.location.search).toBe("?project=p&view=library&synced=hub-session-9");
-  resetNavigation();
 });

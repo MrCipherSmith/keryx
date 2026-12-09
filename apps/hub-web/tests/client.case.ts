@@ -55,5 +55,13 @@ describe('HTTP boundary and private state', () => {
   await expect(postJson('/projects',{name:'over capacity'})).rejects.toMatchObject({code:'pending-operation-limit'});expect(mocked).toHaveBeenCalledTimes(100);
   await expect(postJson('/projects',{name:'0'})).rejects.toMatchObject({code:'network-error'});expect(keys.at(-1)).toBe(keys[0]);
  });
+ test('an untracked report takes no place among the unresolved operations and never reuses a key',async()=>{
+  const keys:string[]=[];vi.spyOn(globalThis,'fetch').mockImplementation(async(_url,init)=>{keys.push(new Headers(init?.headers).get('Idempotency-Key')!);throw new TypeError('offline');});
+  for(let index=0;index<101;index++)await expect(postJson('/push/presence',{id:String(index)},{untracked:true})).rejects.toMatchObject({code:'network-error'});
+  await expect(postJson('/push/presence',{id:'0'},{untracked:true})).rejects.toMatchObject({code:'network-error'});
+  expect(keys.every(key=>key.length>0)).toBe(true);expect(new Set(keys).size).toBe(keys.length);
+  // The places are all still free for a person's own action.
+  await expect(postJson('/projects',{name:'own action'})).rejects.toMatchObject({code:'network-error'});
+ });
  test('private drafts clear centrally' ,()=>{useDraftStore.getState().put('p1',{text:'private',version:1});expect(useDraftStore.getState().drafts.p1).toBeDefined();useDraftStore.getState().clearAll();expect(useDraftStore.getState().drafts).toEqual({});});
 });
