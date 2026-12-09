@@ -14,7 +14,7 @@ import { TierBadge } from "./ChildPanel";
 import { lostText, type SessionMark } from "./reducer";
 
 const NO_KIDS: readonly Subagent[] = [];
-import { countViews, depthOf, groupSessions, sessionListTitle, type SidebarView } from "./sessionGroups";
+import { countViews, depthOf, groupSessions, sessionListTitle, sessionListTooltip, type SidebarView } from "./sessionGroups";
 
 interface Props {
   sessions: SessionInfo[];
@@ -284,7 +284,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                     className={`session-item${current ? " is-current" : ""}${mark.held ? "" : " is-released"}`}
                     aria-current={current ? "true" : undefined}
                     onClick={() => onLoad(sid)}
-                    title={markTitle(mark, "Open in this window")}
+                    title={markTitle(mark, mark.title?.trim() || "Open in this window")}
                   >
                     <span className="session-item-title truncate">
                       {mark.title?.trim() || "New session"}
@@ -338,7 +338,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                           className={`session-item${current ? " is-current" : ""}${mark && !mark.held ? " is-released" : ""}`}
                           aria-current={current ? "true" : undefined}
                           onClick={() => onLoad(s.sessionId)}
-                          title={markTitle(mark, absoluteTime(s.updatedAt))}
+                          title={markTitle(mark, sessionListTooltip(s, mark))}
                         >
                           {depth > 0 ? <span className="session-item-fork" aria-label="child of the session above" title="Started from the session above">↳</span> : null}
                           <span className="session-item-title truncate">
@@ -348,7 +348,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                             mark={mark}
                             loading={loading.has(s.sessionId)}
                           />
-                          <span className="session-item-time">
+                          <span className="session-item-time" title={absoluteTime(s.updatedAt)}>
                             {relativeTime(s.updatedAt)}
                           </span>
                         </button>
