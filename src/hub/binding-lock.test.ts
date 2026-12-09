@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileLockBusyError, withFileLock } from "./binding-lock";
+import { BINDING_LOCK_STALE_MS, BINDING_LOCK_WAIT_MS, FileLockBusyError, removeIf, withFileLock } from "./binding-lock";
 
 let root: string | undefined;
 afterEach(async () => {
@@ -110,4 +110,39 @@ test("a takeover guard left by a crash does not block the lock for good", async 
     const past = new Date(Date.now() - 60_000);
     await utimes(`${lock}.takeover`, past, past);
     expect(await withFileLock(lock, async () => "entered", { waitMs: 2_000 })).toBe("entered");
+});
+
+test("a removal takes only the file that was judged: another file found at the path stays as it was", async () => {
+    const lock = await lockPath();
+    const successor = JSON.stringify({ owner: "successor", pid: process.pid });
+    await writeFile(lock, successor);
+    const written = (await stat(lock)).mtimeMs;
+    // What a holder that slept through its stale age does on waking: it judged its own lock, a successor's is there now.
+    await removeIf(lock, file => file.content === "the lock judged before");
+    expect(await readFile(lock, "utf8")).toBe(successor);
+    expect((await stat(lock)).mtimeMs).toBe(written);
+    await removeIf(lock, file => file.content === successor);
+    expect(await exists(lock)).toBe(false);
+    await removeIf(lock, () => true);
+    expect((await readdir(root!)).filter(name => name.endsWith(".aside"))).toEqual([]);
+});
+
+test("a holder that works for longer than the stale age keeps its lock", async () => {
+    const lock = await lockPath();
+    const order: string[] = [];
+    const long = withFileLock(lock, async () => { order.push("long in"); await Bun.sleep(400); order.push("long out"); }, { staleMs: 90 });
+    await Bun.sleep(20);
+    await withFileLock(lock, async () => { order.push("waiter in"); }, { staleMs: 90, waitMs: 5_000 });
+    await long;
+    expect(order).toEqual(["long in", "long out", "waiter in"]);
+});
+
+test("a lock left behind under a process id that runs again is taken over inside the default wait, not refused", async () => {
+    expect(BINDING_LOCK_WAIT_MS).toBeGreaterThan(BINDING_LOCK_STALE_MS);
+    const lock = await lockPath();
+    // Nobody keeps this lock fresh: its holder is gone and this process stands in for the one that got its id.
+    await writeFile(lock, JSON.stringify({ owner: "gone", pid: process.pid }));
+    const started = Date.now();
+    expect(await withFileLock(lock, async () => "entered", { staleMs: 150, waitMs: 5_000 })).toBe("entered");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
 });

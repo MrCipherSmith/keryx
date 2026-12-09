@@ -6,7 +6,7 @@ import { revisionOperand } from "../lib/git-revision";
 import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
 import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
 import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
-import { withFileLock, type FileLockOptions } from "./binding-lock";
+import { FileLockBusyError, withFileLock, type FileLockOptions } from "./binding-lock";
 import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
 export type HubBinding = {
     url: string;
@@ -195,12 +195,14 @@ export class HubConnector {
      * wrote while this one waited on the network (the session sync mode above all) is not rolled back to an older value.
      */
     private updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
-        return this.lockedBinding(async () => {
-            const current = await this.binding();
-            const binding: HubBinding = { ...current, ...change(current) };
-            await this.saveBinding(binding);
-            return binding;
-        });
+        return this.lockedBinding(() => this.changeBinding(change));
+    }
+    /** The read-change-write of `updateBinding`. Called with the binding lock held. */
+    private async changeBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        const current = await this.binding();
+        const binding: HubBinding = { ...current, ...change(current) };
+        await this.saveBinding(binding);
+        return binding;
     }
     /** Writes both copies. Called with the binding lock held. */
     private async saveBinding(binding: HubBinding): Promise<void> {
@@ -494,7 +496,14 @@ export class HubConnector {
         const revision = await this.request<CodeRevision>(`/projects/${binding.projectId}/revisions`, {
             baseRevisionId: base?.id ?? null, gitBaseSha: base?.gitBaseSha ?? String(await hubGit(this.cwd, ["rev-parse", "HEAD"])).trim(), message, changes
         });
-        await this.updateBinding(() => ({ lastRevisionId: revision.id }));
+        try {
+            await this.updateBinding(() => ({ lastRevisionId: revision.id }));
+        }
+        catch (error) {
+            // The revision exists on the Hub whatever happens here; a bare "try again" would have it submitted twice.
+            if (!(error instanceof FileLockBusyError)) throw error;
+            throw Error(`Revision ${revision.id} is stored on the Hub, but this checkout did not record it as its last revision: another keryx process held the Hub connection binding. Do not submit it again; the next submit is compared with the revision recorded before.`, { cause: error });
+        }
         return revision;
     }
     async fetchDelivery(deliveryId: string): Promise<{
@@ -657,6 +666,9 @@ export class HubConnector {
         }
         const gitPath = String(await hubGit(this.cwd, ["rev-parse", "--git-path", "hub-checkpoints"])).trim();
         const checkpoint = join(resolve(this.cwd, gitPath), randomUUID());
+        // The binding lock is taken before the first file is touched and held until the applied revision is recorded:
+        // a binding another process holds refuses the pull here, with the checkout as it was, not after every file is written.
+        return this.lockedBinding(async () => {
         await mkdir(checkpoint, { recursive: true, mode: 0o700 });
         const journal = {
             status: "prepared", revisionId: target, files: current.filter(f => changes.some(c => c.path === f.path)), changes
@@ -674,7 +686,7 @@ export class HubConnector {
                 }
             }
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "applied" });
-            await this.updateBinding(() => ({ lastAppliedRevisionId: target }));
+            await this.changeBinding(() => ({ lastAppliedRevisionId: target }));
         }
         catch (error) {
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "partial-apply-recovery-required" });
@@ -683,5 +695,6 @@ export class HubConnector {
         return {
             revisionId: target, changes, applied: true, checkpoint
         };
+        });
     }
 }

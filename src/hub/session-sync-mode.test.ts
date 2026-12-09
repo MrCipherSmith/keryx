@@ -388,3 +388,72 @@ test("connect refuses a --token-env value that is not a variable name, names the
     await expect(new HubConnector({ ...f.options, tokenEnv: "MY-HUB-TOKEN" }).connect(f.url, f.projectId)).rejects.toThrow("Invalid --token-env");
     expect(await f.copies()).toEqual(before);
 });
+
+/** The trusted binding file that holds the given binding: a fixture with a second checkout has more than one. */
+async function trustedPathOf(f: Fixture, binding: HubBinding): Promise<string> {
+    const dir = join(f.xdg, "keryx", "hub", "bindings");
+    const { readdir } = await import("node:fs/promises");
+    for (const name of (await readdir(dir)).filter(file => file.endsWith(".json")))
+        if ((JSON.parse(await readFile(join(dir, name), "utf8")) as HubBinding).checkoutId === binding.checkoutId) return join(dir, name);
+    throw new Error("no trusted binding for this checkout");
+}
+
+test("pull --apply on a binding another process holds is refused before any file is touched, and applies once the binding is free", async () => {
+    const f = await open();
+    const c = await gitCheckout(f, "repo");
+    await c.connector.connect(f.url, f.projectId);
+    const revision = await c.connector.submit("one");
+    await writeFile(join(c.root, "file.txt"), "two");
+    await git(c.root, "commit", "-am", "second");
+    const trusted = await trustedPathOf(f, await c.connector.binding());
+    const impatient = new HubConnector({ ...f.options, cwd: c.root, bindingLock: { waitMs: 50 } });
+    const { readdir } = await import("node:fs/promises");
+    await withFileLock(`${trusted}.lock`, async () => {
+        const refused = await impatient.pull(revision.id, true).then(() => undefined, (error: Error) => error.message);
+        expect(refused).toContain("try again");
+        // Not the report of a half-applied pull: nothing was applied, so there is nothing to recover.
+        expect(refused).not.toContain("Pull interrupted");
+    });
+    expect(await readFile(join(c.root, "file.txt"), "utf8")).toBe("two");
+    expect(await readdir(join(c.root, ".git", "hub-checkpoints")).catch(() => [])).toEqual([]);
+    expect((await c.connector.binding()).lastAppliedRevisionId).toBeUndefined();
+    expect((await impatient.pull(revision.id, true)).applied).toBe(true);
+    expect(await readFile(join(c.root, "file.txt"), "utf8")).toBe("one");
+    expect((await c.connector.binding()).lastAppliedRevisionId).toBe(revision.id);
+});
+
+test("a submit whose revision reached the Hub while the binding was held says so, names the revision and does not say to try again", async () => {
+    const f = await open();
+    const c = await gitCheckout(f, "repo");
+    await c.connector.connect(f.url, f.projectId);
+    const trusted = await trustedPathOf(f, await c.connector.binding());
+    const impatient = new HubConnector({ ...f.options, cwd: c.root, bindingLock: { waitMs: 50 } });
+    let message = "";
+    await withFileLock(`${trusted}.lock`, async () => {
+        message = await impatient.submit("one").then(() => "", (error: Error) => error.message);
+    });
+    const stored = /^Revision (\S+) is stored on the Hub, but this checkout did not record it/.exec(message)?.[1];
+    expect(stored).toBeDefined();
+    expect(message).toContain("Do not submit it again");
+    expect(message).not.toContain("try again");
+    expect((await c.connector.request<{ id: string }>(`/projects/${f.projectId}/revisions/${stored}`)).id).toBe(stored!);
+    expect((await c.connector.binding()).lastRevisionId).toBeUndefined();
+});
+
+test("two keryx processes that change different binding fields of one checkout through the connector lose neither change", async () => {
+    const f = await open();
+    const rounds = 15;
+    const script = (body: string) => `
+        const { HubConnector } = await import(${JSON.stringify(join(import.meta.dir, "connector.ts"))});
+        const options = ${JSON.stringify(f.options)};
+        for (let round = 0; round < ${rounds}; round++) { ${body} }`;
+    const env = { ...process.env, XDG_CONFIG_HOME: f.xdg };
+    const children = [
+        script(`await new HubConnector(options).setSessionSyncMode(round === ${rounds - 1} ? "auto" : "manual");`),
+        script(`await new HubConnector({ ...options, tokenEnv: "OTHER_TOKEN_" + round }).connect(${JSON.stringify(f.url)}, ${JSON.stringify(f.projectId)});`),
+    ].map(source => Bun.spawn([process.execPath, "-e", source], { cwd: f.cwd, env, stderr: "inherit" }));
+    expect(await Promise.all(children.map(child => child.exited))).toEqual([0, 0]);
+    const [trusted, mirror] = await f.copies();
+    expect(mirror).toEqual(trusted);
+    expect(trusted).toMatchObject({ sessionSync: "auto", tokenEnv: `OTHER_TOKEN_${rounds - 1}`, projectId: f.projectId });
+}, 60_000);
