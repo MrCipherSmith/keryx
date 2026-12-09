@@ -9,67 +9,51 @@
 // against. Pure: no I/O.
 //
 // The definition is the Hub's (`docs/requirements/hub-session-sync/protocol.md`,
-// section "Digests", implemented in `src/hub/session-sync/contract.ts`): the same
-// canonical text, line digest, archive prefix digest and context digest for any
-// line, so a digest computed here equals the one the Hub computes. This module
-// does not import the Hub; `digest-vectors.fixture.json` is read by a test on
-// each side to keep the two equal.
+// section "Digests") and it has one implementation, `src/hub/session-sync/contract.ts`:
+// the key sorting, the hash, the two seeds and the fold step are imported from there,
+// so a digest computed here is the one the Hub computes. What this module adds is the
+// client's side of the comparison: the same digests over canonical TEXT that was built
+// once per line (a line is hashed again for every request otherwise), the fold over a
+// range of lines, and the decision what to send. `digest-vectors.fixture.json` is read
+// by a test on each side.
 //
 // The digest is computed over the UPLOADED form of a line, the output of
 // `upload-serializer.ts` (allowlisted fields, withheld paths, redacted text),
 // never over the on-disk bytes. Both sides of a comparison must hold that form.
 
-import { createHash } from "node:crypto";
+import {
+  EMPTY_ARCHIVE_DIGEST,
+  EMPTY_CONTEXT_DIGEST as CONTRACT_EMPTY_CONTEXT_DIGEST,
+  canonicalJson,
+  digestOfCanonicalText,
+  extendPrefixDigestWith,
+} from "../../hub/session-sync/contract";
 
 /** The key whose value the store restamps; removed at the top level only. */
 const WRITE_TIMESTAMP_KEY = "ts";
 
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
-/**
- * `value` with object keys in code-unit order at every depth, properties whose
- * value is `undefined` left out; arrays keep their order. The result objects
- * have no prototype, so an own `__proto__` key stays an ordinary key.
- */
-function sortKeysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortKeysDeep);
-  }
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-  const record = value as Record<string, unknown>;
-  const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  for (const key of Object.keys(record).sort()) {
-    if (record[key] !== undefined) {
-      sorted[key] = sortKeysDeep(record[key]);
-    }
-  }
-  return sorted;
-}
-
 /**
  * JSON of `line` without its top-level `ts` and with object keys sorted at
  * every depth. Two writes of one message that differ only in `ts` or in key
- * order give the same string. A nested `ts` is content and is kept.
+ * order give the same string. A nested `ts` is content and is kept. The
+ * contract's `canonicalLine` is this for a line of the protocol's type; this one
+ * takes any record, so a line read from a file is canonicalised before it is typed.
  */
 export function canonicalLine(line: Record<string, unknown>): string {
   const { [WRITE_TIMESTAMP_KEY]: _writeTimestamp, ...rest } = line;
-  return JSON.stringify(sortKeysDeep(rest));
+  return canonicalJson(rest);
 }
 
 /** sha256 (hex) of one canonical line. */
 export function lineDigest(canonical: string): string {
-  return sha256Hex(canonical);
+  return digestOfCanonicalText(canonical);
 }
 
-/** The prefix digest of an archive with no lines: sha256 of a fixed text, as the Hub seeds it. */
-export const EMPTY_PREFIX_DIGEST: string = sha256Hex("keryx-synced-session-archive-v1");
+/** The prefix digest of an archive with no lines: the contract's seed. */
+export const EMPTY_PREFIX_DIGEST: string = EMPTY_ARCHIVE_DIGEST;
 
-/** The digest of a context with no lines: sha256 of a fixed text, apart from the archive's seed. */
-export const EMPTY_CONTEXT_DIGEST: string = sha256Hex("keryx-synced-session-context-v1");
+/** The digest of a context with no lines: the contract's seed, apart from the archive's. */
+export const EMPTY_CONTEXT_DIGEST: string = CONTRACT_EMPTY_CONTEXT_DIGEST;
 
 /**
  * The prefix digest after one more line:
@@ -77,7 +61,7 @@ export const EMPTY_CONTEXT_DIGEST: string = sha256Hex("keryx-synced-session-cont
  * digest depend on the order of the lines, not only on their set.
  */
 export function extendPrefixDigest(prefix: string, canonical: string): string {
-  return sha256Hex(`${prefix}\n${lineDigest(canonical)}`);
+  return extendPrefixDigestWith(prefix, lineDigest(canonical));
 }
 
 /**

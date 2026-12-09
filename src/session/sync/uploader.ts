@@ -40,9 +40,20 @@
 // taken with the shared file lock (exclusive create, a nonce, stale takeover).
 // That lock calls a holder abandoned by the age of the lock file, and an upload
 // can run for minutes, so the holder refreshes the file's time every
-// `UPLOAD_LOCK_HEARTBEAT_MS` while it still holds it, and a lock is stale after
-// `UPLOAD_LOCK_STALE_MS` without a refresh. A second process does not wait for an
-// upload: it reports `busy`.
+// `UPLOAD_LOCK_HEARTBEAT_MS` while it still holds it and before each request it
+// sends, and a lock is stale after `UPLOAD_LOCK_STALE_MS` without a refresh. A
+// second process does not wait for an upload: it reports `busy`.
+//
+// A holder whose timers did not run for that long (a suspended machine, a
+// blocked event loop) is alive and can lose its lock to another process. It
+// finds out before it writes: every write of the sync state first checks that
+// the lock file still carries this holder's nonce, and a holder that was
+// displaced ends its call with `busy` and writes nothing more.
+//
+// The lock is keyed by the session directory as the store spells it. Every
+// caller passes the store's own `handle.dir`, so one directory has one
+// spelling; a directory named through a link by one process and directly by
+// another would get two locks.
 
 import { createHash } from "node:crypto";
 import { utimesSync } from "node:fs";
@@ -59,7 +70,7 @@ import type {
 import { ensureKeryxSubdir, keryxDataDir, readConfigFile } from "../../lib/config-dir";
 import { withFileLockAsync } from "../../lib/file-lock";
 import type { CheckoutGitState } from "./git-state";
-import { HubSyncClient, HubSyncRequestError, HubSyncTokenMissingError, HubSyncTransportError, type HubSyncFetch } from "./hub-client";
+import { HubSyncClient, HubSyncRequestError, HubSyncTokenMissingError, HubSyncTransportError, sameHubAddress, type HubSyncFetch } from "./hub-client";
 import {
   clearSessionSyncStop,
   readSessionSyncState,
@@ -99,6 +110,10 @@ export interface UploadSessionInput {
   retryStopped?: boolean;
   /** Passed to the Hub client; tests use it to end a request that never answers. */
   timeoutSignal?: (milliseconds: number) => AbortSignal;
+  /** Waits before a request is sent again; a timer by default. Tests pass one that records the delay and does not wait. */
+  wait?: (milliseconds: number) => Promise<void>;
+  /** 0..1, the jitter of that wait; `Math.random` by default. */
+  random?: () => number;
 }
 
 export type UploadMode = "none" | "append" | "replace";
@@ -115,7 +130,9 @@ export type UploadBlockedReason =
   | "sync-disabled"
   | "not-origin-installation"
   | "not-owner"
-  | "binding-changed";
+  | "binding-changed"
+  /** The Hub holds as many sessions of this person as one person may hold; it creates no more until some are deleted. */
+  | "session-quota-reached";
 
 /** A Hub error code, or: no usable answer, another process holds the session, an answer without a code. */
 export type UploadFailureCode = SessionSyncErrorCode | "transport" | "busy" | "unknown";
@@ -150,8 +167,12 @@ export const UPLOAD_LOCK_HEARTBEAT_MS = 10_000;
 /** A second uploader does not queue behind the first; long enough to take over a stale lock. */
 const LOCK_WAIT_MS = 250;
 
-/** How often one request is sent again, unchanged, after it got no usable answer. */
-const TRANSPORT_RESENDS = 2;
+/**
+ * The waits before a request is sent again, unchanged, after it got no answer; each is taken
+ * between half and one and a half times its value, so clients that lost one Hub together do not
+ * come back together. As many resends as there are waits.
+ */
+export const TRANSPORT_RESEND_DELAYS_MS: readonly number[] = [200, 800];
 /** Stale expectations one call recovers from before it gives up. */
 const MAX_STALE_ROUNDS = 3;
 /** Requests one call may make besides one per archive line; a guard against a loop that makes no progress. */
@@ -162,16 +183,36 @@ const STEP_SLACK = 16;
 const blocked = (reason: UploadBlockedReason, message: string): UploadOutcome => ({ kind: "blocked", reason, message });
 const failed = (code: UploadFailureCode, message: string, retryable: boolean): UploadOutcome => ({ kind: "failed", code, message, retryable });
 
-const withoutTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
-
-async function withTransportRetry<T>(send: () => Promise<T>): Promise<T> {
+/**
+ * Sends a request, and again after a wait when no answer came back for a reason a resend can
+ * change: the connection failed or the request timed out. An answer that came and cannot be used
+ * (not JSON, too long) would come again, so it is not asked for twice. The lock's time is
+ * refreshed before every send, also when the heartbeat timer could not fire.
+ */
+async function withTransportRetry<T>(env: RunEnvironment, send: () => Promise<T>): Promise<T> {
   for (let resends = 0; ; resends += 1) {
+    env.lock.refresh();
     try {
       return await send();
     } catch (error) {
-      if (!(error instanceof HubSyncTransportError) || resends >= TRANSPORT_RESENDS) throw error;
+      const delay = TRANSPORT_RESEND_DELAYS_MS[resends];
+      if (!(error instanceof HubSyncTransportError) || error.reason === "invalid-response" || delay === undefined) throw error;
+      await env.wait(delay * (0.5 + env.random()));
     }
   }
+}
+
+/** The lock of the session was taken over by another process while this call ran. */
+class UploadLockLostError extends Error {
+  constructor() {
+    super("the upload lock of this session was taken over by another process");
+    this.name = "UploadLockLostError";
+  }
+}
+
+/** Before a write of the sync state: a holder that lost the lock must not write over the new holder's state. */
+function assertLockHeld(env: RunEnvironment): void {
+  if (!env.lock.held()) throw new UploadLockLostError();
 }
 
 // ── What one call works with ────────────────────────────────────────────────
@@ -186,9 +227,12 @@ interface RunEnvironment {
   client: HubSyncClient;
   /** ISO time of the injected clock. */
   now: () => string;
+  lock: UploadLockHold;
+  wait: (milliseconds: number) => Promise<void>;
+  random: () => number;
 }
 
-function environmentOf(input: UploadSessionInput): RunEnvironment {
+function environmentOf(input: UploadSessionInput, lock: UploadLockHold): RunEnvironment {
   const clock = input.now ?? (() => new Date());
   return {
     sessionDir: input.sessionDir,
@@ -205,6 +249,9 @@ function environmentOf(input: UploadSessionInput): RunEnvironment {
       ...(input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
     }),
     now: () => clock().toISOString(),
+    lock,
+    wait: input.wait ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
+    random: input.random ?? Math.random,
   };
 }
 
@@ -225,9 +272,14 @@ const BLOCKED_MESSAGES: Record<UploadBlockedReason, string> = {
   "not-owner": "The Hub session belongs to another person. Only its owner writes it.",
   "binding-changed":
     "This session was synced to another Hub or Hub project than the one this checkout is bound to now. It is never uploaded to a Hub it was not created on.",
+  "session-quota-reached":
+    "The Hub already holds as many synced sessions of yours as one person may hold, so it did not create this one. Nothing was sent. " +
+    "Delete sessions you no longer need from the Hub; this one is sent after that.",
 };
 
 const blockedBy = (reason: UploadBlockedReason): UploadOutcome => blocked(reason, BLOCKED_MESSAGES[reason]);
+
+const LOCK_LOST_MESSAGE = "Another process took over the upload of this session while this one was not running; it is retried later.";
 
 function hubLimitMessage(limit: SyncLimitDetail | undefined): string {
   if (limit === undefined) return "Session sync stopped for this session: the Hub refused the upload as over a size limit and did not say which.";
@@ -249,6 +301,8 @@ const BLOCKED_BY_CODE: Partial<Record<SessionSyncErrorCode, UploadBlockedReason>
   "project-scope-denied": "project-scope-denied",
   "not-origin-installation": "not-origin-installation",
   "not-owner": "not-owner",
+  // Answered only to the request that creates a session: the bound on the number of sessions one person holds.
+  "quota-exceeded": "session-quota-reached",
 };
 
 const RETRYABLE_CODES: ReadonlySet<SessionSyncErrorCode> = new Set<SessionSyncErrorCode>(["hub-busy", "hub-stopping"]);
@@ -262,6 +316,7 @@ const RETRYABLE_CODES: ReadonlySet<SessionSyncErrorCode> = new Set<SessionSyncEr
 function recordStop(env: RunEnvironment, code: SessionSyncStopCode, message: string, hubSessionId?: string): UploadOutcome {
   if (hubSessionId === undefined && readSessionSyncState(env.sessionDir) === undefined) return failed(code, message, false);
   const identifiers = hubSessionId === undefined ? undefined : { hubUrl: env.hubUrl, hubProjectId: env.projectId, hubSessionId };
+  assertLockHeld(env);
   writeSessionSyncStop(env.sessionDir, { code, message }, identifiers, env.now);
   return { kind: "stopped", code, message };
 }
@@ -315,7 +370,7 @@ function refusalFromState(env: RunEnvironment, retryStopped: boolean): UploadOut
   if (state === undefined) return undefined;
   const retrying = retryStopped && state.stopped?.code === "sync-limit-exceeded";
   if (state.stopped !== undefined && !retrying) return { kind: "stopped", code: state.stopped.code, message: state.stopped.message };
-  if (withoutTrailingSlash(state.hubUrl) !== withoutTrailingSlash(env.hubUrl) || state.hubProjectId !== env.projectId) {
+  if (!sameHubAddress(state.hubUrl, env.hubUrl) || state.hubProjectId !== env.projectId) {
     return blockedBy("binding-changed");
   }
   return undefined;
@@ -351,6 +406,7 @@ function acknowledgedOf(hubSessionId: string, counters: SyncCounters): Acknowled
 
 /** Writes the acknowledged counters; a stop record already in the file is carried through. */
 function saveAcknowledged(env: RunEnvironment, ack: Acknowledged): void {
+  assertLockHeld(env);
   const stopped = readSessionSyncState(env.sessionDir)?.stopped;
   writeSessionSyncState(
     env.sessionDir,
@@ -384,7 +440,7 @@ async function acknowledgedState(env: RunEnvironment, material: UploadMaterial):
     };
   }
   const request = createRequestOf(material, env.installationId, env.machineLabel);
-  const { session } = await withTransportRetry(() => env.client.createSession(request));
+  const { session } = await withTransportRetry(env, () => env.client.createSession(request));
   const ack = acknowledgedOf(session.id, session);
   saveAcknowledged(env, ack);
   return ack;
@@ -435,6 +491,8 @@ class UploadRun {
     for (let steps = 0; steps < maxSteps; steps += 1) {
       const step = this.planner.next(this.ack);
       if (step.kind === "done") return this.synced();
+      // No request would move the counters: stop with the limit instead of asking again until the step guard ends the call.
+      if (step.kind === "unsendable") return recordStop(this.env, "sync-limit-exceeded", step.message);
       try {
         await this.perform(step);
       } catch (error) {
@@ -477,7 +535,7 @@ class UploadRun {
     const { client } = this.env;
     const { hubSessionId } = this.ack;
     // The same step object every time: a repeated request has the same operation id and body.
-    const receipt = await withTransportRetry(() => sendStep(client, hubSessionId, step));
+    const receipt = await withTransportRetry(this.env, () => sendStep(client, hubSessionId, step));
     this.acknowledge(receipt);
     this.count(step, receipt);
   }
@@ -486,7 +544,7 @@ class UploadRun {
   private async adoptHubCounters(current: SyncCounters | undefined): Promise<void> {
     const { client } = this.env;
     const { hubSessionId } = this.ack;
-    const counters = current ?? (await withTransportRetry(() => client.getSession(hubSessionId)));
+    const counters = current ?? (await withTransportRetry(this.env, () => client.getSession(hubSessionId)));
     this.ack = acknowledgedOf(hubSessionId, counters);
     saveAcknowledged(this.env, this.ack);
   }
@@ -523,10 +581,10 @@ class UploadRun {
 // ── The call ────────────────────────────────────────────────────────────────
 
 async function runUpload(env: RunEnvironment): Promise<UploadOutcome> {
-  const settings = await withTransportRetry(() => env.client.projectSettings());
+  const settings = await withTransportRetry(env, () => env.client.projectSettings());
   const refusal = refusalFromSettings(settings);
   if (refusal !== undefined) return refusal;
-  const upload = serializeSessionForUpload(env.sessionDir, env.git !== undefined ? { git: env.git } : undefined);
+  const upload = serializeSessionForUpload(env.sessionDir);
   const material = materialOf(upload, settings.limits, env.git, env.now());
   const ack = await acknowledgedState(env, material);
   const violation = localLimitViolation(material, ack, env.installationId);
@@ -534,20 +592,36 @@ async function runUpload(env: RunEnvironment): Promise<UploadOutcome> {
   return new UploadRun(env, material, ack).converge();
 }
 
-async function uploadWhileLocked(env: RunEnvironment, retryStopped: boolean): Promise<UploadOutcome> {
-  const refusal = refusalFromState(env, retryStopped);
-  if (refusal !== undefined) return refusal;
+async function attemptUpload(env: RunEnvironment): Promise<UploadOutcome> {
   try {
     const outcome = await runUpload(env);
-    // Only a retried limit stop gets this far with a stop record; the retry succeeded, so it goes.
-    if (outcome.kind === "synced") clearSessionSyncStop(env.sessionDir, env.now);
+    if (outcome.kind === "synced") {
+      // Only a retried limit stop gets this far with a stop record; the retry succeeded, so it goes.
+      assertLockHeld(env);
+      clearSessionSyncStop(env.sessionDir, env.now);
+    }
     return outcome;
   } catch (error) {
     return await outcomeOfFailure(env, error);
   }
 }
 
-/** Where the upload lock of a session directory lives: under the data directory, never in the session directory. */
+async function uploadWhileLocked(env: RunEnvironment, retryStopped: boolean): Promise<UploadOutcome> {
+  const refusal = refusalFromState(env, retryStopped);
+  if (refusal !== undefined) return refusal;
+  try {
+    return await attemptUpload(env);
+  } catch (error) {
+    // Thrown by a state write, also by one that records a refusal: the state is the new holder's now.
+    if (error instanceof UploadLockLostError) return failed("busy", LOCK_LOST_MESSAGE, true);
+    throw error;
+  }
+}
+
+/**
+ * Where the upload lock of a session directory lives: under the data directory, never in the session directory.
+ * Keyed by the directory as it is given, resolved but not followed through links (see the header).
+ */
 export function sessionSyncLockPath(sessionDir: string, dataDir?: string): string {
   const name = createHash("sha256").update(path.resolve(sessionDir), "utf8").digest("hex");
   return path.join(keryxDataDir(dataDir), "sync", "locks", `${name}.lock`);
@@ -558,23 +632,41 @@ function lockHolder(lockPath: string): string | undefined {
   return read.ok ? read.text : undefined;
 }
 
-/** Runs `work` while refreshing the lock file's time, so a long upload is not taken for an abandoned one. */
-async function withLockHeartbeat<T>(lockPath: string, work: () => Promise<T>): Promise<T> {
+/** What the holder of an upload lock can ask about it and do to it while its work runs. */
+export interface UploadLockHold {
+  /** False once the lock file no longer carries this holder's nonce: another process took the lock over, or the file is gone. */
+  held(): boolean;
+  /** Sets the lock file's time to now while the lock is still this holder's; does nothing otherwise. */
+  refresh(): void;
+}
+
+/** The hold on the lock at `lockPath`, which the caller has just taken: the nonce in the file is its own. */
+function lockHoldOf(lockPath: string): UploadLockHold {
   const nonce = lockHolder(lockPath);
-  const timer = setInterval(() => {
-    // Only while the lock is still this holder's: one taken over as stale belongs to someone else.
-    if (nonce === undefined || lockHolder(lockPath) !== nonce) return;
-    try {
-      const now = new Date();
-      utimesSync(lockPath, now, now);
-    } catch {
-      // The lock file went away between the read and the refresh: there is nothing to keep fresh,
-      // and the upload's own requests are still guarded by the Hub's expectations.
-    }
-  }, UPLOAD_LOCK_HEARTBEAT_MS);
+  // A lock file that cannot be read back right after it was taken gives nothing to compare with: the hold is taken on trust.
+  const held = (): boolean => nonce === undefined || lockHolder(lockPath) === nonce;
+  return {
+    held,
+    refresh: () => {
+      // Only while the lock is still this holder's: one taken over as stale belongs to someone else.
+      if (nonce === undefined || !held()) return;
+      try {
+        const now = new Date();
+        utimesSync(lockPath, now, now);
+      } catch {
+        // The lock file went away between the read and the refresh: there is nothing to keep fresh,
+        // and the upload's own requests are still guarded by the Hub's expectations.
+      }
+    },
+  };
+}
+
+/** Runs `work` while refreshing the lock file's time, so a long upload is not taken for an abandoned one. */
+async function withLockHeartbeat<T>(hold: UploadLockHold, work: (hold: UploadLockHold) => Promise<T>): Promise<T> {
+  const timer = setInterval(hold.refresh, UPLOAD_LOCK_HEARTBEAT_MS);
   timer.unref();
   try {
-    return await work();
+    return await work(hold);
   } finally {
     clearInterval(timer);
   }
@@ -586,13 +678,18 @@ export type UploadLocked<T> = { held: true; value: T } | { held: false };
  * Runs `work` while this process holds the upload lock of the session directory, kept fresh for as long as it runs.
  * Whatever reads the sync state and writes it back runs here, so that it cannot interleave with an upload. Does
  * not queue behind a holder: `held: false`, with `work` not run, when the lock was not free within the short wait.
+ * `work` is given the hold, to ask before a write whether the lock is still its own.
  */
-export async function withSessionUploadLock<T>(sessionDir: string, dataDir: string | undefined, work: () => Promise<T>): Promise<UploadLocked<T>> {
+export async function withSessionUploadLock<T>(
+  sessionDir: string,
+  dataDir: string | undefined,
+  work: (hold: UploadLockHold) => Promise<T>,
+): Promise<UploadLocked<T>> {
   const lockPath = sessionSyncLockPath(sessionDir, dataDir);
   ensureKeryxSubdir(["sync", "locks"], keryxDataDir(dataDir));
   const locked = await withFileLockAsync<UploadLocked<T>>(
     lockPath,
-    async () => ({ held: true, value: await withLockHeartbeat(lockPath, work) }),
+    async () => ({ held: true, value: await withLockHeartbeat(lockHoldOf(lockPath), work) }),
     { createDir: false, staleMs: UPLOAD_LOCK_STALE_MS, timeoutMs: LOCK_WAIT_MS },
   );
   return locked ?? { held: false };
@@ -607,7 +704,8 @@ export async function withSessionUploadLock<T>(sessionDir: string, dataDir: stri
  * finds another one running returns `failed` with code `busy`.
  */
 export async function uploadSession(input: UploadSessionInput): Promise<UploadOutcome> {
-  const env = environmentOf(input);
-  const locked = await withSessionUploadLock(input.sessionDir, input.dataDir, () => uploadWhileLocked(env, input.retryStopped === true));
+  const locked = await withSessionUploadLock(input.sessionDir, input.dataDir, (hold) =>
+    uploadWhileLocked(environmentOf(input, hold), input.retryStopped === true),
+  );
   return locked.held ? locked.value : failed("busy", "Another process is uploading this session; it is retried later.", true);
 }

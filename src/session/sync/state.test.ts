@@ -34,8 +34,9 @@ const INPUT: SessionSyncStateInput = {
   generation: 3,
   seq: 42,
   contextVersion: 7,
-  prefixDigest: "sha256:abc",
-  contextDigest: "sha256:def",
+  // Digests as the client writes them: 64 hex characters, no prefix.
+  prefixDigest: "a".repeat(64),
+  contextDigest: "d".repeat(64),
 };
 
 function newDir(name = "session"): string {
@@ -391,6 +392,32 @@ describe("installation identifier", () => {
       expect((caught as InstallationIdUnreadableError).file).toBe(fileOf(dataDir));
       expect(readFileSync(fileOf(dataDir), "utf8")).toBe(body);
     });
+  });
+
+  test("a file another process is still writing is read again, not taken as a damaged identity", () => {
+    // On a filesystem without hard links the file exists, empty, before its content is written.
+    const body = JSON.stringify({ schemaVersion: 1, installationId: "the-other-process", createdAt: "2026-12-09T00:00:00.000Z" });
+    const dataDir = dataDirOf("being-written");
+    mkdirSync(path.join(dataDir, "sync"), { recursive: true });
+    writeFileSync(fileOf(dataDir), "");
+    let pauses = 0;
+    const id = ensureInstallationId(dataDir, () => {
+      pauses += 1;
+      // The other process finishes its write during the second wait.
+      if (pauses === 2) writeFileSync(fileOf(dataDir), body);
+    });
+    expect(id).toBe("the-other-process");
+    expect(pauses).toBe(2);
+    expect(readFileSync(fileOf(dataDir), "utf8")).toBe(body);
+
+    // A file that stays damaged is still refused, after a bounded number of looks, and is not replaced.
+    const damaged = dataDirOf("stays-damaged");
+    mkdirSync(path.join(damaged, "sync"), { recursive: true });
+    writeFileSync(fileOf(damaged), "");
+    let looks = 0;
+    expect(() => ensureInstallationId(damaged, () => { looks += 1; })).toThrow(InstallationIdUnreadableError);
+    expect(looks).toBe(3);
+    expect(readFileSync(fileOf(damaged), "utf8")).toBe("");
   });
 
   test("a directory in the file's place is refused, not replaced", () => {

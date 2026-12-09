@@ -8,6 +8,10 @@
 // that never answers, a Hub restarted between a request and its retry. The clock
 // and the timers are the test's; nothing here sleeps.
 //
+// The "(ACn)" labels are the acceptance criteria of flow 531, not the
+// specification's: AC6 = spec AC-7, AC7 = AC-14, AC9 = AC-27, AC10 = AC-28,
+// AC11 = AC-29; AC13, AC14 and AC17 have no specification number.
+//
 // Every sender of this process hears every signal, as there is one signal bus.
 // An installation only knows the binding of its own checkout, so a signal of
 // another installation's session is nothing to it.

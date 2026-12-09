@@ -84,6 +84,12 @@ export interface SessionRepositoryMismatch {
   confirmedAt: string;
 }
 
+/** The provider and model a restored session was recorded with. Either may be empty when the Hub record named none. */
+export interface SessionRecordedModel {
+  provider: string;
+  model: string;
+}
+
 /** Where a restored session came from (hub-session-sync specification 5.4). */
 export interface SessionRestoredFrom {
   hubUrl: string;
@@ -98,6 +104,12 @@ export interface SessionRestoredFrom {
   /** Restored lines whose spilled output stayed on the origin machine. */
   withheldOutputs: number;
   repositoryMismatch?: SessionRepositoryMismatch;
+  /**
+   * The recorded provider or model is not configured on this machine, so the session was created
+   * without them and starts on this machine's default model. Kept so that whatever opens the
+   * session can say which model it was recorded with.
+   */
+  modelUnavailable?: SessionRecordedModel;
   /** The origin note has not been given to the model yet; removed by {@link clearRestoreNotePending}. */
   notePending?: true;
 }
@@ -401,10 +413,17 @@ function parseRepositoryMismatch(value: unknown): SessionRepositoryMismatch | un
   return { recorded, current, confirmedAt };
 }
 
+function parseRecordedModel(value: unknown): SessionRecordedModel | undefined {
+  if (!isRecord(value)) return undefined;
+  const { provider, model } = value;
+  if (typeof provider !== "string" || typeof model !== "string") return undefined;
+  return { provider, model };
+}
+
 /**
  * The origin record of a restored session, field by field. A record with a
  * missing or mistyped required field reads as absent: half an origin would
- * state a Hub session nobody can name. The two optional parts are dropped on
+ * state a Hub session nobody can name. The optional parts are dropped on
  * their own when malformed. Never throws, so a damaged record cannot make the
  * summary unreadable.
  */
@@ -417,9 +436,11 @@ function parseRestoredFrom(value: unknown): SessionRestoredFrom | undefined {
   const git = parseRestoredGit(value.git);
   if (git === undefined) return undefined;
   const repositoryMismatch = parseRepositoryMismatch(value.repositoryMismatch);
+  const modelUnavailable = parseRecordedModel(value.modelUnavailable);
   return {
     hubUrl, hubSessionId, generation, seq, originMachineLabel, originProjectPath, git, restoredAt, withheldOutputs,
     ...(repositoryMismatch !== undefined ? { repositoryMismatch } : {}),
+    ...(modelUnavailable !== undefined ? { modelUnavailable } : {}),
     ...(value.notePending === true ? { notePending: true as const } : {}),
   };
 }
@@ -477,25 +498,46 @@ function readSummaryFile(file: string): SessionSummary | undefined {
   }
 }
 
+/** A title shows at most this many characters of its line. */
+const TITLE_MAX_CHARS = 60;
+/** How much of a line is cleaned first; a title needs only its start. */
+const TITLE_SCAN_CHARS = 1_024;
+
 /**
- * Human title from the first user line: one line of printable text, at most 58 characters.
+ * The line as title text, or enough of it to decide the title. A long first line (a pasted file) is
+ * cleaned from its start only: once more than `TITLE_MAX_CHARS` cleaned characters are known, what
+ * follows cannot change the title.
+ */
+function titleLine(content: string): string {
+  for (let size = TITLE_SCAN_CHARS; ; size *= 4) {
+    if (content.length <= size) return printableTitleLine(content);
+    const start = printableTitleLine(content.slice(0, size));
+    if (start.length > TITLE_MAX_CHARS) return start;
+  }
+}
+
+/**
+ * Human title from the first user line: one line of printable text. A line of up to 60 characters is
+ * the title as it stands; a longer one is cut to at most 57 characters and an ellipsis.
  *
  * Control and format characters are taken out here, not where a title is printed: the line may be
  * another machine's text (a restored session), and every derived title goes through this function.
- * The one format character that stays is a joiner between two visible characters (`printableTitleLine`):
- * a joined emoji or a word written with one names a session as the person typed it.
+ * Each such character becomes a space, a format character included: a soft hyphen or a direction mark
+ * inside a word splits it in the title. The one format character that stays is a joiner between two
+ * visible characters (`printableTitleLine`): a joined emoji or a word written with one names a
+ * session as the person typed it.
  */
 export function titleFromPrompt(content: string): string {
-  const one = printableTitleLine(content);
+  const one = titleLine(content);
   if (one.length === 0) {
     return "Untitled session";
   }
-  if (one.length <= 60) return one;
+  if (one.length <= TITLE_MAX_CHARS) return one;
   // A cut between the two halves of a character outside the basic plane would leave half of it.
   const last = one.charCodeAt(56);
   const cut = last >= 0xd800 && last <= 0xdbff ? 56 : 57;
   // A joiner the cut leaves last has nothing after it to join.
-  return `${one.slice(0, cut).replace(/[‌‍]+$/, "")}…`;
+  return `${one.slice(0, cut).replace(/[\u200c\u200d]+$/, "")}…`;
 }
 
 /**
@@ -1077,6 +1119,42 @@ function writeRemote(handle: SessionHandle, remote: SessionRemote): SessionHandl
   return { summary, dir: handle.dir };
 }
 
+/**
+ * What a session's summary says about the kind of run it records, for a reader that must fail closed:
+ * the two fields as they are stored, not as `readSummaryFile` tidies them (it drops a run mode it does
+ * not know, and that must not read as "none stated"). `missing`: the session has no summary on this
+ * machine, as after it was deleted or moved to the trash. `unreadable`: a summary is there and cannot
+ * be used. Read the way every summary is read: from a history checkpoint that is not committed yet
+ * before the file.
+ */
+export type SessionRunFacts = { status: "missing" } | { status: "unreadable" } | { status: "ok"; provider?: unknown; runMode?: unknown };
+
+export function readSessionRunFacts(sessionDir: string): SessionRunFacts {
+  let text: string;
+  try {
+    const pending = readPendingHistory(sessionDir);
+    const pendingSummary = pending?.files["summary.json"];
+    if (pendingSummary !== undefined) {
+      text = pendingSummary;
+    } else {
+      const read = readConfigFile(path.join(sessionDir, "summary.json"));
+      if (!read.ok) return { status: read.reason === "absent" ? "missing" : "unreadable" };
+      text = read.text;
+    }
+  } catch {
+    return { status: "unreadable" };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { status: "unreadable" };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return { status: "unreadable" };
+  const { provider, runMode } = value as { provider?: unknown; runMode?: unknown };
+  return { status: "ok", ...(provider !== undefined ? { provider } : {}), ...(runMode !== undefined ? { runMode } : {}) };
+}
+
 /** The origin record of the session in `sessionDir`; nothing for a session that was not restored or whose summary cannot be read. */
 export function readSessionRestoredFrom(sessionDir: string): SessionRestoredFrom | undefined {
   return readSummaryFile(path.join(sessionDir, "summary.json"))?.restoredFrom;
@@ -1187,6 +1265,9 @@ export function forkSession(opts: {
     ...(opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {}),
     ...(source.provider !== undefined ? { provider: source.provider } : {}),
     ...(source.model !== undefined ? { model: source.model } : {}),
+    // The copied lines are still restored ones, so the fork is a restored session too: it keeps the
+    // origin record, and with it a note that was not handed over yet (`notePending` travels as it stands).
+    ...(source.restoredFrom !== undefined ? { restoredFrom: source.restoredFrom } : {}),
   });
 
   const handle = persistHistory(created, context, {

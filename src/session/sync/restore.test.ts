@@ -17,6 +17,7 @@ import type { CheckoutGitState } from "./git-state";
 import { HubSyncClient, type HubSyncFetch } from "./hub-client";
 import {
   compareRepository,
+  modelUnavailableLine,
   restoreHubSession,
   type RepositoryMismatchQuestion,
   type RestoreHubSessionInput,
@@ -630,6 +631,36 @@ describe("a restore that cannot complete leaves no local session and says why (A
     expect(b.sessionDirs()).toEqual([]);
   });
 
+  // The second look compares four fields of the record with the first. Each is changed alone here, in the
+  // answer on its way back, so the refusal is owed to that one field: the Hub itself cannot change one of them only.
+  test.each([
+    ["the generation", (record: Record<string, unknown>) => { record.generation = (record.generation as number) + 1; }],
+    ["the number of archive lines", (record: Record<string, unknown>) => { record.nextSeq = (record.nextSeq as number) + 1; }],
+    ["the archive digest", (record: Record<string, unknown>) => { record.prefixDigest = record.contextDigest; }],
+    ["the context digest", (record: Record<string, unknown>) => { record.contextDigest = record.prefixDigest; }],
+  ] as const)("at the second look only %s of the record differs", async (_name, change) => {
+    const id = await seed();
+    const b = bench();
+    let looks = 0;
+    let changed = 0;
+    const fetch: HubSyncFetch = async (input, init) => {
+      const response = await b.wire.fetch(input, init);
+      if (!response.ok || !new URL(input).pathname.endsWith(`/${id}`)) return response;
+      looks += 1;
+      if (looks !== 2) return response;
+      const body = (await response.json()) as { session: Record<string, unknown> };
+      const before = { ...body.session };
+      change(body.session);
+      changed = Object.keys(body.session).filter((key) => body.session[key] !== before[key]).length;
+      return Response.json(body, { status: response.status });
+    };
+
+    expect(refusal(await b.run(id, { fetch })).reason).toBe("changed-during-download");
+    expect(looks).toBe(2);
+    expect(changed).toBe(1);
+    expect(b.sessionDirs()).toEqual([]);
+  });
+
   /** The wire, with the JSON of one route's answer edited on its way back. */
   const altered = (wire: Wire, route: string, edit: (body: Record<string, unknown>) => void): HubSyncFetch => async (input, init) => {
     const response = await wire.fetch(input, init);
@@ -661,7 +692,11 @@ describe("a restore that cannot complete leaves no local session and says why (A
       (body.lines as unknown[]).pop();
     });
 
-    expect(["digest-mismatch", "changed-during-download", "invalid-response"]).toContain(refusal(await b.run(id, { fetch })).reason);
+    // The page is in order, no longer than the record states and the record did not change: only the digest tells.
+    const { reason, message } = refusal(await b.run(id, { fetch }));
+
+    expect(reason).toBe("digest-mismatch");
+    expect(message).toContain("archive");
     expect(b.sessionDirs()).toEqual([]);
   });
 
@@ -794,5 +829,62 @@ describe("a restore that cannot complete leaves no local session and says why (A
       expect(b.sessionDirs()).toEqual([]);
       expect(listSessions(b.source, b.ws.dataDir)).toEqual([]);
     }
+  });
+});
+
+// ── A recorded model this machine cannot run ────────────────────────────────
+
+describe("the recorded model and this machine", () => {
+  test("a model that is not configured here is left out: the session has no provider and no model, and the result and the origin record name the one it was recorded with", async () => {
+    const id = await seed();
+    const b = bench();
+    const asked: unknown[] = [];
+
+    const result = restored(await b.run(id, { isModelConfigured: (recorded) => { asked.push(recorded); return false; } }));
+
+    const recorded = { provider: "fixture-provider", model: "fixture-model" };
+    expect(asked).toEqual([recorded]);
+    expect(result.modelUnavailable).toEqual(recorded);
+    expect(result.session.provider).toBeUndefined();
+    expect(result.session.model).toBeUndefined();
+    expect(result.session.restoredFrom?.modelUnavailable).toEqual(recorded);
+    // Read back from disk, the same: the next start has no model to adopt and one to name.
+    const [listed] = listSessions(b.source, b.ws.dataDir);
+    expect(listed).toEqual(result.session);
+    expect(modelUnavailableLine(recorded)).toBe(
+      "The model this session was recorded with (fixture-provider / fixture-model) is not configured on this machine, so the session starts on this machine's default model.",
+    );
+  });
+
+  test("a model that is configured here, an asynchronous yes, and a check that throws all keep the recorded model and record nothing", async () => {
+    const id = await seed();
+    const checks: RestoreHubSessionInput["isModelConfigured"][] = [
+      () => true,
+      async () => true,
+      () => { throw new Error("the configuration could not be read"); },
+      undefined,
+    ];
+    for (const isModelConfigured of checks) {
+      const b = bench();
+      const result = restored(await b.run(id, isModelConfigured !== undefined ? { isModelConfigured } : {}));
+      expect(result.session).toMatchObject({ provider: "fixture-provider", model: "fixture-model" });
+      expect(result.modelUnavailable).toBeUndefined();
+      expect(result.session.restoredFrom?.modelUnavailable).toBeUndefined();
+    }
+  });
+
+  test("a refused restore does not ask about the model", async () => {
+    const b = bench();
+    b.bindings.delete(b.source);
+    let asked = 0;
+
+    refusal(await b.run("no-such-session", { isModelConfigured: () => { asked += 1; return false; } }));
+
+    expect(asked).toBe(0);
+  });
+
+  test("the line names what was recorded when only one of the two is known", () => {
+    expect(modelUnavailableLine({ provider: "", model: "fixture-model" })).toContain("(fixture-model)");
+    expect(modelUnavailableLine({ provider: "fixture-provider", model: "" })).toContain("(fixture-provider)");
   });
 });

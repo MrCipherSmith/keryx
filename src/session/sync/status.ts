@@ -37,6 +37,14 @@ const NONE: SessionSyncStatus = { state: "none" };
  *   a sync state and no entry           → `synced`
  *   neither                             → `none`
  *
+ * `synced` means that nothing is queued and nothing has stopped: every turn that asked for an upload
+ * was acknowledged by the Hub. It does not say that the Hub holds the latest local line. Lines written
+ * by something that queues no upload (an unattended run, a session that was never opened by a person)
+ * are not on the Hub and leave this state as it is, and the two cannot be told apart here: the upload
+ * form withholds and skips lines, so the local line count and the acknowledged sequence number are not
+ * comparable. `at` is the time of the last acknowledged upload, and a caller that shows `synced`
+ * should show that time beside it.
+ *
  * Never throws: a record that cannot be read counts as absent, so one damaged
  * file cannot fail a listing.
  */
@@ -193,6 +201,8 @@ export function blockedAction(reason: UploadBlockedReason, tokenEnv: string): st
       return "Ask the Hub administrator to enable session sync for this project.";
     case "sync-disabled":
       return "Ask the Hub administrator whether session sync is disabled for the Hub or for this project.";
+    case "session-quota-reached":
+      return "`keryx sessions list --hub` shows your sessions on the Hub and `keryx sessions forget <id>` deletes one from it.";
     case "access-denied":
     case "not-origin-installation":
     case "not-owner":

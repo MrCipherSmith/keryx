@@ -69,6 +69,8 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\
 export const HUB_SYNC_MAX_ANSWER_BYTES = 1024 * 1024;
 /** The most bytes read of an answer that carries history lines: a page of the archive, or the context window. */
 export const HUB_SYNC_MAX_HISTORY_ANSWER_BYTES = 64 * 1024 * 1024;
+/** The most bytes read of one page of the session list: metadata only, for the largest page the Hub gives (500 rows). */
+export const HUB_SYNC_MAX_LIST_ANSWER_BYTES = 16 * 1024 * 1024;
 const TOKEN_MASK = "[token]";
 
 const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set(SESSION_SYNC_ERROR_CODES);
@@ -241,6 +243,12 @@ async function readBounded(response: Response, maxBytes: number): Promise<string
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
+/** A Hub address as it is compared and requested: without trailing slashes. */
+export const hubAddress = (url: string): string => url.replace(/\/+$/, "");
+
+/** Whether two Hub addresses are the same Hub; a trailing slash makes no difference. */
+export const sameHubAddress = (a: string, b: string): boolean => hubAddress(a) === hubAddress(b);
+
 /** One HTTP client for one Hub project. Holds no state between calls. */
 export class HubSyncClient {
   private readonly base: string;
@@ -250,7 +258,7 @@ export class HubSyncClient {
   private readonly timeoutSignal: (milliseconds: number) => AbortSignal;
 
   constructor(options: HubSyncClientOptions) {
-    this.base = options.hubUrl.replace(/\/+$/, "");
+    this.base = hubAddress(options.hubUrl);
     this.projectId = options.projectId;
     this.token = options.token;
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
@@ -291,9 +299,9 @@ export class HubSyncClient {
     return this.request<ArchiveResponse>("GET", syncedSessionArchivePath(this.projectId, sessionId, query), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
   }
 
-  /** One page of the sessions the caller may see in this project. A page may hold a few hundred rows, so it is read up to the larger cap. */
+  /** One page of the sessions the caller may see in this project. A page may hold a few hundred rows, so it is read up to a cap of its own. */
   listSessions(query: ListSyncedSessionsQuery = {}): Promise<ListSyncedSessionsResponse> {
-    return this.request<ListSyncedSessionsResponse>("GET", syncedSessionsListPath(this.projectId, query), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
+    return this.request<ListSyncedSessionsResponse>("GET", syncedSessionsListPath(this.projectId, query), undefined, HUB_SYNC_MAX_LIST_ANSWER_BYTES);
   }
 
   /** Owner only. Answers the session as the Hub now holds it. */
@@ -334,7 +342,10 @@ export class HubSyncClient {
     return parsed as T;
   }
 
-  /** Sends the request and reads the answer up to `maxAnswerBytes`; every failure to do so is a transport error. */
+  /**
+   * Sends the request and reads the answer up to `maxAnswerBytes`; every failure to do so is a transport error.
+   * A refusal carries an error and no history, whatever the route: it is read up to the cap of the small answers.
+   */
   private async exchange(
     label: string,
     token: string,
@@ -343,6 +354,7 @@ export class HubSyncClient {
     body: unknown,
     maxAnswerBytes: number,
   ): Promise<{ status: number; ok: boolean; text: string }> {
+    let readBytes = maxAnswerBytes;
     try {
       const response = await this.fetchImpl(`${this.base}${path}`, {
         method,
@@ -351,10 +363,11 @@ export class HubSyncClient {
         redirect: "error",
         signal: this.timeoutSignal(HUB_SYNC_REQUEST_TIMEOUT_MS),
       });
-      return { status: response.status, ok: response.ok, text: await readBounded(response, maxAnswerBytes) };
+      if (!response.ok) readBytes = Math.min(maxAnswerBytes, HUB_SYNC_MAX_ANSWER_BYTES);
+      return { status: response.status, ok: response.ok, text: await readBounded(response, readBytes) };
     } catch (error) {
       if (error instanceof AnswerTooLargeError) {
-        throw new HubSyncTransportError(label, "invalid-response", `an answer longer than ${maxAnswerBytes} bytes`);
+        throw new HubSyncTransportError(label, "invalid-response", `an answer longer than ${readBytes} bytes`);
       }
       // The original error is not attached as `cause`: a fetch implementation may keep the
       // request, and with it the token and the body, reachable from what it throws.

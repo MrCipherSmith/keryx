@@ -21,23 +21,45 @@
 //
 // Writers are every process that runs a sender (each interactive shell and the
 // agent server has one, and each drains the outbox) and `keryx sessions sync`.
-// So every read-modify-write and every removal of an entry runs under a file
-// lock of its own, `<hash>.lock` beside the entry (the listing takes only
-// `*.json`), and two processes cannot interleave on one entry. Inside the lock
-// the `revision` check of `removeOutboxEntryIfUnchanged` keeps a turn that was
-// queued while an upload ran from being removed with it.
+// Every read-modify-write and every removal of an entry runs under a file lock
+// of its own, `<hash>.lock` beside the entry (the listing takes only `*.json`).
 //
-// A lock is held for a few file operations. When it cannot be taken in
-// `OUTBOX_LOCK_WAIT_MS`, an enqueue writes without it (a turn is never dropped),
-// and a failure record or a removal does nothing, so the entry stays as it was
-// and is tried again.
+// The lock orders the writers; it is not what keeps a queued turn. It is not
+// exclusive in two cases: a holder that stalls for longer than
+// `OUTBOX_LOCK_STALE_MS` loses it to a waiter while it still runs, and an
+// enqueue that cannot take it in `OUTBOX_LOCK_WAIT_MS` writes without it (a turn
+// is never dropped). So the one step that can lose a turn, the removal of an
+// entry as sent, does not rest on the lock: `removeOutboxEntryIfUnchanged` first
+// moves the entry aside under a private name (one atomic rename), then looks at
+// the revision of what it moved. An enqueue lands either before the rename, and
+// its revision is seen in the moved file, or after it, and it makes a new entry
+// the removal never touches.
+//
+// What a writer without the lock can still do is harmless to the queue: a
+// failure record written by a holder that lost its lock can put back an older
+// revision, attempt count or retry time. The entry stays queued either way, and
+// an entry is only ever removed as sent by the revision check above.
+//
+// A failure record or a removal that cannot take the lock in time does nothing,
+// so the entry stays as it was and is tried again.
+//
+// Each write has two forms. The plain one waits for the lock on the thread; it
+// is for a one-shot command and for the moment a process exits. The `Async` one
+// waits without blocking; the background sender of a shell or of the agent
+// server uses it, so a busy lock never holds up its event loop.
 
 import { createHash, randomUUID } from "node:crypto";
-import { unlinkSync } from "node:fs";
+import { linkSync, renameSync, unlinkSync } from "node:fs";
 import { Glob } from "bun";
 import path from "node:path";
-import { ensureKeryxSubdir, keryxDataDir, readConfigFile, writeOwnerOnlyFileAtomic } from "../../lib/config-dir";
-import { withFileLock } from "../../lib/file-lock";
+import {
+  createOwnerOnlyFileExclusive,
+  ensureKeryxSubdir,
+  keryxDataDir,
+  readConfigFile,
+  writeOwnerOnlyFileAtomic,
+} from "../../lib/config-dir";
+import { withFileLock, withFileLockAsync } from "../../lib/file-lock";
 
 export const OUTBOX_SCHEMA_VERSION = 1;
 
@@ -50,7 +72,7 @@ export const OUTBOX_MAX_ERROR_MESSAGE_CHARS = 500;
 export const OUTBOX_BACKOFF_BASE_MS = 5_000;
 export const OUTBOX_BACKOFF_CAP_MS = 15 * 60_000;
 
-/** How long a writer waits for the lock of one entry. It blocks the thread, so it is short. */
+/** How long a writer waits for the lock of one entry. The plain form of a write blocks the thread for it, so it is short. */
 export const OUTBOX_LOCK_WAIT_MS = 1_500;
 let lockWaitMs = OUTBOX_LOCK_WAIT_MS;
 
@@ -58,11 +80,29 @@ let lockWaitMs = OUTBOX_LOCK_WAIT_MS;
 export function setOutboxLockWaitForTests(milliseconds: number = OUTBOX_LOCK_WAIT_MS): void {
   lockWaitMs = milliseconds;
 }
+let removalPause: (() => void) | undefined;
+
 /**
- * A lock this old was left by a process that died while holding it. Shorter than
- * the wait, so a waiter takes such a lock over instead of giving up.
+ * For tests: called inside a conditional removal, after the entry was moved aside and before the moved
+ * file is judged. It stands for a process that stalls there while another one queues a turn. No argument clears it.
+ */
+export function setOutboxRemovalPauseForTests(pause?: () => void): void {
+  removalPause = pause;
+}
+
+/**
+ * A lock this old is taken over. Shorter than the wait, so a waiter does not
+ * give up on a lock a dead process left. A live holder that stalled this long
+ * loses its lock too; the module comment says why that loses no queued turn.
  */
 export const OUTBOX_LOCK_STALE_MS = 1_000;
+
+/**
+ * An entry moved aside this long ago belongs to a removal that never finished
+ * (its process died between the rename and the next step). The listing puts
+ * such an entry back, so the session is sent again rather than forgotten.
+ */
+export const OUTBOX_ASIDE_ABANDONED_MS = 60_000;
 
 export type OutboxStatus = "pending" | "retrying" | "failing" | "blocked";
 
@@ -144,12 +184,22 @@ function entryFile(sessionDir: string, dataDir?: string): string {
   return path.join(outboxDir(dataDir), fileNameFor(sessionDir));
 }
 
+const ASIDE_NAME = /^([0-9a-f]{64})\.(\d{1,16})\.[0-9a-f-]{36}\.aside$/;
+
+/** A private name for an entry being removed: beside it, not a `*.json` file, and stamped with the time it was moved. */
+function asideFile(sessionDir: string, dataDir?: string): string {
+  const hash = createHash("sha256").update(sessionDir).digest("hex");
+  return path.join(outboxDir(dataDir), `${hash}.${Date.now()}.${randomUUID()}.aside`);
+}
+
 /** The lock of one entry: beside it, named from the same hash, and not a `*.json` file. */
 export function outboxLockPath(sessionDir: string, dataDir?: string): string {
   return path.join(outboxDir(dataDir), `${createHash("sha256").update(sessionDir).digest("hex")}.lock`);
 }
 
 const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+
+const alreadyThere = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
 
 type Locked<T> = { held: true; value: T } | { held: false };
 
@@ -164,6 +214,26 @@ function withEntryLock<T>(sessionDir: string, dataDir: string | undefined, work:
   let result: { value: T } | null;
   try {
     result = withFileLock(
+      outboxLockPath(sessionDir, dataDir),
+      () => {
+        entered = true;
+        return { value: work() };
+      },
+      { createDir: false, timeoutMs: lockWaitMs, staleMs: OUTBOX_LOCK_STALE_MS },
+    );
+  } catch (error) {
+    if (!entered && isMissing(error)) return { held: false };
+    throw error;
+  }
+  return result === null ? { held: false } : { held: true, value: result.value };
+}
+
+/** {@link withEntryLock} for a process with other work on its event loop: the wait for the lock does not block the thread. */
+async function withEntryLockAsync<T>(sessionDir: string, dataDir: string | undefined, work: () => T): Promise<Locked<T>> {
+  let entered = false;
+  let result: { value: T } | null;
+  try {
+    result = await withFileLockAsync(
       outboxLockPath(sessionDir, dataDir),
       () => {
         entered = true;
@@ -215,10 +285,9 @@ function parseEntry(text: string): OutboxEntry | undefined {
   };
 }
 
-function writeEntry(entry: OutboxEntry, dataDir?: string): OutboxEntry {
-  ensureKeryxSubdir(["sync", "outbox"], keryxDataDir(dataDir));
-  // Spread by key so no field outside the documented set can reach the file.
-  const body: OutboxEntry = {
+/** The entry as it is stored. Spread by key so no field outside the documented set can reach the file. */
+function storedForm(entry: OutboxEntry): OutboxEntry {
+  return {
     schemaVersion: OUTBOX_SCHEMA_VERSION,
     sessionId: entry.sessionId,
     sessionDir: entry.sessionDir,
@@ -232,7 +301,14 @@ function writeEntry(entry: OutboxEntry, dataDir?: string): OutboxEntry {
       ? { lastError: { code: entry.lastError.code, message: clipMessage(entry.lastError.message), at: entry.lastError.at } }
       : {}),
   };
-  writeOwnerOnlyFileAtomic(entryFile(entry.sessionDir, dataDir), `${JSON.stringify(body, null, 2)}\n`);
+}
+
+const fileText = (entry: OutboxEntry): string => `${JSON.stringify(entry, null, 2)}\n`;
+
+function writeEntry(entry: OutboxEntry, dataDir?: string): OutboxEntry {
+  ensureKeryxSubdir(["sync", "outbox"], keryxDataDir(dataDir));
+  const body = storedForm(entry);
+  writeOwnerOnlyFileAtomic(entryFile(entry.sessionDir, dataDir), fileText(body));
   return body;
 }
 
@@ -255,13 +331,30 @@ export function readOutboxEntry(sessionDir: string, dataDir?: string): OutboxEnt
  *
  * Runs under the entry's lock. When the lock is not free in time the entry is
  * written all the same: a turn that is not recorded is lost, while a write
- * beside a stuck lock can at worst be overwritten by that lock's holder.
+ * beside a held lock costs at most the backoff fields its holder writes over
+ * it. The entry stays queued, and a removal sees the new revision or never
+ * touches the new file (see the module comment).
  */
 export function enqueueOutboxEntry(input: OutboxEnqueueInput, dataDir?: string, now: Now = isoNow): OutboxEntry {
+  const write = enqueueStep(input, dataDir, now);
+  const locked = withEntryLock(input.sessionDir, dataDir, write);
+  return locked.held ? locked.value : write();
+}
+
+/** {@link enqueueOutboxEntry} without blocking the thread while the lock is busy. */
+export async function enqueueOutboxEntryAsync(input: OutboxEnqueueInput, dataDir?: string, now: Now = isoNow): Promise<OutboxEntry> {
+  const write = enqueueStep(input, dataDir, now);
+  const locked = await withEntryLockAsync(input.sessionDir, dataDir, write);
+  return locked.held ? locked.value : write();
+}
+
+function enqueueStep(input: OutboxEnqueueInput, dataDir: string | undefined, now: Now): () => OutboxEntry {
   for (const key of ["sessionId", "sessionDir", "projectPath"] as const) {
     if (!isNonEmptyString(input[key])) throw new TypeError(`Invalid outbox entry: ${key} must be a non-empty string`);
   }
-  const write = (): OutboxEntry => {
+  // The lock lives in the outbox directory, so that is made first.
+  ensureKeryxSubdir(["sync", "outbox"], keryxDataDir(dataDir));
+  return () => {
     const existing = readOutboxEntry(input.sessionDir, dataDir);
     return writeEntry(
       {
@@ -278,10 +371,6 @@ export function enqueueOutboxEntry(input: OutboxEnqueueInput, dataDir?: string, 
       dataDir,
     );
   };
-  // The lock lives in the outbox directory, so that is made first.
-  ensureKeryxSubdir(["sync", "outbox"], keryxDataDir(dataDir));
-  const locked = withEntryLock(input.sessionDir, dataDir, write);
-  return locked.held ? locked.value : write();
 }
 
 /** Every usable entry, oldest first. Unusable files are counted in `skipped`, never thrown. */
@@ -292,6 +381,7 @@ export function listOutboxEntries(dataDir?: string): OutboxListing {
   // returned, so temporary files and stray directories are not counted as entries.
   let names: string[];
   try {
+    putBackAbandonedAsides(dataDir);
     names = [...new Glob("*.json").scanSync({ cwd: outboxDir(dataDir), onlyFiles: true })];
   } catch {
     return { entries: [], skipped: 0 };
@@ -318,6 +408,43 @@ export function listOutboxEntries(dataDir?: string): OutboxListing {
 }
 
 /**
+ * An entry a removal moved aside and never finished with (its process died in
+ * between) goes back under its own name, unless the session was queued again
+ * meanwhile. Whether that removal would have found the revision unchanged is not
+ * known, so the session is sent once more: a repeat upload sends nothing new,
+ * a forgotten entry would leave a turn unsent.
+ */
+function putBackAbandonedAsides(dataDir?: string): void {
+  const dir = outboxDir(dataDir);
+  for (const name of new Glob("*.aside").scanSync({ cwd: dir, onlyFiles: true })) {
+    const match = ASIDE_NAME.exec(name);
+    if (match === null || Date.now() - Number(match[2]) <= OUTBOX_ASIDE_ABANDONED_MS) continue;
+    const aside = path.join(dir, name);
+    try {
+      publishIfAbsent(path.join(dir, `${match[1]}.json`), aside);
+      unlinkIfPresent(aside);
+    } catch {
+      // Left where it is; the next listing tries again.
+    }
+  }
+}
+
+/**
+ * Give the content of `source` the name `file`, only if nothing has that name.
+ * A hard link: the content is whole the moment the name exists. On a filesystem
+ * without hard links the content is copied under an exclusive create.
+ */
+function publishIfAbsent(file: string, source: string): void {
+  try {
+    linkSync(source, file);
+  } catch (error) {
+    if (alreadyThere(error)) return;
+    const read = readConfigFile(source);
+    if (read.ok) createOwnerOnlyFileExclusive(file, read.text);
+  }
+}
+
+/**
  * Record one failed attempt: attempts + 1, the given status, the error and the next
  * attempt time. The revision is kept. Returns the updated entry, or `undefined` when
  * the session has no entry. Also `undefined`, with nothing written, when the
@@ -330,22 +457,45 @@ export function recordOutboxFailure(
   dataDir?: string,
   now: Now = isoNow,
 ): OutboxEntry | undefined {
-  const locked = withEntryLock(sessionDir, dataDir, () => {
+  const locked = withEntryLock(sessionDir, dataDir, failureStep(sessionDir, status, failure, dataDir, now));
+  return locked.held ? locked.value : undefined;
+}
+
+/** {@link recordOutboxFailure} without blocking the thread while the lock is busy. */
+export async function recordOutboxFailureAsync(
+  sessionDir: string,
+  status: "retrying" | "failing",
+  failure: OutboxFailureInput,
+  dataDir?: string,
+  now: Now = isoNow,
+): Promise<OutboxEntry | undefined> {
+  const locked = await withEntryLockAsync(sessionDir, dataDir, failureStep(sessionDir, status, failure, dataDir, now));
+  return locked.held ? locked.value : undefined;
+}
+
+function failureStep(
+  sessionDir: string,
+  status: "retrying" | "failing" | "blocked",
+  failure: OutboxFailureInput,
+  dataDir: string | undefined,
+  now: Now,
+): () => OutboxEntry | undefined {
+  return () => {
     const entry = readOutboxEntry(sessionDir, dataDir);
     if (entry === undefined) return undefined;
     const { nextAttemptAt: _previous, ...rest } = entry;
     return writeEntry(
       {
         ...rest,
-        attempts: entry.attempts + 1,
+        // A blocked result is not a failed attempt.
+        attempts: status === "blocked" ? entry.attempts : entry.attempts + 1,
         status,
         ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
         lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
       },
       dataDir,
     );
-  });
-  return locked.held ? locked.value : undefined;
+  };
 }
 
 /**
@@ -359,20 +509,18 @@ export function recordOutboxBlocked(
   dataDir?: string,
   now: Now = isoNow,
 ): OutboxEntry | undefined {
-  const locked = withEntryLock(sessionDir, dataDir, () => {
-    const entry = readOutboxEntry(sessionDir, dataDir);
-    if (entry === undefined) return undefined;
-    const { nextAttemptAt: _previous, ...rest } = entry;
-    return writeEntry(
-      {
-        ...rest,
-        status: "blocked",
-        ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
-        lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
-      },
-      dataDir,
-    );
-  });
+  const locked = withEntryLock(sessionDir, dataDir, failureStep(sessionDir, "blocked", failure, dataDir, now));
+  return locked.held ? locked.value : undefined;
+}
+
+/** {@link recordOutboxBlocked} without blocking the thread while the lock is busy. */
+export async function recordOutboxBlockedAsync(
+  sessionDir: string,
+  failure: OutboxFailureInput,
+  dataDir?: string,
+  now: Now = isoNow,
+): Promise<OutboxEntry | undefined> {
+  const locked = await withEntryLockAsync(sessionDir, dataDir, failureStep(sessionDir, "blocked", failure, dataDir, now));
   return locked.held ? locked.value : undefined;
 }
 
@@ -392,20 +540,58 @@ function unlinkIfPresent(file: string): boolean {
  * caller worked), nothing is removed and the entry is reset to a clean `pending`
  * state (attempts 0, no backoff time, no error) so the newer turn is sent.
  *
- * The comparison and the removal are one step under the entry's lock, so a turn
- * another process queues is either seen here or written after the removal. When
- * the lock was not free in time nothing is removed and nothing is reset.
+ * The entry is moved aside first and judged by what was moved, so the answer
+ * does not depend on the lock being exclusive: a turn another process queues
+ * is either in the moved file, and seen, or written afterwards under the
+ * entry's name, and left alone. When the lock was not free in time nothing is
+ * removed and nothing is reset.
  */
 export function removeOutboxEntryIfUnchanged(sessionDir: string, revision: string, dataDir?: string): boolean {
-  const locked = withEntryLock(sessionDir, dataDir, () => {
-    const entry = readOutboxEntry(sessionDir, dataDir);
-    if (entry === undefined) return false;
-    if (entry.revision === revision) return unlinkIfPresent(entryFile(sessionDir, dataDir));
-    const { nextAttemptAt: _next, lastError: _error, ...rest } = entry;
-    writeEntry({ ...rest, attempts: 0, status: "pending" }, dataDir);
-    return false;
-  });
+  const locked = withEntryLock(sessionDir, dataDir, () => removeIfUnchangedStep(sessionDir, revision, dataDir));
   return locked.held && locked.value;
+}
+
+/** {@link removeOutboxEntryIfUnchanged} without blocking the thread while the lock is busy. */
+export async function removeOutboxEntryIfUnchangedAsync(sessionDir: string, revision: string, dataDir?: string): Promise<boolean> {
+  const locked = await withEntryLockAsync(sessionDir, dataDir, () => removeIfUnchangedStep(sessionDir, revision, dataDir));
+  return locked.held && locked.value;
+}
+
+function removeIfUnchangedStep(sessionDir: string, revision: string, dataDir: string | undefined): boolean {
+  const file = entryFile(sessionDir, dataDir);
+  const aside = asideFile(sessionDir, dataDir);
+  try {
+    renameSync(file, aside);
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+  // From here the moved file is this call's alone; the entry's name is free for an enqueue.
+  removalPause?.();
+  let entry: OutboxEntry | undefined;
+  try {
+    const read = readConfigFile(aside);
+    entry = read.ok ? parseEntry(read.text) : undefined;
+  } catch {
+    entry = undefined;
+  }
+  if (entry !== undefined && entry.sessionDir === sessionDir && entry.revision === revision) {
+    unlinkIfPresent(aside);
+    return true;
+  }
+  if (entry === undefined || entry.sessionDir !== sessionDir) {
+    // Not an entry this module can judge: back as it was, unless the session was queued again meanwhile.
+    publishIfAbsent(file, aside);
+    unlinkIfPresent(aside);
+    return false;
+  }
+  // A turn was queued while the caller worked: back as a clean `pending`, in place of the moved file,
+  // unless an enqueue has made a new entry already (that one is as good, and newer).
+  const { nextAttemptAt: _next, lastError: _error, ...rest } = entry;
+  writeOwnerOnlyFileAtomic(aside, fileText(storedForm({ ...rest, attempts: 0, status: "pending" })));
+  publishIfAbsent(file, aside);
+  unlinkIfPresent(aside);
+  return false;
 }
 
 /**
@@ -414,5 +600,11 @@ export function removeOutboxEntryIfUnchanged(sessionDir: string, revision: strin
  */
 export function removeOutboxEntry(sessionDir: string, dataDir?: string): boolean {
   const locked = withEntryLock(sessionDir, dataDir, () => unlinkIfPresent(entryFile(sessionDir, dataDir)));
+  return locked.held && locked.value;
+}
+
+/** {@link removeOutboxEntry} without blocking the thread while the lock is busy. */
+export async function removeOutboxEntryAsync(sessionDir: string, dataDir?: string): Promise<boolean> {
+  const locked = await withEntryLockAsync(sessionDir, dataDir, () => unlinkIfPresent(entryFile(sessionDir, dataDir)));
   return locked.held && locked.value;
 }

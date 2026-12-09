@@ -12,6 +12,7 @@ import type { NormalizedMessage } from "../../harness/provider/types";
 import type { HubServerConfig } from "../../hub/server";
 import { syncedSessionsListPath, type SessionLine, type SyncedSession } from "../../hub/session-sync/contract";
 import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
+import { commitHistoryCheckpoint, readPendingHistory } from "../preservation";
 import { createSession, persistHistory, type SessionHandle } from "../store";
 import { canonicalLine } from "./canonical";
 import { HubSyncClient, type HubSyncFetch } from "./hub-client";
@@ -213,10 +214,24 @@ export function workspace(prefix: string): Workspace {
 export const turns = (count: number, label = "turn"): NormalizedMessage[] =>
   Array.from({ length: count }, (_, index) => ({ role: index % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `${label} ${index}` }));
 
+/**
+ * Puts `text` where the store reads a session's summary from: into the history checkpoint when the
+ * session has one (the store reads that before the file), and into `summary.json` otherwise. Any
+ * text goes, so a test can leave a summary that cannot be used.
+ */
+export function writeSummaryText(sessionDir: string, text: string): void {
+  const checkpoint = readPendingHistory(sessionDir);
+  if (checkpoint === undefined) {
+    writeFileSync(path.join(sessionDir, "summary.json"), text);
+    return;
+  }
+  commitHistoryCheckpoint(sessionDir, { ...checkpoint.files, "summary.json": text });
+}
+
 /** Rewrites a session's summary with extra fields. The summary format has `runMode`; a test sets it here to read it back. */
 export function patchSummary(sessionDir: string, patch: Record<string, unknown>): void {
-  const file = path.join(sessionDir, "summary.json");
-  writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), ...patch }));
+  const current = readPendingHistory(sessionDir)?.files["summary.json"] ?? readFileSync(path.join(sessionDir, "summary.json"), "utf8");
+  writeSummaryText(sessionDir, JSON.stringify({ ...(JSON.parse(current) as Record<string, unknown>), ...patch }));
 }
 
 // ── Reading the Hub back ────────────────────────────────────────────────────

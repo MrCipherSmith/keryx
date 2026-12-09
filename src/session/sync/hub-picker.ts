@@ -37,6 +37,7 @@ import { listSessions } from "../store";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import { connectHubLibrary, describeHubFailure, listHubSessions, type HubConnection, type HubConnectionRefusal, type HubFailureReason, type HubSessionRow } from "./hub-library";
+import { oneLineText } from "./hub-text";
 import { restoreHubSession, type RepositoryMismatchQuestion, type RestoreRefusalReason } from "./restore";
 import { hubBindingResolver, type SessionSyncBindingResolver } from "./sender";
 import { readInstallationId } from "./state";
@@ -54,18 +55,6 @@ const MAX_TITLE_CHARS = 56;
 const MAX_NAME_CHARS = 32;
 const MAX_MESSAGE_CHARS = 240;
 const MAX_REPOSITORY_CHARS = 120;
-/** Control and format characters, and the line and paragraph separators: nothing a value may break a line or hide text with. */
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
-
-/**
- * A value from outside as text on one line: no control or format character,
- * runs of white space as one space, at most `maxChars` characters.
- */
-function oneLine(value: string, maxChars: number): string {
-  const clean = value.replace(UNPRINTABLE, " ").replace(/\s+/g, " ").trim();
-  const characters = Array.from(clean);
-  return characters.length > maxChars ? `${characters.slice(0, maxChars - 1).join("")}…` : clean;
-}
 
 // ── What a shell passes in ──────────────────────────────────────────────────
 
@@ -96,6 +85,11 @@ export interface LoadHubPickerGroupInput extends HubPickerCheckout {
   pageRows?: number;
   /** The caller's own end of the wait (the picker was closed, the shell is exiting): the group is then `cancelled`. */
   signal?: AbortSignal;
+  /**
+   * The ids of the checkout's local sessions, from a caller that has already listed them for its own rows.
+   * When not given they are listed here, once the Hub answered.
+   */
+  localSessionIds?: Iterable<string>;
 }
 
 // ── The group ───────────────────────────────────────────────────────────────
@@ -122,10 +116,10 @@ export type HubPickerGroup =
 
 /** The row a picker shows for one session of the Hub's list. Pure. */
 export function hubPickerRowOf(row: HubSessionRow): HubPickerRow {
-  const title = oneLine(row.title, MAX_TITLE_CHARS) || "Untitled session";
-  const owner = oneLine(row.ownerLabel, MAX_NAME_CHARS) || "unknown owner";
-  const machine = oneLine(row.machineLabel, MAX_NAME_CHARS) || "unknown machine";
-  const synced = oneLine(row.syncedAt, 32).slice(0, 16).replace("T", " ") || "unknown time";
+  const title = oneLineText(row.title, MAX_TITLE_CHARS) || "Untitled session";
+  const owner = oneLineText(row.ownerLabel, MAX_NAME_CHARS) || "unknown owner";
+  const machine = oneLineText(row.machineLabel, MAX_NAME_CHARS) || "unknown machine";
+  const synced = oneLineText(row.syncedAt, 32).slice(0, 16).replace("T", " ") || "unknown time";
   // Anything but the one known value is shown as private: a row never claims more sharing than the Hub stated.
   const visibility = row.visibility === "project" ? "shared with the project" : "private";
   const detail = `${owner} · ${machine} · synced ${synced} · ${visibility}`;
@@ -143,13 +137,32 @@ export function hubPickerGroupLine(group: HubPickerGroup): string | undefined {
 const unavailable = (reason: HubPickerUnavailableReason, message: string): HubPickerGroup => ({
   kind: "unavailable",
   reason,
-  message: oneLine(message, MAX_MESSAGE_CHARS),
+  message: oneLineText(message, MAX_MESSAGE_CHARS),
 });
 
 const NO_ANSWER = (milliseconds: number): string =>
   `The Hub did not answer within ${Math.max(1, Math.round(milliseconds / 1000))} seconds. Check the connection and open the list again.`;
 const LIST_FAILED = "The sessions on the Hub could not be listed. Run `keryx sessions list --hub` to see why.";
 const LIST_CANCELLED = "The list was closed before the Hub answered.";
+
+/**
+ * The answer of `work`, or a throw of the signal's reason as soon as `signal` is aborted, whichever comes first.
+ * Work that lost is left to end by itself, and what it then answers or throws is dropped.
+ */
+async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = (): void => {};
+  const stoppedFirst = new Promise<never>((_resolve, reject) => {
+    stop = () => { reject(signal.reason); };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    return await Promise.race([work, stoppedFirst]);
+  } finally {
+    // The caller's signal outlives one restore: it keeps no listener of a restore that ended.
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 /** Resolves when `signal` is aborted; at once when it already is. */
 function aborted(signal: AbortSignal): Promise<"aborted"> {
@@ -181,11 +194,11 @@ async function listWithin(connection: HubConnection, input: LoadHubPickerGroupIn
     // One page: a wait spent reading pages nobody sees is how a Hub that answers became `no-answer`.
     { pageSize: input.pageRows ?? HUB_PICKER_PAGE_ROWS, maxPages: 1, ...(installationId !== undefined ? { installationId } : {}) },
   );
-  // After the wait nobody takes the listing's answer; its failure must not surface as an unhandled rejection.
-  listing.catch(() => {});
+  // After the wait nobody takes the listing's answer. The race has taken its failure too, so a request that
+  // fails late surfaces nowhere.
   const first = await Promise.race([listing, aborted(deadline)]);
   if (first === "aborted") return waitEnded(input, waitMs);
-  const localSessionIds = new Set(listSessions(input.cwd, input.dataDir).map((summary) => summary.id));
+  const localSessionIds = new Set(input.localSessionIds ?? listSessions(input.cwd, input.dataDir).map((summary) => summary.id));
   return groupOf(first.rows, first.truncated, localSessionIds);
 }
 
@@ -230,8 +243,8 @@ export interface RestoreFromPickerInput extends HubPickerCheckout {
   confirmRepositoryMismatch: (question: RepositoryMismatchQuestion) => Promise<boolean>;
   /** The system clock when not given. */
   now?: () => Date;
-  /** The real collector when not given. */
-  collectGitState?: (projectPath: string) => Promise<CheckoutGitState | undefined>;
+  /** The real collector when not given. It is handed the caller's `signal`, to end what it runs. */
+  collectGitState?: (projectPath: string, signal?: AbortSignal) => Promise<CheckoutGitState | undefined>;
   /** The caller's stop (the shell is exiting): requests end at once, and no session is written after it. */
   signal?: AbortSignal;
 }
@@ -250,8 +263,8 @@ const RESTORE_CANCELLED: RestoreFromPickerResult = { kind: "refused", reason: "c
 
 /** What a person is asked before a session recorded in another repository is restored here. One clean line. */
 export function describeRepositoryMismatch(question: RepositoryMismatchQuestion): string {
-  const recorded = oneLine(question.recorded, MAX_REPOSITORY_CHARS);
-  const here = question.current === undefined ? "is not a checkout of a known repository" : `is a checkout of ${oneLine(question.current, MAX_REPOSITORY_CHARS)}`;
+  const recorded = oneLineText(question.recorded, MAX_REPOSITORY_CHARS);
+  const here = question.current === undefined ? "is not a checkout of a known repository" : `is a checkout of ${oneLineText(question.current, MAX_REPOSITORY_CHARS)}`;
   return `This session was recorded in the repository ${recorded}, and this checkout ${here}. Restore it here anyway?`;
 }
 
@@ -282,10 +295,13 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
         : input.timeoutSignal !== undefined ? { timeoutSignal: input.timeoutSignal } : {}),
       now: input.now ?? (() => new Date()),
       // The git state is read after the download and before the session is written: the last point where a
-      // stop can still keep the session from being created.
+      // stop can still keep the session from being created. A stop does not wait for git: the collector is
+      // handed the signal to end its processes, and the restore goes on without its answer.
       collectGitState: async (projectPath) => {
-        const state = await collectGitState(projectPath);
-        signal?.throwIfAborted();
+        if (signal === undefined) return collectGitState(projectPath);
+        signal.throwIfAborted();
+        const state = await unlessStopped(collectGitState(projectPath, signal), signal);
+        signal.throwIfAborted();
         return state;
       },
       confirmRepositoryMismatch: input.confirmRepositoryMismatch,
@@ -293,10 +309,10 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
     // A session written before the stop exists, and is answered as what it is.
     if (stopped() && result.kind !== "restored") return RESTORE_CANCELLED;
     if (result.kind === "restored") {
-      return { kind: "opened", sessionId: result.session.id, sessionDir: result.sessionDir, title: oneLine(result.session.title, MAX_TITLE_CHARS) || "Untitled session" };
+      return { kind: "opened", sessionId: result.session.id, sessionDir: result.sessionDir, title: oneLineText(result.session.title, MAX_TITLE_CHARS) || "Untitled session" };
     }
     if (result.reason === "repository-mismatch-declined") return { kind: "declined" };
-    return { kind: "refused", reason: result.reason, message: oneLine(result.message, MAX_MESSAGE_CHARS) };
+    return { kind: "refused", reason: result.reason, message: oneLineText(result.message, MAX_MESSAGE_CHARS) };
   } catch {
     if (stopped()) return RESTORE_CANCELLED;
     // `restoreHubSession` throws only for a defect, before the session is written or after its directory was removed.

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
   EMPTY_ARCHIVE_DIGEST,
@@ -19,6 +19,7 @@ import { bearer, createSyncHarness, origin, type SyncHarness } from "../../hub/s
 import {
   HUB_SYNC_MAX_ANSWER_BYTES,
   HUB_SYNC_MAX_HISTORY_ANSWER_BYTES,
+  HUB_SYNC_MAX_LIST_ANSWER_BYTES,
   HUB_SYNC_REQUEST_TIMEOUT_MS,
   HubSyncClient,
   HubSyncRequestError,
@@ -49,7 +50,7 @@ type Seen = { url: string; init: RequestInit };
 let h: SyncHarness;
 let projectId: string;
 let token: string;
-let seen: Seen[];
+let seen: Seen[] = [];
 
 /** Every request goes to the real application; `seen` keeps what the client handed to fetch. */
 const toHub: HubSyncFetch = (input, init) => {
@@ -83,9 +84,13 @@ beforeAll(async () => {
 
 afterAll(() => h?.close());
 
+// Each test reads only the requests it made itself, whichever test ran before it.
+beforeEach(() => {
+  seen = [];
+});
+
 describe("requests", () => {
   test("every request carries the bearer token, refuses redirects and has a timeout signal; a body is JSON", async () => {
-    seen = [];
     const client = clientWith();
     await client.projectSettings();
     const { session } = await client.createSession({ installationId: INSTALLATION, localSessionId: `local-${randomUUID()}`, machineLabel: "laptop", projectPath: "/work/repo", meta: meta() });
@@ -107,7 +112,6 @@ describe("requests", () => {
   });
 
   test("the timeout asked for is 30 seconds", async () => {
-    seen = [];
     const asked: number[] = [];
     const client = new HubSyncClient({ hubUrl: origin, projectId, token: () => token, fetch: toHub, timeoutSignal: (ms) => { asked.push(ms); return new AbortController().signal; } });
     await client.projectSettings();
@@ -116,7 +120,6 @@ describe("requests", () => {
   });
 
   test("the token is read for each request, and a trailing slash of the Hub URL does not double", async () => {
-    seen = [];
     let reads = 0;
     const client = clientWith(toHub, () => { reads += 1; return token; }, `${origin}/`);
     await client.projectSettings();
@@ -126,7 +129,6 @@ describe("requests", () => {
   });
 
   test("with no token nothing is sent", async () => {
-    seen = [];
     for (const absent of [undefined, ""]) {
       const error = await caught(() => clientWith(toHub, () => absent).projectSettings());
       expect(error).toBeInstanceOf(HubSyncTokenMissingError);
@@ -137,7 +139,6 @@ describe("requests", () => {
 
 describe("routes against the real Hub", () => {
   test("settings, create, append, replace, context and the reads round-trip", async () => {
-    seen = [];
     const client = clientWith();
     const settings = await client.projectSettings();
     expect(settings).toMatchObject({ enabled: true, hubEnabled: true, projectEnabled: true, canOwn: true });
@@ -233,7 +234,6 @@ describe("list, visibility and delete", () => {
       (client: HubSyncClient) => client.setVisibility(randomUUID(), "project"),
       (client: HubSyncClient) => client.deleteSession(randomUUID()),
     ];
-    seen = [];
     for (const call of calls) expect(await caught(() => call(clientWith(toHub, () => undefined)))).toBeInstanceOf(HubSyncTokenMissingError);
     expect(seen).toEqual([]);
 
@@ -255,6 +255,12 @@ describe("list, visibility and delete", () => {
     const list = JSON.stringify({ sessions: [] });
     const large: HubSyncFetch = async () => new Response(`${list}${" ".repeat(2 * HUB_SYNC_MAX_ANSWER_BYTES)}`, { status: 200 });
     expect(await clientWith(large).listSessions()).toEqual({ sessions: [] });
+    // A page of the list is metadata: its cap is its own, below the cap of a page of history.
+    expect(HUB_SYNC_MAX_LIST_ANSWER_BYTES).toBeLessThan(HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
+    const overTheListCap: HubSyncFetch = async () => new Response("{}", { status: 200, headers: { "Content-Length": String(HUB_SYNC_MAX_LIST_ANSWER_BYTES + 1) } });
+    const tooLong = await caught(() => clientWith(overTheListCap).listSessions());
+    expect(tooLong).toBeInstanceOf(HubSyncTransportError);
+    expect((tooLong as Error).message).toContain(`an answer longer than ${HUB_SYNC_MAX_LIST_ANSWER_BYTES} bytes`);
     const notATombstone: HubSyncFetch = async () => new Response(JSON.stringify({ tombstone: { id: "s", deleted: true, deletedAt: "yesterday" } }), { status: 200 });
     const error = await caught(() => clientWith(notATombstone).deleteSession("s"));
     expect(error).toBeInstanceOf(HubSyncTransportError);
@@ -415,6 +421,20 @@ describe("transport failures", () => {
     const large: HubSyncFetch = async () => new Response(`${page}${" ".repeat(2 * HUB_SYNC_MAX_ANSWER_BYTES)}`, { status: 200 });
     expect(await clientWith(large).readArchive("session-1")).toMatchObject({ lines: [], nextSeq: 0, hasMore: false });
     expect(HUB_SYNC_MAX_HISTORY_ANSWER_BYTES).toBeGreaterThan(2 * HUB_SYNC_MAX_ANSWER_BYTES);
+
+    // A refusal holds an error and no history: on the routes with the larger caps it is still read up to the small one.
+    const refusedWithin: HubSyncFetch = async () => new Response(JSON.stringify({ error: { code: "not-found", message: "gone" } }), { status: 404 });
+    for (const read of [(client: HubSyncClient) => client.readArchive("session-1"), (client: HubSyncClient) => client.readContext("session-1"), (client: HubSyncClient) => client.listSessions()]) {
+      expect(await caught(() => read(clientWith(refusedWithin)))).toMatchObject({ status: 404, code: "not-found" });
+      for (const refusedOver of [
+        (async () => new Response(" ".repeat(HUB_SYNC_MAX_ANSWER_BYTES + 1), { status: 500 })) as HubSyncFetch,
+        (async () => new Response("{}", { status: 500, headers: { "Content-Length": String(HUB_SYNC_MAX_ANSWER_BYTES + 1) } })) as HubSyncFetch,
+      ]) {
+        const refusal = await caught(() => read(clientWith(refusedOver)));
+        expect(refusal).toBeInstanceOf(HubSyncTransportError);
+        expect((refusal as Error).message).toContain(`an answer longer than ${HUB_SYNC_MAX_ANSWER_BYTES} bytes`);
+      }
+    }
   });
 
   test("a success status with a body that is not a JSON object is a transport error", async () => {

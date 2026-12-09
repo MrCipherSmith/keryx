@@ -28,8 +28,14 @@ import { EMPTY_PREFIX_DIGEST, decideArchiveUpload, foldPrefixDigest, type Acknow
 import type { CheckoutGitState } from "./git-state";
 import type { SessionUpload } from "./upload-serializer";
 
-/** Bytes kept free in a request for counters that grow by a digit between the plan and the send. */
+/** Bytes kept free in every request, so that a difference of a few bytes in how the two sides count never decides. */
 const REQUEST_MARGIN_BYTES = 256;
+/**
+ * The widest value a counter of a request can have. The check before an upload measures the room
+ * of a chunk with counters this wide: the counters of a later chunk have more digits than those the
+ * call started from, and a line the check let through must fit every chunk that is planned after it.
+ */
+const WIDEST_COUNTER = Number.MAX_SAFE_INTEGER;
 const DIGEST_PLACEHOLDER = "0".repeat(64);
 
 /** The protocol's bounds for metadata strings (protocol.md, "Request bodies"). History lines are never clipped. */
@@ -213,7 +219,7 @@ function replaceEnvelope(material: UploadMaterial, ack: Acknowledged, installati
 
 /** A request with its lines, and the prefix digest of the local archive up to the last of them. */
 interface Planned {
-  step: SendStep;
+  step: SendStep | UnsendableStep;
   prefix: AcknowledgedArchive;
 }
 
@@ -266,10 +272,18 @@ export function localLimitViolation(material: UploadMaterial, ack: Acknowledged,
   return requestSizeViolation(material, ack, installationId);
 }
 
-/** A line that fits no request, or a context that fits none together with the metadata. */
+/**
+ * A line that fits no request, or a context that fits none together with the metadata.
+ *
+ * The room of a chunk is measured with the widest counters (`WIDEST_COUNTER`), not with those of
+ * `ack`: this check runs once, a chunk is planned again after every receipt, and a line that fits
+ * beside `expectedNextSeq: 0` only by the digits a later `expectedNextSeq` adds would pass here and
+ * then fit no chunk at all.
+ */
 function requestSizeViolation(material: UploadMaterial, ack: Acknowledged, installationId: string): string | undefined {
   const { limits, archiveBytes } = material;
-  const chunkOverhead = limits.maxRequestBytes - lineBudget(partialAppendEnvelope(ack, installationId), limits);
+  const widest: Acknowledged = { ...ack, generation: WIDEST_COUNTER, seq: WIDEST_COUNTER };
+  const chunkOverhead = limits.maxRequestBytes - lineBudget(partialAppendEnvelope(widest, installationId), limits);
   const line = firstOver(archiveBytes, limits.maxRequestBytes - chunkOverhead);
   if (line !== undefined) {
     return limitMessage(`a request carrying archive line ${line.index} alone`, { kind: "request-bytes", max: limits.maxRequestBytes, actual: line.size + chunkOverhead });
@@ -290,13 +304,21 @@ export type SendStep =
   | { kind: "replace"; body: ReplaceRequest }
   | { kind: "context"; body: ContextRequest };
 
-export type Step = SendStep | { kind: "refresh" } | { kind: "done" };
+/**
+ * The next line fits no chunk at the acknowledged counters, so no request would move them. `localLimitViolation`
+ * refuses such a session before the first request; this is what the planner answers if one gets past it, in place
+ * of an append with no line and `more: true` that the Hub would accept without end.
+ */
+export type UnsendableStep = { kind: "unsendable"; message: string };
+
+export type Step = SendStep | UnsendableStep | { kind: "refresh" } | { kind: "done" };
 
 /**
  * The append that follows the acknowledged prefix. When every remaining line
  * fits beside the changed context and the metadata, it is the closing request
  * and carries them; otherwise a chunk of lines with `more: true`. With no line
- * left it is the empty closing append that completes an interrupted upload.
+ * left it is the empty closing append that completes an interrupted upload. A
+ * chunk always carries a line: when the next one fits none, the step is `unsendable`.
  */
 function appendStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Planned {
   // The caller compared the acknowledged prefix with the local lines: its digest is theirs.
@@ -313,7 +335,15 @@ function appendStep(material: UploadMaterial, ack: Acknowledged, installationId:
     return { step: { kind: "append", body }, prefix };
   }
   const partial: AppendRequest = { ...base, more: true };
-  const count = fitCount(material.archiveBytes, ack.seq, lineBudget(partial, material.limits));
+  const budget = lineBudget(partial, material.limits);
+  const count = fitCount(material.archiveBytes, ack.seq, budget);
+  if (count === 0) {
+    const { maxRequestBytes } = material.limits;
+    // Proven by the comparison with `remaining` above: a line is left, so `ack.seq` is in range.
+    const actual = material.archiveBytes[ack.seq]! + (maxRequestBytes - budget);
+    const message = limitMessage(`a request carrying archive line ${ack.seq} alone`, { kind: "request-bytes", max: maxRequestBytes, actual });
+    return { step: { kind: "unsendable", message }, prefix: known };
+  }
   const { body, prefix } = withLines(partial, material, known, count);
   return { step: { kind: "append", body }, prefix };
 }
@@ -331,6 +361,7 @@ function replaceStep(material: UploadMaterial, ack: Acknowledged, installationId
 /** With the archive equal on both sides: what is still missing, if anything. */
 function settledArchiveStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Step {
   // The Hub holds every line but was told more would follow: the closing append says none does.
+  // With no line left it is always the closing request, never a chunk.
   if (ack.uploadComplete === false) return appendStep(material, ack, installationId).step;
   if (contextChanged(material, ack)) {
     return {

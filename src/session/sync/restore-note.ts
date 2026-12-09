@@ -197,6 +197,13 @@ const STORED_NOTICE = new RegExp(`^${ENVELOPE}${NOTICE_OPENING.replace(/[.]/g, "
 // of a restore. They are told from other restored lines by their whole text, never by how they begin, and
 // the whole text has to be one the builders above write: a line taken for the note is kept out of what a
 // client replays to the person while the model still reads it, so anything more in it would be read unseen.
+//
+// A notice is of a closed set: the builder's sentences and a count. A record is not: its values are text
+// from outside. So a value is also held to what its label names (`RECORD_LINES`): a commit is a commit id,
+// a time is a time, and a remote or a branch has no white space in it. A record that states anything else
+// there is not taken for the note and is replayed. What is left open is the machine label and the two
+// paths, which may be any printable text within the bound, and the number of such lines in one history:
+// this predicate reads one line and cannot count them.
 
 /**
  * The envelope of a restored notice: the shells' control marker and one space, and nothing else.
@@ -214,24 +221,48 @@ const QUOTED = '"(?:[^"\\\\\\n]|\\\\[^\\n])*"';
 const QUOTED_OR_UNKNOWN = `(${UNKNOWN}|${QUOTED})`;
 const YES_NO_OR_UNKNOWN = `(?:yes|no|${UNKNOWN})`;
 
-const oneValue = (label: string): RegExp => new RegExp(`^- ${label}: (${QUOTED})$`);
-const recordedAndCurrentValues = (label: string): RegExp => new RegExp(`^- ${label}: recorded ${QUOTED_OR_UNKNOWN}, current ${QUOTED_OR_UNKNOWN}$`);
+/** What the values of one record line may say, beyond being one bounded line of printable text. */
+type ValueKind = (value: string) => boolean;
 
-/** The lines `buildRestoreOriginRecord` always writes after the header, in its order; each group is one value. */
-const RECORD_LINES: readonly RegExp[] = [
-  oneValue("Origin machine"),
-  oneValue("Original project path"),
-  oneValue("Current project path"),
-  recordedAndCurrentValues("Repository"),
-  recordedAndCurrentValues("Branch"),
-  recordedAndCurrentValues("Commit"),
-  new RegExp(`^- Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}$`),
+/** A machine label or a path: any text. */
+const anyText: ValueKind = () => true;
+/** A remote as `normalizeGitRemote` writes one, or a branch name: no white space. */
+const noWhiteSpace: ValueKind = (value) => !/\s/u.test(value);
+/** A commit id in full, as the git state holds one. */
+const commitId: ValueKind = (value) => /^[0-9a-f]{40,64}$/.test(value);
+/** A time as `Date.prototype.toISOString` writes it. */
+const isoTime: ValueKind = (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value);
+
+/** One line of a record: its form, each group one value, and what those values may say. */
+interface RecordLine {
+  form: RegExp;
+  kind: ValueKind;
+}
+
+const oneValue = (label: string, kind: ValueKind): RecordLine => ({ form: new RegExp(`^- ${label}: (${QUOTED})$`), kind });
+const recordedAndCurrentValues = (label: string, kind: ValueKind): RecordLine => ({
+  form: new RegExp(`^- ${label}: recorded ${QUOTED_OR_UNKNOWN}, current ${QUOTED_OR_UNKNOWN}$`),
+  kind,
+});
+
+/** The lines `buildRestoreOriginRecord` always writes after the header, in its order. */
+const RECORD_LINES: readonly RecordLine[] = [
+  oneValue("Origin machine", anyText),
+  oneValue("Original project path", anyText),
+  oneValue("Current project path", anyText),
+  recordedAndCurrentValues("Repository", noWhiteSpace),
+  recordedAndCurrentValues("Branch", noWhiteSpace),
+  recordedAndCurrentValues("Commit", commitId),
+  { form: new RegExp(`^- Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}$`), kind: anyText },
 ];
 /** The line it writes last, for a restore into another repository the person confirmed. */
-const CONFIRMATION_LINE = oneValue("Restoring into another repository confirmed at");
+const CONFIRMATION_LINE = oneValue("Restoring into another repository confirmed at", isoTime);
 
-/** `true` when `written` is a value as the builder writes one: `unknown`, or the JSON of a string that is its own `oneLineText` at the bound. */
-function isBuilderValue(written: string): boolean {
+/**
+ * `true` when `written` is a value as the builder writes one and of the kind its line names: `unknown`, or
+ * the JSON of a string that is its own `oneLineText` at the bound and passes `kind`.
+ */
+function isBuilderValue(written: string, kind: ValueKind): boolean {
   if (written === UNKNOWN) return true;
   let value: unknown;
   try {
@@ -239,7 +270,7 @@ function isBuilderValue(written: string): boolean {
   } catch {
     return false;
   }
-  return typeof value === "string" && quoted(value) === written;
+  return typeof value === "string" && quoted(value) === written && kind(value);
 }
 
 /** `true` when `content` is a record `buildRestoreOriginRecord` can write: its lines, once each and in its order. */
@@ -248,8 +279,9 @@ function isWholeRecord(content: string): boolean {
   if (header !== RESTORE_ORIGIN_RECORD_HEADER) return false;
   if (lines.length !== RECORD_LINES.length && lines.length !== RECORD_LINES.length + 1) return false;
   return lines.every((line, index) => {
-    const values = (RECORD_LINES[index] ?? CONFIRMATION_LINE).exec(line);
-    return values !== null && values.slice(1).every(isBuilderValue);
+    const { form, kind } = RECORD_LINES[index] ?? CONFIRMATION_LINE;
+    const values = form.exec(line);
+    return values !== null && values.slice(1).every((written) => isBuilderValue(written, kind));
   });
 }
 
@@ -281,7 +313,8 @@ function isWholeNotice(content: string): boolean {
  * so it is held to more: its whole text has to be what the note's builders
  * write. A record is the header and the builder's lines, each once and in the
  * builder's order, every value one line of printable text within the builder's
- * bound. A notice is the builder's sentences for some set of facts, bare or
+ * bound and of the kind its label names (a commit id, a time, a remote or a
+ * branch without white space). A notice is the builder's sentences for some set of facts, bare or
  * after the shells' control marker, and after no other envelope. Any other line
  * is not the note and is replayed like any restored line of the harness. A line
  * this machine wrote is known by its opening.

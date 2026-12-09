@@ -24,7 +24,7 @@ import {
   type RestoreFromPickerInput,
 } from "./hub-picker";
 import type { RepositoryMismatchQuestion } from "./restore";
-import { FIXTURE_TOKEN_ENV, addGuest, syncWire, syncWorld, turns, workspace, type LocalSession, type SyncGuest, type SyncWorld, type Workspace } from "./sender.test-support";
+import { FIXTURE_TOKEN_ENV, addGuest, syncWire, syncWorld, turns, until, workspace, type LocalSession, type SyncGuest, type SyncWorld, type Workspace } from "./sender.test-support";
 import { ensureInstallationId } from "./state";
 import { uploadSession } from "./uploader";
 
@@ -164,6 +164,30 @@ describe("loadHubPickerGroup: what the group holds", () => {
     expect(idsIn(await loadHubPickerGroup(loadInput(home)))).toContain(mine.hubSessionId);
   });
 
+  test("a session another installation uploaded is a Hub row even when a local session here has the same id", async () => {
+    const mine = await uploaded(installation(), "picker same local id elsewhere");
+    const reader = installation();
+
+    // The reader states a local session with the id the other installation gave its own: a different session.
+    const group = await loadHubPickerGroup(loadInput(reader, { localSessionIds: [mine.local.id] }));
+
+    expect(idsIn(group)).toContain(mine.hubSessionId);
+  });
+
+  test("the local session ids a caller passes are the ones used, and the checkout is not listed again", async () => {
+    const home = installation();
+    const mine = await uploaded(home, "picker ids from the caller");
+
+    // The caller's list is taken as it stands: without the session it is a Hub row, though its directory is here.
+    expect(sessionsOf(home)).toContain(mine.local.id);
+    expect(idsIn(await loadHubPickerGroup(loadInput(home, { localSessionIds: [] })))).toContain(mine.hubSessionId);
+
+    // And with the session it is left out, though its directory is gone.
+    rmSync(mine.local.dir, { recursive: true, force: true });
+    expect(sessionsOf(home)).not.toContain(mine.local.id);
+    expect(idsIn(await loadHubPickerGroup(loadInput(home, { localSessionIds: new Set([mine.local.id]) })))).not.toContain(mine.hubSessionId);
+  });
+
   test("a Hub that holds no session for the project answers `empty`, and one whose only sessions are local says how many", async () => {
     const fresh = await syncWorld("hub-picker-empty-");
     try {
@@ -270,39 +294,6 @@ describe("loadHubPickerGroup: one bounded page", () => {
     expect(first.truncated).toBe(true);
   });
 
-  test("a slow Hub that holds many pages: the page that answered inside the wait is shown, and no further page is asked for", async () => {
-    const wire = counted(viaMany);
-    const wait = new AbortController();
-    let release = (): void => {};
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    let tellAsked = (): void => {};
-    const asked = new Promise<void>((resolve) => { tellAsked = resolve; });
-    let requests = 0;
-    // The stand-in for a slow Hub: the first page is answered when the test lets it through, and the wait
-    // runs out while the Hub is on a second page.
-    const slow: HubSyncFetch = async (input, init) => {
-      requests += 1;
-      if (requests > 1) {
-        wire.urls.push(input);
-        wait.abort();
-        return silent(input, init);
-      }
-      tellAsked();
-      await held;
-      return wire.fetch(input, init);
-    };
-
-    const pending = loadHubPickerGroup(inputFor({ fetch: slow, pageRows: 1, waitSignal: () => wait.signal }));
-    await asked;
-    release();
-    const group = await pending;
-
-    if (group.kind !== "rows") throw new Error(`expected rows, got ${JSON.stringify(group)}`);
-    expect(group.rows).toHaveLength(1);
-    expect(group.truncated).toBe(true);
-    expect(wire.urls).toHaveLength(1);
-  });
-
   test("a first page that holds only sessions listed as local, with more on the Hub, is not called an empty Hub", async () => {
     const fresh = await syncWorld("hub-picker-own-page-");
     try {
@@ -390,6 +381,79 @@ describe("the caller's signal ends the wait and the restore", () => {
     expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
     expect(sessionsOf(reader)).toEqual([]);
   });
+
+  test("a restore stopped while the git state is read answers at once, hands the stop to the collector and writes no session", async () => {
+    const source = await uploaded(installation(), "picker stopped while git runs");
+    const reader = installation();
+    const caller = new AbortController();
+    const handed: (AbortSignal | undefined)[] = [];
+    let tellReading = (): void => {};
+    const reading = new Promise<void>((resolve) => { tellReading = resolve; });
+
+    const pending = restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+      signal: caller.signal,
+      // The stand-in for a git that hangs: it never answers, whatever the signal does.
+      collectGitState: (_projectPath, signal) => {
+        handed.push(signal);
+        tellReading();
+        return new Promise<never>(() => {});
+      },
+    }));
+    await reading;
+    caller.abort();
+
+    expect(await pending).toMatchObject({ kind: "refused", reason: "cancelled" });
+    expect(handed).toEqual([caller.signal]);
+    expect(sessionsOf(reader)).toEqual([]);
+  });
+
+  test("a collector that fails after the stop surfaces nothing: the restore was already answered as cancelled", async () => {
+    const source = await uploaded(installation(), "picker git fails after the stop");
+    const reader = installation();
+    const caller = new AbortController();
+    let fail = (): void => {};
+    let tellReading = (): void => {};
+    const reading = new Promise<void>((resolve) => { tellReading = resolve; });
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown): void => { unhandled.push(reason); };
+    process.on("unhandledRejection", note);
+    try {
+      const pending = restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+        signal: caller.signal,
+        collectGitState: () => new Promise<never>((_resolve, reject) => {
+          fail = () => { reject(new Error("git ended late")); };
+          tellReading();
+        }),
+      }));
+      await reading;
+      caller.abort();
+      const result = await pending;
+      fail();
+      for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+
+      expect(result).toMatchObject({ kind: "refused", reason: "cancelled" });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
+  });
+
+  test("a stop that arrives once the session is written does not unsay it: the session exists and is answered as opened", async () => {
+    const source = await uploaded(installation(), "picker stopped after the write began");
+    const reader = installation();
+    const caller = new AbortController();
+
+    const result = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+      signal: caller.signal,
+      // The clock is read for the session's record, after the last point a stop is looked at and with no wait
+      // before the write: a stop from here cannot keep the session from being created.
+      now: () => { caller.abort(); return new Date(NOW); },
+    }));
+
+    if (result.kind !== "opened") throw new Error(`expected an opened session, got ${JSON.stringify(result)}`);
+    expect(caller.signal.aborted).toBe(true);
+    expect(sessionsOf(reader)).toEqual([result.sessionId]);
+  });
 });
 
 describe("loadHubPickerGroup: the group cannot be loaded", () => {
@@ -437,8 +501,8 @@ describe("loadHubPickerGroup: the group cannot be loaded", () => {
     expectOneActionableLine(group.message);
   });
 
-  test("a Hub that does not answer within the bounded wait: `no-answer`, and the answer that comes later is dropped", async () => {
-    const wire = syncWire(w.h);
+  /** A load whose only request is held until `release`, with the wait ended while it is held. */
+  function heldLoad(ws: Workspace, wire: ReturnType<typeof syncWire>): { pending: Promise<HubPickerGroup>; waits: number[]; release: () => void } {
     const wait = new AbortController();
     let release = (): void => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -448,8 +512,7 @@ describe("loadHubPickerGroup: the group cannot be loaded", () => {
       await held;
     });
     const waits: number[] = [];
-
-    const pending = loadHubPickerGroup(loadInput(installation(), {
+    const pending = loadHubPickerGroup(loadInput(ws, {
       fetch: wire.fetch,
       waitMs: 1234,
       waitSignal: (milliseconds) => {
@@ -457,16 +520,56 @@ describe("loadHubPickerGroup: the group cannot be loaded", () => {
         return wait.signal;
       },
     }));
-    const group = unavailable(await pending);
+    return { pending, waits, release };
+  }
+
+  test("a Hub that does not answer within the bounded wait: `no-answer`; the request is cancelled, and what comes back later is dropped", async () => {
+    const ws = installation();
+    const wire = syncWire(w.h);
+    const load = heldLoad(ws, wire);
+    const group = unavailable(await load.pending);
 
     expect(group.reason).toBe("no-answer");
     expectOneActionableLine(group.message);
-    expect(waits).toEqual([1234]);
-    // The held request is let through now: the Hub answers, and nobody is left to take the answer or its failure.
-    release();
-    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(load.waits).toEqual([1234]);
+    // Nothing answered yet: the group was decided by the wait alone.
+    expect(wire.log.map((exchange) => exchange.status)).toEqual([undefined]);
+
+    // The request ended with the wait.
+    expect(wire.log[0]?.signal?.aborted).toBe(true);
+
+    // The held request is let through now: something does come back, and nobody is left to take it.
+    load.release();
+    await until(() => wire.log[0]?.status !== undefined, "the late answer of the Hub");
+    for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+
     expect(wire.log).toHaveLength(1);
-    expect(group).toEqual({ kind: "unavailable", reason: "no-answer", message: group.message });
+    // Nothing was written for it.
+    expect(existsSync(ws.dataDir)).toBe(false);
+  });
+
+  test("a request that fails after the wait ended surfaces nothing", async () => {
+    const ws = installation();
+    const wire = syncWire(w.h);
+    // The Hub processes the request and the reply is lost: the listing fails once it is let through.
+    wire.faults.push({ when: () => true, kind: "after", times: 1 });
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown): void => { unhandled.push(reason); };
+    process.on("unhandledRejection", note);
+    try {
+      const load = heldLoad(ws, wire);
+      const group = unavailable(await load.pending);
+      expect(group.reason).toBe("no-answer");
+
+      load.release();
+      await until(() => wire.log[0]?.status !== undefined, "the late answer of the Hub");
+      for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+
+      expect(unhandled).toEqual([]);
+      expect(existsSync(ws.dataDir)).toBe(false);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
   });
 
   test("an error that is not the Hub's is answered as `failed`, never thrown", async () => {

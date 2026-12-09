@@ -5,7 +5,7 @@ import path from "node:path";
 import { projectSessionSyncSettingsPath, syncedSessionPath } from "../../hub/session-sync/contract";
 import { bearer, origin } from "../../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
-import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, outboxLockPath, readOutboxEntry, recordOutboxFailure } from "./outbox";
+import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, outboxLockPath, readOutboxEntry, recordOutboxBlocked, recordOutboxFailure } from "./outbox";
 import {
   SESSION_SYNC_EXIT_FLUSH_MS,
   SESSION_SYNC_SWITCH_ENV,
@@ -30,6 +30,7 @@ import {
   hubSessionIds,
   patchSummary,
   syncWire,
+  writeSummaryText,
   syncWorld,
   turns,
   until,
@@ -93,6 +94,7 @@ function rig(w: SyncWorld, ws: Workspace, mode: SessionSyncBinding["mode"] | und
     },
     now: () => new Date(w.h.now()),
     random: () => 0,
+    resendWait: async () => {},
     timers,
     projectPaths: [ws.cwd],
     resolveBinding: async (projectPath) => bindings.get(projectPath),
@@ -131,7 +133,7 @@ const refOf = (local: LocalSession): SessionSyncRef => ({ sessionId: local.id, s
 const entryFileOf = (ws: Workspace, local: LocalSession): string => outboxLockPath(local.dir, ws.dataDir).replace(/\.lock$/, ".json");
 /** What `keryx sessions sync` passes to `syncSession`. */
 const commandDeps = (w: SyncWorld, ws: Workspace, r: Rig) =>
-  sessionSyncUploadDeps({ dataDir: ws.dataDir, env: r.env, fetch: r.wire.fetch, now: () => new Date(w.h.now()), random: () => 0, collectGitState: async () => undefined });
+  sessionSyncUploadDeps({ dataDir: ws.dataDir, env: r.env, fetch: r.wire.fetch, now: () => new Date(w.h.now()), random: () => 0, resendWait: async () => {}, collectGitState: async () => undefined });
 
 /** The trusted binding copies, where `keryx hub connect` writes them: one file per connected directory. */
 function bindingStore(ws: Workspace, w: SyncWorld): { cacheRoot: string; bind(cwd: string, sessionSync: unknown): void; write(cwd: string, text: string): void } {
@@ -199,6 +201,7 @@ describe("which signals are recorded and sent", () => {
     // The same fixture with the mode `auto` is recorded and sent, so the silence above is the mode's doing.
     const local = ws.session({ cwd: checkouts.auto });
     local.write(turns(2));
+    emit(local, "turn-completed");
     emit(local, "session-finalized");
     await r.sender.flush(FLUSH_MS);
     expect(queued(ws)).toEqual([]);
@@ -534,7 +537,7 @@ describe("failures, backoff and recovery", () => {
     writeSessionSyncState(unknown.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId: randomUUID(), generation: 0, seq: 0, contextVersion: 0, prefixDigest: "e".repeat(64) });
     const damaged = ws.session();
     damaged.write(turns(2));
-    writeFileSync(path.join(damaged.dir, "summary.json"), "{ not json");
+    writeSummaryText(damaged.dir, "{ not json");
 
     emit(unknown);
     enqueueOutboxEntry({ sessionId: damaged.id, sessionDir: damaged.dir, projectPath: damaged.projectPath }, ws.dataDir);
@@ -558,7 +561,8 @@ describe("failures, backoff and recovery", () => {
       await drain(r);
       expect(entryOf(ws, local)).toMatchObject({ status: "blocked", attempts: 0, nextAttemptAt: isoAfter(w, OUTBOX_BACKOFF_CAP_MS), lastError: { code: reason } });
       expect(r.outcomes.at(-1)!.outcome).toMatchObject({ kind: "blocked", reason });
-      expect(readSessionSyncState(local.dir)?.stopped).toBeUndefined();
+      // A stop record would read as "stopped" here, whether or not the session has a sync state yet.
+      expect(sessionSyncStatus(local.dir, { dataDir: ws.dataDir }).state).toBe("blocked");
       w.h.advance(OUTBOX_BACKOFF_CAP_MS);
     };
 
@@ -733,7 +737,8 @@ describe("the drain", () => {
     const local = ws.session();
     local.write(turns(2));
 
-    // The signal comes just before the exit: nothing awaited it, and the flush still finds it.
+    // The signals come just before the exit: nothing awaited them, and the flush still finds them.
+    emit(local);
     emit(local, "session-finalized");
     let settled = false;
     const flushed = r.sender.flush(3_000).then(() => { settled = true; });
@@ -863,6 +868,7 @@ describe("the drain", () => {
     const local = ws.session();
     local.write(turns(2));
 
+    emit(local);
     emit(local, "session-finalized");
     const flushed = r.sender.flush(SESSION_SYNC_EXIT_FLUSH_MS);
     await until(() => r.wire.log.length === 1, "the flush to start the upload");
@@ -1098,7 +1104,7 @@ describe("what a session and a binding on disk are read as", () => {
     expect(storedSessionRunKind(ws.session({ provider: "acp:fixture-agent" }).dir)).toBe("external-agent");
     patchSummary(local.dir, { runMode: "interactive", provider: 7 });
     expect(storedSessionRunKind(local.dir)).toBe("unreadable");
-    writeFileSync(path.join(local.dir, "summary.json"), "[]");
+    writeSummaryText(local.dir, "[]");
     expect(storedSessionRunKind(local.dir)).toBe("unreadable");
     expect(storedSessionRunKind(path.join(ws.root, "no-such-session"))).toBe("unreadable");
   });
@@ -1217,5 +1223,175 @@ describe("an entry that keeps failing does not hold back the entries behind it",
     expect(readOutboxEntry(healthy.dir, ws.dataDir)).toBeUndefined();
     await expectHubEqualsLocal(w, healthy);
     r.sender.stop();
+  });
+});
+
+describe("what first queues a session", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-first-record-"); });
+  afterAll(() => w?.h.close());
+
+  test.each(["auto", "manual"] as const)("%s: the end of a session nobody completed a turn in queues nothing and sends nothing", async (mode) => {
+    const ws = space();
+    const r = rig(w, ws, mode);
+    // A shell that was started and left, and `/new` twice: sessions with a summary and no line.
+    const empty = ws.session();
+    // A session from before sync was turned on, opened and closed with no new turn.
+    const older = ws.session();
+    older.write(turns(6));
+    const known = await hubSessionIds(w);
+
+    for (const local of [empty, older]) {
+      emit(local, "session-finalized");
+      emit(local, "session-finalized");
+    }
+    await drain(r);
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    expect(r.wire.log).toEqual([]);
+    expect(r.outcomes).toEqual([]);
+    for (const local of [empty, older]) {
+      expect(readSessionSyncState(local.dir)).toBeUndefined();
+      expect(sessionSyncStatus(local.dir, ws.dataDir).state).toBe("none");
+    }
+    expect(await hubSessionIds(w)).toEqual(known);
+
+    // The refusal by id says the same thing the sender did.
+    expect((await syncSession(commandDeps(w, ws, r), w.binding(mode), refOf(older))).outcome).toMatchObject({ kind: "refused", runKind: "unconfirmed" });
+  });
+
+  test("the end of a session refreshes one that is queued, and one that was sent before", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const local = ws.session();
+    local.write(turns(2));
+
+    // Queued by its turn: the finalizer refreshes that entry.
+    emit(local);
+    await until(() => entryOf(ws, local) !== undefined, "the turn to be recorded");
+    const first = entryOf(ws, local)!;
+    emit(local, "session-finalized");
+    await until(() => entryOf(ws, local)?.revision !== first.revision, "the finalizer to refresh the entry");
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    await expectHubEqualsLocal(w, local);
+
+    // Sent before, no entry now: lines written since (a turn that was interrupted) go out when the session ends.
+    local.write(turns(5));
+    emit(local, "session-finalized");
+    await drain(r);
+    expect(entryOf(ws, local)).toBeUndefined();
+    expect((await hubLines(w, readSessionSyncState(local.dir)!.hubSessionId)).lines).toHaveLength(5);
+    await expectHubEqualsLocal(w, local);
+  });
+});
+
+describe("the timer after a pass", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-timer-"); });
+  afterAll(() => w?.h.close());
+
+  test("a retry time that passes while the pass uploads another session gets a drain of its own", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const waiting = ws.session();
+    waiting.write(turns(2));
+    const other = ws.session();
+    other.write(turns(2));
+    // Queued first, and waiting for a time five seconds ahead, with no failed attempt: the pass looks at it before the other one.
+    enqueueOutboxEntry(refOf(waiting), ws.dataDir, () => new Date(w.h.now() - 1_000).toISOString());
+    recordOutboxBlocked(waiting.dir, { code: "transport", message: "down", nextAttemptAt: new Date(w.h.now() + 5_000).toISOString() }, ws.dataDir);
+
+    emit(other);
+    await until(() => entryOf(ws, other) !== undefined, "the other turn to be recorded");
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([DRAIN_DELAY_MS]);
+    // The other session's upload outlasts the wait of the first one.
+    let slow = true;
+    r.wire.hooks.push(async (exchange) => {
+      if (slow && exchange.body?.["localSessionId"] === other.id) {
+        slow = false;
+        w.h.advance(6_000);
+      }
+    });
+    r.timers.fire((timer) => timer.delayMs === DRAIN_DELAY_MS);
+    await until(() => entryOf(ws, other) === undefined, "the other session to be sent");
+    await idle();
+
+    // The pass looked at the first session before its time and is over after it: a drain is set, not left to the next turn.
+    expect(entryOf(ws, waiting)).toMatchObject({ status: "blocked", attempts: 0 });
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([DRAIN_DELAY_MS]);
+    r.timers.fire((timer) => timer.delayMs === DRAIN_DELAY_MS);
+    await until(() => entryOf(ws, waiting) === undefined, "the waiting session to be sent");
+    await expectHubEqualsLocal(w, waiting);
+    await idle();
+    expect(r.timers.pending()).toEqual([]);
+  });
+
+  test("an entry that is due and that no pass will send sets no timer: manual mode, and a binding that cannot be read", async () => {
+    const ws = space();
+    const unreadable = ws.checkout("unreadable");
+    const manual = ws.session();
+    manual.write(turns(2));
+    const blind = ws.session({ cwd: unreadable });
+    blind.write(turns(2));
+    for (const local of [manual, blind]) {
+      enqueueOutboxEntry(refOf(local), ws.dataDir, () => new Date(w.h.now() - 60_000).toISOString());
+      recordOutboxFailure(local.dir, "retrying", { code: "transport", message: "down", nextAttemptAt: new Date(w.h.now() - 30_000).toISOString() }, ws.dataDir);
+    }
+    const r = rig(w, ws, "manual", {
+      projectPaths: [ws.cwd, unreadable],
+      resolveBinding: async (projectPath) => {
+        if (projectPath === unreadable) throw new SessionSyncBindingUnreadableError();
+        return r.bindings.get(projectPath);
+      },
+    });
+    r.timers.fire(() => true);
+    await idle();
+    await r.sender.flush(FLUSH_MS);
+    await idle();
+    expect(r.wire.log).toEqual([]);
+    expect(queued(ws).sort()).toEqual([manual.id, blind.id].sort());
+    // Every timer left would be a pass that changes nothing, again and again.
+    expect(r.timers.pending().filter((timer) => timer.delayMs !== FLUSH_MS)).toEqual([]);
+  });
+});
+
+describe("a session that is no longer on this machine", () => {
+  let w: SyncWorld;
+  beforeAll(async () => { w = await syncWorld("sender-gone-"); });
+  afterAll(() => w?.h.close());
+
+  test("its entry is dropped at the next pass instead of failing for ever, and nothing is requested", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    const gone = ws.session();
+    gone.write(turns(2));
+    const kept = ws.session();
+    kept.write(turns(2));
+    emit(gone);
+    emit(kept);
+    await until(() => queued(ws).length === 2, "both turns to be recorded");
+    // Deleted, or moved to the trash, while it was queued.
+    rmSync(gone.dir, { recursive: true, force: true });
+
+    await drain(r);
+    expect(queued(ws)).toEqual([]);
+    expect(r.wire.log.filter((exchange) => exchange.body?.["localSessionId"] === gone.id)).toEqual([]);
+    expect(r.outcomes.find(({ session }) => session.sessionId === gone.id)?.outcome).toEqual({
+      kind: "unreadable",
+      message: "The session is no longer on this machine, so nothing was sent and it is no longer queued.",
+    });
+    await expectHubEqualsLocal(w, kept);
+    await idle();
+    expect(r.timers.pending()).toEqual([]);
+
+    // A summary that is there and cannot be used is another matter: that entry stays, as `failing`.
+    const damaged = ws.session();
+    damaged.write(turns(2));
+    emit(damaged);
+    await until(() => entryOf(ws, damaged) !== undefined, "the turn to be recorded");
+    writeSummaryText(damaged.dir, "{ not json");
+    await drain(r);
+    expect(entryOf(ws, damaged)).toMatchObject({ status: "failing", lastError: { code: "unreadable" } });
   });
 });

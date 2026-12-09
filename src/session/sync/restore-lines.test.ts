@@ -75,6 +75,21 @@ describe("an uploaded line becomes a history line", () => {
     });
   });
 
+  test("an optional field of the right kind with a value the upload form does not write is left behind too", () => {
+    const bare = { ok: true, message: { role: "tool", content: "out", restored: true } };
+    // A step is a whole number above zero; a time and a call identifier are text that is not empty.
+    for (const trailStep of [1.5, -1, 0, Number.NaN, Number.POSITIVE_INFINITY, "3", true]) {
+      expect(restoreUploadedLine({ role: "tool", content: "out", trailStep }, 0)).toEqual(bare);
+    }
+    expect(restoreUploadedLine({ role: "tool", content: "out", ts: "" }, 0)).toEqual(bare);
+    expect(restoreUploadedLine({ role: "tool", content: "out", toolCallId: "" }, 0)).toEqual(bare);
+    // The smallest values that are kept.
+    expect(restoreUploadedLine({ role: "tool", content: "out", trailStep: 1, ts: "t", toolCallId: "c" }, 0)).toEqual({
+      ok: true,
+      message: { role: "tool", content: "out", ts: "t", toolCallId: "c", trailStep: 1, restored: true },
+    });
+  });
+
   test("the message is a new object: changing it does not change the downloaded line", () => {
     const line = { role: "assistant", content: "x", toolCalls: [{ id: "c", name: "n", arguments: "{}" }] };
     const result = restoreUploadedLine(line, 0);

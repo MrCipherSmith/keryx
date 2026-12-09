@@ -7,7 +7,9 @@
 // The full-screen shell is NOT covered here. `launchTuiAgentShell` has no
 // headless seam for a settled turn, and a test that reads its source text is a
 // source-text audit, which `src/shell-source-audits.test.ts` admits only with a
-// row in the audit inventory.
+// row in the audit inventory. Its three emit points in `src/tui/tui-shell.ts`
+// (one `turn-completed`, two `session-finalized`, surface `shell-tui`) are run
+// by no test: `signal.test.ts` names that surface, but calls the emitter itself.
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -425,6 +427,8 @@ describe("agent server", () => {
       const { sessionId } = await h.newSession();
       const { reply } = await driveTurn(h, sessionId, "question");
       expect(reply.error).toBeUndefined();
+      // The turn ran to its end: the empty list below is not the silence of a prompt that never completed.
+      expect(reply.result?.["stopReason"]).toBe("end_turn");
       await h.end();
       expect(seen).toEqual([]);
     } finally {
