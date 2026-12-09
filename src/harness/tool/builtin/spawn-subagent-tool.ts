@@ -1150,6 +1150,20 @@ export function reviewPoolOf(
   return undefined;
 }
 
+/**
+ * The operator pool a reviewer call reaches by its relative tier alone, with the pool's first model. A caller that
+ * follows a project copy of the review skill older than `expected_model` names only `model_tier`; without this the
+ * launch pools would be dropped without a word and every reviewer would run on the session model. `undefined` when the
+ * tier is missing or its pool is empty: an empty pool is the operator's "use the session's routing".
+ */
+export function reviewPoolOfTier(
+  options: DeskReviewOptions, tier: unknown,
+): { tier: DeskReviewPool; pool: readonly DeskReviewModel[]; model: DeskReviewModel } | undefined {
+  const name = tier === "deep" ? "strong" : tier === "standard" ? "middle" : tier === "light" ? "light" : undefined;
+  const model = name === undefined ? undefined : options.modelPools[name][0];
+  return name === undefined || model === undefined ? undefined : { tier: name, pool: options.modelPools[name], model };
+}
+
 export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubagentTool {
   const idSeq = deps.idSeq ?? (() => randomUUID());
   const clock = deps.clock ?? (() => new Date().toISOString());
@@ -1323,7 +1337,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             enum: [...MODEL_TIERS],
             description:
               "Deprecated relative size (light|standard|deep). Accepted for compatibility but " +
-              "ignored: model routing chooses the child's model. Use model_class instead.",
+              "ignored: model routing chooses the child's model. Use model_class instead. " +
+              "One exception: a reviewer of a review the host started with model pools, sent without " +
+              "expected_model, runs on the pool of this tier.",
           },
           expected_model: {
             type: "object",
@@ -1694,7 +1710,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // select nothing: with no review from the host this stays an ordinary subagent dispatch.
       const sessionReview = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
         ? undefined : deps.getSessionReview?.();
-      const sessionPool = sessionReview?.options === undefined ? undefined : reviewPoolOf(sessionReview.options, input.expected_model);
+      // No `expected_model` at all is what an older copy of the review skill sends: its `model_tier` then names the pool.
+      // A model the caller did name is never replaced by the tier.
+      const sessionPool = sessionReview?.options === undefined ? undefined
+        : input.expected_model === undefined ? reviewPoolOfTier(sessionReview.options, input.model_tier)
+        : reviewPoolOf(sessionReview.options, input.expected_model);
       const reviewRoute = desktopReviewer || sessionReview !== undefined;
       const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionReview?.options;
       const category = reviewRoute ? "review" : "subagents";
@@ -1736,7 +1756,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           return { status: "Denied", isError: true, output: "spawn_subagent: the Desktop review plan no longer matches the host-authorized Review model. Start a new review to apply routing changes." };
         }
       }
-      const legacyTierMigrationNotice = input.model_tier !== undefined
+      const legacyTierMigrationNotice = input.model_tier !== undefined && !(sessionPool !== undefined && input.expected_model === undefined)
         ? `ignored model_tier ${String(input.model_tier)} because model routing chooses the child's model; migrate the caller to model_class`
         : undefined;
       if (input.model_class !== undefined && !isModelClass(input.model_class)) {
