@@ -3,6 +3,19 @@
 Overflow reference for `core/reviewer-skill-creator`, linked from its SKILL.md
 section "Bulk import of overlay reviewers". Nothing here overrides SKILL.md.
 
+## Contents
+
+- Importing reviewers from an overlay — a worked example
+  - 1. A tree without `--only` is refused
+  - 2. Dry-run first
+  - 3. The real run, and what it writes
+  - 4. Reading `keryx review reviewers`
+- What is not a reviewer
+- Undo
+- Refresh when the origin moves
+- Registration is per clone where `.metaproject/` is ignored
+- `review-learning.config.json`
+
 ## Importing reviewers from an overlay — a worked example
 
 The output below was produced by running the commands against this tree, kept

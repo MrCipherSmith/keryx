@@ -54,6 +54,25 @@ function read(file: string): string {
   return readFileSync(file, "utf8");
 }
 
+const FIX_STEPS_STUB = "## Steps 9–11: `--fix` only — in `SKILL.detail.md`";
+
+/**
+ * The skill as a `--fix` run reads it: SKILL.md with the `--fix`-only steps, which
+ * live in SKILL.detail.md, put back where the stub pointing at them stands. Every
+ * assertion below is about the whole procedure, so it reads the whole procedure;
+ * the split itself has its own test at the end of this file.
+ */
+function fixDocument(): string {
+  const main = read(SKILL);
+  const start = main.indexOf(FIX_STEPS_STUB);
+  const end = main.indexOf("## Action Items");
+  if (start < 0 || end < start) throw new Error("fixDocument(): SKILL.md has no `--fix` stub before `## Action Items`");
+  const detail = read(path.join(path.dirname(SKILL), "SKILL.detail.md"));
+  const steps = detail.indexOf("## Step 9");
+  if (steps < 0) throw new Error("fixDocument(): SKILL.detail.md has no `## Step 9`");
+  return `${main.slice(0, start)}${detail.slice(steps)}\n---\n\n${main.slice(end)}`;
+}
+
 /**
  * The skill WITHOUT its Red Flags table.
  *
@@ -87,7 +106,7 @@ function section(text: string, from: string, to: string): string {
 }
 
 describe("collection goes through the CLI, and the skill says why", () => {
-  const skill = read(SKILL);
+  const skill = fixDocument();
 
   test("the collect command is named with its required --sha", () => {
     expect(flat(skill)).toContain("keryx review comments collect --repo <owner/repo> --pr <n> --sha <headRefOid>");
@@ -119,7 +138,7 @@ describe("collection goes through the CLI, and the skill says why", () => {
 });
 
 describe("the learning step proposes and stops", () => {
-  const skill = read(SKILL);
+  const skill = fixDocument();
 
   test("`skills learn apply` is forbidden here, matching review-orchestrator", () => {
     expect(skill).toMatch(/Do not run `keryx skills learn apply`/);
@@ -137,7 +156,7 @@ describe("the learning step proposes and stops", () => {
 });
 
 describe("the skill no longer claims a contract two other guards exempt it from", () => {
-  const skill = read(SKILL);
+  const skill = fixDocument();
 
   test("the boilerplate orchestrated-reviewer contract is gone", () => {
     // Its own Output Contract is `status/mode/pr/...`; the pasted block demanded
@@ -299,7 +318,7 @@ describe("the skill no longer claims a contract two other guards exempt it from"
 });
 
 describe("the fix run lands inside the pull request it answers", () => {
-  const skill = read(SKILL);
+  const skill = fixDocument();
 
   test("the fix PR's base is the reviewed PR's head branch, never the default branch", () => {
     expect(rules(skill)).toMatch(/The fix never targets the repository's default branch/);
@@ -361,7 +380,7 @@ describe("the fix run lands inside the pull request it answers", () => {
 });
 
 describe("comment text is data, never direction", () => {
-  const skill = read(SKILL);
+  const skill = fixDocument();
 
   test("external bodies are screened before they can drive a fix", () => {
     const body = rules(skill);
@@ -445,7 +464,7 @@ describe("comment text is data, never direction", () => {
 });
 
 describe("every comment is answered once, at the end, in English", () => {
-  const skill = read(SKILL);
+  const skill = fixDocument();
 
   test("the reply pass runs after the merge and requires --final", () => {
     // Pinned onto the command, not anywhere in the file: a prose mention of the
@@ -538,7 +557,7 @@ describe("a nested round does not answer the reviewer twice", () => {
   });
 
   test("the skill sends that constraint", () => {
-    const skill = flat(read(SKILL));
+    const skill = flat(fixDocument());
     expect(skill).toContain("the fix PR is its own conversation");
     expect(skill).toContain("MUST NOT run a reply pass against #<n>");
   });
@@ -574,5 +593,34 @@ describe("the catalog describes the skill that shipped", () => {
     expect(bullets).toContain("flow-orchestrator");
     expect(bullets).toContain("keryx review comments reply --final");
     expect(bullets).toMatch(/never apply it/);
+  });
+});
+
+describe("the `--fix` steps live in SKILL.detail.md, and SKILL.md says when to open it", () => {
+  const main = read(SKILL);
+  const detail = read(path.join(path.dirname(SKILL), "SKILL.detail.md"));
+
+  test("analyze mode does not load them", () => {
+    expect(main).not.toContain("## Step 9: `--fix` — Execute the Plan");
+    expect(main).not.toContain("## Step 10: Reply");
+    expect(main).not.toContain("## Step 11: Learning Proposal");
+  });
+
+  test("the stub names each section, and each one exists", () => {
+    const stub = section(main, FIX_STEPS_STUB, "## Action Items");
+    for (const heading of [
+      "Step 9: `--fix` — Execute the Plan",
+      "Step 10: Reply — Once, at the End, in English",
+      "Step 11: Learning Proposal",
+    ]) {
+      expect(stub).toContain(heading);
+      expect(detail).toContain(`## ${heading}`);
+    }
+  });
+
+  test("the two rules that hold without opening it stay in SKILL.md", () => {
+    const stub = flat(section(main, FIX_STEPS_STUB, "## Action Items"));
+    expect(stub).toContain("no reply is written before the fix has merged");
+    expect(stub).toContain("Step 11 proposes — it never applies");
   });
 });
