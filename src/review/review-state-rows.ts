@@ -27,6 +27,17 @@ export function recordMatches(record: ReviewRecord, repo: string, repositoryId: 
 const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string; headSha: string }) =>
   a.baseSha === b.baseSha && a.headSha === b.headSha;
 
+/**
+ * The number review.json gives the round of `repo`#`number` on `head`, or undefined when it records none. A round
+ * opened there (`keryx review state open`) is numbered whether or not the earlier rounds' packages still exist, so it
+ * is the floor for the number a new package records.
+ */
+export function savedRoundNumber(records: readonly ReviewRecord[], repo: string, number: number, head: string): number | undefined {
+  const rounds = records.filter(record => record.pr.number === number && record.pr.repo.toLowerCase() === repo.toLowerCase())
+    .flatMap(record => record.rounds).filter(round => round.headSha.toLowerCase() === head.toLowerCase());
+  return rounds.length ? Math.max(...rounds.map(round => round.number)) : undefined;
+}
+
 /** Session attempt IDs always identify the round in review.json, regardless of its position in the merged history. */
 export function roundAttempts(record: ReviewRecord): ReviewAttemptSummary[] {
   const rounds = [...record.rounds].sort((a, b) => a.number - b.number);
