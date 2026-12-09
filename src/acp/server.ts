@@ -333,7 +333,7 @@ export interface AcpServerOptions {
   /** Shell profile test seams for `_keryx/providers/*`: the config directory, environment and network it uses. */
   readonly providers?: AcpProvidersSeams;
   /** Shell profile test seams for `_keryx/hub_sessions` and `_keryx/hub_session_pull`: the binding, environment and transport they use. */
-  readonly hubSessions?: Omit<AcpHubSessionsHost, "requireInitialized" | "dataDir" | "signal">;
+  readonly hubSessions?: Omit<AcpHubSessionsHost, "requireInitialized" | "dataDir">;
   /** Shell profile test seam for the child channel's idle wake (§6.3): the environment `resolveMaxAutoWake()` reads. */
   readonly childWakeEnv?: Readonly<Record<string, string | undefined>>;
 }
@@ -1204,7 +1204,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const held = registry.get(sessionId);
     const lease = held?.lease;
     const telegramRelease = lease === undefined ? undefined : telegramBindings.release(sessionId, lease);
-    // Bounded and never rejecting: a Hub that does not answer cannot hold a release.
+    // Bounded and never rejecting: a Hub that does not answer cannot hold a release. A share does not hold its
+    // session against the idle cap (`sessionIsBusy` reads turns and work only), as a Telegram binding does not:
+    // a shared session nobody used for longer than the cap allows is released here and its share ends.
     const hubRelease = hubShares.release(sessionId);
     // Session sync: read before the release forgets the session. A session on its way to the trash is not announced,
     // nor is one whose open failed: the client was never told it is open.
@@ -1441,6 +1443,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
               : {}),
+            // One ask goes to at most one remote surface today: a Telegram prompt exists for the routine root
+            // listing only (`routineRootListing`, agent-io.ts), and the Hub may answer a patch or a shell command
+            // only (`exactSummary`, hub-share.ts). The race itself holds for both at once.
             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
             current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) &&
               (source !== "telegram" || (generation !== undefined && telegramBindings.isCurrent(sessionId, generation))),
@@ -3265,6 +3270,28 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // triggered the compaction still reaches archive.jsonl. This host does not set `pruneArchive`.
       const archive = state.archive;
       syncAcpArchive(archive, state.history);
+      // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session is
+      // told once where the conversation came from. The server takes the note itself, in both profiles: the turn
+      // is handed the session directory in the shell profile only (`planDir` below), and it names the process's
+      // working directory, where the server knows the session's own root. Taking the note clears its pending
+      // flag first, so the turn below finds none and the note cannot appear twice. A turn nobody typed (Run
+      // results coming back) leaves it for the person's next message; nothing once another instance took the lease.
+      // Taken before the turn's rewind point is recorded below, and put into the archive at once: the note is
+      // then in front of the turn, so a `/rewind` of this turn keeps it (review LOGIC-W23-001). Taken after it,
+      // the rewind removed both lines and, the pending flag being cleared, no later turn carried the note.
+      if (terminalResults === undefined) {
+        const nonce = controlNonceFor(sessionId);
+        if (await addRestoreOriginNote({
+          history: state.history,
+          sessionDir: registry.canPersist(sessionId) ? state.handle.dir : undefined,
+          cwd: state.resolvedRoot,
+          requiresToolReplay: provider.describe().requiresToolReplay === true,
+          // The marker goes on the server's own sentences only; what the Hub recorded is a line of data without it.
+          envelope: (notice) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(notice, nonce)}`,
+          outsideText: (record) => scrubControlNonce(record, nonce),
+          now: () => new Date().toISOString(),
+        }) > 0) syncAcpArchive(archive, state.history);
+      }
       io.onHistoryChange = () => syncAcpArchive(archive, state.history);
       deps.onContextCompaction = () => {
         archive.next = state.history.length;
@@ -3292,25 +3319,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
-      // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session is
-      // told once where the conversation came from. The server takes the note itself, in both profiles: the turn
-      // is handed the session directory in the shell profile only (`planDir` below), and it names the process's
-      // working directory, where the server knows the session's own root. Taking the note clears its pending
-      // flag first, so the turn below finds none and the note cannot appear twice. A turn nobody typed (Run
-      // results coming back) leaves it for the person's next message; nothing once another instance took the lease.
-      if (terminalResults === undefined) {
-        const nonce = controlNonceFor(sessionId);
-        await addRestoreOriginNote({
-          history: state.history,
-          sessionDir: registry.canPersist(sessionId) ? state.handle.dir : undefined,
-          cwd: state.resolvedRoot,
-          requiresToolReplay: provider.describe().requiresToolReplay === true,
-          // The marker goes on the server's own sentences only; what the Hub recorded is a line of data without it.
-          envelope: (notice) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(notice, nonce)}`,
-          outsideText: (record) => scrubControlNonce(record, nonce),
-          now: () => new Date().toISOString(),
-        });
-      }
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         ...(managedReview && { hasReadySoloReview: async () =>

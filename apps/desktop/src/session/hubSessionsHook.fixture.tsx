@@ -91,13 +91,18 @@ mockIPC(
 );
 
 const { useAcpSession } = await import("./useAcpSession");
-const { HubSessionsGroup } = await import("./HubSessionsGroup");
+const { HubSessionsGroup, useHubRows } = await import("./HubSessionsGroup");
+const NO_LOCAL: ReadonlySet<string> = new Set();
+/** As the sidebar mounts the group: with the Hub rows that are not local sessions. */
+function Group({ hub }: { hub: ReturnType<typeof useAcpSession>["hubSessions"] }) {
+  return <HubSessionsGroup hub={hub} rows={useHubRows(hub.store, NO_LOCAL)} searching={false} folded={false} onToggle={() => {}} />;
+}
 
 let session!: ReturnType<typeof useAcpSession>;
 function Workspace({ cwd, sidebar }: { cwd: string; sidebar: boolean }) {
   session = useAcpSession(cwd);
   // As the sidebar mounts it; `sidebar` false is the sidebar hidden or in its Archived view.
-  return <ul>{sidebar ? <HubSessionsGroup hub={session.hubSessions} localIds={[]} folded={false} onToggle={() => {}} /> : null}</ul>;
+  return <ul>{sidebar ? <Group hub={session.hubSessions} /> : null}</ul>;
 }
 
 const host = document.createElement("div");
@@ -144,8 +149,8 @@ async function choose(id: string): Promise<Asked> {
 }
 /** The connection of the hook is ready again after `startsBefore` starts. */
 const reconnected = (startsBefore: number) =>
-  waitFor(() => starts > startsBefore && session.state.phase === "ready" && session.hubSessions.extensions.length > 0, "the next connection");
-const HIDDEN = { status: "hidden", rows: [], reason: null, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null };
+  waitFor(() => starts > startsBefore && session.state.phase === "ready" && session.extensions.length > 0, "the next connection");
+const HIDDEN = { status: "hidden", rows: [], reason: null, truncated: false, skipped: 0, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null };
 
 async function script(): Promise<void> {
   await listed("/fixture/one", ["a", "b", "c"]);

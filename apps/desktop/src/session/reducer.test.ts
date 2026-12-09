@@ -269,6 +269,29 @@ describe("window: switching", () => {
     expect(run(twoHeld, { t: "show", sessionId: "zzz" })).toBe(twoHeld);
   });
 
+  test("a replayed message keeps the mark of the side that sent it, for every source the window names and no other", () => {
+    const stored = (text: string, source: unknown) => u({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { keryx: { source } } });
+    const replayed = run(twoHeld, { t: "loadStart", sessionId: "s3" }, { t: "updates", updates: [
+      routed("s3", stored("from the phone", "telegram")),
+      routed("s3", chunk("an answer")),
+      routed("s3", stored("from the Hub", "hub")),
+      routed("s3", chunk("an answer")),
+      routed("s3", stored("from somewhere this window cannot name", "slack")),
+      routed("s3", chunk("an answer")),
+      routed("s3", stored("an inherited name is no source", "toString")),
+      routed("s3", chunk("an answer")),
+      routed("s3", chunk("typed here", "user_message_chunk")),
+    ] }, { t: "loadDone", sessionId: "s3", modes: { currentModeId: "ask", availableModes: [] }, show: true });
+    const users = shownView(replayed).items.filter((item) => item.kind === "user") as Array<{ text: string; source?: string }>;
+    expect(users.map((item) => [item.text, item.source])).toEqual([
+      ["from the phone", "telegram"],
+      ["from the Hub", "hub"],
+      ["from somewhere this window cannot name", undefined],
+      ["an inherited name is no source", undefined],
+      ["typed here", undefined],
+    ]);
+  });
+
   test("a load replays off screen and is shown only when it lands", () => {
     const loading = run(twoHeld, { t: "loadStart", sessionId: "s3" }, { t: "updates", updates: [routed("s3", chunk("old question", "user_message_chunk"))] });
     expect(loading.shownId).toBe("s1");

@@ -1,9 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import { HubShareCommands, hubShareOutcome, type HubShareState } from "./hubShare";
+import { COMMAND_METHOD } from "../acp/commands";
+import { HUB_SHARE, HubShareCommands, hubShareOutcome, supportsHubShare, type HubShareState, type Later } from "./hubShare";
 
 const STATES: readonly HubShareState[] = ["off", "connecting", "shared", "lost"];
 /** Longer than any timer these tests leave behind by mistake would take to fire. */
 const afterTimers = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+
+/** A clock the test holds: each hold's timer, whether it was called off, and the way to let it reach its end. */
+function clock(): { later: Later; timers: { ms: number; stopped: boolean; run(): void }[]; live(): number } {
+  const timers: { ms: number; stopped: boolean; run(): void }[] = [];
+  return {
+    timers,
+    live: () => timers.filter((timer) => !timer.stopped).length,
+    later: (run, ms) => {
+      const timer = { ms, stopped: false, run };
+      timers.push(timer);
+      return () => { timer.stopped = true; };
+    },
+  };
+}
+
+describe("supportsHubShare", () => {
+  test("needs the share extension and the command request the switch goes through, each on its own is not enough", () => {
+    expect(supportsHubShare([HUB_SHARE, COMMAND_METHOD, "_keryx/info"])).toBe(true);
+    expect(supportsHubShare([HUB_SHARE])).toBe(false);
+    expect(supportsHubShare([COMMAND_METHOD])).toBe(false);
+    expect(supportsHubShare([])).toBe(false);
+  });
+});
 
 describe("what a reported state settles", () => {
   test("a turn-off is settled by off only; a turn-on by connecting or shared; lost settles neither", () => {
@@ -91,22 +115,45 @@ describe("one command per session", () => {
     commands.drop();
   });
 
-  test("a release, a reset, the outcome and the answer each end the hold's timer with the command", async () => {
-    const commands = new HubShareCommands();
+  test("a release, a reset, the outcome and the answer each end the hold's timer with the command", () => {
+    const time = clock();
+    const commands = new HubShareCommands(time.later);
     let fired = 0;
     const hold = (sessionId: string) => {
       const record = commands.begin(sessionId, "on")!;
-      commands.hold(sessionId, record, 0, () => { fired += 1; });
+      commands.hold(sessionId, record, 60_000, () => { fired += 1; });
       return record;
     };
     const records = new Map(["released", "reported", "ended", "reset-a", "reset-b"].map((id) => [id, hold(id)]));
+    expect(time.timers.map((timer) => timer.ms)).toEqual([60_000, 60_000, 60_000, 60_000, 60_000]);
+    expect(time.live()).toBe(5);
+    // Each way a command ends calls its own timer off: the timer itself, not only what it would have done.
     commands.drop("released");
+    expect(time.timers.map((timer) => timer.stopped)).toEqual([true, false, false, false, false]);
     commands.report("reported", "connecting", undefined);
+    expect(time.timers.map((timer) => timer.stopped)).toEqual([true, true, false, false, false]);
     commands.end("ended", records.get("ended")!);
+    expect(time.timers.map((timer) => timer.stopped)).toEqual([true, true, true, false, false]);
     commands.drop();
+    expect(time.live()).toBe(0);
     for (const [id, record] of records) expect(commands.owns(id, record)).toBe(false);
-    await afterTimers();
+    // A timer that fires all the same finds its command over and frees nothing.
+    for (const timer of time.timers) timer.run();
     expect(fired).toBe(0);
+  });
+
+  test("the hold's backstop runs on the clock the commands were given, after the wait asked for", () => {
+    const time = clock();
+    const commands = new HubShareCommands(time.later);
+    const record = commands.begin("s1", "off")!;
+    let freed = 0;
+    expect(commands.hold("s1", record, 60_000, () => { freed += 1; })).toBe(true);
+    expect(time.timers.map((timer) => timer.ms)).toEqual([60_000]);
+    expect(freed).toBe(0);
+    time.timers[0]!.run();
+    expect(freed).toBe(1);
+    expect(commands.owns("s1", record)).toBe(false);
+    expect(time.live()).toBe(0);
   });
 
   test("a release ends only that session's command", () => {

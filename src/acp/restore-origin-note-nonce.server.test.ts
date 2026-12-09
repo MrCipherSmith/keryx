@@ -7,16 +7,13 @@
 // label holds the marker of that nonce, and reads the request the scripted provider received.
 
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { generateControlNonce, harnessEnvelopePrefix } from "../commands/agent";
-import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
+import type { NormalizedRequest } from "../harness/provider/types";
 import { createSession, persistHistory, readSessionRestoredFrom, type SessionHandle, type SessionRestoredFrom } from "../session/store";
 import { restoreUploadedLines } from "../session/sync/restore-lines";
-import { loadAcpFixtureProvider } from "./fixture-provider";
 import { ACP_AGENT_METHODS } from "./protocol";
-import { shellHarness, textRound, type ShellHarness } from "./shell-profile.test-helpers";
+import { recordingProvider, removeFixtureFiles, shellHarness, textRound, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 30_000;
 const NOTE_OPENING = "restored from the Team Hub";
@@ -24,27 +21,8 @@ const NOTE_OPENING = "restored from the Team Hub";
 const open: ShellHarness[] = [];
 afterEach(async () => {
   for (const h of open.splice(0)) await h.end();
+  removeFixtureFiles();
 });
-
-/** A provider that answers once and keeps the request it was sent. */
-function recordingProvider(): { provider: ProviderPort; requests: NormalizedRequest[] } {
-  const file = path.join(tmpdir(), `keryx-acp-restore-note-nonce-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
-  writeFileSync(file, JSON.stringify({ turns: [textRound("an answer")] }), "utf8");
-  const scripted = loadAcpFixtureProvider(file);
-  const requests: NormalizedRequest[] = [];
-  return {
-    requests,
-    provider: {
-      ...scripted,
-      describe: () => scripted.describe(),
-      stream: (request, options) => {
-        // A copy of the lines as they were sent: the server's history array goes on changing after the call.
-        requests.push({ ...request, messages: request.messages.map((message) => ({ ...message })) });
-        return scripted.stream(request, options);
-      },
-    },
-  };
-}
 
 /** A session as a restore leaves it, in the store the server of `h` reads. */
 function restoredSession(h: ShellHarness, originMachineLabel: string): SessionHandle {
@@ -76,7 +54,7 @@ test.each(["editor", "shell"] as const)(
     const nonce = generateControlNonce();
     const marker = harnessEnvelopePrefix(nonce);
     const made: string[] = [];
-    const { provider, requests } = recordingProvider();
+    const { provider, requests } = recordingProvider([textRound("an answer")]);
     const h = shellHarness({ profile, serverOptions: { provider, newControlNonce: () => { made.push(nonce); return nonce; } } });
     open.push(h);
     await h.initialize();

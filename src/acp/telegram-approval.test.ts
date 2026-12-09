@@ -135,7 +135,13 @@ test("three sources race on one decision: the Hub winner closes Telegram and Des
   expect(s.telegramClaim({ decision: "deny", fromId: 42 })).toBe(false);
   expect(await s.result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
   expect(s.telegramSignal()?.aborted).toBe(true);
+  // Review SEC-W16-001: the topic is not told the shell answered when the Hub did.
+  expect(s.telegramSignal()?.reason).toBe("cancelled");
   expect(s.cancelled()).toBe(1);
+  const desktopFirst = hubSetup(true);
+  desktopFirst.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  expect(await desktopFirst.result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+  expect(desktopFirst.telegramSignal()?.reason).toBe("shell");
   const telegramFirst = hubSetup(true);
   expect(telegramFirst.telegramClaim({ decision: "deny", fromId: 42 })).toBe(true);
   expect(telegramFirst.hubClaim("allow")).toBe(false);
@@ -150,6 +156,9 @@ test("a Hub-only race has no deadline of its own", async () => {
     projectHub: (_signal, accept) => { hubClaim = accept; }, current: () => true,
     choices, turnSignal: new AbortController().signal, now: () => now });
   now += 10 * 60 * 60 * 1000;
+  // Review DEGRADATION-W15-002: a timer given the infinite deadline would fire at once and expire the decision,
+  // so the timer queue runs before the claim.
+  await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
   expect(hubClaim("allow")).toBe(true);
   expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
 });

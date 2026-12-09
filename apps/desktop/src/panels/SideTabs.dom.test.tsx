@@ -99,12 +99,12 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView } = {}) {
+async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions } = {}) {
   const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
     ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
     ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
-    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
+    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
   );
   await act(() =>
@@ -288,9 +288,81 @@ test("the Team Hub switch and its notice are drawn for a local conversation, and
   expect(document.body.textContent).not.toContain("Not enrolled");
 });
 
-test("the Team Hub switch is not drawn for a keryx without the extension", async () => {
+test("the Team Hub switch is not drawn for a keryx without the extension, nor for one that lists the share without the command request", async () => {
   await mount({ extensions: ["_keryx/command"] });
+  // The session view is there: the missing switch is not a view that drew nothing.
+  expect(document.querySelector('[aria-label="Conversation"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="Show sessions"]')).not.toBeNull();
   expect(hubSwitch()).toBeNull();
+  await mount({ extensions: ["_keryx/hub_share"] });
+  expect(document.querySelector('[aria-label="Conversation"]')).not.toBeNull();
+  expect(hubSwitch()).toBeNull();
+});
+
+test("FRONTEND-W13-001: a restore from the Hub asks its repository question with the session sidebar off screen, and the answer goes on with the restore", async () => {
+  const { HubSessions, HUB_SESSIONS, HUB_SESSION_PULL } = await import("../session/hubSessions");
+  const sent: { method: string; params: unknown; answer(value: unknown): void }[] = [];
+  const opened: string[] = [];
+  const store = new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); }, later: () => () => {} });
+  const request = <T,>(method: string, params?: unknown) => new Promise<T>((resolve) => { sent.push({ method, params, answer: (value) => resolve(value as T) }); });
+  const hubRow = {
+    id: "h1", title: "Recorded elsewhere", ownerLabel: "Owner", visibility: "private" as const, machineLabel: "laptop", projectPath: "/work/repo",
+    syncedAt: "2026-03-10T12:00:00.000Z", git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: false }, lineCount: 4, fromThisInstallation: false,
+  };
+  const listed = store.load({ extensions: [HUB_SESSIONS, HUB_SESSION_PULL], request }, "/p");
+  sent[0]!.answer({ sessions: [hubRow] });
+  await listed;
+  // Chosen in the floating sidebar, which the pointer then left: the sidebar is off screen when keryx asks.
+  let pulled: Promise<void> = Promise.resolve();
+  await act(async () => { pulled = store.pull(hubRow); });
+  await mount({ hubStore: store });
+  expect(document.querySelector(".session-sidebar")).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => { sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } }); });
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Restore into another repository?");
+  expect(dialog?.textContent).toContain("Recorded elsewhere");
+  expect(dialog?.textContent).toContain("git.example.test/team/repo");
+  expect(document.querySelector(".session-sidebar")).toBeNull();
+  await click(Array.from(dialog!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Restore here")!);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: null } });
+  await act(async () => { sent[2]!.answer({ sessionId: "restored-local" }); await pulled; });
+  expect(opened).toEqual(["restored-local"]);
+});
+
+test("a remote host's window draws the From Hub group, so a row pulled there gets its question and the answer goes on with the restore", async () => {
+  const { HubSessions, HUB_SESSIONS, HUB_SESSION_PULL } = await import("../session/hubSessions");
+  const sent: { method: string; params: unknown; answer(value: unknown): void }[] = [];
+  const opened: string[] = [];
+  const store = new HubSessions({ opened: async (sessionId) => { opened.push(sessionId); }, later: () => () => {} });
+  const request = <T,>(method: string, params?: unknown) => new Promise<T>((resolve) => { sent.push({ method, params, answer: (value) => resolve(value as T) }); });
+  store.point({ extensions: [HUB_SESSIONS, HUB_SESSION_PULL], request }, "/p");
+  await act(() => void prefs.setPrefs({ sessionSidebar: true }));
+  await mount({ hubStore: store, host: "ssh-box" });
+  expect(document.querySelector('[aria-label="Remote conversation"]')).not.toBeNull();
+  // The sidebar's group asked for the list of this window's project.
+  expect(sent.map((s) => [s.method, s.params])).toEqual([[HUB_SESSIONS, { cwd: "/p" }]]);
+  await act(async () => {
+    sent[0]!.answer({ sessions: [{
+      id: "h1", title: "Recorded elsewhere", ownerLabel: "Owner", visibility: "private", machineLabel: "laptop", projectPath: "/work/repo",
+      syncedAt: "2026-03-10T12:00:00.000Z", git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: false }, lineCount: 4, fromThisInstallation: false,
+    }] });
+  });
+  const hubRowButton = document.querySelector<HTMLButtonElement>(".hub-session-item");
+  expect(hubRowButton?.textContent).toContain("Recorded elsewhere");
+  await click(hubRowButton!);
+  expect(sent[1]!.params).toEqual({ cwd: "/p", hubSessionId: "h1" });
+  await act(async () => { sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: null } }); });
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Restore into another repository?");
+  expect(dialog?.textContent).toContain("Recorded elsewhere");
+  await click(Array.from(dialog!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Restore here")!);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(sent[2]!.params).toEqual({ cwd: "/p", hubSessionId: "h1", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: null } });
+  await act(async () => { sent[2]!.answer({ sessionId: "restored-on-host" }); });
+  expect(opened).toEqual(["restored-on-host"]);
+  expect(document.querySelector('.hub-session-item[aria-busy="true"]')).toBeNull();
 });
 
 test("the session sync state is drawn in the title bar beside the Team Hub switch for a local conversation, and not for a remote host or a keryx without the extension", async () => {
@@ -301,7 +373,22 @@ test("the session sync state is drawn in the title bar beside the Team Hub switc
   expect(status?.textContent).toBe("Hub sync failing");
   expect(status?.getAttribute("role")).toBe("status");
   expect(status?.title).toBe("failing (not-found): The Hub does not know this session.");
-  expect(status?.tabIndex).toBe(0);
+  // No tab stop on a span: the reason is written out under the title bar instead.
+  expect(status?.hasAttribute("tabindex")).toBe(false);
+  const notice = () => document.querySelector(".session-sync-notice");
+  expect(notice()?.textContent).toContain("Hub sync failing: failing (not-found): The Hub does not know this session.");
+  expect(notice()?.getAttribute("role")).toBe("status");
+  // Dismissed, it stays away while keryx says the same thing, and comes back when keryx says something else.
+  await click(notice()!.querySelector('[aria-label="Dismiss"]')!);
+  expect(notice()).toBeNull();
+  await mount({ extensions: SYNC, sessionSync });
+  expect(notice()).toBeNull();
+  await mount({ extensions: SYNC, sessionSync: { state: "blocked", reason: "token-missing", message: null } });
+  expect(notice()?.textContent).toContain("Hub sync blocked: token-missing");
+  await mount({ extensions: SYNC, sessionSync: { state: "retrying", reason: "transport", message: null } });
+  expect(notice()).toBeNull();
+  expect(document.querySelector(".session-sync-state")?.textContent).toBe("Hub sync retrying");
+  await mount({ extensions: SYNC, sessionSync });
   // Beside the share control: the same parent, right after it.
   const share = document.querySelector(".hub-share");
   expect(share).not.toBeNull();
@@ -310,6 +397,7 @@ test("the session sync state is drawn in the title bar beside the Team Hub switc
   expect(document.querySelector(".session-sync-state")).toBeNull();
   await mount({ extensions: SYNC, sessionSync, host: "ssh-box" });
   expect(document.querySelector(".session-sync-state")).toBeNull();
+  expect(notice()).toBeNull();
   await mount({ extensions: HUB, sessionSync });
   expect(document.querySelector(".session-sync-state")).toBeNull();
 });

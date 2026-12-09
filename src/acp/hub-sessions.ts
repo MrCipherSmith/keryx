@@ -6,7 +6,10 @@
 // and the connection of a checkout is the one both already use. This module checks the parameters, puts the rows
 // and the outcomes into the wire shapes, and turns a question to a person into an answer the client can ask:
 // a restore into another repository is not made until the client sends the same request again with
-// `confirmRepositoryMismatch: true`, and until then nothing is created on this machine.
+// `confirmRepositoryMismatch`, and until then nothing is created on this machine. The confirmation names the
+// repository the person was asked about (`{ recorded, current }`): when the Hub's record or the checkout names
+// another one by then, the request asks again instead of restoring. `true` confirms whatever is found, for a
+// client that cannot say what it asked.
 //
 // A parameter of the wrong shape is an invalid-params error. Everything the Hub, the transport or the checkout's
 // connection can refuse is an answer (`unavailable`, `refused`) with a reason from a closed set and a message for
@@ -14,12 +17,15 @@
 // binding names, at request time, and its messages name that variable only.
 //
 // A request talks to the Hub for a bounded time: one deadline covers everything it asks the Hub, and it stops at
-// once when the client cancels it or the connection ends (`cancel` and `close` of the handlers, the host's
-// `signal`). Each of these is answered in the same refusal shape as any other failure. The listing reads a
-// fixed number of pages; the answer has no mark for a list cut there.
+// once when the client cancels it or the connection ends (`cancel` and `close` of the handlers). Each of these
+// is answered in the same refusal shape as any other failure. A restore that was cancelled, or whose connection
+// ended, after its last Hub answer reads nothing more from the checkout and writes no session. The listing
+// reads a fixed number of pages; a list cut there says so (`truncated`), so a client can tell a person that
+// the Hub holds more.
 
 import path from "node:path";
 import { resolveProjectRoot } from "../session/paths";
+import { createSession, persistHistory } from "../session/store";
 import { collectCheckoutGitState, type CheckoutGitState } from "../session/sync/git-state";
 import type { HubSyncFetch } from "../session/sync/hub-client";
 import { connectHubLibrary, describeHubFailure, listHubSessions, type HubSessionRow } from "../session/sync/hub-library";
@@ -36,6 +42,8 @@ export const HUB_SESSION_CWD_MAX_LENGTH = 4096;
 export const HUB_SESSION_ID_MAX_LENGTH = 128;
 /** What a Hub session identifier may hold: it becomes one segment of a request path. */
 const HUB_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Longest repository name taken in a confirmation; the restore keeps far less of a recorded one. */
+export const HUB_SESSION_REPOSITORY_MAX_LENGTH = 2048;
 
 /**
  * The longest one `_keryx/hub_sessions` request talks to the Hub, all its pages together. Shorter than a client
@@ -58,8 +66,6 @@ export interface AcpHubSessionsHost {
   readonly fetch?: HubSyncFetch;
   readonly timeoutSignal?: (milliseconds: number) => AbortSignal;
   readonly now?: () => Date;
-  /** Aborted when the connection ends: every request still talking to the Hub stops, as `close` stops it. */
-  readonly signal?: AbortSignal;
   /** Builds the signal that ends a request after its deadline; tests pass their own. */
   readonly deadlineSignal?: (milliseconds: number) => AbortSignal;
   readonly collectGitState?: (projectPath: string) => Promise<CheckoutGitState | undefined>;
@@ -92,7 +98,8 @@ export interface AcpHubRefusal {
   message: string;
 }
 
-export type AcpHubSessionsResponse = { sessions: AcpHubSession[] } | { unavailable: AcpHubRefusal };
+/** `truncated`: the Hub holds more sessions than the pages one request reads; absent for a whole list. */
+export type AcpHubSessionsResponse = { sessions: AcpHubSession[]; truncated?: true } | { unavailable: AcpHubRefusal };
 
 export type AcpHubSessionPullResponse =
   | { sessionId: string }
@@ -164,6 +171,25 @@ function requireHubSessionId(obj: Record<string, unknown>, method: string): stri
   return id;
 }
 
+/** What `confirmRepositoryMismatch` says: nothing, a yes to whatever is found, or a yes to one question. */
+type MismatchConfirmation = undefined | true | { recorded: string; current: string | null };
+
+function requireMismatchConfirmation(obj: Record<string, unknown>, method: string): MismatchConfirmation {
+  const field = "confirmRepositoryMismatch";
+  const value = obj[field];
+  if (value === undefined || value === false) return undefined;
+  if (value === true) return true;
+  const refuse = (): never => refuseParams(`${method}: ${field} must be a boolean, the repositories that were asked about ({ recorded, current }), or omitted`, { field });
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse();
+  const { recorded, current } = value as { recorded?: unknown; current?: unknown };
+  const name = (text: unknown): text is string => typeof text === "string" && text.length <= HUB_SESSION_REPOSITORY_MAX_LENGTH;
+  if (!name(recorded) || (current !== undefined && current !== null && !name(current))) return refuse();
+  return { recorded, current: current ?? null };
+}
+
+/** Raised inside a restore that was cancelled after its last Hub answer: it stops there, with nothing written. */
+class RestoreCancelled extends Error {}
+
 function wireRow(row: HubSessionRow): AcpHubSession {
   return {
     id: row.id,
@@ -200,7 +226,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
     const key = keyOf(id);
     if (key !== undefined) byRequestId.set(key, cancelled);
     const deadline = deadlineSignal(deadlineMs);
-    const signal = AbortSignal.any([deadline, cancelled.signal, ...(host.signal !== undefined ? [host.signal] : [])]);
+    const signal = AbortSignal.any([deadline, cancelled.signal]);
     return {
       signal,
       transport: {
@@ -211,7 +237,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
           return AbortSignal.any([perRequestSignal(milliseconds), signal]);
         },
       },
-      ended: () => (cancelled.signal.aborted || host.signal?.aborted === true ? "cancelled" : deadline.aborted ? "deadline" : undefined),
+      ended: () => (cancelled.signal.aborted ? "cancelled" : deadline.aborted ? "deadline" : undefined),
       finish: () => {
         running.delete(cancelled);
         if (key !== undefined && byRequestId.get(key) === cancelled) byRequestId.delete(key);
@@ -225,7 +251,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
     const installationId = readInstallationId(host.dataDir);
     try {
       const listing = await listHubSessions(connection.target, { maxPages: HUB_SESSIONS_LIST_MAX_PAGES, ...(installationId !== undefined ? { installationId } : {}) });
-      return { sessions: listing.rows.map(wireRow) };
+      return { sessions: listing.rows.map(wireRow), ...(listing.truncated ? { truncated: true as const } : {}) };
     } catch (error) {
       const failure = describeHubFailure(error, { tokenEnv: connection.binding.tokenEnv });
       // Not a failure of the Hub: a defect, answered as an internal error by the dispatcher.
@@ -259,15 +285,21 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
     const obj = requireObjectParams(params, method);
     const cwd = requireCwd(obj, method);
     const hubSessionId = requireHubSessionId(obj, method);
-    const confirmed = obj["confirmRepositoryMismatch"];
-    if (confirmed !== undefined && typeof confirmed !== "boolean") {
-      refuseParams(`${method}: confirmRepositoryMismatch must be a boolean or omitted`, { field: "confirmRepositoryMismatch" });
-    }
+    const confirmed = requireMismatchConfirmation(obj, method);
     const scope = begin(context?.id, HUB_SESSION_PULL_DEADLINE_MS);
     try {
       if (scope.signal.aborted) return { refused: earlyEndRefusal(scope.ended() ?? "cancelled", HUB_SESSION_PULL_DEADLINE_MS, PULL_WORDS) };
       // The restore asks at most once, and only after everything was downloaded and checked and before anything is written.
       let asked: RepositoryMismatchQuestion | undefined;
+      // The Hub requests stop with the scope; what follows them (the checkout's git state, the write) does not
+      // by itself. A request that was cancelled, or whose connection ended, does neither: no one is left to be
+      // told of a session written then. The deadline bounds the talk with the Hub only and stops nothing here.
+      const cancelledPull = { refused: earlyEndRefusal("cancelled", HUB_SESSION_PULL_DEADLINE_MS, PULL_WORDS) };
+      const stopIfCancelled = (): void => {
+        if (scope.ended() === "cancelled") throw new RestoreCancelled();
+      };
+      let cancelledAtWrite = false;
+      const collectGitState = host.collectGitState ?? collectCheckoutGitState;
       // Waited for to its end, unlike the listing: an answer given while it still runs could be followed by a
       // session the client was told was not restored. Its Hub requests stop with the scope.
       const result = await restoreHubSession({
@@ -278,14 +310,33 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
         env: env(),
         ...scope.transport,
         now: host.now ?? (() => new Date()),
-        collectGitState: host.collectGitState ?? collectCheckoutGitState,
+        collectGitState: async (projectPath) => {
+          stopIfCancelled();
+          return collectGitState(projectPath);
+        },
+        store: {
+          // Checked last, right before the first byte is written. The restore answers a failed write as
+          // `write-failed` with nothing kept, which is told apart below.
+          createSession: (options) => {
+            cancelledAtWrite = scope.ended() === "cancelled";
+            stopIfCancelled();
+            return createSession(options);
+          },
+          persistHistory,
+        },
         confirmRepositoryMismatch: async (question) => {
           if (confirmed === true) return true;
+          // A yes is a yes to the repositories the person was shown, and to no others.
+          if (confirmed !== undefined && confirmed.recorded === question.recorded && confirmed.current === (question.current ?? null)) return true;
           asked = question;
           return false;
         },
+      }).catch((error: unknown) => {
+        if (error instanceof RestoreCancelled) return undefined;
+        throw error;
       });
-      // A session that was written is reported, even when the scope ended while it was.
+      if (result === undefined || cancelledAtWrite) return cancelledPull;
+      // A session that was written is reported, even when the scope ended while it was written.
       if (result.kind === "restored") return { sessionId: result.session.id };
       if (result.reason === "repository-mismatch-declined" && asked !== undefined) {
         return { confirm: { recorded: asked.recorded, current: asked.current ?? null } };

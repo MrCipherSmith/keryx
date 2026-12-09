@@ -123,7 +123,7 @@ describe("visibleHubRows", () => {
 describe("load", () => {
   test("starts hidden; a connection that does not advertise the requests stays hidden and is asked nothing", async () => {
     const w = world();
-    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null });
+    expect(w.hub.state).toEqual({ status: "hidden", rows: [], reason: null, truncated: false, skipped: 0, restoringId: null, overdueIds: [], restoredIds: [], refusal: null, question: null });
     const c = connection([HUB_SESSIONS]);
     await w.hub.load(c.connection, "/work/here");
     expect(w.hub.state.status).toBe("hidden");
@@ -154,9 +154,111 @@ describe("load", () => {
     const w = world();
     const c = connection();
     const done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ unavailable: { reason: "token-missing", message: "No Hub token found. Set it with `keryx hub token`." } });
+    await done;
+    expect(w.hub.state).toMatchObject({ status: "unavailable", rows: [], reason: "No Hub token found. Set it with keryx hub token." });
+  });
+
+  test("a project that is not connected to a Team Hub is hidden, not unavailable, and is not asked again when shown again", async () => {
+    const w = world();
+    const c = connection();
+    const done = w.hub.show(c.connection, "/work/here");
     c.sent[0]!.answer({ unavailable: { reason: "not-connected", message: "This checkout is not connected to a Team Hub. Connect it with `keryx hub connect`." } });
     await done;
-    expect(w.hub.state).toMatchObject({ status: "unavailable", rows: [], reason: "This checkout is not connected to a Team Hub. Connect it with keryx hub connect." });
+    expect(w.hub.state).toMatchObject({ status: "hidden", rows: [], reason: null });
+    await w.hub.show(c.connection, "/work/here");
+    expect(c.sent).toHaveLength(1);
+  });
+
+  test("recheck asks again only for a project found not connected, one request at a time, and draws only a changed answer", async () => {
+    const notConnected = { unavailable: { reason: "not-connected", message: "Not connected." } };
+    const w = world();
+    const c = connection();
+    // Nothing held, a list being read, and a list that is shown: nothing is asked.
+    await w.hub.recheck();
+    const done = w.hub.load(c.connection, "/work/here");
+    await w.hub.recheck();
+    expect(c.sent).toHaveLength(1);
+    c.sent[0]!.answer(notConnected);
+    await done;
+
+    const before = w.states.length;
+    const first = w.hub.recheck();
+    void w.hub.recheck();
+    expect(c.sent.map((s) => s.params)).toEqual([{ cwd: "/work/here" }, { cwd: "/work/here" }]);
+    c.sent[1]!.answer(notConnected);
+    await first;
+    // The same answer, and a request that failed, change nothing on screen.
+    const failed = w.hub.recheck();
+    c.sent[2]!.fail(new Error("keryx is not running"));
+    await failed;
+    expect(w.states).toHaveLength(before);
+    expect(w.hub.state.status).toBe("hidden");
+
+    const connected = w.hub.recheck();
+    c.sent[3]!.answer({ sessions: [row("a")] });
+    await connected;
+    expect(w.hub.state).toMatchObject({ status: "loaded", rows: [{ id: "a" }] });
+    await w.hub.recheck();
+    expect(c.sent).toHaveLength(4);
+
+    // An answer for the project before is dropped.
+    const other = connection();
+    const loading = w.hub.load(other.connection, "/work/one");
+    other.sent[0]!.answer(notConnected);
+    await loading;
+    const late = w.hub.recheck();
+    const next = w.hub.load(other.connection, "/work/two");
+    other.sent[1]!.answer({ sessions: [row("late")] });
+    await late;
+    expect(w.hub.state.status).toBe("loading");
+    other.sent[2]!.answer({ sessions: [] });
+    await next;
+    expect(w.hub.state.status).toBe("empty");
+  });
+
+  test("the answer says when the Hub holds more than it lists; without the field it does not", async () => {
+    const w = world();
+    const c = connection();
+    let done = w.hub.load(c.connection, "/work/here");
+    c.sent[0]!.answer({ sessions: [row("a")], truncated: true });
+    await done;
+    expect(w.hub.state).toMatchObject({ status: "loaded", truncated: true, skipped: 0 });
+    done = w.hub.load(c.connection, "/work/here");
+    expect(w.hub.state.truncated).toBe(false);
+    c.sent[1]!.answer({ sessions: [row("a")] });
+    await done;
+    expect(w.hub.state.truncated).toBe(false);
+  });
+
+  test("text another machine wrote is shown on one line, without control or format characters, and bounded; the id is kept as it came", async () => {
+    const override = "\u202e";
+    const w = await loaded([row("a\u200bb", {
+      title: `Fix ${override}gnp.exe\nsecond line`,
+      ownerLabel: `Owner${override}`,
+      machineLabel: "lap\ttop",
+      projectPath: `/work/${override}repo`,
+      git: { remote: `git.example.test/${override}team`, branch: `tr${override}unk`, head: "a".repeat(40), dirty: false },
+    }), row("long", { title: "x".repeat(500) }), row("blank", { title: "\u202e", ownerLabel: " ", machineLabel: "\u0000" })]);
+    const [first, long, blank] = w.hub.state.rows;
+    expect(first).toMatchObject({
+      id: "a\u200bb", title: "Fix gnp.exe second line", ownerLabel: "Owner", machineLabel: "lap top", projectPath: "/work/ repo",
+      git: { remote: "git.example.test/ team", branch: "tr unk" },
+    });
+    expect(Array.from(long!.title)).toHaveLength(200);
+    expect(long!.title.endsWith("…")).toBe(true);
+    expect(blank).toMatchObject({ title: "Untitled session", ownerLabel: "unknown owner", machineLabel: "unknown machine" });
+
+    const pulled = w.hub.pull(first!);
+    w.sent[1]!.answer({ confirm: { recorded: `git.example.test/${override}team/repo`, current: `git.example.test/other\u0007` } });
+    await settle();
+    expect(w.hub.state.question?.question).toEqual({ recorded: "git.example.test/ team/repo", current: "git.example.test/other" });
+    w.hub.answer(false);
+    await pulled;
+    const refused = w.hub.pull(first!);
+    w.sent[2]!.answer({ refused: { reason: "not-found", message: `Not ${override}found` } });
+    await refused;
+    expect(w.hub.state.refusal?.message).toBe("Not found");
   });
 
   test("a request that fails, and an answer in no known form, are unavailable with a line that says so", async () => {
@@ -178,6 +280,8 @@ describe("load", () => {
     const w = await loaded([row("ok"), { id: "no-title" } as unknown as HubSessionRow, null as unknown as HubSessionRow, row("", {})]);
     expect(w.hub.state.rows.map((r) => r.id)).toEqual(["ok"]);
     expect(w.hub.state.status).toBe("loaded");
+    // The rows that were left out are counted, so the group can say the list is not whole.
+    expect(w.hub.state.skipped).toBe(3);
   });
 
   test("a late answer is dropped after the project changed", async () => {
@@ -235,6 +339,56 @@ describe("load", () => {
     expect(next.sent).toHaveLength(1);
     next.sent[0]!.answer({ sessions: [] });
     await again;
+  });
+
+  test("the owner points the store and the group says when it is on screen: the Hub is asked only while it is, once per target, and again on reload", async () => {
+    const w = world();
+    const c = connection();
+    w.hub.point(c.connection, "/work/here");
+    // Pointed at, and not on screen: nothing is asked.
+    expect(c.sent).toEqual([]);
+    expect(w.hub.state.status).toBe("hidden");
+
+    const leave = w.hub.present();
+    expect(c.sent.map((s) => s.params)).toEqual([{ cwd: "/work/here" }]);
+    c.sent[0]!.answer({ sessions: [row("a")] });
+    await settle();
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["a"]);
+
+    // Off screen and on again, and the same target named again: the list held is kept.
+    leave();
+    w.hub.point({ extensions: c.connection.extensions, request: c.connection.request }, "/work/here");
+    const leaveAgain = w.hub.present();
+    expect(c.sent).toHaveLength(1);
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["a"]);
+
+    // Another project while the group is on screen: read at once.
+    w.hub.point(c.connection, "/work/elsewhere");
+    expect(c.sent.map((s) => s.params)).toEqual([{ cwd: "/work/here" }, { cwd: "/work/elsewhere" }]);
+    expect(w.hub.state).toMatchObject({ status: "loading", rows: [] });
+    c.sent[1]!.answer({ sessions: [] });
+    await settle();
+
+    const again = w.hub.reload();
+    expect(c.sent.map((s) => s.params).at(-1)).toEqual({ cwd: "/work/elsewhere" });
+    c.sent[2]!.answer({ sessions: [row("b")] });
+    await again;
+    expect(w.hub.state.rows.map((r) => r.id)).toEqual(["b"]);
+
+    // Another project while the group is off screen: what was listed is void, and nothing is asked until it is shown.
+    leaveAgain();
+    leaveAgain();
+    w.hub.point(c.connection, "/work/third");
+    expect(c.sent).toHaveLength(3);
+    expect(w.hub.state).toMatchObject({ status: "hidden", rows: [] });
+    w.hub.present();
+    expect(c.sent.map((s) => s.params).at(-1)).toEqual({ cwd: "/work/third" });
+
+    // No connection: hidden, and a question that waited is a no.
+    w.hub.point(null, "");
+    expect(w.hub.state.status).toBe("hidden");
+    await w.hub.reload();
+    expect(c.sent).toHaveLength(4);
   });
 
   test("a new load forgets the refusal of the list before it", async () => {
@@ -483,7 +637,11 @@ describe("pull", () => {
     w.questions[0]!.answer(true);
     expect(w.hub.state.question).toBeNull();
     await settle();
-    expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: true });
+    // The yes names the two repositories the person was shown, and nothing else.
+    expect(w.sent[2]!.params).toEqual({
+      cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" },
+    });
+    expect((w.sent[2]!.params as { confirmRepositoryMismatch: unknown }).confirmRepositoryMismatch).toEqual(w.questions[0]!.question);
     w.sent[2]!.answer({ sessionId: "new-local" });
     await pulled;
     expect(w.opened).toEqual(["new-local"]);
@@ -503,7 +661,62 @@ describe("pull", () => {
     expect(w.hub.state).toMatchObject({ status: "loaded", restoringId: null, refusal: null });
   });
 
-  test("keryx asking again after a confirmed pull is a refusal, not a second question", async () => {
+  test("two restores that both ask: the first question stays on screen, the second is asked after it, and both restores end", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    const slow = w.hub.pull(row("a"));
+    // Past its wait, a's restore lets b start while it is still awaited.
+    w.timers[0]!.run();
+    const other = w.hub.pull(row("b"));
+    w.sent[2]!.answer({ confirm: { recorded: "git.example.test/team/b", current: null } });
+    await settle();
+    expect(w.hub.state.question?.row.id).toBe("b");
+    w.sent[1]!.answer({ confirm: { recorded: "git.example.test/team/a", current: null } });
+    await settle();
+    // The question the person is reading did not change under them.
+    expect(w.hub.state.question).toMatchObject({ row: { id: "b" }, question: { recorded: "git.example.test/team/b" } });
+
+    w.hub.answer(false);
+    await other;
+    expect(w.hub.state.question).toMatchObject({ row: { id: "a" }, question: { recorded: "git.example.test/team/a" } });
+    expect(w.hub.state.restoringId).toBeNull();
+    w.hub.answer(true);
+    await settle();
+    expect(w.sent[3]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/a", current: null } });
+    w.sent[3]!.answer({ sessionId: "a-local" });
+    await slow;
+    expect(w.opened).toEqual(["a-local"]);
+    expect(w.hub.state).toMatchObject({ question: null, restoringId: null, overdueIds: [] });
+
+    // Neither row is left as still restoring: b, which was declined, takes a new pull.
+    const again = w.hub.pull(row("b"));
+    expect(w.sent[4]!.params).toEqual({ cwd: "/work/here", hubSessionId: "b" });
+    w.sent[4]!.answer({ sessionId: "b-local" });
+    await again;
+  });
+
+  test("a list read again answers every question that waits with a no", async () => {
+    const w = await loaded([row("a"), row("b")]);
+    const slow = w.hub.pull(row("a"));
+    w.timers[0]!.run();
+    const other = w.hub.pull(row("b"));
+    w.sent[1]!.answer({ confirm: { recorded: "git.example.test/team/a", current: null } });
+    w.sent[2]!.answer({ confirm: { recorded: "git.example.test/team/b", current: null } });
+    await settle();
+    const c = connection();
+    const done = w.hub.load(c.connection, "/work/here");
+    expect(w.hub.state.question).toBeNull();
+    await Promise.all([slow, other]);
+    expect(w.sent).toHaveLength(3);
+    c.sent[0]!.answer({ sessions: [row("a"), row("b")] });
+    await done;
+    w.hub.answer(true);
+    expect(w.opened).toEqual([]);
+    // Both rows are free again.
+    void w.hub.pull(row("a"));
+    expect(c.sent[1]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a" });
+  });
+
+  test("keryx asking about the same repositories again after a yes to them is a refusal, not a second question", async () => {
     const w = await loaded([row("a")]);
     const pulled = w.hub.pull(row("a"));
     w.sent[1]!.answer({ confirm: { recorded: "one", current: "two" } });
@@ -511,6 +724,71 @@ describe("pull", () => {
     w.questions[0]!.answer(true);
     await settle();
     w.sent[2]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await pulled;
+    expect(w.questions).toHaveLength(1);
+    expect(w.sent).toHaveLength(3);
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state.refusal).toEqual({
+      rowId: "a", reason: "invalid-answer", message: "Could not restore the session: keryx did not take the answer for the repositories it asked about.",
+    });
+  });
+
+  test("SEC-W15-001: other repositories after a yes are a new question, and each yes carries only the pair it answered", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" } });
+    await settle();
+    w.questions[0]!.answer(true);
+    await settle();
+    expect(w.sent[2]!.params).toEqual({
+      cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/other/thing" },
+    });
+    // The checkout names another repository by now: keryx asks about that one instead of restoring into it.
+    w.sent[2]!.answer({ confirm: { recorded: "git.example.test/team/repo", current: "git.example.test/third/place" } });
+    await settle();
+    expect(w.opened).toEqual([]);
+    expect(w.questions).toHaveLength(2);
+    expect(w.questions[1]!.question).toEqual({ recorded: "git.example.test/team/repo", current: "git.example.test/third/place" });
+    expect(w.hub.state.restoringId).toBe("a");
+    w.questions[1]!.answer(true);
+    await settle();
+    expect(w.sent[3]!.params).toEqual({
+      cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/third/place" },
+    });
+    w.sent[3]!.answer({ sessionId: "new-local" });
+    await pulled;
+    expect(w.opened).toEqual(["new-local"]);
+    expect(w.hub.state).toMatchObject({ restoringId: null, refusal: null, question: null });
+  });
+
+  test("SEC-W15-001: a No to the second question sends nothing more", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    w.sent[1]!.answer({ confirm: { recorded: "one", current: null } });
+    await settle();
+    w.questions[0]!.answer(true);
+    await settle();
+    w.sent[2]!.answer({ confirm: { recorded: "one", current: "two" } });
+    await settle();
+    w.questions[1]!.answer(false);
+    await pulled;
+    expect(w.sent).toHaveLength(3);
+    expect(w.opened).toEqual([]);
+    expect(w.hub.state).toMatchObject({ restoringId: null, refusal: null, question: null });
+  });
+
+  test("SEC-W15-001: a repository name the window cannot show as written is sent as shown, so keryx does not take the yes and nothing is restored", async () => {
+    const w = await loaded([row("a")]);
+    const pulled = w.hub.pull(row("a"));
+    const written = { recorded: "git.example.test/\u202eteam/repo", current: null };
+    w.sent[1]!.answer({ confirm: written });
+    await settle();
+    expect(w.questions[0]!.question).toEqual({ recorded: "git.example.test/ team/repo", current: null });
+    w.questions[0]!.answer(true);
+    await settle();
+    // What goes back is what the person read, not the name with the hidden character.
+    expect(w.sent[2]!.params).toEqual({ cwd: "/work/here", hubSessionId: "a", confirmRepositoryMismatch: { recorded: "git.example.test/ team/repo", current: null } });
+    w.sent[2]!.answer({ confirm: written });
     await pulled;
     expect(w.questions).toHaveLength(1);
     expect(w.opened).toEqual([]);

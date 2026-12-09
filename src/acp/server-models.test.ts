@@ -20,6 +20,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NormalizedEvent, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
+import { createSession, persistHistory, type SessionRestoredFrom } from "../session/store";
 import { acpModelChoice, type AcpModelBinding, type AcpModelChoice, type AcpModelSource } from "./models";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
 import { harness } from "./server-harness.test-helpers";
@@ -276,6 +277,43 @@ describe("5 — session/load after a restart", () => {
       expect(modelOf(loaded.result?.["configOptions"]).currentValue).toBe("test/test-model");
       const notice = await h.waitFor((f) => (f.params?.update?.content?.text ?? "").includes("last ran test/x"));
       expect(notice.params?.update?.content?.text).toContain("it continues on test/test-model");
+    } finally {
+      await h.end();
+    }
+  });
+
+  // Owner decision of 2026-12-09 (hub-session-sync): a session restored from the Hub whose recorded provider or
+  // model is not configured on this machine starts on this machine's model and says the original is unavailable.
+  test.each([
+    ["a provider this machine does not have", "elsewhere", "model-z"],
+    ["a model this machine's provider does not offer", "test", "model-z"],
+  ])("a session restored from the Hub that last ran %s starts on the launch model, says so, and its turn runs", async (_what, provider, model) => {
+    const root = tempRoot();
+    const dataDir = path.join(root, "data");
+    const restoredFrom: SessionRestoredFrom = {
+      hubUrl: "https://hub.example.test", hubSessionId: "hub-session-1", generation: 0, seq: 2,
+      originMachineLabel: "origin-machine", originProjectPath: "/work/origin-repo",
+      git: { remote: "git.example.test/org/repo", branch: "trunk", head: "a".repeat(40), dirty: false },
+      restoredAt: "2026-12-08T12:00:00.000Z", withheldOutputs: 0, notePending: true,
+    };
+    const lines = [
+      { role: "user" as const, content: "List the project files", restored: true as const },
+      { role: "assistant" as const, content: "There are two files.", restored: true as const },
+    ];
+    // As the restore writes it: the origin's provider and model are the session's recorded ones.
+    const created = createSession({ cwd: root, dataDir, title: "Restored", restoredFrom, provider, model });
+    const sessionId = persistHistory(created, lines, { archive: lines, provider, model }).summary.id;
+    const h = harness({ ...LAUNCH, provider: textProvider("test-model"), models: source, dataDir });
+    try {
+      const loaded = await load(h, sessionId, root);
+      expect(loaded.error).toBeUndefined();
+      expect(modelOf(loaded.result?.["configOptions"]).currentValue).toBe("test/test-model");
+      const notice = await h.waitFor((f) => (f.params?.update?.content?.text ?? "").includes(`last ran ${provider}/${model}`));
+      expect(notice.params?.update?.content?.text).toContain("it is not among the models keryx can run here");
+      expect(notice.params?.update?.content?.text).toContain("it continues on test/test-model");
+      const turn = await prompt(h, sessionId, "again");
+      expect(turn.stopReason).toBe("end_turn");
+      expect(turn.text).toBe("ran on test-model.");
     } finally {
       await h.end();
     }

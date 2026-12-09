@@ -207,10 +207,9 @@ describe("AC5: the bootstrap browser session and an agent token are readers of a
 const onlineMachine = (): Promise<{ machineId: string; secret: string; close(): void }> => startOnlineMachine(h, ownerWeb, projectId);
 
 describe("AC6: a stored session is independent of the live shares of its project", () => {
-  // This does NOT prove AC-32 (a live-shared session with sync on, once ended, stays readable in the library).
-  // The live shell shared below and the stored session read afterwards are two unrelated objects: no link
-  // between a live shell and its stored copy exists in this phase. Proving AC-32 needs one session that is
-  // both live-shared and synced, end to end (planned with P6, which gives a live share a Hub session id).
+  // This is not the proof of AC-32 (a live-shared session with sync on, once ended, stays readable in the library):
+  // the live shell shared below and the stored session read afterwards are two unrelated objects. AC-32 is proven
+  // where a live share carries the id of its stored copy, in live-share-library.http.test.ts.
   test("a stored session stays listed and readable whether or not a live shell of the project is shared or ended", async () => {
     const { id } = await seed("project");
     const machine = await onlineMachine();

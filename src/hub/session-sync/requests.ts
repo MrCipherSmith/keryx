@@ -7,10 +7,8 @@ import {
   type ContextRequest,
   type CreateSyncedSessionRequest,
   type ReplaceRequest,
-  type SessionLine,
   type SessionVisibility,
   type SetVisibilityRequest,
-  type SyncContextUpload,
   type SyncedSessionMeta,
   type UpdateHubSessionSyncSettingsRequest,
   type UpdateProjectSessionSyncSettingsRequest,
@@ -20,8 +18,10 @@ import {
  * Request-body validation of the synced-session routes. Every parser checks the
  * type of every field, bounds every string, accepts only safe non-negative
  * integers where a count is expected, and refuses unknown fields with 400
- * `invalid-request`. Line content is checked separately (`checkLines`) because
- * it has its own error code and its own place in the order of checks.
+ * `invalid-request`. Line content is checked separately (`checkLineDepth`,
+ * `lineViolation`), one line at a time, because it has its own error code and
+ * its own place in the order of checks, and because the route walks the lines
+ * of an upload once, in bounded batches.
  */
 
 type Json = Record<string, unknown>;
@@ -92,7 +92,7 @@ export function parseMeta(value: unknown): SyncedSessionMeta {
   return meta;
 }
 
-/** The lines array as sent; its elements are checked by `checkLines` at their place in the order of checks. */
+/** The lines array as sent; its elements are checked line by line at their place in the order of checks. */
 function lineList(value: unknown, what: string): unknown[] {
   if (!Array.isArray(value)) return invalid(`${what} must be an array`);
   return value;
@@ -115,26 +115,20 @@ function nestsDeeperThan(value: unknown, remaining: number): boolean {
   return false;
 }
 
-/** 400 `invalid-request` for a line nested deeper than `LINE_MAX_DEPTH`. Run before anything serialises or canonicalises a line. */
-export function checkLineDepth(lines: readonly unknown[], what: string): void {
-  for (const [index, entry] of lines.entries()) {
-    if (nestsDeeperThan(entry, LINE_MAX_DEPTH)) invalid(`${what}[${index}] is nested deeper than ${LINE_MAX_DEPTH} levels`);
-  }
+/** 400 `invalid-request` for a line nested deeper than `LINE_MAX_DEPTH`. Run before anything serialises or canonicalises the line. */
+export function checkLineDepth(entry: unknown, what: string, index: number): void {
+  if (nestsDeeperThan(entry, LINE_MAX_DEPTH)) invalid(`${what}[${index}] is nested deeper than ${LINE_MAX_DEPTH} levels`);
 }
 
-/** An archive or context line is a JSON object without the fields the client must have removed, nested at most `LINE_MAX_DEPTH` levels. */
-export function checkLines(lines: readonly unknown[], what: string): SessionLine[] {
-  checkLineDepth(lines, what);
-  for (const [index, entry] of lines.entries()) {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return fail(400, "forbidden-field", `${what}[${index}] must be a JSON object`);
-    const key = FORBIDDEN_LINE_KEYS.find((name) => Object.hasOwn(entry, name));
-    if (key !== undefined) return fail(400, "forbidden-field", `${what}[${index}] carries the ${key} field, which must be removed before upload`);
-  }
-  return lines as SessionLine[];
-}
-
-export function checkContext(context: RawContextUpload): SyncContextUpload {
-  return { contextVersion: context.contextVersion, lines: checkLines(context.lines, "context.lines"), ...(context.digest === undefined ? {} : { digest: context.digest }) };
+/**
+ * Why a line cannot be stored, or `undefined` for one that can: an archive or context line is a JSON object
+ * without the fields the client must have removed. The answer is the message of a 400 `forbidden-field`,
+ * which the route gives at its place in the order of checks.
+ */
+export function lineViolation(entry: unknown, what: string, index: number): string | undefined {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return `${what}[${index}] must be a JSON object`;
+  const key = FORBIDDEN_LINE_KEYS.find((name) => Object.hasOwn(entry, name));
+  return key === undefined ? undefined : `${what}[${index}] carries the ${key} field, which must be removed before upload`;
 }
 
 export type RawAppend = Omit<AppendRequest, "lines" | "context"> & { lines: unknown[]; context?: RawContextUpload };
