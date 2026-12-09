@@ -12,6 +12,8 @@ export default {
   nameRequired: "Enter a name for the token.",
   create: "Create token",
   creating: "Creating…",
+  createWaitsForList: "A token can be created once your tokens have loaded.",
+  createNeedsList: "Your tokens could not be loaded, so a token cannot be created yet. Retry under \"Your tokens\" below.",
   valueTitle: "Your new token",
   valueLabel: "Token value",
   copy: "Copy",
@@ -20,7 +22,7 @@ export default {
   valueOnce: "This value is shown once and will not be shown again. Copy it now.",
   valueUse:
     "Put it into the environment variable named by the checkout's Hub binding.",
-  dismissValue: "Hide the value",
+  dismissValue: "Done, remove the value from the page",
   listTitle: "Your tokens",
   empty: "You have no personal tokens yet.",
   loadFailed: "The tokens could not be loaded.",

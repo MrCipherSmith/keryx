@@ -45,6 +45,10 @@ export const tabs: Tab[] = [
 ];
 /** Pages reached from the person's settings menu, not from the sidebar list. */
 const menuTabs: Tab[] = ["tokens", "notifications"];
+/** True for a page of the signed-in person, not of a project: it needs nothing from the project list. */
+export function isPersonalTab(tab: Tab): boolean {
+  return menuTabs.includes(tab);
+}
 function read(): HubLocation {
   const p = new URLSearchParams(window.location.search);
   const candidate = p.get("view");

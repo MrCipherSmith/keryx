@@ -4,7 +4,6 @@ import { registerServiceWorker } from "../src/register-service-worker";
 const original = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
 const unhandled = vi.fn();
 const uncaught = vi.fn();
-process.on("unhandledRejection", unhandled);
 
 /** The page's load state as the module reads it; jsdom reports "complete" by the time a case runs. */
 const setReadyState = (state: DocumentReadyState) => Object.defineProperty(document, "readyState", { value: state, configurable: true });
@@ -15,16 +14,18 @@ const macrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 beforeEach(() => {
   unhandled.mockClear(); uncaught.mockClear();
   window.addEventListener("error", uncaught);
+  process.on("unhandledRejection", unhandled);
 });
 afterEach(() => {
   window.removeEventListener("error", uncaught);
+  process.off("unhandledRejection", unhandled);
   vi.restoreAllMocks();
   delete (document as unknown as Record<string, unknown>).readyState;
   if (original) Object.defineProperty(navigator, "serviceWorker", original);
   else delete (navigator as unknown as Record<string, unknown>).serviceWorker;
 });
 
-describe("service worker registration (AC8)", () => {
+describe("service worker registration", () => {
   it("does nothing and does not throw when the browser has no service worker support", () => {
     delete (navigator as unknown as Record<string, unknown>).serviceWorker;
     expect("serviceWorker" in navigator).toBe(false);

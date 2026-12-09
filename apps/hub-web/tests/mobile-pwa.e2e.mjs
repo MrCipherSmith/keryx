@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { PRESENCE_INTERVAL_MS } from "../src/features/push/presence-interval.ts";
 import {
   LIBRARY_ARCHIVE_LINES,
   LIBRARY_TEXT,
@@ -60,8 +61,6 @@ const ARCHIVE_PAGE = 200;
 /** The least width at which the project name in the header still tells projects apart. */
 const MIN_PROJECT_NAME = 60;
 const PROFILE = "remote-restricted";
-/** The page reports presence this often (PRESENCE_INTERVAL_MS in src/features/push/presence.ts). */
-const PRESENCE_INTERVAL = 20000;
 /** The fixed texts of the service worker template, by language and message type: what a notification may show. */
 const WORKER_TEXTS = (() => {
   const template = readFileSync(path.join(root, "apps/hub-web/public/sw.js"), "utf8");
@@ -77,11 +76,28 @@ const LONG_DOCUMENT = {
   title: "Reader layout document",
   content: "# Reader layout document\n\n" + Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of a document that is long enough to scroll its reader on a phone.`).join("\n\n") + "\n",
 };
+/** A browser close that never settles must not keep the fixture and the profile behind it from being released. */
+const CLOSE_MS = 30000;
+const withinMs = (work, ms, what) => {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1000} s`)), ms); });
+  return Promise.race([Promise.resolve(work), limit]).finally(() => clearTimeout(timer));
+};
 const options = parseOptions(process.argv.slice(2));
 // A directory of this run alone: a fixed name in the shared temporary directory could be another user's, or a link.
 const outDir = options.get("--out") ? path.resolve(options.get("--out")) : mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-"));
 const shotsDir = path.resolve(options.get("--shots") || path.join(outDir, "shots"));
 const cellIds = (options.get("--cells") || "en-375").split(",").filter(Boolean);
+/** Why a cell id cannot run, or null: checked for every id before the first fixture starts. */
+const cellProblem = (id) => {
+  const [lang, size] = id.split("-");
+  return Object.hasOwn(OPEN_NAVIGATION, lang) && viewports[size] ? null : `unknown cell ${id}: expected <en|ru>-<320|375|desktop>, for example en-375`;
+};
+const unknownCells = cellIds.map(cellProblem).filter(Boolean);
+if (unknownCells.length) {
+  console.error(unknownCells.join("\n"));
+  process.exit(2);
+}
 const library = loadBrowserLibrary();
 console.error(`evidence directory: ${outDir}`);
 
@@ -116,7 +132,8 @@ class StepFailure extends Error {}
 async function runCell(id) {
   const [lang, size] = id.split("-");
   const viewport = viewports[size];
-  if (!Object.hasOwn(OPEN_NAVIGATION, lang) || !viewport) throw new Error(`unknown cell ${id}: expected <en|ru>-<320|375|desktop>, for example en-375`);
+  const problem = cellProblem(id);
+  if (problem) throw new Error(problem);
   const narrow = size !== "desktop";
   const { remote: L, common: C, library: Lib, push: P } = await dictionaries(lang);
   const { PUSH_MESSAGE_TYPES, pushClickTarget, pushConfigPath, pushPresencePath, pushSubscriptionsPath } = await pushContract();
@@ -1080,9 +1097,9 @@ async function runCell(id) {
     await ui.click(view.getByRole("button", { name: L.chatBackToSessions }), L.chatBackToSessions);
     await until(() => new URL(view.url()).searchParams.get("shell"), (shell) => shell === null, 15000, "the live shell view closed");
     const reportsWhenLeft = presence.personal.length;
-    await view.waitForTimeout(PRESENCE_INTERVAL + 2000);
-    cell.measured.push.presence = { beforeLiveView: reportsBeforeLiveView, whileOpen: reportsWhenLeft - reportsBeforeLiveView, afterLeaving: presence.personal.length - reportsWhenLeft, waitedAfterLeaving: PRESENCE_INTERVAL + 2000, sharedSignIn: presence.shared.length };
-    expect(`after the live shell view closed, no presence is reported for longer than one interval (${PRESENCE_INTERVAL / 1000} s)`, presence.personal.length === reportsWhenLeft, cell.measured.push.presence);
+    await view.waitForTimeout(PRESENCE_INTERVAL_MS + 2000);
+    cell.measured.push.presence = { beforeLiveView: reportsBeforeLiveView, whileOpen: reportsWhenLeft - reportsBeforeLiveView, afterLeaving: presence.personal.length - reportsWhenLeft, waitedAfterLeaving: PRESENCE_INTERVAL_MS + 2000, sharedSignIn: presence.shared.length };
+    expect(`after the live shell view closed, no presence is reported for longer than one interval (${PRESENCE_INTERVAL_MS / 1000} s)`, presence.personal.length === reportsWhenLeft, cell.measured.push.presence);
     notProven("presence stops while the page is hidden", `the headless browser keeps every page visible (document.visibilityState is ${await view.evaluate(() => document.visibilityState)}; another tab in front or a minimised window does not change it); covered by tests/push-presence.case.tsx only`);
     notProven("presence from the view of a Hub-started session under a per-person sign-in", "neither fixture has a per-person sign-in together with a machine; covered by tests/push-presence.case.tsx only");
 
@@ -1129,10 +1146,10 @@ async function runCell(id) {
     // Each on its own: a browser that fails to close must not leave the fixture running or the profile, which holds
     // the session cookie, on disk.
     cell.notReleased = await releaseEach([
-      ["the browser context", async () => { await context?.close(); }],
+      ["the browser context", () => withinMs(context?.close(), CLOSE_MS, "closing the browser context")],
       ["the fixture", async () => { await fixture?.stop(); }],
       ["the browser profile", () => { if (profileDir) rmSync(profileDir, { recursive: true, force: true }); }],
-      ["the library browser context", async () => { await libraryContext?.close(); }],
+      ["the library browser context", () => withinMs(libraryContext?.close(), CLOSE_MS, "closing the library browser context")],
       ["the library fixture", async () => { await libraryFixture?.stop(); }],
       ["the library browser profile", () => { if (libraryProfileDir) rmSync(libraryProfileDir, { recursive: true, force: true }); }],
     ]);

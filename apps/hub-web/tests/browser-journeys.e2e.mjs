@@ -5,7 +5,7 @@
  *
  *   bun --no-env-file apps/hub-web/tests/browser-journeys.e2e.mjs [--cells=en-375,ru-375,en-desktop,ru-desktop] [--out=<json>]
  *
- * Browser: the Playwright library that ships with the locally installed Playwright MCP (override with KERYX_PLAYWRIGHT_MODULE)
+ * Browser: the Playwright library that ships with the locally installed Playwright MCP (override with KERYX_PLAYWRIGHT_MODULE; KERYX_PLAYWRIGHT_CHANNEL selects an installed browser)
  * and its cached headless Chromium. Nothing is installed. Each cell gets a fresh fixture and a fresh non-persistent browser
  * context; the synthetic operator session is obtained privately through the existing login endpoint from the fixture's
  * owner-only credential file, and no token, cookie or Authorization header is ever printed or written.
@@ -15,8 +15,8 @@
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
 import path from 'node:path';
+import {loadBrowserLibrary} from './browser-support.mjs';
 
 const root=path.resolve(import.meta.dirname,'../../..');
 const options=new Map(process.argv.slice(2).map(arg=>{const at=arg.indexOf('=');return at<0?[arg,'']:[arg.slice(0,at),arg.slice(at+1)];}));
@@ -24,8 +24,7 @@ const output=path.resolve(root,options.get('--out')||'output/hub-remote-sessions
 const shots=path.resolve(root,options.get('--shots')||'output/hub-remote-sessions/s4-browser');
 const cellIds=(options.get('--cells')||'en-375,ru-375,en-desktop,ru-desktop').split(',');
 const viewports={375:{width:375,height:812},desktop:{width:1366,height:900}};
-const playwrightModule=process.env.KERYX_PLAYWRIGHT_MODULE||'/opt/homebrew/lib/node_modules/@playwright/mcp/node_modules/playwright';
-const {chromium}=createRequire(import.meta.url)(playwrightModule);
+const {chromium,modulePath:playwrightModule,launchOptions}=loadBrowserLibrary();
 const bun=process.versions.bun?process.execPath:'bun';
 const gitEnv={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0'};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -283,7 +282,7 @@ async function runCell(browser,id){
 }
 
 const meta={startedAt:new Date().toISOString(),candidate:await candidate(),browser:null,cells:[]};
-const browser=await chromium.launch({headless:true});meta.browser={engine:'chromium',version:browser.version(),playwrightModule,headless:true};
+const browser=await chromium.launch(launchOptions);meta.browser={engine:'chromium',version:browser.version(),playwrightModule,headless:true};
 try{for(const id of cellIds){const cell=await runCell(browser,id);meta.cells.push(cell);console.log(JSON.stringify({cell:id,journeys:cell.journeys.map(j=>[j.journey,j.status,j.error??''])}));}}
 finally{await browser.close();}
 meta.endedAt=new Date().toISOString();meta.candidateAtEnd=await candidate();

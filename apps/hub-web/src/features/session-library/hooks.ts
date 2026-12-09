@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import type {
   ListSyncedSessionsResponse,
@@ -19,8 +19,10 @@ type ListPages = InfiniteData<ListSyncedSessionsResponse, string | undefined>;
  * Nothing reads the library again by itself when the connection returns, for two separate reasons.
  * This mode turns off the query library's own re-read on reconnection. And the library's keys
  * (`libraryKeys` in api.ts) do not start with `[scopeKey, projectId]`, so the project-wide re-read
- * that `useRemoteEvents` makes when its connection to the Hub comes back does not reach them. The
- * library reads again through Retry, the header Refresh, or a remount.
+ * that `useRemoteEvents` makes when its connection to the Hub comes back does not reach them. That
+ * order is chosen: the list and the archive are paged queries, and a paged query that is read again
+ * asks for every page it holds, one request after another. The library reads again through Retry,
+ * the header Refresh, or a remount.
  */
 const ATTEMPT_OFFLINE = { networkMode: "always" } as const;
 
@@ -92,6 +94,21 @@ export function useSyncedSession(projectId: string, sessionId: string) {
   };
 }
 
+/** The row of a session in the cached list, when the list holds it: what the page knows of it before its own read answers. */
+export function useListedSession(projectId: string, sessionId: string): SyncedSession | undefined {
+  const { scopeKey } = useHub();
+  const pages = useQueryClient().getQueryData<ListPages>(libraryKeys.list(scopeKey, projectId))?.pages;
+  return pages?.flatMap((page) => page.sessions).find((session) => session.id === sessionId);
+}
+
+/**
+ * How long loaded archive pages are shown without being read again. Lines are only appended within
+ * a generation, and a paged query that is read again asks for every loaded page in turn: with the
+ * application's 15 seconds, reopening a long session a moment later would re-read all of it. The
+ * session record is still read on every open, and the header Refresh reads everything.
+ */
+const ARCHIVE_STALE_MS = 5 * 60_000;
+
 /** The stored lines of a session, page by page from the first sequence number; never the whole archive at once. */
 export function useSessionArchive(projectId: string, sessionId: string) {
   const { scopeKey } = useHub();
@@ -101,6 +118,7 @@ export function useSessionArchive(projectId: string, sessionId: string) {
     ...ATTEMPT_OFFLINE,
     queryKey,
     queryFn: ({ pageParam, signal }) => readArchivePage(projectId, sessionId, pageParam, signal),
+    staleTime: ARCHIVE_STALE_MS,
     initialPageParam: 0,
     // A page that reports more but moved nowhere would be asked again forever.
     getNextPageParam: (last) => (last.hasMore && last.nextSeq > last.fromSeq ? last.nextSeq : undefined),
@@ -125,7 +143,11 @@ export function useLibraryCache(projectId: string) {
     client.setQueryData<ListPages>(listKey, (old) =>
       old ? { ...old, pages: old.pages.map((page) => ({ ...page, sessions: edit(page.sessions) })) } : old,
     );
-  /** The list is read again even while it is not on screen, so going back shows the Hub's state. */
+  /**
+   * The list is read again even while it is not on screen, so going back shows the Hub's state. Only
+   * for a request whose result the page does not know: a confirmed change is written into the cached
+   * rows as the Hub answered it, and reading the list again would ask for every loaded page.
+   */
   const rereadList = () => void client.invalidateQueries({ queryKey: listKey, refetchType: "all" });
   /**
    * Writes what the Hub confirmed for a session. A read of that session sent before the confirmation
@@ -143,13 +165,11 @@ export function useLibraryCache(projectId: string) {
     sessionChanged(session: SyncedSession) {
       confirmed(session.id, { state: "live", session });
       editList((sessions) => sessions.map((item) => (item.id === session.id ? session : item)));
-      rereadList();
     },
     sessionDeleted(sessionId: string, tombstone: SessionTombstone) {
       confirmed(sessionId, { state: "deleted", tombstone });
       client.removeQueries({ queryKey: libraryKeys.archive(scopeKey, projectId, sessionId) });
       editList((sessions) => sessions.filter((item) => item.id !== sessionId));
-      rereadList();
     },
     /** After the Hub's 404 for a session: nothing of it stays in the cache, its row of the list included. */
     sessionRefused(sessionId: string) {
@@ -176,42 +196,4 @@ export function useStickyError(error: unknown, succeeded: boolean) {
     else if (succeeded) setKept(null);
   }, [error, succeeded]);
   return error ?? (succeeded ? null : kept);
-}
-
-/**
- * Moves focus to a named element after the next render, for elements that mount or change with the
- * result of an action. With `within`, only while focus is still inside that area or lost to the page
- * body: a reply that lands later must not take focus from a control the person has moved to.
- *
- * A request lives for that one render. If the element is not on the page then, the request is
- * dropped: kept, it would fire whenever the element appeared later and take focus from wherever the
- * person had put it by then.
- */
-export function useFocusAfterRender() {
-  const elements = useRef(new Map<string, HTMLElement>());
-  const wanted = useRef<{ target: string; within?: string } | null>(null);
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const next = wanted.current;
-    if (!next) return;
-    wanted.current = null;
-    const element = elements.current.get(next.target);
-    if (!element) return;
-    if (next.within) {
-      const active = document.activeElement;
-      const area = elements.current.get(next.within);
-      if (active && active !== document.body && !area?.contains(active)) return;
-    }
-    element.focus();
-  });
-  return {
-    focus(target: string, within?: string) {
-      wanted.current = { target, within };
-      setTick((tick) => tick + 1);
-    },
-    register: (target: string) => (element: HTMLElement | null) => {
-      if (element) elements.current.set(target, element);
-      else elements.current.delete(target);
-    },
-  };
 }

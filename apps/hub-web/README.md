@@ -23,13 +23,15 @@ bun scripts/build-hub-web.ts --check
 
 When changing production inputs, build before the freshness check. `check:hub-web` runs this package's TypeScript, ESLint and Vitest checks and then checks the embedded artifact. Tests use the `.case.ts` / `.case.tsx` suffix so root Bun tests do not execute them without the app DOM runner.
 
+No CI workflow runs `check:hub-web`: the Vitest cases of this package are proven by a local run, and a green CI says nothing about them. The same holds for the browser scripts below. Run `bun run check:hub-web` before a change of this package is merged.
+
 The build embeds exact generated HTML, hashed JavaScript/CSS chunks, favicon, web manifest, PNG install icons (embedded base64, with an `encoding` field) and the service worker in `src/hub/web-assets.generated.ts`. The worker source is the template `public/sw.js`; the build writes the final `/sw.js` from it last, with the shell (every other embedded path, each with the SHA-256 of the bytes the Hub serves there) and a cache name derived from those pairs, so a changed path or a changed content changes the script and the cache name. The template must hold each of its two placeholders exactly once, and the build refuses an asset under a path prefix the worker never answers (`/hub/`, `/api`, `/mcp`, `/healthz`). At install the worker fetches every shell path without the HTTP cache and stores the answers only when each one is the page's own direct successful answer and its bytes have the digest of this build; any other content, such as the sign-in page of an access proxy or a body rewritten on the way, refuses the whole install and the application keeps working without a worker. A deployment that rewrites the served HTML, scripts or styles in transit therefore gets no installed worker. The worker answers only same-origin GETs of its shell paths, writes a cache only at install and never touches API, MCP, health or WebSocket traffic. Page loads take the network first and fall back to the cached page only when the network fails. It is registered by `src/register-service-worker.ts` in production builds only, after the page has loaded. The page links the manifest with `crossorigin="use-credentials"`, so the browser sends the session of an access proxy when it fetches it. Keep that generated module with its source change. `web.ts` is only a facade. No frontend dependency installation is required to run an extracted server archive, standalone binary or the runtime Docker image. The source package includes frontend inputs and lockfile for regeneration.
 
 `--check` verifies a deterministic source/configuration/lockfile digest and asset content digests. Root build and source packaging refuse stale assets. Runtime assets use exact allowlisted paths; query parameters implement reloadable navigation without a server catch-all route. Production builds contain no source maps or data-URL assets and retain the existing CSP.
 
 ## Browser test of the installable application at phone width
 
-`tests/mobile-pwa.e2e.mjs` drives a real browser against the embedded build and the deterministic two-process serve fixture (a Hub and a machine started as their own process). It is a Bun script, not a Vitest case, and `check:hub-web` does not run it.
+`tests/mobile-pwa.e2e.mjs` drives a real browser against the embedded build and the deterministic two-process serve fixture (a Hub and a machine started as their own process). It is a Bun script, not a Vitest case, and neither `check:hub-web` nor any CI workflow runs it: it is run by hand, and what it proves holds for the commit it was run at.
 
 ```sh
 bun run build:hub-web
@@ -75,7 +77,9 @@ The project tab `library` ("Session library", after "Sessions") reads the synced
 - The list loads 50 sessions at a time and a transcript 200 lines at a time, each with a "Show more" control. A line of an unknown shape is shown as folded JSON text, never dropped.
 - Tests: `tests/session-library.case.tsx` (list, open session, owner controls, failure and race states), `tests/session-library-transcript.case.tsx` (line shapes and paging) and `tests/session-library-storage.case.tsx` (no browser store is touched), with the fake Hub in `tests/session-library-support.tsx`. The Hub side of the same behaviour, through the browser path, is `src/hub/session-sync/web-library.http.test.ts`, and the sentences of the data access panel are pinned in `src/hub/data-access-statement.test.ts`.
 
-Not part of this page: continuing or restoring a session, a link from a live shell to its stored copy (the live-shell summary carries no session identifier), and the `keryx hub status` statement of who can read synced history.
+- A live shell whose session has a stored copy links to it from the live shell view, not from this page: the Hub adds `syncedSessionId` to the live-shell summary only for a reader who may see the stored session, and the view then shows "Open in session library", which opens `?project=<id>&view=library&synced=<id>`. The code is `src/features/remote/live-shells.tsx`, the tests are in `tests/live-shells.case.tsx`.
+
+Not part of this page: continuing or restoring a session, and the `keryx hub status` statement of who can read synced history.
 
 ## Workspace presentation
 

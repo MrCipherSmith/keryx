@@ -8,7 +8,8 @@ export default {
   sharedSignIn:
     "You are signed in with a shared token, so you see only sessions shared with the project. Your own sessions need a per-person sign-in.",
   listTitle: "Synced sessions",
-  empty: "No synced sessions are visible to you in this project yet.",
+  empty:
+    "No synced sessions are visible to you in this project yet. A session gets here from a Keryx checkout of this project: turn sync on there with `keryx hub session-sync manual` or `auto`, then send a session with `keryx sessions sync`.",
   loadFailed: "The sessions could not be loaded.",
   moreFailed: "More sessions could not be loaded.",
   showMore: "Show more",

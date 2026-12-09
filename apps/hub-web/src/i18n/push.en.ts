@@ -21,7 +21,7 @@ export default {
   roleReceivesNone:
     "Your role on this Hub receives no notifications, so there is nothing to enable on this device.",
   noWorker:
-    "The application's background worker is not installed in this browser, so notifications cannot be enabled here.",
+    "The application's background worker is not installed in this browser, so notifications cannot be enabled here. Reload the page: the worker installs after the page has loaded, and this page notices when it is ready. If this message stays, the browser or its mode (a private window, for example) does not allow the worker.",
   unknown:
     "Whether notifications are on for this device is not known: the list of your devices could not be loaded.",
   recheck: "Check this device again",
