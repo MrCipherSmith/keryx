@@ -25,7 +25,7 @@ Failure handling is durable rather than in-memory. Inbound and outbound entries 
 
 ## Key concepts
 
-- **Session record** (`RemoteSessionRecord`): the name, the session id, the project, the chat and topic ids, a `live` or `unavailable` status, the last heartbeat and a `closing` flag. Records are keyed by `nameKey(name)`.
+- **Session record** (`RemoteSessionRecord`): the name, the session id, the project, the chat and topic ids, a `live` or `unavailable` status, the last heartbeat, a `closing` flag, and the session's Team Hub link (`hubLink`) when the shell reported one. The link is checked with `parseHubLink` (`protocol.ts`) and dropped on load when it is not valid; it is kept on disk so a restarted serve does not announce it again. Records are keyed by `nameKey(name)`.
 - **Topic**: a forum topic in the configured group that holds one session's conversation. **Service topics** (such as "Intake" and the digest) belong to keryx itself and are kept apart in `ServiceTopics`, away from the session registry.
 - **Two acknowledgements.** The poller confirms a batch to Telegram only after `receive` has persisted it and recorded its update ids (`PollerState`). Separately, the shell confirms each line it has finished with, and that is what removes it from the inbound queue. Telegram's offset and the shell's acknowledgement are never the same step.
 - **Allowlist.** Only the user ids in `allowedUserIds` may speak in a topic. Any other sender is recorded in `RejectedJournal` and dropped, and the event carries the id, never the message text.

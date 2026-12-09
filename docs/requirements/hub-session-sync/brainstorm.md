@@ -1,7 +1,7 @@
 # Hub session sync, shared metaproject and phone client — decisions and evidence
-Version: 0.2.0
+Version: 0.3.0
 
-Status: draft. Records the 2026-12-06/07 research round and owner decisions.
+Status: decisions settled. Records the 2026-12-06/07 research round, owner decisions D-1 to D-18, and the four decisions of 2026-12-09.
 
 ## Owner decisions
 
@@ -25,6 +25,22 @@ Status: draft. Records the 2026-12-06/07 research round and owner decisions.
 | D-16 | Only interactive shell and desktop sessions sync; unattended, scheduled and external-agent runs never. | 2026-12-07 |
 | D-17 | Implementation starts. Each phase lands as its own pull request into the package branch; the package pull request to the main line is reviewed as a whole at the end. | 2026-12-07 |
 | D-18 | Imported `rule` and `skill` documents are served to every checkout of the project as soon as they are imported, marked `unreviewed`. Nothing installs or executes them; any future installer accepts only documents a person has approved. Serving only after approval, and human-only import, were considered and not taken. | 2026-12-07 |
+
+## Owner decisions of 2026-12-09
+
+Taken during the first review round of the package pull request.
+
+| ID | Decision | Date |
+|---|---|---|
+| D-19 | `/rewind` to the first turn of a session restored from the Hub keeps the note that says where the session was restored from. | 2026-12-09 |
+| D-20 | Only the author of a live-shared session may control it from the Hub: claim its lease, send it a message and answer its approval requests. Other operators of the project read only. | 2026-12-09 |
+| D-21 | A session restored from the Hub whose recorded model or provider is not configured on this machine starts on this machine's default model and shows a line that says so. | 2026-12-09 |
+| D-22 | The author of a live shell that names no stored session is the person who paired the machine. A machine paired before this rule is read only from the Hub until it is paired again; never "any operator". | 2026-12-09 |
+
+Two behaviours were also kept as they are: messages of a managed child agent in
+the parent's history are uploaded with the parent session, and a Hub message to
+a live shell resets the managed child's automatic wake counter as terminal input
+does.
 
 ## Open decisions
 

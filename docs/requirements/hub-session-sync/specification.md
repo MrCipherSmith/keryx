@@ -1,9 +1,10 @@
 # Hub session sync, shared metaproject and phone client — specification
-Version: 0.3.4
+Version: 0.3.5
 
-Status: spec ready; implementation started 2026-12-07. Every surface below is
-planned until the phase that delivers it is merged. Statements about
-current behaviour cite the source path they were read from.
+Status: every phase is merged into the package branch `docs/hub-session-sync`
+(pull requests 1383 to 1407, then review fixes 1417 to 1423); nothing is
+released and nothing is merged into `main`. Statements about current behaviour
+cite the source path they were read from.
 
 ## 1. Identity
 
@@ -98,7 +99,11 @@ From `context.jsonl` and `archive.jsonl`:
 - with `spillPath` removed and the line marked as having withheld output.
 
 From `summary.json`, only: title, created and updated times, provider, model,
-message counts, compaction count and parent session identifier. The project
+message counts, compaction count, parent session identifier and, for a session
+restored from the Hub, `restoredFrom` (the Hub session identifier, generation
+and `seq` of its origin; see "Chain of origin" in section 7.3). A provider or
+model that is not shaped like a name, or in which a credential detector finds a
+secret, is sent as `[withheld]`. The project
 key and the remote-control record (Telegram topic name and intervals) are not
 uploaded.
 
@@ -281,13 +286,14 @@ they do not change a requirement or an acceptance criterion in section 11.
   successful upload removes the outbox entry, so the session is `synced`; a turn
   that was queued while the upload ran leaves it `pending`. A failure that can
   be retried (no usable answer from the Hub, a 5xx, `hub-busy`, `hub-stopping`,
-  another process uploading the same session, or counters that kept changing
-  during one upload) makes it `retrying`, with a delay that starts at 5 seconds,
+  or counters that kept changing during one upload) makes it `retrying`, with a delay that starts at 5 seconds,
   doubles and is capped at 15 minutes, shortened by up to a quarter at random.
   After 5 failed attempts it is `failing`, and a failure that cannot be retried
   or a session whose files cannot be read is `failing` at once; in both the
   entry stays, with the last error, and is tried again at the capped interval
-  and by the command.
+  and by the command. A session that another process is uploading is not a
+  failed attempt: its entry is left as it is, and the sender looks at it again
+  after 15 seconds (`BUSY_RETRY_MS` in `src/session/sync/sender.ts`).
 - Blocked. A refusal a person has to resolve makes the session `blocked` and is
   not a stop: no token in the environment, a rejected token (`unauthorized`),
   a shared or agent token (`personal-identity-required`, read from `canOwn` in
@@ -401,9 +407,8 @@ they do not change a requirement or an acceptance criterion in section 11.
 ### 7.2 Delivery state, phase P4b
 
 Delivery state: phase P4b implements the last row of the table in section 7, the
-session library of the Hub web application, in a pull request into the package
-branch. It is not merged and not released; until it is, the rule in the header
-applies. It changes nothing on the Hub: the page reads and writes through the
+session library of the Hub web application. It is merged into the package
+branch (pull request 1397, merge commit effb7f634) and not released. It changes nothing on the Hub: the page reads and writes through the
 routes of [protocol.md](protocol.md), and the Hub tests of this phase only prove
 through the browser path (session cookie, Hub origin) what the page relies on
 (`src/hub/session-sync/web-library.http.test.ts`). The source is
@@ -474,9 +479,9 @@ What P4b did not deliver.
 
 Delivery state: phase P3 implements restore (sections 5.4 and 5.5), the commands
 `list --hub`, `pull`, `share` and `forget` of section 7, the "From Hub" picker
-group and the `keryx hub status` sentence of section 6 and AC-26, in a pull
-request into the package branch. It is not merged and not released; until it is,
-the rule in the header applies. These notes describe the code; they do not
+group and the `keryx hub status` sentence of section 6 and AC-26. It is merged
+into the package branch (pull request 1407, merge commit 9fbea44d6) and not
+released. These notes describe the code; they do not
 change a requirement or an acceptance criterion in section 11.
 
 What is delivered, and where it lives.
@@ -674,8 +679,10 @@ Known limits.
   the lines it collapses.
 - The request size is measured from the unconverted history while the converted
   one is sent.
-- Rewinding the first turn after a restore in the agent server removes the
-  origin note, and it is not given again.
+- Fixed after review (D-19): the rewind point of the first turn is recorded
+  behind the origin note, so `/rewind` to that turn keeps the note in the
+  shells and in the agent server (`src/commands/rewindable-turn.ts`,
+  `src/tui/tui-shell.ts`, `src/acp/restore-origin-note-rewind.server.test.ts`).
 - A restore into a checkout that is not connected to the Hub is refused.
 - A Hub session that was already restored into this checkout is not recognised
   as such in the shells: its row stays in the group and choosing it again makes
@@ -734,10 +741,9 @@ Known limits.
 
 ## 8. Shared metaproject kinds
 
-Delivery state: phase P7 implements this section in a pull request into the
-package branch. It is not merged and not released; until it is, the rule in the
-header applies and this section describes planned behaviour. The source paths
-below are where the pull request puts it.
+Delivery state: phase P7 implements this section. It is merged into the package
+branch (pull request 1384, merge commit f9ddc2c38) and not released. The source
+paths below are where it lives.
 
 ### 8.1 Kinds and checkout roots
 
@@ -845,7 +851,8 @@ than an overwrite (`src/hub/connector.ts` `importDocuments`).
   a rule or a wiki page can be flagged; such a document is withheld until the
   text is changed. A secret in a form no detector recognises is not caught.
 - The scan needs the full Keryx installation. The standalone Team Hub client
-  package ships `src/hub` alone, without the security module: there `import`
+  package ships `src/hub` and the few modules it imports (listed in
+  `scripts/package-team-hub.ts`), without the security module: there `import`
   is refused before any document is read, and it is absent from that client's
   help (`src/hub/client-command.ts`, `src/hub/client-main.ts`).
 
@@ -913,8 +920,8 @@ them from the cache must require `approval` to be `accepted`.
 - Answering an approval always happens inside the authenticated application,
   never from a notification action.
 
-Delivery state: phase P5 implements this section in a pull request into the
-package branch. It is not merged and not released. The wire contract is in
+Delivery state: phase P5 implements this section. It is merged into the package
+branch (pull request 1406, merge commit 05f6b6386) and not released. The wire contract is in
 [protocol.md](protocol.md), section "Push notifications". The requirements above
 and AC-21 to AC-23 are unchanged. The decisions below fill what the section left
 open; they describe what P5 does.
@@ -966,7 +973,8 @@ open; they describe what P5 does.
 - Presence in a Hub page. The page reports presence only while a session view is
   mounted and the document is visible: at once, then every 20 seconds, and again
   when the document becomes visible. The Hub keeps it in memory, at most 20 marks
-  for each person (beyond that the person's oldest mark is dropped). A presence
+  for each person (beyond that the person's oldest mark is dropped) and at most
+  10,000 marks in all (beyond that the oldest mark of anyone is dropped). A presence
   project id and session id are strings of 1 to 200 characters, the Hub does not
   check that the session exists, and a reviewer may report presence.
 - Window. The hold-back window is 60 seconds by default
@@ -1059,8 +1067,8 @@ installation and the live deployment's edge has no WebSocket upgrade.
   a Hub session identifier include a link to that session in the Hub web
   application. Telegram behaviour is otherwise unchanged.
 
-Delivery state: phase P6b implements the second item in a pull request into the
-package branch; it is not merged and not released. It delivers AC-25 and proves
+Delivery state: phase P6b implements the second item. It is merged into the
+package branch (pull request 1403, merge commit 8b59cdda0) and not released. It delivers AC-25 and proves
 AC-32. What was built:
 
 - Live share and stored session (AC-32). A live share reports the Hub session
@@ -1155,10 +1163,10 @@ only), no real device was used, the native desktop application was not driven,
 the "Open in session library" control was not run in a browser, and the
 end-to-end case with an interactive shell process against a deployed Hub was
 not run (the joined test drives the same clients in the test process). The host
-of a reported link is not restricted: the serve does not know the Hub address,
-so a holder of the shell token can have the serve post a library-shaped address
-on another host under the fixed label; such a holder can already post any link
-in a reply. Whether to bind the link to a configured Hub host is left open. Known
+of a reported link is not restricted: the serve does not know the Hub address.
+The topic therefore shows the host after the label (`[Open on the Hub](<address>)
+(→ <host>)`, `hubLinkLine` in `src/remote/hub.ts`), so a reader sees where the
+link leads. A holder of the shell token can already post any link in a reply. Known
 limits of the Telegram link: a Hub addressed by an IPv6 literal gets none, and
 so does a Hub whose host name embeds an address or a long run of digits (for
 example a wildcard-DNS name built from an address), because the redactor would

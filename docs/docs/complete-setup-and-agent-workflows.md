@@ -770,6 +770,10 @@ Operator guide: [Shared Agent Context](guides/shared-agent-context.md).
 | `keryx sessions fork <id> [--title "<t>"]` | Branch a conversation into a new session with its ancestry recorded. |
 | `keryx sessions export <id>` | Export a transcript as Markdown. |
 | `keryx sessions sync [<id>] [--json]` | Send session history to the Team Hub now; needs `keryx hub session-sync manual` or `auto` on the checkout. |
+| `keryx sessions list --hub [--json]` | List the sessions stored on the Team Hub that you may read. |
+| `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]` | Restore a Hub session as a new local session. |
+| `keryx sessions share <id> --project \| --private [--json]` | Set who can read a session you own on the Hub. |
+| `keryx sessions forget <id> [--yes] [--json]` | Delete the Hub copy of a session you own; the local session stays. See the [session sync guide](guides/team-hub-session-sync.md). |
 | `keryx harness run --provider <p> --model <m> [--record <path>] "<prompt>"` | One prompt through the run loop, non-interactively. |
 | `keryx harness exec [containment flags] -- <path> [args...]` | Run a subprocess under the OS sandbox. |
 | `keryx harness extension --spec <path>` / `wave --spec <path>` | Run a declared extension, or a bounded multi-agent wave. |

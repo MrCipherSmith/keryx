@@ -18,9 +18,9 @@
     }
   ],
   "artifacts": [
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2/mobile-pwa-evidence.json", "kind": "report", "exists": true, "summary": "Evidence of the four-cell run against the rebuilt bundle: every assertion with its measurement" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2/run.log", "kind": "custom", "exists": true, "summary": "Output of the run, last line exit=0" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser-2/shots", "kind": "custom", "exists": true, "summary": "Screenshots of the run, the library-offline and library-online-again screens included" }
+    { "path": "<scratchpad>/p4b-browser-2/mobile-pwa-evidence.json", "kind": "report", "exists": true, "summary": "Evidence of the four-cell run against the rebuilt bundle: every assertion with its measurement" },
+    { "path": "<scratchpad>/p4b-browser-2/run.log", "kind": "custom", "exists": true, "summary": "Output of the run, last line exit=0" },
+    { "path": "<scratchpad>/p4b-browser-2/shots", "kind": "custom", "exists": true, "summary": "Screenshots of the run, the library-offline and library-online-again screens included" }
   ],
   "changed_files": [
     { "path": "apps/hub-web/src/features/session-library/hooks.ts", "change": "ATTEMPT_OFFLINE = { networkMode: \"always\" } spread into useSyncedSessionList, useSyncedSession and useSessionArchive, with a comment that says why" },
