@@ -163,6 +163,10 @@ test("the send keys are the Send button's tooltip, and the row keeps its text fo
   await act(() => ref.current!.setText("typed before the session closed"));
   await act(() => root.render(createElement(Composer, { ...props("hint", ref), disabledReason: "This session is closed." })));
   expect(host.querySelector(".composer-hint")?.textContent).toBe("This session is closed.");
+  // The reason stands in for the spacer and has no width of its own, so it cannot push the send button down a line.
+  expect(host.querySelector(".composer-bar .grow")).toBeNull();
+  const css = ((await import("../styles.css", { with: { type: "text" } })) as unknown as { default: string }).default;
+  expect(css.slice(css.indexOf(".composer-hint {"), css.indexOf("}", css.indexOf(".composer-hint {")))).toMatch(/flex:\s*1 1 0/);
   await act(() => root.render(null));
 });
 
