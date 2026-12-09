@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { Control, FrameOf } from "../../remote-control/protocol";
 import type { LiveShellReply, LiveShellUpdate } from "../../remote-control/live-shell";
-import { admittedSession, appliedController, publishCapabilities, success, type Fixture } from "../remote-v2/fixture.test-support";
+import { admittedSession, appliedController, connectMachine, enrollMachine, publishCapabilities, success, type Fixture } from "../remote-v2/fixture.test-support";
 import { createSyncHarness, origin as hubOrigin, type Person, type SyncHarness } from "../session-sync/hub-harness.test-support";
 import { serveHub, type HubServerConfig } from "../server";
 import type { PushLocale, PushMessageType, PushNotice } from "./contract";
@@ -16,8 +16,6 @@ import { decryptJson, registerDevice, type FakeSubscription, type PushFetchStub,
  * The object has the shape of the remote-control network fixture, so its
  * session helpers (`admittedSession`, `appliedController`) work on it unchanged.
  */
-
-const NativeWebSocket = WebSocket as unknown as { new (url: string, options: Bun.WebSocketOptions): WebSocket };
 
 /** Recognisable texts planted in everything a push must never carry. */
 export const PLANTED = {
@@ -82,42 +80,9 @@ export async function createMachineHub(options: MachineHubOptions): Promise<Mach
   const cookie = owner.cookie;
   const project = await success<{ id: string; version: number }>(await call("/hub/v1/projects", { method: "POST", cookie, body: { name: "Push trigger tests" } }));
 
-  const enroll: Fixture["enroll"] = async (projects = [project.id]) => {
-    const pairing = await success<{ pairingId: string; code: string; expiresAt: string }>(await call("/hub/v2/machines/pairings", { method: "POST", cookie, body: { displayName: PLANTED.machine, projectIds: projects } }));
-    const machine = await success<{ machineId: string; secret: string }>(await call("/hub/v2/machines/enroll", { method: "POST", body: { code: pairing.code, agentVersion: "test-v2", ledgerId: "ledger-1" } }));
-    return { ...machine, pairing };
-  };
-  // The machine peer of the remote-control fixture, pointed at this Hub's socket.
-  const connect: Fixture["connect"] = async (machine) => {
-    const socket = new NativeWebSocket(`ws://127.0.0.1:${server.port}/hub/v2/machines/socket`, { protocols: ["keryx.hub.machine.v2"], headers: { Authorization: `Bearer ${machine.secret}` } });
-    sockets.push(socket);
-    const pending: { type: string; resolve: (frame: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> }[] = [];
-    const frames: Record<string, unknown>[] = [];
-    socket.addEventListener("message", (event) => {
-      const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
-      const index = pending.findIndex((waiter) => waiter.type === frame.type);
-      if (index < 0) { frames.push(frame); return; }
-      const waiter = pending.splice(index, 1)[0]!; // Present: the index was just found.
-      clearTimeout(waiter.timer);
-      waiter.resolve(frame);
-    });
-    const next = (type: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
-      const index = frames.findIndex((frame) => frame.type === type);
-      if (index >= 0) { resolve(frames.splice(index, 1)[0]!); return; } // Present: the index was just found.
-      const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 1500);
-      pending.push({ type, resolve, timer });
-    });
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("error", () => reject(new Error("Machine upgrade failed")), { once: true });
-    });
-    let epoch = 0;
-    const send = (type: string, payload: unknown) => socket.send(JSON.stringify({ v: 2, type, messageId: randomUUID(), epoch, payload }));
-    send("hello", { machineId: machine.machineId, ledgerId: "ledger-1", daemonId: "daemon-1", agentVersion: "test-v2", capabilities: ["keryx-native-v1"], lastHubSequence: 0, runCursors: [], sessionCursors: [] });
-    const welcome = await next("welcome");
-    epoch = welcome.epoch as number;
-    return { socket, next, send, epoch, pendingFrames() { return [...frames]; } };
-  };
+  // The enrolment and the machine peer are the remote-control fixture's own, pointed at this Hub.
+  const enroll: Fixture["enroll"] = (projects = [project.id]) => enrollMachine(call, cookie, projects, PLANTED.machine);
+  const connect: Fixture["connect"] = (machine) => connectMachine(`ws://127.0.0.1:${server.port}/hub/v2/machines/socket`, machine, sockets);
 
   return {
     h, owner, signIn, dataDir: h.config.dataDir, server, origin: hubOrigin, cookie, project, call, enroll, connect,

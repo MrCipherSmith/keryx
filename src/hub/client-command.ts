@@ -29,9 +29,11 @@ const SESSION_SYNC_USAGE = "Usage: keryx hub session-sync [off|manual|auto]";
 const SESSION_SYNC_MODES: readonly SessionSyncMode[] = ["off", "manual", "auto"];
 /**
  * The checkout root session sync is scoped to: the nearest ancestor holding a `.git` entry (directory or file), else the directory
- * itself. Mirrors `resolveProjectRoot` in `src/session/paths.ts`, which the session sender uses; `src/hub` imports nothing from there.
+ * itself. Mirrors `resolveProjectRoot` in `src/session/paths.ts`, which the session sender uses; `src/hub` imports nothing from
+ * there, because the Team Hub package ships `src/hub` alone. `client-command.test.ts` runs both over the same directories, so a
+ * change to one that the other does not follow fails there.
  */
-function checkoutRoot(cwd: string): string {
+export function checkoutRoot(cwd: string): string {
     const start = resolve(cwd);
     for (let dir = start; ; dir = dirname(dir)) {
         if (existsSync(join(dir, ".git")))

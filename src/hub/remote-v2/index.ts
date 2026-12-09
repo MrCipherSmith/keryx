@@ -11,7 +11,7 @@ import { executionBinding } from "./execution";
 import { drainSessionQueue } from "./queue";
 import { createRemoteReader } from "./read-model";
 import { createSessionOperations } from "./session-operations";
-import { createLiveShells, type LiveShellObserver } from "./live-shells";
+import { createLiveShells, liveShellTurnOriginHeader, type LiveShellObserver } from "./live-shells";
 import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader } from "../../remote-control/live-shell";
 import { randomBytes } from "node:crypto";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
@@ -142,6 +142,7 @@ export function createRemoteControl(ports: RemotePorts) {
         response.headers.set(liveShellContextHeader, "1");
         response.headers.set(liveShellStreamHeader, "1");
         response.headers.set(liveShellSyncedHeader, "1");
+        response.headers.set(liveShellTurnOriginHeader, "1");
         return response;
       }
       return machineHttp(request,p,write ? await body(request) : undefined,m);
