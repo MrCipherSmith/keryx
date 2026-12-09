@@ -11,6 +11,7 @@ import { reviewIsArchived } from "./ReviewLifecycle";
 import type { reviewPublish } from "./ReviewPublishDialog";
 import { ReviewRunDialog, ReviewRunHistory } from "./ReviewRunDialog";
 import type { ReviewLifecycleCommand } from "./ReviewLifecycle";
+import { ReviewFindingsLedger } from "./ReviewFindingsLedger";
 import { runActive, sameRange, useReviewRuns, type RunObserver } from "./useReviewRuns";
 import { runFinished } from "../../../../src/review/board-badges";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
@@ -269,6 +270,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       ...(planRun.reviewerProgress && { assignmentProgress: planRun.reviewerProgress }),
       ...(planRunIsCurrent && questions.length > 0 && { operatorStep: planRun.reason || "Reply to the requested review context." }),
     }} />}
+    {local.ledger && <ReviewFindingsLedger ledger={local.ledger} />}
     {children}
     {sessionReview && !sessionRun ? sessionReview.result : <ReviewRuns headingRef={latestHeading} attempt={sessionRun} savedResult={savedResult} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
       onCancel={id => void local.request({ kind: "cancel", id })}

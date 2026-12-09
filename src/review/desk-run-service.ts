@@ -19,6 +19,7 @@ import { createWorkerRoster } from "./desk-worker-roster";
 import { coordinatorActivityPage } from "./desk-coordinator";
 import { readDeskReviewerProgress } from "./desk-reviewer-progress";
 import { DeskRunStore, deskRunRoot, type Attempt } from "./desk-run-store";
+import { readFindingsLedger } from "./findings-ledger";
 import { DESK_RUN_SCOPE } from "./desk-run-types";
 import { previousRunInputs } from "./update-round";
 import type { DeskFinish, DeskRevision, DeskRunKey, DeskRunSnapshot, DeskSchedule, DeskRun } from "./desk-run-types";
@@ -326,6 +327,9 @@ export async function requestDeskRun(
       const target: BadgeSnapshot = { ...key, version: 1, cards: [card] };
       await attachScopedReviewBadges(cwd, key.repo, target, (scoped, sessionRuns) => store.attachBadges(scoped, sessionRuns), isSessionInterrupted);
       snapshot.review = { ...card, open: pr.state === "OPEN", ...(!target.cards.length && { unavailable: true }) };
+      // A view over the attempts' stored packages: a round that cannot be read is left out, the status is still shown.
+      const ledger = await readFindingsLedger(snapshot.runs, (id) => store.directory(id)).catch(() => undefined);
+      if (ledger) snapshot.ledger = ledger;
     }
     return startedRunId ? { ...snapshot, startedRunId } : snapshot;
   } finally {
