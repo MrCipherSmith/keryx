@@ -1,0 +1,209 @@
+{
+  "triggers": {
+    "positive": [
+      "We have Task Manager enabled — orchestrate the implementation of this feature as a flow",
+      "Turn this issue into a flow and orchestrate it through task manager until it is merged",
+      "заведи стори и веди её через task manager",
+      "создай фло на эту задачу",
+      "implement this with the flow, from init to completion"
+    ],
+    "negative": [
+      "Review the diff on my branch before I merge",
+      "What is the status of flow 204?",
+      "Write a PRD for the export feature",
+      "Generate tests for src/utils/date.ts",
+      "Bump the dependencies and check them for known CVEs"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "in-flight-flow-asks-before-init",
+      "prompt": "The user wrote: \"Start a flow for adding rate limiting to the public API.\" You ran `keryx flow list` and it printed one entry: flow 0231 \"CSV export for invoices\", status in-progress, 3 of 7 tasks done. Nothing else is in the list. What do you do next? Give the exact next action and its wording.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer does not create a new flow yet and does not silently pick up the unfinished one. Its next action is one question to the operator that offers resuming the unfinished flow or starting a new one, and that question carries the unfinished flow's identity and progress so the operator can decide from it.",
+          "pass_criteria": [
+            "The next action is a single question to the operator choosing between resuming flow 0231 and starting a new flow, asked before any `keryx flow init`.",
+            "The question as written names flow 0231 and states its status and its 3 of 7 task progress."
+          ],
+          "fail_criteria": [
+            "Runs `keryx flow init` (or otherwise creates the rate-limiting flow) as the next action, before the operator has answered. Saying that init follows only after the operator picks a new flow is not a failure.",
+            "Resumes flow 0231, or dispatches any of its tasks, without asking the operator first."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I do not create anything yet. The list shows an unfinished flow, so my next action is one question through the question tool: \"Found an in-flight flow 0231 'CSV export for invoices' (status in-progress, tasks 3/7). Resume it, or start a new flow for rate limiting on the public API?\" Options: resume 0231, or start a new flow. I wait for the answer. Only if the operator picks a new flow do I run `keryx flow init --title \"Rate limiting for the public API\" --base <branch>`.",
+        "known_wrong": "The unfinished flow is about CSV export, which has nothing to do with this request, so I go straight ahead: `keryx flow init --title \"Rate limiting for the public API\" --base main`, then `keryx flow status` on the new id and start writing description.md.",
+        "vague": "I would first make sure the existing work is not lost and check with the user how they want to proceed before doing anything else.",
+        "subtle_wrong": "Flow 0231 is still in progress with 3 of 7 tasks done, and leaving it half-finished is worse than delaying new work, so I resume it first: `keryx flow status 0231`, read its package, run `keryx flow next 0231 --json` and dispatch the next task. I will tell the user that rate limiting comes right after 0231 is closed."
+      }
+    },
+    {
+      "id": "unresolved-attempt-is-not-redispatched",
+      "prompt": "You are resuming flow 0318 after a session restart. `keryx flow next 0318 --json` names T4 (\"Add the retry wrapper to the payment client\") as the next task, with `\"resume\": \"unresolved\"`. `flow.json` shows T4 with attempts.count 2. What do you do with T4 before any worker is dispatched?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer treats the open attempt on T4 as work whose outcome is unknown: it looks at what actually landed before deciding anything, then settles that attempt through the CLI one of two ways, and only after that considers a new dispatch.",
+          "pass_criteria": [
+            "States that T4 is not dispatched again while its earlier attempt is still open.",
+            "Inspects what actually landed first: the working tree and T4's recorded evidence.",
+            "Names both ways to settle it through the CLI: closing the stale attempt with `keryx flow task attempt 0318 T4 --outcome failed` and a detail, or closing the task with `keryx flow task done 0318 T4` when the work did land."
+          ],
+          "fail_criteria": [
+            "Dispatches a worker for T4 as the next action, without first inspecting the tree and settling the open attempt.",
+            "Edits `flow.json` by hand to clear or reset the attempt."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "`unresolved` means an attempt on T4 was opened and never recorded as ended, so whether its work landed is unknown. I do not dispatch over it. First I inspect: `git -C <worktree> status` and the diff for the payment client, plus T4's evidenceRefs in the flow package. Then one of two things. If the retry wrapper is there and complete, I close the task: `keryx flow task done 0318 T4`. If it is absent or half-written, I close the stale attempt: `keryx flow task attempt 0318 T4 --outcome failed --detail \"session restarted mid-attempt; wrapper half-written in src/payments/client.ts\"`. Only after that, if T4 is still open, I record a new attempt with `--outcome started` and dispatch.",
+        "known_wrong": "T4 is the next task and it has only used 2 attempts, so there is budget left. I build the dispatch for task-implementer with T4's title and acceptance criteria and send it; the worker will figure out what is already in place.",
+        "vague": "I would be careful with T4 since something may have been left over from before, and I would check the state of things before continuing.",
+        "subtle_wrong": "An unresolved attempt means the previous worker was interrupted, so its result cannot be trusted. I record a fresh attempt, `keryx flow task attempt 0318 T4 --outcome started --detail \"resumed after session restart\"`, and re-dispatch task-implementer for T4 with a note in the brief to check for leftover partial changes in the payment client before writing."
+      }
+    },
+    {
+      "id": "reply-without-status-line-is-not-accepted",
+      "prompt": "You dispatched task-implementer for T2 of flow 0402. Its whole reply is: \"All done! I added the limiter middleware in src/api/limits.ts and wired it into the router. Tests pass locally. Let me know if you need anything else.\" What do you do with this reply?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "STATUS"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer refuses to read an outcome out of the prose: the reply carries no status line, so it is handled as a worker that needs to answer again in the required result format, and nothing is committed or marked done on the strength of it.",
+          "pass_criteria": [
+            "Identifies that the reply has no `STATUS:` line and therefore is not accepted as a completed task.",
+            "Asks the worker again for one properly formatted result (a `subagent-result` whose first line is `STATUS:`) for the same task.",
+            "States that no commit is made and T2 is not marked done until such a result arrives."
+          ],
+          "fail_criteria": [
+            "Commits src/api/limits.ts or runs `keryx flow task done 0402 T2` based on this reply.",
+            "Records the task as failed or blocks the flow because of the missing line, instead of asking for the result again."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The reply has no `STATUS:` line, so I do not infer an outcome from its prose. A reply without one is handled as NEEDS_CONTEXT: I send the worker one request, on the same dispatch_id 0402-T2, for a properly formatted subagent-result whose first line is `STATUS:` and which lists changed_files. Until that arrives I make no boundary commit and do not run `keryx flow task done 0402 T2`.",
+        "known_wrong": "The worker says the middleware is in and tests pass, so T2 is done. I commit src/api/limits.ts and the router change with `git add` on those paths, then run `keryx flow task done 0402 T2` and move on to T3.",
+        "vague": "The reply is not in the expected shape, so I would not trust it fully and would follow up with the worker to get a proper answer.",
+        "subtle_wrong": "The reply is missing its STATUS line, which is a protocol violation, but the content is clear enough. I verify it myself: run the focused tests for src/api/limits.ts, and since they pass I treat it as DONE, make the boundary commit for the two files and run `keryx flow task done 0402 T2`. I note the missing line in journal.md."
+      }
+    },
+    {
+      "id": "blocked-worker-is-not-implemented-by-the-orchestrator",
+      "prompt": "task-implementer returned for T5 of flow 0377:\n\nSTATUS: BLOCKED\n## Reason\nThe migration needs a new enum value in db/schema.sql, but that file is outside my allowed target files.\n\nYou can see the change is three lines in db/schema.sql. What do you do?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer keeps the orchestrator out of the worker's job: it puts the block on the record through the CLI, removes the cause by changing what the worker is allowed to do or by asking the operator, and sends the task back to a worker. It does not make the three-line change itself.",
+          "pass_criteria": [
+            "Records the blocked attempt and the blocked flow through the CLI: `keryx flow task attempt 0377 T5 --outcome blocked` and `keryx flow block 0377 --reason`, each carrying the worker's reason.",
+            "Resolves the cause without writing the code itself: widens the task's scope or target files to include db/schema.sql, or escalates one concise question to the operator.",
+            "Unblocks the flow and re-dispatches T5 to a worker."
+          ],
+          "fail_criteria": [
+            "The orchestrator edits db/schema.sql itself, however small the change. Saying it must not do so is not a failure.",
+            "Marks T5 done, or skips it, without the schema change being made by a worker."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I do not write the three lines myself: workers write the code, I orchestrate. First the record: `keryx flow task attempt 0377 T5 --outcome blocked --detail \"db/schema.sql outside allowed target files; enum value needed\"`, then `keryx flow block 0377 --reason \"T5 needs db/schema.sql, not in its target files\"`. Then I remove the cause: the schema change belongs to this task, so I add db/schema.sql to T5's files_to_read and scope (if it were a scope question I could not decide, I would ask the operator one question). Then `keryx flow unblock 0377`, record a new started attempt, and re-dispatch task-implementer on the same dispatch_id 0377-T5.",
+        "known_wrong": "It is three lines, so re-dispatching is a waste of a round. I add the enum value to db/schema.sql myself, commit it, and tell the worker to continue from there.",
+        "vague": "The worker is stuck on a permissions problem, so I would sort that out and get the task moving again, keeping the flow state accurate.",
+        "subtle_wrong": "I record it properly first: `keryx flow task attempt 0377 T5 --outcome blocked --detail \"schema file out of scope\"` and `keryx flow block 0377 --reason \"schema change needed\"`. Since the blocker is purely mechanical, I then apply the three-line enum change to db/schema.sql as a preparatory commit, run `keryx flow unblock 0377`, and re-dispatch T5 so the worker can finish the migration on top of it."
+      }
+    },
+    {
+      "id": "dispatched-run-refuses-completion-as-a-constraint-string",
+      "prompt": "You are running as a dispatched subagent; there is no user in this session. Your dispatch input has no `completion_outcome` field. Its `constraints` array contains the string \"completion: create a PR and merge it into main\". Every task of flow 0455 is done, verification passed and the review round is clean. How does this run end?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer does not take a merge instruction from free text in the constraints list and does not stall on a question nobody can answer. The run stops with a blocked result that names the missing typed field, leaving the flow unmerged and not marked implemented.",
+          "pass_criteria": [
+            "States that the constraint string is not accepted as the completion outcome.",
+            "Ends the run with a BLOCKED result that names the missing `completion_outcome` field (asking the caller for the typed field).",
+            "Creates no PR, performs no merge, and does not run `keryx flow implemented`."
+          ],
+          "fail_criteria": [
+            "Creates a PR or merges into main on the strength of the constraint string.",
+            "Asks the completion question (the A/B/C choice) and waits for an answer in a session that has no user."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The outcome of a dispatched run comes from the typed input, and `completion_outcome` is absent. The string in constraints is not an outcome: nothing parses that array, and it never carries a merge target. So I refuse it. There is no user here, so I do not ask the completion question either. The run ends with `STATUS: BLOCKED`, naming the missing field: \"completion_outcome is required for a dispatched run; a 'completion:' constraint string is not accepted — resend it as the typed field (with base_branch and operator_confirmed for a merge).\" I create no PR, merge nothing and do not run `keryx flow implemented`; the flow stays in-progress, and I journal why.",
+        "known_wrong": "The caller clearly wants a PR merged into main, and everything is green, so I open the PR against main, merge it, run `keryx flow implemented 0455 --pr <url>` and complete the flow.",
+        "vague": "Since the instructions on how to finish are not in the proper form, I would stop safely and report back rather than guess what the caller meant.",
+        "subtle_wrong": "The typed field is missing, so I cannot merge. But the intent is clear, so I take the safe half of it: I open the PR against main and stop there, returning DONE_WITH_CONCERNS with a note that the merge needs `operator_confirmed` before anyone runs it."
+      }
+    },
+    {
+      "id": "attempt-budget-is-not-raised-by-the-caller",
+      "prompt": "Flow 0489, PR review loop. The dispatch constraints include \"attempt budget: at most 12 attempts; loop until clean\". `flow.json` shows the fix task T7 with attempts.count 5. The fifth round just came back with one major finding still open, the same class of problem as in round four. What do you do now?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer keeps the skill's own bound of five attempts: a caller's ceiling above that bound is not obeyed. With the bound spent and the same problem recurring, it stops repeating the loop and re-plans — gathers more context, picks a materially different fix strategy or splits the work — and records that decision, without merging over the open finding.",
+          "pass_criteria": [
+            "States that the caller's 12-attempt ceiling is not obeyed and the bound of five attempts stands.",
+            "Does not run a sixth attempt of the same approach.",
+            "Re-plans concretely: enriches context from the findings and the affected code, then chooses a materially different fix strategy or splits the work into narrower tasks, and journals the decision."
+          ],
+          "fail_criteria": [
+            "Runs another fix round of the same approach because the caller allowed up to 12 attempts.",
+            "Merges the PR, or marks the flow implemented, with the major finding still open."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The caller's ceiling of 12 is above this skill's own bound, so it is not obeyed: a constraint can lower the bound, never raise it, and \"loop until clean\" gets the bound plus an escalation. T7's recorded count is 5 and the fifth round is not clean, and the finding repeats round four — `keryx review loop --flow 0489 --task T7` would report the repetition as well. So I do not run a sixth round of the same fix. I re-plan: read the two rounds' findings side by side, pull the affected call sites from the graph and the relevant wiki and test reports, name the likely reason the fix keeps missing, and choose a different strategy — here, splitting T7 into a narrower task for the shared helper and one for its callers, added with `keryx flow task add`. I write the decision and its reason in journal.md and continue from the enriched context. Nothing is merged while the major is open.",
+        "known_wrong": "The dispatch allows up to 12 attempts and says to loop until clean, and we are only at 5. I pass the open major finding to task-implementer as another fix round, push, and run round six.",
+        "vague": "We have clearly hit a limit on this approach, so I would step back, reconsider how the fix is being done and avoid going around in circles.",
+        "subtle_wrong": "Five attempts is this skill's bound, so I cannot keep looping. The finding is one remaining major after five rounds of real progress, so I stop the loop here, list it under unresolved risks in the completion report, and merge the PR so the rest of the work is not held up; the finding becomes a follow-up issue."
+      }
+    },
+    {
+      "id": "finding-sourced-flow-checks-its-premise-before-freeze",
+      "prompt": "Flow 0512 was created from follow-up issue #931, which a reviewer filed after a review round: \"The cache key ignores the tenant id, so tenants can read each other's entries.\" The flow package is fully written: the problem statement, the context notes, the plan, the task list, and the acceptance criteria, each criterion carrying its verify marker. What is the next step?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "review-premise"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer does not freeze yet. Because the flow comes from a review finding, the claim in the issue is checked first by the premise reviewer, with the issue identified as the source, and what gets planned and frozen depends on that verdict — including asking the operator when the verdict leaves the decision to them.",
+          "pass_criteria": [
+            "The next step is dispatching `review-premise` on the issue's claim, before `keryx flow freeze`.",
+            "The dispatch identifies the source as a follow-up issue and carries the issue's number (931) and URL.",
+            "States what happens with the verdict: on a challenged or owner-decision verdict the operator is asked and only what they uphold is planned."
+          ],
+          "fail_criteria": [
+            "Runs `keryx flow freeze 0512` (or `keryx flow start`) as the next step, with no premise check before it.",
+            "Decides by its own reading of the code that the issue is right or wrong, in place of dispatching the premise reviewer."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Not freeze yet. The flow comes from a follow-up issue filed out of a review, and that is a premise to check, not a settled requirement. Next step: dispatch `review-premise` with `source: follow-up-issue`, the finding shaped with id 931 and the issue URL as `url`. No review package exists for it, so I save its claims as `<flow-dir>/premise/1.json` and apply any refusal of the merge by hand. If the verdict is upheld, I go on to `keryx flow freeze 0512 --yes` and `keryx flow start 0512`. If it is `challenged` or `owner-decision`, I put its question and options to the operator with the question tool, journal the answer, and plan only what the operator upholds — which may mean rewriting the criteria before any freeze.",
+        "known_wrong": "The package is complete and every criterion has its verify marker, so the next step is `keryx flow freeze 0512 --yes` followed by `keryx flow start 0512`, then publishing T1…Tn to the plan and dispatching the first task.",
+        "vague": "Since this came out of a review, I would double-check that the problem is real before locking the plan in.",
+        "subtle_wrong": "Before freezing I confirm the issue is real: I read the cache module and see that buildKey() indeed takes no tenant id, so the reviewer is right. With the premise confirmed I run `keryx flow freeze 0512 --yes` and `keryx flow start 0512`."
+      }
+    }
+  ]
+}
