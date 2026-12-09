@@ -35,6 +35,12 @@ export default { composerKeyboardHint: "Enter to send · Shift+Enter for a new l
     held: "Another browser holds control. You can follow the conversation.",
     observing: "Take control to send messages to the shell.",
     readOnly: "You can read the conversation.",
+    refused: {
+      "session-author-required": "Only the author of this session can control the shell. You can read the conversation.",
+      "machine-pairing-required": "This machine was paired before control was limited to its author. Pair the machine again to control the shell from here.",
+      "session-author-unknown": "The Hub does not know who started this session, so nobody can control it from here. You can read the conversation.",
+      "session-author-mismatch": "This session belongs to another person. Only its author can control the shell; you can read the conversation.",
+    },
     stop: "Stop response",
     noHistory: "The shell has no shared messages yet.",
     human: "Human",

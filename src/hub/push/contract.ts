@@ -2,8 +2,8 @@
  * Hub Web Push wire contract: the `/hub/v1/push` routes, the encrypted push
  * message and the limits both sides hold.
  *
- * The Hub server uses this module. The web application keeps its own copies of
- * the types it needs; this module imports nothing.
+ * The Hub server and the web application both use this module: the web bundle
+ * imports its types, limits and paths, so it must keep importing nothing.
  */
 
 // ---------------------------------------------------------------------------

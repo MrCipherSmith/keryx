@@ -151,6 +151,38 @@ jobs:
           bun run build
           bun test ./src/issues/IssuesBoard.dom.test.tsx
 
+  # The Hub's browser application has its own package, lockfile and Vitest suite (jsdom, every request to the
+  # Hub stubbed in the test), so nothing here reaches the network after the install. Before this job no
+  # workflow ran that suite. `--retry=2` covers the one suite whose waits time out on a loaded runner; a
+  # test that fails three times still fails the job. The last step checks that the embedded bundle in
+  # src/hub/web-assets.generated.ts was rebuilt from the sources it now holds.
+  hub-web-tests:
+    name: Hub web application tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install core and Hub web dependencies
+        run: |
+          bun install --frozen-lockfile
+          (cd apps/hub-web && bun install --frozen-lockfile)
+
+      - name: Run the Hub web test suite
+        working-directory: apps/hub-web
+        run: bun run test --retry=2
+
+      - name: Check the embedded Hub web bundle is current
+        run: bun scripts/build-hub-web.ts --check
+
   static-checks:
     name: Lint and typecheck
     runs-on: ubuntu-latest

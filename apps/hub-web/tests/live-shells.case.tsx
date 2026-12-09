@@ -34,6 +34,8 @@ let claims: string[];
 let owner: string | null;
 let stops: { key: string; turnId: string }[];
 let chatOperations: Array<{ route: string; payload: unknown }>;
+/** When set, every write but a release is refused with this code, as a Hub that limits control to the author does. */
+let refuseWith: string | null;
 
 beforeEach(async () => {
   resetClient();
@@ -53,6 +55,7 @@ beforeEach(async () => {
   owner = null;
   stops = [];
   chatOperations = [];
+  refuseWith = null;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input), "https://hub.invalid");
     const path = url.pathname;
@@ -63,6 +66,7 @@ beforeEach(async () => {
       return Response.json({ ...detail, controllerHeld: !!owner, delivery: id ? operations.get(id) ?? null : detail.delivery });
     }
     const body = JSON.parse(String(init?.body)) as { clientId: string; text?: string; turnId?: string };
+    if (refuseWith && path !== listPath + "/shell/release") return Response.json({ error: { code: refuseWith } }, { status: 403 });
     if (path === listPath + "/shell/claim") {
       claims.push(body.clientId);
       if (owner && owner !== body.clientId) return Response.json({ error: { code: "controller-conflict" } }, { status: 409 });
@@ -334,4 +338,64 @@ test("Open in session library releases held control before it leaves for the lib
   await waitFor(() => expect(releases).toBe(1));
   expect(owner).toBeNull();
   expect(window.location.search).toBe("?project=p&view=library&synced=hub-session-9");
+});
+
+const refusals = [
+  ["session-author-required", "Only the author of this session can control the shell."],
+  ["machine-pairing-required", "Pair the machine again to control the shell from here."],
+  ["session-author-unknown", "The Hub does not know who started this session"],
+  ["session-author-mismatch", "This session belongs to another person."],
+] as const;
+
+for (const [reason, words] of refusals) {
+  test(`a shell the Hub refuses control of (${reason}) is read-only: no claim, no composer, no approval answer`, async () => {
+    detail.control = { allowed: false, reason };
+    detail.context = { phase: "waiting-input", approval: {
+      id: "approval-A", tool: "shell_exec", summary: "pwd", reason: "Command execution needs approval", canAnswer: true,
+    } };
+    await openAddressed();
+    expect(await screen.findByText(new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeInTheDocument();
+    expect(screen.getByText("Previously answered here")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claim control" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+    expect(screen.getByText("Command execution needs approval")).toBeInTheDocument();
+    expect(claims).toEqual([]);
+  });
+}
+
+test("in Russian a shell of a machine paired before the change says to pair the machine again", async () => {
+  await i18n.changeLanguage("ru");
+  detail.control = { allowed: false, reason: "machine-pairing-required" };
+  await openAddressed();
+  expect(await screen.findByText(/Подключите машину заново/)).toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+test("a shell the Hub allows control of keeps the claim, as a read without the field does", async () => {
+  detail.control = { allowed: true };
+  await openAddressed();
+  expect(await screen.findByRole("button", { name: "Claim control" })).toBeEnabled();
+});
+
+test("a Hub without the field that refuses the claim turns the page read-only with the reason, not an error", async () => {
+  refuseWith = "machine-pairing-required";
+  await openAddressed();
+  fireEvent.click(await screen.findByRole("button", { name: "Claim control" }));
+  expect(await screen.findByText(/Pair the machine again/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Claim control" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+  expect(screen.queryByText("machine-pairing-required")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a send refused because the author changed ends control and leaves the page read-only", async () => {
+  const composer = await openWithControl();
+  refuseWith = "session-author-mismatch";
+  detail.control = { allowed: false, reason: "session-author-mismatch" };
+  fireEvent.change(composer, { target: { value: "From Hub" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  expect(await screen.findByText(/This session belongs to another person/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Claim control" })).not.toBeInTheDocument();
 });

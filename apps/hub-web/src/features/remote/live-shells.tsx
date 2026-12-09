@@ -4,6 +4,7 @@ import { Ellipsis, MessageSquare, Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   liveShellLimits,
+  type LiveShellControlRefusalCode,
   type LiveShellDelivery,
   type LiveShellDetail,
   type LiveShellMessage,
@@ -124,6 +125,15 @@ function isUncertain(error: unknown) {
   return error instanceof ApiError && (error.status === 0 || error.status >= 500);
 }
 
+const refusalCodes: readonly LiveShellControlRefusalCode[] = [
+  "session-author-required", "machine-pairing-required", "session-author-unknown", "session-author-mismatch",
+];
+/** The reason a write was refused because this person may not control the shell, as the Hub's read would give it. */
+function controlRefusal(error: unknown): LiveShellControlRefusalCode | undefined {
+  if (!(error instanceof ApiError) || error.status !== 403) return undefined;
+  return refusalCodes.find((code) => code === error.code);
+}
+
 function LiveShellPane({ projectId, id, path, onDetach }: {
   projectId: string;
   id: string;
@@ -163,6 +173,26 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
   const [leaseUntil, setLeaseUntil] = useState(0);
   const [renewalError, setRenewalError] = useState<unknown>();
   const renewal = useRef<Promise<unknown> | null>(null);
+  // Only the author of a shell controls it from the Hub. The Hub says so on every read (`control`); a Hub older
+  // than that field says it only by refusing a write, and a write can also lose a race with a change of author.
+  // A refused write counts until a read made after it says control is allowed.
+  const [writeRefusal, setWriteRefusal] = useState<{ reason: LiveShellControlRefusalCode; at: number }>();
+  const readControl = detail.data?.control;
+  const refusal = readControl && !readControl.allowed ? readControl.reason
+    : writeRefusal && !(readControl?.allowed && detail.dataUpdatedAt > writeRefusal.at) ? writeRefusal.reason
+    : undefined;
+  const mayControl = operator && !refusal;
+  function refused(error: unknown) {
+    const reason = controlRefusal(error);
+    if (!reason) return false;
+    setWriteRefusal({ reason, at: Date.now() });
+    setLeaseUntil(0);
+    void detail.refetch();
+    return true;
+  }
+  useEffect(() => {
+    if (refusal) setLeaseUntil(0);
+  }, [refusal]);
   const control = useMutation({
     mutationFn: async (action: "claim" | "release") => {
       if (action === "release") {
@@ -179,11 +209,14 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
       setRenewalError(undefined);
       void detail.refetch();
     },
+    onError: (error) => {
+      refused(error);
+    },
     retry: false,
   });
 
   useEffect(() => {
-    if (!operator || !leaseUntil) return;
+    if (!mayControl || !leaseUntil) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     function renew() {
@@ -203,7 +236,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
         if (!active) return;
         if (isUncertain(error)) {
           timer = setTimeout(renew, Math.max(0, Math.min(2_000, leaseUntil - Date.now())));
-        } else {
+        } else if (!refused(error)) {
           setLeaseUntil(0);
           setRenewalError(error);
         }
@@ -216,7 +249,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
       active = false;
       clearTimeout(timer);
     };
-  }, [clientId, leaseUntil, operator, path]);
+  }, [clientId, leaseUntil, mayControl, path]);
 
   useEffect(() => {
     if (!attempt?.operationId || delivery?.id !== attempt.operationId || delivery.status === "pending" || delivery.status === "unconfirmed") return;
@@ -251,12 +284,13 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
     onError: (error, request) => {
       if (error instanceof DOMException && error.name === "AbortError") return;
       setDraft(current => ({ ...current, attempt: isUncertain(error) ? { ...request, uncertain: true } : null }));
+      if (refused(error)) return;
       if (error instanceof ApiError && ["controller-conflict", "controller-expired"].includes(error.code)) setLeaseUntil(0);
     },
     retry: false,
   });
   const ended = detail.error instanceof ApiError && detail.error.status === 404;
-  const owns = operator && leaseUntil > Date.now() && !ended;
+  const owns = mayControl && leaseUntil > Date.now() && !ended;
   const stopTurnId = shell?.stopTurnId;
   const canCommand = !!shell && owns && !detail.error && !control.isPending && !command.isPending;
   const reviewDelivery = !!operationId && !detail.isPlaceholderData && !!detail.data &&
@@ -361,7 +395,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
           </div>
         </div>
         <div className="chat-shell-actions">
-          {operator && shell && !detail.error && !owns &&
+          {mayControl && shell && !detail.error && !owns &&
             <Button disabled={control.isPending || !!detail.data?.controllerHeld} onClick={() => control.mutate("claim")}>{t("claim")}</Button>}
           <details className="chat-header-menu" onKeyDown={event => {
             if (event.key !== "Escape") return;
@@ -384,10 +418,12 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
         </Button>
       </div>}
       {ended ? <Notice>{t("liveShells.ended")}</Notice> : <Feedback query={detail} />}
-      {(control.error || renewalError) ? <Notice tone="error">{errorMessage(control.error ?? renewalError, t)}</Notice> : null}
+      {(control.error && !controlRefusal(control.error)) || renewalError
+        ? <Notice tone="error">{errorMessage(renewalError ?? control.error, t)}</Notice> : null}
       {shell && <>
         {!owns && !ended && <p className="chat-control-status">
-          {t(!operator ? "liveShells.readOnly" : detail.data?.controllerHeld ? "liveShells.held" : "liveShells.observing")}
+          {t(!operator ? "liveShells.readOnly" : refusal ? "liveShells.refused." + refusal
+            : detail.data?.controllerHeld ? "liveShells.held" : "liveShells.observing")}
         </p>}
         <ChatConversation transcript={<section className="session-transcript" aria-label={t("history")}>
           <header className="session-transcript-header"><h2>{t("history")}</h2></header>
@@ -400,18 +436,18 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
             <p><code>{approval.tool}</code></p>
             {approval.summary && <pre className="chat-approval-summary" dir="ltr">{approval.summary}</pre>}
             {approval.reason && <p className="chat-control-status">{approval.reason}</p>}
-            {approval.canAnswer ? <div className="flex flex-wrap gap-2">
+            {approval.canAnswer && mayControl ? <div className="flex flex-wrap gap-2">
               <Button disabled={!canCommand || !!attempt}
                 onClick={() => submit({ key: crypto.randomUUID(), kind: "answer-approval", approvalId: approval.id, decision: "allow" })}>{t("allowOnce")}</Button>
               <Button variant="danger" disabled={!canCommand || !!attempt}
                 onClick={() => submit({ key: crypto.randomUUID(), kind: "answer-approval", approvalId: approval.id, decision: "deny" })}>{t("deny")}</Button>
-            </div> : <Notice>{t("chatApprovalLocal")}</Notice>}
+            </div> : refusal ? null : <Notice>{t("chatApprovalLocal")}</Notice>}
           </Panel>
         </div> : context?.phase === "waiting-input" && <Notice>{t("chatApprovalLocal")}</Notice>}
         composer={<ChatComposerFrame title={t("message")}>
           <form className="chat-shell-composer" onSubmit={event => { event.preventDefault(); send(); }}>
             {deliveryStatus && <p role="status" className="session-delivery-status">{t("liveShells.delivery." + deliveryStatus)}</p>}
-            {operator && <Field label={<span className="sr-only">{t("message")}</span>} hint={messageFits ? undefined : t("liveShells.tooLong")}>
+            {mayControl && <Field label={<span className="sr-only">{t("message")}</span>} hint={messageFits ? undefined : t("liveShells.tooLong")}>
               <Textarea ref={input} rows={2} value={draft.text} maxLength={liveShellLimits.messageBytes}
                 readOnly={!!attempt} placeholder={t("messagePlaceholder")}
                 onChange={event => setDraft(current => ({ ...current, text: event.target.value }))}
@@ -435,7 +471,7 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
                 disabled={!canCommand || !!attempt || shell.busy}
                 onSelect={candidateId => submit({ key: crypto.randomUUID(), kind: "select-model", candidateId })} />}
               usage={<ChatUsage usage={context?.usage} unavailable={!context} />}
-              action={operator ? stop : null} />
+              action={mayControl ? stop : null} />
             {commandsOpen && <div className="chat-command-picker" id={commandsId}
               onPointerDownCapture={() => { slashOpened.current = false; }}
               onChangeCapture={() => { slashOpened.current = false; }}
@@ -457,14 +493,14 @@ function LiveShellPane({ projectId, id, path, onDetach }: {
                   }}><strong>/{item.name}</strong><span>{item.description}</span></Button></li>)}
               </ul>}
             </div>}
-            {operator && <div className="chat-delivery-actions">
+            {mayControl && <div className="chat-delivery-actions">
               {attempt?.uncertain && <Button variant="secondary" disabled={!canCommand}
                 onClick={() => submit(attempt)}>{t("liveShells.retry")}</Button>}
               {reviewDelivery && <Button variant="secondary" onClick={() => setDraft(current => ({ ...current, attempt: null }))}>
                 {t("liveShells.reviewed")}
               </Button>}
             </div>}
-            {command.error && <Notice tone="error">{attempt?.uncertain ? t("liveShells.uncertain") : errorMessage(command.error, t)}</Notice>}
+            {command.error && !controlRefusal(command.error) && <Notice tone="error">{attempt?.uncertain ? t("liveShells.uncertain") : errorMessage(command.error, t)}</Notice>}
           </form>
         </ChatComposerFrame>} />
       </>}
