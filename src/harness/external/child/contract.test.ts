@@ -109,7 +109,7 @@ describe("the four child schemas (AC33)", () => {
     for (const { name, file, message } of onlyOn) {
       const fixture = fixtures(name).find((f) => f.file === file);
       expect(fixture).toBeDefined();
-      const errors = await validateJson(fixture!.value, JSON.parse(readFileSync(contractPath(CONTRACTS.find((c) => c.name === name)!), "utf8")));
+      const errors = await validateJson(fixture!.value, JSON.parse(readFileSync(contractPath(CONTRACTS.find((c) => c.name === name)!), "utf8")), undefined, { assertFormats: true });
       expect(errors.length).toBeGreaterThan(0);
       expect(errors.filter((e) => !message.test(e.message))).toEqual([]);
     }
@@ -137,11 +137,14 @@ describe("validator keywords the child schemas brought in", () => {
     expect(await validateJson(12, schema)).toHaveLength(1); // both
   });
 
-  test("format date-time asserts RFC 3339; any other format is an annotation", async () => {
+  test("format date-time asserts RFC 3339 only when opted in; any other format is an annotation", async () => {
     const schema = { type: "string", format: "date-time" };
-    for (const ok of ["2026-12-07T10:00:00Z", "2026-12-07T10:00:00.123+03:00", "2024-02-29t23:59:60z"]) expect(await validateJson(ok, schema)).toEqual([]);
+    const strict = { assertFormats: true };
+    for (const ok of ["2026-12-07T10:00:00Z", "2026-12-07T10:00:00.123+03:00", "2024-02-29t23:59:60z"]) expect(await validateJson(ok, schema, undefined, strict)).toEqual([]);
     for (const bad of ["2026-12-07", "2026-12-07 10:00:00Z", "2026-02-30T10:00:00Z", "2026-12-07T24:00:00Z", "2026-12-07T10:00:00+25:00", "yesterday"]) {
-      expect((await validateJson(bad, schema))[0]?.message).toBe("Expected an RFC 3339 date-time");
+      expect((await validateJson(bad, schema, undefined, strict))[0]?.message).toBe("Expected an RFC 3339 date-time");
+      // Without the opt-in the format is an annotation: older contracts keep validating as before.
+      expect(await validateJson(bad, schema)).toEqual([]);
     }
     expect(await validateJson("not a uri", { type: "string", format: "uri" })).toEqual([]);
   });

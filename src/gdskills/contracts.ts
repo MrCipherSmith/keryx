@@ -173,8 +173,9 @@ export type JsonSchema = {
   oneOf?: JsonSchema[];
   uniqueItems?: boolean;
   /**
-   * Asserted for `date-time` only (RFC 3339, the one format the contracts use
-   * on a value keryx itself reads back); any other format stays an annotation,
+   * Asserted for `date-time` only, and only when the caller opts in
+   * (`validateJson(..., { assertFormats: true })`, or a `child-*` contract in
+   * `validateContractFile`); RFC 3339. Any other format stays an annotation,
    * as JSON Schema 2020-12 allows. Added with the managed-child contracts
    * (keryx-external-child-channel D-23), whose envelope carries `timestamp_utc`.
    */
@@ -470,6 +471,15 @@ export function normalizeContractName(value: string | undefined): ContractName |
   return CONTRACTS.find((contract) => contract.name === value)?.name;
 }
 
+/**
+ * Validation runs that assert `format: "date-time"` (keyed by the run's schema
+ * cache, so no extra parameter is threaded through the recursion). Opt-in: the
+ * older contracts (`subagent-result`, `agent-event`, ...) declare the format
+ * but were never checked against it, and external children emit timestamps
+ * without an offset. Only the managed-child contracts enforce it.
+ */
+const formatAssertingCaches = new WeakSet<Map<string, JsonSchema>>();
+
 export async function validateContractFile(
   filePath: string,
   schemaName: ContractName,
@@ -479,6 +489,7 @@ export async function validateContractFile(
   const data = JSON.parse(raw) as unknown;
   const errors: ValidationError[] = [];
   const schemaCache = new Map<string, JsonSchema>([[schemaName, schema]]);
+  if (schemaName.startsWith("child-")) formatAssertingCaches.add(schemaCache);
 
   await validateValue(data, schema, "$", errors, schema, schemaCache);
 
@@ -498,9 +509,16 @@ export async function validateContractFile(
  * through a real contract, and would then pass or fail for two reasons at once.
  * This is the seam that lets the keyword be pinned on its own.
  */
-export async function validateJson(value: unknown, schema: JsonSchema, siblings?: ReadonlyMap<string, JsonSchema>): Promise<ValidationError[]> {
+export async function validateJson(
+  value: unknown,
+  schema: JsonSchema,
+  siblings?: ReadonlyMap<string, JsonSchema>,
+  options?: { readonly assertFormats?: boolean },
+): Promise<ValidationError[]> {
   const errors: ValidationError[] = [];
-  await validateValue(value, schema, "$", errors, schema, new Map(siblings));
+  const schemaCache = new Map(siblings);
+  if (options?.assertFormats === true) formatAssertingCaches.add(schemaCache);
+  await validateValue(value, schema, "$", errors, schema, schemaCache);
   return errors;
 }
 
@@ -694,7 +712,7 @@ async function validateValue(
       });
     }
 
-    if (schema.format === "date-time" && !isRfc3339DateTime(value)) {
+    if (schema.format === "date-time" && formatAssertingCaches.has(schemaCache) && !isRfc3339DateTime(value)) {
       errors.push({
         path: valuePath,
         message: "Expected an RFC 3339 date-time",

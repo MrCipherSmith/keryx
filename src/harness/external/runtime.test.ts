@@ -693,6 +693,16 @@ describe("structured result validation (AC13)", () => {
     expect(JSON.parse(result.output)).toEqual(VALID_RESULT);
   });
 
+  test("a result whose timestamp_utc has no offset still completes (date-time is not asserted here)", async () => {
+    for (const timestamp_utc of ["2026-12-07T10:00:00", "2026-12-07 10:00:00"]) {
+      const text = JSON.stringify({ ...VALID_RESULT, timestamp_utc });
+      const result = await runExternalChild(baseInput(), baseDeps({ spawn: fakeSpawn(codexTranscript(text)).port }));
+      expect(result.status).toBe("Completed");
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.output).timestamp_utc).toBe(timestamp_utc);
+    }
+  });
+
   test("syntactically valid JSON missing required subagent-result fields is Error, not a silent downgrade", async () => {
     // Valid JSON, but missing `status`, `acceptance`, etc. — the schema, not the
     // parser, is what must catch this.
