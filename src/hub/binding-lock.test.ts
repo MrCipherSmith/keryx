@@ -1,8 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BINDING_LOCK_STALE_MS, BINDING_LOCK_WAIT_MS, FileLockBusyError, removeIf, withFileLock } from "./binding-lock";
+import { BINDING_LOCK_STALE_MS, BINDING_LOCK_WAIT_MS, FileLockBusyError, FileLockLostError, removeIf, withFileLock } from "./binding-lock";
 
 let root: string | undefined;
 afterEach(async () => {
@@ -145,4 +145,45 @@ test("a lock left behind under a process id that runs again is taken over inside
     const started = Date.now();
     expect(await withFileLock(lock, async () => "entered", { staleMs: 150, waitMs: 5_000 })).toBe("entered");
     expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+});
+
+test("a holder that slept through its stale age learns before it writes that its lock was taken over", async () => {
+    const lock = await lockPath();
+    const guarded = join(root!, "guarded.txt");
+    await writeFile(guarded, "start");
+    let wake!: () => void;
+    const asleep = new Promise<void>(resolve => { wake = resolve; });
+    // The first holder reads, then its machine sleeps; it checks its lock when it wakes, before the write.
+    const sleeper = withFileLock(lock, async held => {
+        const read = await readFile(guarded, "utf8");
+        await asleep;
+        await held.assertHeld();
+        await writeFile(guarded, `${read}+sleeper`);
+    });
+    await Bun.sleep(20);
+    const past = new Date(Date.now() - 120_000);
+    await utimes(lock, past, past);
+    await withFileLock(lock, async held => {
+        await held.assertHeld();
+        await writeFile(guarded, `${await readFile(guarded, "utf8")}+successor`);
+        wake();
+        await expect(sleeper).rejects.toBeInstanceOf(FileLockLostError);
+        // The successor still holds its lock: the sleeper's release did not take it.
+        await held.assertHeld();
+    }, { waitMs: 0, staleMs: 60_000 });
+    await expect(sleeper).rejects.toThrow("nothing was written, try again");
+    expect(await readFile(guarded, "utf8")).toBe("start+successor");
+});
+
+test("a file that was not the judged one is put back even where hard links are not supported", async () => {
+    const lock = await lockPath();
+    const successor = JSON.stringify({ owner: "successor", pid: process.pid });
+    await writeFile(lock, successor);
+    const fs = await import("node:fs/promises");
+    const noLinks = spyOn(fs.default, "link").mockImplementation(async () => { throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" }); });
+    const named = spyOn(fs, "link").mockImplementation(async () => { throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" }); });
+    try { await removeIf(lock, file => file.content === "the lock judged before"); }
+    finally { noLinks.mockRestore(); named.mockRestore(); }
+    expect(await readFile(lock, "utf8")).toBe(successor);
+    expect((await readdir(root!)).filter(name => name.endsWith(".aside"))).toEqual([]);
 });

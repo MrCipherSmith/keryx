@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_HUB_TOKEN_ENV, HubConnector, isEnvName, readSessionSyncMode } from "./connector";
 import type { HubBinding } from "./connector";
-import { withFileLock } from "./binding-lock";
+import { FileLockLostError, withFileLock } from "./binding-lock";
 import { hubCommand, HUB_HELP, STANDALONE_HUB_HELP } from "./client-command";
 
 const HUMAN = "human-token-at-least-32-characters-long";
@@ -422,22 +422,39 @@ test("pull --apply on a binding another process holds is refused before any file
     expect((await c.connector.binding()).lastAppliedRevisionId).toBe(revision.id);
 });
 
-test("a submit whose revision reached the Hub while the binding was held says so, names the revision and does not say to try again", async () => {
+test("a submit whose binding write was refused keeps its revision: the next submit is compared with it, and the binding records it", async () => {
     const f = await open();
     const c = await gitCheckout(f, "repo");
     await c.connector.connect(f.url, f.projectId);
     const trusted = await trustedPathOf(f, await c.connector.binding());
     const impatient = new HubConnector({ ...f.options, cwd: c.root, bindingLock: { waitMs: 50 } });
-    let message = "";
+    let first: Awaited<ReturnType<HubConnector["submit"]>> | undefined;
+    // Another process holds the binding for longer than the submit waits. The revision is on the Hub by then.
     await withFileLock(`${trusted}.lock`, async () => {
-        message = await impatient.submit("one").then(() => "", (error: Error) => error.message);
+        first = await impatient.submit("one");
     });
-    const stored = /^Revision (\S+) is stored on the Hub, but this checkout did not record it/.exec(message)?.[1];
-    expect(stored).toBeDefined();
-    expect(message).toContain("Do not submit it again");
-    expect(message).not.toContain("try again");
-    expect((await c.connector.request<{ id: string }>(`/projects/${f.projectId}/revisions/${stored}`)).id).toBe(stored!);
-    expect((await c.connector.binding()).lastRevisionId).toBeUndefined();
+    // The binding file was not written, and nothing is lost: the revision is kept beside it and every read sees it.
+    expect((JSON.parse(await readFile(trusted, "utf8")) as HubBinding).lastRevisionId).toBeUndefined();
+    expect((await c.connector.binding()).lastRevisionId).toBe(first!.id);
+
+    await writeFile(join(c.root, "file.txt"), "two");
+    const second = await c.connector.submit("two");
+    expect(second.baseRevisionId).toBe(first!.id);
+    // The next write of the binding folded the kept value in and removed the file beside it.
+    expect((JSON.parse(await readFile(trusted, "utf8")) as HubBinding).lastRevisionId).toBe(second.id);
+    expect(await readFile(`${trusted}.pending`, "utf8").catch(() => "absent")).toBe("absent");
+});
+
+test("a revision kept beside the binding is folded into it by the next write of any other field", async () => {
+    const f = await open();
+    const trusted = await trustedPath(f);
+    await writeFile(`${trusted}.pending`, JSON.stringify({ lastRevisionId: "posted-while-busy", lastAppliedRevisionId: "applied-while-busy" }));
+    expect(await f.connector.binding()).toMatchObject({ lastRevisionId: "posted-while-busy", lastAppliedRevisionId: "applied-while-busy" });
+    await f.connector.setSessionSyncMode("manual");
+    const [stored, mirror] = await f.copies();
+    expect(JSON.parse(await readFile(trusted, "utf8"))).toMatchObject({ sessionSync: "manual", lastRevisionId: "posted-while-busy", lastAppliedRevisionId: "applied-while-busy" });
+    expect(mirror).toEqual(stored);
+    expect(await readFile(`${trusted}.pending`, "utf8").catch(() => "absent")).toBe("absent");
 });
 
 test("two keryx processes that change different binding fields of one checkout through the connector lose neither change", async () => {
@@ -457,3 +474,32 @@ test("two keryx processes that change different binding fields of one checkout t
     expect(mirror).toEqual(trusted);
     expect(trusted).toMatchObject({ sessionSync: "auto", tokenEnv: `OTHER_TOKEN_${rounds - 1}`, projectId: f.projectId });
 }, 60_000);
+
+test("a process whose binding lock was taken over while it was paused writes nothing and says to try again", async () => {
+    const f = await open();
+    const trusted = await trustedPath(f);
+    const before = await f.copies();
+    const successor = JSON.stringify({ owner: "successor", pid: process.pid });
+    const fs = await import("node:fs/promises");
+    const real = fs.readFile;
+    let taken = false;
+    // The pause: between the read of the binding and its write, another process judges the lock stale and takes it.
+    const paused = spyOn(fs, "readFile").mockImplementation((async (...args: Parameters<typeof real>) => {
+        if (args[0] === trusted && !taken && await real(`${trusted}.lock`, "utf8").then(() => true, () => false)) {
+            taken = true;
+            await writeFile(`${trusted}.lock`, successor);
+        }
+        return real(...args);
+    }) as typeof real);
+    try {
+        await expect(f.connector.setSessionSyncMode("manual")).rejects.toBeInstanceOf(FileLockLostError);
+    }
+    finally { paused.mockRestore(); }
+    expect(taken).toBe(true);
+    // Neither copy was written, and the successor's lock is still its own.
+    expect(await f.copies()).toEqual(before);
+    expect(await readFile(`${trusted}.lock`, "utf8")).toBe(successor);
+    await rm(`${trusted}.lock`);
+    await f.connector.setSessionSyncMode("manual");
+    expect((await f.connector.binding()).sessionSync).toBe("manual");
+});

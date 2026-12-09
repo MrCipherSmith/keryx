@@ -34,14 +34,21 @@ async function audience() {
 }
 type Audience = Awaited<ReturnType<typeof audience>>;
 
-/** Every device of every operator holds exactly `expected`; the reviewer and the removed person hold nothing. */
+const asksForAction = (type: string): boolean => type === "approval-waiting" || type === "question-waiting";
+/**
+ * Every device of the shell's author (the person who paired its machine) holds exactly `expected`. Every device of
+ * another operator holds the part of it that only informs: a push that asks for an action goes to the one person
+ * who may take it. The reviewer and the removed person hold nothing.
+ */
 async function expectDelivered(shell: SharedShell, people: Audience, expected: string[]): Promise<void> {
-  for (const target of people.recipients) expect(await types(shell, target)).toEqual(expected);
+  const informing = expected.filter((type) => !asksForAction(type));
+  for (const target of [people.ownerPhone, people.ownerTablet]) expect(await types(shell, target)).toEqual(expected);
+  expect(await types(shell, people.colleague)).toEqual(informing);
   for (const target of people.outsiders) expect(await types(shell, target)).toEqual([]);
-  expect(service.requests).toHaveLength(expected.length * people.recipients.length);
+  expect(service.requests).toHaveLength(expected.length * 2 + informing.length);
 }
 
-test("a shell that starts waiting for an approval gives one approval-waiting push per device of every operator and nothing on unchanged repeats", async () => {
+test("a shell that starts waiting for an approval gives one approval-waiting push per device of its author, none to another operator, and nothing on unchanged repeats", async () => {
   await open();
   const people = await audience();
   const shell = await shareShell(hub);

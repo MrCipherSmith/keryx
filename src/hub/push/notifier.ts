@@ -81,9 +81,10 @@ type Dependencies = {
 
 /**
  * Decides who is told about a change of a session: every person with a device
- * who may control it now, except a person whose page shows that session and
- * except everyone while the shell is in use at its terminal. Both exceptions
- * last one presence window and live in memory only.
+ * who may open its project as an operator now, or, for a notice that asks for
+ * an action only one person may take, that person alone. Left out are a person
+ * whose page shows that session and everyone while the shell is in use at its
+ * terminal; both exceptions last one presence window and live in memory only.
  */
 export function createPushNotifier(dependencies: Dependencies) {
   const { owners, notify, principals, now } = dependencies;
@@ -92,8 +93,11 @@ export function createPushNotifier(dependencies: Dependencies) {
   const terminals = createRecency(windowMs, now);
   const presenceKey = (ownerId: string, target: PushTarget): string => JSON.stringify([ownerId, target.kind, target.id]);
 
-  function controls(principal: (owner: PushOwner) => Principal, owner: PushOwner, projectId: string): boolean {
-    try { return mayControl(principal(owner), projectId); } catch {
+  function controls(principal: (owner: PushOwner) => Principal, owner: PushOwner, projectId: string, onlyFor: string | undefined): boolean {
+    try {
+      const person = principal(owner);
+      return mayControl(person, projectId) && (onlyFor === undefined || person.id === onlyFor);
+    } catch {
       // The person is no longer in the roles file, or the roles cannot be read right now: either way nobody is told on a guess.
       return false;
     }
@@ -109,19 +113,19 @@ export function createPushNotifier(dependencies: Dependencies) {
       terminals.mark(shellId);
     },
     /**
-     * Sends the notice to everyone it is for and says whether the terminal
+     * Sends the notice to everyone it is for (with `onlyFor`, the id of the one person it is for) and says whether the terminal
      * held it back. Synchronous and never throws: it runs on the path of the
      * machine request or frame that caused it, which must be answered whatever
      * happens here. A failure counts as offered, so it is not tried again.
      */
-    trigger(notice: PushNotice): PushTriggerOutcome {
+    trigger(notice: PushNotice, onlyFor?: string): PushTriggerOutcome {
       try {
         if (notice.kind === "shell" && terminals.recent(notice.id)) return "held-at-terminal";
         // The in-memory presence check first: a person whose page shows the session needs no role lookup.
         const absent = owners().filter((owner) => !presence.recent(presenceKey(owner.ownerId, notice)));
         if (absent.length === 0) return "offered";
         const principal = principals();
-        const ownerIds = absent.filter((owner) => controls(principal, owner, notice.projectId)).map((owner) => owner.ownerId);
+        const ownerIds = absent.filter((owner) => controls(principal, owner, notice.projectId, onlyFor)).map((owner) => owner.ownerId);
         if (ownerIds.length > 0) notify({ ownerIds, notice });
       } catch (error) {
         // A push is a hint and the application shows the state itself: a failure here is logged, not passed to the machine.

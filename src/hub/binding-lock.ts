@@ -3,6 +3,21 @@ import { link, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node
 import { dirname } from "node:path";
 
 /**
+ * A lock file for the read-modify-write of one small local file by several keryx processes of one user.
+ *
+ * What it does not cover:
+ * - Processes that do not share a process-id space (containers or sandboxes that mount the same checkout and config
+ *   directory): a holder's id names nothing, or somebody else, on the other side, so a live holder there is judged
+ *   gone and taken over at once instead of after the stale age. The holder's own check before it writes
+ *   (`FileLock.assertHeld`) still stops the second write; the wait is what is lost.
+ * - Work done before the lock is taken. `keryx hub pull --apply` computes its list of changes and its refusals
+ *   first and takes the lock only to apply them, so two pulls at once on one checkout each decide on the state the
+ *   other is about to change. The lock keeps their binding writes apart, not their decisions.
+ * - A holder stopped exactly between its ownership check and its write for longer than the stale age. The window is
+ *   one file call wide; nothing on a plain file system closes it.
+ */
+
+/**
  * A lock this old was left behind even when a process with the holder's id runs: process ids are reused. A holder
  * that works for longer keeps its lock fresh (see `withFileLock`), so age alone never takes a lock from live work.
  */
@@ -27,6 +42,24 @@ export class FileLockBusyError extends Error {
         this.name = "FileLockBusyError";
     }
 }
+
+/** Thrown by `FileLock.assertHeld` when the lock was taken over while its holder was not running. Nothing was written. */
+export class FileLockLostError extends Error {
+    constructor(readonly path: string) {
+        super("The Hub connection binding lock was taken over while this keryx process was paused; nothing was written, try again.");
+        this.name = "FileLockLostError";
+    }
+}
+
+/** What the work inside a lock is given. */
+export type FileLock = {
+    /**
+     * Throws `FileLockLostError` unless the lock file still is this holder's. A holder calls it right before it
+     * writes what the lock guards: a machine that slept past the stale age wakes up with its lock taken over, and
+     * its write would land on top of the new holder's.
+     */
+    assertHeld(): Promise<void>;
+};
 
 /** A lock or guard file as one read found it. */
 type Found = { content: string; modified: number };
@@ -84,10 +117,20 @@ export async function removeIf(path: string, isJudged: (file: Found) => boolean)
         if (code(error) === "ENOENT") return;
         throw error;
     }
-    try {
-        const moved = await find(aside);
-        if (moved && !isJudged(moved)) await link(aside, path).catch((error: unknown) => { if (code(error) !== "EEXIST") throw error; });
-    } finally { await rm(aside, { force: true }); }
+    const moved = await find(aside);
+    if (!moved || isJudged(moved)) { await rm(aside, { force: true }); return; }
+    // Somebody else's file was moved: it goes back. A hard link fails when the place is taken again, where a rename
+    // would write over the newcomer.
+    try { await link(aside, path); }
+    catch (error) {
+        if (code(error) !== "EEXIST") {
+            // No hard links here (some network and container file systems): back by rename, unless the place is taken.
+            if (!(await find(path))) { await rename(aside, path); return; }
+        }
+        // The place was taken in the instant the file was aside. Two files cannot both be there; the one that was
+        // moved loses, and its holder learns it from `assertHeld` before it writes.
+    }
+    await rm(aside, { force: true });
 }
 
 /**
@@ -135,7 +178,7 @@ async function release(path: string, owner: string): Promise<void> {
  * leftover; a holder that cannot do that (a suspended machine) is taken over, and its late release leaves the
  * successor's lock alone. A lock left by a process that died is taken over at once.
  */
-export async function withFileLock<T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> {
+export async function withFileLock<T>(path: string, work: (lock: FileLock) => Promise<T>, options: FileLockOptions = {}): Promise<T> {
     const waitMs = options.waitMs ?? BINDING_LOCK_WAIT_MS;
     const staleMs = options.staleMs ?? BINDING_LOCK_STALE_MS;
     const owner = JSON.stringify({ owner: randomUUID(), pid: process.pid });
@@ -155,7 +198,12 @@ export async function withFileLock<T>(path: string, work: () => Promise<T>, opti
         void find(path).then(lock => (lock?.content === owner ? utimes(path, now, now) : undefined)).catch(() => undefined);
     }, Math.max(1, Math.floor(staleMs / 3)));
     fresh.unref();
-    try { return await work(); }
+    const lock: FileLock = {
+        async assertHeld(): Promise<void> {
+            if ((await find(path))?.content !== owner) throw new FileLockLostError(path);
+        },
+    };
+    try { return await work(lock); }
     finally {
         clearInterval(fresh);
         await release(path, owner);

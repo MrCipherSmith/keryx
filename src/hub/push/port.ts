@@ -47,8 +47,11 @@ export type HubPushPort = {
   owners(): PushOwner[];
   /** Queues the notice for every device of the named owners and returns at once. Sends nothing while push is unavailable. */
   notify(message: { ownerIds: readonly string[]; notice: PushNotice }): void;
-  /** Something happened to a session: tells everyone who may control it, except who is looking at it, and says whether the terminal held it back. Returns at once and never throws. */
-  trigger(notice: PushNotice): PushTriggerOutcome;
+  /**
+   * Something happened to a session: tells every operator who may open its project, or with `onlyFor` only the person
+   * with that principal id, except who is looking at it, and says whether the terminal held it back. Returns at once and never throws.
+   */
+  trigger(notice: PushNotice, onlyFor?: string): PushTriggerOutcome;
   /** Somebody is working at the terminal of this live shell: its pushes are held back for everyone for one presence window. */
   locallyActive(shellId: string): void;
   /** A live-shell event was not offered because its machine is over its allowance; counted as `throttled`. */

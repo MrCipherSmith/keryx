@@ -159,7 +159,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && hasProjectAccess(actor, projectId) });
   const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,
     observers: { now,
-      liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }), localActivity: (event) => push.locallyActive(event.shellId), throttled: () => push.throttled() },
+      liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }, event.onlyFor), localActivity: (event) => push.locallyActive(event.shellId), throttled: () => push.throttled() },
       sessionTransition: (event) => push.trigger({ type: event.type, kind: "session", projectId: event.projectId, id: event.sessionId }) },
     workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
     transportAllowed(request) { const origin = new URL(config.publicOrigin ?? request.url); return origin.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(origin.hostname); },
@@ -181,9 +181,15 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     protectedValues, authenticate, checkOrigin, serialized, now });
   const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config), stopped: () => closed });
   syncedSessions.sweepRetentionAtStart();
+  /** The retention sweeps that are running; `settle` waits for them. */
+  const sweeps = new Set<Promise<void>>();
   /** One retention sweep without waiting for it; it also deletes the session lines that wait to be purged. */
   const sweepSyncedSessions = (): void => {
-    if (!closed) void syncedSessions.sweepRetention().catch((error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"));
+    if (closed) return;
+    const sweep: Promise<void> = syncedSessions.sweepRetention()
+      .then(() => undefined, (error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => sweeps.delete(sweep));
+    sweeps.add(sweep);
   };
   const retentionTimer = setInterval(sweepSyncedSessions, 60 * 60 * 1000);
   retentionTimer.unref();
@@ -445,7 +451,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     websocket: remote.websocket,
     closeTransports() { remote.close(); },
     transportsClosed() { return remote.transportsClosed(); },
-    async settle() { await mutationQueue.settle(); await deliveries.settle(); await push.settle(); await mutationQueue.settle(); },
+    async settle() { await mutationQueue.settle(); await deliveries.settle(); await push.settle(); await Promise.all(sweeps); await mutationQueue.settle(); },
     close() { if (!closed) { closed = true; clearInterval(retentionTimer); push.stop(); mutationQueue.close(); work.close(); remote.close(); store.close(); } },
     push,
   };

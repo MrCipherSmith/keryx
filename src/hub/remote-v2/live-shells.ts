@@ -4,6 +4,7 @@ import {
   type LiveShellCommand,
   type LiveShellContext,
   type LiveShellDelivery,
+  type LiveShellControl,
   type LiveShellDetail,
   type LiveShellMessage,
   type LiveShellReply,
@@ -231,14 +232,15 @@ export type LiveShellTransition = {
   type: "approval-waiting" | "question-waiting" | "turn-finished" | "share-lost";
   projectId: string;
   shellId: string;
+  /**
+   * Set on a transition that asks somebody to act on the shell (`approval-waiting`, `question-waiting`): the one
+   * person who may control it, and so the only one who is told. Absent on a transition that only informs
+   * (`turn-finished`, `share-lost`): everyone who may open the project is told.
+   */
+  onlyFor?: string;
 };
 /** What became of a transition: it was offered to whoever it is for, or nobody was told because the shell is in use at its terminal. */
 export type LiveShellTransitionOutcome = "offered" | "held-at-terminal";
-/**
- * Told what happens to live shells, as it happens. Calls are synchronous, on
- * the path of the machine's poll, after the shell's state is updated: an
- * implementation returns at once and does not throw.
- */
 /**
  * Why nobody may control a live shell from the Hub, as stable codes for a client to show. Each is answered with 403
  * to everyone, the person at the terminal included; reading the shell is not affected.
@@ -250,6 +252,11 @@ export const LIVE_SHELL_CONTROL_REFUSALS = {
 } as const;
 export type LiveShellControlRefusal = keyof typeof LIVE_SHELL_CONTROL_REFUSALS;
 
+/**
+ * Told what happens to live shells, as it happens. Calls are synchronous, on
+ * the path of the machine's poll, after the shell's state is updated: an
+ * implementation returns at once and does not throw.
+ */
 export type LiveShellObserver = {
   /**
    * The shell started waiting for an approval or a question, its turn finished, or its share was lost while a turn ran.
@@ -394,6 +401,24 @@ export function createLiveShells(
     if (controller.author !== auth.actor.id) fail(403, "session-author-required", "Only the author of this session can control it from the Hub");
   }
 
+  /** What a reader is told up front about controlling the shell: the same decision `authorOnly` makes on a write. */
+  function controlFor(shell: LiveShell, auth: HumanAuthority): LiveShellControl {
+    const controller = controllerOf(shell);
+    if ("refusal" in controller) return { allowed: false, reason: controller.refusal };
+    // A reviewer reads and never controls; the client knows the reader's role, so the author rule's code serves both.
+    const mayWrite = auth.actor.kind === "human" && auth.actor.role === "operator" && controller.author === auth.actor.id;
+    return mayWrite ? { allowed: true } : { allowed: false, reason: "session-author-required" };
+  }
+  /**
+   * Offers a transition that asks for an action to the one person who may take it. While nobody may control the
+   * shell nobody is asked, nothing is used up, and the wait is offered again on a later update (`held-at-terminal`).
+   */
+  function ask(shell: LiveShell, event: LiveShellTransition): LiveShellTransitionOutcome | "dropped" {
+    const controller = controllerOf(shell);
+    if ("refusal" in controller) return "held-at-terminal";
+    return offer(shell.machineId, { ...event, onlyFor: controller.author });
+  }
+
   function visible(shell: LiveShell, projectId: string): boolean {
     if (shell.projectId !== projectId || !online(shell.machineId)) return false;
     const machine = ports.store.remote.get<MachineRecord>("remote_machine", shell.machineId);
@@ -463,7 +488,7 @@ export function createLiveShells(
     if (waiting !== undefined && (waitingStarted || shell.heldWaiting === waiting.key)) {
       // Held at the terminal, or the machine is over its allowance: nobody was told, so the same wait is offered again
       // on the next update. Offered: nobody is told twice.
-      if (offer(shell.machineId, { type: waiting.type, ...target }) === "offered") delete shell.heldWaiting;
+      if (ask(shell, { type: waiting.type, ...target }) === "offered") delete shell.heldWaiting;
       else shell.heldWaiting = waiting.key;
     } else delete shell.heldWaiting;
   }
@@ -584,7 +609,7 @@ export function createLiveShells(
       : [...shell.operations.values()].reverse().find(operation => operation.actor === actor);
     const delivery = operation?.actor === actor ? operation.delivery : null;
     return {
-      shell: summaryFor(shell, auth), messages: shell.messages, controllerHeld: !!shell.lease, delivery,
+      shell: summaryFor(shell, auth), messages: shell.messages, controllerHeld: !!shell.lease, control: controlFor(shell, auth), delivery,
       ...(shell.context === undefined ? {} : { context: shell.context }),
       ...(shell.preview ? { preview: shell.preview } : {}),
     };

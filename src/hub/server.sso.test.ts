@@ -210,7 +210,7 @@ test("deleting a project starts the purge of the session lines its bounded delet
   try {
     const created = seed.sessionSync.createOrGet({
       projectId: project.id, owner: { id: "owner-1", label: "person" }, visibility: "private", now: at,
-      meta: { title: "Long", provider: "provider.example", model: "model-1", createdAt: at, updatedAt: at, messageCounts: { user: 1, assistant: 1 }, compactionCount: 0 },
+      meta: { title: "Long", provider: "provider.example", model: "model-1", createdAt: at, updatedAt: at, messageCounts: { user: 1, assistant: 1 }, compactionCount: 0, git: { remote: "https://git.example/team/repo.git", branch: "main", head: "a".repeat(40), dirty: false } },
       origin: { installationId: "install-1", localSessionId: "local-1", machineLabel: "laptop", projectPath: "/work/repo" },
     });
     if (created.kind !== "created") throw new Error("expected created");
@@ -222,8 +222,8 @@ test("deleting a project starts the purge of the session lines its bounded delet
 
   expect((await request(`/projects/${project.id}/deletion`, "POST", { name: project.name, expectedVersion: project.version })).status).toBe(200);
 
-  const pending = (): boolean => { const store = openHubStore(config.dataDir); try { return store.sessionSync.hasPendingPurge(); } finally { store.close(); } };
-  const deadline = Date.now() + 4000;
-  while (pending() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(pending()).toBe(false);
+  // The delete started a sweep and did not wait for it; `settle` does.
+  await app.settle?.();
+  const store = openHubStore(config.dataDir);
+  try { expect(store.sessionSync.hasPendingPurge()).toBe(false); } finally { store.close(); }
 });

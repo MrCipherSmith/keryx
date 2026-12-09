@@ -38,6 +38,12 @@ async function throughHub(shell: SharedShell, action: string, body: Record<strin
 }
 const sendThroughHub = (shell: SharedShell): Promise<string> => throughHub(shell, "message", { text: "From the phone" });
 
+/**
+ * What an operator who is not the author of the shell receives out of `types`: a push that asks for an action
+ * (an approval or a question waiting) goes to the author alone, the rest goes to every operator of the project.
+ */
+const informed = (types: string[]): string[] => types.filter((type) => type !== "approval-waiting" && type !== "question-waiting");
+
 beforeEach(() => { service = recordingFetch(); });
 afterEach(async () => { await hub?.close(); });
 
@@ -238,12 +244,15 @@ test("an approval that starts inside the terminal hold-back and still waits when
   await elapse(hub, 20_000, [shell]);
   await shell.update({ ...turn, context: { phase: "waiting-input", approval: plantedApproval() } });
   await elapse(hub, WINDOW_MS - 20_000 - 1, [shell]);
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual([]);
+  expect(await types(shell, mine)).toEqual([]);
+  expect(await types(shell, theirs)).toEqual(informed([]));
 
   await elapse(hub, 1, [shell]);
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting"]);
+  expect(await types(shell, mine)).toEqual(["approval-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting"]));
   await elapse(hub, WINDOW_MS * 2, [shell]);
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting"]);
+  expect(await types(shell, mine)).toEqual(["approval-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting"]));
 });
 
 test("a question that starts inside the terminal hold-back and still waits when it ends is announced then, once", async () => {
@@ -365,7 +374,7 @@ test("a person held back by their own page is not told later, and nobody is told
   await shell.update({ ...turn, context: { phase: "waiting-input", approval: plantedApproval() } });
   await elapse(hub, WINDOW_MS * 3, [shell]);
   expect(await types(shell, mine)).toEqual([]);
-  expect(await types(shell, theirs)).toEqual(["approval-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting"]));
 });
 
 // --- A shell's own poll ---

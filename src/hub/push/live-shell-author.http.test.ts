@@ -7,21 +7,27 @@ import { success } from "../remote-v2/fixture.test-support";
 import { syncedSessionPath, syncedSessionVisibilityPath } from "../session-sync/contract";
 import type { Person } from "../session-sync/hub-harness.test-support";
 import { cookieCall, seedSession } from "../session-sync/library-harness.test-support";
-import { busyTurn, createMachineHub, plantedApproval, shareShell, type MachineHub, type SharedShell } from "./machine-hub.test-support";
+import { busyTurn, createMachineHub, device, plantedApproval, received, shareShell, type Device, type MachineHub, type SharedShell } from "./machine-hub.test-support";
 import { recordingFetch } from "./push-receiver.test-support";
 
 /**
  * Who controls a session shared live: its author alone. The author is the
- * owner of the stored session the machine names; every other operator of the
- * project reads the shell and can neither take its lease nor answer for it.
+ * person who paired the machine the shell runs on. A stored session the
+ * machine names can only confirm that person (it is theirs) or leave the shell
+ * with no author (it is somebody else's, or this Hub does not hold it). Every
+ * other operator of the project reads the shell and can neither take its lease
+ * nor answer for it, is told so up front by the `control` field of a read, and
+ * receives no push that asks for an action.
  */
 
 let hub: MachineHub;
+let service: ReturnType<typeof recordingFetch>;
 let author: Person;
 let colleague: Person;
 
 beforeEach(async () => {
-  hub = await createMachineHub({ prefix: "hub-live-shell-author-", fetch: recordingFetch().fetch });
+  service = recordingFetch();
+  hub = await createMachineHub({ prefix: "hub-live-shell-author-", fetch: service.fetch });
   author = hub.owner;
   colleague = await hub.signIn({ sub: "other", email: "other@example.com" });
 });
@@ -238,4 +244,87 @@ test("a machine paired through the Hub records the person who paired it", async 
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.map((row) => row.pairedBy)).toEqual(rows.map(() => author.principalId));
   } finally { db.close(); }
+});
+
+/** The pushes about the shell that reached the device, by type. */
+async function pushed(shell: SharedShell, target: Device): Promise<string[]> {
+  await hub.settle();
+  return received(service.requests, target, { kind: "shell", projectId: hub.project.id, id: shell.shellId });
+}
+
+test("a waiting approval is pushed to the author alone", async () => {
+  const mine = await device(hub, author);
+  const theirs = await device(hub, colleague);
+  const shell = await shareShell(hub);
+  const turn = busyTurn();
+  await shell.update({ ...turn, context: { phase: "waiting-input", approval: plantedApproval() } });
+  expect(await pushed(shell, mine)).toEqual(["approval-waiting"]);
+  expect(await pushed(shell, theirs)).toEqual([]);
+});
+
+test("a waiting question is pushed to the author alone", async () => {
+  const mine = await device(hub, author);
+  const theirs = await device(hub, colleague);
+  const shell = await shareShell(hub);
+  await shell.update({ context: { phase: "waiting-input" } });
+  expect(await pushed(shell, mine)).toEqual(["question-waiting"]);
+  expect(await pushed(shell, theirs)).toEqual([]);
+});
+
+test("a turn that ends is pushed to every operator of the project, the author or not", async () => {
+  const mine = await device(hub, author);
+  const theirs = await device(hub, colleague);
+  const shell = await shareShell(hub);
+  const clientId = randomUUID();
+  await shell.update();
+  // Started through the Hub, so its end is not held back as activity at the terminal.
+  await success(await write(shell, author, "claim", { clientId }));
+  const sent = await success<{ operationId: string }>(await write(shell, author, "message", { clientId, text: "go" }));
+  await shell.update();
+  await shell.update({ ...busyTurn(), ack: { id: sent.operationId, status: "applied" } });
+  await shell.update({ busy: false });
+  expect(await pushed(shell, mine)).toEqual(["turn-finished"]);
+  expect(await pushed(shell, theirs)).toEqual(["turn-finished"]);
+});
+
+test("a machine with no recorded pairing person pushes no waiting approval to anybody, and does once its shell has an author", async () => {
+  const mine = await device(hub, author);
+  const theirs = await device(hub, colleague);
+  const shell = await shareShell(hub);
+  forgetWhoPaired();
+  const turn = busyTurn();
+  const context = { phase: "waiting-input" as const, approval: plantedApproval() };
+  await shell.update({ ...turn, context });
+  await shell.update({ ...turn, context });
+  expect(await pushed(shell, mine)).toEqual([]);
+  expect(await pushed(shell, theirs)).toEqual([]);
+  expect(service.requests).toHaveLength(0);
+});
+
+test("a shell whose named session belongs to another person pushes no waiting approval to anybody", async () => {
+  const mine = await device(hub, author);
+  const theirs = await device(hub, colleague);
+  const shell = await shareShell(hub);
+  await shell.update({ ...busyTurn(), syncedSessionId: await storedSession(colleague), context: { phase: "waiting-input", approval: plantedApproval() } });
+  expect(await pushed(shell, mine)).toEqual([]);
+  expect(await pushed(shell, theirs)).toEqual([]);
+});
+
+test("a read says up front whether the reader may control the shell, and with which code not", async () => {
+  const shell = await shareShell(hub);
+  await shell.update();
+  expect((await detail(shell, author)).control).toEqual({ allowed: true });
+  expect((await detail(shell, colleague)).control).toEqual({ allowed: false, reason: "session-author-required" });
+
+  await shell.update({ syncedSessionId: randomUUID() });
+  expect((await detail(shell, author)).control).toEqual({ allowed: false, reason: "session-author-unknown" });
+  await shell.update({ syncedSessionId: await storedSession(colleague) });
+  for (const reader of [author, colleague]) expect((await detail(shell, reader)).control).toEqual({ allowed: false, reason: "session-author-mismatch" });
+  await shell.update({ syncedSessionId: await storedSession() });
+  expect((await detail(shell, author)).control).toEqual({ allowed: true });
+
+  forgetWhoPaired();
+  for (const reader of [author, colleague]) expect((await detail(shell, reader)).control).toEqual({ allowed: false, reason: "machine-pairing-required" });
+  // The field and a write agree.
+  expect(await refusal(await write(shell, author, "claim", { clientId: randomUUID() }))).toBe("403 machine-pairing-required");
 });
