@@ -73,7 +73,7 @@ try {
   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
     await openSettings();
     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),
-      ["Appearance", "Projects", "Sessions", "Integrations", "Desktop"]);
+      ["Appearance", "Projects", "Sessions", "Routing", "Integrations", "Desktop"]);
     await key(tab("Appearance"), "ArrowDown");
     assert.equal(tab("Projects").getAttribute("aria-selected"), "true");
     assert.equal(document.activeElement, tab("Projects"));
@@ -92,6 +92,35 @@ try {
     assert.match(activePanel().textContent ?? "", /GitHub connector/);
     await act(() => tab("Desktop").click());
     assert.ok(activePanel().querySelector(executable));
+  });
+
+  await check("Routing switches /route and shows the model tiers only while it is off", async () => {
+    const { RoutingSettings } = await import("../shell/RoutingSettings");
+    const sent: string[] = [];
+    let on = true;
+    const rpc = async <T,>(_method: string, params?: unknown): Promise<T> => {
+      const { name, args } = params as { name: string; args: string };
+      sent.push(`/${name} ${args}`.trim());
+      if (name === "route") {
+        if (args) on = args === "on";
+        return { text: `Route: ${on ? "on" : "off"}\n` } as T;
+      }
+      return { text: JSON.stringify({ revision: "r", saveBlocked: false, enabled: false, projectEnabled: null, notices: [],
+        personalOverrides: false, projectOverrides: false, projectTrustRequired: false, tiers: [] }) } as T;
+    };
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+    await act(() => root.render(<SettingsView initialTab="routing" routing={<RoutingSettings sessionId="s1" models={[]} rpc={rpc} />} />));
+    await settle();
+    assert.equal(radio("On")?.getAttribute("aria-checked"), "true");
+    assert.equal(activePanel().querySelector('[aria-labelledby="s-tiers"]'), null);
+    await act(() => radio("Off")!.click());
+    await settle();
+    assert.equal(radio("Off")?.getAttribute("aria-checked"), "true");
+    assert.match(activePanel().querySelector('[aria-labelledby="s-tiers"]')?.textContent ?? "", /Strong.*Middle.*Light.*Save routing/);
+    assert.deepEqual(sent, ["/route", "/routing tiers", "/route off"]);
+
+    await act(() => root.render(<SettingsView initialTab="routing" />));
+    assert.match(activePanel().textContent ?? "", /Open a project and start a session/);
   });
 
   await check("Close and Escape leave Settings, with initial focus on Close", async () => {
