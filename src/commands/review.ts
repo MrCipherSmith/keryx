@@ -756,6 +756,20 @@ export function prHeadMismatchRefusal(input: { ref: string; localHead: string | 
   ].join("\n");
 }
 
+/** The round review.json gives `ref` on `head` in this project (or the project a session's worktree belongs to). */
+async function recordedRoundNumber(cwd: string, ref: string, head: string): Promise<number | undefined> {
+  try {
+    const { pullRequestPath } = await import("../review/session-publish-github");
+    const pr = pullRequestPath(ref);
+    if (pr === undefined) return undefined;
+    const { listReviewStates } = await import("../review/review-state");
+    const { savedRoundNumber } = await import("../review/review-state-rows");
+    return savedRoundNumber((await listReviewStates(await sessionProjectRoot(cwd) ?? cwd)).reviews, pr.repo, pr.number, head);
+  } catch {
+    return undefined; // The record is optional context: a round is never refused over it.
+  }
+}
+
 /**
  * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
  * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
@@ -1321,6 +1335,14 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
           excludeReviewId: result.reviewId,
           ...(forcedPrior === undefined ? {} : { forced: forcedPrior }),
         });
+    // review.json may already number this round (`review state open`). With the earlier round's package gone the
+    // search above finds no previous round and says 1; the number then recorded named the wrong round in Desktop.
+    const recordedRound = targetKind === "pr" && roundHead !== null ? await recordedRoundNumber(cwd, targetRef, roundHead) : undefined;
+    if (recordedRound !== undefined && recordedRound > detected.round.round) {
+      detected.round.warnings = [...(detected.round.warnings ?? []),
+        `review.json records this head as round ${recordedRound}, and no package of round ${recordedRound - 1} was found: this is a full review numbered ${recordedRound}`];
+      detected.round.round = recordedRound;
+    }
     await writeRoundRecord(result.path, detected.round, detected.priorFindings, detected.identity);
     // Only an ACP-owned shell supplies this child context. Desktop's isolated worker owns its own attempt.
     const sessionId = process.env.KERYX_REVIEW_SESSION_ID;

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canContinueDeskRun, type CoordinatorEvent, type DeskRun } from "../../../../src/review/desk-run-types";
+import { canContinueDeskRun, type CoordinatorEvent, type DeskRevision, type DeskRun } from "../../../../src/review/desk-run-types";
 import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
 import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
 import { pendingManualQuestions, ReviewProgress, RUN_STATE_LABEL, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
+import type { reviewPublish } from "./ReviewPublishDialog";
 import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
@@ -22,8 +23,9 @@ import "./SessionReviewActivity.css";
 const PASSIVE_FOLLOW = () => () => {};
 
 /**
- * Publication from Sessions offers no "Update review": this view follows one attempt on its recorded range and
- * cannot see the PR's other attempts, so the next round starts from the Review panel.
+ * Where a session card's attempt is published. It carries no "Update review" of its own: the card adds one for the
+ * session's current round when the app can start the next round (`onUpdateReview`), whose runner reads the pull
+ * request's other attempts and refuses when a later round exists.
  */
 export function sessionReviewPublication(cwd: string, key: SessionReviewLink["key"]) {
   return { cwd, target: key, url: `https://github.com/${key.repo}/pull/${key.number}` };
@@ -101,6 +103,12 @@ function useRemembered<K extends "expanded" | "open" | "guidance" | "run">(memor
   return [value, set] as const;
 }
 
+/**
+ * Starts the next round of `link`'s Review on `revision`, the pull request's current range, after the attempt `id`:
+ * "Update review" in a publish dialog whose pull request moved past the reviewed commit.
+ */
+export type UpdateReviewRound = (link: SessionReviewLink, revision: DeskRevision, id: string) => Promise<unknown>;
+
 /** Reports whether a round's card belongs pinned above the composer (running or waiting) or in the timeline. */
 export type ReviewActiveChange = (id: string, active: boolean) => void;
 
@@ -123,7 +131,7 @@ function currentReviewLink(all: readonly SessionReviewLink[], link: SessionRevie
  * The review cards of a session: one card per round (link), compact until expanded. `onActiveChange` tells the caller
  * where each card belongs: pinned above the composer while its round runs or waits, in the timeline once it finished.
  */
-export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, runCommand = reviewRun }: {
+export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onUpdateReview, runCommand = reviewRun, publishCommand }: {
   cwd: string; links: readonly SessionReviewLink[]; visible: boolean;
   /** Every link of the session, newest first: decides which card may Continue. Defaults to `links`. */
   allLinks?: readonly SessionReviewLink[] | undefined;
@@ -135,8 +143,12 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   memory?: ReviewCardMemory | undefined;
   /** Opens the pull request's Review on the Reviews tab. */
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  /** Offered in the current round's publish dialog once the pull request moved past the reviewed commit. */
+  onUpdateReview?: UpdateReviewRound | undefined;
   /** The review_run command; injected by tests. */
   runCommand?: typeof reviewRun | undefined;
+  /** The publication command; injected by tests. */
+  publishCommand?: typeof reviewPublish | undefined;
 }) {
   return <section className={`session-review-activity${pinned ? " session-review-pinned" : ""}`}
     aria-label={pinned ? "Review in progress" : "Review activity"}>
@@ -144,7 +156,7 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
       current={currentReviewLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews} />
       : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
       current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
-      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} />).reverse()}
+      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onUpdateReview={onUpdateReview} publishCommand={publishCommand} />).reverse()}
   </section>;
 }
 
@@ -159,10 +171,12 @@ function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInRev
     : attempt.coverage === "partial" ? "Partial" : attempt.state === "completed" ? "Ready"
     : attempt.state === "running" ? "Running" : "Stopped";
   const verdict = localVerdict(attempt);
+  const tone = state === "Running" ? "active" : state === "Ready" ? "ok" : state === "Stopped" ? "neutral" : "warn";
   return <article className="session-review-item">
     <details>
       <summary>
-        <strong role="status">Review #{link.key.number} · Round {attempt.savedRound ?? attempt.round} · {state}</strong>
+        <strong role="status"><span className="session-review-number">Review #{link.key.number}</span> · Round {attempt.savedRound ?? attempt.round} · <span
+          className="session-review-state" data-tone={tone}>{state}</span></strong>
         {active && attempt.assignments && <span> · {attempt.assignments.done}/{attempt.assignments.total} assignments</span>}
         {!current && <span> · Earlier round</span>}
         {verdict && <span> · {verdict}</span>}
@@ -173,11 +187,13 @@ function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInRev
   </article>;
 }
 
-function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews }: {
+function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onUpdateReview, publishCommand }: {
   cwd: string; link: SessionReviewLink; visible: boolean; current: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   memory?: ReviewCardMemory | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onUpdateReview?: UpdateReviewRound | undefined;
+  publishCommand?: typeof reviewPublish | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
 }) {
   const remembered = `${link.sessionId}:${link.id}`;
@@ -326,6 +342,12 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     return snapshot;
   }, [cwd, link, reviewRun]);
 
+  // Only the session's latest round of the pull request can be followed by another: an earlier one already was.
+  const updateReview = onUpdateReview && current ? (reviewed: DeskRun, revision: DeskRevision) => {
+    setOpen(false);
+    setError("");
+    void onUpdateReview(link, revision, reviewed.id).catch(failure => setError(errMessage(failure)));
+  } : undefined;
   const prefix = `Review #${link.key.number}`;
   const stillReviewing = !!run && roundRunning && !runActive(run);
   const status = !run ? "Checking review status…" : stillReviewing ? RUN_STATE_LABEL.running : runStatusLabel(run);
@@ -445,7 +467,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       legend={question.reviewer ?? "Review coordinator"}
       onAnswer={answer => void mutate({ kind: "answer", id: link.id, questionId: question.id, answer })} />)}
     {visible && open && run && <ReviewRunDialog run={run} card={{ number: link.key.number, ...link.revision }}
-      publication={sessionReviewPublication(cwd, link.key)}
+      publication={{ ...sessionReviewPublication(cwd, link.key), ...(publishCommand && { publishCommand }), ...(updateReview && { onUpdateReview: updateReview }) }}
       working={working} activity={{ follow: PASSIVE_FOLLOW, loaded: run.id, error }}
       error={error} onClose={() => setOpen(false)} onRefresh={() => void refresh()}
       loadAttempt={async id => {

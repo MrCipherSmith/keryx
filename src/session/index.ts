@@ -38,6 +38,7 @@ export {
   repairInjectedTitle,
   shortSessionId,
   titleFromPrompt,
+  requestFromPrompt,
   type OpenSessionOptions,
   type PersistMeta,
   type RemoteInterval,

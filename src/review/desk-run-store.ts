@@ -459,6 +459,20 @@ export class DeskRunStore {
     [new Date().toISOString(), cwd, sessionId, onlyId ?? null, onlyId ?? null, JSON.stringify(activeTokens)]);
   }
 
+  /**
+   * A session that opens a second package for the same range (a plan run again) leaves the first package's draft with
+   * nothing behind it. It is closed as replaced, so one round shows one running attempt; a draft that has a result,
+   * or belongs to another session or range, is not touched.
+   */
+  supersedeSessionDrafts(cwd: string, key: DeskRunKey, sessionId: string, keep: string, range: DeskRevision): void {
+    this.db.run(`UPDATE runs SET state='cancelled', details=json_set(details, '$.state', 'cancelled', '$.phase', 'Session review replaced',
+      '$.reason', 'A later package of this session replaced this draft.', '$.finishedAt', ?)
+      WHERE cwd=? AND repo=? AND pr=? AND viewer=? AND state='running' AND id!=? AND json_extract(details,'$.source')='session'
+      AND json_extract(details,'$.sessionId')=? AND json_extract(details,'$.result') IS NULL
+      AND json_extract(details,'$.baseSha')=? AND json_extract(details,'$.headSha')=?`,
+    [new Date().toISOString(), cwd, key.repositoryId, key.number, key.viewer, keep, sessionId, range.baseSha, range.headSha]);
+  }
+
   /** Flow 521: a session review package registered as an Attempt (./session-attempt.ts). Re-registering refreshes only
    * a `session` row the operator has not decided on; any other row with that id is left alone. */
   recordSession(cwd: string, key: DeskRunKey, run: DeskRun, owner?: ProcessIdentity, taskToken?: string) {

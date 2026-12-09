@@ -476,7 +476,9 @@ button { font: inherit; }
 .context-meter.is-high { color: var(--danger); }
 .context-meter.is-high .context-meter-bar > span { background: var(--danger); }
 .chip-model { max-width: 150px; min-width: 0; }
-.composer-hint { flex: 0 1 auto; min-width: 0; font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
+/* The reason sending is off takes the room the row has left and no more: with no width of its own it truncates instead
+   of pushing the send button to a second line. */
+.composer-hint { flex: 1 1 0; min-width: 0; text-align: right; font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
 /* The hint gives way first when the column is narrow (a side panel open); the chips then truncate, then the row wraps. */
 @container composer (max-width: 640px) { .composer-hint { display: none; } }
 .send-btn {

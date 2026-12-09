@@ -126,7 +126,7 @@ Greptile indexes the full repository and stores codebase-level context. If Grept
    mcp__greptile__search_greptile_comments({ query: "<focus_area>", limit: 5 })
    - Extract recurring findings → add to "Known Issues / Watch Areas" section
 
-4. If Greptile MCP is not available or returns empty: skip silently, proceed normally.
+4. If Greptile MCP is not available or returns empty: skip it, proceed normally, and say in the document's sources that Greptile was unavailable — a reader cannot tell a skipped source from one that found nothing.
 ```
 
 Greptile context is additive — it supplements local context, never replaces it.

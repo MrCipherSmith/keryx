@@ -186,8 +186,11 @@ export interface SessionInfo {
   cwd: string;
   title?: string | null;
   updatedAt?: string | null;
-  /** keryx's shell profile reports the flags here, and (0.4.38+) how many messages the session holds. */
-  _meta?: { keryx?: SessionFlags & { messageCount?: number; parentSessionId?: string } } | null;
+  /**
+   * keryx's shell profile reports the flags here, (0.4.38+) how many messages the session holds, and
+   * `request`: the full user request the title was shortened from (absent on older keryx and older sessions).
+   */
+  _meta?: { keryx?: SessionFlags & { messageCount?: number; parentSessionId?: string; request?: string } } | null;
 }
 
 export function sessionFlags(s: SessionInfo): SessionFlags {

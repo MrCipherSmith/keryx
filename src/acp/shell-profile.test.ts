@@ -210,6 +210,13 @@ describe("AC4 — plan, usage_update, session_info_update, current_mode_update",
       const titles = updates(h.frames, "session_info_update").map((u) => u["title"]);
       expect(titles[0]).toBe("New session");
       expect(String(titles.at(-1))).toContain("Fix the flaky login test");
+      // Named as the turn starts, before the model answers; the full request rides with the title.
+      const named = updates(h.frames, "session_info_update").find((u) => u["title"] === "Fix the flaky login test");
+      expect(named?._meta?.keryx).toEqual({ request: "Fix the flaky login test" });
+      const namedAt = h.frames.findIndex((f) => (f.params as { update?: { title?: unknown } } | undefined)?.update?.title === "Fix the flaky login test");
+      const firstUsageAt = h.frames.findIndex((f) => (f.params as { update?: { sessionUpdate?: unknown } } | undefined)?.update?.sessionUpdate === "usage_update");
+      expect(namedAt).toBeGreaterThan(-1);
+      expect(namedAt).toBeLessThan(firstUsageAt);
     } finally {
       await h.end();
     }

@@ -209,10 +209,10 @@ The orchestrator MUST collect all required context before proceeding:
 
 ### 0.3 Interview for Implement Intent
 
-For `implement` intent, dispatch `interview` skill after collecting context to clarify implementation-specific ambiguities (complements 0.1.5 which handles `custom` intent):
+For `implement` intent, run the `interview` skill in this session after collecting context to clarify implementation-specific ambiguities (complements 0.1.5 which handles `custom` intent). It asks the user, so it is never dispatched to a subagent: a dispatched interview has nobody to answer it, and the skill itself tells a dispatched subagent to skip it.
 
 ```
-Dispatch interview skill with:
+Load skills/gdskills/planning/interview/SKILL.md and run it with:
 {
   "goal": <issue title>,
   "context": <collected context + issue body>,
