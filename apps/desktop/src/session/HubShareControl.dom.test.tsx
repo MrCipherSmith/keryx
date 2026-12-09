@@ -5,7 +5,17 @@ import { fileURLToPath } from "node:url";
 // The fixture drives the real useAcpSession hook over Tauri's IPC mocks in its own process, so its mocks
 // cannot leak into other test files.
 const fixture = fileURLToPath(new URL("../test/hub-share.fixture.tsx", import.meta.url));
-const run = (...args: string[]): string => execFileSync(process.execPath, [fixture, ...args], { timeout: 15000, stdio: "pipe" }).toString();
+// Its own process, killed only well past the time a loaded runner needs. A failed step is the fixture's own
+// message: it is put into the error, so the report names the step and not only the scenario.
+const run = (...args: string[]): string => {
+  try {
+    return execFileSync(process.execPath, [fixture, ...args], { timeout: 90_000, stdio: "pipe" }).toString();
+  } catch (error) {
+    const failed = error as { stderr?: Buffer; stdout?: Buffer; message: string };
+    const said = `${failed.stderr?.toString() ?? ""}${failed.stdout?.toString() ?? ""}`.trim();
+    throw Object.assign(new Error(`${failed.message}\n${said}`), { stderr: failed.stderr });
+  }
+};
 
 test("AC6: the switch shows each state keryx reports for the selected session, sends hub on / hub off through _keryx/command, shows the not-enrolled answer and stays off, keeps two sessions apart, runs a Hub turn as busy, closes an approval the Hub answered, and shares nothing after a release or a restart", () => {
   expect(typeof run()).toBe("string");

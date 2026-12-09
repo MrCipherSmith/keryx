@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import type {
   RevokePersonalTokenResponse,
 } from "../../../../src/hub/session-sync/contract";
 import { isPerPersonSignIn, useHub } from "../app/hub-context";
+import { useFocusAfterRender, useMounted } from "../components/focus";
 import { Button, EmptyState, Field, Input, Notice, PageHeading, Panel } from "../components/ui";
 import { formatDate } from "../i18n/format";
 
@@ -41,30 +42,9 @@ export function PersonalTokensView() {
   const personal = isPerPersonSignIn(principal);
   const key = [scopeKey, "personal-tokens", principal.id];
   const ids = useId();
-  const mounted = useRef(true);
-  const elements = useRef(new Map<string, HTMLElement>());
-  const focusNext = useRef<{ target: string; within?: string } | null>(null);
-  const [focusTick, setFocusTick] = useState(0);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    const wanted = focusNext.current;
-    if (!wanted) return;
-    const element = elements.current.get(wanted.target);
-    if (!element) return;
-    focusNext.current = null;
-    // A reply that lands later must not take focus from a control the person has moved to.
-    if (wanted.within) {
-      const active = document.activeElement;
-      const area = elements.current.get(wanted.within);
-      if (active && active !== document.body && !area?.contains(active)) return;
-    }
-    element.focus();
-  }, [focusTick]);
+  const mounted = useMounted();
+  /** Elements that remount (rows, the value field) are focused after the next render. */
+  const { focus, register } = useFocusAfterRender();
   const list = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => getJson<ListPersonalTokensResponse>(path, signal),
@@ -95,19 +75,6 @@ export function PersonalTokensView() {
     setAnnouncement(done.map((token) => t("revokedNotice", { name: token.name })).join(" "));
     focus("announcer", "row:" + done[0]!.id);
   }, [tokenList, revokeErrors]);
-
-  /**
-   * Elements that remount (rows, the value field) are focused after the next render.
-   * With `within`, only while focus is still inside that area (or lost to the page body).
-   */
-  const focus = (target: string, within?: string) => {
-    focusNext.current = { target, within };
-    setFocusTick((tick) => tick + 1);
-  };
-  const register = (target: string) => (element: HTMLElement | null) => {
-    if (element) elements.current.set(target, element);
-    else elements.current.delete(target);
-  };
 
   if (!personal)
     return (
@@ -193,6 +160,8 @@ export function PersonalTokensView() {
   };
 
   const copyValue = async (value: string) => {
+    // Cleared first, so a second press is announced again when the text returns.
+    setCopy("idle");
     try {
       await navigator.clipboard.writeText(value);
       if (mounted.current) setCopy("done");
@@ -243,7 +212,8 @@ export function PersonalTokensView() {
               >
                 {t("dismissValue")}
               </Button>
-              {copy === "done" ? <span role="status">{t("copied")}</span> : null}
+              {/* Always on the page: a status region that mounts with its text in it is not reliably announced. */}
+              <span role="status">{copy === "done" ? t("copied") : ""}</span>
             </div>
             {copy === "failed" ? <Notice tone="error">{t("copyFailed")}</Notice> : null}
           </div>
@@ -271,9 +241,15 @@ export function PersonalTokensView() {
             </p>
           ) : null}
           {createError != null ? <Notice tone="error">{createMessage()}</Notice> : null}
-          <Button type="submit" disabled={!canCreate}>
+          <Button type="submit" disabled={!canCreate} aria-describedby={tokens ? undefined : ids + "-create-wait"}>
             {creating ? t("creating") : t("create")}
           </Button>
+          {/* The button waits for the list; say so next to it, not only in the panel below. */}
+          {tokens ? null : (
+            <p id={ids + "-create-wait"} className="text-sm text-slate-600">
+              {t(list.error ? "createNeedsList" : "createWaitsForList")}
+            </p>
+          )}
         </form>
       </Panel>
       <Panel title={t("listTitle")}>

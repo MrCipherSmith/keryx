@@ -86,19 +86,30 @@ export async function startFixture({ command = [bun, "--no-env-file", "--config=
       setTimeout(() => child.kill("SIGKILL"), 10000).unref();
     }, readyMs);
     child.stdout.on("data", (chunk) => {
+      // A ready line after the timer fired is ignored: the fixture is being ended, and the exit handler rejects.
+      if (late) return;
       buffer += chunk.toString();
-      for (const line of buffer.split("\n")) {
+      // Only the unfinished last line is kept; every complete line is looked at once.
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
         if (!line.startsWith("{")) continue;
         try {
           const value = JSON.parse(line);
           if (value.kind === readyKind) {
             clearTimeout(timer);
             resolve(value);
+            return;
           }
         } catch {
-          /* An incomplete line; the next chunk completes it. */
+          /* Not a JSON line of the fixture. */
         }
       }
+    });
+    // A spawn that fails (no such command) emits `error` and no `exit`.
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`fixture did not start: ${error.message}`));
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
@@ -319,7 +330,9 @@ function edgeCertificate(directory, host) {
 async function runLibraryFixture() {
   const { startHub } = await import(path.join(root, "src/hub/server.ts"));
   const sync = await import(path.join(root, "src/hub/session-sync/contract.ts"));
-  const { serve } = await import("bun");
+  // A variable specifier: only Bun resolves this module, and the Vitest case of this file must still load it.
+  const bunModule = "bun";
+  const { serve } = await import(/* @vite-ignore */ bunModule);
   const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "keryx-library-fixture-"));
   let hub;
   let edge;

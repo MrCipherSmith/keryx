@@ -110,11 +110,11 @@ describe("session library: the list", () => {
   test("an empty list says so; a shared sign-in also learns that own sessions need a personal sign-in", async () => {
     fakeHub({ sessions: [] });
     const first = mountLibrary(owner);
-    expect(await screen.findByText("No synced sessions are visible to you in this project yet.")).toBeInTheDocument();
+    expect(await screen.findByText(libraryEn.empty)).toBeInTheDocument();
     expect(screen.queryByText(/need a per-person sign-in/)).not.toBeInTheDocument();
     first.view.unmount();
     mountLibrary(shared);
-    expect(await screen.findByText("No synced sessions are visible to you in this project yet.")).toBeInTheDocument();
+    expect(await screen.findByText(libraryEn.empty)).toBeInTheDocument();
     expect(screen.getByText(/Your own sessions need a per-person sign-in/)).toBeInTheDocument();
   });
 
@@ -131,7 +131,7 @@ describe("session library: the list", () => {
     hub.intercept = () => failure("hub-busy", 503);
     mountLibrary(owner);
     expect(await screen.findByText(/The sessions could not be loaded\..*\(hub-busy\)/)).toBeInTheDocument();
-    expect(screen.queryByText("No synced sessions are visible to you in this project yet.")).not.toBeInTheDocument();
+    expect(screen.queryByText(libraryEn.empty)).not.toBeInTheDocument();
     const gate = deferred();
     hub.intercept = () => gate.promise;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -277,6 +277,40 @@ describe("session library: the list", () => {
     await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
     const back = await screen.findByRole("button", { name: "Refactor the parser" });
     await waitFor(() => expect(document.activeElement).toBe(back));
+  });
+
+  test("a first page that lands after the person moved elsewhere does not take focus from there", async () => {
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    const gate = deferred();
+    hub.intercept = (call) => (/synced-sessions\?/.test(call.url) ? gate.promise : undefined);
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      mountLibrary(owner, { syncedSessionId: "s-mine" });
+      await screen.findByRole("heading", { level: 1, name: "Refactor the parser" });
+      fireEvent.click(screen.getByRole("button", { name: "Back to the session library" }));
+      await waitFor(() => expect(hub.count("GET", /synced-sessions\?/)).toBe(1));
+      // While the list is still loading, the person moves to a control outside the library.
+      elsewhere.focus();
+      hub.intercept = undefined;
+      await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
+      await screen.findByRole("button", { name: "Refactor the parser" });
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  test("an open session is headed by its title from the list while its own read is still out", async () => {
+    const hub = fakeHub({ sessions: [theirs, mine] });
+    mountLibrary(owner);
+    const rowButton = await screen.findByRole("button", { name: "Refactor the parser" });
+    hub.intercept = (call) => (/synced-sessions\/s-mine$/.test(call.url) ? new Promise<Response>(() => undefined) : undefined);
+    fireEvent.click(rowButton);
+    const heading = await screen.findByRole("heading", { level: 1 });
+    expect(heading).toHaveTextContent("Refactor the parser");
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
   test("a row repeated on a later page does not give the list a duplicate key: one row per session, where it first appeared", async () => {
@@ -886,7 +920,8 @@ describe("session library: texts", () => {
     expect(i18n.getResource("ru", "library", "title")).toBe("Библиотека сессий");
   });
 
-  test("every refusal these routes can answer has its own message in the library namespace", () => {
+  // The codes the library words itself. Any other code of these routes reads through the common catalog.
+  test("each listed refusal of the read, visibility and delete routes has its own message in the library namespace", () => {
     for (const code of [
       "not-found",
       "session-deleted",

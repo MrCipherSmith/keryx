@@ -4,8 +4,14 @@ import type { TFunction } from "i18next";
 import { Markdown } from "../../components/Markdown";
 import { Button, EmptyState, Notice } from "../../components/ui";
 import { formatDate } from "../../i18n/format";
-import { ChatTranscript, type ChatTranscriptEntry } from "../remote/session-transcript";
-import "../remote/session-workspace.css";
+import type { ArchiveResponse } from "../../../../../src/hub/session-sync/contract";
+import {
+  ChatTranscript,
+  TranscriptContent,
+  TranscriptFrame,
+  TranscriptLine as Line,
+  type ChatTranscriptEntry,
+} from "../remote/session-transcript";
 import { isMissing, libraryErrorMessage } from "./api";
 import { useSessionArchive, useStickyError } from "./hooks";
 import { toTranscriptEntries, type TranscriptEntry } from "./transcript-model";
@@ -16,27 +22,6 @@ function Fold({ label, text }: { label: string; text: string }) {
       <summary>{label}</summary>
       <pre>{text}</pre>
     </details>
-  );
-}
-
-function Line({ mark, tone, heading, time, children }: {
-  mark: string;
-  tone: string;
-  heading: string;
-  time?: string;
-  children: ReactNode;
-}) {
-  return (
-    <li className={"session-message " + tone}>
-      <span className="session-avatar" aria-hidden="true">{mark}</span>
-      <div className="min-w-0">
-        <div className="session-message-header">
-          <strong>{heading}</strong>
-          {time ? <span>{time}</span> : null}
-        </div>
-        {children}
-      </div>
-    </li>
   );
 }
 
@@ -66,10 +51,10 @@ function renderEntry(entry: TranscriptEntry, t: TFunction<"library">, language: 
   return (
     <Line {...look} heading={entry.compaction ? t("compaction") : t("roles." + entry.role)} time={time}>
       {entry.text ? (
-        <div className="session-message-content">
+        <TranscriptContent>
           {/* Stored text is someone's input: only http and https links stay links. */}
           {entry.role === "assistant" ? <Markdown content={entry.text} safeLinksOnly /> : <pre>{entry.text}</pre>}
-        </div>
+        </TranscriptContent>
       ) : null}
       {entry.toolCalls.map((call, index) => (
         <Fold key={index} label={t("toolCall", { name: call.name })} text={call.arguments} />
@@ -91,6 +76,28 @@ function toChatEntry(entry: TranscriptEntry, t: TFunction<"library">, language: 
 }
 
 /**
+ * The loaded pages as chat entries, each page converted once. A page already loaded keeps its
+ * identity in the query cache when a further page arrives, so its entries, and with them the
+ * rendered lines, stay the same objects: "Show more lines" costs the new lines only. A change of
+ * language starts a new conversion, because the entries hold translated text.
+ */
+function useChatEntries(pages: readonly ArchiveResponse[] | undefined, t: TFunction<"library">, language: string) {
+  const converted = useMemo(() => new WeakMap<ArchiveResponse, ChatTranscriptEntry[]>(), [t, language]);
+  return useMemo(
+    () =>
+      (pages ?? []).flatMap((page) => {
+        let entries = converted.get(page);
+        if (!entries) {
+          entries = toTranscriptEntries(page.generation, page.lines).map((entry) => toChatEntry(entry, t, language));
+          converted.set(page, entries);
+        }
+        return entries;
+      }),
+    [pages, converted],
+  );
+}
+
+/**
  * The archive of a synced session as a read-only transcript: no composer, and nothing here changes the history.
  * A 404 of an archive read is the Hub's word that the session is not this reader's to see: it is handed to
  * `onMissing`, and the lines already loaded are not shown again.
@@ -109,12 +116,9 @@ export function LibraryTranscript({
   const { query, reload } = useSessionArchive(projectId, sessionId);
   const pages = query.data?.pages;
   // Sequence numbers restart when a session is uploaded again; a page of another generation is not mixed in.
-  const current = pages?.filter((page) => page.generation === pages[0]?.generation);
+  const current = useMemo(() => pages?.filter((page) => page.generation === pages[0]?.generation), [pages]);
   const replaced = !!pages && current?.length !== pages.length;
-  const entries = useMemo(
-    () => (current ?? []).flatMap((page) => toTranscriptEntries(page.generation, page.lines)).map((entry) => toChatEntry(entry, t, language)),
-    [query.data, t, language],
-  );
+  const entries = useChatEntries(current, t, language);
   const firstError = useStickyError(query.isFetchNextPageError ? null : query.error, query.isSuccess);
   const more = !replaced && query.hasNextPage;
   const missing = isMissing(query.error);
@@ -123,10 +127,7 @@ export function LibraryTranscript({
   }, [missing]);
   if (missing) return null;
   return (
-    <section className="session-transcript session-library-transcript" aria-label={t("transcript")}>
-      <header className="session-transcript-header">
-        <h2>{t("transcript")}</h2>
-      </header>
+    <TranscriptFrame label={t("transcript")} className="session-library-transcript">
       {firstError != null ? (
         <div className="session-library-transcript-state">
           <Notice tone="error">
@@ -172,6 +173,6 @@ export function LibraryTranscript({
           ) : null}
         </ChatTranscript>
       ) : null}
-    </section>
+    </TranscriptFrame>
   );
 }

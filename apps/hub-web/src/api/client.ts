@@ -47,6 +47,7 @@ async function request<T>(
   version: "v1" | "v2" | "work/v1" = "v1",
   operationId?: string,
   workHint?: NativeWorkHint,
+  untracked = false,
 ): Promise<T> {
   if (!path.startsWith("/") || path.startsWith("//"))
     throw new ApiError(400, "invalid-path", "Invalid API path");
@@ -67,7 +68,8 @@ async function request<T>(
           "pending-operation-limit",
           "Too many unresolved operations",
         );
-      operations.set(op, key);
+      // An untracked request is never repeated under the same key, so its key is not kept.
+      if (!untracked) operations.set(op, key);
     }
     headers.set("Idempotency-Key", key);
   }
@@ -136,11 +138,15 @@ async function request<T>(
 export function getJson<T>(path: string, signal?: AbortSignal) {
   return request<T>(path, "GET", undefined, signal);
 }
-export function postJson<T>(path: string, body: unknown) {
-  return request<T>(path, "POST", body);
+/**
+ * `untracked` is for a report the Hub stores nothing for: it is sent with a key of its own and
+ * takes no place among the unresolved operations when its outcome stays unknown.
+ */
+export function postJson<T>(path: string, body: unknown, options: { untracked?: boolean } = {}) {
+  return request<T>(path, "POST", body, undefined, "v1", undefined, undefined, options.untracked === true);
 }
-export function deleteJson<T>(path: string) {
-  return request<T>(path, "DELETE");
+export function deleteJson<T>(path: string, signal?: AbortSignal) {
+  return request<T>(path, "DELETE", undefined, signal);
 }
 export function errorMessage(
   error: unknown,
