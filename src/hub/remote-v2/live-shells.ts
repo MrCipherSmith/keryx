@@ -239,6 +239,17 @@ export type LiveShellTransitionOutcome = "offered" | "held-at-terminal";
  * the path of the machine's poll, after the shell's state is updated: an
  * implementation returns at once and does not throw.
  */
+/**
+ * Why nobody may control a live shell from the Hub, as stable codes for a client to show. Each is answered with 403
+ * to everyone, the person at the terminal included; reading the shell is not affected.
+ */
+export const LIVE_SHELL_CONTROL_REFUSALS = {
+  "machine-pairing-required": "This machine was paired before the Hub recorded who paired it. Pair the machine again to control its sessions from the Hub",
+  "session-author-unknown": "This Hub does not hold the stored session this shell names, so nobody can control it from the Hub",
+  "session-author-mismatch": "The stored session this shell names belongs to another person than the one who paired this machine, so nobody can control it from the Hub",
+} as const;
+export type LiveShellControlRefusal = keyof typeof LIVE_SHELL_CONTROL_REFUSALS;
+
 export type LiveShellObserver = {
   /**
    * The shell started waiting for an approval or a question, its turn finished, or its share was lost while a turn ran.
@@ -353,29 +364,34 @@ export function createLiveShells(
   }
 
   /**
-   * The person a shell belongs to, as far as the Hub can know: the owner of the stored session the machine names.
-   * `undefined`: the shell names no stored session, so the Hub knows no author. `null`: it names one the Hub does
-   * not hold in this project. The id is the machine's own word, so a name the Hub cannot check proves nothing about
-   * who the author is: nobody is taken for them, the person who may well be the author included.
+   * The one person who may control a shell from the Hub, or why nobody may.
+   *
+   * The author of a shell is the person who paired its machine: that is the only identity the Hub itself recorded,
+   * with a person signed in. The stored session a machine names (`syncedSessionId`) is the machine's own word and is
+   * rewritten on every update, so it can never give control to anybody: it can only confirm the pairing person or
+   * take control away. So when a shell gains a stored session in the middle of its life, the pairing person stays
+   * the author if that session is theirs, and nobody is the author if it is somebody else's or is not on this Hub.
+   * A machine cannot hand a shell to another person by naming that person's session.
+   *
+   * There is no fallback to "any operator of the project": a machine with no recorded pairing person (enrolled
+   * before the Hub recorded it) is controlled by nobody until it is paired again.
    */
-  function authorOf(shell: LiveShell): string | null | undefined {
-    if (!shell.syncedSessionId) return undefined;
+  function controllerOf(shell: LiveShell): { author: string } | { refusal: LiveShellControlRefusal } {
+    const author = ports.store.remote.get<MachineRecord>("remote_machine", shell.machineId)?.pairedBy;
+    if (author === undefined) return { refusal: "machine-pairing-required" };
+    if (!shell.syncedSessionId) return { author };
     const target = sessionTarget(ports.store.sessionSync.get(shell.syncedSessionId, shell.projectId));
-    return target.kind === "none" ? null : target.ownerId;
+    if (target.kind === "none") return { refusal: "session-author-unknown" };
+    return target.ownerId === author ? { author } : { refusal: "session-author-mismatch" };
   }
   /**
-   * Only the author of a live-shared session controls it from the Hub: claims its lease, sends it messages and
-   * answers its approvals. Every other operator of the project reads. A shell with no stored session has no author
-   * the Hub knows, and stays under the operator rule.
+   * Only the author of a live shell controls it from the Hub: claims its lease, sends it messages and answers its
+   * approvals. Every other operator of the project reads.
    */
   function authorOnly(shell: LiveShell, auth: HumanAuthority): void {
-    const author = authorOf(shell);
-    // Decided, not a side effect: a shell whose named session the Hub does not hold is read-only for everyone until
-    // the machine names a session the Hub holds or names none. Its own code tells the author why they are refused.
-    if (author === null) fail(403, "session-author-unknown", "This Hub does not hold the stored session this shell names, so nobody can control it from the Hub");
-    if (author !== undefined && author !== auth.actor.id) {
-      fail(403, "session-author-required", "Only the author of this session can control it from the Hub");
-    }
+    const controller = controllerOf(shell);
+    if ("refusal" in controller) fail(403, controller.refusal, LIVE_SHELL_CONTROL_REFUSALS[controller.refusal]);
+    if (controller.author !== auth.actor.id) fail(403, "session-author-required", "Only the author of this session can control it from the Hub");
   }
 
   function visible(shell: LiveShell, projectId: string): boolean {
@@ -508,8 +524,8 @@ export function createLiveShells(
     // outlive it: control is the author's alone from the update that names the session. A session the Hub does not
     // hold has no known author, so every lease ends there, whoever holds it.
     if (shell.lease) {
-      const author = authorOf(shell);
-      if (author !== undefined && author !== shell.lease.actorId) {
+      const controller = controllerOf(shell);
+      if ("refusal" in controller || controller.author !== shell.lease.actorId) {
         delete shell.lease;
         if (shell.pending) discardPending(shell, shell.pending);
       }

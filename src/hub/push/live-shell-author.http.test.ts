@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { LiveShellDetail, LiveShellSummary } from "../../remote-control/live-shell";
 import { success } from "../remote-v2/fixture.test-support";
 import { syncedSessionPath, syncedSessionVisibilityPath } from "../session-sync/contract";
@@ -35,6 +37,7 @@ const write = (shell: SharedShell, person: Person, action: string, body: Record<
 const refusal = async (response: Response): Promise<string> => `${response.status} ${((await response.json()) as { error?: { code?: string } }).error?.code}`;
 const detail = async (shell: SharedShell, person: Person): Promise<LiveShellDetail> => success<LiveShellDetail>(await hub.call(shell.detailPath, { cookie: person.cookie }));
 const AUTHOR_REQUIRED = "403 session-author-required";
+const AUTHOR_MISMATCH = "403 session-author-mismatch";
 
 test("another operator of the project cannot claim the lease of a live-shared session, and reads it all the same", async () => {
   const shell = await shareShell(hub);
@@ -104,22 +107,31 @@ test("making the stored session visible to the project lets a colleague read it,
   expect(await refusal(await write(shell, colleague, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_REQUIRED);
 });
 
-test("a lease taken before the machine named the stored session ends when it names one of another person, with what that lease had pending", async () => {
+test("a shell that gains a stored session of another person in the middle of its life is controlled by nobody: the machine cannot hand it over", async () => {
   const shell = await shareShell(hub);
   await shell.update();
   const clientId = randomUUID();
-  // No stored session named yet: the Hub knows no author, and an operator of the project may control the shell.
-  await success(await write(shell, colleague, "claim", { clientId }));
-  const sent = await success<{ operationId: string }>(await write(shell, colleague, "message", { clientId, text: "queued by a colleague" }));
+  // No stored session named yet: the author is the person who paired the machine.
+  await success(await write(shell, author, "claim", { clientId }));
+  const sent = await success<{ operationId: string }>(await write(shell, author, "message", { clientId, text: "queued by the author" }));
 
-  const named = await shell.update({ syncedSessionId: await storedSession() });
+  // The id is the machine's word. Naming a colleague's session does not make the colleague the author, and the
+  // pairing person does not drive a session stored as somebody else's: the lease ends and nobody gets one.
+  const named = await shell.update({ syncedSessionId: await storedSession(colleague) });
   expect(named.command).toBeNull();
   expect((await detail(shell, author)).controllerHeld).toBe(false);
-  expect(await refusal(await write(shell, colleague, "renew", { clientId }))).toBe(AUTHOR_REQUIRED);
-  const mine = await success<LiveShellDetail>(await hub.call(`${shell.detailPath}?operationId=${sent.operationId}`, { cookie: colleague.cookie }));
-  expect(mine.delivery?.status).toBe("rejected");
-  // The author takes it at once: the colleague's lease is gone, not merely expired later.
+  const queued = await success<LiveShellDetail>(await hub.call(`${shell.detailPath}?operationId=${sent.operationId}`, { cookie: author.cookie }));
+  expect(queued.delivery?.status).toBe("rejected");
+  expect(await refusal(await write(shell, author, "renew", { clientId }))).toBe(AUTHOR_MISMATCH);
+  for (const person of [author, colleague]) {
+    expect(await refusal(await write(shell, person, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_MISMATCH);
+    expect((await detail(shell, person)).controllerHeld).toBe(false);
+  }
+
+  // Its own session named: the pairing person is confirmed as the author and takes the lease again.
+  await shell.update({ syncedSessionId: await storedSession() });
   await success(await write(shell, author, "claim", { clientId: randomUUID() }));
+  expect(await refusal(await write(shell, colleague, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_REQUIRED);
 });
 
 const AUTHOR_UNKNOWN = "403 session-author-unknown";
@@ -165,10 +177,65 @@ test("after the author deletes the stored copy the live share is still theirs al
   await success(await write(shell, author, "claim", { clientId: randomUUID() }));
 });
 
-test("a shell that names no stored session keeps the operator rule: the Hub knows no author for it", async () => {
+test("a shell that names no stored session belongs to the person who paired its machine: they control it, a colleague reads", async () => {
+  const shell = await shareShell(hub);
+  await shell.update({ messages: [{ role: "user", text: "typed at the terminal" }] });
+  const clientId = randomUUID();
+
+  expect(await refusal(await write(shell, colleague, "claim", { clientId: randomUUID() }))).toBe(AUTHOR_REQUIRED);
+  expect((await detail(shell, colleague)).messages.map((message) => message.text)).toEqual(["typed at the terminal"]);
+
+  await success(await write(shell, author, "claim", { clientId }));
+  const approval = plantedApproval();
+  await shell.update({ ...busyTurn(), context: { approval } });
+  expect(await refusal(await write(shell, colleague, "answer-approval", { clientId: randomUUID(), approvalId: approval.id, decision: "allow" }))).toBe(AUTHOR_REQUIRED);
+  await success(await write(shell, author, "answer-approval", { clientId, approvalId: approval.id, decision: "allow" }));
+  expect((await shell.update({ ...busyTurn(), context: { approval } })).command).toMatchObject({ kind: "answer-approval", approvalId: approval.id, decision: "allow" });
+});
+
+/** Makes the shared machine look as one enrolled before the Hub recorded who paired it: the stored row loses the person. */
+function forgetWhoPaired(): void {
+  const db = new Database(join(hub.dataDir, "hub.sqlite"));
+  try { expect(db.query("UPDATE remote_machine SET body=json_remove(body,'$.pairedBy')").run().changes).toBeGreaterThan(0); }
+  finally { db.close(); }
+}
+
+test("a machine with no recorded pairing person is controlled by nobody, is told to pair again, and is read as before", async () => {
+  const shell = await shareShell(hub);
+  await shell.update({ messages: [{ role: "user", text: "typed at the terminal" }] });
+  forgetWhoPaired();
+
+  for (const person of [author, colleague]) {
+    const response = await write(shell, person, "claim", { clientId: randomUUID() });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { code: string; message: string } }).error).toEqual({
+      code: "machine-pairing-required",
+      message: "This machine was paired before the Hub recorded who paired it. Pair the machine again to control its sessions from the Hub",
+    });
+    expect((await detail(shell, person)).messages.map((message) => message.text)).toEqual(["typed at the terminal"]);
+  }
+  // A stored session of the very person at the terminal changes nothing: there is nobody to confirm as the author.
+  await shell.update({ syncedSessionId: await storedSession() });
+  expect(await refusal(await write(shell, author, "claim", { clientId: randomUUID() }))).toBe("403 machine-pairing-required");
+});
+
+test("a lease held when the machine loses its pairing person ends on the machine's next update", async () => {
   const shell = await shareShell(hub);
   await shell.update();
   const clientId = randomUUID();
-  await success(await write(shell, colleague, "claim", { clientId }));
-  expect(await refusal(await write(shell, author, "claim", { clientId: randomUUID() }))).toBe("409 controller-conflict");
+  await success(await write(shell, author, "claim", { clientId }));
+  forgetWhoPaired();
+  await shell.update();
+  expect((await detail(shell, author)).controllerHeld).toBe(false);
+  expect(await refusal(await write(shell, author, "renew", { clientId }))).toBe("403 machine-pairing-required");
+});
+
+test("a machine paired through the Hub records the person who paired it", async () => {
+  await shareShell(hub);
+  const db = new Database(join(hub.dataDir, "hub.sqlite"), { readonly: true });
+  try {
+    const rows = db.query<{ body: string }, []>("SELECT body FROM remote_machine").all().map((row) => JSON.parse(row.body) as { pairedBy?: string });
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.map((row) => row.pairedBy)).toEqual(rows.map(() => author.principalId));
+  } finally { db.close(); }
 });

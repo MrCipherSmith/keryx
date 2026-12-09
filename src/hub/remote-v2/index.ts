@@ -129,7 +129,7 @@ export function createRemoteControl(ports: RemotePorts) {
         if (pairing.consumed) fail(409, "payload-conflict", "Pairing already consumed");
         pairing.consumed = true; repo.put("remote_pairing", pairing.pairingId, pairing);
         const secret = randomBytes(32).toString("base64url");
-        const m: MachineRecord = { machineId: id(), version: 1, displayName: pairing.displayName, projectIds: pairing.projectIds, credentialDigest: sha256(secret), ledgerId: b.ledgerId, revoked: false, createdAt: iso(), lastSeenAt: null, epoch: 0, hubSequence: 0, inventoryVersion: 0, recoveryRequired: false };
+        const m: MachineRecord = { machineId: id(), version: 1, displayName: pairing.displayName, projectIds: pairing.projectIds, credentialDigest: sha256(secret), ledgerId: b.ledgerId, revoked: false, createdAt: iso(), lastSeenAt: null, epoch: 0, hubSequence: 0, inventoryVersion: 0, recoveryRequired: false, ...(pairing.pairedBy === undefined ? {} : { pairedBy: pairing.pairedBy }) };
         repo.put("remote_machine", m.machineId, m); return json({ machineId: m.machineId, secret });
       }));
     }
@@ -172,7 +172,7 @@ export function createRemoteControl(ports: RemotePorts) {
           if (p.length === 2 && p[1] === "pairings" && method === "POST") {
             const b = control("PairingCreate", input); for (const projectId of b.projectIds) scoped(current, projectId, state);
             const code = randomBytes(16).toString("base64url"), pairingId = id(); const expiresAt = iso(Date.now() + 600000);
-            repo.put("remote_pairing", pairingId, { pairingId, codeDigest: sha256(code), displayName: b.displayName, projectIds: b.projectIds, expiresAt, consumed: false } satisfies PairingRecord);
+            repo.put("remote_pairing", pairingId, { pairingId, codeDigest: sha256(code), displayName: b.displayName, projectIds: b.projectIds, expiresAt, consumed: false, pairedBy: current.actor.id } satisfies PairingRecord);
             // Code is returned once and excluded from durable operation replay.
             value = { pairingId, expiresAt }; repo.put("remote_operation", operationId, { id: operationId, key, actorId: current.actor.id, sessionDigest: current.sessionDigest, payloadDigest, request: { displayName: b.displayName, projectIds: b.projectIds }, kind: "pairing", response: value, status: 200 } satisfies OperationRecord); return json({ ...value as object, code });
           }
