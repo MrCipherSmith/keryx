@@ -242,7 +242,7 @@ A **first-pass** review is lightweight by default: emit the consolidated report 
 
 Pass `ingest` everything the round produced, by flag (`keryx review ingest --help` lists them; an unknown option is refused): `--scope` (the whole `--json` scope document, so the record keeps each pre-filter drop with its reason), `--blast-radius <file>` (required whenever the round dispatched `review-regression`; never write the record inside the package before ingest), `--verifications`, `--premises`, `--research`, and `--refuted <file>` — the findings this round **raised and then dismissed**, in the finding shape, each with `disposition: {state, evidence}` in a `dismissed-*` state. Without `--refuted` a package keeps only the survivors of an unlogged triage.
 
-`review-degradation` (profile `full`, deep tier) asks whether the code is worse than on the base and can that be shown; slice routing decides which slices get it, and Scope B below says what to hand it.
+`review-degradation` (profile `full`, deep tier) asks whether the code is worse than on the base and can that be shown; slice routing decides which slices get it, and `SKILL.detail.md` § "Scope B — the blast radius (deep rounds)" says what to hand it.
 
 The `review_complete` card records what became of a finding when the fix round closes: pass `dispositions`, a list of `{finding, disposition, evidence}`, one per finding; the operator sees each on the card.
 At a human's terminal the same is `review complete --finding <id> --disposition <state> --evidence <ref>`, a triple repeatable per finding.
@@ -268,40 +268,7 @@ When attaching to a flow, resolve the flow by explicit `flow_id`, PR URL, issue 
 
 ## External PR comments
 
-**Collect every round. Answer once, at the end.** Collection, severity classification and the reply limits live in the CLI; the judgement — is this comment right, what do we say — stays here.
-
-```text
-keryx review comments collect --repo <owner/repo> --pr <n> --sha <head-sha>
-                              [--self <login>] [--round <n>] [--out <findings.json>] [--json]
-keryx review comments reply   --repo <owner/repo> --pr <n> --outcomes <file|->
-                              --review <review-id> --sha <head-sha> --final [--dry-run]
-                              [--max-replies <n>] [--max-sentences <n>] [--max-chars <n>]
-                              [--flow-link <url>]
-```
-
-`--sha` is the pull request's **current head**. `--fixtures <dir>` runs either against JSON on disk, nothing posted. `collect` reads every source, treats a bot reviewer as a reviewer, classifies severity (`major` under `CHANGES_REQUESTED`, else `minor`, `basis: unclassified` when the fact is missing) and lists everything it filtered with its reason.
-
-- You may **lower** an external comment's severity only by assigning a terminal disposition with a reason. You may never silently drop an external comment.
-- The verifier cannot refute an external comment: ingest turns a `refuted` verdict into `answered-disagree`, which still owes a reply explaining why.
-- The reply pass runs **after the final round and before the completion gate**, so every reply states a settled outcome. Write one outcome per comment:
-
-| Outcome | Reply is |
-|---|---|
-| `acted-on` | one sentence naming what changed, plus the commit SHA |
-| `answered-disagree` | one or two sentences on why not, and a link to the flow's journal entry |
-| `dismissed-out-of-scope` / `dismissed-deprioritised` | one sentence, and where it was recorded instead |
-
-  `comments reply` enforces the rest (two sentences, no code block, one reply per comment in its thread, no `unknown`, 30 replies then a summary, never resolving or hiding a thread, a durable record per post). A comment that **blocks** progress rather than reporting a problem gets `escalate: true`: it leaves the reply queue and is reported to the operator immediately.
-
-### A round never answers a pull request another skill is answering
-
-`review-pr-feedback` handles the other direction: a pull request `#A` someone already reviewed. Under its `--fix` mode it dispatches `flow-orchestrator`, which opens a **second** pull request `#B` carrying the fix and runs **this** orchestrator inline on every round against `#B`. `review-pr-feedback` is present only when installed (profile `full`); when it is absent this orchestrator owns the reply — say it is not installed and name the install command (`SKILL.detail.md`, "Skills present only when installed").
-
-`#B` is its own conversation. Collect and reply on it exactly as always: its record is filed under `#B`'s own number.
-
-- **Never run a reply pass against a pull request the dispatch named as the caller's.** When `constraints` says the caller owns the reply for `#A` — or the target resolves onto a pull request another skill declared — collect if the round needs the record and stop there. `review-pr-feedback` answers `#A` once, after the merge; a mid-loop reply would make that post-merge reply be skipped as already answered.
-- **Absent such a constraint this orchestrator owns the reply.**
-- The reply is the only thing that moves; collection, classification, the verifier exemption and the cap exemption are unchanged.
+**Collect every round. Answer once, at the end.** On a pull-request target, read `SKILL.detail.md` § "External PR comments" before the first `keryx review comments collect` and again before the reply pass: it has both commands, the outcome each reply states and the limits `comments reply` enforces. Three rules hold without it. Never silently drop an external comment; lower its severity only by assigning a terminal disposition with a reason. The reply pass runs after the final round and before the completion gate, so every reply states a settled outcome. **Never run a reply pass against a pull request the dispatch named as the caller's** — `review-pr-feedback` answers that one after the merge, and a mid-loop reply would make its reply be skipped as already answered (`SKILL.detail.md` § "A round never answers a pull request another skill is answering"); absent such a constraint this orchestrator owns the reply.
 
 ---
 
@@ -334,41 +301,13 @@ Required content (the typed keys and their sources, one line each: "Reviewer bri
 
 ### The PR description is evidence, not decoration
 
-Fetch the body into `review_context.pr.body` — the full text, not a path or a summary — and hand it to every reviewer. It is the author's own statement of what the change does, and it is checkable against the diff. **A description that promises an approach the diff does not take is a `minor` finding** — file it, do not merely mention it; the Stage 1 gate files it (`## Stage 1 Gate — Spec Compliance`). Same class, same severity: an approach that depends on another repository's change being deployed first, with no deploy note saying so. That `minor` is about the *description*; when the dependency is real and this change can merge first, the blocker is filed against the call site instead (`### A producer that has not merged yet`).
+Fetch the body into `review_context.pr.body` — the full text, not a path or a summary — and hand it to every reviewer. It is the author's own statement of what the change does, and it is checkable against the diff. **A description that promises an approach the diff does not take is a `minor` finding** — file it, do not merely mention it; the Stage 1 gate files it (`## Stage 1 Gate — Spec Compliance`). Same class, same severity: an approach that depends on another repository's change being deployed first, with no deploy note saying so. That `minor` is about the *description*; when the dependency is real and this change can merge first, the blocker is filed against the call site instead (`SKILL.detail.md` § "A producer that has not merged yet").
 
 ### Cross-repo contracts are read, not assumed
 
-When the diff consumes a contract owned by another service — a payload shape, a status enum, a timeout, a permission, a default — **read the producer** and pin the SHA:
-
-```yaml
-cross_repo:
-  - repo: acme-backend
-    state: merged
-    sha: f5219d5d4
-    merge_order: independent
-    reason: "DQ report payload: which halves are null vs 0"
-    facts_pinned_round: 1
-    facts:
-      - "sqlScore/schemaDriftScore stay null when the half is absent"
-```
-
-Put the facts in `review_context.cross_repo` so every reviewer shares one reading. The shape is typed in `review-context.schema.json`. The rule that follows for reviewers, and that belongs in the dispatch prompt:
+When the diff consumes a contract owned by another service — a payload shape, a status enum, a timeout, a permission, a default — read the producer and pin the SHA in `review_context.cross_repo` before dispatch, so every reviewer shares one reading. `SKILL.detail.md` § "Cross-repo contracts are read, not assumed" has the entry shape and what to record when the producer cannot be found; § "A producer that has not merged yet" has the rules for a producer whose pull request is still open — there the merge order is a `blocker`, and the entry is re-read every round. The rule that belongs in every dispatch prompt:
 
 > **A claim about another service's behaviour, with no `file:line` at a pinned SHA behind it, is `info`.** Not `major`, however confident.
-
-If you cannot locate the producer, ask the operator where it is (Start question 2); record `state: unavailable` only when it cannot be read, and leave the dependent findings at `info`.
-An input rule records the producer's full check set and is verified every round, paired PR or not — SKILL.detail.md § "Counterpart verification". Unattended, nobody is asked: record
-`state: unavailable` with the reason and continue.
-
-A finding whose evidence lives in the producer sets `repo` on the finding itself.
-
-### A producer that has not merged yet
-
-A **parallel pull request** — the producer change still open — is pinned differently from `state: merged`:
-
-- **Pin the pull request, not just the commit.** An open branch gets rebased and squashed, so `state: open` requires `pr` and the SHA is only a note about when you read it.
-- **Merge order is a `blocker`, not a note.** When an entry is `state: open` with `merge_order: producer_first`, and this change can merge without the producer and no gate already holds the merge, file a `blocker` (shape 1 or shape 2 under "Severity") against the consuming call site, with a fix that is a merge gate, a flag or a fallback — never an edit to a diff that may be correct. A missing deploy note in the PR body stays the `minor` above. A `merge_order: unknown` is a question to resolve, not a blocker to file.
-- **Re-read an open producer every round.** On each round, re-read every entry with `state: open` and set `revalidated_round`. An entry whose `revalidated_round` is behind the current round has not been checked this round, and findings resting on it drop to `info` until it is.
 
 ### Memory (required)
 
@@ -466,54 +405,11 @@ Scope A is what `keryx review scope` (run by `review plan`) retained: the change
 
 ### Scope B — the blast radius (deep rounds)
 
-Scope A answers *is this change correct?*; scope B answers *did this change break something that was working*. A deep round dispatches under **both**. Scope B is computed, never browsed:
-
-```bash
-keryx review blast-radius --ref "${BASE_SHA}" --package "${PKG}" --json > blast-radius.json   # KEEP THIS FILE
-keryx review blast-radius --ref "${BASE_SHA}" --package "${PKG}" --brief                      # what a scope-B reviewer is told
-```
-
-**KEEP THIS FILE**: the ingest at Step 12 is **refused** for a scope-B finding without it — pass it as `review ingest ... --blast-radius blast-radius.json`. Do not pick the files or widen the set; an empty radius is `unresolved`, not clean.
-
-A scope-B reviewer answers one question: does this change break an existing behaviour **at these sites**? Pass `--brief` verbatim so no reviewer spends the round on findings ingest will refuse (`outside-set`, `non-regression-severity`, `no-link-to-change`). `class_scope` names the caller that breaks.
-
-A missing input is replaced in the dispatch, never left blank. No linked flow means no frozen acceptance criteria: put the PR body or issue text in the scope-B payload, labelled as the criteria it stands in for; with neither, write `acceptance criteria: none supplied`, and the reviewer's summary says it judged behaviour against the diff alone. A FIX slice in a `delta` round gets no graph blast-radius set: its radius is the names the fix changed (`review_context.scope.files`), and the reviewer checks the fix lines for regressions of the behaviour they touch before it disposes each attached finding.
-
-`review-degradation` is told its consumers by the graph, not by its own search: before each dispatch of it (a deep slice, or a delta round's fix or new deep slice), run `keryx review blast-radius --ref "${BASE_SHA}" --package "${PKG}" --degradation` from the worktree root and hand its stdout to the reviewer verbatim as its payload section. It needs no `--blast-radius` record; without the payload the reviewer has no consumers to read.
-
-On rounds 2..N and always on the final round, run this and follow the decision it prints:
-
-```bash
-keryx review blast-radius --ref "${BASE_SHA}" --package "${PKG}" --previous blast-radius.json [--final]
-```
-
-`PKG` is the review package, created by `keryx review start` before dispatch. Give each reviewer `keryx review layers block --package "${PKG}" --files <its slice files> --json` as the payload's `layers` field.
-When `dropped` is non-empty, run `keryx review chunks plan|estimate|next|record|merge --package "${PKG}"` until `next` has none left; the default ceiling is 100 passes of 40 files (4,000 files). `reviewChunks.autoApprovePasses` optionally authorizes up to 400 passes in automatic mode; explicit user budgets and a human refusal still apply. `review complete` refuses while a file is uncovered; the coverage waiver (`review_waive_coverage`) and the chunk-run question (`review_chunks_answer`) are the operator's alone, never yours ("Hosts": card or their terminal; unattended, record Not run). Pass `review_wave: {"package": "${PKG}", "pass": "<chunk id>"}` on every `spawn_subagent` of a chunk pass (`"pass": "round"` for the round's own reviewers): each wave counts its own 32 children and one turn opens at most 100 distinct waves; a wave the package does not record is ignored and counts against the turn's 32. **Bring in pass findings.** `chunks merge` prints each finding the pass raised and `N chunk-pass findings not in round`; read it as you read a reviewer's result, and run `keryx review ingest --review-id <id>` (the package where the chunks ran) to bring them in. When a pass finishes after the report was written, run `chunks merge`, then ingest again and rewrite the report: `review complete` only warns about a pass finding out of `findings.json`, and a warning left standing is a defect you shipped.
+Scope A answers *is this change correct?*; scope B answers *did this change break something that was working*. A deep round dispatches under **both**, and scope B is computed by `keryx review blast-radius`, never browsed. Read `SKILL.detail.md` § "Scope B — the blast radius (deep rounds)" before dispatching a deep round, a `review-regression` or `review-degradation` reviewer or a chunk pass, and on every round after the first: it has the commands, what each reviewer is handed, the per-round re-run, and the chunk passes that cover dropped files. **Keep `blast-radius.json`**: the ingest at Step 12 is refused for a scope-B finding without it.
 
 ### Path Mode
 
-When a path or target is named, collect the candidate files:
-
-```bash
-# If a directory path is given:
-keryx ctx run --raw -- rg --files -g '*.{ts,tsx,js,jsx}' <path> | sort
-
-# If a module name is given (e.g. "UserStore", "pipelines module"):
-keryx ctx run --raw -- rg --files -g '*<name>*.{ts,tsx}' | sort
-# Also check common locations: src/stores/, src/modules/, src/components/
-```
-
-`--raw` returns plain paths, one per line, and the whole list. The summarized form (`keryx ctx rg --files`) prints header lines among the paths and cuts the list at 120 entries, so a round built on it silently covers a part of the scope. Only path lines are file entries.
-
-Then put the list through the same exclusions before reading anything:
-
-```bash
-keryx review scope --path "src/a.ts,src/b.ts" --json > scope.json
-```
-
-Pass the full **file contents** of the paths it **retained** to sub-reviewers, and read none of the ones it dropped. Set `SCOPE_MODE: path`.
-
-**Reviewer behavior in path mode:** reviewers check the entire file content — not just added lines. All findings apply to the current state of the code, not only to changes.
+When a path or target is named instead of a diff, read `SKILL.detail.md` § "Path Mode" for how to collect the candidate files and put them through `keryx review scope --path`. Set `SCOPE_MODE: path`; reviewers then check the entire file content — not just added lines — and every finding applies to the current state of the code, not only to changes.
 
 ### Reviewer selection — computed by `keryx review required`
 
