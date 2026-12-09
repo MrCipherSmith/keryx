@@ -60,7 +60,7 @@ const RESTORED: NormalizedMessage[] = [
 ];
 
 /** A shell's view of one open session: the live history, its archive, and the rewind points it recorded. */
-function shellWith(session: SessionHandle, deps: Partial<AgentDeps> = {}) {
+function shellWith(session: SessionHandle, deps: { controlNonce?: string | undefined } = {}) {
   const history = RESTORED.map((message) => ({ ...message }));
   const archive = history.slice();
   const points: { archiveIndex: number | null; prompt: string }[] = [];
