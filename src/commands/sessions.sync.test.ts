@@ -80,7 +80,16 @@ const driven = (local: LocalSession): LocalSession => {
   return local;
 };
 const refOf = (local: LocalSession) => ({ sessionId: local.id, sessionDir: local.dir, projectPath: local.projectPath });
-const queue = (ws: Workspace, local: LocalSession) => enqueueOutboxEntry(refOf(local), ws.dataDir);
+/**
+ * The outbox is walked oldest first, and entries queued in the same millisecond fall back to an order by a hash of
+ * their directory. Each entry a test queues gets its own, later instant, so the queue is walked in the order queued.
+ */
+let lastQueuedAt = 0;
+const queue = (ws: Workspace, local: LocalSession) => {
+  lastQueuedAt = Math.max(Date.now(), lastQueuedAt + 1);
+  const at = new Date(lastQueuedAt).toISOString();
+  return enqueueOutboxEntry(refOf(local), ws.dataDir, () => at);
+};
 const entryOf = (ws: Workspace, local: LocalSession) => readOutboxEntry(local.dir, ws.dataDir);
 const queued = (ws: Workspace): string[] => listOutboxEntries(ws.dataDir).entries.map((entry) => entry.sessionId);
 /** The line of the answer that belongs to `local`. */
