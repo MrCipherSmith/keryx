@@ -299,11 +299,26 @@ export class FakeTimers implements SessionSyncTimers {
   }
 }
 
-/** Waits for a state by yielding to the event loop; fails instead of waiting forever. */
+const UNTIL_LIMIT_MS = 10_000;
+const UNTIL_TURNS_PER_PAUSE = 200;
+
+/**
+ * Waits for a state by yielding to the event loop; fails instead of waiting forever.
+ *
+ * The limit is time, not a count of turns: the sender reads and writes files
+ * between a signal and its upload, and a count of turns that passes in a few
+ * milliseconds ends before that work does on a machine where a turn is cheap.
+ * A short real pause between runs of turns lets the file work finish.
+ */
 export async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  for (let turn = 0; turn < 20_000; turn += 1) {
+  const limit = Date.now() + UNTIL_LIMIT_MS;
+  for (let turn = 1; Date.now() < limit; turn += 1) {
     if (await check()) return;
-    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    if (turn % UNTIL_TURNS_PER_PAUSE === 0) {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 1); });
+    } else {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
   }
   throw new Error(`timed out waiting for ${what}`);
 }
