@@ -19,6 +19,7 @@ import {
   resolveProjectRoot,
   shortSessionId,
   titleFromPrompt,
+  requestFromPrompt,
 } from "./index";
 import { readSlate, writeSlate } from "./slate";
 
@@ -30,6 +31,57 @@ test("titleFromPrompt and shortSessionId", () => {
   expect(titleFromPrompt("  hello   world  ")).toBe("hello world");
   expect(titleFromPrompt("x".repeat(80)).endsWith("…")).toBe(true);
   expect(shortSessionId("019f8070-95f5-7422-9bde-8862e9f685af")).toHaveLength(8);
+});
+
+const REVIEW_URL = "https://github.com/acme/widgets/pull/1434";
+const reviewTurnText = (request?: string): string => [
+  `Review pull request ${REVIEW_URL} with the review-orchestrator skill (.metaproject/skills/gdskills/review/review-orchestrator/SKILL.md).`,
+  "This is a Desktop review: keep its state with `keryx review state`.",
+  `Review this revision: base ${"b".repeat(40)}, head ${"a".repeat(40)}.`,
+  `First run: keryx review state open --pr ${REVIEW_URL}`,
+  "Launch settings: defaults.",
+  ...(request ? [`Request: ${request}`] : []),
+].join("\n");
+
+test("a Desktop review is titled by its pull request, then the request or the repository", () => {
+  expect(titleFromPrompt(reviewTurnText())).toBe("Review #1434 · widgets");
+  expect(titleFromPrompt(reviewTurnText("check the auth flow\nand the migrations"))).toBe("Review #1434 · check the auth flow and the migrations");
+  expect(titleFromPrompt(`Continue the Desktop review of ${REVIEW_URL} in this session (review r1).`)).toBe("Review #1434 · widgets");
+  const long = titleFromPrompt(reviewTurnText("x".repeat(200)));
+  expect(long.startsWith("Review #1434 · xxx")).toBe(true);
+  expect(long.length).toBeLessThanOrEqual(60);
+  // Only the generated turn texts: a sentence that merely mentions a review keeps its own words.
+  expect(titleFromPrompt("Review pull request 12 for me")).toBe("Review pull request 12 for me");
+});
+
+test("requestFromPrompt keeps the whole request; a review turn keeps the pull request and the operator's words", () => {
+  const long = `first line\n${"word ".repeat(40)}`.trim();
+  expect(requestFromPrompt(long)).toBe(long);
+  expect(requestFromPrompt("   ")).toBeUndefined();
+  expect(requestFromPrompt("y".repeat(5000))!.length).toBe(2000);
+  expect(requestFromPrompt(reviewTurnText())).toBe(`Review pull request ${REVIEW_URL}`);
+  expect(requestFromPrompt(reviewTurnText("check the auth flow"))).toBe(`Review pull request ${REVIEW_URL}\ncheck the auth flow`);
+});
+
+test("persistHistory stores the full request beside the short title and renames a review titled by its turn text", () => {
+  const dataDir = tempData();
+  const projectDir = tempData();
+  try {
+    const long = `Explain ${"very ".repeat(30)}long request`;
+    const plain = persistHistory(createSession({ cwd: projectDir, dataDir }), [{ role: "user", content: long }]);
+    expect(plain.summary.title.length).toBe(58);
+    expect(plain.summary.request).toBe(long);
+    const listed = listSessions(projectDir, dataDir).find((s) => s.id === plain.summary.id);
+    expect(listed?.request).toBe(long);
+
+    const legacy = renameSession(createSession({ cwd: projectDir, dataDir }), "Review pull request https://github.com/acme/widgets/pu…");
+    const fixed = persistHistory(legacy, [{ role: "user", content: reviewTurnText() }]);
+    expect(fixed.summary.title).toBe("Review #1434 · widgets");
+    expect(fixed.summary.request).toBe(`Review pull request ${REVIEW_URL}`);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(projectDir, { recursive: true, force: true });
+  }
 });
 
 test("projectKeyFromPath is stable and isolates different roots", () => {

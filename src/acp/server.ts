@@ -36,7 +36,7 @@ import {
 import { buildShellHookRuntime, type ShellHookContext } from "../commands/agent-hooks";
 import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
-import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, resolveProjectRoot, titleFromPrompt } from "../session";
+import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, requestFromPrompt, resolveProjectRoot, titleFromPrompt } from "../session";
 import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
 import {
   readSessionFlags,
@@ -1177,7 +1177,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (loaded && clientManagesChildren(state.clientCapabilities)) void childChannelFor(sessionId, state).restore();
       const title = state.handle.summary.title;
       if (typeof title === "string" && title.length > 0) {
-        sendUpdate(sessionId, { sessionUpdate: "session_info_update", title, updatedAt: state.handle.summary.updatedAt });
+        sendUpdate(sessionId, { sessionUpdate: "session_info_update", title, updatedAt: state.handle.summary.updatedAt, ...requestMeta(state.handle.summary.request) });
       }
       const sendPlan = (plan: ExecutionPlan | undefined): void => {
         if (stopping) return;
@@ -2442,6 +2442,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * takes its title from the delegated task, "Claude Code: fix the login test", so the sidebar
    * does not show "Untitled session". A titled session keeps its title.
    */
+  /** The full request a title was shortened from, for a `session_info_update` (shell profile only). */
+  function requestMeta(request: string | undefined): { _meta?: { keryx: { request: string } } } {
+    return shellProfile && request !== undefined ? { _meta: { keryx: { request } } } : {};
+  }
+
+  /**
+   * A session nobody has named yet is named from the operator's request as its first turn starts, so the
+   * list shows what it is doing while that turn runs. `persistHistory` names it the same way at the end.
+   */
+  function nameSessionFromPrompt(sessionId: string, state: AcpSessionState, prompt: string): void {
+    // The editor profile's wire stays as it was: it hears no title until a client lists the sessions.
+    if (!shellProfile || !UNNAMED_SESSION_TITLES.has(state.handle.summary.title) || prompt.trim().length === 0) return;
+    if (!registry.canPersist(sessionId)) return;
+    try {
+      registry.updateHandle(sessionId, renameSession(state.handle, titleFromPrompt(redactSensitiveText(prompt)), requestFromPrompt(prompt)));
+    } catch (cause) {
+      options.logError(`acp: session title not saved: ${cause instanceof Error ? cause.message : String(cause)}`);
+      return;
+    }
+    const named = registry.get(sessionId)?.handle.summary;
+    if (named !== undefined && !stopping) sendUpdate(sessionId, { sessionUpdate: "session_info_update", title: named.title, updatedAt: named.updatedAt, ...requestMeta(named.request) });
+  }
+
   function nameSessionFromDelegate(sessionId: string, run: { label: string; task: string }): void {
     const state = registry.get(sessionId);
     if (state === undefined || !UNNAMED_SESSION_TITLES.has(state.handle.summary.title)) return;
@@ -2937,6 +2960,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       { type: "resource", _meta: { keryx: { untrusted: true } },
         resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : input);
     const userLine = rendered.text;
+    // The operator's own words only: a wake, a Run-results continuation and a recovery turn are keryx's text.
+    if (wake === undefined && terminalResults === undefined && !resumePreparation) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
     // The roster, and why it is exactly what it is: `roster.ts`.
     const tools = sessionTools(sessionId, state);
     const toolNames = tools.map((tool) => tool.definition.name);
@@ -3210,6 +3235,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           sessionUpdate: "session_info_update",
           title: updatedHandle.summary.title,
           updatedAt: updatedHandle.summary.updatedAt,
+          ...requestMeta(updatedHandle.summary.request),
         });
       }
       // `turn.cancelled` wins over whatever `finishReason` came back: a turn
@@ -3376,14 +3402,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       updatedAt: summary.updatedAt,
       // Shell profile: how the person organised it (archived, pinned, flow) and how many messages it
       // holds, so a client can tell an empty session from a used one. The editor profile's wire stays as it was.
-      ...(shellProfile ? listMeta(readSessionFlags(sessionDir(summary.projectPath, summary.id, options.dataDir)), summary.messageCount, summary.parentSessionId) : {}),
+      ...(shellProfile ? listMeta(readSessionFlags(sessionDir(summary.projectPath, summary.id, options.dataDir)), summary.messageCount, summary.parentSessionId, summary.request) : {}),
     }));
     return { sessions };
   }
 
   /** `parentSessionId`: the session this one was forked from, so a client can show the sessions as a tree. */
-  function listMeta(flags: SessionFlags, messageCount: number, parentSessionId?: string): { _meta: { keryx: SessionFlags & { messageCount: number; parentSessionId?: string } } } {
-    return { _meta: { keryx: { ...flags, messageCount, ...(parentSessionId === undefined ? {} : { parentSessionId }) } } };
+  /** `request`: the full operator request the title was shortened from, for a tooltip beside the short title. */
+  function listMeta(flags: SessionFlags, messageCount: number, parentSessionId?: string, request?: string): { _meta: { keryx: SessionFlags & { messageCount: number; parentSessionId?: string; request?: string } } } {
+    return { _meta: { keryx: { ...flags, messageCount, ...(parentSessionId === undefined ? {} : { parentSessionId }), ...(request === undefined ? {} : { request }) } } };
   }
 
   /** The `sessionId` and optional `cwd` of an organise request; `cwd` defaults like `session/list`'s. */

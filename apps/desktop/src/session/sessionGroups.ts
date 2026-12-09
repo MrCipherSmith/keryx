@@ -11,6 +11,12 @@ export function sessionListTitle(session: SessionInfo | undefined, mark: Session
   return live || stored || "Untitled session";
 }
 
+/** The row's tooltip: the whole user request the short title stands for, or the title when keryx reports none. */
+export function sessionListTooltip(session: SessionInfo | undefined, mark: SessionMark | undefined): string {
+  const request = session?._meta?.keryx?.request;
+  return (typeof request === "string" ? request.trim() : "") || sessionListTitle(session, mark);
+}
+
 export type SidebarView = "active" | "archived";
 
 export const PINNED_GROUP = "Pinned";

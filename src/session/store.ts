@@ -40,6 +40,11 @@ export interface SessionSummary {
   projectKey: string;
   projectPath: string;
   title: string;
+  /**
+   * The operator request the title was shortened from, in full (capped at `MAX_SESSION_REQUEST`),
+   * so a list can show the whole of it beside the short title. Absent on sessions stored before it.
+   */
+  request?: string;
   createdAt: string;
   updatedAt: string;
   /** Messages in the active model context. */
@@ -376,6 +381,7 @@ function readSummaryFile(file: string): SessionSummary | undefined {
       archiveMessageCount:
         typeof o.archiveMessageCount === "number" ? o.archiveMessageCount : messageCount,
       compactCount: typeof o.compactCount === "number" ? o.compactCount : 0,
+      ...(typeof o.request === "string" && o.request.length > 0 ? { request: o.request } : {}),
       ...(typeof o.provider === "string" ? { provider: o.provider } : {}),
       ...(typeof o.model === "string" ? { model: o.model } : {}),
       ...(typeof o.parentSessionId === "string" ? { parentSessionId: o.parentSessionId } : {}),
@@ -388,13 +394,53 @@ function readSummaryFile(file: string): SessionSummary | undefined {
   }
 }
 
-/** Human title from the first user line. */
+const MAX_TITLE = 60;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** The turn texts Desktop starts or continues a pull-request review with (`reviewStartTurn`, `reviewContinueTurn`). */
+const REVIEW_TURN = /^(?:Review pull request|Continue the Desktop review of) (https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/([1-9]\d*))(?=[\s]|$)/;
+/** A stored title cut from such a turn before reviews were named by their pull request. */
+const LEGACY_REVIEW_TITLE = /^(?:Review pull request|Continue the Desktop review of) https:\/\/github\.com\//;
+
+/** The pull request a review turn names, and the operator's own words in it, when it has any. */
+function reviewTurn(content: string): { url: string; repo: string; number: string; request: string } | undefined {
+  const match = REVIEW_TURN.exec(content);
+  if (match === null) return undefined;
+  const at = content.indexOf("\nRequest: ");
+  return { url: match[1]!, repo: match[2]!, number: match[3]!, request: at < 0 ? "" : content.slice(at + "\nRequest: ".length).trim() };
+}
+
+/**
+ * Human title from the first user line. A Desktop review is named by its pull request,
+ * "Review #1434 · keryx", with the operator's own request in place of the repository when there is one.
+ */
 export function titleFromPrompt(content: string): string {
+  const review = reviewTurn(content);
+  if (review !== undefined) {
+    const about = review.request.replace(/\s+/g, " ").trim() || review.repo;
+    return clip(`Review #${review.number} · ${about}`, MAX_TITLE);
+  }
   const one = content.replace(/\s+/g, " ").trim();
   if (one.length === 0) {
     return "Untitled session";
   }
-  return one.length > 60 ? `${one.slice(0, 57)}…` : one;
+  return one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE - 3)}…` : one;
+}
+
+/** Longest request kept in a summary: enough for a tooltip, small enough for a config-sized file. */
+export const MAX_SESSION_REQUEST = 2000;
+
+/**
+ * What the operator asked, in full, for the summary's `request`. A Desktop review turn is mostly
+ * generated instructions: only the pull request and the operator's own words are kept from it.
+ */
+export function requestFromPrompt(content: string): string | undefined {
+  const review = reviewTurn(content);
+  const text = (review !== undefined ? [`Review pull request ${review.url}`, review.request].filter(Boolean).join("\n") : content).trim();
+  return text.length === 0 ? undefined : clip(redactSensitiveText(text), MAX_SESSION_REQUEST);
 }
 
 /**
@@ -427,11 +473,15 @@ function titleFromInjectedNote(title: string, messages: readonly NormalizedMessa
  */
 export function repairInjectedTitle(handle: SessionHandle, messages: readonly NormalizedMessage[]): SessionHandle {
   const title = handle.summary.title;
-  if (title === "New session" || title === "Untitled session" || !titleFromInjectedNote(title, messages)) return handle;
-  const first = firstOperatorMessage(messages);
+  // A review named by its turn's opening words is renamed from that turn; a context that no longer holds it is left alone.
+  const legacyReview = LEGACY_REVIEW_TITLE.test(title);
+  if (title === "New session" || title === "Untitled session" || (!legacyReview && !titleFromInjectedNote(title, messages))) return handle;
+  const first = legacyReview ? messages.find((m) => m.role === "user" && reviewTurn(m.content) !== undefined) : firstOperatorMessage(messages);
+  if (legacyReview && first === undefined) return handle;
   const next = first !== undefined ? titleFromPrompt(first.content) : "Untitled session";
   if (next === title) return handle;
-  const summary: SessionSummary = { ...handle.summary, title: next };
+  const request = first !== undefined ? requestFromPrompt(first.content) : undefined;
+  const summary: SessionSummary = { ...handle.summary, title: next, ...(request !== undefined ? { request } : {}) };
   try {
     writeSessionSummary(handle.dir, summary);
   } catch {
@@ -442,7 +492,7 @@ export function repairInjectedTitle(handle: SessionHandle, messages: readonly No
 
 /** A stored session's title as the list should show it: repaired when it came from an injected note. */
 export function listedTitle(cwd: string, summary: SessionSummary, dataDir?: string): string {
-  if (!summary.title.startsWith(DELEGATE_NOTE_PREFIX)) return summary.title;
+  if (!summary.title.startsWith(DELEGATE_NOTE_PREFIX) && !LEGACY_REVIEW_TITLE.test(summary.title)) return summary.title;
   try {
     const dir = sessionDirPath(resolveProjectRoot(cwd), summary.id, dataDir);
     return repairInjectedTitle({ summary, dir }, loadContext(cwd, summary.id, dataDir)).summary.title;
@@ -866,10 +916,14 @@ export function persistHistory(
 
   const currentSummary = readSummaryFile(path.join(handle.dir, "summary.json")) ?? handle.summary;
   let title = meta?.title ?? currentSummary.title;
-  if (title === "New session" || title === "Untitled session" || titleFromInjectedNote(title, safeArchive)) {
+  let request = currentSummary.request;
+  const derive = title === "New session" || title === "Untitled session" || LEGACY_REVIEW_TITLE.test(title) || titleFromInjectedNote(title, safeArchive);
+  // A session stored before `request` existed gains it on its next turn.
+  if (derive || request === undefined) {
     const firstUser = firstOperatorMessage(safeArchive) ?? firstOperatorMessage(safeContext);
     if (firstUser !== undefined) {
-      title = titleFromPrompt(firstUser.content);
+      if (derive) title = titleFromPrompt(firstUser.content);
+      request = requestFromPrompt(firstUser.content) ?? request;
     }
   }
 
@@ -877,6 +931,7 @@ export function persistHistory(
     ...currentSummary,
     schemaVersion: SESSION_SCHEMA_VERSION,
     title,
+    ...(request !== undefined ? { request } : {}),
     updatedAt: ts,
     messageCount: safeContext.length,
     archiveMessageCount: safeArchive.length,
@@ -1063,11 +1118,13 @@ export function forkSession(opts: {
   return { handle, source, messageCount: context.length, archiveCount: archive.length };
 }
 
-export function renameSession(handle: SessionHandle, title: string): SessionHandle {
+/** `request`: the full operator request the new title was shortened from, when it was (see `SessionSummary.request`). */
+export function renameSession(handle: SessionHandle, title: string, request?: string): SessionHandle {
   handle = { ...handle, summary: readSummaryFile(path.join(handle.dir, "summary.json")) ?? handle.summary };
   const summary: SessionSummary = {
     ...handle.summary,
     title: title.trim().length > 0 ? title.trim() : handle.summary.title,
+    ...(request !== undefined && request.trim().length > 0 ? { request: request.trim() } : {}),
     updatedAt: nowIso(),
   };
   writeSessionSummary(handle.dir, summary);
