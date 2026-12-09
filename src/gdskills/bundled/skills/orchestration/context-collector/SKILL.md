@@ -18,12 +18,6 @@ metadata:
 license: "MIT"
 ---
 
-<SUBAGENT-STOP>
-If you were dispatched as a subagent to execute a specific task, skip this skill entirely.
-This skill is for orchestrators and interactive session-level routing only.
-Proceed directly with your assigned task.
-</SUBAGENT-STOP>
-
 # Context Collector
 
 ## Purpose
@@ -392,7 +386,7 @@ STATUS: DONE
 [the full result block]
 ```
 
-Use `STATUS: DONE_WITH_CONCERNS` if context is partial. Use `STATUS: BLOCKED` if access fails.
+Use `STATUS: DONE_WITH_CONCERNS` when the context is partial: a source that could not be fetched or read is skipped and noted (Error Handling) and the document is still written. Use `STATUS: BLOCKED` only when the work cannot start — the job folder an orchestrator named does not exist, or the project directory cannot be read — because an orchestrator re-dispatches on BLOCKED and continues on DONE_WITH_CONCERNS.
 
 **IRON LAW: THE FIRST LINE OF YOUR FINAL RESPONSE IS ALWAYS "STATUS: <STATUS>". THE CONTEXT_RESULT BLOCK FOLLOWS AFTER.**
 
