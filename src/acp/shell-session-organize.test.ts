@@ -82,8 +82,8 @@ describe("shell profile: organise sessions", () => {
         await call(h, FLAGS, { sessionId: id, cwd: h.projectDir, archived: false, pinned: false });
         const again = await call(h, "session/list", { cwd: h.projectDir });
         const cleared = (again.result?.["sessions"] as Array<Record<string, any>>).find((s) => s["sessionId"] === id);
-        // Only the message count is left once the flags are cleared.
-        expect(Object.keys(cleared?.["_meta"]?.keryx ?? {})).toEqual(["messageCount"]);
+        // Only what is not a flag is left once the flags are cleared: the message count and the request the title stands for.
+        expect(Object.keys(cleared?.["_meta"]?.keryx ?? {}).sort()).toEqual(["messageCount", "request"]);
         expect(typeof cleared?.["_meta"]?.keryx?.messageCount).toBe("number");
 
         const linked = await call(h, FLAGS, { sessionId: id, cwd: h.projectDir, flow: "495-2026-11-17-cards" });
