@@ -423,23 +423,28 @@ describe("pull: what is printed", () => {
 describe("list --hub (AC7)", () => {
   // SEC-W17-001: every Hub-supplied cell is escaped for the terminal, the visibility cell too. The character is one the
   // terminal escape rewrites and that a terminal draws as nothing, so only the escape keeps it out of the row.
-  test("a visibility value that carries an invisible character and a terminal sequence is printed escaped", async () => {
+  test("an unknown visibility carrying an invisible character and a terminal sequence is shown as private, with nothing of it in the row", async () => {
     const wsA = space();
     const { hubId } = await publish(wsA, "visibility-escape-title");
     const INVISIBLE = "\u3164";
+    // A value that is neither visibility and does not contain the word "private": the row can only say
+    // "private" because the client reads an unknown visibility as private.
     const tampered: NonNullable<SessionsHubDeps["fetch"]> = async (input, init) => {
       const answer = await syncWire(w.h).fetch(input, init);
-      const text = (await answer.text()).replaceAll('"visibility":"private"', `"visibility":"pri${INVISIBLE}vate\\u001b[31m"`);
+      const text = (await answer.text()).replaceAll('"visibility":"private"', `"visibility":"proj${INVISIBLE}ect\\u001b[31m"`);
       return new Response(text, { status: answer.status, headers: answer.headers });
     };
     const result = await asOwner(sessionsListHubCommand, wsA, ["--hub"], { fetch: tampered });
     expect(result.code).toBe(0);
     const row = result.out.find((line) => line.includes(hubId));
     expect(row).toBeDefined();
-    // The tampered value reached the row, and the character is shown as its escape, not sent as it is.
-    expect(row).toContain("pri\\u3164");
+    expect(row).toContain("private");
+    // Neither the value, nor its escaped form, nor any raw invisible or control character reaches the terminal.
+    expect(row).not.toContain("proj");
     expect(row).not.toContain(INVISIBLE);
-    expect(row).not.toContain("\u001b");
+    expect(row).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    expect(result.text).not.toContain(INVISIBLE);
+    expect(result.text).not.toContain("\u001b");
   });
 
   test("one row per visible session with owner, visibility, machine, synced time and git state; the session of this installation is marked", async () => {
