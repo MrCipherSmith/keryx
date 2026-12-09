@@ -103,8 +103,8 @@ export const DEFAULT_SKILL_LENGTH_CEILING = 500;
 const CEILINGS_BY_KEY = {
   "core/reviewer-skill-creator": 279,
   "orchestration/code-verifier": 339,
-  "orchestration/context-collector": 470,
-  "orchestration/feature-analyzer": 447,
+  "orchestration/context-collector": 464,
+  "orchestration/feature-analyzer": 441,
   "orchestration/flow-orchestrator": 393,
   "orchestration/issue-analyzer": 373,
   "orchestration/job-orchestrator": 783,
