@@ -1,22 +1,24 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError, deleteJson, errorMessage, getJson, postJson } from "../../api/client";
 import { isPerPersonSignIn, useHub } from "../../app/hub-context";
+import { useFocusAfterRender, useMounted } from "../../components/focus";
 import { Button, EmptyState, Field, Input, Notice, PageHeading, Panel } from "../../components/ui";
 import { formatDate } from "../../i18n/format";
 import {
   DEVICE_NAME_MAX,
   pushPaths,
-  type CreatePushDeviceRequest,
-  type ListPushDevicesResponse,
+  type CreatePushSubscriptionRequest,
+  type CreatePushSubscriptionResponse,
+  type ListPushSubscriptionsResponse,
   type PushConfig,
   type PushDevice,
-  type PushDeviceResponse,
   type PushLocale,
 } from "./api";
 import {
   currentSubscription,
+  exclusive,
   permission,
   platformWord,
   requestPermission,
@@ -68,10 +70,14 @@ async function heldNow(): Promise<BrowserSubscription | null> {
   }
 }
 
-/** True when the browser let go of its subscription; the caller tells the person when it did not. */
-async function releaseBrowser(): Promise<boolean> {
+/**
+ * Lets go of the browser's subscription of this digest, and of no other: the browser holds one
+ * subscription for every tab of the profile, and what it holds now may be one another tab made after
+ * this page read it. False when the browser kept the subscription; the caller tells the person.
+ */
+async function releaseBrowser(digest: string): Promise<boolean> {
   try {
-    await unsubscribe();
+    await unsubscribe(digest);
     return true;
   } catch {
     return false;
@@ -80,10 +86,26 @@ async function releaseBrowser(): Promise<boolean> {
 
 async function removeHubRow(id: string) {
   try {
-    await deleteJson<PushDeviceResponse>(pushPaths.subscription(id));
+    await deleteJson<{ subscription: PushDevice }>(pushPaths.subscription(id));
   } catch (error) {
     // A row the Hub no longer has is already what was asked for.
     if (!(error instanceof ApiError && error.status === 404)) throw error;
+  }
+}
+
+/** A reply the Hub definitely refused: the request stored nothing. Anything else leaves the result unknown. */
+function isDefiniteRefusal(error: unknown) {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
+/** Best effort: removes this person's Hub row for an endpoint digest, if the Hub lists one. */
+async function removeHubRowOf(digest: string) {
+  try {
+    const { subscriptions } = await getJson<ListPushSubscriptionsResponse>(pushPaths.subscriptions);
+    const row = subscriptions.find((device) => device.endpointDigest === digest);
+    if (row) await removeHubRow(row.id);
+  } catch {
+    /* The Hub drops the row by itself once the push service reports the address gone. */
   }
 }
 
@@ -109,35 +131,11 @@ function PersonalPushSettings() {
   const language: PushLocale = i18n.language.startsWith("ru") ? "ru" : "en";
   const listKey = [scopeKey, "push", "devices", principal.id];
   const ids = useId();
-  const mounted = useRef(true);
-  const elements = useRef(new Map<string, HTMLElement>());
-  const focusNext = useRef<string | null>(null);
-  const [focusTick, setFocusTick] = useState(0);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    const target = focusNext.current;
-    const element = target ? elements.current.get(target) : undefined;
-    if (!element) return;
-    focusNext.current = null;
-    // A reply that lands later must not take focus from a control elsewhere the person has moved to.
-    const active = document.activeElement;
-    if (active && active !== document.body && !elements.current.get("page")?.contains(active)) return;
-    element.focus();
-  }, [focusTick]);
-  /** Focus moves after the next render, when the element it names exists. */
-  const focus = (target: string) => {
-    focusNext.current = target;
-    setFocusTick((tick) => tick + 1);
-  };
-  const register = (target: string) => (element: HTMLElement | null) => {
-    if (element) elements.current.set(target, element);
-    else elements.current.delete(target);
-  };
+  const mounted = useMounted();
+  const focusAfterRender = useFocusAfterRender();
+  const register = focusAfterRender.register;
+  /** A reply that lands later must not take focus from a control elsewhere the person has moved to. */
+  const focus = (target: string) => focusAfterRender.focus(target, "page");
 
   // Always read anew on open: the page decides from these whether this browser's subscription is listed.
   const config = useQuery({
@@ -146,11 +144,9 @@ function PersonalPushSettings() {
     enabled: supported,
     staleTime: 0,
   });
-  const list = useQuery({
-    queryKey: listKey,
-    queryFn: ({ signal }) => getJson<ListPushDevicesResponse>(pushPaths.subscriptions, signal),
-    staleTime: 0,
-  });
+  const readList = ({ signal }: { signal: AbortSignal }) =>
+    getJson<ListPushSubscriptionsResponse>(pushPaths.subscriptions, signal);
+  const list = useQuery({ queryKey: listKey, queryFn: readList, staleTime: 0 });
   const [browser, setBrowser] = useState<BrowserState>({
     ready: !supported,
     registered: false,
@@ -201,7 +197,7 @@ function PersonalPushSettings() {
 
   /** Cache writes go through the query client so a reply that lands after the view left still counts. */
   const upsert = (device: PushDevice) =>
-    client.setQueryData<ListPushDevicesResponse>(listKey, (old) => ({
+    client.setQueryData<ListPushSubscriptionsResponse>(listKey, (old) => ({
       subscriptions: [
         device,
         ...(old?.subscriptions ?? []).filter(
@@ -210,18 +206,18 @@ function PersonalPushSettings() {
       ],
     }));
   const drop = (id: string) =>
-    client.setQueryData<ListPushDevicesResponse>(listKey, (old) =>
+    client.setQueryData<ListPushSubscriptionsResponse>(listKey, (old) =>
       old ? { subscriptions: old.subscriptions.filter((item) => item.id !== id) } : old,
     );
   const settled = () => client.invalidateQueries({ queryKey: listKey });
   const registerOnHub = (subscription: BrowserSubscription, deviceName: string) => {
-    const body: CreatePushDeviceRequest = {
+    const body: CreatePushSubscriptionRequest = {
       endpoint: subscription.endpoint,
       keys: subscription.keys,
       deviceName,
       locale: language,
     };
-    return postJson<PushDeviceResponse>(pushPaths.subscriptions, body);
+    return postJson<CreatePushSubscriptionResponse>(pushPaths.subscriptions, body);
   };
 
   const devices = list.data?.subscriptions;
@@ -249,8 +245,6 @@ function PersonalPushSettings() {
     setReleaseFailed(false);
     setDismissed(false);
     setAnnouncement("");
-    let created = false;
-    let step: Problem["kind"] = "browser";
     try {
       const answer = await requestPermission();
       if (answer !== "granted") {
@@ -265,24 +259,47 @@ function PersonalPushSettings() {
         }
         return;
       }
+      await exclusive(() => subscribeAndRegister(publicKey, deviceName));
+    } catch {
+      // The browser refused the turn itself (the lock request was rejected): nothing was subscribed.
+      if (mounted.current) {
+        setProblem({ kind: "browser" });
+        focus("enable");
+      }
+    } finally {
+      void settled();
+      if (mounted.current) setEnabling(false);
+    }
+  };
+
+  /** The part of Enable that changes the browser's subscription; one tab of the profile at a time. */
+  const subscribeAndRegister = async (publicKey: string, deviceName: string) => {
+    let created: BrowserSubscription | null = null;
+    let step: Problem["kind"] = "browser";
+    try {
       // Read now, not from the state of the page: another tab may have changed it since the page opened.
       const held = await currentSubscription();
-      if (held && devices?.some((device) => device.endpointDigest === held.digest)) {
-        // The Hub already lists it for this person: the device is on and there is nothing to create.
-        if (mounted.current) {
-          setBrowser((current) => ({ ...current, permission: "granted", subscription: held }));
-          setAnnouncement(t("enabledNotice"));
-          focus("announcer");
-        }
-        return;
-      }
       if (held) {
+        // Whether the held one is this person's is decided on the Hub's list as it is now. The list of
+        // the page may be missing, or older than a registration made in another tab: decided on that, a
+        // subscription this person registered would be removed from the browser and its row left behind.
+        step = "hub";
+        const { subscriptions } = await client.fetchQuery({ queryKey: listKey, queryFn: readList, staleTime: 0 });
+        if (subscriptions.some((device) => device.endpointDigest === held.digest)) {
+          // The Hub already lists it for this person: the device is on and there is nothing to create.
+          if (mounted.current) {
+            setBrowser((current) => ({ ...current, permission: "granted", subscription: held }));
+            setAnnouncement(t("enabledNotice"));
+            focus("announcer");
+          }
+          return;
+        }
         step = "held";
-        await unsubscribe();
+        await unsubscribe(held.digest);
         step = "browser";
       }
       const subscription = await subscribe(publicKey);
-      created = true;
+      created = subscription;
       if (held && subscription.digest === held.digest)
         throw new Error("the browser handed out the push address it held before");
       step = "hub";
@@ -294,18 +311,19 @@ function PersonalPushSettings() {
       }
     } catch (error) {
       // No subscription this press created may stay without a Hub row, also when the page is already
-      // left. What the person is told is the failure above, whatever the browser answers here; the
-      // page then shows what the browser really holds.
-      if (created) await releaseBrowser();
+      // left; and only that one is released, by its digest. What the person is told is the failure
+      // above, whatever the browser answers here; the page then shows what the browser really holds.
+      if (created) {
+        await releaseBrowser(created.digest);
+        // A create whose answer never came may have stored its row: the address behind it is dead now.
+        if (!isDefiniteRefusal(error)) await removeHubRowOf(created.digest);
+      }
       const left = await heldNow();
       if (mounted.current) {
         setBrowser((current) => ({ ...current, permission: permission(), subscription: left }));
         setProblem(step === "hub" ? { kind: "hub", error } : { kind: step });
         focus("enable");
       }
-    } finally {
-      void settled();
-      if (mounted.current) setEnabling(false);
     }
   };
 
@@ -316,12 +334,20 @@ function PersonalPushSettings() {
     setReleaseFailed(false);
     setProblem(null);
     setAnnouncement("");
-    const released = await releaseBrowser();
+    const digest = browser.subscription?.digest;
+    // Only the subscription this page shows; what the browser holds after that is read from the browser.
+    // A browser that refuses the turn itself (a rejected lock request) released nothing.
+    const [released, left] = await exclusive(async () => [
+      digest === undefined || (await releaseBrowser(digest)),
+      await heldNow(),
+    ] as const).catch(() => [false, null] as const);
     if (!mounted.current) return;
     setReleasing(false);
     if (released) {
-      setBrowser((current) => ({ ...current, subscription: null }));
-      setAnnouncement(t("heldRemoved"));
+      setBrowser((current) => ({ ...current, subscription: left }));
+      // Another tab may have subscribed since the page read the browser: then that is what it holds.
+      if (left === null) setAnnouncement(t("heldRemoved"));
+      else setAnnouncement(t(devices?.some((device) => device.endpointDigest === left.digest) ? "on" : "held"));
       focus("announcer");
     } else {
       setReleaseFailed(true);
@@ -357,11 +383,15 @@ function PersonalPushSettings() {
       // The Hub first: when it fails nothing has changed and the device is still on. The browser
       // second: when it keeps its subscription the Hub row is gone all the same, so the device is
       // off, which is what the page then shows, and Enable can use that subscription again.
-      await removeHubRow(device.id);
-      const kept = own && !(await releaseBrowser());
+      const [kept, left] = await exclusive(async () => {
+        await removeHubRow(device.id);
+        // By its digest: a subscription another tab made while the Hub was answering is not this row's.
+        const browserKept = own && !(await releaseBrowser(device.endpointDigest));
+        return [browserKept, own ? await heldNow() : null] as const;
+      });
       drop(device.id);
       if (mounted.current) {
-        if (own && !kept) setBrowser((current) => ({ ...current, subscription: null }));
+        if (own && !kept) setBrowser((current) => ({ ...current, subscription: left }));
         if (kept) setAnnouncement(t("browserKept"));
         else setAnnouncement(own ? t("disabledNotice") : t("revokedNotice", { name: device.deviceName }));
         focus("announcer");

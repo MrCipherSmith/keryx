@@ -4,7 +4,8 @@ import { isPerPersonSignIn, useHub } from "../../app/hub-context";
 import { Button, EmptyState, Notice, PageHeading, Panel } from "../../components/ui";
 import { libraryErrorMessage } from "./api";
 import { SessionFacts, sessionTitle } from "./facts";
-import { listedSessions, useFocusAfterRender, useStickyError, useSyncedSessionList } from "./hooks";
+import { useFocusAfterRender } from "../../components/focus";
+import { listedSessions, useStickyError, useSyncedSessionList } from "./hooks";
 
 export function SessionList({
   projectId,
@@ -27,27 +28,31 @@ export function SessionList({
   const loaded = sessions !== undefined;
   const focusTarget = deletedTitle !== null ? "announcer" : focusRow !== null ? "row:" + focusRow : null;
   // Asked when the list comes back and once more when its first page is on the page, never later:
-  // a row that is not among the loaded ones takes no focus when a further page brings it.
+  // a row that is not among the loaded ones takes no focus when a further page brings it. The first
+  // page may land long after the list came back, so focus moves only while it is still inside the
+  // library or lost to the page body: not from a control elsewhere the person has moved to.
   useEffect(() => {
-    if (focusTarget !== null) focus(focusTarget);
+    if (focusTarget !== null) focus(focusTarget, "library");
   }, [focusTarget, loaded]);
   // A failed next page keeps its own message beside the control; this one is for the list as a whole.
   const loadError = useStickyError(list.isFetchNextPageError ? null : list.error, list.isSuccess);
   return (
-    <div className="session-library space-y-5">
+    <div ref={register("library")} className="session-library space-y-5">
       <PageHeading title={t("title")} description={t("description")} />
       <p className="session-library-access">{t("access")}</p>
       {isPerPersonSignIn(principal) ? null : <Notice>{t("sharedSignIn")}</Notice>}
+      {/* Outside the panel body: as its first child, even while empty and out of flow, it would make
+          the first visible child of the body a later child, which the body spaces from the one before. */}
+      <div
+        ref={register("announcer")}
+        role="status"
+        tabIndex={-1}
+        data-testid="session-library-announcer"
+        className="text-sm text-slate-700 empty:sr-only"
+      >
+        {deletedTitle === null ? "" : t("deletedNotice", { title: deletedTitle })}
+      </div>
       <Panel title={t("listTitle")}>
-        <div
-          ref={register("announcer")}
-          role="status"
-          tabIndex={-1}
-          data-testid="session-library-announcer"
-          className="text-sm text-slate-700 empty:sr-only"
-        >
-          {deletedTitle === null ? "" : t("deletedNotice", { title: deletedTitle })}
-        </div>
         {loadError != null ? (
           <Notice tone="error">
             {t("loadFailed")} {libraryErrorMessage(loadError)}{" "}

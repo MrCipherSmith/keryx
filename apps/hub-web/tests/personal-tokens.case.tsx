@@ -573,7 +573,7 @@ describe("personal tokens page: focus and announcements", () => {
     fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "Fresh" } });
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await screen.findByLabelText("Token value");
-    fireEvent.click(screen.getByRole("button", { name: "Hide the value" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done, remove the value from the page" }));
     expect(screen.queryByLabelText("Token value")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByLabelText("Token name"));
   });

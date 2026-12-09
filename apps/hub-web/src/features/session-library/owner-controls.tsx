@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionVisibility, SyncedSession } from "../../../../../src/hub/session-sync/contract";
 import { Button, Panel } from "../../components/ui";
 import { deleteSession, isDefiniteRefusal, libraryErrorMessage, setSessionVisibility } from "./api";
-import { useFocusAfterRender, useLibraryCache } from "./hooks";
+import { useFocusAfterRender, useMounted } from "../../components/focus";
+import { useLibraryCache } from "./hooks";
 
 const VISIBILITIES: readonly SessionVisibility[] = ["private", "project"];
 
@@ -23,13 +24,7 @@ export function OwnerControls({
   const cache = useLibraryCache(projectId);
   const ids = useId();
   const { focus, register } = useFocusAfterRender();
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   const [busy, setBusy] = useState<"visibility" | "delete" | null>(null);
   const [confirming, setConfirming] = useState<"share" | "delete" | null>(null);
   const [visibilityError, setVisibilityError] = useState<{ error: unknown; wanted: SessionVisibility } | null>(null);
@@ -130,7 +125,12 @@ export function OwnerControls({
           data-testid="synced-session-announcer"
           className="text-sm text-slate-700 empty:sr-only"
         >
-          {announced === null ? "" : t("visibilityChanged." + announced, { title })}
+          {/* Going back to private is sent at once, with no confirm button to carry "Saving…". */}
+          {announced !== null
+            ? t("visibilityChanged." + announced, { title })
+            : busy === "visibility" && confirming === null
+              ? t("saving")
+              : ""}
         </div>
         <section className="session-library-control">
           <p id={ids + "-visibility"} className="session-library-label">

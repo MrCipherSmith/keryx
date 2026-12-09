@@ -6,7 +6,8 @@ import { Button, EmptyState, Notice } from "../../components/ui";
 import { formatDate } from "../../i18n/format";
 import { isMissing, libraryErrorMessage } from "./api";
 import { SessionFacts, sessionTitle } from "./facts";
-import { useFocusAfterRender, useStickyError, useSyncedSession } from "./hooks";
+import { useFocusAfterRender } from "../../components/focus";
+import { useListedSession, useStickyError, useSyncedSession } from "./hooks";
 import { OwnerControls } from "./owner-controls";
 import { LibraryTranscript } from "./transcript";
 
@@ -44,7 +45,11 @@ export function SyncedSessionView({
   const { focus, register } = useFocusAfterRender();
   useEffect(() => focus("title"), []);
   const live = read.data?.state === "live" ? read.data.session : undefined;
-  const title = live ? sessionTitle(live, t("untitled")) : t("sessionHeading");
+  // The heading takes focus on mount, before the session's own read answers. Opened from the list, its
+  // row already holds the title, so the heading is read out with its name and not with a placeholder.
+  const listed = useListedSession(projectId, sessionId);
+  const known = live ?? (read.isPending && error == null ? listed : undefined);
+  const title = known ? sessionTitle(known, t("untitled")) : t("sessionHeading");
   return (
     <div className="session-library session-library-session space-y-5">
       <Button className="session-library-back" variant="ghost" onClick={onBack}>
