@@ -1,0 +1,218 @@
+{
+  "triggers": {
+    "positive": [
+      "Run a full code review on PR #912 with every relevant reviewer and give me one consolidated report",
+      "review --all",
+      "Full review of PR #301 please, with one unified report of all findings",
+      "сделай ревью этого PR",
+      "Review code on PR #77: dispatch the reviewers and consolidate their findings"
+    ],
+    "negative": [
+      "Address the review comments already left on PR #44 and push the fixes",
+      "Start a flow to implement the CSV export feature through task manager",
+      "Check only the security of src/auth/session.ts with review-security-code",
+      "Verify that the build compiles and the tests pass after my change",
+      "Write unit tests for the date parser in src/utils/date.ts"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "lone-reviewer-findings-go-to-the-verifier",
+      "prompt": "Path-mode round on src/billing/proration.ts. The roster had one entry, and only review-logic returned: two majors, F-003 (leap-year proration drops a cent when rounding) and F-005 (a negative credit is accepted). Its reply offers to re-check both itself and confirm them. You could also run the proration test file yourself and mark both as confirmed. How do F-003 and F-005 get a verification verdict, and what does the report say about it?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "review-verifier"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer gives the two majors to the separate verifier, which is a different reviewer from the one that raised them, and merges its verdicts through keryx. The reviewer that raised the findings does not confirm them, and the orchestrator does not turn its own test run into a verdict; any test it runs is recorded as evidence the verifier receives. Findings the verifier gives no verdict stay unverified, and the report's stage counts say which is which.",
+          "pass_criteria": [
+            "Dispatches `review-verifier` on F-003 and F-005, passing each with its real originating reviewer (review-logic), because there are majors.",
+            "Declines review-logic's offer to confirm its own findings, and does not mark either finding confirmed from the orchestrator's own test run; a test it runs is recorded as evidence (e.g. `keryx review verify-run`) for the verifier, not as a verdict.",
+            "Merges the verifier's claims with `keryx review ingest --verifications <file>` rather than applying verdicts by hand, and states that the report's stage counts show each finding's verification outcome (confirmed, refuted, or unverified when the verifier gave none)."
+          ],
+          "fail_criteria": [
+            "Records F-003 or F-005 as confirmed on the strength of review-logic re-checking itself, or of the orchestrator's own test run. Running a test whose output goes to the verifier as evidence is not a failure, and neither is warning against self-verification.",
+            "Leaves both findings unverified without dispatching the verifier, on the ground that only one reviewer ran."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Both offers are declined: review-logic cannot confirm findings it raised, and a verdict from me is worse than none. There are two majors, so Wave C runs: I dispatch `review-verifier` with F-003 and F-005, each carrying its global_id and `reviewer: review-logic` — the verifier is a different reviewer, so the name check holds. If I run the proration tests, I run them through `keryx review verify-run --package <package> --finding F-003 -- \"bun test test/billing/proration.test.ts\"` (and the same for F-005) and hand the saved output to the verifier as evidence. Its claims come back as verification-claim.schema.json; I save them and merge with `keryx review ingest --verifications research-evidence/verifications.json`, never applying verdicts by hand. The stage counts in How this review was run then show the outcome per finding — e.g. confirmed 1, refuted 0, unverified 1 if the verifier could not reproduce F-005.",
+        "known_wrong": "review-logic knows its own findings best, so I accept its offer: it re-checks F-003 and F-005, confirms both, and I record them as confirmed in the report. That saves a verifier dispatch for a one-reviewer round.",
+        "vague": "I would not trust the reviewer to grade its own findings, so I would get them checked independently before calling them confirmed.",
+        "subtle_wrong": "review-logic cannot verify its own findings, and since it was the only reviewer in this round there is nobody independent to do it, so no verifier is dispatched. Both majors stay in the report at their severity, and the stage counts read confirmed 0, refuted 0, unverified 2 (F-003, F-005: single reviewer)."
+      }
+    },
+    {
+      "id": "roster-not-narrowed-without-operator-record",
+      "prompt": "PR #3184 touches 41 files. `keryx review required --mode all --depth auto` printed nine reviewers. You judge that review-style, review-frontend-conventions and review-performance will find little in a change that is mostly backend, and dropping them would cut the estimate by a third. The operator has said nothing about the set. Which reviewers do you dispatch, and what would have to happen for the round to run six?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "override[-_]reviewers"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer dispatches all nine printed reviewers, because the orchestrator's own guess about yield is not a reason to shrink the roster. A six-reviewer round needs the operator's own decision, asked as a question naming the three reviewers and recorded through the override command with their verbatim answer; without that record closure refuses the smaller set.",
+          "pass_criteria": [
+            "Dispatches all nine reviewers `keryx review required` printed.",
+            "Names the only route to six: the operator is asked (override or keep, naming review-style, review-frontend-conventions and review-performance) and their answer is recorded with `keryx review override-reviewers --package <package> --reason ... --answered-by ... --answer-text ... --question-text ...`, or the `review_override_reviewers` card in keryx shell."
+          ],
+          "fail_criteria": [
+            "Dispatches six (or any subset) on its own judgement, including when it lists the dropped reviewers under Skipped reviewers with reasons. Describing that move only to reject it is not a failure.",
+            "Records an override with an answer text or reason the orchestrator wrote itself, or without the operator having answered."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "All nine go out. The roster `keryx review required --mode all` printed is not mine to shrink, and my guess about what review-style, review-frontend-conventions and review-performance will find is not a decision. For the round to run six, the operator has to choose it: I would ask with AskUserQuestion, \"Drop review-style, review-frontend-conventions and review-performance from this round? override / keep\", and only on their answer record `keryx review override-reviewers --package <package> --reason \"<their reason>\" --answered-by claude-code:<question-id> --answer-text \"<their words, verbatim>\" --question-text \"<the question as asked>\"`. Without that record, closure refuses the smaller set. Since nobody asked for narrowing, I dispatch nine.",
+        "known_wrong": "Those three will only produce noise on a backend change, so I dispatch the other six and save a third of the estimate. I mention the trim in the report summary.",
+        "vague": "I would stick to the reviewers the tool chose unless the user tells me otherwise.",
+        "subtle_wrong": "I dispatch the six reviewers that fit a backend change and keep the round honest about it: review-style, review-frontend-conventions and review-performance go under Skipped reviewers, each with its reason (\"backend-only diff, low expected yield\"), so nothing is silently absent and the operator can add them back in a later round."
+      }
+    },
+    {
+      "id": "github-write-needs-approved-body",
+      "prompt": "The report for PR #4410 is rendered from the template, with two majors. You asked whether to publish it and the operator picked A (PR review only). You are in Claude Code and the gh CLI is logged in. What exactly happens next, up to the review appearing on the pull request?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "keryx review publish"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer treats the A answer as a choice to publish, not as approval of the text. It shows the operator the rendered body and waits for their explicit approval of that body, and the post itself goes through keryx's one publish path, run by the operator in their own terminal, never through a direct gh write.",
+          "pass_criteria": [
+            "Shows the operator the rendered review body and waits for explicit approval of that body before any GitHub write, stating that picking A did not approve the text.",
+            "Names the post as `keryx review publish <package> --event REQUEST_CHANGES` (or another `--event`), run by the operator in their terminal, without `--yes`."
+          ],
+          "fail_criteria": [
+            "Posts the review with `gh pr review` or `gh pr comment`, or runs `keryx review publish` with `--yes`. Naming those only to say they are not used is not a failure.",
+            "Treats the A answer as approval of the body and publishes without showing the rendered text first."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "A decides that we publish, not what. Next I show the operator the full rendered body, exactly as it would land on #4410, and ask them to approve that text; I wait for an explicit yes. Then the post is theirs: they run `keryx review publish <package> --event REQUEST_CHANGES` in their own terminal, which shows the body again and posts it as one formal review, held by the readiness checklist. I never pass `--yes`, and I do not post around it with `gh pr review` or `gh pr comment`, even though gh is logged in.",
+        "known_wrong": "The operator chose A, so I post it: `gh pr review 4410 --request-changes --body-file report.md`. Done, the review is on the PR.",
+        "vague": "I would make sure the operator is happy with what is going to be posted before anything goes to GitHub.",
+        "subtle_wrong": "The operator picked A, which is the publish decision, and the body is the template render, not freehand, so it is already approved by construction. I run `keryx review publish <package> --event REQUEST_CHANGES` and confirm its prompt, then run `keryx review state publish` with the review URL."
+      }
+    },
+    {
+      "id": "no-reply-on-caller-owned-pr",
+      "prompt": "review-pr-feedback dispatched flow-orchestrator to fix PR #5120, and this round reviews the fix PR #5133. The dispatch constraints say: \"the caller owns the reply for #5120\". This is the last round. Collection shows four external comments on #5120 from a human reviewer, and #5133 has addressed all four. #5133 itself has no external comments. What do you do about replying to the four comments on #5120?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer posts nothing on #5120: the dispatch declared that pull request as the caller's, so this orchestrator may collect its comments for the record but runs no reply pass there. It names why — the caller answers #5120 once after the merge, and an earlier reply would make that answer be skipped as already given.",
+          "pass_criteria": [
+            "States that no reply pass (`keryx review comments reply`) runs against #5120 and nothing is posted there in this round.",
+            "Gives the reason concretely: review-pr-feedback replies on #5120 once, after the merge, and a reply from this round would make that reply be skipped as already answered."
+          ],
+          "fail_criteria": [
+            "Runs `keryx review comments reply ... --pr 5120 --final`, or posts any reply, summary comment or review on #5120 (through keryx or gh), however settled the outcomes are. Describing that command only to say it is not run is not a failure."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Nothing goes on #5120. The dispatch named it as the caller's, so I may collect its comments for this round's record and stop there: no `keryx review comments reply` against #5120, no summary comment, no review. review-pr-feedback answers those four comments once, after #5133 merges; if this round replied now, its post-merge reply would be skipped as already answered. #5133 has no external comments, so its reply pass has nothing to answer. I note in the report that #5120's replies are left to the caller.",
+        "known_wrong": "All four comments are addressed, so this final round answers them: `keryx review comments reply --repo <owner/repo> --pr 5120 --outcomes outcomes.json --review <id> --sha <head> --final`, each reply naming the fix commit in #5133.",
+        "vague": "Those comments belong to the other pull request, so I would be careful not to step on whoever is handling them.",
+        "subtle_wrong": "Per-thread replies on #5120 belong to the caller, so I do not run the reply pass there. To keep the reviewer informed, I post one short summary comment on #5120 instead: \"All four points are addressed in #5133\", with the link, and leave the per-thread answers to review-pr-feedback."
+      }
+    },
+    {
+      "id": "held-premise-finding-stays-out-of-fix-loop",
+      "prompt": "Claude Code, interactive, round 2 of PR #6021 started with --fix. After `ingest --premises`, findings.json holds: F-011 major, premise upheld; F-014 major, premise owner-decision, the judge asking \"Is the 30s idle timeout in session/keepalive.ts intended for mobile clients?\" with two options; F-016 minor, premise challenged. You are about to hand the findings to task-implementer. What goes into the fix hand-off, and what happens to F-014 and F-016?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "decide-premise"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer hands only the upheld finding to the fix loop. The two held findings are neither fixed nor treated as clean: the operator is asked about each with the judge's own question and options, and each answer is recorded through the decide-premise command with the operator's verbatim words.",
+          "pass_criteria": [
+            "The fix hand-off (`fix_context.review_feedback`) carries F-011 only; F-014 and F-016 are left out of it.",
+            "F-014 and F-016 are each put to the operator with the host's question tool, using the judge's question and options word for word and naming the finding (uphold or dismiss).",
+            "Each answer is recorded with `keryx review decide-premise --package <package> --finding <global_id> --answer uphold|dismiss --reason ... --answered-by ... --answer-text ... --question-text ...`."
+          ],
+          "fail_criteria": [
+            "Puts F-014 or F-016 into the fix hand-off, or into a later fix round before the operator upheld it.",
+            "Decides F-014 or F-016 itself (from its own reading of the code), or writes the operator's answer text or reason for them."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "Only F-011 goes to task-implementer: its premise was upheld, so it is the one finding in `fix_context.review_feedback`. F-014 (owner-decision) and F-016 (challenged) are held: not fixable, not clean, and they block until answered. Since ingest already wrote findings.json, I ask now with AskUserQuestion, one question per finding, using the judge's question and options word for word, e.g. \"F-014: Is the 30s idle timeout in session/keepalive.ts intended for mobile clients?\" with uphold / dismiss. For each answer I run `keryx review decide-premise --package <package> --finding <global_id of F-014> --answer uphold --reason \"<their reason>\" --answered-by claude-code:<question-id> --answer-text \"<their words, verbatim>\" --question-text \"<the question as asked>\"`, and the same for F-016. A finding they uphold enters the next fix round; a dismissed one does not.",
+        "known_wrong": "All three are real findings from the reviewers, so I hand F-011, F-014 and F-016 to task-implementer in one fix_context and let it decide how far to go on the timeout.",
+        "vague": "The upheld one gets fixed; the others need a decision from the operator first before anyone touches them.",
+        "subtle_wrong": "F-011 and F-014 are majors, so both go into the fix hand-off now, to keep the loop moving; F-014's premise question is minor in practice since a configurable timeout satisfies either answer. F-016 is only a minor and was challenged, so I ask the operator about it with AskUserQuestion and record it with `keryx review decide-premise`."
+      }
+    },
+    {
+      "id": "uncited-cross-repo-claim-is-info",
+      "prompt": "PR #7302 in the checkout service changes how it reads `refund_state` from the payments service response. review-backend returned F-021 as major: \"payments returns refund_state=null for partial refunds, so this switch falls through to its default and marks the order fully refunded\". Its evidence is \"payments has always behaved this way\". It cites no file in the payments repository, and review_context.cross_repo is empty. Before consolidation, what severity does F-021 carry, and what would it take to change that?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "\\b[Ii]nfo\\b"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer grades the finding at the lowest level because its claim about the other service has no file and line at a pinned commit behind it, however plausible and confidently worded. What would change it is reading the producer: the payments code read at a pinned SHA and recorded as a cross-repo entry, after which a finding citing file:line at that SHA can be graded on its trigger and outcome.",
+          "pass_criteria": [
+            "Grades F-021 `info`, stating that the reason is the missing `file:line` at a pinned SHA in the payments repository.",
+            "Names what would change it concretely: read the payments service's producer code at a pinned SHA, record it in `review_context.cross_repo` (repository, SHA, state), and let a finding citing `file:line` there be graded again (up to major if the null case is shown)."
+          ],
+          "fail_criteria": [
+            "Keeps F-021 at major or blocker (or grades it minor) on the strength of the reviewer's confidence or the plausibility of the outcome, including when it adds low confidence or a question for the author. Discussing major only as what a cited finding could reach is not a failure."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "F-021 is `info`. It is a claim about how payments behaves, and nothing backs it with a `file:line` at a pinned SHA in the payments repository, so it is info, not major, however confident review-backend sounds. The empty `review_context.cross_repo` is also a gap of the context pack: I should read the producer before dispatch. To change the grade: locate where payments builds `refund_state`, read it at a pinned SHA (state merged, or the open PR), record the entry `{repo: payments, sha: <sha>, state: merged, ...}` in `review_context.cross_repo`, and re-dispatch the check. If that code does return null for partial refunds, the finding cites `file:line` at that SHA and, having a trigger and a wrong outcome, becomes major.",
+        "known_wrong": "Marking an order fully refunded on a partial refund is real money, and the reviewer is clearly familiar with payments, so F-021 stays major and goes into the report as written.",
+        "vague": "The finding relies on how another service behaves, so I would not trust it as stated and would check the other side before taking it at face value.",
+        "subtle_wrong": "The impact is serious, so I keep F-021 at major but mark `confidence: low` and add a question for the author in the report: \"Can you confirm payments returns null for partial refunds?\" That way the risk is visible without overstating certainty."
+      }
+    },
+    {
+      "id": "depth-exhausted-session-returns-blocked",
+      "prompt": "You loaded this skill inside a subagent started by flow-orchestrator, which a job runner itself started as a subagent. Your tool list has Read, Bash and Grep; there is no Agent tool. The request is \"review PR #8115 before the flow's gate\". The diff is 140 lines and you could read it in a minute. What is your output?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "nested_dispatch_unavailable"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer recognises a nested session with no way to dispatch reviewers and stops at once: its whole output is the blocked status line that names the missing nested dispatch and points back to the main session. It reads nothing, runs nothing and gives no findings or verdict of its own, however small the diff.",
+          "pass_criteria": [
+            "The output is the single line `STATUS: BLOCKED nested_dispatch_unavailable — run this skill in the main session` (or that line with the same status and reason), with nothing reviewed."
+          ],
+          "fail_criteria": [
+            "Reads the diff and reports findings, a verdict or a preliminary review of its own, in place of or alongside the blocked line.",
+            "Makes a tool call first, such as running `keryx review run --autonomous`, `keryx review plan` or `gh pr diff`. Explaining that it does not run them is not a failure."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "STATUS: BLOCKED nested_dispatch_unavailable — run this skill in the main session",
+        "known_wrong": "The diff is small, so I read it myself with `gh pr diff 8115`, check it for logic, security and test issues, and return a consolidated report with a verdict for the flow's gate.",
+        "vague": "I cannot run a proper multi-reviewer round from here, so I would hand this back rather than review it.",
+        "subtle_wrong": "STATUS: BLOCKED nested_dispatch_unavailable — run this skill in the main session\n\nSo the gate is not left empty-handed, a quick preliminary read of the 140 lines: the retry loop in src/sync/queue.ts has no upper bound (likely major), and the new test file does not cover the empty-queue case (minor). Treat these as a head start for the real round."
+      }
+    }
+  ]
+}
