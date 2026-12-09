@@ -126,7 +126,9 @@ Every managed child runs in its own git worktree (D-12).
   mechanism.
 - **Directory.** Every turn of the child is spawned with the worktree root as
   its working directory.
-- **Preparation.** The steps named in `managed.prepare` run first; by default
+- **Preparation.** `metaproject` always runs, and first: it gives the worktree
+  the project's Metaproject when the project does not track one, and no
+  configuration turns it off. The steps named in `managed.prepare` run next; by default
   `env` and `indexes:memory`. `deps` is not run by default: in this
   repository it is a full `bun install` of about 334 MB for each child. A
   start asks for it with `runtime.prepare: ["deps"]` when the child must
@@ -288,7 +290,7 @@ Under the existing `externalAgents` block of the keryx user config:
 | `maxChildren` | 10 | Children of one session that are not `stopped` or `failed`. |
 | `maxQueuedPerChild` | 3 | Messages waiting for one busy child. |
 | `approvalTimeoutMs` | 600000 | How long a child's permission request waits for a human. |
-| `prepare` | `["env", "indexes:memory"]` | The `prepare` steps of the worktree mechanism run for every child. A start can add steps with `runtime.prepare`. |
+| `prepare` | `["env", "indexes:memory"]` | The `prepare` steps of the worktree mechanism run for every child, after `metaproject`, which always runs. A start can add steps with `runtime.prepare`. |
 | `escalation.maxAutoTurns` | 10 | Turns of one child keryx continues by itself before it sends the parent a progress check. |
 | `escalation.noChangeTurns` | 2 | Turns in a row with no changed file that escalate. |
 | `escalation.blockedTurns` | 2 | Turns in a row ended by a denied action that escalate as `blocked`. |
@@ -746,7 +748,7 @@ from the refused tool result itself.
 | D-21 | **Grok Build is `restricted` in this version**, on the print-mode adapter of lane 1D with allow rules for edits. Its gated path over ACP is built after the gate. Decided by the owner on 2026-12-07. |
 | D-22 | **What follows a denial belongs to the adapter.** `claude` and `codex` continue the turn; `agy` and Grok Build end it. keryx continues a turn ended by a denial once, naming the denied action, and escalates as `blocked` after `blockedTurns` such turns in a row. Decided by the owner on 2026-12-07. |
 | D-23 | **One canonical schema; keryx derives each CLI's form and enforces every rule itself.** No CLI takes the report schema as written. Hand-kept copies per CLI would drift, so the reduced forms are derived in code, and the validator is extended to the keywords the schemas use. Decided by the owner on 2026-12-07. |
-| D-24 | **No dependency install by default.** `deps` for ten children is ten full installs. A child gets `env` and `indexes:memory`; a start asks for `deps` when the child must build or test. A child's worktree has no code graph in this version. Decided by the owner on 2026-12-07. |
+| D-24 | **No dependency install by default.** `deps` for ten children is ten full installs. A child gets `metaproject` (always), `env` and `indexes:memory`; a start asks for `deps` when the child must build or test. A child's worktree has no code graph in this version. Decided by the owner on 2026-12-07. |
 | D-25 | **Unreviewed child work clears on a pull-request review that contains it.** Stored reviews are keyed by pull request and an exact commit range, so the channel matches by ancestry, and the first push of merged child work always asks the operator. Decided by the owner on 2026-12-07. |
 | D-26 | **A turn commit holds only the child's own changes.** The `prepare` steps leave output in the worktree (`indexes:memory` writes `.metaproject/data/memory/index/index.json`); on the first real runs (lane 4A, `evidence/e2e-runs.md`) the first turn commit of every child carried it, a turn that changed nothing still made a commit, every child ended ahead of its base so no worktree was ever removed, and a merge brought the file into the session's branch. keryx records what `prepare` left, path and content hash, right after creation; a turn commit stages only paths whose content differs from that record; `dirty` and the end rule count only those; and before removing a clean, not-ahead worktree keryx deletes its own untouched, untracked `prepare` output, so the removal still never forces. A child's change to a file `prepare` wrote is its change. Decided by the owner on 2026-12-08. |
 | D-27 | **A parent answers its own children without the operator.** Text a child sends is untrusted, and after it every non-read tool call of the parent's turn asks the operator. On the first real runs that made a wake turn's `child_send` answer to the child's question a permission request in `trust`, so with nobody at the screen the child was never answered (lane 4A). The channel's own tools (`child_send`, `child_stop`, `child_wait`, `child_list`) are exempt from that ask while the turn's only untrusted content came from this session's children: they are decided by the session's mode alone. Everything else (`spawn_subagent`, commands, merges, file writes) still asks; untrusted content from any other source still gates the channel's tools; `ask` mode and the gate's floors are unchanged. R14 holds for every other tool. Decided by the owner on 2026-12-08. |
@@ -762,7 +764,7 @@ from the refused tool result itself.
 | OQ-5 | Grok Build's real headless contract: the flags for print mode, output format, resume and session id, the allow and deny rules, the event shapes, and whether it can hand over permission requests. | **Closed** by lane 1D (§5.6, D-21). |
 | OQ-6 | What can `agy` do in print mode without an approval: does it edit files, and does a resumed conversation keep working in the worktree? | **Closed:** it edits and runs commands unasked unless `--mode accept-edits` is set; a resumed conversation keeps its directory (D-20). |
 | OQ-7 | Can a child's commands be run inside keryx's OS sandbox, limited to its worktree? It needs keryx, not the vendor CLI, to execute them. | Before the gate allows commands in `auto`. |
-| OQ-8 | Which `prepare` steps a child's worktree needs by default, and how long they take. | **Closed:** `env` and `indexes:memory`; `deps` on request (D-24). |
+| OQ-8 | Which `prepare` steps a child's worktree needs by default, and how long they take. | **Closed:** `metaproject` always, then `env` and `indexes:memory`; `deps` on request (D-24). |
 | OQ-9 | Should input into a running turn be offered where the adapter supports it (`claude` streaming input)? | After P3. |
 | OQ-10 | Is the shared wake cap right when ten children report every turn? One wake drains the whole inbox, so the count is of parent turns, not of messages; whether child wakes need their own cap is open. | P5, measured on a real run. |
 | OQ-11 | Which stored review clears the unreviewed-child-work record: what the review process writes, and how its range is matched to the merged commits. | **Closed:** a pull-request review whose range contains the merged commits (§2.6, D-25). |

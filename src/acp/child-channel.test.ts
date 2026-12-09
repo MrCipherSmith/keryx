@@ -188,8 +188,11 @@ describe("managed start (§5.1)", () => {
   }, T);
 
   test("AC42 the start runs managed.prepare and runtime.prepare, and no deps unless one of them names it", async () => {
-    expect(childPrepareSteps(["env", "indexes:memory"])).toEqual(["env", "indexes"]);
-    expect(childPrepareSteps(["env", "indexes:memory"], ["deps"])).toEqual(["env", "indexes", "deps"]);
+    expect(childPrepareSteps(["env", "indexes:memory"])).toEqual(["metaproject", "env", "indexes"]);
+    expect(childPrepareSteps(["env", "indexes:memory"], ["deps"])).toEqual(["metaproject", "env", "indexes", "deps"]);
+    // The Metaproject is bound whatever the lists say: an empty list, or one naming it, gives it once and first.
+    expect(childPrepareSteps([])).toEqual(["metaproject"]);
+    expect(childPrepareSteps(["env", "metaproject"])).toEqual(["metaproject", "env"]);
     const root = await repo();
     const seen: (readonly string[])[] = [];
     const worktrees: ChildWorktreePort = {
@@ -201,7 +204,7 @@ describe("managed start (§5.1)", () => {
     await start(h);
     await start(h, { runtime: { ...CLAUDE, prepare: ["deps"] } });
     await h.channel.settled();
-    expect(seen).toEqual([["env", "indexes"], ["env", "indexes", "deps"]]);
+    expect(seen).toEqual([["metaproject", "env", "indexes"], ["metaproject", "env", "indexes", "deps"]]);
   }, T);
 
   test("AC16 the channel's source contains no git worktree add of its own", () => {
