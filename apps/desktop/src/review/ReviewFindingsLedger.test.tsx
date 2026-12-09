@@ -59,12 +59,12 @@ test("answers a later round gave that match nothing are admitted", () => {
   expect(render(ledger([finding({})], { rounds }))).toContain("2 earlier findings a later round answered could not be matched to this list, so their status here may be older than that round.");
 });
 
-test("a group shows 25 findings and offers the rest", () => {
+test("a group shows 10 findings and offers the rest", () => {
   const many = Array.from({ length: 30 }, (_, index) => finding({ id: `F-${index}`, key: `k${index}`, problem: `problem number ${index}.` }));
   const html = render(ledger(many));
-  expect(html).toContain("problem number 24.");
-  expect(html).not.toContain("problem number 25.");
-  expect(html).toContain("Show more (5)");
+  expect(html).toContain("problem number 9.");
+  expect(html).not.toContain("problem number 10.");
+  expect(html).toContain("Show more (20)");
 });
 
 test("history and summary wording", () => {

@@ -16,7 +16,8 @@ const STATUS_NOTE: Partial<Record<LedgerStatus, string>> = {
   withdrawn: "Withdrawn", dismissed: "Dismissed", refuted: "Refuted",
 };
 const PENDING: ReadonlySet<LedgerStatus> = new Set(["open", "partial", "regressed", "held"]);
-const PAGE = 25;
+/** The section sits above the rounds and the latest review: a first page any longer buries them. */
+const PAGE = 10;
 const short = (sha: string) => sha.slice(0, 7) || "unknown";
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
