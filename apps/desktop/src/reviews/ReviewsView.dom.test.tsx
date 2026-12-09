@@ -863,6 +863,37 @@ test("a completed session result shows the saved verdict, findings, coverage and
   expect(opened).toEqual(["origin"]);
 });
 
+test("a completed session result with a desk attempt shows that attempt's report and publication in the panel", async () => {
+  const id = "org-repo-22-ann#1";
+  const saved = attempt(id, 1, { source: "session", sessionId: "origin", baseSha: "base22", headSha: "head22", reviewed: { baseSha: "base22", headSha: "head22" } });
+  const item = review(22, { source: "session", sessionId: "origin", runId: id, rounds: [{
+    number: 1, baseSha: saved.baseSha, headSha: saved.headSha, previousRunId: null, attempts: [saved],
+  }] });
+  const settled: DeskRun = { id, scope: DESK_RUN_SCOPE, baseSha: "base22", headSha: "head22", source: "session", sessionId: "origin", state: "completed",
+    phase: "Session review", reason: "", createdAt: time, startedAt: time, finishedAt: time, publication: "pending",
+    result: { reviewed: { baseSha: "base22", headSha: "head22" }, verdict: "request-changes", coverage: "complete",
+      findings: { blocker: 0, major: 1, minor: 0, info: 0 }, report: "Session report" } };
+  // An attempt on another range that is still running must not take the section from the session's result.
+  const other: DeskRun = { ...settled, id: "other", baseSha: "old-base", headSha: "old-head", state: "running", finishedAt: null, result: null };
+  delete other.publication;
+  const open = async (runs: DeskRun[]) => {
+    await render(async () => snapshot([item]), { runCommand: async () => ({ version: 1, runs }), publishCommand: async () => { throw new Error("unused"); } });
+    await click(tile(22));
+  };
+  await open([]);
+  const section = () => document.querySelector('section[aria-label="Latest Keryx review"]')!;
+  // Without a desk attempt the saved facts are all there is to show.
+  expect(section().textContent).toContain("Local verdictRequest changes");
+  expect(section().querySelector(".desk-run-report")).toBeNull();
+  expect(has("Review publication")).toBe(false);
+  await open([other, settled]);
+  expect(section().querySelector(`article[aria-label="Review attempt ${id}"]`)).not.toBeNull();
+  expect(section().querySelector(".desk-run-report summary")?.textContent).toBe("Open review report");
+  expect(section().textContent).toContain("Choose whether to publish on GitHub.");
+  expect(has("Review publication")).toBe(true);
+  expect(has("Start review")).toBe(false);
+});
+
 test("a saved review with partial coverage and zero findings is labelled on the board, in details and in the list", async () => {
   const findings = { blocker: 0, major: 0, minor: 0, info: 0 };
   const reviewed = { baseSha: "b".repeat(40), headSha: "c".repeat(40) };
