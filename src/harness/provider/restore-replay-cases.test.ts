@@ -23,7 +23,7 @@ import { makeProvider } from "./make-provider";
 import { OllamaProvider } from "./ollama/ollama-provider";
 import { OpenAiProvider } from "./openai/openai-provider";
 import { OpenAiCodexProvider } from "./openai-codex/openai-codex-provider";
-import { RESTORE_REPLAY_CASES, type RestoreReplayAdapter, type RestoreReplayCase } from "./restore-replay-cases";
+import { RESTORE_REPLAY_CASES, type RestoreReplayAdapter, type RestoreReplayCase } from "./restore-replay-cases.test-support";
 import type {
   NormalizedEvent,
   NormalizedMessage,

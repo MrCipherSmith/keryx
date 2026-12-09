@@ -5,18 +5,15 @@
 // scripted provider received.
 
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { generateControlNonce, harnessEnvelopePrefix } from "../commands/agent";
-import type { NormalizedMessage, NormalizedRequest, ProviderPort } from "../harness/provider/types";
+import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
 import { createSession, loadContext, persistHistory, readSessionRestoredFrom, type SessionHandle, type SessionRestoredFrom } from "../session/store";
 import { compareRepository } from "../session/sync/restore";
 import { restoreUploadedLines } from "../session/sync/restore-lines";
 import { buildRestoreOriginNotice, buildRestoreOriginRecord, isRestoreOriginNoteLine, RESTORE_ORIGIN_RECORD_HEADER, restoreOriginNoticeFacts } from "../session/sync/restore-note";
-import { loadAcpFixtureProvider } from "./fixture-provider";
 import { ACP_AGENT_METHODS } from "./protocol";
-import { shellHarness, textRound, updates, type ShellHarness } from "./shell-profile.test-helpers";
+import { recordingProvider, removeFixtureFiles, shellHarness, textRound, updates, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 30_000;
 const NOTE_OPENING = "restored from the Team Hub";
@@ -25,27 +22,8 @@ const PERSON_LINE = "Where did we stop?";
 const open: ShellHarness[] = [];
 afterEach(async () => {
   for (const h of open.splice(0)) await h.end();
+  removeFixtureFiles();
 });
-
-/** A provider that answers by call order and keeps every request it was sent. */
-function recordingProvider(answers: number): { provider: ProviderPort; requests: NormalizedRequest[] } {
-  const file = path.join(tmpdir(), `keryx-acp-restore-note-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
-  writeFileSync(file, JSON.stringify({ turns: Array.from({ length: answers }, (_, index) => textRound(`answer ${index}`)) }), "utf8");
-  const scripted = loadAcpFixtureProvider(file);
-  const requests: NormalizedRequest[] = [];
-  return {
-    requests,
-    provider: {
-      ...scripted,
-      describe: () => scripted.describe(),
-      stream: (request, options) => {
-        // A copy of the lines as they were sent: the server's history array goes on changing after the call.
-        requests.push({ ...request, messages: request.messages.map((message) => ({ ...message })) });
-        return scripted.stream(request, options);
-      },
-    },
-  };
-}
 
 /** A session as a restore leaves it, in the store the server of `h` reads. */
 function restoredSession(h: ShellHarness, originMachineLabel = "origin-machine"): SessionHandle {
@@ -94,7 +72,7 @@ async function promptAndWait(h: ShellHarness, sessionId: string, text: string): 
 test.each(["editor", "shell"] as const)(
   "%s profile: the first prompt of a restored session carries the note once, right before the person's message, and the next prompt adds none",
   async (profile) => {
-    const { provider, requests } = recordingProvider(2);
+    const { provider, requests } = recordingProvider([textRound("answer 0"), textRound("answer 1")]);
     const h = shellHarness({ profile, serverOptions: { provider } });
     open.push(h);
     await h.initialize();
@@ -142,7 +120,7 @@ test.each(["editor", "shell"] as const)(
 test.each(["editor", "shell"] as const)(
   "%s profile: a Hub value that imitates the control marker or an instruction is sent as quoted data, never in the marked line",
   async (profile) => {
-    const { provider, requests } = recordingProvider(1);
+    const { provider, requests } = recordingProvider([textRound("answer 0")]);
     const h = shellHarness({ profile, serverOptions: { provider } });
     open.push(h);
     await h.initialize();
@@ -169,7 +147,7 @@ test.each(["editor", "shell"] as const)(
 test.each(["editor", "shell"] as const)(
   "%s profile: a later session/load replays the person's messages and nothing of the origin note",
   async (profile) => {
-    const { provider, requests } = recordingProvider(1);
+    const { provider, requests } = recordingProvider([textRound("answer 0")]);
     const h = shellHarness({ profile, serverOptions: { provider } });
     open.push(h);
     await h.initialize();
@@ -200,7 +178,7 @@ test.each(["editor", "shell"] as const)(
 test.each(["editor", "shell"] as const)(
   "%s profile: a session restored a second time replays the person's messages and neither the earlier restore's note nor its own",
   async (profile) => {
-    const { provider, requests } = recordingProvider(1);
+    const { provider, requests } = recordingProvider([textRound("answer 0")]);
     const h = shellHarness({ profile, serverOptions: { provider } });
     open.push(h);
     await h.initialize();
@@ -272,7 +250,7 @@ test.each(["editor", "shell"] as const)(
 );
 
 test("editor profile: a session that was not restored gets no note", async () => {
-  const { provider, requests } = recordingProvider(1);
+  const { provider, requests } = recordingProvider([textRound("answer 0")]);
   const h = shellHarness({ profile: "editor", serverOptions: { provider } });
   open.push(h);
   await h.initialize();

@@ -42,7 +42,10 @@ export async function raceProjectedApproval(options: {
     onSettled: (outcome) => {
       hubProjection.abort();
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
-        projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
+        // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
+        // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
+        // No tool is projected to both today (server.ts, the call of this race), so only the desktop's is sent.
+        projection.abort(outcome.kind === "answered" && outcome.source === "desktop" ? "shell" : "cancelled");
       }
       if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
     },

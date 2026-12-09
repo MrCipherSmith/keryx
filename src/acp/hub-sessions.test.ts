@@ -32,6 +32,7 @@ import {
   createHubSessionsHandlers,
   HUB_SESSION_ID_MAX_LENGTH,
   HUB_SESSION_PULL_DEADLINE_MS,
+  HUB_SESSION_REPOSITORY_MAX_LENGTH,
   HUB_SESSIONS_LIST_DEADLINE_MS,
   HUB_SESSIONS_LIST_MAX_PAGES,
   type AcpHubSessionsHost,
@@ -292,6 +293,42 @@ describe("_keryx/hub_session_pull", () => {
     expect(summary?.restoredFrom?.repositoryMismatch).toEqual({ recorded: REPO, current: OTHER_REPO, confirmedAt: NOW });
   });
 
+  // Review SEC-W15-001: the yes is tied to the repositories the person was shown.
+  test("a confirmation that names the repositories restores only while they are the ones found; otherwise the request asks again", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "tied-confirmation");
+    await shareWithProject(hubId);
+    const elsewhere = { collectGitState: async (): Promise<CheckoutGitState> => ({ ...ORIGIN_GIT, remote: OTHER_REPO }) };
+    const pull = (host: Partial<AcpHubSessionsHost>, confirmRepositoryMismatch: unknown): Promise<unknown> =>
+      asGuest(wsB, host).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch });
+    const asked = { confirm: { recorded: REPO, current: OTHER_REPO } };
+
+    // A yes to another recorded repository, or to another checkout, is not a yes to this question.
+    expect(await pull(elsewhere, { recorded: "git.example.test/someone/else", current: OTHER_REPO })).toEqual(asked);
+    expect(await pull(elsewhere, { recorded: REPO, current: "git.example.test/someone/else" })).toEqual(asked);
+    expect(await pull(elsewhere, { recorded: REPO, current: null })).toEqual(asked);
+    expect(await pull(elsewhere, { recorded: REPO })).toEqual(asked);
+    // The checkout changed between the question and the yes: the new question is asked.
+    expect(await pull({ collectGitState: async () => undefined }, asked.confirm)).toEqual({ confirm: { recorded: REPO, current: null } });
+    expect(localIds(wsB)).toEqual([]);
+
+    const confirmed = (await pull(elsewhere, asked.confirm)) as { sessionId: string };
+    expect(localIds(wsB)).toEqual([confirmed.sessionId]);
+    expect(listSessions(wsB.cwd, wsB.dataDir)[0]?.restoredFrom?.repositoryMismatch).toEqual({ recorded: REPO, current: OTHER_REPO, confirmedAt: NOW });
+  });
+
+  test("a confirmation for a checkout with no known repository is the answer's own values, current null", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "tied-confirmation-no-repository");
+    await shareWithProject(hubId);
+    const nowhere = { collectGitState: async () => undefined };
+    const asked = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId })) as { confirm: { recorded: string; current: null } };
+    const confirmed = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch: asked.confirm })) as { sessionId: string };
+    expect(localIds(wsB)).toEqual([confirmed.sessionId]);
+  });
+
   test("a checkout with no known repository is asked about with current null", async () => {
     const wsA = space();
     const wsB = space();
@@ -335,6 +372,10 @@ describe("_keryx/hub_session_pull", () => {
       undefined, [], {}, { cwd: ws.cwd }, { hubSessionId: id }, { cwd: "relative", hubSessionId: id }, { cwd: ws.cwd, hubSessionId: "" }, { cwd: ws.cwd, hubSessionId: 12 },
       { cwd: ws.cwd, hubSessionId: "x".repeat(HUB_SESSION_ID_MAX_LENGTH + 1) }, { cwd: ws.cwd, hubSessionId: "../other" }, { cwd: ws.cwd, hubSessionId: "a b" },
       { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: "yes" }, { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: 1 },
+      { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: null }, { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: [REPO] },
+      { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: {} }, { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: { recorded: 1 } },
+      { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: { recorded: REPO, current: 1 } },
+      { cwd: ws.cwd, hubSessionId: id, confirmRepositoryMismatch: { recorded: "x".repeat(HUB_SESSION_REPOSITORY_MAX_LENGTH + 1) } },
     ];
     for (const params of bad) {
       const error = await invalidParamsOf(client.pull(params));
@@ -369,7 +410,8 @@ describe("one deadline for a request, and a request the client gave up", () => {
       return new Response(JSON.stringify({ sessions: [], nextCursor: `cursor-${signals.length}` }), { status: 200, headers: { "content-type": "application/json" } });
     };
     const answer = await asOwner(ws, { ...limit.host, fetch: endless }).list({ cwd: ws.cwd });
-    expect(answer).toEqual({ sessions: [] });
+    // Review LOGIC-W8-001: a list cut at the page bound says so; a whole list carries no such mark (every other test).
+    expect(answer).toEqual({ sessions: [], truncated: true });
     expect(signals).toHaveLength(HUB_SESSIONS_LIST_MAX_PAGES);
     expect(limit.asked).toEqual([HUB_SESSIONS_LIST_DEADLINE_MS]);
     expect(signals.every((signal) => signal !== undefined && !signal.aborted)).toBe(true);
@@ -454,20 +496,50 @@ describe("one deadline for a request, and a request the client gave up", () => {
     const wsB = space();
     const { hubId } = await publish(wsA, "connection-ends");
     await shareWithProject(hubId);
-    for (const end of ["close", "signal"] as const) {
-      const connection = new AbortController();
-      const client = asGuest(wsB, end === "signal" ? { signal: connection.signal } : {});
-      silentHub(client);
-      const list = client.list({ cwd: wsB.cwd }, 1);
-      const pull = client.pull({ cwd: wsB.cwd, hubSessionId: hubId }, 2);
-      await until(() => client.wire.log.length === 2, "both requests to ask the Hub");
-      if (end === "close") client.close();
-      else connection.abort();
-      expect(await list).toMatchObject({ unavailable: { reason: "cancelled" } });
-      expect(await pull).toMatchObject({ refused: { reason: "cancelled" } });
-      expect(await client.list({ cwd: wsB.cwd }, 3)).toMatchObject({ unavailable: { reason: "cancelled" } });
-      expect(client.wire.log).toHaveLength(2);
-      expect(localIds(wsB)).toEqual([]);
-    }
+    const client = asGuest(wsB);
+    silentHub(client);
+    const list = client.list({ cwd: wsB.cwd }, 1);
+    const pull = client.pull({ cwd: wsB.cwd, hubSessionId: hubId }, 2);
+    await until(() => client.wire.log.length === 2, "both requests to ask the Hub");
+    client.close();
+    expect(await list).toMatchObject({ unavailable: { reason: "cancelled" } });
+    expect(await pull).toMatchObject({ refused: { reason: "cancelled" } });
+    expect(await client.list({ cwd: wsB.cwd }, 3)).toMatchObject({ unavailable: { reason: "cancelled" } });
+    expect(client.wire.log).toHaveLength(2);
+    expect(localIds(wsB)).toEqual([]);
+  });
+
+  // Review HL-W15-001: the Hub requests stop with the scope; the git queries and the write that follow them do not by themselves.
+  test.each(["cancelled", "the connection ended"] as const)("a restore that is %s after its last Hub answer writes no session", async (how) => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, `stopped-after-download-${how}`);
+    await shareWithProject(hubId);
+    let reached!: () => void;
+    const atGit = new Promise<void>((resolve) => { reached = resolve; });
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    // The checkout is asked for its git state once everything was downloaded and checked.
+    const client = asGuest(wsB, { collectGitState: async () => { reached(); await held; return ORIGIN_GIT; } });
+    const answer = client.pull({ cwd: wsB.cwd, hubSessionId: hubId }, 4);
+    await atGit;
+    const asked = client.wire.log.length;
+    if (how === "cancelled") expect(client.cancel(4)).toBe(true);
+    else client.close();
+    letGo();
+    expect(await answer).toEqual({ refused: { reason: "cancelled", message: expect.stringContaining("cancelled") } });
+    expect(localIds(wsB)).toEqual([]);
+    expect(client.wire.log).toHaveLength(asked);
+  });
+
+  test("a restore whose deadline passes after its last Hub answer is still written: the deadline bounds the talk with the Hub only", async () => {
+    const wsA = space();
+    const wsB = space();
+    const { hubId } = await publish(wsA, "deadline-after-download");
+    await shareWithProject(hubId);
+    const limit = deadline();
+    const client = asGuest(wsB, { ...limit.host, collectGitState: async () => { limit.pass(); return ORIGIN_GIT; } });
+    const answer = (await client.pull({ cwd: wsB.cwd, hubSessionId: hubId })) as { sessionId: string };
+    expect(localIds(wsB)).toEqual([answer.sessionId]);
   });
 });

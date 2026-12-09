@@ -21,6 +21,12 @@ type HubApproval = NonNullable<LiveShellContext["approval"]>;
 /** How long a session release waits for the Hub to take the share's removal. */
 const RELEASE_WAIT_MS = 2000;
 
+function timerBound(ms: number, expire: () => void): () => void {
+  const timer = setTimeout(expire, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
+
 /** The part of a running turn the share reads. `hubTurnId` is absent on a slot that is not a model turn. */
 export interface AcpHubShareTurn {
   readonly hubTurnId?: string;
@@ -35,6 +41,11 @@ export interface AcpHubShareDeps {
   readonly configDir?: string | undefined;
   /** Test seam for the transport's poll interval. */
   readonly pollMs?: number | undefined;
+  /**
+   * Test seam for the release wait: asked for the bound (`ms`) and the function to call when it expires;
+   * returns the cancel. The default is a timer that does not keep the process alive.
+   */
+  readonly releaseBound?: ((ms: number, expire: () => void) => () => void) | undefined;
   /** The held session, or `undefined` once it is released. `lease` identifies this hold. */
   session(sessionId: string): {
     readonly cwd: string;
@@ -169,10 +180,9 @@ export class AcpHubShares {
     if (share === undefined) return Promise.resolve();
     const closed = share.close().catch(() => undefined);
     return new Promise((resolve) => {
-      const timer = setTimeout(resolve, RELEASE_WAIT_MS);
-      timer.unref?.();
+      const cancel = (this.deps.releaseBound ?? timerBound)(RELEASE_WAIT_MS, resolve);
       void closed.then(() => {
-        clearTimeout(timer);
+        cancel();
         resolve();
       });
     });
@@ -284,8 +294,10 @@ const previewWithheld = new WeakSet<AcpHubShareTurn>();
 
 /**
  * Keeps a turn's preview: the assistant text streamed since the last tool call (`boundary`), with lookahead
- * for redaction at the byte limit. While the session is not `shared` no text is kept, and a message that
- * began then is not previewed after an opt-in either; the preview starts again at the next boundary.
+ * for redaction at the byte limit. `shared` is false while the share is `off`: no text is kept then, and a
+ * message that began then is not previewed after an opt-in either; the preview starts again at the next
+ * boundary. A share that is `connecting` or `lost` keeps the text: nothing is sent before a poll succeeds,
+ * and the preview is whole when it does.
  */
 export function trackHubPreview(turn: AcpHubShareTurn, shared: boolean, update: { readonly boundary: true } | { readonly text: string }): void {
   if ("boundary" in update) {
