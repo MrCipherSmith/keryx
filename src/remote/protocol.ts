@@ -392,7 +392,8 @@ const HUB_LINK_UNSAFE_CHARS = /[\s<>"'`()[\]\\#]/;
  * Read a reported `hubLink`: the link itself, `null` for a stated "none", `undefined` for anything
  * that is not a library address. Valid means an http(s) address in the form the URL parser itself
  * writes it, without user info or a fragment, whose query is exactly `project`, `view=library` and
- * `synced`, each once and non-empty, within {@link MAX_HUB_LINK_CHARS}, and which the project's
+ * `synced` in that order, each once and non-empty, spelled as the builder spells it (no empty pairs, no
+ * percent-encoded names), within {@link MAX_HUB_LINK_CHARS}, and which the project's
  * redactor leaves unchanged (a numeric host aside). Serve's registry load, `register` and `heartbeat` all read through here.
  */
 export function parseHubLink(value: unknown): string | null | undefined {
@@ -412,6 +413,10 @@ export function parseHubLink(value: unknown): string | null | undefined {
   if ([...query.keys()].length !== HUB_LINK_KEYS.length) return undefined;
   if (!HUB_LINK_KEYS.every((key) => query.getAll(key).length === 1 && query.get(key) !== "")) return undefined;
   if (query.get("view") !== "library") return undefined;
+  // The query exactly as the builder writes it from the decoded values: no empty pairs, no percent-encoded key
+  // names or values, the keys in the builder's order. The redactor below then reads the text the builder made.
+  const canonical = new URLSearchParams(HUB_LINK_KEYS.map((key) => [key, query.get(key) as string])).toString();
+  if (url.search !== `?${canonical}`) return undefined;
   // Only the form the parser writes back: what is kept is, character for character, what was checked.
   if (url.href !== value) return undefined;
   // Like every other shell-supplied text that reaches a topic: a link the redactor would change is not shown.

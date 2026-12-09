@@ -174,7 +174,7 @@ describe("AC16 — the shell profile tells the client how a session's sync stand
   }, TIMEOUT_MS);
 
   test("a load of a held session is told the state again, after its reply; a session never queued is told nothing", async () => {
-    const w = await world();
+    const w = await world({ turns: 3 });
     try {
       const quiet = await w.session();
       const held = await w.session();
@@ -197,7 +197,8 @@ describe("AC16 — the shell profile tells the client how a session's sync stand
       expect(quietReply.error).toBeUndefined();
       // A later frame for the quiet session would have to follow its reply; the prompt below proves the connection moved on.
       const promptId = w.h.prompt(quiet.sessionId, "again");
-      await w.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      const promptReply = await w.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      expect(promptReply.error).toBeUndefined();
       expect(w.sent()).toHaveLength(2);
     } finally {
       await w.h.end();

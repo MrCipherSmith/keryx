@@ -15,8 +15,6 @@ import { bearer, createSyncHarness, type SyncHarness } from "./hub-harness.test-
  * route of plan.md section 6, through the real application. The matrix is
  * data (state x actor x route -> status and error code) and each cell is its
  * own test, so a failure names the cell.
- *
- * Written before the routes exist: every cell is red until they do.
  */
 
 // ---------------------------------------------------------------------------

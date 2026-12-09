@@ -16,6 +16,9 @@
 // through the registry and fixes the case against a deterministic endpoint; no real provider
 // endpoint is called, so whether a real endpoint accepts a restored history is not verified.
 //
+// Test data, not the source of the decision: at run time a host reads `describe().requiresToolReplay`
+// of the provider it holds. The table is what the test holds each adapter to, and nothing else reads it.
+//
 // Data only: no imports, no I/O.
 
 export type RestoreReplayCase = "no-replay-needed" | "tolerates-missing-replay" | "requires-replay";

@@ -4,19 +4,15 @@
 // the stored history still equals the Hub's.
 
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
 import { loadArchive } from "../session/store";
 import {
   EARLIER_QUESTION, HOSTILE_MARK, HOSTILE_SYSTEM_TEXT, QUOTED_HOSTILE_LINE, hostileLines, restoreSessionWithSystemLine, storedAgainstHub,
 } from "../session/sync/restored-system-line.test-support";
 import { syncWorld, type SyncWorld } from "../session/sync/sender.test-support";
-import { loadAcpFixtureProvider } from "./fixture-provider";
 import { ACP_AGENT_METHODS } from "./protocol";
-import { shellHarness, textRound, updates, type ShellHarness } from "./shell-profile.test-helpers";
+import { recordingProvider, removeFixtureFiles, shellHarness, textRound, updates, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 30_000;
 const PERSON_LINE = "Where did we stop?";
@@ -34,26 +30,8 @@ afterAll(() => {
 });
 afterEach(async () => {
   for (const h of open.splice(0)) await h.end();
+  removeFixtureFiles();
 });
-
-/** A provider that answers with one line of text and keeps every request as it was sent. */
-function recordingProvider(): { provider: ProviderPort; requests: NormalizedRequest[] } {
-  const file = path.join(tmpdir(), `keryx-acp-restored-system-line-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
-  writeFileSync(file, JSON.stringify({ turns: [textRound("an answer")] }), "utf8");
-  const scripted = loadAcpFixtureProvider(file);
-  const requests: NormalizedRequest[] = [];
-  return {
-    requests,
-    provider: {
-      ...scripted,
-      describe: () => scripted.describe(),
-      stream: (request, options) => {
-        requests.push({ ...request, messages: request.messages.map((message) => ({ ...message })) });
-        return scripted.stream(request, options);
-      },
-    },
-  };
-}
 
 async function load(h: ShellHarness, sessionId: string): Promise<string[]> {
   const before = h.frames.length;
@@ -65,7 +43,7 @@ async function load(h: ShellHarness, sessionId: string): Promise<string[]> {
 test.each(["editor", "shell"] as const)(
   "%s profile: a restored line with the system role is sent as quoted user-role data, shown on replay, and stored as the Hub holds it",
   async (profile) => {
-    const { provider, requests } = recordingProvider();
+    const { provider, requests } = recordingProvider([textRound("an answer")]);
     const h = shellHarness({ profile, serverOptions: { provider } });
     open.push(h);
     await h.initialize();
