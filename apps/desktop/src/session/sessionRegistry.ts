@@ -198,7 +198,7 @@ export class SessionRegistry<Turn = unknown> {
   /**
    * A permission or ask_user request may raise a dialog only for a session this window holds and
    * that has a turn running or a command in flight (a command such as /delegate asks mid-request).
-   * A managed child's permission request (child channel §2.4: `rawInput.child` names it) is the
+   * A managed child's permission request (child channel §2.4: `_meta.keryx.child` names it) is the
    * exception: a child works in the background, so it is admitted whenever the session is held,
    * whatever its parent is doing. Anything else — no string sessionId, an unknown or released
    * session, a session doing neither — is answered "cancelled" (fail closed). Returns the session, or null.

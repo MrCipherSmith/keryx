@@ -346,7 +346,7 @@ export function streamEndOf(items: readonly Item[], streaming: boolean): number 
 
 /** Where the running turn's next streamed item goes. */
 function streamEnd(d: ConvState): number {
-  return streamEndOf(d.items, d.busy || !!d.remoteTurn);
+  return streamEndOf(d.items, d.busy || !!d.remoteTurn || !!d.childWake);
 }
 
 /**
@@ -680,7 +680,7 @@ export function applyUpdates(conv: ConvState, updates: readonly QueuedUpdate[]):
  * One per call: sending it makes the session busy again, so the next waits for that turn to end.
  */
 export function pendingQueueSend(conv: ConvState, turnRunning: boolean): QueuedPrompt | null {
-  if (conv.queuePaused || conv.busy || conv.remoteTurn || turnRunning || !conv.held || conv.replaying) return null;
+  if (conv.queuePaused || conv.busy || conv.remoteTurn || conv.childWake || turnRunning || !conv.held || conv.replaying) return null;
   const first = conv.queue[0];
   return first && first.editDraft === undefined ? first : null;
 }
@@ -1025,9 +1025,10 @@ export function reducer(state: WindowState, a: Action): WindowState {
     case "tasks":
       return withConv(state, a.sessionId, (c) => ({ ...c, tasks: a.tasks }));
     case "busy":
-      // A turn this client runs supersedes a wake mark whose end keryx never announced.
+      // A turn this client starts supersedes a wake mark whose end keryx never announced; a turn that
+      // ends (or a refused send) leaves a running wake turn marked.
       return withConv(state, a.sessionId, (c) => (c.busy === a.busy ? c
-        : { ...c, busy: a.busy, childWake: null, ...(a.busy && { interrupted: false }), ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
+        : { ...c, busy: a.busy, ...(a.busy && { childWake: null }), ...(a.busy && { interrupted: false }), ...(a.busy && a.at !== undefined ? { turnStartedAt: a.at } : {}) }));
     case "telegramStatus":
       return withConv(state, a.sessionId, (c) => c.held && (c.telegram ?? null) === a.previous ? { ...c, telegram: a.value } : c);
     case "hubShareCommand":
@@ -1233,7 +1234,7 @@ export function shownView(w: WindowState): SessionState {
     banners: w.banners,
     sessionId: c?.sessionId ?? null,
     items: c?.items ?? NO_ITEMS,
-    busy: (c?.busy ?? false) || !!c?.remoteTurn,
+    busy: (c?.busy ?? false) || !!c?.remoteTurn || !!c?.childWake,
     ...(c?.telegram ? { telegram: c.telegram } : {}),
     ...(c?.hubShare ? { hubShare: c.hubShare } : {}),
     ...(c?.sessionSync ? { sessionSync: c.sessionSync } : {}),
