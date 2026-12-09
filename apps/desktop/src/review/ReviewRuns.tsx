@@ -204,6 +204,8 @@ interface Props extends ReportProps {
   /** The Latest review heading, a focus target once the attempt that held focus is replaced. */
   headingRef?: Ref<HTMLHeadingElement> | undefined;
   savedResult?: ReactNode;
+  /** The attempt to show instead of the one `latestAttempt` picks. */
+  attempt?: DeskRun | undefined;
 }
 
 /** The attempt the Latest review section shows for the card's range. */
@@ -215,8 +217,8 @@ export function latestAttempt(runs: readonly DeskRun[], card: DeskRevision) {
     runs.find(runActive) ?? runs.find(run => !reviewIsArchived(run) && !copied(run)) ?? runs.find(run => !reviewIsArchived(run));
 }
 
-export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef, savedResult }: Props) {
-  const latest = latestAttempt(runs, card);
+export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef, savedResult, attempt }: Props) {
+  const latest = attempt ?? latestAttempt(runs, card);
   return <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3 ref={headingRef} tabIndex={-1}>Latest review</h3><button className="btn review-icon-action" type="button"
       disabled={working} aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></button></header>

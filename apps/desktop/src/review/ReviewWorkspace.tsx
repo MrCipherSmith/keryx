@@ -12,6 +12,7 @@ import type { reviewPublish } from "./ReviewPublishDialog";
 import { ReviewRunDialog, ReviewRunHistory } from "./ReviewRunDialog";
 import type { ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { runActive, sameRange, useReviewRuns, type RunObserver } from "./useReviewRuns";
+import { runFinished } from "../../../../src/review/board-badges";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
 import { ReviewLaunchDialog, type ReviewLaunchDialogProps, type ReviewLaunchModel } from "./ReviewLaunchDialog";
 import type { ReviewCard } from "./types";
@@ -70,8 +71,12 @@ interface Props {
   subject: DeskRunKey;
   card: ReviewCard;
   reviewIntent?: ReviewIntent | undefined;
-  /** The settled attempt came from review.json. Desk-run history contains only the older worker attempts. */
-  sessionReview?: { state: ReviewState; behind: boolean; result: ReactNode } | undefined;
+  /**
+   * The Review's current attempt ran in a session and its facts came from review.json. `result` shows those facts
+   * until the attempt `runId` is finished in the desk-run history: from then on that attempt is shown instead, since
+   * it carries the report and the publication.
+   */
+  sessionReview?: { state: ReviewState; behind: boolean; runId: string; result: ReactNode } | undefined;
   savedResult?: ReactNode;
   flow?: FlowCard | undefined;
   projectFlows?: readonly FlowCard[] | undefined;
@@ -145,6 +150,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
   const sessionReady = !sessionBehind && (sessionState === "ready" || sessionState === "published" || (sessionBadge(badge) && !!badge?.ready));
   const sessionInterrupted = sessionState === "interrupted" || badge?.runState === "interrupted";
   const sessionOwnsAction = sessionActive || sessionReady || sessionInterrupted;
+  const sessionRun = sessionReview && local.runs.find(run => run.id === sessionReview.runId && runFinished(run) && !!run.result && !reviewIsArchived(run));
   useEffect(() => { if (sessionOwnsAction) setLaunchCard(null); }, [sessionOwnsAction]);
   const action = launchAction(local.runs, card);
   const startNewRound = !action.open && (sessionState === "time_expired" || sessionBehind);
@@ -264,7 +270,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       ...(planRunIsCurrent && questions.length > 0 && { operatorStep: planRun.reason || "Reply to the requested review context." }),
     }} />}
     {children}
-    {sessionReview?.result ?? <ReviewRuns headingRef={latestHeading} savedResult={savedResult} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
+    {sessionReview && !sessionRun ? sessionReview.result : <ReviewRuns headingRef={latestHeading} attempt={sessionRun} savedResult={savedResult} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
       onCancel={id => void local.request({ kind: "cancel", id })}
       onLifecycle={lifecycle}
       onRefresh={() => void local.request({ kind: "status" })} />}
