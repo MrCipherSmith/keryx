@@ -44,7 +44,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -64,5 +64,21 @@ jobs:
         with:
           path: .site
 
+      # The deploy step asks for this run's artifacts right after the upload
+      # step finalizes one, and the listing can still be empty: "Found 0
+      # artifact(s)", 0.3 s after "successfully finalized" (2026-12-09, three
+      # runs of five on `main`). Re-running the failed job does not recover: it
+      # uploads a second `github-pages` artifact and the deploy step refuses to
+      # choose between two. So the second attempt is made here, in the same
+      # job, against the one artifact already uploaded.
       - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before the second deploy attempt
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
