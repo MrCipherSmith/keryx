@@ -332,7 +332,8 @@ export function sessionSyncRepository(db: Database, options: SessionSyncReposito
       ` WHERE json_extract(body,'$.ownerId')=? AND json_extract(body,'$.deleted') IS NULL`,
   );
   // Every row of the owner, tombstones included, counted from `synced_session_owner`.
-  const countOwnerSessions = db.query<{ count: number }, [string]>(`SELECT count(*) AS count FROM ${SESSION_TABLE} WHERE json_extract(body,'$.ownerId')=?`);
+  // Never reads more index entries than the bound asked about: the caller wants "has it reached N", not the total.
+  const countOwnerSessions = db.query<{ count: number }, [string, number]>(`SELECT count(*) AS count FROM (SELECT 1 FROM ${SESSION_TABLE} WHERE json_extract(body,'$.ownerId')=? LIMIT ?)`);
   const selectProjectSessionIds = db.query<{ id: string }, [string]>(`SELECT id FROM ${SESSION_TABLE} WHERE projectId=?`);
   const deleteProjectSessions = db.query<unknown, [string]>(`DELETE FROM ${SESSION_TABLE} WHERE projectId=?`);
   const anyLive = db.query<unknown, [string]>(`SELECT 1 FROM ${SESSION_TABLE} WHERE projectId=? AND json_extract(body,'$.deleted') IS NULL LIMIT 1`);
@@ -655,9 +656,12 @@ export function sessionSyncRepository(db: Database, options: SessionSyncReposito
       return Boolean(selectByOrigin.get(originKeyOf(ownerId, projectId, origin)));
     },
 
-    /** Rows the owner holds on this Hub, all projects together, tombstones included (a tombstone is kept for good). */
-    ownerSessionCount(ownerId: string): number {
-      return countOwnerSessions.get(ownerId)?.count ?? 0;
+    /**
+     * Rows the owner holds on this Hub, all projects together, tombstones included (a tombstone is kept for
+     * good), counted no further than `upTo`: an answer equal to `upTo` means "at least that many".
+     */
+    ownerSessionCount(ownerId: string, upTo: number): number {
+      return countOwnerSessions.get(ownerId, Math.max(0, Math.trunc(upTo)))?.count ?? 0;
     },
 
     /**

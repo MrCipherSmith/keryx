@@ -114,7 +114,7 @@ test("the retention sweep takes one queue turn per batch and tombstones everythi
 });
 
 /** Five sessions past a 30 day retention, and a module on the real mutation queue whose batches are recorded in `order`. */
-function sweepOnRealQueue(options: { stopped?: () => boolean; afterBatch?: (batch: number) => void } = {}) {
+function sweepOnRealQueue(options: { stopped?: () => boolean; afterBatch?: (batch: number) => void; sessionSync?: typeof store.sessionSync } = {}) {
   for (const n of [0, 1, 2, 3, 4]) {
     store.sessionSync.createOrGet({
       projectId: "project-1", owner: { id: actor.id, label: "person" }, visibility: "private", now: "2026-10-01T00:00:00.000Z", meta,
@@ -127,7 +127,7 @@ function sweepOnRealQueue(options: { stopped?: () => boolean; afterBatch?: (batc
   let batches = 0;
   const http = createSessionSyncHttp({
     store: {
-      sessionSync: store.sessionSync,
+      sessionSync: options.sessionSync ?? store.sessionSync,
       workTransaction: (action) => { batches += 1; order.push("batch"); const result = store.workTransaction(action); options.afterBatch?.(batches); return result; },
       project: (id) => (projects.has(id) ? { id } : undefined),
     },
@@ -158,6 +158,15 @@ test("a request that arrives while a sweep is running is served between two of i
 test("a sweep stops without another batch once the Hub says it is stopping", async () => {
   let stopping = false;
   const { http, order } = sweepOnRealQueue({ stopped: () => stopping, afterBatch: () => { stopping = true; } });
+  expect(await http.sweepRetention(SWEEP_AT)).toBe(2);
+  expect(order).toEqual(["batch"]);
+});
+
+test("a sweep caught between two batches by a stopping Hub does not read the store again", async () => {
+  // Stopping closes the store synchronously, so any read after it throws; the repository below stands in for that.
+  let stopping = false;
+  const closed = { ...store.sessionSync, hasPendingPurge: () => { if (stopping) throw new Error("Database has closed"); return store.sessionSync.hasPendingPurge(); } };
+  const { http, order } = sweepOnRealQueue({ stopped: () => stopping, afterBatch: () => { stopping = true; }, sessionSync: closed });
   expect(await http.sweepRetention(SWEEP_AT)).toBe(2);
   expect(order).toEqual(["batch"]);
 });
@@ -376,7 +385,7 @@ test("a person at the session bound is refused a further session, tombstones inc
     const refused = await create("local-3").then(() => undefined, (error: unknown) => error);
     expect(refused).toBeInstanceOf(HubFailure);
     expect([(refused as HubFailure).status, (refused as HubFailure).code]).toEqual([413, "quota-exceeded"]);
-    expect(world.repository.ownerSessionCount(actor.id)).toBe(2);
+    expect(world.repository.ownerSessionCount(actor.id, 10)).toBe(2);
     // The same origin again is an existing session, not a further one.
     expect((await create("local-1"))!.status).toBe(200);
     // A deleted session keeps its row, so it keeps its place.

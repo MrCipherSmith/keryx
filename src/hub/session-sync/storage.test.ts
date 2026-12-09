@@ -545,8 +545,10 @@ describe("owner byte accounting", () => {
     second();
     created({ owner: { id: "owner-2", label: "other@example.com" } });
     repo.tombstone(a.id, "owner", T1);
-    expect(repo.ownerSessionCount("owner-1")).toBe(2);
-    expect(repo.ownerSessionCount("nobody")).toBe(0);
+    expect(repo.ownerSessionCount("owner-1", 10)).toBe(2);
+    expect(repo.ownerSessionCount("nobody", 10)).toBe(0);
+    // Counted no further than the bound asked about.
+    expect(repo.ownerSessionCount("owner-1", 1)).toBe(1);
     expect(repo.hasOrigin("owner-1", "project-1", { installationId: "install-1", localSessionId: "local-1" })).toBe(true);
     expect(repo.hasOrigin("owner-1", "project-1", { installationId: "install-1", localSessionId: "local-9" })).toBe(false);
     expect(repo.hasOrigin("owner-1", "project-2", { installationId: "install-1", localSessionId: "local-1" })).toBe(false);

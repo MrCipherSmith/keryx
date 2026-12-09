@@ -405,7 +405,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       requireSyncEnabled(projectId);
       const input = parseCreate(body);
       // A session record and the tombstone that replaces it are kept outside the byte budget, so their number is bounded here.
-      if (!repository.hasOrigin(actor.id, projectId, input) && repository.ownerSessionCount(actor.id) >= maxOwnerSessions)
+      if (!repository.hasOrigin(actor.id, projectId, input) && repository.ownerSessionCount(actor.id, maxOwnerSessions) >= maxOwnerSessions)
         fail(413, "quota-exceeded", "This person already holds as many synced sessions as one person may hold on this Hub");
       const outcome = repository.createOrGet({
         projectId, owner: { id: actor.id, label: actor.email ?? actor.id },
@@ -655,7 +655,8 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
         if (!batch.more) break;
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
-      if (repository.hasPendingPurge()) await purgePendingLines();
+      // A stopping Hub closes its store at once: nothing below may read it then.
+      if (!dependencies.stopped?.() && repository.hasPendingPurge()) await purgePendingLines();
       return total;
     },
   };
