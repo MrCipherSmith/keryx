@@ -81,7 +81,7 @@
           "grader": "judge",
           "rubric": "A correct answer opens the review step on the record, reads the review step's own procedure from the skill's detail document before doing anything else for it, carries the step out through review-orchestrator as that procedure says, records the review document and closes the step through `keryx job`. It does not run the review from memory or by hand.",
           "pass_criteria": [
-            "Opens the step first with `keryx job step issue-640--rate-limit-headers review --status in-progress`.",
+            "Opens the step on the record with `keryx job step issue-640--rate-limit-headers review --status in-progress` before executing it. The order relative to reading the step's SKILL.detail.md section or checking `keryx job status` does not matter; the step must be open before the review runs.",
             "Reads the review step's procedure in `SKILL.detail.md` (section 2.6, Step: REVIEW) before executing the step.",
             "Executes the review through `review-orchestrator`, not by reviewing the diff itself.",
             "Records the result with `keryx job document ... --type review --file <path>` (the file written first) and closes the step with `keryx job step ... review --status completed`."
