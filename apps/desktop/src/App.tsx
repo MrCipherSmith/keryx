@@ -71,7 +71,7 @@ import { fetchReviewBoard, fetchReviewDetail } from "./platform/review";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
-import { supportsProviders } from "./acp/providers";
+import { supportsProviders, supportsRouting } from "./acp/providers";
 import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeProjectSettings } from "./platform/projects";
 import { activeProjectSessions, projectActivity, useProjectRail } from "./shell/projectRail";
 
@@ -760,6 +760,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const model = provider ? option.value.slice(provider.length + 1) : "";
     return provider && model ? [{ provider, model, label: option.name }] : [];
   }), [sessionModel]);
+  // Routing is the user's, not a session's: keryx serves it with no session. An older keryx only has the session's commands.
+  const routingSettings = supportsRouting(s.extensions)
+    ? <RoutingSettings key={cwd} cwd={cwd} models={reviewModels} rpc={s.rpc} />
+    : state.sessionId
+      ? <RoutingSettings key={state.sessionId} sessionId={state.sessionId} models={reviewModels} rpc={s.rpc} />
+      : s.extensions.length > 0 ? <p className="settings-row-help">Start a session to set up model routing with this keryx version.</p> : undefined;
   const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
   const reviewModelInventory = useRef(reviewModels);
   reviewModelInventory.current = reviewModels;
@@ -1075,7 +1081,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       </div>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={state.sessionId ? <RoutingSettings key={state.sessionId} sessionId={state.sessionId} models={reviewModels} rpc={s.rpc} /> : undefined} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>

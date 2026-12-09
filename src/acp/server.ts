@@ -159,6 +159,7 @@ import type { FlatPickerProvider } from "../harness/routing/table";
 import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
+import { createRoutingHandlers } from "./shell-routing";
 import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
@@ -3853,6 +3854,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
               ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
               ...(providers?.requests ?? {}),
+              ...createRoutingHandlers({
+                requireInitialized,
+                ...(options.shellConfigDir === undefined ? {} : { configDir: options.shellConfigDir }),
+              }).requests,
               ...createTasksHandlers({
                 requireInitialized,
                 jobsOf: (sessionId) => {

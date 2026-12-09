@@ -120,7 +120,43 @@ try {
     assert.deepEqual(sent, ["/route", "/routing tiers", "/route off"]);
 
     await act(() => root.render(<SettingsView initialTab="routing" />));
-    assert.match(activePanel().textContent ?? "", /Open a project and start a session/);
+    assert.match(activePanel().textContent ?? "", /Open a project to set up model routing/);
+  });
+
+  await check("Routing reads and saves with no session, so a running turn cannot defer it", async () => {
+    const { RoutingSettings } = await import("../shell/RoutingSettings");
+    const tiers = (revision: string) => ({ revision, saveBlocked: false, enabled: false, projectEnabled: null, notices: [],
+      personalOverrides: false, projectOverrides: false, projectTrustRequired: false, tiers: [] });
+    const sent: [string, unknown][] = [];
+    let route = true;
+    let refuse = "";
+    const rpc = async <T,>(method: string, params?: unknown): Promise<T> => {
+      sent.push([method, params]);
+      if (refuse) throw new Error(`_keryx/routing/set: ${refuse}`);
+      const change = params as { route?: boolean; tiers?: unknown };
+      if (change.route !== undefined) route = change.route;
+      return { route, tiers: tiers(change.tiers ? "r2" : "r1") } as T;
+    };
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+    const save = () => Array.from(activePanel().querySelectorAll("button")).find(button => button.textContent?.trim() === "Save routing");
+    await act(() => root.render(<SettingsView initialTab="routing" routing={<RoutingSettings cwd="/work/project" models={[]} rpc={rpc} />} />));
+    await settle();
+    assert.equal(radio("On")?.getAttribute("aria-checked"), "true");
+    await act(() => radio("Off")!.click());
+    await settle();
+    await act(() => save()!.click());
+    await settle();
+    assert.deepEqual(sent, [
+      ["_keryx/routing/get", { cwd: "/work/project" }],
+      ["_keryx/routing/set", { cwd: "/work/project", route: false }],
+      ["_keryx/routing/set", { cwd: "/work/project", tiers: { revision: "r1", modelPools: { strong: [], middle: [], light: [] }, enabled: false, replaceOverrides: false } }],
+    ]);
+    // The next save is made at the revision the last one answered, with no reload in between.
+    refuse = "routing settings revision conflict; read the settings again before writing";
+    await act(() => save()!.click());
+    await settle();
+    assert.equal((sent.at(-1)![1] as { tiers: { revision: string } }).tiers.revision, "r2");
+    assert.equal(activePanel().querySelector('[role="alert"]')?.textContent, "routing settings revision conflict; read the settings again before writingReload saved settings");
   });
 
   await check("Close and Escape leave Settings, with initial focus on Close", async () => {

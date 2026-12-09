@@ -72,7 +72,7 @@ interface SettingsViewProps {
   agentVersion?: string | null;
   integrations?: ReactNode;
   projects?: ReactNode;
-  /** The Routing tab's form; absent where no session can run its commands (no project open). */
+  /** The Routing tab's form; absent where no keryx is connected to read and save it (no project open). */
   routing?: ReactNode;
   telegramIntegration?: ReactNode;
   initialTab?: SettingsTab;
@@ -393,7 +393,7 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
 
           <div {...panel("routing")}>
             <h2 className="settings-panel-title">Routing</h2>
-            {tab === "routing" ? routing ?? <p className="settings-row-help">Open a project and start a session to set up model routing.</p> : null}
+            {tab === "routing" ? routing ?? <p className="settings-row-help">Open a project to set up model routing.</p> : null}
           </div>
 
           <div {...panel("projects")}>

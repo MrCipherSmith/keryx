@@ -15,6 +15,10 @@ export const SEARCH_PROVIDERS_LIST = "_keryx/search_providers/list";
 export const SEARCH_PROVIDERS_CONNECT = "_keryx/search_providers/connect";
 export const SEARCH_PROVIDERS_SELECT = "_keryx/search_providers/select";
 
+/** The Routing tab of Settings (spec 3.9.3a): the user's `/route` switch and model tiers, with no session. */
+export const ROUTING_GET = "_keryx/routing/get";
+export const ROUTING_SET = "_keryx/routing/set";
+
 export const SUBAGENT_NOTIFICATION = "_keryx/subagent";
 export const TASKS_EVENT = "_keryx/tasks/event";
 export const TASKS_LIST = "_keryx/tasks/list";
@@ -35,6 +39,10 @@ export function hasExtension(ext: Extensions, method: string): boolean {
 /** Every method the Providers dialog needs for its main modes. */
 export function supportsProviders(ext: Extensions): boolean {
   return [PROVIDERS_LIST, PROVIDERS_TEST, PROVIDERS_DISCONNECT, PROVIDERS_CONNECT].every((m) => ext.includes(m));
+}
+
+export function supportsRouting(ext: Extensions): boolean {
+  return ext.includes(ROUTING_GET) && ext.includes(ROUTING_SET);
 }
 
 export function supportsDeviceLogin(ext: Extensions): boolean {
