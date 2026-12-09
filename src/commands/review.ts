@@ -46,7 +46,7 @@ import {
   type ManagedReviewIngestInput,
 } from "../review/managed";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
-import type { PrLookup, PrSnapshot } from "../review/complete-head-gate";
+import type { PrLookup } from "../review/complete-head-gate";
 import { defaultGitRunner } from "../review/git-base";
 import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import { checkFilterStats, renderFilterStatsLine } from "../review/filter-stats";

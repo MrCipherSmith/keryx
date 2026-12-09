@@ -20,19 +20,19 @@ function git(answers: Record<string, { stdout: string; exitCode?: number }>): Gi
 
 test("the head is read from origin's pull ref when origin is the pull request's repository", async () => {
   for (const origin of ["https://github.com/acme/app.git", "git@github.com:Acme/App.git", "ssh://git@github.com/acme/app"]) {
-    const run = git({ "remote get-url origin": { stdout: `${origin}\n` }, "ls-remote origin refs/pull/7/head": { stdout: `${MOVED}\trefs/pull/7/head\n` } });
+    const run = git({ "remote get-url origin": { stdout: `${origin}\n` }, "ls-remote --end-of-options origin refs/pull/7/head": { stdout: `${MOVED}\trefs/pull/7/head\n` } });
     expect(await gitPullHead(run, PR)).toBe(MOVED);
   }
 });
 
 test("another origin, a failed read, a short answer or a ref that is no pull request gives no head", async () => {
-  const fork = git({ "remote get-url origin": { stdout: "https://github.com/someone/app.git\n" }, "ls-remote origin refs/pull/7/head": { stdout: `${MOVED}\trefs/pull/7/head\n` } });
+  const fork = git({ "remote get-url origin": { stdout: "https://github.com/someone/app.git\n" }, "ls-remote --end-of-options origin refs/pull/7/head": { stdout: `${MOVED}\trefs/pull/7/head\n` } });
   expect(await gitPullHead(fork, PR)).toBeNull();
   expect(fork.calls).toEqual(["remote get-url origin"]);
   const origin = { "remote get-url origin": { stdout: "https://github.com/acme/app.git\n" } };
-  expect(await gitPullHead(git({ ...origin, "ls-remote origin refs/pull/7/head": { stdout: "", exitCode: 128 } }), PR)).toBeNull();
-  expect(await gitPullHead(git({ ...origin, "ls-remote origin refs/pull/7/head": { stdout: "" } }), PR)).toBeNull();
-  expect(await gitPullHead(git({ ...origin, "ls-remote origin refs/pull/7/head": { stdout: "abc1234\trefs/pull/7/head\n" } }), PR)).toBeNull();
+  expect(await gitPullHead(git({ ...origin, "ls-remote --end-of-options origin refs/pull/7/head": { stdout: "", exitCode: 128 } }), PR)).toBeNull();
+  expect(await gitPullHead(git({ ...origin, "ls-remote --end-of-options origin refs/pull/7/head": { stdout: "" } }), PR)).toBeNull();
+  expect(await gitPullHead(git({ ...origin, "ls-remote --end-of-options origin refs/pull/7/head": { stdout: "abc1234\trefs/pull/7/head\n" } }), PR)).toBeNull();
   const none = git({});
   expect(await gitPullHead(none, "feature/branch")).toBeNull();
   expect(none.calls).toEqual([]);

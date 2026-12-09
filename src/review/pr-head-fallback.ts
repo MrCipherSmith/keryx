@@ -26,7 +26,7 @@ export async function gitPullHead(git: GitRunner, ref: string): Promise<string |
   try {
     const origin = await git(["remote", "get-url", "origin"]);
     if (origin.exitCode !== 0 || remoteRepo(origin.stdout) !== `${pr[1]}/${pr[2]}`.toLowerCase()) return null;
-    const remote = await git(["ls-remote", "origin", `refs/pull/${pr[3]}/head`]);
+    const remote = await git(["ls-remote", "--end-of-options", "origin", `refs/pull/${pr[3]}/head`]);
     if (remote.exitCode !== 0) return null;
     const sha = remote.stdout.trim().split(/\s+/)[0] ?? "";
     return FULL_SHA.test(sha) ? sha.toLowerCase() : null;
