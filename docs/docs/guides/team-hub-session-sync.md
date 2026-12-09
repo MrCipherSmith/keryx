@@ -92,7 +92,9 @@ Uploaded:
   provider, the model, the message counts, the compaction count, the parent
   session id and, for a restored session, the Hub session it was restored from.
   A provider or model name that does not look like a name, or that holds
-  something Keryx recognises as a credential, is sent as `[withheld]`;
+  something Keryx recognises as a credential, is sent as `[withheld]`. A
+  restore reads `[withheld]` in either field as no recorded model: the
+  session starts on this machine's default model, with no note;
 - from the checkout: the repository remote reduced to host and path (no scheme,
   no credentials, no `.git`), the branch, the `HEAD` commit and whether the
   working copy has uncommitted changes;
@@ -293,7 +295,35 @@ the connection names. Run the commands at the top level of the checkout.
    ```
 
    Run it in the checkout the session was restored into. The restored session
-   uses the provider and model it was recorded with.
+   uses the provider and model it was recorded with, unless this machine
+   certainly cannot run them (see below).
+
+### When the recorded model is not on this machine
+
+Before anything is written, the restore checks the recorded provider and model
+against the provider list this machine knows (the same list `/model` shows).
+The model is dropped only when that list says for certain it is not here:
+
+- the provider is not in the list, and it is one that needs a key; or
+- the provider's model list was fetched just now and does not hold the model.
+
+Then the session starts on this machine's default model, and you see one line
+that names the recorded model and says so.
+
+In every other case Keryx cannot tell, and the session keeps its recorded
+model:
+
+- a local server such as Ollama is not running;
+- a login failed;
+- the model list could not be fetched, timed out or came back empty;
+- the provider list could not be loaded;
+- you stopped the restore.
+
+The check waits at most 10 seconds (the 8-second fetch bound and 2 seconds
+more). In the desktop app and other editors, the agent server checks instead
+whether the model is its launch model or one of the models it lists. When it
+has no list, or the list fails, times out or names only the launch model, the
+session keeps its recorded model.
 
 ### What comes with it, and what does not
 
@@ -600,14 +630,17 @@ sync` is a command you run yourself and is not affected.
   set the mode with `keryx hub session-sync`.
 - A Hub copy is written only by the installation that created it, and it is
   private to you until you share it.
-- A restored session starts with the provider and model it was recorded with,
-  even when they are not configured on this machine, or were stored on the Hub
-  as `[withheld]`.
+- A restored session keeps its recorded model whenever Keryx cannot tell
+  whether this machine can run it, for example while a local Ollama server is
+  stopped. You can choose another model with `/model`.
 - The chat mode of the line-mode shell sends the earlier tool rounds of a
   restored session as they are stored, also to a provider that needs them as
   plain text. Agent mode converts them. This was not tried against a real
   provider.
 - One person may hold at most 100,000 sessions on a Hub, deleted ones included.
+  At that limit `keryx sessions sync` reports `session-quota-reached`. It
+  still syncs the sessions already on the Hub and keeps new ones queued until
+  there is room.
 
 The design and the wire protocol are in
 [`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)

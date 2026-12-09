@@ -103,7 +103,11 @@ message counts, compaction count, parent session identifier and, for a session
 restored from the Hub, `restoredFrom` (the Hub session identifier, generation
 and `seq` of its origin; see "Chain of origin" in section 7.3). A provider or
 model that is not shaped like a name, or in which a credential detector finds a
-secret, is sent as `[withheld]`. The project
+secret, is sent as `[withheld]` (`WITHHELD_MODEL_FIELD`,
+`src/session/sync/upload-serializer.ts`). A restore reads `[withheld]` in
+either field as no recorded model: both fields are emptied, nothing is adopted
+and no note names the placeholder (`recordedModelOf`,
+`src/session/sync/restore.ts`). The project
 key and the remote-control record (Telegram topic name and intervals) are not
 uploaded.
 
@@ -183,6 +187,20 @@ Delivery state: phase P3 implements this section; see section 7.3.
 6. A restored session is a normal local session. If its checkout has sync on,
    it becomes a new synced session that references the one it was restored
    from.
+7. The restored session keeps the recorded provider and model unless this
+   machine certainly cannot run them (D-21). Before anything is written, the
+   command line and both shells ask `hubRestoreModelCheck`
+   (`src/commands/hub-restore-model.ts`), which reads the provider catalog
+   `/model` uses. It answers "not here" only for a provider that needs a key
+   and is absent from the catalog, or for a model missing from a live, fetched
+   model list; the session then starts on the default model with one note line
+   (`modelUnavailableLine`). A provider found by probing a local server
+   (Ollama), a list that is not `ok` or is empty, a catalog that fails to load,
+   a wait past `HUB_RESTORE_MODEL_CHECK_TIMEOUT_MS` (the catalog fetch bound of
+   8 s plus 2 s) or a stopped restore mean "cannot tell", and the recorded
+   model is kept. The agent server answers the same question from its own
+   model choices (section 7.3). A `[withheld]` field is no recorded model
+   (section 5.1).
 
 ### 5.5 Reasoning without replay
 
@@ -563,7 +581,10 @@ What is delivered, and where it lives.
   `_keryx/hub_session_pull` `{ cwd, hubSessionId, confirmRepositoryMismatch? }`
   answers `{ sessionId }` (with `modelUnavailable: { provider, model, message }`
   when the session was recorded with a model the server cannot run and starts
-  on the default one), `{ confirm: { recorded, current } }` with nothing
+  on the default one; the server answers that only when the recorded pair is
+  neither its launch model nor in a model list holding more than the launch
+  model, and keeps the recorded model when it has no list or the list fails or
+  times out, `isRecordedModelAChoice` in `src/acp/models.ts`), `{ confirm: { recorded, current } }` with nothing
   created and only the session record read, or `{ refused: { reason, message } }`. The editor profile neither
   advertises nor serves them. Each request has one deadline for everything it
   asks the Hub (`HUB_SESSIONS_LIST_DEADLINE_MS`, 20 seconds;

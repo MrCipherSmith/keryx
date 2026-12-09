@@ -421,7 +421,8 @@ session belongs to someone other than the person who paired the machine).
   personal-token digests. Treat backups as holding everyone's conversations.
 - **Provider and model on the Hub.** A synced session records the provider and
   model it ran on. A value that does not look like a model name, or that holds
-  something Keryx recognises as a credential, is stored as `[withheld]`.
+  something Keryx recognises as a credential, is stored as `[withheld]`. A
+  restore treats it as no recorded model and uses the machine's default.
 
 ## What is not offered
 

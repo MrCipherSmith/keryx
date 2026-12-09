@@ -34,7 +34,7 @@ Taken during the first review round of the package pull request.
 |---|---|---|
 | D-19 | `/rewind` to the first turn of a session restored from the Hub keeps the note that says where the session was restored from. | 2026-12-09 |
 | D-20 | Only the author of a live-shared session may control it from the Hub: claim its lease, send it a message and answer its approval requests. Other operators of the project read only. | 2026-12-09 |
-| D-21 | A session restored from the Hub whose recorded model or provider is not configured on this machine starts on this machine's default model and shows a line that says so. | 2026-12-09 |
+| D-21 | A session restored from the Hub whose recorded model or provider is not configured on this machine starts on this machine's default model and shows a line that says so. The model is dropped only when the provider catalog says so for certain: a provider that needs a key and is absent from the catalog, or a live, fetched model list without the model. A stopped local server (Ollama), a failed login, an unreachable, timed-out or empty list, a catalog that does not load, or a stopped restore keep the recorded model. The check waits at most the catalog fetch bound plus 2 s (`src/commands/hub-restore-model.ts`). | 2026-12-09 |
 | D-22 | The author of a live shell that names no stored session is the person who paired the machine. A machine paired before this rule is read only from the Hub until it is paired again; never "any operator". | 2026-12-09 |
 
 Two behaviours were also kept as they are: messages of a managed child agent in
