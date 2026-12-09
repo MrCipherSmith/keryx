@@ -9,19 +9,25 @@ import type {
   SessionVisibility,
   SetVisibilityResponse,
   SyncedSession,
-} from "../../../../../src/hub/session-sync/contract";
+} from "../../../../../src/hub/session-sync/wire";
+// The wire module has no imports, so the bundle takes its values; the digest code with node:crypto stays out.
+import {
+  HUB_API_PREFIX,
+  syncedSessionArchivePath,
+  syncedSessionPath,
+  syncedSessionsListPath,
+  syncedSessionVisibilityPath,
+} from "../../../../../src/hub/session-sync/wire";
 
-/** Sessions asked per list page and lines per archive page; the Hub allows up to 500 and 2000. */
+/**
+ * Sessions asked per list page and lines per archive page; at most SESSION_LIST_MAX_LIMIT and
+ * ARCHIVE_PAGE_MAX_LIMIT of the wire contract, which a test checks.
+ */
 export const LIST_PAGE_SIZE = 50;
 export const ARCHIVE_PAGE_SIZE = 200;
 
-/**
- * Mirror the route builders of src/hub/session-sync/contract.ts without the /hub/v1 prefix the client
- * adds. That module imports node:crypto, so the browser bundle takes only its types.
- */
-const collectionPath = (projectId: string) => "/projects/" + encodeURIComponent(projectId) + "/synced-sessions";
-const sessionPath = (projectId: string, sessionId: string) =>
-  collectionPath(projectId) + "/" + encodeURIComponent(sessionId);
+/** A route of the contract without the /hub/v1 prefix, which the client adds. */
+const underClient = (path: string) => path.slice(HUB_API_PREFIX.length);
 
 /** Every key starts with the client scope, so a sign-out drops the data with the scope. */
 export const libraryKeys = {
@@ -38,14 +44,15 @@ export type SessionRead =
   | { state: "deleted"; tombstone: SessionTombstone | null };
 
 export function listSessions(projectId: string, cursor: string | undefined, signal: AbortSignal) {
-  const query =
-    "?limit=" + LIST_PAGE_SIZE + (cursor === undefined ? "" : "&cursor=" + encodeURIComponent(cursor));
-  return getJson<ListSyncedSessionsResponse>(collectionPath(projectId) + query, signal);
+  return getJson<ListSyncedSessionsResponse>(
+    underClient(syncedSessionsListPath(projectId, { limit: LIST_PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) })),
+    signal,
+  );
 }
 
 export function readArchivePage(projectId: string, sessionId: string, fromSeq: number, signal: AbortSignal) {
   return getJson<ArchiveResponse>(
-    sessionPath(projectId, sessionId) + "/archive?fromSeq=" + fromSeq + "&limit=" + ARCHIVE_PAGE_SIZE,
+    underClient(syncedSessionArchivePath(projectId, sessionId, { fromSeq, limit: ARCHIVE_PAGE_SIZE })),
     signal,
   );
 }
@@ -62,7 +69,7 @@ function tombstoneOf(error: ApiError): SessionTombstone | null {
 }
 
 export async function readSession(projectId: string, sessionId: string, signal: AbortSignal): Promise<SessionRead> {
-  const path = sessionPath(projectId, sessionId);
+  const path = underClient(syncedSessionPath(projectId, sessionId));
   try {
     return { state: "live", session: (await getJson<GetSyncedSessionResponse>(path, signal)).session };
   } catch (error) {
@@ -73,12 +80,12 @@ export async function readSession(projectId: string, sessionId: string, signal: 
 }
 
 export async function setSessionVisibility(projectId: string, sessionId: string, visibility: SessionVisibility) {
-  const result = await postJson<SetVisibilityResponse>(sessionPath(projectId, sessionId) + "/visibility", { visibility });
+  const result = await postJson<SetVisibilityResponse>(underClient(syncedSessionVisibilityPath(projectId, sessionId)), { visibility });
   return result.session;
 }
 
 export async function deleteSession(projectId: string, sessionId: string) {
-  return (await deleteJson<DeleteSyncedSessionResponse>(sessionPath(projectId, sessionId))).tombstone;
+  return (await deleteJson<DeleteSyncedSessionResponse>(underClient(syncedSessionPath(projectId, sessionId)))).tombstone;
 }
 
 /** A reply the Hub definitely refused: the request changed nothing. Anything else leaves the result unknown. */
