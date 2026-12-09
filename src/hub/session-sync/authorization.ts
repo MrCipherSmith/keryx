@@ -30,9 +30,12 @@ export function sessionTarget(found: SessionLookupFacts | undefined): SessionTar
   return { kind: "session", ownerId: found.session.ownerId, visibility: found.session.visibility, installationId: found.session.origin.installationId };
 }
 
+/** Every code the table refuses with. The route layer answers them through a variable, so a list is what a guard can check. */
+export const REFUSAL_CODES = ["project-scope-denied", "personal-identity-required", "not-found", "session-deleted", "not-owner", "not-origin-installation"] as const;
+
 export type Refusal = {
   status: 403 | 404 | 410;
-  code: "project-scope-denied" | "personal-identity-required" | "not-found" | "session-deleted" | "not-owner" | "not-origin-installation";
+  code: (typeof REFUSAL_CODES)[number];
 };
 
 export type Decision = { allow: true } | ({ allow: false } & Refusal);

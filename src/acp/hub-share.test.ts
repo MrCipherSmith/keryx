@@ -1,9 +1,10 @@
 // The shell profile's opt-in Hub share, driven in-process against a fake Hub: an HTTP server that
 // records every request and answers the machine poll. The real-Hub integration is a separate suite.
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ApprovalMeta } from "../commands/agent";
@@ -13,16 +14,17 @@ import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
 import { LINKED_PROJECTS_PATH } from "../lib/linked-projects";
 import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellUpdate } from "../remote-control/live-shell";
 import { hubShareMessages, hubShareUsage } from "../tui/remote-control-text";
-import { AcpHubShares, trackHubPreview, type AcpHubShareTurn } from "./hub-share";
+import { AcpHubShares, trackHubPreview, type AcpHubShareDeps, type AcpHubShareTurn } from "./hub-share";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, KERYX_HUB_SHARE_TURN_UPDATE, KERYX_HUB_SHARE_UPDATE, type AcpPermissionOption } from "./protocol";
 import type { Frame } from "./server-harness.test-helpers";
-import { isUpdate, shellHarness, textRound, toolRound, updateOf, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+import { isUpdate, removeFixtureFiles, shellHarness, textRound, toolRound, updateOf, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 30_000;
 const POLL_MS = 20;
 const text = hubShareMessages("desktop");
+afterEach(removeFixtureFiles);
 /** The fake token the transport's own tests use; assembled so no scanner reads it as a credential. */
 const FIXTURE_TOKEN = "ghp_" + "a1B".repeat(12);
 
@@ -33,7 +35,7 @@ function fakeHub() {
   const posts: Post[] = [];
   const queue: LiveShellCommand[] = [];
   const waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
-  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false };
+  const state = { deletes: 0, failing: false, requests: 0, holdDeletes: false, refusing: false, refused: 0, dropping: false, dropped: 0 };
   const stopped = Promise.withResolvers<void>();
   const settle = (): void => {
     for (const waiter of [...waiters]) {
@@ -46,6 +48,11 @@ function fakeHub() {
     hostname: "127.0.0.1",
     port,
     async fetch(request) {
+      // Refused with an answer: the request arrives and the Hub says no.
+      if (state.refusing) {
+        state.refused += 1;
+        return new Response("refused", { status: 503 });
+      }
       state.requests += 1;
       if (request.method === "DELETE") {
         state.deletes += 1;
@@ -62,9 +69,28 @@ function fakeHub() {
       return Response.json({ command: queue.shift() ?? null }, { headers: { [liveShellContextHeader]: "1", [liveShellStreamHeader]: "1", [liveShellSyncedHeader]: "1" } });
     },
   });
-  let server = serve(0);
-  const { port } = server;
-  const origin = server.url.origin;
+  const server = serve(0);
+  // The machine talks to this door, which passes every byte on to the Hub behind it. While `dropping`, it
+  // closes each connection without a byte in answer, so the machine's request fails as a request to a Hub
+  // that is gone does. The door stays bound throughout, so no other process can take the port meanwhile.
+  const open = new Set<Socket>();
+  const door = createServer((socket) => {
+    if (state.dropping) {
+      state.dropped += 1;
+      socket.destroy();
+      return;
+    }
+    const upstream = connect(server.port as number, "127.0.0.1");
+    open.add(socket);
+    socket.on("close", () => { open.delete(socket); upstream.destroy(); });
+    socket.on("error", () => undefined);
+    upstream.on("close", () => socket.destroy());
+    upstream.on("error", () => socket.destroy());
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  });
+  door.listen(0, "127.0.0.1");
+  const origin = `http://127.0.0.1:${(door.address() as AddressInfo).port}`;
   const until = (done: () => boolean): Promise<void> =>
     done() ? Promise.resolve() : new Promise((resolve) => waiters.push({ done, resolve }));
   return {
@@ -75,13 +101,23 @@ function fakeHub() {
     /** The next poll delivers `command`. */
     send: (command: LiveShellCommand): void => { queue.push(command); },
     last: (): LiveShellUpdate | undefined => posts.at(-1)?.update,
-    /** Nothing listens any more: every request is refused or reset, none is answered. */
-    unreachable: (): Promise<void> => server.stop(true),
-    /** Listens again at the same address. */
-    reachable: (): void => { server = serve(port ?? 0); },
-    stop: (): Promise<void> => {
+    /** No request gets an answer from now on: connections in use are cut, and each new one is closed at once. */
+    unreachable: (): void => {
+      state.dropping = true;
+      for (const socket of open) socket.destroy();
+    },
+    /** Every request is answered 503 from now on. */
+    refuse: (): void => { state.refusing = true; },
+    /** Answers again. */
+    reachable: (): void => {
+      state.dropping = false;
+      state.refusing = false;
+    },
+    stop: async (): Promise<void> => {
       stopped.resolve();
-      return server.stop(true);
+      for (const socket of open) socket.destroy();
+      await new Promise<void>((resolve) => door.close(() => resolve()));
+      await server.stop(true);
     },
   };
 }
@@ -100,7 +136,8 @@ interface Shared {
 /** A shell-profile connection whose project is enrolled with the fake Hub, with one new session. */
 async function sharedSession(options: { rounds?: readonly Round[]; provider?: ProviderPort; enroll?: boolean; profile?: "editor" | "shell"; storedMode?: PermissionMode; trashHome?: string } = {}): Promise<Shared> {
   const hub = fakeHub();
-  const configDir = path.join(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-share-")), "config");
+  const root = mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-share-"));
+  const configDir = path.join(root, "config");
   mkdirSync(configDir, { mode: 0o700 });
   const h = shellHarness({
     ...(options.rounds !== undefined ? { rounds: options.rounds } : {}),
@@ -131,6 +168,7 @@ async function sharedSession(options: { rounds?: readonly Round[]; provider?: Pr
     close: async () => {
       await h.end();
       await hub.stop();
+      rmSync(root, { recursive: true, force: true });
     },
   };
 }
@@ -276,7 +314,7 @@ interface World {
 }
 
 /** `AcpHubShares` by itself over the fake Hub, in an enrolled checkout: its deps are the test's to change. */
-function standalone() {
+function standalone(deps: Partial<AcpHubShareDeps> = {}) {
   const hub = fakeHub();
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-lease-")));
   const configDir = path.join(root, "config");
@@ -313,6 +351,7 @@ function standalone() {
       }
     },
     logError: () => undefined,
+    ...deps,
   });
   return {
     hub, shares, world, seen, submitted,
@@ -327,6 +366,7 @@ function standalone() {
     close: async (): Promise<void> => {
       await shares.closeAll();
       await hub.stop();
+      rmSync(root, { recursive: true, force: true });
     },
   };
 }
@@ -421,21 +461,41 @@ describe("the switch", () => {
     }
   }, TIMEOUT_MS);
 
-  test("a release waits two seconds for a Hub that never answers the removal, and no longer", async () => {
-    const d = standalone();
+  test("a release waits for a Hub that never answers the removal until its bound expires, and no longer", async () => {
+    const asked: number[] = [];
+    let expire: (() => void) | undefined;
+    const d = standalone({ releaseBound: (ms, run) => { asked.push(ms); expire = run; return () => { expire = undefined; }; } });
     try {
       await d.share();
       d.hub.state.holdDeletes = true;
-      const started = performance.now();
       const released = d.shares.release(SESSION);
+      const order: string[] = [];
+      void released.then(() => order.push("released"));
       // Off at once; only the wait for the Hub is bounded.
       expect(d.shares.state(SESSION)).toBe("off");
+      await d.hub.until(() => d.hub.state.deletes === 1);
+      // The Hub holds the removal: the release is still waiting for it, and for the bound.
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+      expect(order).toEqual([]);
+      // The bound the share asks for sits below the transport's own four-second request timeout.
+      expect(asked).toEqual([2000]);
+      order.push("bound expired");
+      expire?.();
       await released;
-      const waited = performance.now() - started;
+      expect(order).toEqual(["bound expired", "released"]);
+    } finally {
+      await d.close();
+    }
+  }, TIMEOUT_MS);
+
+  test("a release that the Hub answers returns at once and cancels its bound", async () => {
+    let cancelled = false;
+    const d = standalone({ releaseBound: () => () => { cancelled = true; } });
+    try {
+      await d.share();
+      await d.shares.release(SESSION);
       expect(d.hub.state.deletes).toBe(1);
-      expect(waited).toBeGreaterThanOrEqual(1900);
-      // Below the transport's own four-second request timeout, which is what an unbounded release waits for.
-      expect(waited).toBeLessThan(3500);
+      expect(cancelled).toBe(true);
     } finally {
       await d.close();
     }
@@ -892,21 +952,23 @@ describe("AC4 — a failing Hub never touches the turn", () => {
 });
 
 describe("AC4 — an unreachable Hub never touches the turn", () => {
-  test("the turn completes while every request is refused, the client sees lost, and shared returns with no new opt-in", async () => {
+  test.each([
+    ["every connection is dropped", "unreachable", "dropped"],
+    ["every request is answered 503", "refuse", "refused"],
+  ] as const)("the turn completes while %s, the client sees lost, and shared returns with no new opt-in", async (_name, away, counted) => {
     const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")] });
     try {
       await shareOn(s);
       const promptId = s.h.prompt(s.sessionId, "go");
       const ask = await s.h.waitFor(isAsk);
-      const answered = s.hub.state.requests;
-      await s.hub.unreachable();
+      s.hub[away]();
       await s.h.waitFor(stateIs("lost"));
       s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.allowOnce));
       const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
       expect(reply.result).toEqual({ stopReason: "end_turn" });
       expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
-      // Nothing the Hub answered while it was away: the state came from requests that were never answered.
-      expect(s.hub.state.requests).toBe(answered);
+      // The machine kept asking and got nothing: `lost` came from requests that failed this way.
+      expect(s.hub.state[counted]).toBeGreaterThan(0);
 
       const lostAt = s.h.frames.findIndex(stateIs("lost"));
       s.hub.reachable();

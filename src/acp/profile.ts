@@ -109,15 +109,16 @@ export const KERYX_ACP_EXTENSION_METHODS = {
   /**
    * Client → agent request, shell profile (hub-session-sync specification 5.4.2): `{ cwd }` → `{ sessions: [{ id,
    * title, ownerLabel, visibility, machineLabel, projectPath, syncedAt, git, lineCount, fromThisInstallation,
-   * localSessionId? }] }`, or `{ unavailable: { reason, message } }` when the checkout is not connected, has no
+   * localSessionId? }], truncated? }` (`truncated: true` when the Hub holds more than was read), or `{ unavailable: { reason, message } }` when the checkout is not connected, has no
    * token, or the Hub did not answer. The sessions stored on the Team Hub that the caller may read.
    */
   hubSessions: "_keryx/hub_sessions",
   /**
    * Client → agent request, shell profile: `{ cwd, hubSessionId, confirmRepositoryMismatch? }` → `{ sessionId }`
    * (restored as a new local session of `cwd`), `{ confirm: { recorded, current } }` (recorded in another
-   * repository: nothing was created; send it again with `confirmRepositoryMismatch: true`), or
-   * `{ refused: { reason, message } }`.
+   * repository: nothing was created; send it again with `confirmRepositoryMismatch: { recorded, current }`, the
+   * two values of that answer, and it restores only if they still are the ones found; `true` confirms whatever is
+   * found), or `{ refused: { reason, message } }`.
    */
   hubSessionPull: "_keryx/hub_session_pull",
   /**
