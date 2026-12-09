@@ -145,16 +145,16 @@ const NO_ANSWER = (milliseconds: number): string =>
 const LIST_FAILED = "The sessions on the Hub could not be listed. Run `keryx sessions list --hub` to see why.";
 const LIST_CANCELLED = "The list was closed before the Hub answered.";
 
-/**
- * The answer of `work`, or a throw of the signal's reason as soon as `signal` is aborted, whichever comes first.
- * Work that lost is left to end by itself, and what it then answers or throws is dropped.
- */
 /** `check`, ended by `signal` (a throw: the restore keeps the recorded model). */
 function stoppable(check: NonNullable<RestoreHubSessionInput["isModelConfigured"]>, signal: AbortSignal | undefined): NonNullable<RestoreHubSessionInput["isModelConfigured"]> {
   if (signal === undefined) return check;
   return (recorded) => unlessStopped(Promise.resolve().then(() => check(recorded)), signal);
 }
 
+/**
+ * The answer of `work`, or a throw of the signal's reason as soon as `signal` is aborted, whichever comes first.
+ * Work that lost is left to end by itself, and what it then answers or throws is dropped.
+ */
 async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   let stop = (): void => {};
   const stoppedFirst = new Promise<never>((_resolve, reject) => {
