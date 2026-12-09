@@ -24,11 +24,18 @@
 //   nudge of a running shell from imitated text does not reach the Hub copy.
 // - IDENTIFIERS AND TIMES BY SHAPE. A tool call's id and name and a line's
 //   tool call id are copied as they are only when they are opaque identifiers
-//   (letters, digits and `_ . : -`); any other value goes through the scrubber
-//   like text. The identifiers stay as written because a result is matched to
-//   its call by them. A time is copied only when it is an ISO time and is left
-//   out otherwise. The summary's provider, model and parent session go through
-//   the scrubber.
+//   (letters, digits and `_ . : -`) that no credential detector recognises; any
+//   other value goes through the scrubber like text. The identifiers stay as
+//   written because a result is matched to its call by them. A time is copied
+//   only when it is an ISO time and is left out otherwise.
+//
+//   The summary's provider and model are identifiers too (the same letters and
+//   `/ @`, starting with a letter or digit, so not an absolute path) and are
+//   never read as text: the detectors for personal data take the date in a
+//   model id for a phone number, and a restore would then adopt a model that
+//   does not exist. A provider or model outside the shape, or one a credential
+//   detector recognises, is replaced whole with a fixed placeholder. A parent
+//   session that is not an identifier is left out.
 // - PATHS BEFORE REDACTION. Tool-result text names the spill file, a collapsed
 //   record names tool-output files, a forked session carries its source's
 //   lines, and every such path runs through the sessions tree, where the
@@ -63,7 +70,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
-import { redactSensitiveText } from "../../security/service";
+import { detectSecrets, redactSensitiveText } from "../../security/service";
 import { readPendingHistory } from "../preservation";
 import { canonicalLine, contextDigest, prefixDigest } from "./canonical";
 
@@ -268,14 +275,33 @@ const IDENTIFIER = /^[A-Za-z0-9_.:-]{1,200}$/;
 /** `value` when it is an ISO time; a field that holds anything else is not a time and is left out. */
 const isoTimeOrUndefined = (value: unknown): string | undefined => (typeof value === "string" && ISO_TIME.test(value) ? value : undefined);
 
-/** A free-form string of the summary through the scrubber; `undefined` when absent, empty, or nothing is left of it. */
-function scrubbedOrUndefined(value: unknown, scrub: (text: string) => string): string | undefined {
-  return typeof value === "string" && value.length > 0 ? optionalString(scrub(value)) : undefined;
+/** A provider or model name: an identifier that may also hold `/` and `@` and starts with a letter or digit. */
+const MODEL_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,199}$/;
+/** A drive-letter path (`C:/models/x`) has the letters of a model name and is not one. */
+const DRIVE_PATH = /^[A-Za-z]:\//;
+/** What stands for a provider or model the upload does not carry as written. */
+export const WITHHELD_MODEL_FIELD = "[withheld]";
+
+/** Whether a detector for credentials recognises one in `value`. The detectors for personal data are not asked. */
+const holdsCredential = (value: string): boolean => detectSecrets(value).length > 0;
+
+/**
+ * An identifier as it is. A value that is not shaped like one, or that a credential detector
+ * recognises (a token has the letters of an identifier), is text and goes through the scrubber.
+ */
+function identifierOrScrubbed(value: string, scrub: (text: string) => string): string {
+  return IDENTIFIER.test(value) && !holdsCredential(value) ? value : scrub(value);
 }
 
-/** An identifier as it is; a value that is not shaped like one is text and goes through the scrubber. */
-function identifierOrScrubbed(value: string, scrub: (text: string) => string): string {
-  return IDENTIFIER.test(value) ? value : scrub(value);
+/** A provider or model as written when it is a name; the placeholder for any other value; `undefined` when absent. */
+function modelFieldOrWithheld(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  return MODEL_IDENTIFIER.test(value) && !DRIVE_PATH.test(value) && !holdsCredential(value) ? value : WITHHELD_MODEL_FIELD;
+}
+
+/** A session id as written when it is an identifier; left out otherwise, because no other text names a session. */
+function sessionIdOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" && IDENTIFIER.test(value) && !holdsCredential(value) ? value : undefined;
 }
 const countOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
@@ -298,9 +324,9 @@ function toUploadRestoredFrom(value: unknown): UploadSummary["restoredFrom"] {
 function toUploadSummary(fields: Record<string, unknown>, scrub: (text: string) => string): UploadSummary {
   const createdAt = isoTimeOrUndefined(fields.createdAt);
   const updatedAt = isoTimeOrUndefined(fields.updatedAt);
-  const provider = scrubbedOrUndefined(fields.provider, scrub);
-  const model = scrubbedOrUndefined(fields.model, scrub);
-  const parentSessionId = scrubbedOrUndefined(fields.parentSessionId, scrub);
+  const provider = modelFieldOrWithheld(fields.provider);
+  const model = modelFieldOrWithheld(fields.model);
+  const parentSessionId = sessionIdOrUndefined(fields.parentSessionId);
   const messageCount = countOr(fields.messageCount, 0);
   const restoredFrom = toUploadRestoredFrom(fields.restoredFrom);
   return {

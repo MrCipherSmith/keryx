@@ -33,12 +33,12 @@
 // git state collector and the question to the person.
 
 import { resolveProjectRoot } from "../paths";
-import { listSessions } from "../store";
+import { listSessions, type SessionRecordedModel } from "../store";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import type { HubSyncFetch } from "./hub-client";
 import { connectHubLibrary, describeHubFailure, listHubSessions, type HubConnection, type HubConnectionRefusal, type HubFailureReason, type HubSessionRow } from "./hub-library";
 import { oneLineText } from "./hub-text";
-import { restoreHubSession, type RepositoryMismatchQuestion, type RestoreRefusalReason } from "./restore";
+import { restoreHubSession, type RepositoryMismatchQuestion, type RestoreHubSessionInput, type RestoreRefusalReason } from "./restore";
 import { hubBindingResolver, type SessionSyncBindingResolver } from "./sender";
 import { readInstallationId } from "./state";
 
@@ -247,13 +247,22 @@ export interface RestoreFromPickerInput extends HubPickerCheckout {
   collectGitState?: (projectPath: string, signal?: AbortSignal) => Promise<CheckoutGitState | undefined>;
   /** The caller's stop (the shell is exiting): requests end at once, and no session is written after it. */
   signal?: AbortSignal;
+  /**
+   * Whether this machine can run the provider and model the session was recorded with
+   * (`RestoreHubSessionInput.isModelConfigured`). Without it the recorded pair is adopted as it is.
+   */
+  isModelConfigured?: RestoreHubSessionInput["isModelConfigured"];
 }
 
 export type RestoreFromPickerRefusalReason = Exclude<RestoreRefusalReason, "repository-mismatch-declined"> | "cancelled" | "failed";
 
 export type RestoreFromPickerResult =
   /** A new local session of the checkout; `title` is clean and bounded. */
-  | { kind: "opened"; sessionId: string; sessionDir: string; title: string }
+  | {
+      kind: "opened"; sessionId: string; sessionDir: string; title: string;
+      /** Set when the session starts on this machine's default model: the pair it was recorded with (`modelUnavailableLine`). */
+      modelUnavailable?: SessionRecordedModel;
+    }
   /** The person answered no to the question about the repository. Nothing was created. */
   | { kind: "declined" }
   | { kind: "refused"; reason: RestoreFromPickerRefusalReason; message: string };
@@ -305,11 +314,15 @@ export async function restoreFromPicker(input: RestoreFromPickerInput): Promise<
         return state;
       },
       confirmRepositoryMismatch: input.confirmRepositoryMismatch,
+      ...(input.isModelConfigured !== undefined ? { isModelConfigured: input.isModelConfigured } : {}),
     });
     // A session written before the stop exists, and is answered as what it is.
     if (stopped() && result.kind !== "restored") return RESTORE_CANCELLED;
     if (result.kind === "restored") {
-      return { kind: "opened", sessionId: result.session.id, sessionDir: result.sessionDir, title: oneLineText(result.session.title, MAX_TITLE_CHARS) || "Untitled session" };
+      return {
+        kind: "opened", sessionId: result.session.id, sessionDir: result.sessionDir, title: oneLineText(result.session.title, MAX_TITLE_CHARS) || "Untitled session",
+        ...(result.modelUnavailable !== undefined ? { modelUnavailable: result.modelUnavailable } : {}),
+      };
     }
     if (result.reason === "repository-mismatch-declined") return { kind: "declined" };
     return { kind: "refused", reason: result.reason, message: oneLineText(result.message, MAX_MESSAGE_CHARS) };

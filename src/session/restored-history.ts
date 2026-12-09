@@ -41,7 +41,7 @@
 // Pure: no I/O.
 
 import type { NormalizedMessage, NormalizedToolCall } from "../harness/provider/types";
-import { argDigest } from "./prune";
+import { WHITE_SPACE_RUN, argDigest } from "./prune";
 
 /** Most characters of one result text a record carries. */
 export const RESTORED_RESULT_MAX_CHARS = 2_000;
@@ -96,7 +96,7 @@ function boundedText(content: string): string {
 }
 
 function boundedName(name: string): string {
-  const oneLine = name.replace(/\s+/g, " ").trim();
+  const oneLine = name.replace(WHITE_SPACE_RUN, " ").trim();
   return oneLine.length <= NAME_MAX_CHARS ? oneLine : `${cutAt(oneLine, NAME_MAX_CHARS - 1)}…`;
 }
 

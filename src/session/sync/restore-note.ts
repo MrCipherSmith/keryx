@@ -221,7 +221,17 @@ const QUOTED = '"(?:[^"\\\\\\n]|\\\\[^\\n])*"';
 const QUOTED_OR_UNKNOWN = `(${UNKNOWN}|${QUOTED})`;
 const YES_NO_OR_UNKNOWN = `(?:yes|no|${UNKNOWN})`;
 
-/** What the values of one record line may say, beyond being one bounded line of printable text. */
+/**
+ * What a value of a record line may say, beyond being one bounded line of printable text.
+ *
+ * A kind narrower than any text is right only for a value a client writes itself: the current
+ * remote, branch and commit come from the checkout through `normalizeGitRemote` and git, and the
+ * confirmation time from the clock. The recorded remote, branch and commit are what the Hub
+ * answered, and the Hub takes any text for them: a record another client made, or one with a
+ * terminal sequence in it that `oneLineText` turned into a space, can hold white space. A record
+ * built from such a value is still the builder's, so a recorded value is any text; a narrower
+ * kind would leave a genuine note unrecognised and replayed to the person.
+ */
 type ValueKind = (value: string) => boolean;
 
 /** A machine label or a path: any text. */
@@ -233,16 +243,17 @@ const commitId: ValueKind = (value) => /^[0-9a-f]{40,64}$/.test(value);
 /** A time as `Date.prototype.toISOString` writes it. */
 const isoTime: ValueKind = (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value);
 
-/** One line of a record: its form, each group one value, and what those values may say. */
+/** One line of a record: its form, each group one value, and what each of those values may say, in the groups' order. */
 interface RecordLine {
   form: RegExp;
-  kind: ValueKind;
+  kinds: readonly ValueKind[];
 }
 
-const oneValue = (label: string, kind: ValueKind): RecordLine => ({ form: new RegExp(`^- ${label}: (${QUOTED})$`), kind });
-const recordedAndCurrentValues = (label: string, kind: ValueKind): RecordLine => ({
+const oneValue = (label: string, kind: ValueKind): RecordLine => ({ form: new RegExp(`^- ${label}: (${QUOTED})$`), kinds: [kind] });
+/** A recorded value, which is any text, beside the current one, which is of `currentKind`. */
+const recordedAndCurrentValues = (label: string, currentKind: ValueKind): RecordLine => ({
   form: new RegExp(`^- ${label}: recorded ${QUOTED_OR_UNKNOWN}, current ${QUOTED_OR_UNKNOWN}$`),
-  kind,
+  kinds: [anyText, currentKind],
 });
 
 /** The lines `buildRestoreOriginRecord` always writes after the header, in its order. */
@@ -253,7 +264,7 @@ const RECORD_LINES: readonly RecordLine[] = [
   recordedAndCurrentValues("Repository", noWhiteSpace),
   recordedAndCurrentValues("Branch", noWhiteSpace),
   recordedAndCurrentValues("Commit", commitId),
-  { form: new RegExp(`^- Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}$`), kind: anyText },
+  { form: new RegExp(`^- Uncommitted changes: recorded ${YES_NO_OR_UNKNOWN}, current ${YES_NO_OR_UNKNOWN}$`), kinds: [] },
 ];
 /** The line it writes last, for a restore into another repository the person confirmed. */
 const CONFIRMATION_LINE = oneValue("Restoring into another repository confirmed at", isoTime);
@@ -279,9 +290,9 @@ function isWholeRecord(content: string): boolean {
   if (header !== RESTORE_ORIGIN_RECORD_HEADER) return false;
   if (lines.length !== RECORD_LINES.length && lines.length !== RECORD_LINES.length + 1) return false;
   return lines.every((line, index) => {
-    const { form, kind } = RECORD_LINES[index] ?? CONFIRMATION_LINE;
+    const { form, kinds } = RECORD_LINES[index] ?? CONFIRMATION_LINE;
     const values = form.exec(line);
-    return values !== null && values.slice(1).every((written) => isBuilderValue(written, kind));
+    return values !== null && values.slice(1).every((written, group) => isBuilderValue(written, kinds[group] ?? anyText));
   });
 }
 

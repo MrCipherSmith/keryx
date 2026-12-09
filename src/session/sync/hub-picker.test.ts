@@ -648,6 +648,33 @@ describe("restoreFromPicker", () => {
     expect(wire.mutations()).toEqual([]);
   });
 
+  test("the recorded model is asked about once and, when this machine cannot run it, the opened session names it and starts without it", async () => {
+    const writer = installation();
+    const source = await uploaded(writer, "picker other model");
+    const reader = installation();
+    const asked: unknown[] = [];
+
+    const unavailable = await restoreFromPicker(restoreInput(reader, source.hubSessionId, {
+      fetch: syncWire(w.h).fetch,
+      isModelConfigured: (recorded) => { asked.push(recorded); return false; },
+    }));
+    const adopted = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { fetch: syncWire(w.h).fetch, isModelConfigured: () => true }));
+    const notAsked = await restoreFromPicker(restoreInput(reader, source.hubSessionId, { fetch: syncWire(w.h).fetch }));
+
+    const recorded = { provider: "fixture-provider", model: "fixture-model" };
+    expect(asked).toEqual([recorded]);
+    if (unavailable.kind !== "opened" || adopted.kind !== "opened" || notAsked.kind !== "opened") throw new Error("expected three opened sessions");
+    expect(unavailable.modelUnavailable).toEqual(recorded);
+    expect("modelUnavailable" in adopted || "modelUnavailable" in notAsked).toBe(false);
+    const stored = (id: string): unknown => {
+      const found = listSessions(reader.cwd, reader.dataDir).find((session) => session.id === id);
+      return { provider: found?.provider, model: found?.model };
+    };
+    expect(stored(unavailable.sessionId)).toEqual({ provider: undefined, model: undefined });
+    expect(stored(adopted.sessionId)).toEqual(recorded);
+    expect(stored(notAsked.sessionId)).toEqual(recorded);
+  });
+
   test("another repository: the question names both and is asked before any session exists; declined creates nothing, confirmed opens", async () => {
     const writer = installation();
     const source = await uploaded(writer, "picker other repository", { remote: RECORDED_REPOSITORY, branch: "trunk", head: "a".repeat(40), dirty: false });

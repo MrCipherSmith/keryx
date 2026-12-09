@@ -1194,6 +1194,18 @@ export class UnknownSessionError extends Error {
 }
 
 /**
+ * The origin record a fork carries. `notePending` travels as it stands, with one exception: the
+ * origin note is two lines written on this machine at the first turn after the restore, straight
+ * after the restored lines, and the source drops the flag once it has them. A fork that ends
+ * before them — every line it copies came with the restore — has restored lines and no note, so
+ * it is told at its own first turn: the flag is set again.
+ */
+function forkedRestoredFrom(restoredFrom: SessionRestoredFrom, archive: readonly NormalizedMessage[]): SessionRestoredFrom {
+  if (restoredFrom.notePending === true || archive.some((line) => line.restored !== true)) return restoredFrom;
+  return { ...restoredFrom, notePending: true };
+}
+
+/**
  * Fork `sourceIdOrPrefix` into a NEW session that starts from the same history.
  *
  * Branching existed in the harness as `harness/branch/forkBranch` — deterministic,
@@ -1266,8 +1278,8 @@ export function forkSession(opts: {
     ...(source.provider !== undefined ? { provider: source.provider } : {}),
     ...(source.model !== undefined ? { model: source.model } : {}),
     // The copied lines are still restored ones, so the fork is a restored session too: it keeps the
-    // origin record, and with it a note that was not handed over yet (`notePending` travels as it stands).
-    ...(source.restoredFrom !== undefined ? { restoredFrom: source.restoredFrom } : {}),
+    // origin record, and with it a note that was not handed over yet.
+    ...(source.restoredFrom !== undefined ? { restoredFrom: forkedRestoredFrom(source.restoredFrom, archive) } : {}),
   });
 
   const handle = persistHistory(created, context, {

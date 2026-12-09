@@ -17,6 +17,7 @@ import {
   SessionUploadUnreadableError,
   serializeSessionForUpload,
   type UploadLine,
+  WITHHELD_MODEL_FIELD,
 } from "./upload-serializer";
 
 const LINE_KEYS = new Set([
@@ -808,17 +809,21 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
         ...wellFormed.map((id) => ({ id, name: "mcp__server__read.file", arguments: "{}" })),
         { id: inside, name: `run token=${credential}`, arguments: "{}" },
         { id: "key %2Fwork%2Fproject", name: "shell_exec", arguments: "{}" },
+        // A credential has the letters of an identifier: its shape does not let it through.
+        { id: credential, name: credential, arguments: "{}" },
       ],
     });
-    const results = [...wellFormed, inside, "key %2Fwork%2Fproject"].map((toolCallId) => line({ role: "tool", content: "ok", toolCallId }));
+    const results = [...wellFormed, inside, "key %2Fwork%2Fproject", credential].map((toolCallId) => line({ role: "tool", content: "ok", toolCallId }));
     writeFileSync(path.join(dir, "archive.jsonl"), `${[call, ...results].join("\n")}\n`);
 
     const upload = serializeSessionForUpload(dir);
     const [calls, ...answers] = upload.archive.lines;
     const ids = (calls?.toolCalls ?? []).map((entry) => entry.id);
 
-    expect(ids).toEqual([...wellFormed, SESSION_FILE_WITHHELD_MARKER, `key ${PROJECT_KEY_WITHHELD_MARKER}`]);
-    expect((calls?.toolCalls ?? []).map((entry) => entry.name)).toEqual([...wellFormed.map(() => "mcp__server__read.file"), "run token=[REDACTED:secret]", "shell_exec"]);
+    expect(ids).toEqual([...wellFormed, SESSION_FILE_WITHHELD_MARKER, `key ${PROJECT_KEY_WITHHELD_MARKER}`, "[REDACTED:secret]"]);
+    expect((calls?.toolCalls ?? []).map((entry) => entry.name)).toEqual([
+      ...wellFormed.map(() => "mcp__server__read.file"), "run token=[REDACTED:secret]", "shell_exec", "[REDACTED:secret]",
+    ]);
     // A result still names its call: the same value is scrubbed the same way on both lines.
     expect(answers.map((entry) => entry.toolCallId)).toEqual(ids);
     const serialized = JSON.stringify(upload);
@@ -827,7 +832,7 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     }
   });
 
-  test("a time that is not an ISO time is left out; provider, model and parent session are scrubbed", () => {
+  test("a time that is not an ISO time is left out; a provider, model or parent session that is not a name is not uploaded as written", () => {
     const dir = plainSession({ summary: null });
     const inside = path.join(dir, "tool-output", "out.txt");
     const credential = `gh${"p_"}${"Uv3".repeat(12)}`;
@@ -856,12 +861,62 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
       { role: "user", content: "a date only" },
     ]);
     expect(upload.summary).toEqual({
-      title: "t", updatedAt: "2026-01-02T00:00:00+02:00", provider: "p token=[REDACTED:secret]", model: `m at ${SESSION_FILE_WITHHELD_MARKER}`,
-      messageCount: 1, archiveMessageCount: 1, compactCount: 0, parentSessionId: `key ${PROJECT_KEY_WITHHELD_MARKER}`,
+      title: "t", updatedAt: "2026-01-02T00:00:00+02:00", provider: WITHHELD_MODEL_FIELD, model: WITHHELD_MODEL_FIELD,
+      messageCount: 1, archiveMessageCount: 1, compactCount: 0,
     });
     const serialized = JSON.stringify(upload);
     for (const absent of [dir, credential, "%2Fwork%2Fproject"]) {
       expect({ absent, leaked: serialized.includes(absent) }).toEqual({ absent, leaked: false });
+    }
+  });
+
+  /** The summary and the metadata the Hub lists a session by, as one record: the metadata's fields win. */
+  function summaryOf(fields: Record<string, unknown>): Record<string, unknown> {
+    const dir = plainSession({ summary: null });
+    writeFileSync(
+      path.join(dir, "summary.json"),
+      JSON.stringify({ id: "sid", projectKey: "%2Fwork%2Fproject", projectPath: "/work/project", title: "t", messageCount: 1, ...fields }),
+    );
+    const upload = serializeSessionForUpload(dir);
+    return { ...upload.summary, ...metaOf(upload, undefined, "2026-01-01T00:00:00.000Z") };
+  }
+
+  test("a model and a provider are names, not text: a dated model id, a prefixed one and a parent session reach the Hub as written", () => {
+    // The date in a model id is a digit run the detector for phone numbers takes; a session id holds digit runs too.
+    const models = [
+      "claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-haiku-4-5-20251001", "claude-opus-4-1-20250805",
+      "claude-sonnet-4-5-20250929", "vendor/model@2025-05-14", "registry.example.test/org/model:q4_k_m", "local_model.v2",
+    ];
+    const parent = "12345678-1234-4123-8123-123456789012";
+    for (const model of models) {
+      // The premise: read as text, the dated ids do not survive.
+      const summary = summaryOf({ provider: "vendor-2025.05", model, parentSessionId: parent });
+      expect({ model, uploaded: summary.model, provider: summary.provider, parent: summary.parentSessionId }).toEqual({
+        model, uploaded: model, provider: "vendor-2025.05", parent,
+      });
+    }
+    expect(redactSensitiveText("claude-opus-4-20250514")).not.toBe("claude-opus-4-20250514");
+  });
+
+  test("a model or provider field that holds a path, a credential or a sentence is replaced whole; such a parent session is left out", () => {
+    const credential = `gh${"p_"}${"Uv3".repeat(12)}`;
+    const notNames = [
+      "/Users/person/models/local.gguf", "~/models/local.gguf", "C:/models/local.gguf", "C:\\models\\local.gguf", "./local.gguf",
+      credential, `vendor/${credential}`, "a model with spaces", "call me on +1 202 555 0143", "m\nsecond line", "x".repeat(201),
+    ];
+    for (const value of notNames) {
+      const summary = summaryOf({ provider: value, model: value, parentSessionId: value });
+      expect({ value, model: summary.model, provider: summary.provider, parent: summary.parentSessionId }).toEqual({
+        value, model: WITHHELD_MODEL_FIELD, provider: WITHHELD_MODEL_FIELD, parent: undefined,
+      });
+      expect(JSON.stringify(summary)).not.toContain(credential);
+    }
+    // Absent stays absent: the placeholder stands only for a value that was there.
+    for (const absent of [{}, { model: "", provider: "" }]) {
+      const dir = plainSession({ summary: null });
+      writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ id: "sid", projectKey: "k", projectPath: "/work/project", title: "t", ...absent }));
+      const { summary } = serializeSessionForUpload(dir);
+      expect("model" in summary || "provider" in summary).toBe(false);
     }
   });
 

@@ -1031,11 +1031,24 @@ test("a fork of a restored session keeps the origin record, and a note that was 
     expect(readSessionRestoredFrom(early.handle.dir)).toEqual(RESTORED_FROM);
     expect(findSession(proj, early.handle.summary.id, dataDir)?.parentSessionId).toBe(restored.summary.id);
 
-    // Forked after the note was handed over: the record travels, the note is not owed twice.
+    // The first turn hands the note over: two lines of this machine after the restored one, then the turn itself.
     expect(clearRestoreNotePending(restored.dir)).toBe(true);
+    persistHistory(restored, [
+      { role: "user", content: "from the other machine", restored: true },
+      { role: "user", content: "the record", provenance: "harness", injected: true },
+      { role: "user", content: "the notice", provenance: "harness", injected: true },
+      { role: "user", content: "the first prompt here" },
+    ]);
     const { notePending: _pending, ...withoutPending } = RESTORED_FROM;
+    // Forked after the note was handed over: the record travels, the note is not owed twice.
     const late = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir });
     expect(readSessionRestoredFrom(late.handle.dir)).toEqual(withoutPending);
+    expect(readSessionRestoredFrom(forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir, throughArchiveCount: 3 }).handle.dir)).toEqual(withoutPending);
+    // Forked at a point before the note lines: the fork has restored lines and no note, so it owes one of its own.
+    const before = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir, throughArchiveCount: 1 });
+    expect(loadArchive(proj, before.handle.summary.id, dataDir).map((line) => line.content)).toEqual(["from the other machine"]);
+    expect(readSessionRestoredFrom(before.handle.dir)).toEqual(RESTORED_FROM);
+    expect(clearRestoreNotePending(before.handle.dir)).toBe(true);
     // Handing the note over in the fork leaves the source's record as it was.
     expect(clearRestoreNotePending(early.handle.dir)).toBe(true);
     expect(readSessionRestoredFrom(restored.dir)).toEqual(withoutPending);
