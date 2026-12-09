@@ -12,7 +12,7 @@ import {
   type SessionSyncState,
   type SessionSyncView,
 } from "./sessionSync";
-import { SessionSyncStatus } from "./SessionSyncStatus";
+import { SessionSyncNotice, SessionSyncStatus } from "./SessionSyncStatus";
 
 const u = (x: Record<string, unknown>) => x as unknown as SessionUpdate;
 const sync = (sessionSync: unknown) => u({ sessionUpdate: SESSION_SYNC, sessionSync });
@@ -152,26 +152,74 @@ describe("the title-bar element", () => {
     expect(html(view("synced"))).toContain(">Hub synced</span>");
   });
 
-  test("a problem shows its state, with the reason as the tooltip", () => {
+  test("a problem shows its state, with the reason as the tooltip and in the accessible name, and takes no tab stop", () => {
     expect(html(view("failing", "not-found", FAILING_LINE))).toBe(
-      `<span class="session-sync-state is-failing" role="status" title="${FAILING_PLAIN}" tabindex="0" aria-label="Hub sync failing: ${FAILING_PLAIN}">Hub sync failing</span>`,
+      `<span class="session-sync-state is-failing" role="status" title="${FAILING_PLAIN}" aria-label="Hub sync failing: ${FAILING_PLAIN}">Hub sync failing</span>`,
     );
-    expect(html(view("blocked", "token-missing"))).toBe('<span class="session-sync-state is-blocked" role="status" title="token-missing" tabindex="0" aria-label="Hub sync blocked: token-missing">Hub sync blocked</span>');
+    expect(html(view("blocked", "token-missing"))).toBe('<span class="session-sync-state is-blocked" role="status" title="token-missing" aria-label="Hub sync blocked: token-missing">Hub sync blocked</span>');
     expect(html(view("retrying", "transport"))).toContain('class="session-sync-state is-retrying"');
     expect(html(view("stopped", "session-deleted"))).toContain(">Hub sync stopped</span>");
   });
 
-  test("it is a status and no control: one span, no button", () => {
+  test("a problem with neither reason nor message is named once: the label is not said twice", () => {
+    expect(html(view("stopped"))).toBe('<span class="session-sync-state is-stopped" role="status" title="Hub sync stopped">Hub sync stopped</span>');
+    expect(html(view("stopped"))).not.toContain("aria-label");
+  });
+
+  test("it is a status and no control: one span, no button, no tab stop that would show a sighted person nothing", () => {
     const markup = STATES.map((state) => html(view(state, "code"))).join("");
     expect(markup).not.toContain("<button");
-    // Only a problem takes focus.
-    expect(html(view("synced"))).not.toContain("tabindex");
+    expect(markup).not.toContain("tabindex");
     expect(markup.match(/role="status"/g)).toHaveLength(STATES.length - 1);
   });
 
-  test("the stylesheet styles the element with the neighbouring element's tokens and warns for failing, blocked and stopped", async () => {
+  test("the stylesheet gives the word a readable colour, keeps it on one line and warns for failing, blocked and stopped", async () => {
     const css = ((await import("../styles.css", { with: { type: "text" } })) as unknown as { default: string }).default;
-    expect(css).toContain(".session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }");
-    expect(css).toContain(".session-sync-state.is-failing, .session-sync-state.is-blocked, .session-sync-state.is-stopped { color: var(--warn); }");
+    expect(declarations(css, ".session-sync-state")).toEqual({ "font-size": "var(--fs-sm)", color: "var(--fg-muted)", "white-space": "nowrap" });
+    expect(declarations(css, ".session-sync-state.is-failing, .session-sync-state.is-blocked, .session-sync-state.is-stopped")).toEqual({ color: "var(--warn)" });
+    // The other Hub words of 11-12px are information too: none uses the colour that is under 4.5:1 in the light theme.
+    for (const selector of [".hub-share-state", ".hub-session-meta", ".hub-session-item .session-item-time", ".hub-session-note.is-progress"]) {
+      expect(declarations(css, selector).color).toBe("var(--fg-muted)");
+    }
+    // Refresh is a 24px target in the fold button's row, not a 20px one laid over it.
+    expect(declarations(css, ".hub-sessions-refresh")).toMatchObject({ width: "24px", height: "24px" });
+    expect(declarations(css, ".hub-sessions-refresh").position).toBeUndefined();
+    expect(declarations(css, ".hub-sessions-head").display).toBe("flex");
+  });
+});
+
+/** The declarations of the rule with exactly this selector, whatever their order and spacing. */
+function declarations(css: string, selector: string): Record<string, string> {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  const body = new RegExp(`(?:^|[}/])\\s*${escaped}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1];
+  if (body === undefined) throw new Error(`no rule for ${selector}`);
+  return Object.fromEntries(body.split(";").map((part) => part.trim()).filter(Boolean).map((part) => {
+    const colon = part.indexOf(":");
+    return [part.slice(0, colon).trim(), part.slice(colon + 1).trim()];
+  }));
+}
+
+describe("the notice under the title bar", () => {
+  const source = (sessionSync: SessionSyncView | undefined, sessionId: string | null = "s1", extensions: readonly string[] = [SESSION_SYNC]) =>
+    ({ extensions, state: { sessionId, ...(sessionSync ? { sessionSync } : {}) } });
+  const html = (...args: Parameters<typeof source>): string => renderToStaticMarkup(createElement(SessionSyncNotice, { s: source(...args) }));
+
+  test("failing, blocked and stopped say why and what to do in text a person reads without hovering", () => {
+    const failing = html(view("failing", "not-found", FAILING_LINE));
+    expect(failing).toContain('class="inline-banner tone-warn session-sync-notice" role="status"');
+    expect(failing).toContain(`<span>Hub sync failing: ${FAILING_PLAIN}</span>`);
+    expect(failing).toContain('aria-label="Dismiss"');
+    expect(html(view("blocked", "token-missing", "Session sync: blocked (token-missing): run `keryx sessions sync` again."))).toContain(
+      "<span>Hub sync blocked: blocked (token-missing): run keryx sessions sync again.</span>",
+    );
+    // With no reason and no line from keryx the state is said once.
+    expect(html(view("stopped"))).toContain("<span>Hub sync stopped</span>");
+  });
+
+  test("nothing for a sync that runs or retries on its own, for no session, and for a keryx without the extension", () => {
+    for (const state of ["none", "pending", "synced", "retrying"] as const) expect(html(view(state, "transport", "Session sync: retrying (transport)"))).toBe("");
+    expect(html(undefined)).toBe("");
+    expect(html(view("failing", "not-found"), null)).toBe("");
+    expect(html(view("failing", "not-found"), "s1", ["_keryx/hub_share"])).toBe("");
   });
 });
