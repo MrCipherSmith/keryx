@@ -22,7 +22,7 @@ function fixture(root:string){
  copyFileSync(resolve(import.meta.dir,'build-hub-web.ts'),join(root,'scripts/build-hub-web.ts'));
  const shared=join(root,'src/remote-control/owned-controls.ts');copyFileSync(resolve(import.meta.dir,'../src/remote-control/owned-controls.ts'),shared);
  const reviewShared=['review-guide.ts','review-guide-resolution.ts'].map(name=>{const file=join(root,'src/hub',name);copyFileSync(resolve(import.meta.dir,'../src/hub',name),file);return file;});
- const app=join(root,'apps/hub-web');writeFileSync(join(app,'src/main.ts'),"import { isOwnedControlCommand } from '../../../src/remote-control/owned-controls'; console.log(isOwnedControlCommand('tasks.kill'));\n");
+ const app=join(root,'apps/hub-web');writeFileSync(join(app,'src/main.ts'),"import { isOwnedControlCommand } from '../../../src/remote-control/owned-controls'; import * as guide from '../../../src/hub/review-guide'; import * as resolution from '../../../src/hub/review-guide-resolution'; console.log(isOwnedControlCommand('tasks.kill'),guide,resolution);\n");
  writeFileSync(join(app,'package.json'),JSON.stringify({name:'frontend-input-fixture',scripts:{build:'bun build-fixture.ts'}}));
  writeFileSync(join(app,'build-fixture.ts'),"import { mkdirSync,writeFileSync } from 'node:fs';mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html','<!doctype html><title>Freshness fixture</title>');\n");
  writeFileSync(join(app,'public/sw.js'),WORKER_TEMPLATE);writeFileSync(join(app,'public/manifest.webmanifest'),'{\n "name": "Fixture"\n}\n');
@@ -187,5 +187,36 @@ for(const name of ['review-guide.ts','review-guide-resolution.ts'])test(`embedde
   const{run}=fixture(root);expect(run().exitCode).toBe(0);expect(run('--check').exitCode).toBe(0);
   const file=join(root,'src/hub',name);writeFileSync(file,readFileSync(file,'utf8')+'\n// Changed shared review browser behavior.\n');
   const changed=tree(root),stale=run('--check');expect(stale.exitCode).not.toBe(0);expect(stale.stderr.toString()).toContain('Frontend assets are stale');expect(tree(root)).toEqual(changed);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+// The outside inputs are whatever the sources import as values, followed through each file found: none is named in the script.
+test('a file outside the application is an input as soon as a source imports a value from it, also through another outside file, and a type-only import is not',()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-derived-input-'));
+ try{
+  const{app,run}=fixture(root);mkdirSync(join(root,'src/shared/deep'),{recursive:true});
+  const direct=join(root,'src/shared/contract.ts'),through=join(root,'src/shared/deep/limits.ts'),typed=join(root,'src/shared/shapes.ts'),unused=join(root,'src/shared/unused.ts');
+  writeFileSync(direct,"export { LIMIT } from './deep/limits';\nexport const path = '/v1';\n");writeFileSync(through,'export const LIMIT = 1;\n');
+  writeFileSync(typed,'export type Shape = { a: number };\n');writeFileSync(unused,'export const nothing = 0;\n');
+  writeFileSync(join(app,'src/feature.ts'),"import {\n  path,\n  LIMIT,\n} from '../../../src/shared/contract';\nimport type { Shape } from '../../../src/shared/shapes';\nimport { type Shape as Again } from '../../../src/shared/shapes';\nexport const use = (shape: Shape, again: Again) => [path, LIMIT, shape, again];\n");
+  // A test file of the application is not part of the bundle: what only it imports is not an input.
+  writeFileSync(join(app,'src/feature.test.ts'),"import { nothing } from '../../../src/shared/unused';\nconsole.log(nothing);\n");
+  expect(run().exitCode).toBe(0);expect(run('--check').exitCode).toBe(0);
+  const edit=(file:string)=>writeFileSync(file,readFileSync(file,'utf8')+'// changed\n');
+  for(const file of [typed,unused]){edit(file);expect({file,exit:run('--check').exitCode}).toEqual({file,exit:0});}
+  for(const file of [through,direct]){
+   const before=readFileSync(file,'utf8');edit(file);const stale=run('--check');
+   expect({file,stale:stale.exitCode!==0&&stale.stderr.toString().includes('Frontend assets are stale')}).toEqual({file,stale:true});
+   writeFileSync(file,before);expect(run('--check').exitCode).toBe(0);
+  }
+ }finally{rmSync(root,{recursive:true,force:true});}
+},60_000);
+
+test('a source that imports a value from a missing file outside the application stops the build and the check, naming both',()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-missing-input-'));
+ try{
+  const{app,run}=fixture(root);writeFileSync(join(app,'src/feature.ts'),"import { gone } from '../../../src/shared/gone';\nconsole.log(gone);\n");
+  for(const args of [[],['--check']]){const result=run(...args);expect(result.exitCode).not.toBe(0);expect(result.stderr.toString()).toContain('Frontend source apps/hub-web/src/feature.ts imports ../../../src/shared/gone, which is not a file of this checkout');}
+  expect(existsSync(join(root,'src/hub/web-assets.generated.ts'))).toBe(false);
  }finally{rmSync(root,{recursive:true,force:true});}
 });

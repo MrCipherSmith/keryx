@@ -13,7 +13,28 @@ async function files(directory:string):Promise<string[]>{const result:string[]=[
 // The digest must not depend on the platform: POSIX-style relative paths, and text inputs hashed with LF line endings (a Windows checkout may hold CRLF).
 const posix=(path:string)=>relative(root,path).split(sep).join('/');
 const textInput=/\.(?:tsx?|jsx?|css|html|json|lock|svg|md|txt|webmanifest)$/;
-const inputs=[...await files(join(application,'src')),...await files(join(application,'public')),...['package.json','bun.lock','index.html','tsconfig.json','vite.config.ts'].map(name=>join(application,name)),join(root,'scripts/build-hub-web.ts'),join(root,'src/remote-control/owned-controls.ts'),join(root,'src/hub/review-guide.ts'),join(root,'src/hub/review-guide-resolution.ts')].sort((a,b)=>posix(a)<posix(b)?-1:posix(a)>posix(b)?1:0);
+// Files outside the application that its sources import as values are part of the bundle, so they are inputs too. They are found by
+// following the relative imports of the sources (and of each file found), never named here: a new shared import cannot be missed.
+// A type-only import adds nothing to the bundle and is not followed; a test file is not part of the bundle.
+const importStatement=/\b(?:import|export)\s+(type\s+)?([\w*${}\s,]*?)\s*from\s*(['"])(\.{1,2}\/[^'"\n]+)\3|\bimport\s*\(?\s*(['"])(\.{1,2}\/[^'"\n]+)\5/g;
+const typeOnlyClause=(clause:string)=>{const named=/^\{([^}]*)\}$/.exec(clause.trim());return named!==null&&named[1]!.split(',').map(part=>part.trim()).filter(Boolean).every(part=>part.startsWith('type '));};
+const isFile=async(path:string)=>{try{return(await lstat(path)).isFile();}catch{return false;}};
+async function importedOutside(sources:string[]):Promise<string[]>{
+ const inside=application+sep;const found=new Set<string>();const seen=new Set<string>();const queue=sources.filter(path=>/\.(?:tsx?|jsx?)$/.test(path)&&!/\.test\.[tj]sx?$/.test(path));
+ for(let file=queue.pop();file!==undefined;file=queue.pop()){
+  if(seen.has(file))continue;seen.add(file);
+  for(const match of (await readFile(file,'utf8')).matchAll(importStatement)){
+   if(match[4]!==undefined&&(match[1]!==undefined||typeOnlyClause(match[2]!)))continue;
+   const specifier=(match[4]??match[6]!).replace(/[?#].*$/,'');const base=resolve(dirname(file),specifier);if(base.startsWith(inside))continue;
+   let target:string|undefined;for(const suffix of ['','.ts','.tsx','.js','.jsx','.json','/index.ts','/index.tsx'])if(await isFile(base+suffix)){target=base+suffix;break;}
+   if(target===undefined||!target.startsWith(root+sep))throw new Error('Frontend source '+posix(file)+' imports '+specifier+', which is not a file of this checkout');
+   found.add(target);queue.push(target);
+  }
+ }
+ return[...found];
+}
+const sources=await files(join(application,'src'));
+const inputs=[...sources,...await files(join(application,'public')),...['package.json','bun.lock','index.html','tsconfig.json','vite.config.ts'].map(name=>join(application,name)),join(root,'scripts/build-hub-web.ts'),...await importedOutside(sources)].sort((a,b)=>posix(a)<posix(b)?-1:posix(a)>posix(b)?1:0);
 const hash=createHash('sha256');for(const path of inputs){hash.update(posix(path)+'\0');let bytes=await readFile(path);if(textInput.test(path)&&bytes.includes(13))bytes=Buffer.from(bytes.toString('latin1').replaceAll('\r\n','\n'),'latin1');hash.update(String(bytes.length)+'\0');hash.update(bytes);}
 const inputDigest=hash.digest('hex');
 if(check){
