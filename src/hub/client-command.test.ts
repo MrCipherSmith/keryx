@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { HubConnector } from './connector';
-import { hubCommand, HUB_HELP } from './client-command';
+import { resolveProjectRoot } from '../session/paths';
+import { checkoutRoot, hubCommand, HUB_HELP } from './client-command';
 
 test('context-only client cannot start a server while the full CLI can inject its server handler', async () => {
     await expect(hubCommand(['serve'])).rejects.toThrow('Server commands require');
@@ -33,7 +34,7 @@ test('import needs the injected secret scanner and the standalone client does no
     expect(await p.exited).toBe(0);
     expect(help).toContain('  sync ');
     expect(help).toContain('  connect ');
-    expect(help).not.toContain('import');
+    expect(help).not.toMatch(/^\s+import\s/m);
     expect(help).not.toContain('withheld');
     expect(help).not.toContain('  serve ');
 });
@@ -71,4 +72,32 @@ await hubCommand(['import'], undefined, 'help', undefined, async () => async doc
         ]});
         expect(uploaded).toEqual(['.metaproject/wiki/fine.md']);
     } finally { server.stop(true); rmSync(root,{recursive:true,force:true}); }
+});
+
+test('the checkout root session sync is set on is the project root the session sender reads, for every kind of directory', () => {
+    const root=realpathSync(mkdtempSync(join(tmpdir(),'hub-checkout-root-')));
+    try {
+        const checkout=join(root,'checkout'), worktree=join(root,'worktree'), plain=join(root,'plain');
+        mkdirSync(join(checkout,'.git'),{recursive:true});
+        mkdirSync(join(checkout,'packages','deep','er'),{recursive:true});
+        mkdirSync(join(worktree,'src'),{recursive:true});
+        // A linked worktree has a .git file, not a directory.
+        writeFileSync(join(worktree,'.git'),'gitdir: /elsewhere/.git/worktrees/worktree\n');
+        mkdirSync(join(plain,'nested'),{recursive:true});
+        // A checkout inside a checkout: the nearest one wins.
+        mkdirSync(join(checkout,'vendor','inner','.git'),{recursive:true});
+        mkdirSync(join(checkout,'vendor','inner','lib'),{recursive:true});
+        const expected: [string,string][] = [
+            [checkout,checkout], [join(checkout,'packages','deep','er'),checkout],
+            [worktree,worktree], [join(worktree,'src'),worktree],
+            [join(checkout,'vendor','inner','lib'),join(checkout,'vendor','inner')],
+        ];
+        for (const [directory,projectRoot] of expected) {
+            expect(checkoutRoot(directory)).toBe(projectRoot);
+            expect(resolveProjectRoot(directory)).toBe(projectRoot);
+        }
+        // Outside any checkout both answer the same, whatever lies above the temporary directory on this machine.
+        for (const directory of [plain,join(plain,'nested'),join(plain,'nested','..','nested')])
+            expect(checkoutRoot(directory)).toBe(resolveProjectRoot(directory));
+    } finally { rmSync(root,{recursive:true,force:true}); }
 });

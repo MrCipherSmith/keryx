@@ -1,6 +1,7 @@
 import type { Principal } from "../contracts";
+import { hasProjectAccess } from "../session-sync/authorization";
 import type { PushNotice, PushTargetKind } from "./contract";
-import type { PushOwner } from "./subscriptions";
+import type { PushOwner, PushTriggerOutcome } from "./port";
 
 /** Entries a registry keeps at most; beyond that the one seen longest ago is dropped. */
 const REGISTRY_MAX = 10_000;
@@ -51,21 +52,15 @@ export function receivesPushes(principal: Principal): boolean {
 }
 
 /**
- * May this principal control a session of the project? The rule of the live
- * shell routes: a human operator whose project list, when it has one, holds
- * the project.
+ * May this principal control a session of the project? A human operator
+ * inside the project; "inside" is the Hub's one project-scope rule,
+ * `hasProjectAccess`, which the session routes and the server use as well.
  */
 export function mayControl(principal: Principal, projectId: string): boolean {
-  return receivesPushes(principal) && (principal.projectIds === undefined || principal.projectIds.includes(projectId));
+  return receivesPushes(principal) && hasProjectAccess(principal, projectId);
 }
 
-/**
- * What became of a trigger. `held-at-terminal`: nobody was told, because the
- * shell is in use at its terminal; the caller may offer the same notice again.
- * `offered`: everyone it is for was told or was left out for a reason of their
- * own (their page shows the session), so it is not offered again.
- */
-export type PushTriggerOutcome = "offered" | "held-at-terminal";
+export type { PushTriggerOutcome } from "./port";
 
 export type PushTarget = { kind: PushTargetKind; id: string };
 
@@ -74,8 +69,11 @@ type Dependencies = {
   owners: () => PushOwner[];
   /** Queues the notice for the devices of the named owners and returns at once. */
   notify: (message: { ownerIds: readonly string[]; notice: PushNotice }) => void;
-  /** The person's principal as of now, role re-read; throws when the person may no longer sign in. */
-  principal: (owner: PushOwner) => Principal;
+  /**
+   * Called once per trigger: reads the roles as of now and returns the lookup used for every owner of that trigger, so the
+   * cost of a trigger does not grow with roles file reads per person. The lookup throws when the person may no longer sign in.
+   */
+  principals: () => (owner: PushOwner) => Principal;
   /** The presence window; 0 turns suppression off. */
   presenceSeconds: number;
   now: () => number;
@@ -83,19 +81,23 @@ type Dependencies = {
 
 /**
  * Decides who is told about a change of a session: every person with a device
- * who may control it now, except a person whose page shows that session and
- * except everyone while the shell is in use at its terminal. Both exceptions
- * last one presence window and live in memory only.
+ * who may open its project as an operator now, or, for a notice that asks for
+ * an action only one person may take, that person alone. Left out are a person
+ * whose page shows that session and everyone while the shell is in use at its
+ * terminal; both exceptions last one presence window and live in memory only.
  */
 export function createPushNotifier(dependencies: Dependencies) {
-  const { owners, notify, principal, now } = dependencies;
+  const { owners, notify, principals, now } = dependencies;
   const windowMs = dependencies.presenceSeconds * 1000;
   const presence = createRecency(windowMs, now, REGISTRY_MAX, PRESENCE_PER_PERSON_MAX);
   const terminals = createRecency(windowMs, now);
   const presenceKey = (ownerId: string, target: PushTarget): string => JSON.stringify([ownerId, target.kind, target.id]);
 
-  function controls(owner: PushOwner, projectId: string): boolean {
-    try { return mayControl(principal(owner), projectId); } catch {
+  function controls(principal: (owner: PushOwner) => Principal, owner: PushOwner, projectId: string, onlyFor: string | undefined): boolean {
+    try {
+      const person = principal(owner);
+      return mayControl(person, projectId) && (onlyFor === undefined || person.id === onlyFor);
+    } catch {
       // The person is no longer in the roles file, or the roles cannot be read right now: either way nobody is told on a guess.
       return false;
     }
@@ -111,17 +113,19 @@ export function createPushNotifier(dependencies: Dependencies) {
       terminals.mark(shellId);
     },
     /**
-     * Sends the notice to everyone it is for and says whether the terminal
+     * Sends the notice to everyone it is for (with `onlyFor`, the id of the one person it is for) and says whether the terminal
      * held it back. Synchronous and never throws: it runs on the path of the
      * machine request or frame that caused it, which must be answered whatever
      * happens here. A failure counts as offered, so it is not tried again.
      */
-    trigger(notice: PushNotice): PushTriggerOutcome {
+    trigger(notice: PushNotice, onlyFor?: string): PushTriggerOutcome {
       try {
         if (notice.kind === "shell" && terminals.recent(notice.id)) return "held-at-terminal";
-        const ownerIds = owners()
-          .filter((owner) => controls(owner, notice.projectId) && !presence.recent(presenceKey(owner.ownerId, notice)))
-          .map((owner) => owner.ownerId);
+        // The in-memory presence check first: a person whose page shows the session needs no role lookup.
+        const absent = owners().filter((owner) => !presence.recent(presenceKey(owner.ownerId, notice)));
+        if (absent.length === 0) return "offered";
+        const principal = principals();
+        const ownerIds = absent.filter((owner) => controls(principal, owner, notice.projectId, onlyFor)).map((owner) => owner.ownerId);
         if (ownerIds.length > 0) notify({ ownerIds, notice });
       } catch (error) {
         // A push is a hint and the application shows the state itself: a failure here is logged, not passed to the machine.

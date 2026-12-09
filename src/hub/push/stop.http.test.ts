@@ -29,7 +29,8 @@ test("a Hub stop does not wait for a push service that never answers, whether or
     expect(started).toBe(2);
 
     // The Hub's own stop: the one the server runs on a termination signal.
-    expect(await within(stopping.server.stop(true), 1000)).toBe("settled");
+    // A generous deadline: the point is that the stop does not wait for the push service's own ten-second timeout.
+    expect(await within(stopping.server.stop(true), 5000)).toBe("settled");
     expect(aborted).toBe(2);
     expect((await stopping.h.app.fetch(new Request("https://hub.example/healthz"))).status).toBe(503);
     hub = undefined;

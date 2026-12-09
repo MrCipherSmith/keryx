@@ -4,6 +4,7 @@ import {
   type LiveShellCommand,
   type LiveShellContext,
   type LiveShellDelivery,
+  type LiveShellControl,
   type LiveShellDetail,
   type LiveShellMessage,
   type LiveShellReply,
@@ -23,6 +24,22 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const operationIdPattern = /^[0-9a-f]{64}$/;
 const bindingId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const commandName = /^[a-z][a-z0-9-]{0,63}$/;
+
+/** A Hub that sends this header on a poll reply accepts `turnOrigin` on later updates. */
+export const liveShellTurnOriginHeader = "Keryx-Live-Shell-Turn-Origin";
+/**
+ * What started the turn an update names, as the terminal says it: a person at
+ * the terminal, or the terminal itself (a finished background task, a message
+ * from another agent, a line from a messenger). A terminal that does not say
+ * leaves the Hub to infer it, as before the field existed.
+ */
+export type LiveShellTurnOrigin = "operator" | "automatic";
+type ShellUpdate = LiveShellUpdate & { turnOrigin?: LiveShellTurnOrigin };
+
+/** Push triggers one machine may cause in a row before the rest are dropped. */
+export const LIVE_SHELL_TRANSITION_BURST = 30;
+/** One more trigger is allowed again after this long, so a machine sustains thirty a minute. */
+export const LIVE_SHELL_TRANSITION_REFILL_MS = 2_000;
 const record = (value: unknown, keys: string[]): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.keys(value).some(key => !keys.includes(key))) {
@@ -118,8 +135,8 @@ function parseContext(value: unknown): LiveShellContext {
   return context;
 }
 
-function parseUpdate(value: unknown): LiveShellUpdate {
-  const raw = record(value, ["projectId", "checkoutId", "title", "busy", "turnId", "preview", "messages", "context", "ack", "syncedSessionId"]);
+function parseUpdate(value: unknown): ShellUpdate {
+  const raw = record(value, ["projectId", "checkoutId", "title", "busy", "turnId", "turnOrigin", "preview", "messages", "context", "ack", "syncedSessionId"]);
   const projectId = identifier(raw.projectId, bindingId);
   const checkoutId = identifier(raw.checkoutId, bindingId);
   const title = redact(text(raw.title, limits.titleBytes)).trim();
@@ -127,8 +144,14 @@ function parseUpdate(value: unknown): LiveShellUpdate {
   if (!title || typeof busy !== "boolean" || (!busy && raw.turnId !== undefined)) {
     fail(400, "invalid-arguments", "Invalid live shell status");
   }
-  const update: LiveShellUpdate = { projectId, checkoutId, title, busy };
+  const update: ShellUpdate = { projectId, checkoutId, title, busy };
   if (raw.turnId !== undefined) update.turnId = identifier(raw.turnId, uuid);
+  if (raw.turnOrigin !== undefined) {
+    if (update.turnId === undefined || (raw.turnOrigin !== "operator" && raw.turnOrigin !== "automatic")) {
+      fail(400, "invalid-arguments", "Invalid live shell turn origin");
+    }
+    update.turnOrigin = raw.turnOrigin;
+  }
   if (raw.preview !== undefined) {
     if (!busy || !update.turnId) fail(400, "invalid-arguments", "Live shell preview requires an active turn");
     update.preview = displayText(raw.preview, limits.messageBytes);
@@ -165,7 +188,7 @@ function parseUpdate(value: unknown): LiveShellUpdate {
   return update;
 }
 
-type Lease = { generation: object; actor: string; clientId: string; expiresAt: number };
+type Lease = { generation: object; actor: string; actorId: string; clientId: string; expiresAt: number };
 type Operation = { actor: string; digest: string; delivery: LiveShellDelivery; offered: boolean; approvalId?: string };
 type Pending = {
   command: LiveShellCommand;
@@ -209,9 +232,26 @@ export type LiveShellTransition = {
   type: "approval-waiting" | "question-waiting" | "turn-finished" | "share-lost";
   projectId: string;
   shellId: string;
+  /**
+   * Set on a transition that asks somebody to act on the shell (`approval-waiting`, `question-waiting`): the one
+   * person who may control it, and so the only one who is told. Absent on a transition that only informs
+   * (`turn-finished`, `share-lost`): everyone who may open the project is told.
+   */
+  onlyFor?: string;
 };
 /** What became of a transition: it was offered to whoever it is for, or nobody was told because the shell is in use at its terminal. */
 export type LiveShellTransitionOutcome = "offered" | "held-at-terminal";
+/**
+ * Why nobody may control a live shell from the Hub, as stable codes for a client to show. Each is answered with 403
+ * to everyone, the person at the terminal included; reading the shell is not affected.
+ */
+export const LIVE_SHELL_CONTROL_REFUSALS = {
+  "machine-pairing-required": "This machine was paired before the Hub recorded who paired it. Pair the machine again to control its sessions from the Hub",
+  "session-author-unknown": "This Hub does not hold the stored session this shell names, so nobody can control it from the Hub",
+  "session-author-mismatch": "The stored session this shell names belongs to another person than the one who paired this machine, so nobody can control it from the Hub",
+} as const;
+export type LiveShellControlRefusal = keyof typeof LIVE_SHELL_CONTROL_REFUSALS;
+
 /**
  * Told what happens to live shells, as it happens. Calls are synchronous, on
  * the path of the machine's poll, after the shell's state is updated: an
@@ -226,6 +266,8 @@ export type LiveShellObserver = {
   transition(event: LiveShellTransition): LiveShellTransitionOutcome;
   /** A turn started with no Hub message acknowledged just before it, or an approval was answered with nothing sent through the Hub: somebody is at the terminal. */
   localActivity(event: { projectId: string; shellId: string }): void;
+  /** A transition was not offered because its machine is over its allowance: nobody was told. */
+  throttled?(event: LiveShellTransition): void;
 };
 /** What the shell waits for: an approval the Hub can answer, or an answer only the person at the machine can give. */
 type Waiting = { type: "approval-waiting" | "question-waiting"; key: string };
@@ -301,6 +343,81 @@ export function createLiveShells(
   const shells = new Map<string, LiveShell>();
   const { observer } = options;
   const clock = options.now ?? Date.now;
+  /** Per machine: the triggers it may still cause and when that was counted. A machine at its full allowance has no entry. */
+  const allowances = new Map<string, { left: number; at: number }>();
+
+  /**
+   * Offers a transition to the observer, within the machine's allowance. A machine reports its own state, so the
+   * number of people it can have told is bounded here, per machine and not per shell: a new shell id does not
+   * start a new count. `dropped`: the machine is over its allowance and nobody was told.
+   */
+  function offer(machineId: string, event: LiveShellTransition): LiveShellTransitionOutcome | "dropped" {
+    if (!observer) return "offered";
+    const now = clock();
+    const held = allowances.get(machineId);
+    const left = held ? Math.min(LIVE_SHELL_TRANSITION_BURST, held.left + Math.floor((now - held.at) / LIVE_SHELL_TRANSITION_REFILL_MS)) : LIVE_SHELL_TRANSITION_BURST;
+    // Whole refill steps only: the remainder of a step stays counted towards the next one.
+    const at = held && left < LIVE_SHELL_TRANSITION_BURST ? held.at + Math.floor((now - held.at) / LIVE_SHELL_TRANSITION_REFILL_MS) * LIVE_SHELL_TRANSITION_REFILL_MS : now;
+    if (left <= 0) {
+      observer.throttled?.(event);
+      return "dropped";
+    }
+    const outcome = observer.transition(event);
+    // Held at the terminal: nobody was told, so nothing is used up.
+    const remaining = outcome === "offered" ? left - 1 : left;
+    if (remaining >= LIVE_SHELL_TRANSITION_BURST) allowances.delete(machineId);
+    else allowances.set(machineId, { left: remaining, at });
+    return outcome;
+  }
+
+  /**
+   * The one person who may control a shell from the Hub, or why nobody may.
+   *
+   * The author of a shell is the person who paired its machine: that is the only identity the Hub itself recorded,
+   * with a person signed in. The stored session a machine names (`syncedSessionId`) is the machine's own word and is
+   * rewritten on every update, so it can never give control to anybody: it can only confirm the pairing person or
+   * take control away. So when a shell gains a stored session in the middle of its life, the pairing person stays
+   * the author if that session is theirs, and nobody is the author if it is somebody else's or is not on this Hub.
+   * A machine cannot hand a shell to another person by naming that person's session.
+   *
+   * There is no fallback to "any operator of the project": a machine with no recorded pairing person (enrolled
+   * before the Hub recorded it) is controlled by nobody until it is paired again.
+   */
+  function controllerOf(shell: LiveShell): { author: string } | { refusal: LiveShellControlRefusal } {
+    const author = ports.store.remote.get<MachineRecord>("remote_machine", shell.machineId)?.pairedBy;
+    if (author === undefined) return { refusal: "machine-pairing-required" };
+    if (!shell.syncedSessionId) return { author };
+    const target = sessionTarget(ports.store.sessionSync.get(shell.syncedSessionId, shell.projectId));
+    if (target.kind === "none") return { refusal: "session-author-unknown" };
+    return target.ownerId === author ? { author } : { refusal: "session-author-mismatch" };
+  }
+  /**
+   * Only the author of a live shell controls it from the Hub: claims its lease, sends it messages and answers its
+   * approvals. Every other operator of the project reads.
+   */
+  function authorOnly(shell: LiveShell, auth: HumanAuthority): void {
+    const controller = controllerOf(shell);
+    if ("refusal" in controller) fail(403, controller.refusal, LIVE_SHELL_CONTROL_REFUSALS[controller.refusal]);
+    if (controller.author !== auth.actor.id) fail(403, "session-author-required", "Only the author of this session can control it from the Hub");
+  }
+
+  /** What a reader is told up front about controlling the shell: the same decision `authorOnly` makes on a write. */
+  function controlFor(shell: LiveShell, auth: HumanAuthority): LiveShellControl {
+    const controller = controllerOf(shell);
+    if ("refusal" in controller) return { allowed: false, reason: controller.refusal };
+    // A reviewer reads and never controls; the client knows the reader's role, so the author rule's code serves both.
+    const mayWrite = auth.actor.kind === "human" && auth.actor.role === "operator" && controller.author === auth.actor.id;
+    return mayWrite ? { allowed: true } : { allowed: false, reason: "session-author-required" };
+  }
+  /**
+   * Offers a transition that asks for an action to the one person who may take it. While nobody may control the
+   * shell nobody is asked, nothing is used up, and the wait is offered again on a later update (`held-at-terminal`).
+   */
+  function ask(shell: LiveShell, event: LiveShellTransition): LiveShellTransitionOutcome | "dropped" {
+    const controller = controllerOf(shell);
+    if ("refusal" in controller) return "held-at-terminal";
+    return offer(shell.machineId, { ...event, onlyFor: controller.author });
+  }
 
   function visible(shell: LiveShell, projectId: string): boolean {
     if (shell.projectId !== projectId || !online(shell.machineId)) return false;
@@ -314,7 +431,7 @@ export function createLiveShells(
       if (id !== polling && now - shell.heartbeatAt >= limits.heartbeatMs) {
         shells.delete(id);
         // A terminal that went silent in the middle of a turn: the share is lost. One with no turn just ended.
-        if (shell.turnId !== undefined) observer?.transition({ type: "share-lost", projectId: shell.projectId, shellId: id });
+        if (shell.turnId !== undefined) offer(shell.machineId, { type: "share-lost", projectId: shell.projectId, shellId: id });
         continue;
       }
       if (shell.lease && shell.lease.expiresAt <= now) delete shell.lease;
@@ -336,8 +453,9 @@ export function createLiveShells(
    * Compares the shell's state before and after one update and reports what
    * changed. `applied` is the command this update acknowledged as applied.
    * A new shell has no state before: a turn it already runs did not start here.
+   * `origin` is what the terminal says started the turn this update names, when it says.
    */
-  function report(shell: LiveShell, shellId: string, before: Observed | undefined, applied: Operation | undefined): void {
+  function report(shell: LiveShell, shellId: string, before: Observed | undefined, applied: Operation | undefined, origin: LiveShellTurnOrigin | undefined): void {
     if (!observer) return;
     const after = observed(shell);
     const target = { projectId: shell.projectId, shellId };
@@ -351,7 +469,9 @@ export function createLiveShells(
     // heartbeat interval. Inside that interval the two cases cannot be told apart, and the turn is taken for the Hub's.
     if (applied?.delivery.kind === "message") shell.hubMessageAppliedAt = clock();
     const hubStarted = shell.hubMessageAppliedAt !== undefined && clock() - shell.hubMessageAppliedAt <= limits.heartbeatMs;
-    const startedLocally = before !== undefined && turnStarted && !hubStarted;
+    // A turn the terminal started by itself has nobody at the terminal: it holds no push back. A terminal that
+    // does not say what started the turn is taken at the inference: no Hub message, so a person typed it.
+    const startedLocally = before !== undefined && turnStarted && !hubStarted && origin !== "automatic";
     if (turnStarted || !after.busy) delete shell.hubMessageAppliedAt;
     const answeredLocally = before?.approvalId !== undefined && before.approvalId !== after.approvalId && shell.hubAnsweredApprovalId !== before.approvalId && !shell.hubStopApplied;
     if (turnFinished || before?.approvalId !== after.approvalId) shell.hubStopApplied = false;
@@ -359,16 +479,17 @@ export function createLiveShells(
     // was running, so it is marked before that turn's finish is offered. A turn that starts in this update started
     // after the one it replaced ended, so its mark comes after that finish and before what the new turn waits for.
     if (answeredLocally) observer.localActivity(target);
-    if (turnFinished) observer.transition({ type: "turn-finished", ...target });
+    if (turnFinished) offer(shell.machineId, { type: "turn-finished", ...target });
     if (startedLocally) observer.localActivity(target);
     const waiting = after.waiting;
     // Each wait is announced once: an approval by its id, a question from the moment the shell starts waiting for
     // one until it stops. A wait that follows another directly is a new wait, with a hold-back of its own.
     const waitingStarted = waiting !== undefined && waiting.key !== before?.waiting?.key;
     if (waiting !== undefined && (waitingStarted || shell.heldWaiting === waiting.key)) {
-      // Held at the terminal: nobody was told, so the same wait is offered again on the next update. Offered: nobody is told twice.
-      if (observer.transition({ type: waiting.type, ...target }) === "held-at-terminal") shell.heldWaiting = waiting.key;
-      else delete shell.heldWaiting;
+      // Held at the terminal, or the machine is over its allowance: nobody was told, so the same wait is offered again
+      // on the next update. Offered: nobody is told twice.
+      if (ask(shell, { type: waiting.type, ...target }) === "offered") delete shell.heldWaiting;
+      else shell.heldWaiting = waiting.key;
     } else delete shell.heldWaiting;
   }
 
@@ -424,6 +545,16 @@ export function createLiveShells(
     shell.context = update.context;
     shell.heartbeatAt = clock();
     if (update.messages) shell.messages = update.messages;
+    // A lease taken before the machine named the stored session, or before that session changed hands, does not
+    // outlive it: control is the author's alone from the update that names the session. A session the Hub does not
+    // hold has no known author, so every lease ends there, whoever holds it.
+    if (shell.lease) {
+      const controller = controllerOf(shell);
+      if ("refusal" in controller || controller.author !== shell.lease.actorId) {
+        delete shell.lease;
+        if (shell.pending) discardPending(shell, shell.pending);
+      }
+    }
     let applied: Operation | undefined;
     if (update.ack) {
       const operation = shell.operations.get(update.ack.id);
@@ -441,7 +572,7 @@ export function createLiveShells(
       }
       if (shell.pending?.command.id === update.ack.id) delete shell.pending;
     }
-    report(shell, shellId, before, applied);
+    report(shell, shellId, before, applied, update.turnOrigin);
     const pending = shell.pending;
     if (!pending) return { command: null };
     if (!commandCurrent(shell, pending.command)) {
@@ -478,7 +609,7 @@ export function createLiveShells(
       : [...shell.operations.values()].reverse().find(operation => operation.actor === actor);
     const delivery = operation?.actor === actor ? operation.delivery : null;
     return {
-      shell: summaryFor(shell, auth), messages: shell.messages, controllerHeld: !!shell.lease, delivery,
+      shell: summaryFor(shell, auth), messages: shell.messages, controllerHeld: !!shell.lease, control: controlFor(shell, auth), delivery,
       ...(shell.context === undefined ? {} : { context: shell.context }),
       ...(shell.preview ? { preview: shell.preview } : {}),
     };
@@ -490,6 +621,7 @@ export function createLiveShells(
     expire();
     const shell = shells.get(shellId);
     if (!shell || !visible(shell, projectId)) fail(404, "not-found", "Live shell not found");
+    authorOnly(shell, auth);
     const args = record(input, ["clientId", ...(Object.hasOwn(actionKeys, action) ? actionKeys[action]! : [])]);
     const clientId = identifier(args.clientId, uuid);
     const actor = actorKey(auth);
@@ -498,7 +630,7 @@ export function createLiveShells(
     if (action === "claim" || action === "renew") {
       if (action === "renew" && !ownLease) fail(409, "controller-expired", "Live shell controller expired");
       if (shell.lease && !ownLease) fail(409, "controller-conflict", "Another client controls this shell");
-      shell.lease = { generation: ownLease?.generation ?? {}, actor, clientId, expiresAt: clock() + limits.controlMs };
+      shell.lease = { generation: ownLease?.generation ?? {}, actor, actorId: auth.actor.id, clientId, expiresAt: clock() + limits.controlMs };
       return { ok: true };
     }
     if (action === "release") {
@@ -530,5 +662,8 @@ export function createLiveShells(
     return { operationId };
   }
 
-  return { forMachine, read, mutate, expire: () => expire(), checkoutShared, close: () => shells.clear() };
+  return {
+    forMachine, read, mutate, expire: () => expire(), checkoutShared,
+    close: () => { shells.clear(); allowances.clear(); },
+  };
 }

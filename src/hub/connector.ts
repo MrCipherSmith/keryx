@@ -6,6 +6,7 @@ import { revisionOperand } from "../lib/git-revision";
 import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
 import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
 import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
+import { FileLockBusyError, FileLockLostError, removeIf, withFileLock, type FileLock, type FileLockOptions } from "./binding-lock";
 import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
 export type HubBinding = {
     url: string;
@@ -26,6 +27,8 @@ export function isEnvName(value: unknown): value is string {
 }
 /** `off` sends nothing, `manual` sends on command, `auto` sends after every completed turn. */
 export type SessionSyncMode = "off" | "manual" | "auto";
+/** Revisions kept beside the binding until its next write. */
+type PendingRevisions = Pick<HubBinding, "lastRevisionId" | "lastAppliedRevisionId">;
 /** The mode a stored binding value names; anything that is not exactly `manual` or `auto` is `off`, so a damaged value never enables sync. */
 export function readSessionSyncMode(value: unknown): SessionSyncMode {
     return value === "manual" || value === "auto" ? value : "off";
@@ -65,6 +68,8 @@ type Options = {
     accessHeaders?: Readonly<Record<string, string>>;
     /** Required by `importDocuments`: without it no document leaves the checkout. */
     scanDocument?: HubDocumentScanner;
+    /** How long a binding write waits for another process's write, and when a lock left behind is taken over; the defaults suit every caller but a test. */
+    bindingLock?: FileLockOptions;
 };
 const digest = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 async function atomic(path: string, value: unknown) {
@@ -123,8 +128,42 @@ export class HubConnector {
         this.bindingPath = join(this.cwd, ".metaproject", "hub.json");
         this.trustedBindingPath = join(options.cacheRoot ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "keryx", "hub"), "bindings", `${digest(this.cwd)}.json`);
     }
+    /** The stored binding, with the revisions a command reached but could not yet write into it (see `rememberRevisions`). */
     async binding(): Promise<HubBinding> {
-        return JSON.parse(await readFile(this.trustedBindingPath, "utf8"));
+        const stored = JSON.parse(await readFile(this.trustedBindingPath, "utf8")) as HubBinding;
+        return { ...stored, ...(await this.pendingRevisions())?.value };
+    }
+    private get pendingPath(): string {
+        return `${this.trustedBindingPath}.pending`;
+    }
+    private async pendingRevisions(): Promise<{ content: string; value: PendingRevisions } | undefined> {
+        let content: string;
+        try {
+            content = await readFile(this.pendingPath, "utf8");
+        }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+            throw e;
+        }
+        const value: PendingRevisions = {};
+        try {
+            const parsed = JSON.parse(content) as Record<string, unknown>;
+            if (typeof parsed.lastRevisionId === "string") value.lastRevisionId = parsed.lastRevisionId;
+            if (typeof parsed.lastAppliedRevisionId === "string") value.lastAppliedRevisionId = parsed.lastAppliedRevisionId;
+        }
+        catch {
+            // Written in one atomic step, so a text that does not parse is damage: it names no revision.
+        }
+        return { content, value };
+    }
+    /**
+     * Keeps a revision the command already reached (posted to the Hub, or applied to the checkout) when the binding
+     * could not be written because another keryx process held its lock for the whole wait. The work cannot be undone
+     * and must not be repeated, so the value goes into a small file beside the binding, written in one atomic step
+     * with no lock. Every read of the binding sees it, and the next write of the binding folds it in and removes it.
+     */
+    private async rememberRevisions(reached: PendingRevisions): Promise<void> {
+        await atomic(this.pendingPath, { ...(await this.pendingRevisions())?.value, ...reached });
     }
     async status(): Promise<HubConnectionStatus> {
         let contents: string;
@@ -176,27 +215,48 @@ export class HubConnector {
         // A notice names the token variable, so an unusable stored name refuses the change before anything is written.
         return this.updateBinding(current => {
             if (mode !== "off" && !isEnvName(current.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV))
-                throw Error("Invalid Hub connection binding.");
+                throw Error("The stored Hub token variable name is not a valid environment variable name; reconnect with keryx hub connect --token-env <NAME>.");
             return { sessionSync: mode };
         });
     }
     /**
+     * Every write of the binding goes through here: the stored binding is read, changed and written to both copies while this
+     * process holds the binding's lock file, so two keryx processes on one checkout never write over each other's field.
+     */
+    private lockedBinding<T>(work: (lock: FileLock) => Promise<T>): Promise<T> {
+        return withFileLock(`${this.trustedBindingPath}.lock`, work, this.options.bindingLock);
+    }
+    /**
      * Re-reads the stored binding right before writing and changes only the fields `change` returns, so a field another command
      * wrote while this one waited on the network (the session sync mode above all) is not rolled back to an older value.
-     * The read and the write are not under a lock: two commands that write within the same instant can still lose one field.
      */
-    private async updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
-        const current = await this.binding();
-        const binding: HubBinding = { ...current, ...change(current) };
-        await this.saveBinding(binding);
-        return binding;
+    private updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        return this.lockedBinding(lock => this.changeBinding(lock, change));
     }
-    private async saveBinding(binding: HubBinding): Promise<void> {
+    /** The read-change-write of `updateBinding`. Called with the binding lock held. */
+    private async changeBinding(lock: FileLock, change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        return this.saveBinding(lock, async () => {
+            const current = await this.binding();
+            return { ...current, ...change(current) };
+        });
+    }
+    /**
+     * Builds the binding and writes both copies. Called with the binding lock held, and checks that it still is:
+     * a process that was paused past the lock's stale age must not write over its successor.
+     * Revisions kept beside the binding are part of what `build` reads; once written they are removed, unless a
+     * newer value was kept meanwhile.
+     */
+    private async saveBinding(lock: FileLock, build: () => Promise<HubBinding>): Promise<HubBinding> {
+        const pending = await this.pendingRevisions();
+        const binding = await build();
         const meta = await exists(dirname(this.bindingPath));
         if (meta?.isSymbolicLink())
             throw Error("Metaproject directory cannot be a symlink");
+        await lock.assertHeld();
         await atomic(this.trustedBindingPath, binding);
         await atomic(this.bindingPath, binding);
+        if (pending) await removeIf(this.pendingPath, file => file.content === pending.content);
+        return binding;
     }
     private token(binding?: HubBinding): string {
         const token = this.options.token ?? process.env[this.options.tokenEnv ?? binding?.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV];
@@ -230,32 +290,44 @@ export class HubConnector {
             throw Error("Remote Hub requires HTTPS");
         if (!/^[A-Za-z0-9._-]+$/.test(projectId) || hasControls(projectId, true))
             throw Error("Invalid project ID");
-        let old: HubBinding | undefined;
-        try {
-            old = await this.binding();
-        }
-        catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-                throw e;
-        }
-        if (old && (old.projectId !== projectId || old.url !== url.replace(/\/$/, "")))
-            throw Error("Checkout already bound to another Hub/project");
-        const binding: HubBinding = {
-            url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV
+        // Session sync reads the stored name later and refuses one that is not a name; refuse it here, where it is given.
+        if (this.options.tokenEnv !== undefined && !isEnvName(this.options.tokenEnv))
+            throw Error("Invalid --token-env: an environment variable name has letters, digits and underscores and does not start with a digit");
+        const target = url.replace(/\/$/, "");
+        const stored = async (): Promise<HubBinding | undefined> => {
+            let found: HubBinding | undefined;
+            try {
+                found = await this.binding();
+            }
+            catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+                    throw e;
+            }
+            if (found && (found.projectId !== projectId || found.url !== target))
+                throw Error("Checkout already bound to another Hub/project");
+            return found;
         };
-        await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, binding);
+        const old = await stored();
+        // A repeated connect names the token variable only when it changes it.
+        const tokenEnv = this.options.tokenEnv ?? old?.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV;
+        const checkoutId = old?.checkoutId ?? randomUUID();
+        await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, { url: target, projectId, checkoutId, tokenEnv });
+        let gitCommonDir: string | undefined;
         try {
-            binding.gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+            gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
         }
         catch {
             // Documentation-only checkouts do not require Git metadata.
         }
-        // The mode is whatever the stored binding holds now, not what it held before the request above.
-        const keptSessionSync = readSessionSyncMode(await this.binding().then(stored => stored.sessionSync, () => undefined));
-        if (keptSessionSync !== "off")
-            binding.sessionSync = keptSessionSync;
-        await this.saveBinding(binding);
-        return binding;
+        return this.lockedBinding(lock => this.saveBinding(lock, async () => {
+            // Built on what the stored binding holds now, not on what it held before the request above: the session sync
+            // mode, the revisions and a checkout id another connect stored meanwhile are kept, not listed field by field.
+            const current = await stored();
+            return {
+                ...current, url: target, projectId, checkoutId: current?.checkoutId ?? checkoutId,
+                tokenEnv: this.options.tokenEnv ?? current?.tokenEnv ?? tokenEnv, ...(gitCommonDir === undefined ? {} : { gitCommonDir })
+            };
+        }));
     }
     private cache(binding: HubBinding) {
         return join(this.options.cacheRoot ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "keryx", "hub"), digest(`${binding.url}/${binding.projectId}`));
@@ -352,9 +424,9 @@ export class HubConnector {
             await assertContained(file);
             safeHubPath(path);
             if (stat.size > 1024 * 1024)
-                throw Error("Document exceeds 1 MiB");
+                throw Error(`Document exceeds 1 MiB: ${path}`);
             if (documents.length >= 10000)
-                throw Error("Import exceeds 10000 documents");
+                throw Error(`Import exceeds 10000 documents; the limit was reached at ${path}`);
             documents.push({ path, kind: target.kind, content: await readFile(file, "utf8") });
         };
         for (const root of OUTERMOST_IMPORT_ROOTS)
@@ -468,7 +540,15 @@ export class HubConnector {
         const revision = await this.request<CodeRevision>(`/projects/${binding.projectId}/revisions`, {
             baseRevisionId: base?.id ?? null, gitBaseSha: base?.gitBaseSha ?? String(await hubGit(this.cwd, ["rev-parse", "HEAD"])).trim(), message, changes
         });
-        await this.updateBinding(() => ({ lastRevisionId: revision.id }));
+        try {
+            await this.updateBinding(() => ({ lastRevisionId: revision.id }));
+        }
+        catch (error) {
+            // The revision exists on the Hub whatever happens here, so it is not lost and not posted twice: it is kept
+            // beside the binding, and the next submit is compared with it.
+            if (!(error instanceof FileLockBusyError || error instanceof FileLockLostError)) throw error;
+            await this.rememberRevisions({ lastRevisionId: revision.id });
+        }
         return revision;
     }
     async fetchDelivery(deliveryId: string): Promise<{
@@ -631,6 +711,9 @@ export class HubConnector {
         }
         const gitPath = String(await hubGit(this.cwd, ["rev-parse", "--git-path", "hub-checkpoints"])).trim();
         const checkpoint = join(resolve(this.cwd, gitPath), randomUUID());
+        // The binding lock is taken before the first file is touched and held until the applied revision is recorded:
+        // a binding another process holds refuses the pull here, with the checkout as it was, not after every file is written.
+        return this.lockedBinding(async lock => {
         await mkdir(checkpoint, { recursive: true, mode: 0o700 });
         const journal = {
             status: "prepared", revisionId: target, files: current.filter(f => changes.some(c => c.path === f.path)), changes
@@ -648,7 +731,15 @@ export class HubConnector {
                 }
             }
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "applied" });
-            await this.updateBinding(() => ({ lastAppliedRevisionId: target }));
+            try {
+                await this.changeBinding(lock, () => ({ lastAppliedRevisionId: target }));
+            }
+            catch (error) {
+                // Every file is applied. A lock lost while this process was paused refuses the binding write, not the pull:
+                // the applied revision is kept beside the binding instead of being reported as a half-applied pull.
+                if (!(error instanceof FileLockLostError)) throw error;
+                await this.rememberRevisions({ lastAppliedRevisionId: target });
+            }
         }
         catch (error) {
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "partial-apply-recovery-required" });
@@ -657,5 +748,6 @@ export class HubConnector {
         return {
             revisionId: target, changes, applied: true, checkpoint
         };
+        });
     }
 }

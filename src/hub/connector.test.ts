@@ -450,7 +450,7 @@ test("import refuses a symlink, an escaping root and an oversized document under
         await expect(hub.connector.importDocuments()).rejects.toThrow("Import symlinks are unsupported: .metaproject/memory/lessons/shared");
         await rm(linkedDirectory);
         await hub.write(".metaproject/rules/big.mdc", "x".repeat(1024 * 1024 + 1));
-        await expect(hub.connector.importDocuments()).rejects.toThrow("Document exceeds 1 MiB");
+        await expect(hub.connector.importDocuments()).rejects.toThrow("Document exceeds 1 MiB: .metaproject/rules/big.mdc");
         expect(hub.state.requests).toBe(before);
         expect(await hub.documents()).toEqual([]);
     } finally { await hub.close(); }

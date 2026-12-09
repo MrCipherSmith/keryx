@@ -91,10 +91,18 @@ export type LiveShellDelivery = {
   status: "pending" | "applied" | "rejected" | "unconfirmed";
   output?: string;
 };
+/** Why a reader may not control a live shell from the Hub. */
+export type LiveShellControlRefusalCode = "session-author-required" | "machine-pairing-required" | "session-author-unknown" | "session-author-mismatch";
+export type LiveShellControl = { allowed: true } | { allowed: false; reason: LiveShellControlRefusalCode };
 export type LiveShellDetail = {
   shell: LiveShellSummary;
   messages: LiveShellMessage[];
   controllerHeld: boolean;
+  /**
+   * May the reader control this shell from the Hub, and if not, why: the code the Hub would answer a claim with.
+   * Filled by the Hub on every read; absent from a Hub older than this field.
+   */
+  control?: LiveShellControl;
   delivery: LiveShellDelivery | null;
   context?: LiveShellContext;
   preview?: string;

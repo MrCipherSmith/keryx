@@ -13,6 +13,7 @@ import { fail, HubFailure, hubMutate, hubRead, object, returnLegacyFlow, sha256,
 import { deliverRevision, inspectGitPublication } from "./git-delivery";
 import { openHubStore } from "./store";
 import { webAssets } from "./web";
+import { hasProjectAccess } from "./session-sync/authorization";
 import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREFIX, SESSION_SYNC_LIMIT_ENV, type SessionSyncLimits } from "./session-sync/contract";
 import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
 import { createHubPush, isPresenceSeconds, PUSH_PRESENCE_SECONDS_RULE, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
@@ -105,11 +106,13 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     store.personalTokens.recordUse(stored, now());
     return stored.projectIds ? { ...person, projectIds: [...stored.projectIds] } : person;
   }
-  function accessPrincipal(identity: VerifiedAccessIdentity): Principal {
+  /** One reading of the roles file. */
+  function accessRoles(): ReturnType<typeof readAccessRoles> {
     if (!config.cloudflareAccess) fail(401, "unauthorized", "Authentication required");
-    let roles;
-    try { roles = readAccessRoles(config.cloudflareAccess.rolesFile); }
+    try { return readAccessRoles(config.cloudflareAccess.rolesFile); }
     catch { fail(503, "access-unavailable", "Cloudflare Access role mapping is unavailable"); }
+  }
+  function accessPrincipal(identity: VerifiedAccessIdentity, roles = accessRoles()): Principal {
     const role = roles.get(identity.email);
     if (!role) fail(403, "access-denied", "Your Cloudflare identity is not authorized for Hub");
     return { id: `cloudflare:${sha256(JSON.stringify([identity.issuer, identity.subject]))}`, kind: "human", role, email: identity.email, issuer: identity.issuer, subject: identity.subject };
@@ -143,12 +146,20 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '', sessionKey(request) ?? '',
   ];
   const push = createHubPush({ keys: store.push.keys, subscriptions: store.push.subscriptions, config: resolvePushConfig(config.push), publicOrigin: config.publicOrigin, dependencies: config.pushDependencies, authenticate, serialized, readJson, respond: json, now,
-    // A push goes to whoever may control the session now: the role is read again for every trigger, as for a personal token.
-    principal: (owner) => accessPrincipal({ issuer: owner.issuer, subject: owner.subject, email: owner.email, expiresAt: Number.MAX_SAFE_INTEGER }),
-    canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && (!actor.projectIds || actor.projectIds.includes(projectId)) });
+    // A push goes to whoever may control the session now: the roles file is read again for every trigger, as for a personal
+    // token, and once per trigger, not once per person. A file that cannot be read fails every lookup of that trigger.
+    principals: () => {
+      let roles: ReturnType<typeof readAccessRoles> | undefined, failure: unknown;
+      try { roles = accessRoles(); } catch (error) { failure = error; }
+      return (owner) => {
+        if (!roles) throw failure;
+        return accessPrincipal({ issuer: owner.issuer, subject: owner.subject, email: owner.email, expiresAt: Number.MAX_SAFE_INTEGER }, roles);
+      };
+    },
+    canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && hasProjectAccess(actor, projectId) });
   const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,
     observers: { now,
-      liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }), localActivity: (event) => push.locallyActive(event.shellId) },
+      liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }, event.onlyFor), localActivity: (event) => push.locallyActive(event.shellId), throttled: () => push.throttled() },
       sessionTransition: (event) => push.trigger({ type: event.type, kind: "session", projectId: event.projectId, id: event.sessionId }) },
     workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
     transportAllowed(request) { const origin = new URL(config.publicOrigin ?? request.url); return origin.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(origin.hostname); },
@@ -170,9 +181,17 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     protectedValues, authenticate, checkOrigin, serialized, now });
   const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config), stopped: () => closed });
   syncedSessions.sweepRetentionAtStart();
-  const retentionTimer = setInterval(() => {
-    if (!closed) void syncedSessions.sweepRetention().catch((error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"));
-  }, 60 * 60 * 1000);
+  /** The retention sweeps that are running; `settle` waits for them. */
+  const sweeps = new Set<Promise<void>>();
+  /** One retention sweep without waiting for it; it also deletes the session lines that wait to be purged. */
+  const sweepSyncedSessions = (): void => {
+    if (closed) return;
+    const sweep: Promise<void> = syncedSessions.sweepRetention()
+      .then(() => undefined, (error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => sweeps.delete(sweep));
+    sweeps.add(sweep);
+  };
+  const retentionTimer = setInterval(sweepSyncedSessions, 60 * 60 * 1000);
   retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
@@ -384,7 +403,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       if (isProjectDeletion) {
         if (currentIdentity.actor.kind !== "human" || currentIdentity.actor.role !== "operator" || currentIdentity.actor.readOnly)
           fail(403, "operator-required", "Project deletion requires an operator");
-        return store.writeTransaction(state => {
+        const deleted = store.writeTransaction(state => {
           const replay = state.replays[replayKey];
           if (replay) {
             if (replay.digest !== bodyDigest) fail(409, "idempotency-conflict", "Idempotency key was already used for another payload");
@@ -408,6 +427,9 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
           state.replays[replayKey] = { digest: bodyDigest, body: result, status: 200 };
           return json(result);
         });
+        // The delete removes a bounded number of session lines in its transaction; the rest must not wait for the hourly sweep.
+        if (store.sessionSync.hasPendingPurge()) sweepSyncedSessions();
+        return deleted;
       }
       const state = store.load(); const replay = state.replays[replayKey];
       if (replay) { if (replay.digest !== bodyDigest) fail(409, "idempotency-conflict", "Idempotency key was already used for another payload"); return json(replay.body, replay.status); }
@@ -429,7 +451,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     websocket: remote.websocket,
     closeTransports() { remote.close(); },
     transportsClosed() { return remote.transportsClosed(); },
-    async settle() { await mutationQueue.settle(); await deliveries.settle(); await push.settle(); await mutationQueue.settle(); },
+    async settle() { await mutationQueue.settle(); await deliveries.settle(); await push.settle(); await Promise.all(sweeps); await mutationQueue.settle(); },
     close() { if (!closed) { closed = true; clearInterval(retentionTimer); push.stop(); mutationQueue.close(); work.close(); remote.close(); store.close(); } },
     push,
   };

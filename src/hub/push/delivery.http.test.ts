@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createSyncHarness, type SyncHarness } from "../session-sync/hub-harness.test-support";
 import { PUSH_QUEUE_MAX, PUSH_REQUEST_TIMEOUT_MS, pushSubscriptionPath, type PushNotice } from "./contract";
+import { PUSH_HOST_CONCURRENCY } from "./sender";
 import { decryptJson, fakeSubscription, listDevices, localReceiver, recordingFetch, registerDevice, type PushFetchStub } from "./push-receiver.test-support";
 
 let h: SyncHarness;
@@ -142,7 +143,7 @@ test("a push service call that throws at once does not reach the caller", async 
   expect(await listDevices(h, person)).toHaveLength(1);
 });
 
-test("at most 10 requests to push services are in flight at once", async () => {
+test("one push service gets a bounded share of the requests in flight", async () => {
   const releases: (() => void)[] = [];
   let inFlight = 0;
   let most = 0;
@@ -159,18 +160,18 @@ test("at most 10 requests to push services are in flight at once", async () => {
   for (let index = 0; index < 13; index += 1) await registerDevice(h, person);
   h.app.push!.notify({ ownerIds: [person.principalId], notice });
   for (let turn = 0; turn < 5; turn += 1) await tick();
-  // Thirteen messages and every request held open: ten have started and three wait.
-  expect(inFlight).toBe(10);
-  expect(started).toBe(10);
+  // Thirteen messages for one push service and every request held open: the service's share has started, the rest wait.
+  expect(inFlight).toBe(PUSH_HOST_CONCURRENCY);
+  expect(started).toBe(PUSH_HOST_CONCURRENCY);
 
-  // Each answer lets one waiting message start, and never more than ten are open.
+  // Each answer lets one waiting message start, and never more than the share are open.
   releases.shift()!();
   for (let turn = 0; turn < 5; turn += 1) await tick();
-  expect(inFlight).toBe(10);
-  expect(started).toBe(11);
+  expect(inFlight).toBe(PUSH_HOST_CONCURRENCY);
+  expect(started).toBe(PUSH_HOST_CONCURRENCY + 1);
   while (releases.length > 0) { releases.shift()!(); await tick(); }
   await h.app.push!.settle();
-  expect(most).toBe(10);
+  expect(most).toBe(PUSH_HOST_CONCURRENCY);
   expect(h.app.push!.counters()).toMatchObject({ delivered: 13, failed: 0, dropped: 0 });
 });
 

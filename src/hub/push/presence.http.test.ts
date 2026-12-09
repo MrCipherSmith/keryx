@@ -37,10 +37,16 @@ async function askingShell(): Promise<SharedShell & { ask(): Promise<void> }> {
   return { ...shell, ask: async () => { await phase("waiting-input"); await phase("working"); } };
 }
 
+/**
+ * What an operator who is not the author of the shell receives out of `types`: a push that asks for an action
+ * (an approval or a question waiting) goes to the author alone, the rest goes to every operator of the project.
+ */
+const informed = (types: string[]): string[] => types.filter((type) => type !== "approval-waiting" && type !== "question-waiting");
+
 beforeEach(() => { service = recordingFetch(); });
 afterEach(async () => { await hub?.close(); });
 
-test("a person who reported presence in a session inside the window gets no push for it, another operator still does, and after the window the person gets it again", async () => {
+test("a person who reported presence in a session inside the window gets no push for it, and after the window the person gets it again", async () => {
   await open();
   const mine = await device(hub, hub.owner);
   const theirs = await device(hub, await other());
@@ -49,22 +55,23 @@ test("a person who reported presence in a session inside the window gets no push
   await present(hub.owner, shell);
   await shell.ask();
   expect(await types(shell, mine)).toEqual([]);
-  expect(await types(shell, theirs)).toEqual(["question-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["question-waiting"]));
 
   await elapse(hub, WINDOW_MS - 1, [shell]);
   await shell.ask();
   expect(await types(shell, mine)).toEqual([]);
-  expect(await types(shell, theirs)).toEqual(["question-waiting", "question-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["question-waiting", "question-waiting"]));
 
   await elapse(hub, 1, [shell]);
   await shell.ask();
   expect(await types(shell, mine)).toEqual(["question-waiting"]);
-  expect(await types(shell, theirs)).toEqual(["question-waiting", "question-waiting", "question-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["question-waiting", "question-waiting", "question-waiting"]));
 });
 
 test("a repeated presence report moves the window forward", async () => {
   await open();
   const mine = await device(hub, hub.owner);
+  const theirs = await device(hub, await other());
   const shell = await askingShell();
   await present(hub.owner, shell);
   await elapse(hub, WINDOW_MS - 1, [shell]);
@@ -72,6 +79,12 @@ test("a repeated presence report moves the window forward", async () => {
   await elapse(hub, WINDOW_MS - 1, [shell]);
   await shell.ask();
   expect(await types(shell, mine)).toEqual([]);
+  // A question asks its author alone, so the other operator holds nothing either way.
+  expect(await types(shell, theirs)).toEqual(informed(["question-waiting"]));
+  // The question was held back and not lost: asked again once the window has passed, it arrives.
+  await elapse(hub, WINDOW_MS, [shell]);
+  await shell.ask();
+  expect(await types(shell, mine)).toEqual(["question-waiting"]);
 });
 
 test("presence in one session does not suppress a push for another, nor for a session of the other kind with the same id", async () => {
@@ -101,17 +114,20 @@ test("a turn started at the terminal suppresses pushes for that shell for everyo
   await shell.update({ ...turn, context: { phase: "waiting-input" } });
   await elapse(hub, WINDOW_MS - 1, [shell, elsewhere]);
   await shell.update({ busy: false });
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual([]);
+  expect(await types(shell, mine)).toEqual([]);
+  expect(await types(shell, theirs)).toEqual(informed([]));
   // Another shell is not silenced by it.
   await elsewhere.ask();
-  for (const target of [mine, theirs]) expect(await types(elsewhere, target)).toEqual(["question-waiting"]);
+  expect(await types(elsewhere, mine)).toEqual(["question-waiting"]);
+  expect(await types(elsewhere, theirs)).toEqual(informed(["question-waiting"]));
 
   // The next turn is started at the terminal too; once the window has passed since then, its end is announced.
   await elapse(hub, 1, [shell]);
   await shell.update(busyTurn());
   await elapse(hub, WINDOW_MS, [shell]);
   await shell.update({ busy: false });
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["turn-finished"]);
+  expect(await types(shell, mine)).toEqual(["turn-finished"]);
+  expect(await types(shell, theirs)).toEqual(informed(["turn-finished"]));
 });
 
 test("a turn started by a message sent through the Hub does not count as activity at the terminal", async () => {
@@ -127,7 +143,7 @@ test("a turn started by a message sent through the Hub does not count as activit
 
   await shell.update({ ...busyTurn(), ack: { id: sent.operationId, status: "applied" } });
   await shell.update({ busy: false });
-  expect(await types(shell, theirs)).toEqual(["turn-finished"]);
+  expect(await types(shell, theirs)).toEqual(informed(["turn-finished"]));
 });
 
 test("an approval answered at the terminal suppresses pushes for that shell for everyone inside the window", async () => {
@@ -137,7 +153,8 @@ test("an approval answered at the terminal suppresses pushes for that shell for 
   const shell = await shareShell(hub);
   const turn = busyTurn();
   await shell.update({ ...turn, context: { phase: "waiting-input", approval: plantedApproval() } });
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting"]);
+  expect(await types(shell, mine)).toEqual(["approval-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting"]));
 
   // The approval is gone and no answer went through the Hub: it was answered at the terminal.
   await shell.update({ ...turn, context: { phase: "working" } });
@@ -145,13 +162,15 @@ test("an approval answered at the terminal suppresses pushes for that shell for 
   await elapse(hub, WINDOW_MS - 1, [shell]);
   await shell.update({ ...turn, context: { phase: "working" } });
   await shell.update({ ...turn, context: { phase: "waiting-input" } });
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting"]);
+  expect(await types(shell, mine)).toEqual(["approval-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting"]));
 
   // The held question is answered before the window ends: one still waiting then would be announced (live-shell-inference.http.test.ts).
   await shell.update({ ...turn, context: { phase: "working" } });
   await elapse(hub, 1, [shell]);
   await shell.update({ ...turn, context: { phase: "waiting-input" } });
-  for (const target of [mine, theirs]) expect(await types(shell, target)).toEqual(["approval-waiting", "question-waiting"]);
+  expect(await types(shell, mine)).toEqual(["approval-waiting", "question-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting", "question-waiting"]));
 });
 
 test("an approval answered through the Hub does not count as activity at the terminal", async () => {
@@ -169,7 +188,7 @@ test("an approval answered through the Hub does not count as activity at the ter
 
   await shell.update({ ...turn, context: { phase: "working" }, ack: { id: answer.operationId, status: "applied" } });
   await shell.update({ busy: false });
-  expect(await types(shell, theirs)).toEqual(["approval-waiting", "turn-finished"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting", "turn-finished"]));
 });
 
 test("a stop sent through the Hub during a pending approval does not count as activity at the terminal", async () => {
@@ -188,7 +207,7 @@ test("a stop sent through the Hub during a pending approval does not count as ac
   // The approval disappears with the turn stopped from the Hub, not answered at the terminal.
   await shell.update({ ...turn, context: { phase: "working" }, ack: { id: stop.operationId, status: "applied" } });
   await shell.update({ busy: false });
-  expect(await types(shell, theirs)).toEqual(["approval-waiting", "turn-finished"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting", "turn-finished"]));
 });
 
 test("a stop at the terminal during a pending approval suppresses pushes for that shell", async () => {
@@ -199,7 +218,7 @@ test("a stop at the terminal during a pending approval suppresses pushes for tha
   await shell.update({ ...turn, context: { phase: "waiting-input", approval: plantedApproval() } });
   // Nothing went through the Hub: the approval is gone and the turn ended in front of somebody.
   await shell.update({ busy: false });
-  expect(await types(shell, theirs)).toEqual(["approval-waiting"]);
+  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting"]));
 });
 
 test("a window of 0 turns suppression off: neither presence nor activity at the terminal holds a push back", async () => {
@@ -235,7 +254,7 @@ test("presence is for a per-person browser session only", async () => {
   const foreign = await hub.h.call(pushPresencePath(), "POST", { ...hub.owner.headers, Origin: "https://elsewhere.example" }, body);
   expect(foreign.status).toBe(403);
   expect(await errorCode(foreign)).toBe("origin-denied");
-  // A reviewer may open the project, so the report is taken; it earns no push either way.
+  // A reviewer may open the project, so the report is taken. That a reviewer gets no push is pinned in notifier.test.ts.
   const reviewer = await hub.signIn({ sub: "reviewer", email: "reviewer@example.com" });
   expect((await report(reviewer, body)).status).toBe(200);
 });
@@ -289,13 +308,18 @@ function rowCounts(dataDir: string): Record<string, number> {
 test("fifty presence reports with distinct idempotency keys store nothing", async () => {
   await open();
   const mine = await device(hub, hub.owner);
+  const theirs = await device(hub, await other());
   const shell = await askingShell();
   const before = rowCounts(hub.dataDir);
   const bytesBefore = hub.h.databaseBytes().length;
   for (let index = 0; index < 50; index += 1) await present(hub.owner, shell);
   expect(rowCounts(hub.dataDir)).toEqual(before);
   expect(hub.h.databaseBytes().length).toBe(bytesBefore);
-  // The reports were taken all the same.
+  // The reports were taken all the same: the question does not reach the person who is present, and does once the window has passed.
   await shell.ask();
   expect(await types(shell, mine)).toEqual([]);
+  expect(await types(shell, theirs)).toEqual(informed(["question-waiting"]));
+  await elapse(hub, WINDOW_MS, [shell]);
+  await shell.ask();
+  expect(await types(shell, mine)).toEqual(["question-waiting"]);
 });

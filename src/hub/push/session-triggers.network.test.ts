@@ -90,8 +90,12 @@ test("an approval request that arrives already expired is not waiting and gives 
   const mine = await device(hub, hub.owner);
   const run = await startedTurn(hub);
   await run.running();
-  await run.runEvent(4, approvalRequest(randomUUID(), -1000));
+  // The event is taken and applied; it is the expiry, not a refusal, that keeps it from being a wait.
+  expect((await run.runEvent(4, approvalRequest(randomUUID(), -1000))).payload).toMatchObject({ localSeq: 4 });
   expect(await types(run.sessionId, mine)).toEqual([]);
+  // The same path with a request that has not expired does announce it.
+  expect((await run.runEvent(5, approvalRequest(randomUUID()))).payload).toMatchObject({ localSeq: 5 });
+  expect(await types(run.sessionId, mine)).toEqual(["approval-waiting"]);
 });
 
 test("a run the Hub itself ends as rejected gives no push", async () => {
