@@ -207,7 +207,7 @@ describe("two people on one project (AC5)", () => {
     const seen = listJson(await asGuest(sessionsListHubCommand, wsB, ["--hub", "--json"]));
     const row = seen.sessions.find((entry) => entry.id === hubId);
     expect(row).toMatchObject({ title: "alpha-secret-title", visibility: "project", machineLabel: "owner-laptop", fromThisInstallation: false, ownerId: w.person.principalId });
-    expect(String(row?.ownerLabel).length).toBeGreaterThan(0);
+    expect(row).toMatchObject({ ownerLabel: expect.stringMatching(/\S/) });
     const pulled = await asGuest(sessionsPullCommand, wsB, [hubId]);
     expect(pulled.code).toBe(0);
     const [restored] = localSessionsOf(wsB);
@@ -645,7 +645,7 @@ describe("forget and an upload of the same session", () => {
 
     // What the command told the person is what the disk says once the upload has returned.
     const stopAfterUpload = readSessionSyncState(local.dir)?.stopped?.code;
-    expect(stopAfterUpload).toBe(raced!.code === 0 ? "session-deleted" : undefined);
+    expect(stopAfterUpload).toBeUndefined();
     // It refused, in words and under --json, and asked the Hub to delete nothing.
     expect(raced!.code).toBe(1);
     expect(raced!.err).toHaveLength(1);

@@ -398,7 +398,8 @@ describe("keryx sessions sync: what it sends", () => {
       expect(lineOf(all, external)).toContain("not sent (external-agent)");
       expect(lineOf(all, interactive)).toContain("(appended)");
       expect(queued(ws)).toEqual([]);
-      expect(await hubSessionIds(w)).not.toContain(unattended.id);
+      // The Hub mints its own ids, so a listing cannot name the local one; the local id travels in the request body.
+      expect(all.wire.mutations().every((exchange) => JSON.stringify(exchange.body).includes(unattended.id) === false)).toBe(true);
       expect(all.wire.sent("synced-sessions").length + all.wire.sent("append").length).toBeGreaterThan(0);
       expect(all.wire.mutations().every((exchange) => JSON.stringify(exchange.body).includes(external.id) === false)).toBe(true);
     }

@@ -12,6 +12,7 @@
 // names. This file prints that variable's NAME and never its value.
 
 import { rejectUnknownFlags } from "../lib/args";
+import { sessionTurnOpen } from "../lib/session-turn-mark";
 import { terminalSafe } from "../lib/terminal-safe";
 import { findSession, listSessions, resolveProjectRoot, sessionDir, shortSessionId } from "../session";
 import { listOutboxEntries, readOutboxEntry } from "../session/sync/outbox";
@@ -42,6 +43,15 @@ export interface SessionsSyncDeps extends SessionSyncUploadOverrides {
 const ACCEPTED_FLAGS = ["--json"] as const;
 const USAGE = "Usage: keryx sessions sync [<id>] [--json]";
 const TURN_ON = "Turn it on for this checkout with `keryx hub session-sync manual` or `keryx hub session-sync auto`.";
+
+/**
+ * The answer for a session a shell has mid-turn: its files end inside a turn, and a mid-turn checkpoint is never
+ * uploaded. It is the uploader's own "not now" outcome, so nothing counts it as an attempt and a queued entry stays.
+ */
+const TURN_RUNNING: SessionSyncOutcome = {
+  kind: "failed", code: "busy", retryable: true,
+  message: "A turn of this session is running. Its history is sent when the turn has completed.",
+};
 
 type Refusal = { code: "not-connected" | "binding-unreadable" | "sync-off" | "unknown-session"; message: string };
 
@@ -222,7 +232,9 @@ export async function sessionsSyncCommand(args: readonly string[], deps: Session
   let unanswered = 0;
   // One after another: each upload takes the session's lock and the Hub's answer decides the next request.
   for (const target of targets) {
-    const { outcome } = await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {});
+    const outcome = sessionTurnOpen(target.sessionDir)
+      ? TURN_RUNNING
+      : (await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {})).outcome;
     results.push({ target, outcome, queued: readOutboxEntry(target.sessionDir, upload.dataDir) !== undefined });
     // The rest of the queue would wait on the same Hub or meet the same block, and each failure would count against its entry.
     const signal = hubSignal(outcome);

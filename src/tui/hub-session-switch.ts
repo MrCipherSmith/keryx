@@ -16,6 +16,7 @@
 //
 // The switch's signal ends the wait for the list and the restore. After it,
 // nothing is printed and the composer is not touched: the shell may be gone.
+// The list's wait also ends when the switcher closes, whatever closed it.
 //
 // The shell passes in everything that draws or reads a key.
 
@@ -45,8 +46,6 @@ export interface ChooseSessionWithHubInput {
   focusComposer: () => void;
   /** Prints text into the transcript. The text ends its own lines. */
   notify: (text: string) => void;
-  /** The longest the Hub's list is waited for; the picker's own bound when not given. */
-  waitMs?: number;
   /**
    * The signal that ends the wait for the Hub's list; the picker's own timer when not given. A test passes one it
    * fires itself, or never fires. The bound of a restore's requests is `checkout.timeoutSignal`.
@@ -65,23 +64,33 @@ export async function chooseSessionWithHub(input: ChooseSessionWithHubInput): Pr
   // Read through a function each time: the signal changes while the switcher and the restore are awaited.
   const stopped = (): boolean => signal?.aborted === true;
   let group: HubPickerGroup | undefined;
+  // The listing has its own stop, so it ends with the switcher and not only with the switch: nobody reads a group
+  // that arrives after the switcher closed, and its answer would cost a scan of the local sessions.
+  const listing = new AbortController();
   // Never rejects: a Hub that cannot be listed is a group with the reason.
   const loading = loadHubPickerGroup({
     ...input.checkout,
-    ...(signal !== undefined ? { signal } : {}),
-    ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}),
+    signal: signal !== undefined ? AbortSignal.any([signal, listing.signal]) : listing.signal,
     ...(input.waitSignal !== undefined ? { waitSignal: input.waitSignal } : {}),
   }).then((loaded) => {
     group = loaded;
     return loaded;
   });
 
-  const picked = pickedSession(await input.openSwitcher(loading));
+  let picked: ReturnType<typeof pickedSession>;
+  // What had arrived while the switcher was open; read before the stop, which makes a late group a cancelled one.
+  let arrived: HubPickerGroup | undefined;
+  try {
+    picked = pickedSession(await input.openSwitcher(loading));
+    arrived = group;
+  } finally {
+    listing.abort();
+  }
   if (stopped()) return undefined;
   input.focusComposer();
   if (picked.kind === "none") {
     // A switcher that held no session to choose showed why; the transcript keeps that once it is closed.
-    const nothingToPick = group === undefined ? undefined : emptySessionPickerNotice(input.localCount, group);
+    const nothingToPick = arrived === undefined ? undefined : emptySessionPickerNotice(input.localCount, arrived);
     if (nothingToPick !== undefined) input.notify(nothingToPick);
     return undefined;
   }

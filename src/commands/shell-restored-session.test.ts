@@ -107,6 +107,7 @@ const port = (): MetaprojectPort => ({
 interface LoopOptions {
   resumeId?: string;
   controlNonce?: string;
+  tools?: unknown[];
 }
 
 /** Drives the real agent loop; a line may be worked out from what was printed so far. */
@@ -119,7 +120,7 @@ async function agentRepl(typed: Typed[], provider: ProviderPort, options: LoopOp
     lines,
     { printPrompt: () => {}, safeBoundary: undefined, write: (text) => { out.push(text); } },
     {
-      providerId: "scripted", modelId: "m", systemInstruction: "sys", provider, tools: [], idSeq: () => randomUUID(),
+      providerId: "scripted", modelId: "m", systemInstruction: "sys", provider, tools: options.tools ?? [], idSeq: () => randomUUID(),
       ...(options.controlNonce !== undefined ? { controlNonce: options.controlNonce } : {}),
     } as unknown as AgentDeps,
     port(),
@@ -301,6 +302,58 @@ describe("the origin note of a restored session", () => {
     const record = sent.find((message) => message.content.includes("FORGED-LABEL"));
     expect(record?.content.includes(nonce)).toBe(false);
   });
+
+  // Owner decision of 2026-12-09: a rewind to the first turn of a restored session keeps the note. It is given
+  // once, so a rewind that cut it away would leave every later turn without it.
+  test("agent mode: /rewind to the first turn cuts the person's message and keeps the note", async () => {
+    const id = storedAsRestored("rewound to its first turn", turns(4, "restored line"), hostile());
+    const requests: NormalizedRequest[] = [];
+    let round = 0;
+    // The first turn calls a tool that writes, which is what makes the shell record a rewind point for it.
+    const provider: ProviderPort = {
+      describe: () => ({ ...DESCRIPTION, capabilities: { ...DESCRIPTION.capabilities, toolCalls: true } }),
+      stream: (request, opts) => {
+        requests.push({ ...request, messages: request.messages.map((message) => ({ ...message })) });
+        const events: Partial<NormalizedEvent>[] = round++ === 0
+          ? [{ kind: "tool_call_start", toolCallId: "c1", toolName: "writer" }, { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ value: "x" }) }, { kind: "model_end" }]
+          : [{ kind: "text_delta", text: "an answer" }, { kind: "model_end" }];
+        return (async function* (): AsyncGenerator<NormalizedEvent> {
+          let sequence = 0;
+          for (const event of events) yield { sequence: sequence++, attemptId: opts.attemptId, ...event } as NormalizedEvent;
+        })();
+      },
+    };
+    const writer = {
+      definition: {
+        name: "writer", description: "writes", risk: "write",
+        inputSchema: { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false },
+      },
+      invoke: async () => ({ output: "ok", isError: false }),
+    };
+
+    const output = await agentRepl(
+      ["first question", "y", "/rewind 1 history", "/rewind confirm", "second question", "/exit"],
+      provider,
+      { resumeId: id, controlNonce: generateControlNonce(), tools: [writer] },
+    );
+
+    // The rewind was applied: the first turn's message is gone from what the second turn was sent.
+    expect(output).toContain("/rewind confirm");
+    const second = requests.at(-1)?.messages ?? [];
+    expect(second.at(-1)?.content).toBe("second question");
+    expect(second.filter((message) => message.content === "first question")).toEqual([]);
+    // The note is still there, once, right before the person's message: the record, then the shell's own line.
+    const marker = statedMarker(requests.at(-1));
+    expect(second.filter((message) => message.content.includes(NOTE_OPENING))).toHaveLength(1);
+    expect(second.filter((message) => message.content.includes(LABEL))).toHaveLength(1);
+    expect(second.at(-2)?.content.startsWith(marker)).toBe(true);
+    expect(second.at(-2)?.content).toContain(NOTE_OPENING);
+    expect(second.at(-3)?.content.split("\n")[0]).toContain("Team Hub record");
+    // The stored session agrees: the four restored lines, the note, the second turn.
+    const archive = loadArchive(cwd, id);
+    expect(archive.filter((line) => line.content.includes(NOTE_OPENING))).toHaveLength(1);
+    expect(archive.slice(-4).map((line) => line.content)).toEqual([...second.slice(-3).map((line) => line.content), "an answer"]);
+  }, 60_000);
 
   test("chat mode: the same two lines, the Hub values in the record line only", async () => {
     const id = storedAsRestored("origin note chat", turns(4, "restored line"), hostile());

@@ -3,6 +3,11 @@
 // run a turn through, and it is where the note is added. Each test drives it over a restored
 // session written by the session store, with the session directory handed over the two ways the
 // hosts do it: a slate ref (the shells) and `planDir` (the agent server's shell profile).
+//
+// What is pinned here is that the note is added in a turn, once, with the machine label and both paths.
+// The git comparison line of the note is proven in src/session/sync/restore-note.test.ts, with a
+// collector the test controls; these turns run the real collector against a temp directory and assert
+// nothing about what it found.
 
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";

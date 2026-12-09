@@ -55,6 +55,8 @@ import { executeReasoningCommand } from "../session/commands/reasoning";
 // whenever there is no TTY, the package is absent, or the renderer fails to init.
 import { describeAutomaticReviewMode } from "../commands/automatic-review";
 import type { AgentDeps, AgentIO } from "../commands/agent";
+import { beginRewindableTurn } from "../commands/rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import {
   agentContextWindow,
   describeReasoningEffortSource,
@@ -4218,6 +4220,8 @@ export type PickModelOptions = {
 // that file's header) — imported at the top of this file now, alongside the
 // rest of this module's imports.
 
+// The session switcher's rows. Its list is `mountSessionSwitcherList` in
+// `./session-switcher-list`, a copy of the shared filter list with the session-row rules.
 interface SessionPickerOption {
   value: string;
   label: string;
@@ -7483,6 +7487,8 @@ export async function launchTuiAgentShell(opts: {
     let liveSession!: SessionHandle;
     // Session sync notices for the open session. Subscribed once the shell takes input; until then a switch has nothing to refresh.
     const sessionSyncNotices = sessionSyncNoticesSlot();
+    // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+    const turnMark = sessionTurnMarker();
     let history: NormalizedMessage[] = [];
     let archive: NormalizedMessage[] = [];
     const nativeHistory = (): readonly NormalizedMessage[] => archive.length > 0 ? archive : history;
@@ -7627,7 +7633,9 @@ export async function launchTuiAgentShell(opts: {
       history = opened.history;
       archive = opened.archive.length > 0 ? [...opened.archive] : [...opened.history];
       // A history that enters this running shell may carry the shell's own control nonce (it leaves the
-      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model.
+      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model. A scrubbed
+      // line differs from the stored one: the next checkpoint rewrites it, and a synced session is then sent
+      // whole again (a replace upload). That is the price of never storing a line the shell would trust.
       history = scrubControlNonceFromHistory(history, deps.controlNonce);
       archive = scrubControlNonceFromHistory(archive, deps.controlNonce);
       nextArchiveIndex = history.length;
@@ -11459,6 +11467,18 @@ export async function launchTuiAgentShell(opts: {
         // below falls back to `"default"` itself when this is `undefined`
         // (routing off, not an operator turn, or every stage refused).
         const turnCategory: RoutingCategory | undefined = routingOutcome?.category;
+        // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first
+        // turn keeps the note. The note is asked for with the origin and the session the turn below is given. A
+        // turn that was stopped already is not run, so it gets neither.
+        if (!turnSignal.aborted) {
+          await beginRewindableTurn({
+            io, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: line,
+            turn: {
+              ...(agentShaped ? { origin: "agent-message" as const } : origin === "operator" ? {} : { origin }),
+              ...(slateSession !== undefined ? { slateSession } : {}),
+            },
+          });
+        }
         // flow 329: starts collecting THIS turn's tool calls/final text fresh —
         // must run before `runAgentTurn` so no early tool call is missed.
         if (!foregroundOperation.accepts(operation)) {
@@ -11470,8 +11490,7 @@ export async function launchTuiAgentShell(opts: {
           if (foregroundOperation.accepts(operation)) onContextCompaction(result);
         } };
         guardCollector.reset(line);
-        syncArchive();
-        rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: line });
+        if (!turnSignal.aborted) turnMark.open(liveSession.dir);
         const foregroundIo = createForegroundAgentIoFacade(foregroundOperation, operation, io, telegramTurn ? telegramTurnIo : fromHub ? hubTurnIo : {});
         const onToolCall = foregroundIo.onToolCall;
         foregroundIo.onToolCall = (name, input) => {
@@ -11516,13 +11535,17 @@ export async function launchTuiAgentShell(opts: {
         turnUsageSlot.clear(turnUsageSink);
         const accepted = settleForegroundOperation(foregroundOperation, operation);
         if (!accepted) {
+          turnMark.close();
           if (!foregroundOperation.isDisposed) stopBusy();
           return;
         }
         // Flow 376: the reply of a Telegram-originated turn goes back to the topic
         // (a no-op for any other turn). Cancelled and failed turns say so there.
         void remoteQueue.turnSettled({ failed: turnFailed, aborted: turnSignal.aborted });
-        if (foregroundOperation.isDisposed) return;
+        if (foregroundOperation.isDisposed) {
+          turnMark.close();
+          return;
+        }
         refreshRewindSidebar();
         const worked = formatDuration(Date.now() - startedAt);
         stopBusy();
@@ -11592,6 +11615,8 @@ export async function launchTuiAgentShell(opts: {
         } catch {
           // best-effort persist
         }
+        // The settled turn is on disk: from here its files may be copied.
+        turnMark.close();
         if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "turn-completed", handle: liveSession, surface: "shell-tui", interactive: true });
         transcript.add(
           new otui.TextRenderable(r, { id: `w${uid++}`, content: otui.t`${dimChunk(otui, `worked for ${worked}`)}`, marginTop: 1 }),

@@ -231,6 +231,8 @@ import {
   runAgentTurn,
   scrubControlNonceFromHistory,
 } from "./agent";
+import { beginRewindableTurn } from "./rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { buildShellHookRuntime, type ShellHookContext } from "./agent-hooks";
 import type { HookRuntime } from "../harness/hooks";
 import { type DetectedProvider, detectProviders, pickAgentMode, pickProviderModel } from "./select";
@@ -1006,6 +1008,21 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     }
   };
   let saveFailureShown = false;
+  // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+  const turnMark = sessionTurnMarker();
+  /**
+   * Session sync: a chat turn settled, or this loop lets the session go. Chat stores a session the same way the
+   * agent shell does, so it states the same two moments; only while this process still owns the session.
+   */
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live === undefined || !leaseWatch.canPersist()) return;
+    emitSessionSyncSignal({
+      type,
+      handle: live,
+      surface: deps.session?.busSurface === "tui" ? "shell-tui" : "shell-readline",
+      interactive: deps.session?.interactive === true,
+    });
+  };
 
   let closing = false;
   let activeTurn: { user: string; text: string; abort: AbortController } | undefined;
@@ -1030,7 +1047,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // Chat has no Slate; do not fabricate Seeds or accepted memory.
     preserve: async () => {},
     cleanup: async () => {},
-    release: () => { leaveBus(); releaseLease(); },
+    release: () => { turnMark.close(); signalSessionSync("session-finalized"); leaveBus(); releaseLease(); },
     progress: (stage) => { if (stage === "failed") process.exitCode = 1; if (sessionsOn) system(`${preservationProgress(stage)}\n`); },
   });
   const finalize = async (): Promise<void> => { await finalizeChat(); };
@@ -1167,6 +1184,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           // §6.2: lease the new session first, release the current one after.
           // A refusal keeps the current session and its lease.
           try {
+            // The outgoing session gets no later turn. Stated before the switch, while this loop still holds its
+            // lease; a refused switch keeps the session, and a second signal for it is only a repeated record.
+            signalSessionSync("session-finalized");
             const next = switchLeasedSession(lease, () =>
               openLeased({ cwd: sessionCwd, provider: providerName, model: modelName }),
             );
@@ -1306,6 +1326,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // A turn is now running: the bus heartbeat reports `working` until this
     // one settles, cleared right before the loop's trailing blank line below.
     busWorking = true;
+    turnMark.open(live?.dir);
     // Signal the start of a streamed reply so a rich wrapper can show a role
     // label + spinner; a no-op (no output) when no wrapper is attached.
     io.onTurnStart?.(() => turn.abort.abort());
@@ -1343,6 +1364,8 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
 
     if (closing) break;
     activeTurn = undefined;
+    // Closed before the saves below state the settled turn: nothing awaits between here and them.
+    turnMark.close();
     // Hand the FULL accumulated reply to a rich wrapper for a markdown re-render
     // (any turn that streamed content, errored or not). No-op when unattached.
     if (accumulated.length > 0) {
@@ -1358,6 +1381,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      signalSessionSync("turn-completed");
     } else if (accumulated.length > 0) {
       // A partial reply streamed before the error: keep it so the history stays
       // strictly alternating (user → assistant).
@@ -1365,6 +1389,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      signalSessionSync("turn-completed");
     } else {
       // No reply at all: drop the just-pushed user message so a failed turn leaves
       // no dangling user message (two consecutive user-role messages are rejected
@@ -2472,11 +2497,13 @@ export async function runAgentRepl(
    * current one is touched, and release the current lease only after. On a
    * refusal, say so and return false: the current session and lease stay.
    */
-  let activeSessionSwitch: Promise<SessionHandle | false> | undefined;
-  /** What the last successful switch opened; `/sessions` reads the history of the session it resumed from it. */
-  let switchedTo: ReturnType<typeof openLeased> | undefined;
-  /** With `resumeId` (`/sessions`) the target is that session of the checkout; without it, a new session (`/new`). */
-  const performSessionSwitch = async (resumeId?: string): Promise<SessionHandle | false> => {
+  type SwitchedSession = ReturnType<typeof openLeased>;
+  let activeSessionSwitch: Promise<SwitchedSession | false> | undefined;
+  /**
+   * With `resumeId` (`/sessions`) the target is that session of the checkout; without it, a new session (`/new`).
+   * Answers what was opened, or false when the switch was refused.
+   */
+  const performSessionSwitch = async (resumeId?: string): Promise<SwitchedSession | false> => {
     try {
       if (finalizing) return false;
       const next = await switchPreservedSession(lease, () =>
@@ -2496,21 +2523,48 @@ export async function runAgentRepl(
         },
       );
       holdLease(next.lease);
-      switchedTo = next;
       agentIo.trustedMcpTools?.clear();
       agentIo.hcLaunchGrants?.clear();
       resetOperatorDenials();
-      return next.handle;
+      return next;
     } catch (cause) {
       agentIo.onSystem?.(`${cause instanceof Error ? cause.message : String(cause)}\nKept the current session.\n`);
       return false;
     }
   };
-  const switchNewSession = async (resumeId?: string): Promise<SessionHandle | false> => {
+  const switchSession = async (resumeId?: string): Promise<SwitchedSession | false> => {
     const flight = Promise.resolve().then(() => performSessionSwitch(resumeId));
     activeSessionSwitch = flight;
     try { return await flight; }
     finally { if (activeSessionSwitch === flight) activeSessionSwitch = undefined; }
+  };
+  /**
+   * Makes the session a switch opened the one this loop works in, and says so with `notice`. `/new` and `/sessions`
+   * share it; a new session's history is empty, a resumed one's is what the store holds.
+   */
+  const adoptSwitchedSession = async (opened: SwitchedSession, notice: (opened: SessionHandle) => string): Promise<void> => {
+    lastToolOutput = undefined;
+    lastToolName = undefined;
+    live = opened.handle;
+    // The session may be another person's, restored a moment ago, and this shell's control nonce is older than
+    // it: a line that carries the nonce must not reach the model as the shell's own. A scrubbed line differs
+    // from the stored one, so the next save rewrites it, and a synced session is then sent whole again.
+    history = scrubControlNonceFromHistory(opened.history, deps.controlNonce);
+    archive = scrubControlNonceFromHistory(opened.archive.length > 0 ? opened.archive : opened.history, deps.controlNonce);
+    nextArchiveIndex = history.length;
+    slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
+    slateSessionBox.current = slateSession;
+    // AC8: presence.sessionId follows every in-process session switch.
+    // review r1 F5: defensive second layer — see the matching comment
+    // in `runShell`.
+    try {
+      await bus?.setSession(live.summary.id);
+    } catch (cause) {
+      agentIo.onSystem?.(busErrorLine(cause));
+    }
+    agentIo.onSystem?.(notice(live));
+    // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
+    sessionSyncNotices.sessionChanged();
   };
   const releaseLease = (): void => {
     releaseSessionLease(lease);
@@ -2711,6 +2765,8 @@ export async function runAgentRepl(
   const preservationAbort = new AbortController();
   let finalizing = false;
   const sessionSyncNotices = sessionSyncNoticesSlot();
+  // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+  const turnMark = sessionTurnMarker();
   let activeAgentAbort: AbortController | undefined;
   let activeAgentFlight: Promise<unknown> | undefined;
 
@@ -2744,6 +2800,7 @@ export async function runAgentRepl(
     },
     release: () => {
       sessionSyncNotices.detach();
+      turnMark.close();
       signalSessionSync("session-finalized");
       detachSlateSession(slateSession);
       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
@@ -2819,12 +2876,20 @@ export async function runAgentRepl(
     turnToolCalls = 0;
     turnText = "";
     turnError = undefined;
-    syncArchive();
-    rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: typedLine });
+    // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first turn
+    // keeps the note. The note is asked for with the origin and the session the turn below is given.
+    await beginRewindableTurn({
+      io: agentIo, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: typedLine,
+      turn: {
+        ...(looksLikeHcMessage(typedLine) ? { origin: "agent-message" as const } : {}),
+        ...(slateSession !== undefined ? { slateSession } : {}),
+      },
+    });
     events?.emit({ type: "turn_start", prompt: typedLine, provider: deps.providerId, model: deps.modelId });
     deps.resetSubagentBudget?.();
     startSpinner();
     busWorking = true;
+    turnMark.open(live?.dir);
     activeTurnAbort = new AbortController();
     try {
       if (finalizing) return;
@@ -2846,6 +2911,8 @@ export async function runAgentRepl(
       // answered nothing produce the same empty text in the transcript, and a
       // reader that cannot tell them apart will score a crash as an answer.
       turnError = error instanceof Error ? error.message : String(error);
+      // A turn that threw settles nothing more: its mark goes now. The settled paths below clear it after the save.
+      turnMark.close();
       throw error;
     } finally {
       activeAgentFlight = undefined;
@@ -2865,6 +2932,7 @@ export async function runAgentRepl(
     }
     if (finalizing) return;
     flushSessionCheckpoint();
+    turnMark.close();
     signalSessionSync("turn-completed");
     const usageLine = formatUsage(turnUsage);
     if (usageLine.length > 0) {
@@ -2937,6 +3005,7 @@ export async function runAgentRepl(
       out(`\n${GUTTER}${style.cyan("●")} ${style.bold("keryx")}\n`);
       startSpinner();
       busWorking = true;
+      turnMark.open(live?.dir);
       activeTurnAbort = new AbortController();
       try {
         if (finalizing) return;
@@ -2960,6 +3029,7 @@ export async function runAgentRepl(
       }
       if (finalizing) return;
       flushSessionCheckpoint();
+      turnMark.close();
       signalSessionSync("turn-completed");
       out(`\n${GUTTER}${turnSeparator()}\n\n`);
       printPromptWithBusNotice();
@@ -3147,8 +3217,8 @@ export async function runAgentRepl(
         // close). Archive whatever slate the ABOUT-TO-BE-ABANDONED session
         // was building before switching away from it. Flow 271 (§6.2): lease
         // the new session first; a refusal keeps session, slate and lease.
-        const nextLive = sessionsOn ? await switchNewSession() : undefined;
-        if (nextLive === false) {
+        const opened = sessionsOn ? await switchSession() : undefined;
+        if (opened === false) {
           printPromptWithBusNotice();
           continue;
         }
@@ -3160,26 +3230,8 @@ export async function runAgentRepl(
         lastToolOutput = undefined;
         lastToolName = undefined;
         resetOperatorDenials();
-        if (nextLive !== undefined) {
-          live = nextLive;
-          history = [];
-          archive = [];
-          nextArchiveIndex = 0;
-          slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
-          slateSessionBox.current = slateSession;
-          // AC8: presence.sessionId follows every in-process session switch.
-          // review r1 F5: defensive second layer — see the matching comment
-          // in `runShell`.
-          try {
-            await bus?.setSession(live.summary.id);
-          } catch (cause) {
-            agentIo.onSystem?.(busErrorLine(cause));
-          }
-          agentIo.onSystem?.(
-            `New session ${shortSessionId(live.summary.id)} (previous kept on disk)\n`,
-          );
-          // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
-          sessionSyncNotices.sessionChanged();
+        if (opened !== undefined) {
+          await adoptSwitchedSession(opened, (handle) => `New session ${shortSessionId(handle.summary.id)} (previous kept on disk)\n`);
         } else {
           history = [];
           archive = [];
@@ -3202,27 +3254,10 @@ export async function runAgentRepl(
               return readLine();
             },
           });
-          const nextLive = choice.kind === "switch" ? await switchNewSession(choice.sessionId) : false;
-          if (nextLive !== false && switchedTo !== undefined) {
-            lastToolOutput = undefined;
-            lastToolName = undefined;
-            live = nextLive;
-            // The session may be another person's, restored a moment ago, and this shell's control nonce is older
-            // than it: a line that carries the nonce must not reach the model as the shell's own.
-            history = scrubControlNonceFromHistory(switchedTo.history, deps.controlNonce);
-            archive = scrubControlNonceFromHistory(switchedTo.archive.length > 0 ? switchedTo.archive : switchedTo.history, deps.controlNonce);
-            nextArchiveIndex = history.length;
-            slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
-            slateSessionBox.current = slateSession;
-            try {
-              await bus?.setSession(live.summary.id);
-            } catch (cause) {
-              agentIo.onSystem?.(busErrorLine(cause));
-            }
-            agentIo.onSystem?.(
-              `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context · archive ${archive.length})\n`,
-            );
-            sessionSyncNotices.sessionChanged();
+          const opened = choice.kind === "switch" ? await switchSession(choice.sessionId) : false;
+          if (opened !== false) {
+            await adoptSwitchedSession(opened, (handle) =>
+              `Resumed session ${shortSessionId(handle.summary.id)} · ${terminalSafe(handle.summary.title).text} (${history.length} context · archive ${archive.length})\n`);
           }
         }
       } else if (command === "/rewind") {
@@ -4682,6 +4717,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
                 ...leaseFlagOpts,
                 ...(flags.name !== undefined ? { busName: flags.name } : {}),
                 busSurface: "tui",
+                interactive: true,
                 leaseBox: chatLeaseBox,
                 busBox: chatBusBox,
               },
@@ -5283,6 +5319,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             ...(resumeId !== undefined ? { resumeId } : {}),
             ...leaseFlagOpts,
             ...(flags.name !== undefined ? { busName: flags.name } : {}),
+            interactive: readlineIsInteractive,
             leaseBox,
             busBox,
             finalizerBox,

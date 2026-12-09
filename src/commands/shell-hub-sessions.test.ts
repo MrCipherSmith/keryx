@@ -135,7 +135,6 @@ describe("runReadlineSessions against the Hub", () => {
     expect(run.questions).toHaveLength(1);
 
     if (run.choice.kind !== "switch") throw new Error(`expected a session to switch to, got ${JSON.stringify(run.choice)}`);
-    expect(run.choice.restored).toBe(true);
     expect(run.choice.sessionId).not.toBe(source.local.id);
     expect(sessionsOf(here).sort()).toEqual([mine.id, run.choice.sessionId].sort());
     expect(loadContext(here.cwd, run.choice.sessionId, here.dataDir).map((line) => line.content)).toEqual(turns(4, "readline stored on the Hub").map((line) => line.content));
@@ -152,7 +151,7 @@ describe("runReadlineSessions against the Hub", () => {
 
     const run = await drive(here, [(printed) => numberOf(printed, "readline older local")], { fetch: wire.fetch });
 
-    expect(run.choice).toEqual({ kind: "switch", sessionId: older.id, restored: false });
+    expect(run.choice).toEqual({ kind: "switch", sessionId: older.id });
     expect(sessionsOf(here)).toEqual([older.id]);
     // Only the listing was read: no session record, no archive.
     expect(wire.log.map((exchange) => exchange.route)).toEqual(["synced-sessions"]);
@@ -183,7 +182,30 @@ describe("runReadlineSessions against the Hub", () => {
     expect(lines[headingAt + 1]).toContain("not available:");
     expect(lines[headingAt + 1]).toContain("keryx hub connect");
     expect(lines.filter((line) => /^\s*\d+\.\s/.test(line))).toHaveLength(1);
-    expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id, restored: false });
+    expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id });
+  });
+
+  test("the local rows are printed while the Hub's answer is still held back, and the From Hub group follows when it arrives", async () => {
+    const here = installation();
+    const mine = here.session({ title: "readline local before the Hub answers" });
+    mine.write(turns(2));
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const printed: string[] = [];
+
+    const run = drive(here, [""], {
+      fetch: (input, init) => held.then(() => direct(input, init)),
+      print: (text) => { printed.push(text); },
+    });
+    await Bun.sleep(50);
+
+    const before = printed.join("");
+    expect(before).toContain("readline local before the Hub answers");
+    expect(before).not.toContain("From Hub");
+
+    release();
+    await run;
+    expect(printed.join("")).toContain("From Hub");
   });
 
   test("a missing token and a Hub that cannot be reached each print their own reason; the local rows stay", async () => {
@@ -200,7 +222,7 @@ describe("runReadlineSessions against the Hub", () => {
     expect(unreachable.printed).toContain("not available: The Hub did not answer");
     for (const run of [noToken, unreachable]) {
       expect(run.printed).not.toContain(w.token.value);
-      expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id, restored: false });
+      expect(run.choice).toEqual({ kind: "switch", sessionId: mine.id });
     }
   });
 

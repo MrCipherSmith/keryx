@@ -4,7 +4,8 @@ import { existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,writeFileSync
 import { join,resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const WORKER_TEMPLATE='const CACHE_NAME = "__CACHE_NAME__";\nconst SHELL = "__SHELL_ASSETS__";\n';
+const NEVER_LINE='const NEVER = ["/hub/", "/api", "/mcp", "/healthz"];\n';
+const WORKER_TEMPLATE='const CACHE_NAME = "__CACHE_NAME__";\nconst SHELL = "__SHELL_ASSETS__";\n'+NEVER_LINE;
 /** A stand-in frontend build that writes the given files into dist. */
 const buildScript=(files:Record<string,string>)=>"import { mkdirSync,writeFileSync } from 'node:fs';import { dirname,join } from 'node:path';for(const [name,content] of Object.entries("+JSON.stringify(files)+")){const file=join('dist',name);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,content);}\n";
 const sha=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -80,9 +81,9 @@ test('a rebuild that changes only the content of an existing path yields a diffe
 
 // A template that lost a placeholder, or names one twice, would ship a worker with a wrong shell or a literal token.
 for(const[label,template,token]of [
- ['no cache name placeholder','const SHELL = "__SHELL_ASSETS__";\n','"__CACHE_NAME__"'],
+ ['no cache name placeholder','const SHELL = "__SHELL_ASSETS__";\n'+NEVER_LINE,'"__CACHE_NAME__"'],
  ['two cache name placeholders',WORKER_TEMPLATE+'const OTHER = "__CACHE_NAME__";\n','"__CACHE_NAME__"'],
- ['no shell placeholder','const CACHE_NAME = "__CACHE_NAME__";\n','"__SHELL_ASSETS__"'],
+ ['no shell placeholder','const CACHE_NAME = "__CACHE_NAME__";\n'+NEVER_LINE,'"__SHELL_ASSETS__"'],
  ['two shell placeholders',WORKER_TEMPLATE+'const OTHER = "__SHELL_ASSETS__";\n','"__SHELL_ASSETS__"'],
 ] as const)test('the build refuses a worker template with '+label+' and names the token',()=>{
  const root=mkdtempSync(join(tmpdir(),'keryx-web-worker-template-'));
@@ -93,16 +94,74 @@ for(const[label,template,token]of [
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
-// The worker never answers these prefixes, so an asset there could not be part of a shell; the build says so instead of shipping it.
-for(const name of ['hub/leak.js','api/leak.js','mcp/leak.js','healthz/leak.js'])test('the build refuses the asset '+name+' under a private path prefix',()=>{
+// The private prefixes are the NEVER array of the worker template: the build reads them from there, so there is one list.
+/** The prefixes of the real worker's NEVER array, read the way a reader of the file sees them. */
+const realNever=():string[]=>JSON.parse(/const NEVER\s*=\s*(\[[^\]]*\])/.exec(readFileSync(resolve(import.meta.dir,'../apps/hub-web/public/sw.js'),'utf8'))![1]!);
+/** Builds an index plus one extra asset against a worker template and reports whether the build refused the asset as private. */
+function refusesAsset(template:string,name:string){
  const root=mkdtempSync(join(tmpdir(),'keryx-web-private-'));
  try{
-  const{app,run}=fixture(root);writeFileSync(join(app,'build-fixture.ts'),buildScript({'index.html':'<!doctype html><title>Fixture</title>',[name]:'export {}'}));
-  const build=run();expect(build.exitCode).not.toBe(0);expect(build.stderr.toString()).toContain('Frontend asset under a private path prefix: /'+name);
+  const{app,run}=fixture(root);writeFileSync(join(app,'public/sw.js'),template);
+  writeFileSync(join(app,'build-fixture.ts'),buildScript({'index.html':'<!doctype html><title>Fixture</title>',[name]:'export {}'}));
+  const build=run();const refused=build.exitCode!==0&&build.stderr.toString().includes('Frontend asset under a private path prefix: /'+name);
+  if(refused)expect(existsSync(join(root,'src/hub/web-assets.generated.ts'))).toBe(false);else expect(build.exitCode).toBe(0);
+  return refused;
+ }finally{rmSync(root,{recursive:true,force:true});}
+}
+
+test('the build refuses an asset under every prefix of the real worker\'s NEVER array, and nothing one directory away',()=>{
+ const real=readFileSync(resolve(import.meta.dir,'../apps/hub-web/public/sw.js'),'utf8');const prefixes=realNever();
+ // The four names the worker is documented to keep private; a prefix added to the worker later is covered by the loop below.
+ expect(prefixes).toEqual(expect.arrayContaining(['/hub/','/api','/mcp','/healthz']));
+ for(const prefix of prefixes){const name=prefix.slice(1).replace(/\/$/,'')+'/leak.js';expect({name,refused:refusesAsset(real,name)}).toEqual({name,refused:true});}
+ expect(refusesAsset(real,'assets/hub/leak.js')).toBe(false);
+},60_000);
+
+test('a prefix that only the worker template names is refused, and one it does not name is not: the list is the template\'s',()=>{
+ const only=WORKER_TEMPLATE.replace(NEVER_LINE,'const NEVER = ["/only/"];\n');
+ expect(refusesAsset(only,'only/leak.js')).toBe(true);
+ expect(refusesAsset(only,'api/leak.js')).toBe(false);
+},30_000);
+
+for(const[label,never]of [['no NEVER array',''],['an array that is not plain JSON','const NEVER = [\'/hub/\'];\n'],['an empty array','const NEVER = [];\n'],['a prefix without a leading slash','const NEVER = ["hub/"];\n']] as const)test('the build refuses a worker template with '+label+' and says why',()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-never-'));
+ try{
+  const{app,run}=fixture(root);writeFileSync(join(app,'public/sw.js'),WORKER_TEMPLATE.replace(NEVER_LINE,never));
+  const build=run();expect(build.exitCode).not.toBe(0);expect(build.stderr.toString()).toContain('Service worker template must hold a NEVER array of double-quoted path prefixes');
   expect(existsSync(join(root,'src/hub/web-assets.generated.ts'))).toBe(false);
-  // The same file one directory away from the prefix is an ordinary asset.
-  writeFileSync(join(app,'build-fixture.ts'),buildScript({'index.html':'<!doctype html><title>Fixture</title>',['assets/'+name]:'export {}'}));
-  rmSync(join(app,'dist'),{recursive:true,force:true});expect(run().exitCode).toBe(0);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+// The Vite copy of the template is never embedded: it would put /sw.js into its own shell and ship the literal placeholders.
+test('a worker copy in the frontend build output is replaced by the generated worker and is not part of the shell',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-worker-copy-'));
+ try{
+  const{app,run}=fixture(root);const generated=join(root,'src/hub/web-assets.generated.ts');
+  writeFileSync(join(app,'build-fixture.ts'),buildScript({'index.html':'<!doctype html><title>Fixture</title>','sw.js':'template copy'}));
+  expect(run().exitCode).toBe(0);
+  const{webAssets}=await import(generated+'?'+Math.random()) as {webAssets:Record<string,{body:string}>};
+  const body=webAssets['/sw.js']!.body;
+  expect(body).not.toContain('template copy');expect(body).toMatch(/keryx-hub-shell-[0-9a-f]{16}/);
+  expect(body).toContain('const SHELL = '+JSON.stringify([['/',sha('<!doctype html><title>Fixture</title>')]])+';');
+  expect(body).not.toContain('"/sw.js"');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+// The worker compares the digest of the bytes it is served at install: for a binary asset those are the decoded bytes, not the base64 text.
+test('a binary asset is embedded as base64 and the shell carries the digest of its raw bytes',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'keryx-web-png-'));
+ try{
+  const{app,run}=fixture(root);const generated=join(root,'src/hub/web-assets.generated.ts');
+  const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0xff,0x00,0xfe,0x80]);
+  writeFileSync(join(app,'build-fixture.ts'),"import { mkdirSync,writeFileSync } from 'node:fs';mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html','<!doctype html><title>Fixture</title>');writeFileSync('dist/icon.png',Buffer.from("+JSON.stringify([...png])+"));\n");
+  expect(run().exitCode).toBe(0);
+  const mod=await import(generated+'?'+Math.random()) as {webAssets:Record<string,{body:string;encoding?:string;contentType:string}>;webAssetDigests:Record<string,string>};
+  const icon=mod.webAssets['/icon.png']!;
+  expect(icon.encoding).toBe('base64');expect(icon.contentType).toBe('image/png');expect(Buffer.from(icon.body,'base64').equals(png)).toBe(true);
+  expect(mod.webAssetDigests['/icon.png']).toBe(sha(icon.body));
+  const rawDigest=createHash('sha256').update(png).digest('hex');
+  expect(rawDigest).not.toBe(sha(icon.body));
+  expect(mod.webAssets['/sw.js']!.body).toContain(JSON.stringify(['/icon.png',rawDigest]));
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 

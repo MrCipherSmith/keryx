@@ -51,43 +51,8 @@ export interface LiveShellHost {
 
 export type LiveShellShareState = "connecting" | "shared" | "lost" | "off";
 
-/**
- * Whether Hub may answer an approval: the whole action is shown, unchanged, as plain text and the policy
- * allows a remote answer. Surface-specific conditions (a running turn, an open prompt) stay with the caller.
- */
-export function hubApprovalAnswerable(
-  summary: string,
-  flags: { alwaysAsk?: boolean | undefined; untrustedOrigin?: boolean | undefined } = {},
-): boolean {
-  return flags.alwaysAsk !== true && flags.untrustedOrigin !== true &&
-    summary.trim().length > 0 && Buffer.byteLength(summary) <= liveShellLimits.approvalSummaryBytes &&
-    !/[\p{Cc}\p{Cf}]/u.test(summary.replace(/[\r\n\t]/g, "")) &&
-    !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
-}
-
-/**
- * Whether an ask is one of the two kinds Hub may answer: a patch shown as its whole text, or a shell
- * command shown as the exact command. The floors no remote answer may satisfy exclude it. One rule
- * for every surface that shares approvals; `hubApprovalAnswerable` then vets the summary itself.
- */
-export function hubApprovalKindEligible(
-  kind: "patch" | "shell",
-  flags: {
-    destructive?: boolean | undefined;
-    credentials?: boolean | undefined;
-    publishLease?: boolean | undefined;
-    /** Shell only: a command of the human-confirmation floor. */
-    humanConfirmation?: boolean | undefined;
-    /** Shell only: the command starts an agent this session has not granted. */
-    hcLaunch?: boolean | undefined;
-    /** Shell only: a subagent's command in a linked project. */
-    foreignRoot?: boolean | undefined;
-  },
-): boolean {
-  if (flags.destructive === true || flags.credentials === true || flags.publishLease === true) return false;
-  return kind === "patch" ||
-    (flags.humanConfirmation !== true && flags.hcLaunch !== true && flags.foreignRoot !== true);
-}
+// The approval policy lives in its own module; re-exported so existing importers keep working.
+export { hubApprovalAnswerable, hubApprovalKindEligible } from "./approval-policy";
 
 type Registration = {
   url: string;
@@ -393,7 +358,10 @@ export class LiveShellShare {
         this.#supportsContext = false;
       }
       if (response.status === 400 && preview !== undefined) this.#supportsStream = false;
-      if (response.status === 400 && syncedSessionId !== undefined) this.#syncedRefused.add(syncedSessionId);
+      // Blame the stored-copy identifier only when no other optional field rode along: the Hub answers 400 for
+      // any malformed part, and those siblings were just dropped above, so the next poll isolates the identifier.
+      const otherOptional = context !== undefined || wireAck?.output !== undefined || preview !== undefined;
+      if (response.status === 400 && syncedSessionId !== undefined && !otherOptional) this.#syncedRefused.add(syncedSessionId);
       if ([401, 403, 404, 410].includes(response.status) && this.active) {
         this.host.notice(`◇ Hub sharing ended (HTTP ${response.status}).`);
         void this.close();

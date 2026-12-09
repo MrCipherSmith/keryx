@@ -22,8 +22,11 @@ if(check){
 }else{
  const child=Bun.spawn([process.execPath,'run','--cwd',application,'build'],{cwd:root,stdout:'inherit',stderr:'inherit'});if(await child.exited!==0)throw new Error('Frontend build failed');
  const dist=join(application,'dist');const assets:Record<string,{contentType:string;body:string;encoding?:'base64'}>={};const assetDigests:Record<string,string>={};const servedDigests:Record<string,string>={};
- // Paths the worker never answers (NEVER in apps/hub-web/public/sw.js): an asset there could never be a shell path, so the build refuses it.
- const privatePrefixes=['/hub/','/api','/mcp','/healthz'];const isPrivate=(key:string)=>privatePrefixes.some(prefix=>key===prefix||key.startsWith(prefix.endsWith('/')?prefix:prefix+'/'));
+ // Paths the worker never answers: the NEVER array of the worker template is the one list, so an asset there (never a shell path) is refused here instead of making the worker throw at install.
+ let worker=await readFile(join(application,'public/sw.js'),'utf8');
+ const never=/const NEVER\s*=\s*(\[[^\]]*\])/.exec(worker)?.[1];let privatePrefixes:unknown;try{privatePrefixes=never===undefined?undefined:JSON.parse(never);}catch{/* Reported below. */}
+ if(!Array.isArray(privatePrefixes)||privatePrefixes.length===0||privatePrefixes.some(prefix=>typeof prefix!=='string'||!prefix.startsWith('/')))throw new Error('Service worker template must hold a NEVER array of double-quoted path prefixes');
+ const prefixes=privatePrefixes as string[];const isPrivate=(key:string)=>prefixes.some(prefix=>key===prefix||key.startsWith(prefix.endsWith('/')?prefix:prefix+'/'));
  const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'};
  for(const path of (await files(dist)).sort()){
   const name=relative(dist,path).replaceAll('\\','/');if(name.startsWith('/')||name.split('/').some(part=>!part||part==='..'||part==='.')||name.endsWith('.map'))throw new Error('Unsafe frontend asset');
@@ -38,7 +41,6 @@ if(check){
  }
  // Service worker: the shell is every other embedded path with the digest of its served bytes; the cache name carries a digest of those pairs, so a changed path or content changes the script bytes and the name.
  const shell=Object.keys(assets).sort().map(key=>[key,servedDigests[key]!]);const cacheName='keryx-hub-shell-'+digest(JSON.stringify(shell)).slice(0,16);
- let worker=await readFile(join(application,'public/sw.js'),'utf8');
  const replacements:Array<[string,string]>=[['"__CACHE_NAME__"',JSON.stringify(cacheName)],['"__SHELL_ASSETS__"',JSON.stringify(shell)]];
  for(const[token,value]of replacements){if(worker.split(token).length!==2)throw new Error('Service worker template must hold exactly one '+token);worker=worker.replace(token,()=>value);}
  assets['/sw.js']={contentType:types['.js']!,body:worker};assetDigests['/sw.js']=digest(worker);
