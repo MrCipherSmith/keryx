@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -24,6 +24,7 @@ import {
   removeOutboxEntryIfUnchanged,
   removeOutboxEntryIfUnchangedAsync,
   setOutboxLockWaitForTests,
+  setOutboxLinkForTests,
   setOutboxRemovalPauseForTests,
 } from "./outbox";
 
@@ -373,6 +374,7 @@ describe("a removal that does not rest on the lock", () => {
   afterEach(() => {
     setOutboxLockWaitForTests();
     setOutboxRemovalPauseForTests();
+    setOutboxLinkForTests();
   });
 
   const asides = (): string[] => readdirSync(outboxDir()).filter((name) => name.endsWith(".aside"));
@@ -443,6 +445,74 @@ describe("a removal that does not rest on the lock", () => {
     writeFileSync(path.join(outboxDir(), `${hashOf()}.${Date.now() - 2 * OUTBOX_ASIDE_ABANDONED_MS}.00000000-0000-4000-8000-000000000000.aside`), body);
     expect(listOutboxEntries(dataDir).entries).toEqual([newer]);
     expect(newer.revision).not.toBe(old.revision);
+    expect(asides()).toEqual([]);
+  });
+
+  test.each(["retrying", "blocked"] as const)("a %s record never writes an older revision over a turn queued meanwhile, so a removal by the old revision leaves that turn", (status) => {
+    const sent = enqueueOutboxEntry(input(), dataDir, () => at(1));
+    let queued: ReturnType<typeof enqueueOutboxEntry> | undefined;
+    // The recording process stalls with the entry read; the other one takes its lock as free, or stops waiting for it.
+    setOutboxLockWaitForTests(30);
+    setOutboxRemovalPauseForTests(() => {
+      queued = enqueueOutboxEntry(input(), dataDir, () => at(2));
+    });
+    const failure = { code: "net", message: "down", nextAttemptAt: at(9) };
+    const recorded = status === "blocked" ? recordOutboxBlocked(DIR_A, failure, dataDir) : recordOutboxFailure(DIR_A, status, failure, dataDir);
+    setOutboxRemovalPauseForTests();
+
+    expect(queued?.revision).not.toBe(sent.revision);
+    // The newer entry stands, and it is what the record answers with.
+    expect(readOutboxEntry(DIR_A, dataDir)).toEqual(queued!);
+    expect(recorded).toEqual(queued!);
+    // The uploader that sent the older turn compares with the revision it read: nothing is removed.
+    expect(removeOutboxEntryIfUnchanged(DIR_A, sent.revision, dataDir)).toBe(false);
+    expect(readOutboxEntry(DIR_A, dataDir)?.revision).toBe(queued!.revision);
+    expect(asides()).toEqual([]);
+  });
+
+  test("a record made while nothing else writes keeps the revision and leaves no moved file", () => {
+    const entry = enqueueOutboxEntry(input(), dataDir, () => at(1));
+    const recorded = recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down", nextAttemptAt: at(9) }, dataDir, () => at(2));
+    expect(recorded).toMatchObject({ revision: entry.revision, attempts: 1, status: "retrying", nextAttemptAt: at(9) });
+    expect(readOutboxEntry(DIR_A, dataDir)).toEqual(recorded!);
+    expect(readdirSync(outboxDir())).toEqual([`${hashOf()}.json`]);
+  });
+
+  const noHardLinks = (before?: (source: string) => void) => (source: string): void => {
+    before?.(source);
+    throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+  };
+
+  test("on a filesystem without hard links a moved entry gets its name back by a copy", () => {
+    const first = enqueueOutboxEntry(input(), dataDir, () => at(1));
+    const newer = enqueueOutboxEntry(input(), dataDir, () => at(2));
+    setOutboxLinkForTests(noHardLinks());
+
+    expect(removeOutboxEntryIfUnchanged(DIR_A, first.revision, dataDir)).toBe(false);
+    expect(readOutboxEntry(DIR_A, dataDir)).toMatchObject({ revision: newer.revision, status: "pending", attempts: 0 });
+    expect(recordOutboxFailure(DIR_A, "retrying", { code: "net", message: "down" }, dataDir)).toMatchObject({ revision: newer.revision, attempts: 1 });
+    expect(asides()).toEqual([]);
+  });
+
+  test("a moved entry that could not be given its name back is not deleted: it stays aside and is listed again later", () => {
+    const first = enqueueOutboxEntry(input(), dataDir, () => at(1));
+    const newer = enqueueOutboxEntry(input(), dataDir, () => at(2));
+    // No hard link, and the moved file cannot be read for the copy either.
+    setOutboxLinkForTests(noHardLinks((source) => chmodSync(source, 0o000)));
+
+    expect(removeOutboxEntryIfUnchanged(DIR_A, first.revision, dataDir)).toBe(false);
+    expect(readOutboxEntry(DIR_A, dataDir)).toBeUndefined();
+    const [left, ...others] = asides();
+    expect(others).toEqual([]);
+    if (left === undefined) throw new Error("the moved entry was deleted");
+
+    // The trouble passes; once the moved file counts as abandoned, a listing puts the entry back.
+    setOutboxLinkForTests();
+    chmodSync(path.join(outboxDir(), left), 0o600);
+    const abandoned = left.replace(/\.\d+\./, `.${Date.now() - OUTBOX_ASIDE_ABANDONED_MS - 1_000}.`);
+    writeFileSync(path.join(outboxDir(), abandoned), readFileSync(path.join(outboxDir(), left), "utf8"));
+    rmSync(path.join(outboxDir(), left));
+    expect(listOutboxEntries(dataDir).entries).toEqual([expect.objectContaining({ revision: newer.revision, status: "pending" })]);
     expect(asides()).toEqual([]);
   });
 });

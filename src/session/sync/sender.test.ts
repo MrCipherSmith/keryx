@@ -2,10 +2,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { readSessionRunFacts } from "../store";
 import { projectSessionSyncSettingsPath, syncedSessionPath } from "../../hub/session-sync/contract";
 import { bearer, origin } from "../../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
-import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, outboxLockPath, readOutboxEntry, recordOutboxBlocked, recordOutboxFailure } from "./outbox";
+import { OUTBOX_BACKOFF_CAP_MS, OUTBOX_MAX_ATTEMPTS, enqueueOutboxEntry, listOutboxEntries, outboxBackoffDelayMs, outboxLockPath, readOutboxEntry, recordOutboxBlocked, recordOutboxFailure } from "./outbox";
 import {
   SESSION_SYNC_EXIT_FLUSH_MS,
   SESSION_SYNC_SWITCH_ENV,
@@ -1354,6 +1355,62 @@ describe("the timer after a pass", () => {
     // Every timer left would be a pass that changes nothing, again and again.
     expect(r.timers.pending().filter((timer) => timer.delayMs !== FLUSH_MS)).toEqual([]);
   });
+
+  test("a pass that broke off is not repeated every moment: the wait grows by the retry schedule and ends when the pass completes", async () => {
+    const ws = space();
+    const checkouts = { defect: ws.checkout("defect"), auto: ws.checkout("auto") };
+    const stuck = ws.session({ cwd: checkouts.defect });
+    stuck.write(turns(2));
+    const sent = ws.session({ cwd: checkouts.auto });
+    sent.write(turns(2));
+    // The entry the pass breaks on comes first; the one it uploads is behind it, due and never reached.
+    enqueueOutboxEntry(refOf(stuck), ws.dataDir, () => new Date(w.h.now() - 2_000).toISOString());
+    enqueueOutboxEntry(refOf(sent), ws.dataDir, () => new Date(w.h.now() - 1_000).toISOString());
+    // A defect in the pass itself, not an expected condition: the first look at this checkout's mode throws.
+    let broken = true;
+    const defect = (): SessionSyncBinding => {
+      let looks = 0;
+      return Object.defineProperty({ ...w.binding("manual") }, "mode", {
+        get: (): SessionSyncBinding["mode"] => {
+          looks += 1;
+          if (broken && looks === 1) throw new Error("a defect");
+          return "manual";
+        },
+      });
+    };
+    const r = rig(w, ws, undefined, {
+      projectPaths: Object.values(checkouts),
+      resolveBinding: async (projectPath) => (projectPath === checkouts.defect ? defect() : w.binding("auto")),
+    });
+
+    // The first pass breaks off; the timer the sender set when it started is still the earliest one.
+    await r.sender.flush(FLUSH_MS);
+    const waits: number[] = [];
+    for (let pass = 2; pass <= 5; pass += 1) {
+      r.timers.fire((timer) => timer.delayMs !== FLUSH_MS);
+      await r.sender.flush(FLUSH_MS);
+      await idle();
+      const pending = r.timers.pending().filter((timer) => timer.delayMs !== FLUSH_MS);
+      expect(pending).toHaveLength(1);
+      waits.push(pending[0]!.delayMs);
+    }
+    // Not the drain delay after each broken pass: the retry schedule's wait for that many in a row.
+    expect(waits).toEqual([2, 3, 4, 5].map((brokenPasses) => outboxBackoffDelayMs(brokenPasses, 0)));
+    expect(Math.min(...waits)).toBeGreaterThan(DRAIN_DELAY_MS);
+    expect(queued(ws)).toHaveLength(2);
+    expect(r.wire.log).toEqual([]);
+
+    // The defect is gone: the next pass completes, and the wait is the ordinary one from then on.
+    broken = false;
+    await drain(r);
+    expect(queued(ws)).toEqual([stuck.id]);
+    await expectHubEqualsLocal(w, sent);
+    await idle();
+    expect(r.timers.pending()).toEqual([]);
+    emit(sent);
+    await until(() => entryOf(ws, sent) !== undefined, "the next turn to be recorded");
+    expect(r.timers.pending().map((timer) => timer.delayMs)).toEqual([DRAIN_DELAY_MS]);
+  });
 });
 
 describe("a session that is no longer on this machine", () => {
@@ -1393,5 +1450,36 @@ describe("a session that is no longer on this machine", () => {
     writeSummaryText(damaged.dir, "{ not json");
     await drain(r);
     expect(entryOf(ws, damaged)).toMatchObject({ status: "failing", lastError: { code: "unreadable" } });
+  });
+
+  test("a session that could not be read is not a session that is gone: its entry stays queued and failing", async () => {
+    const ws = space();
+    const r = rig(w, ws, "auto");
+    // The directory is there without a summary; and a path that cannot be entered (the file reader says "absent" for both).
+    const noSummary = ws.session();
+    noSummary.write(turns(2));
+    const notADirectory = ws.session();
+    notADirectory.write(turns(2));
+    emit(noSummary);
+    emit(notADirectory);
+    await until(() => queued(ws).length === 2, "both turns to be recorded");
+    rmSync(path.join(noSummary.dir, "summary.json"), { force: true });
+    rmSync(path.join(noSummary.dir, "preservation"), { recursive: true, force: true });
+    rmSync(notADirectory.dir, { recursive: true, force: true });
+    writeFileSync(notADirectory.dir, "not a directory");
+
+    expect(readSessionRunFacts(noSummary.dir)).toEqual({ status: "unreadable" });
+    expect(readSessionRunFacts(notADirectory.dir)).toEqual({ status: "unreadable" });
+    expect(readSessionRunFacts(path.join(ws.dataDir, "sessions", "no-such-session"))).toEqual({ status: "missing" });
+
+    await drain(r);
+    for (const local of [noSummary, notADirectory]) {
+      expect(entryOf(ws, local)).toMatchObject({ status: "failing", lastError: { code: "unreadable" } });
+      expect(r.outcomes.find(({ session }) => session.sessionId === local.id)?.outcome.kind).toBe("unreadable");
+      expect(sessionSyncStatus(local.dir, { dataDir: ws.dataDir }).state).not.toBe("synced");
+    }
+    expect(r.outcomes.map(({ outcome }) => ("message" in outcome ? outcome.message : ""))).not.toContain(
+      "The session is no longer on this machine, so nothing was sent and it is no longer queued.",
+    );
   });
 });

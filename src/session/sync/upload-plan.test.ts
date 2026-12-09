@@ -468,7 +468,7 @@ describe("nextStep", () => {
     /**
      * The material with every read of a canonical line counted. A line is read to be hashed, so the count is an upper
      * bound of the hashing done; `run` checks every digest a request states, so no line is hashed fewer times than once.
-     * The totals are bounds, not exact counts: a read for another reason must not fail the test.
+     * The totals are asserted exactly: one read more is a line hashed twice, and one fewer a digest that was not checked.
      */
     const counted = (): { m: UploadMaterial; plain: readonly string[]; hashed: () => number } => {
       const base = material(lines(COUNT, 200), lines(2), { maxRequestBytes: 1600 });
@@ -502,19 +502,19 @@ describe("nextStep", () => {
     const first = counted();
     const appends = run(new StepPlanner(first.m, INSTALLATION), fresh(), first.plain);
     expect(appends.length).toBeGreaterThan(8);
-    expect(first.hashed()).toBeLessThanOrEqual(COUNT);
+    expect(first.hashed()).toBe(COUNT);
 
     // A resumed upload: the acknowledged prefix is compared once, then the rest is folded forward from it.
     const resumed = counted();
     run(new StepPlanner(resumed.m, INSTALLATION), fresh({ seq: 30, prefixDigest: prefixDigestAt(resumed.plain, 30) }), resumed.plain);
-    expect(resumed.hashed()).toBeLessThanOrEqual(COUNT);
+    expect(resumed.hashed()).toBe(COUNT);
 
     // A replace in chunks: one comparison of the prefix that no longer matches, then each line once.
     const replaced = counted();
     const kinds = run(new StepPlanner(replaced.m, INSTALLATION), fresh({ generation: 1, seq: 20, prefixDigest: "digest-of-other-lines", uploadComplete: true }), replaced.plain);
     expect(kinds[0]).toBe("replace");
     expect(kinds.length).toBeGreaterThan(8);
-    expect(replaced.hashed()).toBeLessThanOrEqual(20 + COUNT);
+    expect(replaced.hashed()).toBe(20 + COUNT);
 
     // Counters the Hub holds behind what was planned last: the planner compares from the start again and stays right.
     const behind = counted();

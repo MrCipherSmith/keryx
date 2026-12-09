@@ -621,6 +621,8 @@ class Sender implements SessionSyncSender {
   private busy = false;
   /** What the last pass saw and did, for the timer after it. Nothing before the first pass and after one that could not list the outbox. */
   private pass: DrainPass | undefined;
+  /** Passes in a row that ended by throwing (the outbox could not be listed or written). */
+  private brokenPasses = 0;
   /** The upload on the wire, and whether a flush already counted it as unanswered. */
   private uploading: { session: SessionSyncRef; unanswered: boolean } | undefined;
   private halted = false;
@@ -759,8 +761,11 @@ class Sender implements SessionSyncSender {
         checkouts = this.checkouts();
         await this.drainOnce(checkouts);
       } while (this.drainAgain && !this.halted);
+      this.brokenPasses = 0;
     } catch {
-      // The outbox could not be listed or written. Its entries are untouched and the next drain reads them again.
+      // The outbox could not be listed or written. Its entries are untouched and the next drain reads them again,
+      // after a wait that grows: what broke this pass breaks the next one too until someone mends it.
+      this.brokenPasses += 1;
     } finally {
       // Cleared before this promise settles, so a request arriving now starts a drain instead of joining a finished one.
       this.draining = undefined;
@@ -858,8 +863,11 @@ class Sender implements SessionSyncSender {
    */
   private async scheduleNext(checkouts: Checkouts): Promise<void> {
     if (this.halted) return;
+    // After a pass that threw, the entries behind the one it broke on are due and were not looked at. "Again soon"
+    // would repeat the broken pass every drain delay without end, so the wait is the retry schedule's.
+    const soonMs = this.brokenPasses === 0 ? this.drainDelayMs : Math.max(this.drainDelayMs, outboxBackoffDelayMs(this.brokenPasses, this.deps.random()));
     if (this.requeued) {
-      this.scheduleDrain(this.drainDelayMs);
+      this.scheduleDrain(soonMs);
       return;
     }
     if (this.busy) this.scheduleDrain(BUSY_RETRY_MS);
@@ -879,7 +887,7 @@ class Sender implements SessionSyncSender {
       if (at === undefined || (earliest !== undefined && at >= earliest)) continue;
       if (await checkouts.handles(entry.projectPath)) earliest = at;
     }
-    if (earliest !== undefined) this.scheduleDrain(Math.max(earliest - nowMs, this.drainDelayMs));
+    if (earliest !== undefined) this.scheduleDrain(Math.max(earliest - nowMs, soonMs));
   }
 
   /**

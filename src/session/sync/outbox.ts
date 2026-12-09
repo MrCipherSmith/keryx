@@ -35,10 +35,24 @@
 // its revision is seen in the moved file, or after it, and it makes a new entry
 // the removal never touches.
 //
-// What a writer without the lock can still do is harmless to the queue: a
-// failure record written by a holder that lost its lock can put back an older
-// revision, attempt count or retry time. The entry stays queued either way, and
-// an entry is only ever removed as sent by the revision check above.
+// A failure record goes the same way, for the same reason. Written as "read the
+// entry, write it back changed", a holder that lost its lock would write the
+// revision it read over the one a later enqueue wrote, and a removal that then
+// compares with the old revision would take the entry with the newer turn
+// unsent. So the record moves the entry aside, changes what it moved (keeping
+// the revision found there) and gives it the entry's name back only if no
+// enqueue made a new entry meanwhile; then the new entry stands and the record
+// is dropped.
+//
+// What a writer without the lock can still do is therefore harmless to the
+// queue: it can cost an attempt count or a retry time (an enqueue beside a
+// failure record starts a clean entry), never a revision. The entry stays
+// queued either way, and is only ever removed as sent by the revision check.
+//
+// While an entry is aside it has no file under its own name, for the length of
+// one read and one write. A listing in that moment does not see it and sees it
+// at the next pass. A process that dies there leaves the moved file, which a
+// later listing puts back (`putBackAbandonedAsides`).
 //
 // A failure record or a removal that cannot take the lock in time does nothing,
 // so the entry stays as it was and is tried again.
@@ -83,11 +97,18 @@ export function setOutboxLockWaitForTests(milliseconds: number = OUTBOX_LOCK_WAI
 let removalPause: (() => void) | undefined;
 
 /**
- * For tests: called inside a conditional removal, after the entry was moved aside and before the moved
- * file is judged. It stands for a process that stalls there while another one queues a turn. No argument clears it.
+ * For tests: called inside a conditional removal and inside a failure record, after the entry was moved aside
+ * and before the moved file is judged. It stands for a process that stalls there while another one queues a
+ * turn. No argument clears it.
  */
 export function setOutboxRemovalPauseForTests(pause?: () => void): void {
   removalPause = pause;
+}
+let link: (source: string, file: string) => void = linkSync;
+
+/** For tests: what stands for the hard link that gives a moved entry its name back. No argument restores the real one. */
+export function setOutboxLinkForTests(replacement: (source: string, file: string) => void = linkSync): void {
+  link = replacement;
 }
 
 /**
@@ -421,8 +442,7 @@ function putBackAbandonedAsides(dataDir?: string): void {
     if (match === null || Date.now() - Number(match[2]) <= OUTBOX_ASIDE_ABANDONED_MS) continue;
     const aside = path.join(dir, name);
     try {
-      publishIfAbsent(path.join(dir, `${match[1]}.json`), aside);
-      unlinkIfPresent(aside);
+      if (publishIfAbsent(path.join(dir, `${match[1]}.json`), aside)) unlinkIfPresent(aside);
     } catch {
       // Left where it is; the next listing tries again.
     }
@@ -433,15 +453,39 @@ function putBackAbandonedAsides(dataDir?: string): void {
  * Give the content of `source` the name `file`, only if nothing has that name.
  * A hard link: the content is whole the moment the name exists. On a filesystem
  * without hard links the content is copied under an exclusive create.
+ *
+ * Answers whether `file` exists afterwards: with this content, or with what was
+ * there already. `false` when the content could not be given the name (no hard
+ * link and the source could not be read): `source` is then the only copy, and
+ * the caller must leave it in place.
  */
-function publishIfAbsent(file: string, source: string): void {
+function publishIfAbsent(file: string, source: string): boolean {
   try {
-    linkSync(source, file);
+    link(source, file);
+    return true;
   } catch (error) {
-    if (alreadyThere(error)) return;
-    const read = readConfigFile(source);
-    if (read.ok) createOwnerOnlyFileExclusive(file, read.text);
+    if (alreadyThere(error)) return true;
   }
+  let read: ReturnType<typeof readConfigFile>;
+  try {
+    read = readConfigFile(source);
+  } catch {
+    return false;
+  }
+  if (!read.ok) return false;
+  try {
+    createOwnerOnlyFileExclusive(file, read.text);
+  } catch (error) {
+    if (!alreadyThere(error)) throw error;
+  }
+  return true;
+}
+
+/** Publishes the moved entry under its name and drops the moved file; the moved file stays when it is the only copy. */
+function publishAndDrop(file: string, aside: string): boolean {
+  if (!publishIfAbsent(file, aside)) return false;
+  unlinkIfPresent(aside);
+  return true;
 }
 
 /**
@@ -481,21 +525,47 @@ function failureStep(
   now: Now,
 ): () => OutboxEntry | undefined {
   return () => {
-    const entry = readOutboxEntry(sessionDir, dataDir);
-    if (entry === undefined) return undefined;
+    const file = entryFile(sessionDir, dataDir);
+    const aside = asideFile(sessionDir, dataDir);
+    try {
+      renameSync(file, aside);
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+    // From here the moved file is this call's alone; the entry's name is free for an enqueue.
+    removalPause?.();
+    const entry = readMoved(aside);
+    if (entry === undefined || entry.sessionDir !== sessionDir) {
+      // Not an entry this module can change: back as it was, unless the session was queued again meanwhile.
+      publishAndDrop(file, aside);
+      return undefined;
+    }
     const { nextAttemptAt: _previous, ...rest } = entry;
-    return writeEntry(
-      {
-        ...rest,
-        // A blocked result is not a failed attempt.
-        attempts: status === "blocked" ? entry.attempts : entry.attempts + 1,
-        status,
-        ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
-        lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
-      },
-      dataDir,
-    );
+    const updated = storedForm({
+      ...rest,
+      // A blocked result is not a failed attempt.
+      attempts: status === "blocked" ? entry.attempts : entry.attempts + 1,
+      status,
+      ...(failure.nextAttemptAt !== undefined ? { nextAttemptAt: failure.nextAttemptAt } : {}),
+      lastError: { code: failure.code, message: clipMessage(failure.message), at: now() },
+    });
+    writeOwnerOnlyFileAtomic(aside, fileText(updated));
+    if (!publishAndDrop(file, aside)) return undefined;
+    // The record stands unless an enqueue made a new entry while this one was aside: then that one is the entry.
+    const stands = readOutboxEntry(sessionDir, dataDir);
+    return stands !== undefined && stands.revision === updated.revision ? updated : stands;
   };
+}
+
+/** The entry in a moved file, or `undefined` when it cannot be read as one. Never throws. */
+function readMoved(aside: string): OutboxEntry | undefined {
+  try {
+    const read = readConfigFile(aside);
+    return read.ok ? parseEntry(read.text) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -568,29 +638,21 @@ function removeIfUnchangedStep(sessionDir: string, revision: string, dataDir: st
   }
   // From here the moved file is this call's alone; the entry's name is free for an enqueue.
   removalPause?.();
-  let entry: OutboxEntry | undefined;
-  try {
-    const read = readConfigFile(aside);
-    entry = read.ok ? parseEntry(read.text) : undefined;
-  } catch {
-    entry = undefined;
-  }
+  const entry = readMoved(aside);
   if (entry !== undefined && entry.sessionDir === sessionDir && entry.revision === revision) {
     unlinkIfPresent(aside);
     return true;
   }
   if (entry === undefined || entry.sessionDir !== sessionDir) {
     // Not an entry this module can judge: back as it was, unless the session was queued again meanwhile.
-    publishIfAbsent(file, aside);
-    unlinkIfPresent(aside);
+    publishAndDrop(file, aside);
     return false;
   }
   // A turn was queued while the caller worked: back as a clean `pending`, in place of the moved file,
   // unless an enqueue has made a new entry already (that one is as good, and newer).
   const { nextAttemptAt: _next, lastError: _error, ...rest } = entry;
   writeOwnerOnlyFileAtomic(aside, fileText(storedForm({ ...rest, attempts: 0, status: "pending" })));
-  publishIfAbsent(file, aside);
-  unlinkIfPresent(aside);
+  publishAndDrop(file, aside);
   return false;
 }
 

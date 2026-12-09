@@ -13,6 +13,7 @@ import { commitHistoryCheckpoint, readPendingHistory } from "./preservation";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
@@ -1122,12 +1123,27 @@ function writeRemote(handle: SessionHandle, remote: SessionRemote): SessionHandl
 /**
  * What a session's summary says about the kind of run it records, for a reader that must fail closed:
  * the two fields as they are stored, not as `readSummaryFile` tidies them (it drops a run mode it does
- * not know, and that must not read as "none stated"). `missing`: the session has no summary on this
- * machine, as after it was deleted or moved to the trash. `unreadable`: a summary is there and cannot
- * be used. Read the way every summary is read: from a history checkpoint that is not committed yet
+ * not know, and that must not read as "none stated"). `missing`: the session's directory is not on this
+ * machine, as after it was deleted or moved to the trash. `unreadable`: the directory is there, or
+ * could not be looked at, and no summary could be used; that is not "gone", and may pass. Read the way every summary is read: from a history checkpoint that is not committed yet
  * before the file.
  */
 export type SessionRunFacts = { status: "missing" } | { status: "unreadable" } | { status: "ok"; provider?: unknown; runMode?: unknown };
+
+/**
+ * Whether the session's directory does not exist. Only that says the session is gone: the file
+ * reader answers "absent" for every failed stat (no permission, an I/O error, a link loop, a path
+ * component that is not a directory), and a session that could not be read this time is still on
+ * this machine. Anything but "no such entry", for the directory itself, is not "gone".
+ */
+function sessionDirectoryIsGone(sessionDir: string): boolean {
+  try {
+    lstatSync(sessionDir);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
 
 export function readSessionRunFacts(sessionDir: string): SessionRunFacts {
   let text: string;
@@ -1138,7 +1154,7 @@ export function readSessionRunFacts(sessionDir: string): SessionRunFacts {
       text = pendingSummary;
     } else {
       const read = readConfigFile(path.join(sessionDir, "summary.json"));
-      if (!read.ok) return { status: read.reason === "absent" ? "missing" : "unreadable" };
+      if (!read.ok) return { status: sessionDirectoryIsGone(sessionDir) ? "missing" : "unreadable" };
       text = read.text;
     }
   } catch {
