@@ -17,6 +17,8 @@ phase's files; inferred on the Hub instead).
 
 ## Wire contract (fixed; Hub and web workers build against it)
 
+Changed after this plan, during the review round: the presence window accepts 0 or an integer from 30 to 3600, and `GET /push/config` also answers `receives: boolean` (whether the signed-in person's role receives notifications). The contract of record is `docs/requirements/hub-session-sync/protocol.md`, section "Push notifications".
+
 Contract module: `src/hub/push/contract.ts` (types, limits and path builders, with no runtime import;
 the web app imports its types only).
 

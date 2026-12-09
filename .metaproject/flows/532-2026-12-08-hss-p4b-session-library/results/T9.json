@@ -18,17 +18,17 @@
     }
   ],
   "artifacts": [
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/mobile-pwa-evidence.json", "kind": "report", "exists": true, "summary": "Evidence of the final four-cell run: every assertion with its measurement" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/run.log", "kind": "custom", "exists": true, "summary": "Output of the final run, exit 1" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-375-step11-library-list.png", "kind": "custom", "exists": true, "summary": "List at 375 px, full page" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-375-step12-library-transcript-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 375 px" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-375-step12-library-transcript-folds-open-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 375 px with the tool folds open" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step11-library-list.png", "kind": "custom", "exists": true, "summary": "List at 320 px, full page" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step12-library-transcript-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 320 px" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step12-library-transcript-folds-open-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 320 px with the tool folds open" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step17-library-offline-screen.png", "kind": "custom", "exists": true, "summary": "Defect F-001: the library opened offline shows Loading and no Retry" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-trial/shots/en-320-step13-library-session-shared-screen.png", "kind": "custom", "exists": true, "summary": "Defect F-002 before the fix: the status line runs off the screen at 320 px (first run, old bundle)" },
-    { "path": "/private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step13-library-session-shared-screen.png", "kind": "custom", "exists": true, "summary": "The same screen after the fix" }
+    { "path": "<scratchpad>/p4b-browser/mobile-pwa-evidence.json", "kind": "report", "exists": true, "summary": "Evidence of the final four-cell run: every assertion with its measurement" },
+    { "path": "<scratchpad>/p4b-browser/run.log", "kind": "custom", "exists": true, "summary": "Output of the final run, exit 1" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-375-step11-library-list.png", "kind": "custom", "exists": true, "summary": "List at 375 px, full page" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-375-step12-library-transcript-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 375 px" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-375-step12-library-transcript-folds-open-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 375 px with the tool folds open" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-320-step11-library-list.png", "kind": "custom", "exists": true, "summary": "List at 320 px, full page" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-320-step12-library-transcript-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 320 px" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-320-step12-library-transcript-folds-open-screen.png", "kind": "custom", "exists": true, "summary": "Open transcript at 320 px with the tool folds open" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-320-step17-library-offline-screen.png", "kind": "custom", "exists": true, "summary": "Defect F-001: the library opened offline shows Loading and no Retry" },
+    { "path": "<scratchpad>/p4b-trial/shots/en-320-step13-library-session-shared-screen.png", "kind": "custom", "exists": true, "summary": "Defect F-002 before the fix: the status line runs off the screen at 320 px (first run, old bundle)" },
+    { "path": "<scratchpad>/p4b-browser/shots/en-320-step13-library-session-shared-screen.png", "kind": "custom", "exists": true, "summary": "The same screen after the fix" }
   ],
   "changed_files": [
     { "path": "apps/hub-web/tests/mobile-pwa.e2e.mjs", "change": "Steps 11-17 (session library); the page helpers act on the active page; screen() can save only the visible screen; readCaches takes the page" },
@@ -48,7 +48,7 @@
       "problem": "Opened while the browser is offline, the session library shows 'Loading...' and never the connection error or Retry. No request is made: the list query stays paused while navigator.onLine is false.",
       "impact": "A person on a phone without a connection sees an endless loading state with nothing to press. The states the list has for a failed load (loadFailed, the error sentence, Retry) are unreachable in this case. When the connection returns the list loads by itself, so no data is lost.",
       "suggested_fix": "Decide the offline behaviour of the library queries: either run them while offline so the failure reaches the existing error state (networkMode 'always' on the library queries or on the client defaults in app/App.tsx), or show a message with Retry while a query is paused (fetchStatus 'paused'). The open session and the archive queries use the same client and are expected to behave the same; they were not opened offline in this run.",
-      "evidence": "Step 17 in en-375, en-320, ru-375 and en-desktop: {retryOffered:false, loadFailed:false, connectionError:false, loading:true, online:false}; back online {retryPressed:false, listRequests:1}. Screenshot /private/tmp/claude-502/s/160539317601/scratchpad/p4b-browser/shots/en-320-step17-library-offline-screen.png. apps/hub-web/src sets no networkMode anywhere (search returned 0 matches).",
+      "evidence": "Step 17 in en-375, en-320, ru-375 and en-desktop: {retryOffered:false, loadFailed:false, connectionError:false, loading:true, online:false}; back online {retryPressed:false, listRequests:1}. Screenshot <scratchpad>/p4b-browser/shots/en-320-step17-library-offline-screen.png. apps/hub-web/src sets no networkMode anywhere (search returned 0 matches).",
       "confidence": "high",
       "class_scope": {
         "sites": [
@@ -68,7 +68,7 @@
       "problem": "The status line of the owner's controls ('... is now shared with the project') and of the list ('... was deleted from the Hub') did not wrap a title that is one long unbroken word, so the document scrolled sideways at 320 px.",
       "impact": "At 320 px the page was 551 px wide after sharing such a session. Fixed in this task.",
       "suggested_fix": "Done: .session-library [role=\"status\"] { min-width: 0; overflow-wrap: anywhere; }",
-      "evidence": "First run, en-320, old bundle: scrollWidth 551, clientWidth 320, screenshot /private/tmp/claude-502/s/160539317601/scratchpad/p4b-trial/shots/en-320-step13-library-session-shared-screen.png. Final run, rebuilt bundle: scrollWidth equals clientWidth on that screen and on the list after a delete of a session with such a title, in all four cells.",
+      "evidence": "First run, en-320, old bundle: scrollWidth 551, clientWidth 320, screenshot <scratchpad>/p4b-trial/shots/en-320-step13-library-session-shared-screen.png. Final run, rebuilt bundle: scrollWidth equals clientWidth on that screen and on the list after a delete of a session with such a title, in all four cells.",
       "confidence": "high",
       "disposition": { "state": "acted-on", "evidence": "Stylesheet rule added and the bundle rebuilt in this task; the final run passes both screens." }
     }

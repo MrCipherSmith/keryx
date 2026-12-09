@@ -528,6 +528,12 @@ session was recorded in another repository, a dialog asks first, and nothing is
 created until you choose **Restore here**. When the Hub cannot be reached or
 refuses, the group shows one line with the reason.
 
+The app lists at most 200 sessions (two pages of 100). When the Hub holds more,
+a line under the rows says so and names `keryx sessions list --hub`, which lists
+them all. When the project is not connected to a Hub, the app checks again each
+time its window gets focus, so after `keryx hub connect` the group appears
+without a restart.
+
 The group's list and a running restore belong to the window, not to the group on
 screen: if you hide the group while a restore runs, the restore still finishes
 and opens its session. A row you already restored in this window opens that

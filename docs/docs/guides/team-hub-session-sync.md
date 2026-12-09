@@ -84,10 +84,17 @@ Uploaded:
 - every line of the session's history, and the context window the model works
   from, after the same redaction that is applied before history is written to
   disk. The reasoning of each line is removed, and so is the path of a spilled tool
-  output; such a line is marked as having withheld output;
+  output; such a line is marked as having withheld output. A path that points
+  into the local sessions directory is replaced by `[session file withheld]`,
+  and a literal project key by `[project key withheld]`. Working-memory (slate)
+  frame lines are not uploaded at all;
 - from the session summary only: the title, the created and updated times, the
-  provider, the model, the message counts, the compaction count and the parent
-  session id;
+  provider, the model, the message counts, the compaction count, the parent
+  session id and, for a restored session, the Hub session it was restored from.
+  A provider or model name that does not look like a name, or that holds
+  something Keryx recognises as a credential, is sent as `[withheld]`. A
+  restore reads `[withheld]` in either field as no recorded model: the
+  session starts on this machine's default model, with no note;
 - from the checkout: the repository remote reduced to host and path (no scheme,
   no credentials, no `.git`), the branch, the `HEAD` commit and whether the
   working copy has uncommitted changes;
@@ -168,6 +175,76 @@ Replies from the agent, approval questions and prompts have no link. The link
 holds no token; opening it needs sign-in on the Hub, and the library applies the
 same visibility rules as above. A session without a copy gets no link.
 
+## On your phone
+
+The Hub web application works on a phone. Open the Hub's address in the phone's
+browser and sign in with your own account. You can also add it to the home
+screen; it then opens like an application. It caches only the application
+itself, never your sessions or other Hub data.
+
+On the phone you can:
+
+- read your synced sessions, and the ones shared with the project, in the
+  **Session library**; share them, take the sharing back, or delete them;
+- follow a live shell or Desktop session that is shared with the Hub, and, if it
+  is yours, send it a message, stop its turn and answer its approvals
+  ([below](#live-sharing-and-who-may-control-a-session));
+- get notifications ([below](#notifications)).
+
+You cannot continue a synced session on the phone: the library only reads it.
+To continue, restore it on a machine with Keryx
+([below](#continue-a-session-on-another-machine)).
+
+## Live sharing and who may control a session
+
+You can share a running `keryx shell` or Desktop session with the Hub
+([how](team-hub-remote-sessions.md#connect-to-a-running-shell)). Everyone who can
+open the project can then read it. Only its **author** can control it from the
+Hub: claim control, send a message, stop a turn and answer an approval.
+
+- If the shared session has a stored copy on the Hub, its author is the owner of
+  that copy.
+- Otherwise its author is the person who created the pairing code of the
+  machine it runs on.
+- If the stored copy belongs to someone other than the person who paired the
+  machine, nobody can control the session from the Hub.
+- A machine paired before this release has no recorded pairing person. Its
+  shared sessions can be read, but not controlled, until it is paired again
+  ([Pairing and re-pairing](../team-hub-deployment.md#pairing-and-re-pairing-machines)).
+- If you sign in with the shared operator token instead of your own account,
+  the Hub sees every holder of that token as one person. Anyone with the token
+  is then the author of a machine paired under it.
+
+The Hub says why it refuses control: `session-author-required` (you are not the
+author), `machine-pairing-required` (pair the machine again),
+`session-author-unknown` or `session-author-mismatch`.
+
+When a shared session that has sync on ends, its stored copy stays readable in
+the Session library.
+
+## Notifications
+
+The Hub can notify your phone or browser when a session waits for your approval
+or your answer, when a turn finishes, and when a shared session is lost. Open
+**Notifications** in the Hub web application, signed in with your own account,
+and choose **Enable notifications on this device**. The browser asks for
+permission only then. On some phones notifications work only after the
+application is added to the home screen.
+
+- A notification that asks you to act (an approval or a question is waiting)
+  goes only to the author of the shared session. "Turn finished" and "live share
+  lost" go to every operator who can open the project. A reviewer gets none.
+- A notification holds no session text, title, machine or project name. Opening
+  it takes you to the Hub, which asks you to sign in. You answer an approval
+  there, never from the notification.
+- No notification is sent for a session you are looking at in the Hub, or while
+  its shell is used at its terminal, within a short window that the Hub
+  administrator sets (60 seconds unless changed).
+- You can have up to 20 devices. The same page lists them; disable or revoke one
+  there.
+- A sign-in with a shared token cannot enable notifications. The Hub also needs
+  a public HTTPS address; the page says so when it has none.
+
 ## Continue a session on another machine
 
 You restore a Hub copy as a new local session on the machine you are on, and
@@ -217,7 +294,36 @@ the connection names. Run the commands at the top level of the checkout.
    keryx shell -r <id>
    ```
 
-   Run it in the checkout the session was restored into.
+   Run it in the checkout the session was restored into. The restored session
+   uses the provider and model it was recorded with, unless this machine
+   certainly cannot run them (see below).
+
+### When the recorded model is not on this machine
+
+Before anything is written, the restore checks the recorded provider and model
+against the provider list this machine knows (the same list `/model` shows).
+The model is dropped only when that list says for certain it is not here:
+
+- the provider is not in the list, and it is one that needs a key; or
+- the provider's model list was fetched just now and does not hold the model.
+
+Then the session starts on this machine's default model, and you see one line
+that names the recorded model and says so.
+
+In every other case Keryx cannot tell, and the session keeps its recorded
+model:
+
+- a local server such as Ollama is not running;
+- a login failed;
+- the model list could not be fetched, timed out or came back empty;
+- the provider list could not be loaded;
+- you stopped the restore.
+
+The check waits at most 10 seconds (the 8-second fetch bound and 2 seconds
+more). In the desktop app and other editors, the agent server checks instead
+whether the model is its launch model or one of the models it lists. When it
+has no list, or the list fails, times out or names only the launch model, the
+session keeps its recorded model.
 
 ### What comes with it, and what does not
 
@@ -305,13 +411,16 @@ desktop application shows the group below its local groups. Choose a row to
 restore it and continue in the new session. If the repository differs, you are
 asked before anything is created.
 
-A picker asks the Hub for one page of 50 sessions. When the Hub holds more, a
-line under the rows says so and names `keryx sessions list --hub`, which reads
-the whole list. The line-mode shell lists at most 20 Hub rows and ends with a
+A shell picker asks the Hub for one page of 50 sessions. The desktop
+application asks for up to two pages of 100. When the Hub holds more, a line
+under the rows says so and names `keryx sessions list --hub`, which reads up to
+50 pages of 100. The line-mode shell lists at most 20 Hub rows and ends with a
 line that says how many more there are. The full-screen switcher opens at once
 with your local sessions and a loading line under **From Hub**; the Hub's rows
 join the open switcher when they arrive. The heading and the lines under it are
-never the selected row.
+never chosen, and the arrow keys pass over them while there is a session row.
+With no session row the highlight rests on the first line, and Enter does
+nothing.
 
 A session you wrote on this machine that is still here is listed as your local
 session, not under **From Hub**. The shell waits at most four seconds for the
@@ -328,7 +437,8 @@ reason under **From Hub**; close it with Esc. A typed filter keeps the loading
 line and the line that says the Hub holds more.
 
 A restored session keeps the Hub's title unless that title is a placeholder
-(`New session`, `Untitled session`); then it is titled from its first line, or
+(`New session`, `Untitled session`) or was taken from an injected note, such as
+a `/delegate` result; then it is titled from its first line, or
 `Restored session`.
 
 ### When a command refuses
@@ -349,14 +459,21 @@ Every refusal exits with code 1 and prints one line saying what to do. With
 | Session not found or not shared with you | Check the id with `keryx sessions list --hub`. A private session of someone else is not visible to you. |
 | Another repository and the question was declined or could not be asked | Confirm it in a terminal, or pass `--yes`. |
 
+Commands that change the checkout's Hub connection (`keryx hub connect`,
+`keryx hub session-sync`) wait up to 45 seconds while another Keryx process
+changes it. If it is still busy they stop with "The Hub connection binding is
+being changed by another keryx process; try again." If another process took the
+change over while this one was paused, the command says that nothing was written
+and asks you to try again. Nothing is lost in either case.
+
 ## The states you will see
 
 `keryx sessions list` has a `SYNC` column when at least one listed session has
 a sync state, and in `--json` every row has a `sync` field. A session that is `failing`, `blocked` or `stopped` also has a
 `! sync <state>: <reason>: <last error>` line under its row. The shell where a
 session is open also prints one line, starting `Session sync:`, when that
-session turns `failing`, `blocked` or `stopped`, with the reason, the last error
-and what to do, and one line when it is sent again after such a problem; it says
+session turns `failing`, `blocked` or `stopped`, with the reason and the last
+error; for `failing` and `blocked` it also says what to do. It prints one line when it is sent again after such a problem; it says
 nothing for `pending` and `retrying`. A problem that was recorded while the
 session was not open in that shell is printed when the session is opened. The
 desktop app shows the state of a session as a label that starts with `Hub sync`
@@ -446,7 +563,9 @@ local session stays. When a copy is deleted, Keryx stops syncing that session
 
 In every mode, a session of an unattended run, of a scheduled run, or of an
 external agent is not synced, and neither is a `keryx shell` run that is not
-interactive (input that is not a terminal, or a one-shot prompt). A checkout
+interactive (input that is not a terminal, or a one-shot prompt). Chat mode
+(`keryx shell --chat`) is synced like agent mode, in the full-screen and the
+line-mode shell. A checkout
 that is not connected to a Hub, or whose mode is `off`, syncs nothing. Only the
 Keryx installation that created a Hub copy writes to it.
 
@@ -500,8 +619,8 @@ sync` is a command you run yourself and is not affected.
   they were restored or that their output was withheld.
 - The size of a request to the model is measured on the stored history, while a
   provider that needs tool rounds as text is sent the converted one.
-- In the desktop application's agent server, rewinding the first turn after a
-  restore removes the origin note, and it is not given again.
+- `/rewind` to the first turn of a restored session keeps the origin note, in
+  the shells and in the desktop application.
 - You cannot restore into a checkout that is not connected to the Hub.
 - The **Open in session library** button on a live shell exists only for a
   session whose copy is on the same Hub and project as its live share. The
@@ -511,6 +630,17 @@ sync` is a command you run yourself and is not affected.
   set the mode with `keryx hub session-sync`.
 - A Hub copy is written only by the installation that created it, and it is
   private to you until you share it.
+- A restored session keeps its recorded model whenever Keryx cannot tell
+  whether this machine can run it, for example while a local Ollama server is
+  stopped. You can choose another model with `/model`.
+- The chat mode of the line-mode shell sends the earlier tool rounds of a
+  restored session as they are stored, also to a provider that needs them as
+  plain text. Agent mode converts them. This was not tried against a real
+  provider.
+- One person may hold at most 100,000 sessions on a Hub, deleted ones included.
+  At that limit `keryx sessions sync` reports `session-quota-reached`. It
+  still syncs the sessions already on the Hub and keeps new ones queued until
+  there is room.
 
 The design and the wire protocol are in
 [`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)

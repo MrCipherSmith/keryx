@@ -3,7 +3,7 @@ Title: Module src/session
 Version: 1.0.0
 Type: component
 Status: accepted
-Summary: "`src/session` owns per-project session storage: paths, discovery, persistence with redaction, fork, compaction, export, the single-holder lease, and the session-local Slate lifecycle. Depends on `src/lib`, `src/harness/provider`, `src/security`."
+Summary: "`src/session` owns per-project session storage: paths, discovery, persistence with redaction, fork, compaction, export, the single-holder lease, and the session-local Slate lifecycle. Depends on `src/lib`, `src/harness/provider`, `src/security`, and, through `src/session/sync` (Team Hub upload, restore, library and picker), on the wire contract in `src/hub/session-sync`. `summary.json` may carry `restoredFrom` for a session restored from the Hub."
 ---
 
 # Module src/session

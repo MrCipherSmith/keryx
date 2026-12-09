@@ -549,7 +549,27 @@ is what the keryx desktop app launches, and is open to any ACP client:
 - **Session updates:** `plan` when the execution plan changes (and on
   `session/load`), `usage_update` after every model call (`used`/`size` per
   ACP, plus `_meta.keryx.call`/`turn`/`session` input and output token
-  totals), and `session_info_update` with the session title.
+  totals), and `session_info_update` with the session title. Three more report
+  Team Hub state: `_keryx/hub_share` (`{ hubShare: { state } }`, the live
+  share is `off`, `connecting`, `shared` or `lost`), `_keryx/hub_share/turn`
+  (`{ phase: "started" | "finished", turnId }` around a turn a Hub message
+  started) and `_keryx/session_sync` (`{ sessionSync: { state, reason?,
+  message? } }`, the state of the session's copy on the Hub).
+- **Team Hub sessions:** the request `_keryx/hub_sessions {cwd}` lists the
+  sessions stored on the Hub for that project (`{ sessions, truncated? }` or
+  `{ unavailable: { reason, message } }`; it reads at most two pages of 100),
+  and `_keryx/hub_session_pull {cwd, hubSessionId,
+  confirmRepositoryMismatch?}` restores one as a new local session
+  (`{ sessionId }`, `{ confirm: { recorded, current } }` or
+  `{ refused: { reason, message } }`). The client may stop either one with the
+  notification `$/cancel_request {requestId}`; the stopped request still
+  answers, with reason `cancelled`. Only these two requests can be stopped this
+  way; a turn is stopped with `session/cancel`. The shapes are in the
+  [desktop client specification](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-desktop-client/specification.md),
+  sections 3.9.5c to 3.9.5e.
+- **Turns from the Hub or Telegram:** a turn started by a message from the
+  Team Hub or from Telegram always runs in `ask`, whatever the session's
+  permission mode.
 - **Discovery:** `initialize` carries `_meta.keryx = {profile, profiles,
   extensions, liveSessions: true, issuePreparation: true, minDesktopVersion,
   terminalResults: true}` in this profile; `_keryx/info` answers
@@ -654,7 +674,7 @@ promised here.
 | `session/prompt` | Runs a real harness turn in that session and streams `session/update` notifications (assistant text, reasoning, tool calls and their results) as the turn runs — not buffered to the end — resolving with the spec's `stopReason` (`end_turn`, `max_tokens`, `max_turn_requests`, or `cancelled`) once it finishes. One turn per session at a time: a second `session/prompt` for a session whose turn is still running is refused with `-32600` and `data.condition: "session-busy"` rather than interleaved into the same transcript. Wait for the first turn's response before prompting again; `session/cancel` shortens that wait but does not end it, because the slot is freed by the cancelled turn itself once it observes the abort — a turn parked in a long tool call frees it a moment later, not instantly. |
 | `session/cancel` | A notification (no reply). Aborts the running turn — the same abort path a local hard-stop uses — and settles any `session/request_permission` the turn had open as a local denial, so a pending ask never leaves the client hanging. The turn's `session/prompt` response resolves `stopReason: "cancelled"`, and no further `session/update` for that turn is sent afterwards. Cancelling an unknown or already-finished session is a harmless no-op. |
 | `session/list` | Lists the project's durable sessions — the same store `keryx sessions` and `keryx shell --resume` read. An omitted `cwd` lists the sessions of the ACP process's own project root (refusing an optional parameter would itself be a conformance break); a provided `cwd` filters to that project. One page per call; there is no pagination (`nextCursor`) today. |
-| `session/load` | Loads a session created anywhere — including one created outside any ACP connection, such as with `keryx shell` — and replays its history as `session/update` notifications **before** responding, as the spec requires. `user`/`assistant` messages become `user_message_chunk`/`agent_message_chunk`; a stored tool call/result pair becomes a `tool_call` + `tool_call_update` sharing one id; `system` messages are dropped (there is no ACP chunk for them). A replayed tool call's status is always reported `completed` — the persisted transcript keeps only the final content, not a separate success/failure marker, so that is the honest approximation available, not a claim that the original call actually succeeded. Loading a session that has a turn in flight is refused the same way `session/prompt` is (`-32600`, `data.condition: "session-busy"`): the load would replace the history the running turn is still writing to. A session whose transcript exists but cannot be read is answered `-32603` with the session id, the transcript's path and the reason in `error.data` — not `resourceNotFound` (the session does exist) and not an empty replay (which would tell the client the conversation had no messages). This is the one error on this wire that names a path on the agent's filesystem; it is the transcript under the data directory the client itself launched the agent with, and it is there because "which file, and why" is what makes the failure fixable. `mcpServers` is handled as for `session/new`, and the list a load carries **replaces** the session's servers: the session is rebound to the set for its new list, a set no session uses any more is stopped, and nothing is started if the load itself is refused. Like `session/new`, the response carries `configOptions` and is followed by one `available_commands_update`. |
+| `session/load` | Loads a session created anywhere — including one created outside any ACP connection, such as with `keryx shell` — and replays its history as `session/update` notifications **before** responding, as the spec requires. `user`/`assistant` messages become `user_message_chunk`/`agent_message_chunk`; a stored tool call/result pair becomes a `tool_call` + `tool_call_update` sharing one id; `system` messages are dropped (there is no ACP chunk for them), except a system line that came with a session restored from the Team Hub: it replays as a `user_message_chunk` whose text starts with a fixed header saying it was restored, with `_meta.keryx.parentTurn`. The note that says where a restored session came from is not replayed. A replayed tool call's status is always reported `completed` — the persisted transcript keeps only the final content, not a separate success/failure marker, so that is the honest approximation available, not a claim that the original call actually succeeded. Loading a session that has a turn in flight is refused the same way `session/prompt` is (`-32600`, `data.condition: "session-busy"`): the load would replace the history the running turn is still writing to. A session whose transcript exists but cannot be read is answered `-32603` with the session id, the transcript's path and the reason in `error.data` — not `resourceNotFound` (the session does exist) and not an empty replay (which would tell the client the conversation had no messages). This is the one error on this wire that names a path on the agent's filesystem; it is the transcript under the data directory the client itself launched the agent with, and it is there because "which file, and why" is what makes the failure fixable. `mcpServers` is handled as for `session/new`, and the list a load carries **replaces** the session's servers: the session is rebound to the set for its new list, a set no session uses any more is stopped, and nothing is started if the load itself is refused. Like `session/new`, the response carries `configOptions` and is followed by one `available_commands_update`. |
 
 ### Tools a session offers
 
@@ -1546,6 +1566,10 @@ MiniMax's `reasoning_split`.
 provider's own past reasoning: `"none"` (default), `"deepseek"` (echoes an
 owned `reasoning_content` field back for a tool-using round), or
 `"minimax"` (an owned `raw_content` replay item replaces `content`).
+`"deepseek"` also marks the provider as one that refuses a tool history
+without replay data: a session restored from the Team Hub carries no replay
+data, so its earlier tool rounds are sent to such a provider as plain text
+(see [Session sync](guides/team-hub-session-sync.md#what-comes-with-it-and-what-does-not)).
 
 Two worked examples, alongside the inline-tags one above:
 
@@ -2291,9 +2315,9 @@ raw token from older shells is still accepted by `serve`.
 
 | Route | Description |
 |---|---|
-| `POST /v1/remote/register` | A shell asks for a topic for its session. Idempotent per session. |
+| `POST /v1/remote/register` | A shell asks for a topic for its session. Idempotent per session. The body may carry `hubLink`: the session's address in the Team Hub session library, `null` for none, absent to say nothing. `serve` keeps only an address of exactly the library shape and writes it into the topic's status notes as **Open on the Hub**, followed by the host. |
 | `POST /v1/remote/deregister` | The shell stops remote control; the topic gets a closing note and is archived (closed, still readable), not deleted. |
-| `POST /v1/remote/heartbeat` | Keeps the session alive; a heartbeat from an unregistered session is refused with a reason. |
+| `POST /v1/remote/heartbeat` | Keeps the session alive; a heartbeat from an unregistered session is refused with a reason. It carries `hubLink` as `register` does; a heartbeat that states a new link makes `serve` post one note "Session history on the Hub: …" in the topic. |
 | `POST /v1/remote/reply` | Text for the topic. Replies over 4096 characters are split. |
 | `POST /v1/remote/approval` | Raises an approval question in the topic, with Allow and Deny buttons. |
 | `POST /v1/remote/approval-ack` | The shell says what it did with the answer to an approval (`{sessionId, approvalId, applied?}`). `serve` waits 5 seconds (`approvalAckMs`) after a button press: an ack in time edits the message to "Allowed by ..." or "Denied by ..." when `applied` is true, to "Not applied ..." when it is false (the shell had no question waiting for that id), and none leaves it saying the answer was sent to the shell, **not confirmed**. An ack without `applied` (a shell older than the field) means received only and is treated as applied, so an older shell over-reports Allowed; the ack names its session in the body and is authorised by the shared shell token, like the other shell routes; a non-boolean `applied` is a `400`. An ack that arrives later is accepted and changes nothing; an unknown id, or one of another session, is a `404`. |

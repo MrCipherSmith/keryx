@@ -1,5 +1,5 @@
 # Keryx Desktop Client — Specification
-Version: 0.3.2
+Version: 0.3.3
 
 ## 1. Identity
 
@@ -1017,8 +1017,8 @@ It is sent when the state of a held session changes (a turn was queued, an
 upload finished or failed) and again after `session/load`, when the session has
 a state other than `none`. The `editor` profile sends none and runs no sync
 client. The desktop app shows the state as a label that starts with `Hub sync`;
-a `failing`, `blocked` or `stopped` label is focusable and carries `message` as
-its description. A client that does not know the update ignores it.
+a `retrying`, `failing`, `blocked` or `stopped` label is focusable and carries
+`message` (or the reason code when keryx sent no message) as its description. A client that does not know the update ignores it.
 
 #### 3.9.5e Sessions on the Hub — `_keryx/hub_sessions`, `_keryx/hub_session_pull`
 
@@ -1030,7 +1030,9 @@ keryx only; keryx talks to the Hub with the same library `keryx sessions list
 (`-32601`) and does not advertise them.
 
 - `_keryx/hub_sessions` with `{ cwd }` (an absolute path) answers
-  `{ sessions: [...] }` or `{ unavailable: { reason, message } }`. A row is
+  `{ sessions: [...], truncated? }` or `{ unavailable: { reason, message } }`.
+  keryx reads at most two pages of 100 sessions; `truncated: true` says the Hub
+  holds more. A row is
   `{ id, title, ownerLabel, visibility, machineLabel, projectPath, syncedAt,
   git: { remote, branch, head, dirty }, lineCount, fromThisInstallation,
   localSessionId? }`. `visibility` is `private` or `project`; `localSessionId`
@@ -1050,7 +1052,11 @@ keryx only; keryx talks to the Hub with the same library `keryx sessions list
   that does not exist are refused with the same `not-found` answer.
 
 A parameter of the wrong shape is `-32602`. No answer, error or log line holds
-a token. `reason` is a short code and `message` one line for a person.
+a token. `reason` is a short code and `message` one line for a person. A
+binding that cannot be read is reason `binding-unreadable`. The client may stop
+either request with the notification `$/cancel_request { requestId }`; a request
+stopped that way, or still running when the connection ends, is answered
+`unavailable` or `refused` with reason `cancelled`.
 
 The desktop app shows these as a `From Hub` group at the end of the session
 sidebar's active view, only when keryx advertises both requests. It asks for

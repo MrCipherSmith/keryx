@@ -1,17 +1,17 @@
 # Hub session sync, shared metaproject and phone client — implementation plan
-Version: 0.2.3
+Version: 0.2.4
 
-Status: spec ready; implementation started 2026-12-07. Each phase is its own
-Flow, initialized when it starts, and lands as its own pull request into the
-package branch.
+Status: every phase is merged into the package branch `docs/hub-session-sync`;
+nothing is released. Each phase was its own Flow and landed as its own pull
+request into the package branch. The table of pull requests and merge commits is
+in [README.md](README.md).
 
 Phase P2b (outbox, sender, commands and client reactions) is merged into the
 package branch `docs/hub-session-sync` (pull request 1396, merge commit
 f6c2e822a); it is not released.
 
 Phase P4b (session library and visibility control in the Hub web application) is
-implemented in a pull request into the package branch; it is not merged and not
-released. Of AC-31 and AC-26 it delivers the library and the web part of AC-26,
+merged into the package branch (pull request 1397); it is not released. Of AC-31 and AC-26 it delivers the library and the web part of AC-26,
 the statement in the web application. The `keryx hub status` sentence of AC-26
 is not delivered in P4b: it is assigned to P3, which owns the client's Hub
 commands. AC-32 is not proven in P4b: the library reads a stored session
@@ -22,8 +22,8 @@ identifier; P6b gave it one and proves AC-32 by tests that run the real sync
 and live-share clients against a Hub in the test process, still without an
 interactive shell process. See specification sections 7.2 and 9.3.
 
-Phase P6b (Telegram links to the session on the Hub) is implemented in a pull
-request into the package branch; it is not merged and not released. It delivers
+Phase P6b (Telegram links to the session on the Hub) is merged into the package
+branch (pull request 1403); it is not released. It delivers
 AC-25 and proves AC-32. A live share reports the Hub session identifier of its
 stored copy, and the Hub web application offers "Open in session library" from a
 live shell to that session. The local `keryx serve` writes a link to the session in
@@ -31,14 +31,14 @@ the Hub web application into the Telegram topic of a session that has a stored
 copy. No run against real Telegram was made: the Telegram side is verified
 against the in-process fake Bot API only. See specification section 9.3.
 
-Phase P3 (restore) is implemented in a pull request into the package branch
-`docs/hub-session-sync`; it is not released. It delivers restore (AC-8 to AC-12
+Phase P3 (restore) is merged into the package branch `docs/hub-session-sync`
+(pull request 1407); it is not released. It delivers restore (AC-8 to AC-12
 and AC-30) and the `keryx hub status` sentence of AC-26 that the paragraph above
 assigns to P3. What it decided where the specification was silent and what it
 did not verify is in specification section 7.3.
 
-Phase P5 (Web Push) is implemented in a pull request into the package branch; it
-is not merged and not released. It delivers AC-21, AC-22 and AC-23: the Hub's
+Phase P5 (Web Push) is merged into the package branch (pull request 1406); it is
+not released. It delivers AC-21, AC-22 and AC-23: the Hub's
 own key pair and the subscription routes (`/hub/v1/push`, see protocol.md), the
 sender with its endpoint policy, the triggers and the presence hold-back on the
 Hub, the notifications page and presence reports in the Hub web application,
@@ -65,8 +65,8 @@ WebSocket upgrade. The owner trial on a phone (V12) is pending.
 | P7 | Shared metaproject kinds and import secret scan | P0 | AC-16 – AC-18 |
 
 P1–P3 are the session-sync core and should ship together as the first usable
-result. P4–P6 are the phone client. P7 is independent and gated on its own
-owner decision.
+result. P4–P6 are the phone client. P7 is independent; its owner decisions
+are D-8 and D-18 in [brainstorm.md](brainstorm.md), and it is merged (pull request 1384).
 
 Delivery splits, so that work not blocked by P1 starts early:
 

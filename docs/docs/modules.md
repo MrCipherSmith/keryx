@@ -1528,6 +1528,11 @@ where tools actually run: the non-interactive harness paths register none.
 | `sessions fork <id> [--title "<t>"] [--json]` | branch a session, ancestry recorded |
 | `sessions export <id>` | Markdown transcript |
 | `sessions path` | the on-disk sessions directory |
+| `sessions sync [<id>] [--json]` | send session history to the Team Hub now |
+| `sessions list --hub [--json]` | sessions stored on the Team Hub that you may read |
+| `sessions pull <hub-session-id> [--into <path>] [--yes] [--json]` | restore a Hub session as a new local session |
+| `sessions share <id> --project \| --private [--json]` | set who can read a session you own on the Hub |
+| `sessions forget <id> [--yes] [--json]` | delete the Hub copy of a session you own; the local session stays |
 | `shell /sessions` | interactive session picker + live switch in TUI |
 | `shell /status` | session inspector (TUI modal; readline text dump). `/session-info` / `/info` are not aliases |
 | `shell /flows [id]` | browse project flows, newest first; List selects with `↑/↓`, Detail scrolls with `↑/↓` and switches flows with `[`/`]`; optional one-package detail |

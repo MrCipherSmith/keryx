@@ -1,8 +1,8 @@
 # Hub session sync, shared metaproject and phone client — product requirements
-Version: 0.2.0
+Version: 0.2.1
 
-Status: spec ready; implementation started 2026-12-07. Nothing is implemented
-until the phase that delivers it is merged.
+Status: every phase is merged into the package branch `docs/hub-session-sync`;
+nothing is released. See [README.md](README.md) for the pull requests.
 
 ## Problem
 
@@ -184,5 +184,6 @@ machines.
 Build session sync first, as a one-way replica with restore-as-fork: it is the
 foundation for cross-client restore and for a phone transcript that outlives
 the session. Add the phone client on the existing Hub web pages rather than a
-new application. Treat the metaproject document kinds as a separate, later
-phase behind its own owner decision.
+new application. Treat the metaproject document kinds as a separate phase.
+The owner took that decision on 2026-12-07 (D-8 and D-18 in
+[brainstorm.md](brainstorm.md)); phase P7 delivers it.
