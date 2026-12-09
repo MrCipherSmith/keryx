@@ -1084,7 +1084,7 @@ test("the primary footer action follows the dialog state, and the head-moved alt
   }
 });
 
-test("a review dialog opened from Sessions offers no Update review", async () => {
+test("a session publication target alone offers no Update review: the session card adds it", async () => {
   const React = await import("react");
   const { ReviewRunDialog } = await import("../review/ReviewRunDialog");
   const { sessionReviewPublication } = await import("../review/SessionReviewActivity");

@@ -581,10 +581,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <Icon name="chevronDown" size={11} />
           </button>
         ) : null}
-        <div className="grow" />
+        {/* The send keys are the Send button's tooltip: spelled out in the row they pushed the button to a second line.
+            The reason sending is off fills the row's free space in place of the spacer, and truncates there. */}
+        {disabled && text && disabledReason ? <span className="composer-hint truncate" title={disabledReason}>{disabledReason}</span> : <div className="grow" />}
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}
-        {/* The send keys are the Send button's tooltip: spelled out in the row they pushed the button to a second line. */}
-        {disabled && text && disabledReason ? <span className="composer-hint truncate" title={disabledReason}>{disabledReason}</span> : null}
         {busy ? (
           <button className="send-btn is-stop" onClick={onStop} title="Stop the current turn (Esc)" aria-label="Stop">
             {/* The glyph is a 10/24 square of the icon box: 24 gives a 10px square in the 30px button. */}

@@ -147,6 +147,43 @@ test("an attempt settled half way stays live and pinned while its review.json ro
   await act(() => root.render(null));
 });
 
+test("a session card's publish dialog offers Update review once the pull request moved, for the current round only", async () => {
+  const currentHead = "c".repeat(40);
+  const finished: DeskRun = { ...partial, source: "session", state: "completed", phase: "Session review", reason: "", publication: "pending",
+    result: { reviewed: link.revision, verdict: "request-changes", coverage: "complete", findings: { blocker: 0, major: 1, minor: 0, info: 0 }, report: "Report" } };
+  const publishCommand = (async () => ({ version: 1, settings: { inline: false, general: true, keryxTemplate: true, overlay: false,
+    verdict: "comment", verdictOverride: "comment", answers: {} }, body: "Draft", inlineCount: 0, questions: [], overlayAvailable: false,
+    canSubmit: true, digest: "d".repeat(64), headMoved: { reviewedHead: link.revision.headSha, currentHead } })) as unknown as
+    NonNullable<Parameters<typeof SessionReviewActivity>[0]["publishCommand"]>;
+  const updates: unknown[] = [];
+  const press = async (label: string) => {
+    const found = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(node => node.textContent === label).at(-1);
+    expect(found).not.toBeUndefined();
+    await act(async () => { found!.click(); });
+    await flush();
+  };
+  const show = async (allLinks: SessionReviewLink[]) => {
+    await act(() => root.render(null));
+    await act(() => root.render(createElement(SessionReviewActivity, {
+      cwd: "/dev/project", links: [link], allLinks, visible: true, onContinueTurn: () => true, runCommand: harness(true, finished).runCommand,
+      publishCommand, onUpdateReview: async (target, revision, id) => { updates.push([target.id, revision, id]); }, key: String(allLinks.length),
+    })));
+    await flush();
+    await press("Review publication");
+    await press("Review publication");
+  };
+  await show([link]);
+  await press("Update review to ccccccc");
+  expect(updates).toEqual([[link.id, { baseSha: link.revision.baseSha, headSha: currentHead }, finished.id]]);
+  expect(document.querySelector(".dialog")).toBeNull();
+  // A later round of the same pull request exists in the session: this card's round is not the one to follow.
+  await show([{ ...link, id: "run-2", round: 2, createdAt: "2026-11-21T00:00:00Z", revision: { ...link.revision, headSha: currentHead } },
+    { ...link, createdAt: "2026-11-20T00:00:00Z" }]);
+  expect(document.querySelector(".review-publish-footer")?.textContent).toContain("Publish as is for");
+  expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Update review to");
+  await act(() => root.render(null));
+});
+
 test("AC7 Continue review sends the continue turn into the shown session and no review_run continue", async () => {
   const rig = harness(true);
   await render(rig);
