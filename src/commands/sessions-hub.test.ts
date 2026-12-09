@@ -442,7 +442,12 @@ describe("list --hub (AC7)", () => {
     // Neither the value, nor its escaped form, nor any raw invisible or control character reaches the terminal.
     expect(row).not.toContain("proj");
     expect(row).not.toContain(INVISIBLE);
-    expect(row).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    // C0 controls but tab and line feed, DEL and the C1 controls.
+    const controls = [...row!].filter((character) => {
+      const code = character.codePointAt(0)!;
+      return (code <= 0x1f && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
+    });
+    expect(controls).toEqual([]);
     expect(result.text).not.toContain(INVISIBLE);
     expect(result.text).not.toContain("\u001b");
   });
