@@ -86,6 +86,11 @@ export interface BindOptions {
   /** The worktree's own git directory, where the binding is recorded. */
   gitDir: string;
   now?: () => Date;
+  /**
+   * Further top-level entries a copy leaves out, for a caller whose worktree must not see part of today's
+   * Metaproject (a learning probe leaves out `memory`). A worktree that tracks its own is not touched by it.
+   */
+  exclude?: readonly string[];
 }
 
 /**
@@ -111,7 +116,7 @@ export async function bindMetaproject(opts: BindOptions): Promise<MetaprojectBin
   const from = path.join(opts.mainRoot, METAPROJECT_DIR);
   const to = path.join(opts.worktreeRoot, METAPROJECT_DIR);
   await mkdir(to, { recursive: true });
-  const entries = (await readdir(from)).filter((name) => !NOT_BOUND.has(name)).sort();
+  const entries = (await readdir(from)).filter((name) => !NOT_BOUND.has(name) && opts.exclude?.includes(name) !== true).sort();
   for (const name of entries) {
     // Links are copied as links and never followed: a link out of the main checkout is not widened into a copy of its target.
     await cp(path.join(from, name), path.join(to, name), { recursive: true, force: true, dereference: false, verbatimSymlinks: true });
@@ -154,8 +159,11 @@ export function unboundCheckoutRefusal(checkout: string): string {
  * directory) and still owes the agent it sends there the project's Metaproject: the `git worktree add` may differ, the
  * binding does not. The main checkout is reported, never copied onto itself.
  */
-export async function bindWorktreeMetaproject(worktreeRoot: string, opts: { now?: () => Date } = {}): Promise<MetaprojectBinding> {
+export async function bindWorktreeMetaproject(worktreeRoot: string, opts: { now?: () => Date; exclude?: readonly string[] } = {}): Promise<MetaprojectBinding> {
   const context = await resolveWorktreeContext(worktreeRoot);
   if (context.isMain) return hasMetaproject(context.root) ? { state: "own" } : { state: "none" };
-  return bindMetaproject({ mainRoot: context.mainRoot, worktreeRoot: context.root, gitDir: context.gitDir, ...(opts.now !== undefined && { now: opts.now }) });
+  return bindMetaproject({
+    mainRoot: context.mainRoot, worktreeRoot: context.root, gitDir: context.gitDir,
+    ...(opts.now !== undefined && { now: opts.now }), ...(opts.exclude !== undefined && { exclude: opts.exclude }),
+  });
 }
