@@ -848,6 +848,35 @@ test("a package that takes the name of a removed one leaves the earlier finished
   expect(await register()).toEqual({ record: draft.record });
 });
 
+test("a second package of one session for the same range closes the first package's draft as replaced", async () => {
+  const sessionId = "33333333-3333-4333-8333-333333333333";
+  const draft = async (reviewId: string, session = sessionId, head?: string) => {
+    const pkg = path.join(project, ".metaproject", "reviews", reviewId);
+    cpSync(path.join(directory, "package"), pkg, { recursive: true });
+    const manifest = JSON.parse(readFileSync(path.join(pkg, "manifest.json"), "utf8"));
+    json(path.join(pkg, "manifest.json"), { ...manifest, reviewId, target: { ...manifest.target, ...(head && { head }) } });
+    writeFileSync(path.join(pkg, "report.md"), "# Managed Review Report\n\nNo reviewer findings recorded yet.\n");
+    const result = await registerSessionPackage({ cwd: project, packageDir: pkg, sessionId: session, resolveKey: async () => key });
+    if (!("record" in result)) throw new Error(result.skipped);
+    return result.record.attemptId;
+  };
+  const first = await draft("plan-once");
+  const elsewhere = await draft("other-head", sessionId, "d".repeat(40));
+  const stranger = await draft("other-session", "44444444-4444-4444-8444-444444444444");
+  const second = await draft("plan-twice");
+  const store = new DeskRunStore();
+  try {
+    expect(store.byId(first)?.run).toMatchObject({ state: "cancelled", phase: "Session review replaced" });
+    expect(store.byId(first)?.run.finishedAt).toBeTruthy();
+    expect(store.byId(second)?.run.state).toBe("running");
+    // Another range of the same session and another session's draft are not this round's.
+    expect(store.byId(elsewhere)?.run.state).toBe("running");
+    expect(store.byId(stranger)?.run.state).toBe("running");
+  } finally {
+    store.close();
+  }
+});
+
 test("a session draft is visible while running, releases the worker slot, and reconciles after ingest", async () => {
   const pkg = path.join(project, ".metaproject", "reviews", "session-draft");
   cpSync(path.join(directory, "package"), pkg, { recursive: true });
