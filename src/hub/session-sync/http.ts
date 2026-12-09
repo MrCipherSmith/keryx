@@ -4,12 +4,12 @@ import type { Principal } from "../contracts";
 import { HubFailure, fail } from "../domain";
 import {
   EMPTY_ARCHIVE_DIGEST,
+  OWNER_SESSIONS_MAX,
   SESSION_LIST_DEFAULT_LIMIT,
   SESSION_LIST_MAX_LIMIT,
   canonicalJson,
   contextDigestOfLineDigests,
   extendPrefixDigestWith,
-  type ArchiveResponse,
   type CreateSyncedSessionResponse,
   type DeleteSyncedSessionResponse,
   type GetSyncedSessionResponse,
@@ -25,13 +25,11 @@ import {
   type SyncLimitDetail,
   type SyncReceipt,
   type SyncedSession,
-  type ContextResponse,
 } from "./contract";
 import { decideSessionAccess, hasProjectAccess, isPersonalWriter, sessionTarget, type Refusal, type SessionAction } from "./authorization";
 import {
-  checkContext,
   checkLineDepth,
-  checkLines,
+  lineViolation,
   parseAppend,
   parseContextRequest,
   parseCreate,
@@ -63,8 +61,12 @@ type Dependencies = {
   now: () => number;
   respond: (value: unknown, status?: number) => Response;
   limits: SessionSyncLimits;
-  /** Sessions one retention sweep turn tombstones; the default is `RETENTION_SWEEP_BATCH`. */
+  /** Sessions one retention sweep turn tombstones at most; the default is `RETENTION_SWEEP_BATCH`. */
   sweepBatchSize?: number;
+  /** Sessions, tombstones included, one person may hold on this Hub; the default is `OWNER_SESSIONS_MAX`. */
+  maxOwnerSessions?: number;
+  /** Returns to the event loop once, between two batches of work done outside the mutation queue; the default waits for one `setImmediate`. */
+  pause?: () => Promise<void>;
   /** True once the Hub is closing: a sweep then starts no further batch and touches no storage. */
   stopped?: () => boolean;
 };
@@ -104,6 +106,42 @@ const countersOf = (value: SyncCounters): SyncCounters => ({
   contextDigest: value.contextDigest,
   uploadComplete: value.uploadComplete,
 });
+/** Line bytes the per-line pass of an upload works through before it returns to the event loop. */
+export const PREPARE_BATCH_BYTES = 256 * 1024;
+/** Lines the per-line pass of an upload works through before it returns to the event loop. */
+export const PREPARE_BATCH_LINES = 500;
+
+/** What the per-line pass of an upload learned about one list of lines. */
+export type PreparedLines = { lines: PreparedLine[]; /** The message of the first line that cannot be stored. */ violation?: string };
+
+/**
+ * The per-line pass of an upload: depth check, serialisation, canonical form and digest of every line, and
+ * the first line that cannot be stored. It works in batches of at most `PREPARE_BATCH_LINES` lines or
+ * `PREPARE_BATCH_BYTES` of them and awaits `pause` between two batches, so a request of many megabytes does
+ * not hold the Hub's one thread from its first line to its last. A line nested too deep is refused at once.
+ */
+export async function prepareLines(raw: readonly unknown[], what: string, pause: () => Promise<void>): Promise<PreparedLines> {
+  const lines: PreparedLine[] = [];
+  let violation: string | undefined;
+  let batchLines = 0;
+  let batchBytes = 0;
+  for (const [index, entry] of raw.entries()) {
+    if (batchLines >= PREPARE_BATCH_LINES || batchBytes >= PREPARE_BATCH_BYTES) {
+      await pause();
+      batchLines = 0;
+      batchBytes = 0;
+    }
+    // Depth first: serialising a line nested thousands of levels deep overflows the stack.
+    checkLineDepth(entry, what, index);
+    violation ??= lineViolation(entry, what, index);
+    const line = prepareLine(entry);
+    lines.push(line);
+    batchLines += 1;
+    batchBytes += line.bytes;
+  }
+  return violation === undefined ? { lines } : { lines, violation };
+}
+
 /** Which module route a path is; `unknown-session-sync` is a path under `session-sync` the module answers 404 itself. */
 type Route = "hub-settings" | "project-settings" | "unknown-session-sync" | "sessions";
 
@@ -123,6 +161,8 @@ function classify(path: string[]): Route | undefined {
 export function createSessionSyncHttp(dependencies: Dependencies) {
   const { store, authenticate, checkOrigin, serialized, now, respond, limits } = dependencies;
   const sweepBatchSize = Math.max(1, Math.trunc(dependencies.sweepBatchSize ?? RETENTION_SWEEP_BATCH));
+  const maxOwnerSessions = Math.max(1, Math.trunc(dependencies.maxOwnerSessions ?? OWNER_SESSIONS_MAX));
+  const pause = dependencies.pause ?? ((): Promise<void> => new Promise<void>((resolve) => { setImmediate(resolve); }));
   const repository = store.sessionSync;
   const stamp = (): string => new Date(now()).toISOString();
 
@@ -156,6 +196,9 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       return fail(400, "invalid-json", "Invalid JSON body");
     }
   }
+
+  /** A 200 answer whose body is JSON text that is already serialised, under the headers `respond` sets. */
+  const respondText = (text: string): Response => new Response(text, { status: 200, headers: respond(null).headers });
 
   /** Re-authenticates inside the mutation queue: the session may have changed while the request waited. */
   async function reauthenticate(request: Request, identity: Identity, projectId?: string): Promise<Principal> {
@@ -207,7 +250,15 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
   // -- uploads ---------------------------------------------------------------
 
   /** What an upload needs of its lines, worked out once before the mutation queue is taken. */
-  type Preparation = { lines: PreparedLine[]; contextLines: PreparedLine[]; requestDigest: string };
+  type Preparation = {
+    lines: PreparedLine[];
+    contextLines: PreparedLine[];
+    requestDigest: string;
+    /** The largest line of the upload, archive and context together. */
+    largestLineBytes: number;
+    /** The message of the first line that is not a storable object, archive lines before context lines. */
+    violation?: string;
+  };
 
   type Upload = {
     kind: "append" | "replace" | "context";
@@ -217,8 +268,6 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     expectedNextSeq?: number;
     expectedPrefixDigest?: string;
     resultPrefixDigest?: string;
-    /** `lines` as sent, for the object check that comes after the limits. */
-    rawLines: unknown[];
     context?: RawContextUpload;
     prepared: Preparation;
     run: (checked: { lines: PreparedLine[]; context: StorageContext | undefined }, operation: { operationId: string; requestDigest: string }, at: string) => SyncReceipt;
@@ -227,25 +276,27 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
   const sum = (lines: readonly PreparedLine[]): number => lines.reduce((total, line) => total + line.bytes, 0);
 
   /**
-   * Serialises, canonicalises and digests every line once. The request digest is
-   * the SHA-256 of the canonical JSON of `{ route, body }` where the elements of
-   * `lines` and `context.lines` are replaced by their line digests, which leave
-   * out the write timestamp.
+   * Walks every line once, in batches with a turn of the event loop between them (`prepareLines`), so that
+   * nothing is left to walk inside the mutation queue. The request digest is the SHA-256 of the canonical JSON
+   * of `{ route, body }` where the elements of `lines` and `context.lines` are replaced by their line digests,
+   * which leave out the write timestamp.
    */
-  function prepare(kind: Upload["kind"], parsed: { lines?: unknown[]; context?: RawContextUpload }): Preparation {
-    const rawLines = parsed.lines ?? [];
-    const rawContextLines = parsed.context?.lines ?? [];
-    // Depth first: serialising a line nested thousands of levels deep overflows the stack.
-    checkLineDepth(rawLines, "lines");
-    checkLineDepth(rawContextLines, "context.lines");
-    const lines = rawLines.map(prepareLine);
-    const contextLines = rawContextLines.map(prepareLine);
+  async function prepare(kind: Upload["kind"], parsed: { lines?: unknown[]; context?: RawContextUpload }): Promise<Preparation> {
+    const archive = await prepareLines(parsed.lines ?? [], "lines", pause);
+    const context = await prepareLines(parsed.context?.lines ?? [], "context.lines", pause);
     const folded = {
       ...parsed,
-      ...(parsed.lines === undefined ? {} : { lines: lines.map((line) => line.digest) }),
-      ...(parsed.context === undefined ? {} : { context: { ...parsed.context, lines: contextLines.map((line) => line.digest) } }),
+      ...(parsed.lines === undefined ? {} : { lines: archive.lines.map((line) => line.digest) }),
+      ...(parsed.context === undefined ? {} : { context: { ...parsed.context, lines: context.lines.map((line) => line.digest) } }),
     };
-    return { lines, contextLines, requestDigest: sha256(canonicalJson({ route: kind, body: folded })) };
+    const violation = archive.violation ?? context.violation;
+    return {
+      lines: archive.lines,
+      contextLines: context.lines,
+      requestDigest: sha256(canonicalJson({ route: kind, body: folded })),
+      largestLineBytes: [...archive.lines, ...context.lines].reduce((largest, line) => Math.max(largest, line.bytes), 0),
+      ...(violation === undefined ? {} : { violation }),
+    };
   }
 
   /**
@@ -279,9 +330,8 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     }
     requireSyncEnabled(projectId);
     const counters = countersOf(session);
-    for (const line of [...prepared.lines, ...prepared.contextLines]) {
-      if (line.bytes > limits.maxLineBytes) refuse(413, "sync-limit-exceeded", "A line exceeds the session sync line limit", { limit: { kind: "line-bytes", max: limits.maxLineBytes, actual: line.bytes } });
-    }
+    const oversized = prepared.largestLineBytes > limits.maxLineBytes ? [...prepared.lines, ...prepared.contextLines].find((line) => line.bytes > limits.maxLineBytes) : undefined;
+    if (oversized) refuse(413, "sync-limit-exceeded", "A line exceeds the session sync line limit", { limit: { kind: "line-bytes", max: limits.maxLineBytes, actual: oversized.bytes } });
     const archiveLines = (upload.kind === "append" ? counters.nextSeq : 0) + prepared.lines.length;
     if (archiveLines > limits.maxArchiveLines) refuse(413, "sync-limit-exceeded", "The archive would exceed the session sync line limit", { limit: { kind: "archive-lines", max: limits.maxArchiveLines, actual: archiveLines } });
     const usage = repository.ownerBytes(sessionId, { kind: upload.kind, lineBytes: sum(prepared.lines), ...(rawContext === undefined ? {} : { contextBytes: sum(prepared.contextLines) }) });
@@ -292,8 +342,8 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       (upload.kind === "append" && (upload.expectedNextSeq !== counters.nextSeq || upload.expectedPrefixDigest !== counters.prefixDigest)) ||
       (rawContext !== undefined && rawContext.contextVersion !== counters.contextVersion + 1);
     if (stale) refuse(409, "stale-expectation", "The session moved on; refresh its counters and retry", { current: counters });
-    checkLines(upload.rawLines, "lines");
-    const context = rawContext ? checkContext(rawContext) : undefined;
+    if (prepared.violation !== undefined) fail(400, "forbidden-field", prepared.violation);
+    const context = rawContext;
     if (upload.resultPrefixDigest !== undefined) {
       const computed = prepared.lines.reduce((digest, line) => extendPrefixDigestWith(digest, line.digest), upload.kind === "append" ? counters.prefixDigest : EMPTY_ARCHIVE_DIGEST);
       if (computed !== upload.resultPrefixDigest) refuse(400, "digest-mismatch", "resultPrefixDigest does not match the uploaded lines");
@@ -310,8 +360,8 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       const parsed = parseAppend(body);
       precheck(identity.actor, projectId, sessionId, kind, parsed);
       prepared = {
-        kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration,
-        expectedNextSeq: parsed.expectedNextSeq, expectedPrefixDigest: parsed.expectedPrefixDigest, rawLines: parsed.lines,
+        kind, prepared: await prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration,
+        expectedNextSeq: parsed.expectedNextSeq, expectedPrefixDigest: parsed.expectedPrefixDigest,
         ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
         ...(parsed.context === undefined ? {} : { context: parsed.context }),
         run: (checked, operation, at) =>
@@ -326,7 +376,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       const parsed = parseReplace(body);
       precheck(identity.actor, projectId, sessionId, kind, parsed);
       prepared = {
-        kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, rawLines: parsed.lines, context: parsed.context,
+        kind, prepared: await prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, context: parsed.context,
         ...(parsed.resultPrefixDigest === undefined ? {} : { resultPrefixDigest: parsed.resultPrefixDigest }),
         run: (checked, operation, at) =>
           repository.replace(sessionId, { lines: checked.lines, context: checked.context!, meta: parsed.meta, operation, now: at, ...(parsed.more === undefined ? {} : { more: parsed.more }) }),
@@ -335,11 +385,14 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       const parsed = parseContextRequest(body);
       precheck(identity.actor, projectId, sessionId, kind, parsed);
       prepared = {
-        kind, prepared: prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, rawLines: [], context: parsed.context,
+        kind, prepared: await prepare(kind, parsed), operationId: parsed.operationId, installationId: parsed.installationId, expectedGeneration: parsed.expectedGeneration, context: parsed.context,
         run: (checked, operation, at) => repository.putContext(sessionId, { context: checked.context!, operation, now: at }),
       };
     }
-    return mutation(request, identity, projectId, (actor) => applyUpload(actor, projectId, sessionId, prepared));
+    const answered = await mutation(request, identity, projectId, (actor) => applyUpload(actor, projectId, sessionId, prepared));
+    // A replace leaves the lines of the old generation past the line-delete bound to the purge.
+    if (kind === "replace") startPurge();
+    return answered;
   }
 
   // -- session routes --------------------------------------------------------
@@ -351,6 +404,9 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       if (!decision.allow) refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code]);
       requireSyncEnabled(projectId);
       const input = parseCreate(body);
+      // A session record and the tombstone that replaces it are kept outside the byte budget, so their number is bounded here.
+      if (!repository.hasOrigin(actor.id, projectId, input) && repository.ownerSessionCount(actor.id, maxOwnerSessions) >= maxOwnerSessions)
+        fail(413, "quota-exceeded", "This person already holds as many synced sessions as one person may hold on this Hub");
       const outcome = repository.createOrGet({
         projectId, owner: { id: actor.id, label: actor.email ?? actor.id },
         origin: { installationId: input.installationId, localSessionId: input.localSessionId, machineLabel: input.machineLabel, projectPath: input.projectPath },
@@ -367,8 +423,7 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     const cursor = queryText(params, "cursor", 400);
     const after = cursor === undefined ? undefined : decodeListCursor(cursor);
     if (cursor !== undefined && after === undefined) fail(400, "invalid-request", "cursor is not a cursor this Hub issued");
-    const page = repository.listByProject(projectId, {
-      viewerId: identity.actor.id,
+    const page = repository.listByProject(projectId, { id: identity.actor.id }, {
       limit: Math.min(requested ?? SESSION_LIST_DEFAULT_LIMIT, SESSION_LIST_MAX_LIMIT),
       ...(after === undefined ? {} : { after }),
     });
@@ -380,16 +435,17 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     const params = new URL(request.url).searchParams;
     const fromSeq = queryCount(params, "fromSeq");
     const limit = queryCount(params, "limit", 1);
-    const page: ArchiveResponse | undefined = repository.readArchive(sessionId, {
+    // Served as stored: a page of several megabytes is not parsed and serialised again on the Hub's one thread.
+    const page = repository.readArchiveText(sessionId, {
       ...(fromSeq === undefined ? {} : { fromSeq }), ...(limit === undefined ? {} : { limit }), maxResponseBytes: limits.maxRequestBytes,
     });
-    return page ? respond(page) : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);
+    return page === undefined ? refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]) : respondText(page);
   }
 
   function readContext(identity: Identity, projectId: string, sessionId: string): Response {
     authorizeSession(identity.actor, projectId, sessionId, "read");
-    const context: ContextResponse | undefined = repository.readContext(sessionId);
-    return context ? respond(context) : refuse(404, "context-not-found", "No context was uploaded for the current generation");
+    const context = repository.readContextText(sessionId);
+    return context === undefined ? refuse(404, "context-not-found", "No context was uploaded for the current generation") : respondText(context);
   }
 
   async function setVisibility(request: Request, identity: Identity, projectId: string, sessionId: string): Promise<Response> {
@@ -401,14 +457,17 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     });
   }
 
-  function remove(request: Request, identity: Identity, projectId: string, sessionId: string): Promise<Response> {
-    return mutation(request, identity, projectId, (actor) => {
+  async function remove(request: Request, identity: Identity, projectId: string, sessionId: string): Promise<Response> {
+    const answered = await mutation(request, identity, projectId, (actor) => {
       const found = repository.get(sessionId, projectId);
       const decision = decideSessionAccess({ principal: actor, projectId, action: "delete", target: sessionTarget(found) });
       if (!decision.allow) return refuse(decision.status, decision.code, REFUSAL_MESSAGES[decision.code]);
       const tombstone = repository.tombstone(sessionId, "owner", stamp());
       return tombstone ? respond({ tombstone } satisfies DeleteSyncedSessionResponse) : refuse(404, "not-found", REFUSAL_MESSAGES["not-found"]);
     });
+    // The lines past the line-delete bound are deleted after the answer, a bounded transaction at a time.
+    startPurge();
+    return answered;
   }
 
   async function sessions(request: Request, path: string[], identity: Identity): Promise<Response> {
@@ -501,8 +560,38 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
     respond({ error: { code: error.code, message: error.message, ...error.extra } }, error.status);
 
   /** Tombstones one batch of the sessions past the Hub retention, synchronously; the caller serializes it when requests may be running. */
-  function sweepBatch(at: Date): number {
-    return store.workTransaction(() => repository.sweepRetention(at, sweepBatchSize)).length;
+  function sweepBatch(at: Date): { swept: number; more: boolean } {
+    const batch = store.workTransaction(() => repository.sweepRetention(at, sweepBatchSize));
+    return { swept: batch.swept.length, more: batch.more };
+  }
+
+  let purging = false;
+
+  /**
+   * Deletes the lines that a delete, a sweep, a replace or a project purge left behind: one turn of the mutation
+   * queue per bounded transaction and a turn of the event loop between two, until none is left or the Hub is
+   * stopping. One run at a time; what a busy or closing queue refuses stays recorded for the next run.
+   */
+  async function purgePendingLines(): Promise<void> {
+    if (purging) return;
+    purging = true;
+    try {
+      while (!dependencies.stopped?.()) {
+        const more = await serialized(async () => (dependencies.stopped?.() ? false : store.workTransaction(() => repository.purgeLines())));
+        if (!more) return;
+        await pause();
+      }
+    } catch (error) {
+      if (!(error instanceof HubFailure && (error.code === "hub-stopping" || error.code === "hub-busy"))) throw error;
+    } finally {
+      purging = false;
+    }
+  }
+
+  /** Starts a purge run without waiting for it, when lines wait and none is running. */
+  function startPurge(): void {
+    if (purging || dependencies.stopped?.() || !repository.hasPendingPurge()) return;
+    void purgePendingLines().catch((error: unknown) => console.error("Hub synced-session line purge failed", error instanceof Error ? error.name : "UnknownError"));
   }
 
   return {
@@ -530,35 +619,44 @@ export function createSessionSyncHttp(dependencies: Dependencies) {
       }
     },
 
-    /** Startup sweep: every batch in turn, no requests are running yet. Returns the sessions tombstoned. */
+    /**
+     * Startup sweep: every batch in turn, no requests are running yet. Returns the sessions tombstoned. Lines
+     * past the line-delete bound, and any an earlier run left, are deleted after the Hub has started serving.
+     */
     sweepRetentionAtStart(at: Date = new Date(now())): number {
       let total = 0;
       while (true) {
-        const swept = sweepBatch(at);
-        total += swept;
-        if (swept < sweepBatchSize) return total;
+        const batch = sweepBatch(at);
+        total += batch.swept;
+        if (!batch.more) break;
       }
+      startPurge();
+      return total;
     },
 
     /**
-     * Tombstones the sessions past the Hub retention in batches: one turn of the mutation queue per batch, and
-     * a turn of the event loop between two batches, so that requests are read and answered while a backlog is
-     * worked off. It stops, with what it has done, when the Hub is stopping. Returns the sessions tombstoned.
+     * Tombstones the sessions past the Hub retention in batches, then deletes the lines waiting to be purged.
+     * A batch is bounded by the sessions it tombstones and by the lines it deletes; each takes one turn of the
+     * mutation queue, with a turn of the event loop between two, so that requests are read and answered while a
+     * backlog is worked off. It stops, with what it has done, when the Hub is stopping. Returns the sessions
+     * tombstoned.
      */
     async sweepRetention(at: Date = new Date(now())): Promise<number> {
       let total = 0;
       while (!dependencies.stopped?.()) {
-        let swept: number;
+        let batch: { swept: number; more: boolean };
         try {
-          swept = await serialized(async () => (dependencies.stopped?.() ? 0 : sweepBatch(at)));
+          batch = await serialized(async () => (dependencies.stopped?.() ? { swept: 0, more: false } : sweepBatch(at)));
         } catch (error) {
           if (error instanceof HubFailure && error.code === "hub-stopping") return total;
           throw error;
         }
-        total += swept;
-        if (swept < sweepBatchSize) return total;
+        total += batch.swept;
+        if (!batch.more) break;
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
+      // A stopping Hub closes its store at once: nothing below may read it then.
+      if (!dependencies.stopped?.() && repository.hasPendingPurge()) await purgePendingLines();
       return total;
     },
   };
