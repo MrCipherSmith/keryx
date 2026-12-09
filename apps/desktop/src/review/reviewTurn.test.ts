@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
-import { assertReviewLaunch, describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
+import { assertReviewLaunch, describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, REVIEW_POOLS_RULE, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
 import type { DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 
 const key = { repo: "Org/Project", repositoryId: "RID", viewer: "Me", number: 12 };
@@ -33,12 +33,20 @@ test("AC5 the start turn names the skill, the PR, the reviewed range and the exa
   const settings = deskOptionsKey(options);
   expect(text.split("\n")).toEqual([
     `Review pull request ${url} with the review-orchestrator skill (${REVIEW_SKILL_PATH}).`,
-    "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead).",
+    "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead). " + REVIEW_POOLS_RULE,
     `Review this revision: base ${revision.baseSha}, head ${revision.headSha}.`,
     `First run: keryx review state open --pr ${url} --base ${revision.baseSha} --head ${revision.headSha} --viewer Me --session nav-session --settings '${settings}' --source desktop`,
     "Launch settings: mode auto; adaptive on; max parallel 4; limits 30 min, 200000 tokens; models strong anthropic/opus / light openai/mini; Flow 524.",
   ]);
   expect(REVIEW_SKILL_PATH).toBe(".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md");
+});
+
+test("the pools rule is said only when the launch has pools, so a stale skill copy cannot drop them", () => {
+  expect(REVIEW_POOLS_RULE).toContain("`expected_model`");
+  const none = { ...options, modelPools: { strong: [], middle: [], light: [] } };
+  expect(reviewStartTurn({ key, revision, sessionId: "s1", options: none })).not.toContain(REVIEW_POOLS_RULE);
+  expect(reviewStartTurn({ key, revision, sessionId: "s1" })).not.toContain(REVIEW_POOLS_RULE);
+  expect(reviewStartTurn({ key, revision, sessionId: "s1", options: { ...options, orchestrator: false } })).not.toContain(REVIEW_POOLS_RULE);
 });
 
 test("single reviewer runs the review directly and still records the managed round", () => {

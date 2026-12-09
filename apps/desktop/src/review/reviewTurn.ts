@@ -131,18 +131,27 @@ export function reviewStateOpenCommand(input: ReviewStartTurnInput): string {
   return ["keryx review state open", ...args.map(shellWord)].join(" ");
 }
 
+/**
+ * How the launch pools reach a reviewer, said in the turn itself: the project's copy of the skill may be older than this
+ * rule, and a reviewer dispatched without it runs on the session model with nothing said.
+ */
+export const REVIEW_POOLS_RULE = "The launch model pools are applied by keryx, not by you: before each reviewer run `keryx review tier` without `--session-provider`/`--session-model` and pass the provider and model it prints as `expected_model` on that reviewer's `spawn_subagent` call (and its `model_class` when it prints one).";
+
 /** The turn that starts (or resumes, by the round rule R5) a Desktop review in a session. */
 export function reviewStartTurn(input: ReviewStartTurnInput): string {
   const { key, revision } = input;
   const url = reviewPullRequestUrl(key);
   const request = input.request?.trim();
+  const pools = DESK_REVIEW_POOLS.some(pool => (input.options?.modelPools[pool].length ?? 0) > 0);
   return [
     ...(input.options?.orchestrator === false ? [
       `Review pull request ${url} as the single reviewer. Do the review yourself without dispatching other reviewers.`,
       "Keep the round's progress and findings with `keryx review state`. Record your verdict with the local state command when finished.",
     ] : [
       `Review pull request ${url} with the review-orchestrator skill (${REVIEW_SKILL_PATH}).`,
-      "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead).",
+      "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead)."
+        // Kept on this line: `reviewLaunchReceipt` reads the turn by line position.
+        + (pools ? ` ${REVIEW_POOLS_RULE}` : ""),
     ]),
     `Review this revision: base ${revision.baseSha}, head ${revision.headSha}.`,
     `First run: ${reviewStateOpenCommand(input)}`,
