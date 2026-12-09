@@ -65,7 +65,9 @@ export function describeLaunchSettings(options?: DeskReviewOptions): string {
 /** The transcript already persists the generated request. Decode its display facts without using it to start a turn. */
 export function reviewLaunchReceipt(text: string) {
   if (!text.startsWith("Review pull request https://github.com/")) return;
-  const [target, , revision, command, settings, ...request] = text.split("\n");
+  const [target, , revision, command, settings, ...rest] = text.split("\n");
+  // An update round's turn carries its rule between the settings and the request.
+  const request = rest[0]?.startsWith("Update: ") ? rest.slice(1) : rest;
   const subject = /^Review pull request https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*) (as the single reviewer\.|with the review-orchestrator skill \()/.exec(target!);
   const range = /^Review this revision: base ([a-f0-9]{40}), head ([a-f0-9]{40})\.$/.exec(revision ?? "");
   if (!subject || !range || !settings?.startsWith("Launch settings: ")) return;
@@ -118,6 +120,8 @@ export interface ReviewStartTurnInput {
   request?: string | undefined;
   /** An update round: `state open` reopens a Review the operator closed instead of refusing it. */
   reopen?: boolean | undefined;
+  /** An update round: the head the Review's latest round read. The turn then asks for a delta from it, not a new review. */
+  updateFrom?: string | undefined;
   deadline?: number | undefined;
 }
 
@@ -136,6 +140,22 @@ export function reviewStateOpenCommand(input: ReviewStartTurnInput): string {
  * rule, and a reviewer dispatched without it runs on the session model with nothing said.
  */
 export const REVIEW_POOLS_RULE = "The launch model pools are applied by keryx, not by you: before each reviewer run `keryx review tier` without `--session-provider`/`--session-model` and pass the provider and model it prints as `expected_model` on that reviewer's `spawn_subagent` call (and its `model_class` when it prints one).";
+
+/**
+ * What an update round is, said in the turn: the next round of the SAME Review on the head the pull request moved to.
+ * Without it the turn read as a fresh review of the whole range, and a session that planned the delta by hand
+ * (`--target branch`, `--no-prior-round`) lost the earlier findings and the package's pull request, so nothing of it
+ * could be published. One line, starting with `Update: `: `reviewLaunchReceipt` skips it by that prefix.
+ */
+export function reviewUpdateRule(url: string, reviewedHead: string, head: string): string {
+  return `Update: this is the update round of the Review that read ${reviewedHead}; the pull request has moved to ${head}. `
+    + "Keep that Review and its findings: do not start a new review. "
+    + `Plan the round with \`keryx review plan --target ${url} --head ${head}\` (never \`--target branch\`, never \`--no-prior-round\`), so it is a delta from ${reviewedHead} whose package stays bound to the pull request and can be published. `
+    + "Re-check on the new head every earlier finding whose code changed and say for each whether it is closed, still open, partly fixed or regressed; review the code that is new since that head; carry every other earlier finding with its status. "
+    + "If the plan widens the round beyond that delta, tell the operator its `weakPrevious` reason and ask before running the wider round. "
+    + "The report is the Review's current state on the new head, in three lists: fixed since the last round, still open, new. "
+    + "Record the round's counts with `keryx review state round --findings <blocker>,<major>,<minor>,<info>,<carried>,<rechecked>`.";
+}
 
 /** The turn that starts (or resumes, by the round rule R5) a Desktop review in a session. */
 export function reviewStartTurn(input: ReviewStartTurnInput): string {
@@ -156,6 +176,7 @@ export function reviewStartTurn(input: ReviewStartTurnInput): string {
     `Review this revision: base ${revision.baseSha}, head ${revision.headSha}.`,
     `First run: ${reviewStateOpenCommand(input)}`,
     `Launch settings: ${describeLaunchSettings(input.options)}.`,
+    ...(input.updateFrom && input.updateFrom !== revision.headSha ? [reviewUpdateRule(url, input.updateFrom, revision.headSha)] : []),
     ...(request ? [`Request: ${request}`] : []),
   ].join("\n");
 }

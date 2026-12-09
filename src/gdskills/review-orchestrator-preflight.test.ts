@@ -412,6 +412,23 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(headMoved()).toContain("never interrupted on its own");
   });
 
+  test("the head is read before the verifier and premise waves too, and an unread head is never taken as unchanged", () => {
+    const check = step(1);
+    expect(check).toContain("read the head once before the verifier wave and once before the premise wave");
+    expect(check).toContain("When `gh pr view` gives no head before `complete` or publishing, read `git ls-remote origin refs/pull/<n>/head` instead: a head that was not read is never taken as unchanged");
+  });
+
+  test("an update round stays the same Review: bound to the pull request, with the prior findings, and a widened round is asked about", () => {
+    const update = step(4);
+    expect(update).toContain("An update round is the next round of the same Review, never a new review of the delta");
+    expect(update).toContain("a package planned with `--target branch` belongs to no pull request and cannot be published, and `--no-prior-round` drops the prior findings");
+    expect(update).toContain("in three lists (fixed since `<reviewed sha>`, still open, new)");
+    expect(update).toContain("`keryx review state round --findings <b>,<M>,<m>,<i>,<carried>,<rechecked>`");
+    expect(update).toContain("tell the operator the reason it names and ask with the host question tool before dispatching the wider round");
+    expect(update).toContain("Never replace the planned package with one made by hand.");
+    expect(update).toContain("A reviewer the operator left out of the previous round by a recorded decision does not make that round weak.");
+  });
+
   test("an empty ls-remote result falls back to gh, and only a 40-hex SHA is used as a head", () => {
     const check = step(1);
     expect(check).toContain("An empty result (`origin` is a fork without `refs/pull/*`): read that boundary with `gh pr view` instead.");

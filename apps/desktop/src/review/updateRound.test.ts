@@ -13,13 +13,13 @@ describe("Update review as a session turn", () => {
   test("keeps the reviewed attempt's settings without automatic publication, raises to its review mode and reopens", () => {
     const options = { mode: "manual", autoPublish: true, flowId: "488" } as NonNullable<DeskRun["options"]>;
     expect(updateRoundTurn([run("r1", 1, B, { options })], "r1", moved))
-      .toEqual({ options: { mode: "manual", flowId: "488" }, mode: "trust", reopen: true });
+      .toEqual({ options: { mode: "manual", flowId: "488" }, mode: "trust", reopen: true, reviewedHead: B });
     const auto = { mode: "auto" } as NonNullable<DeskRun["options"]>;
     expect(updateRoundTurn([run("r1", 1, B, { options: auto })], "r1", moved).mode).toBe("auto");
   });
 
   test("an attempt with no recorded settings raises the session to Trust, never Auto", () => {
-    expect(updateRoundTurn([run("r1", 1, B)], "r1", moved)).toEqual({ mode: "trust", reopen: true });
+    expect(updateRoundTurn([run("r1", 1, B)], "r1", moved)).toEqual({ mode: "trust", reopen: true, reviewedHead: B });
   });
 
   test("refuses like keryx review advance: a later round (a session round included), the same range, a withdrawn attempt", () => {

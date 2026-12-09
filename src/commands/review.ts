@@ -47,6 +47,8 @@ import {
 } from "../review/managed";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
 import type { PrLookup, PrSnapshot } from "../review/complete-head-gate";
+import { defaultGitRunner } from "../review/git-base";
+import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import { checkFilterStats, renderFilterStatsLine } from "../review/filter-stats";
 import { costFrom, renderCostPerFinding, renderScopeEstimate } from "../review/cost";
 import { auditPackage } from "../review/severity-audit";
@@ -754,10 +756,14 @@ export function prHeadMismatchRefusal(input: { ref: string; localHead: string | 
   ].join("\n");
 }
 
-async function trackerPrLookup(ref: string): Promise<PrSnapshot | null> {
-  if (!(await githubAdapter.detect())) return null;
-  return githubAdapter.prStatus(ref);
-}
+/**
+ * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
+ * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
+ */
+const trackerPrLookup: PrLookup = withGitHeadFallback(
+  async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+  (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
+);
 
 /**
  * Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the

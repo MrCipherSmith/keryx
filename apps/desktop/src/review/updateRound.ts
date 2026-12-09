@@ -13,6 +13,8 @@ export interface UpdateRoundTurn {
   mode: ReviewSessionMode;
   /** The update opens a round on a Review the operator may have closed: `state open` needs `--reopen` for it. */
   reopen: true;
+  /** The head the Review's latest round read: the turn names it, so the round is planned as a delta from it. */
+  reviewedHead: string;
 }
 
 /**
@@ -24,5 +26,5 @@ export interface UpdateRoundTurn {
 export function updateRoundTurn(runs: readonly DeskRun[], id: string, revision: DeskRevision): UpdateRoundTurn {
   const reviewed = reviewedAttempt(runs, id);
   const { options } = advanceRequest({ reviewed, runs, current: revision, prState: "OPEN" });
-  return { ...(options && { options }), mode: options ? reviewSessionMode(options.mode) : "trust", reopen: true };
+  return { ...(options && { options }), mode: options ? reviewSessionMode(options.mode) : "trust", reopen: true, reviewedHead: reviewed.headSha };
 }
