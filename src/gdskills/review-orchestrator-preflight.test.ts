@@ -288,7 +288,6 @@ describe("AC8: read-only by default, --fix hands off, the ceiling is the code co
 describe("AC10: every prompt names what happens unattended", () => {
   test.each([
     ["the full context prompt", "## Review Context Pack", /Unattended: take A/],
-    ["the missing producer", "## Review Context Pack", /Unattended, nobody is asked: record\s+`state: unavailable`/],
     ["the missing mutation table", "## Dispatching Reviewers", /Unattended: record\s+`Not run: mutation pass`/],
     ["the start questions", "### Start questions (Step 5)", /Unattended rounds ask nothing/],
     ["publication", "## PR Review Report Publication", /Unattended: do not publish/],
@@ -328,10 +327,19 @@ describe("AC11: the skill is internally consistent", () => {
     expect(SKILL).not.toMatch(/^\s*(\$ )?(find|grep) /m);
   });
 
+  test("the missing producer names what happens unattended, where the question is asked", () => {
+    // The cross-repo procedure, and its operator question, live in SKILL.detail.md.
+    expect(section(DETAIL, "## Cross-repo contracts are read, not assumed")).toMatch(
+      /Unattended, nobody is asked: record\s+`state: unavailable`/,
+    );
+  });
+
   test("path mode lists files with the raw form: the summarized one truncates and mixes headers in", () => {
-    const start = SKILL.indexOf("### Path Mode");
+    // Path mode's procedure lives in SKILL.detail.md; SKILL.md keeps the pointer.
+    expect(section(SKILL, "### Path Mode")).toContain('`SKILL.detail.md` § "Path Mode"');
+    const start = DETAIL.indexOf("## Path Mode");
     expect(start).toBeGreaterThan(0);
-    const pathMode = SKILL.slice(start, SKILL.indexOf("Then put the list through the same exclusions", start));
+    const pathMode = DETAIL.slice(start, DETAIL.indexOf("Then put the list through the same exclusions", start));
     expect(pathMode).toContain("keryx ctx run --raw -- rg --files");
     expect(pathMode).not.toMatch(/^keryx ctx rg --files/m);
   });

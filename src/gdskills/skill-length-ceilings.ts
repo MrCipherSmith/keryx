@@ -4,12 +4,12 @@
 // WHAT THIS IS NOT
 //
 // A ceiling here is not a quality claim about the skill it names. Several
-// entries below sit at or past 2000 lines and shipped that way; recording
-// that number is not this file endorsing it as a reasonable size for a
-// document an agent has to read whole. `bundled-eval.ts`'s `anatomy:length`
+// entries below sit well past the 500-line default and shipped that way;
+// recording that number is not this file endorsing it as a reasonable size
+// for a document an agent has to read whole. `bundled-eval.ts`'s `anatomy:length`
 // check (which reads this map) exists for one narrower reason: a skill that
 // grows past what it already was is a defect this sweep can catch and every
-// other check in that file cannot. Whether 2199 lines is the right size for
+// other check in that file cannot. Whether 783 lines is the right size for
 // `job-orchestrator` is a question for a human editing that skill, not for
 // this file or the check that reads it.
 //
@@ -107,7 +107,7 @@ const CEILINGS_BY_KEY = {
   "orchestration/feature-analyzer": 447,
   "orchestration/flow-orchestrator": 393,
   "orchestration/issue-analyzer": 373,
-  "orchestration/job-orchestrator": 2197,
+  "orchestration/job-orchestrator": 783,
   "orchestration/task-implementer": 660,
   "planning/autodoc-analyst": 180,
   "planning/autodoc-architect": 179,
@@ -161,7 +161,7 @@ const CEILINGS_BY_KEY = {
   "review/review-jev-scenarios": 179,
   "review/review-layout": 228,
   "review/review-logic": 356,
-  "review/review-orchestrator": 917,
+  "review/review-orchestrator": 813,
   "review/review-performance": 324,
   "review/review-pr-contract": 185,
   "review/review-pr-feedback": 893,

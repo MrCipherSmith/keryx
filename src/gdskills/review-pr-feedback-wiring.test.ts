@@ -507,7 +507,10 @@ describe("a nested round does not answer the reviewer twice", () => {
     const files = bothTrees("review", "review-orchestrator");
     expect(files.length).toBe(2);
     for (const file of files) {
-      const text = read(file);
+      // The section lives in SKILL.detail.md; SKILL.md keeps the rule itself, so a
+      // round that never opens the detail still does not answer the caller's PR.
+      expect(read(file)).toMatch(/Never run a reply pass against a pull request the dispatch named as the\s+caller's/);
+      const text = read(path.join(path.dirname(file), "SKILL.detail.md"));
       expect(text).toContain("### A round never answers a pull request another skill is answering");
       // The fix PR is a DIFFERENT pull request with its own record, so a round
       // reviewing it replies as normal. Only the caller's PR is off limits — the
