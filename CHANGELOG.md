@@ -5,6 +5,15 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.73] - 2026-12-10
+
+**Keryx Desktop 0.2.37** bundles Keryx CLI 0.4.73.
+
+### Fixed
+
+- Desktop: closing a terminal tab whose shell has already exited no longer signals the shell's process id. That id is free by then and may belong to another process, or be another shell's process group; what the exited shell left running in its session is still stopped. Not yet checked in the running application. (#1461)
+- The worktree readiness requirements describe the `metaproject` prepare step, the copy a worktree gets when the project keeps `.metaproject` out of git, and what `keryx trigger run` leaves out of its commit. (#1458)
+
 ## [0.4.72] - 2026-12-10
 
 **Keryx Desktop 0.2.36** bundles Keryx CLI 0.4.72.
