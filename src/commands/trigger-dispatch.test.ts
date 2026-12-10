@@ -1031,6 +1031,42 @@ describe("Flow 301 AC12: flow-next worktrees get the same scratch-parent protect
   });
 });
 
+describe("a project that keeps its Metaproject index out of git", () => {
+  test("the run's worktree gets the main checkout's Metaproject, and none of that copy enters the trigger commit", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const rules = path.join(root, ".metaproject", "rules");
+    await mkdir(rules, { recursive: true });
+    await writeFile(path.join(rules, "tracked.md"), "committed\n", "utf8");
+    git(root, ["add", "-A"]);
+    git(root, ["commit", "-q", "-m", "a tracked rule"]);
+    // Out of git: the index and one rule. The tracked rule carries an uncommitted edit.
+    await writeFile(path.join(root, ".metaproject", "index.md"), "# Metaproject Index\n", "utf8");
+    await writeFile(path.join(rules, "local.md"), "local rule\n", "utf8");
+    await writeFile(path.join(rules, "tracked.md"), "edited in the main checkout\n", "utf8");
+
+    const inWorktree: Record<string, string> = {};
+    const gate = async (wt: string): Promise<HealthGateResult> => {
+      inWorktree["index"] = await readFile(path.join(wt, ".metaproject", "index.md"), "utf8");
+      inWorktree["local"] = await readFile(path.join(wt, ".metaproject", "rules", "local.md"), "utf8");
+      return { pass: true, detail: "gate: pass" };
+    };
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider, { healthGate: gate });
+
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(inWorktree).toEqual({ index: "# Metaproject Index\n", local: "local rule\n" });
+    // The commit holds the run's work alone: no copied file, and the tracked rule as committed.
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+    // The owner's uncommitted edit came in with the copy and was left out by name.
+    const said = errored.join("\n");
+    expect(said).toContain("tracked Metaproject file(s) differ in the worktree and are not committed");
+    expect(said).toContain(".metaproject/rules/tracked.md");
+  }, 15_000);
+});
+
 describe("R700-01/D9: project-hook trust is looked up under the main project root, not the worktree", () => {
   // These cases also build and run real project hooks across a Git worktree.
   // Allow that integration to finish before teardown removes its flow package.

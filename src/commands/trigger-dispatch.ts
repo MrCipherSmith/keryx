@@ -47,6 +47,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, rm, symlink } from "node:fs/promises";
 import { worktreeAgentBlock } from "../worktree/agent-lines";
 import { createWorktree } from "../worktree/create";
+import { METAPROJECT_DIR } from "../worktree/metaproject";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -860,10 +861,13 @@ async function dispatchLocked(
         path: worktree,
         base: "HEAD",
         existingBranch: await branchExists(projectRoot, branch),
+        // `metaproject`: the run works by the project's Metaproject like any other worktree. In a
+        // project that keeps it out of git the step copies the main checkout's in, and the commit
+        // below leaves that copy out (`copiedMetaproject`).
         // No `indexes`: the dispatcher commits everything the run left in the tree, and a
         // derived index must never ride into that commit in a project that does not ignore it.
         // No `env` either: an unattended run never gets the owner's git-ignored `.env*` files.
-        only: ["deps", "ports"],
+        only: ["metaproject", "deps", "ports"],
       });
       preparedBy = created.prepare;
     } catch (error) {
@@ -879,6 +883,13 @@ async function dispatchLocked(
     await mkdir(scratchHome, { recursive: true });
     const recoveredNote = recovery.recovered !== undefined ? `; recovered a stale worktree at ${recovery.recovered}` : "";
     const startTip = await git(worktree, ["rev-parse", "HEAD"]);
+    // The top-level Metaproject entries this worktree holds as a copy of the main checkout's
+    // (the project does not track its Metaproject). They are the owner's working state, not the
+    // run's work, so they never enter the trigger commit: not in a project that does not ignore
+    // `.metaproject`, and not where a copied file replaced a tracked one.
+    const copiedMetaproject = preparedBy?.metaproject?.state === "copied"
+      ? preparedBy.metaproject.entries.map((name) => `${METAPROJECT_DIR}/${name}`)
+      : [];
     // A failed prepare step never stops the run (the worktree is usable); name it for the operator.
     for (const line of preparedBy?.errors ?? []) console.error(`worktree prepare: ${line}`);
     // A JS project's health gate needs its dependencies. `prepare` provides them when the
@@ -1041,7 +1052,23 @@ async function dispatchLocked(
       // (`core.hooksPath=.githooks`, husky) would run agent-edited hook scripts
       // here with the operator's full rights — so this commit runs no hooks.
       const noHooks = ["-c", "core.hooksPath=/dev/null"];
-      await git(worktree, [...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules"]);
+      await git(worktree, [
+        ...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules",
+        // `literal`: an entry name is a directory listing's, never a pattern.
+        ...copiedMetaproject.map((entry) => `:(exclude,literal)${entry}`),
+      ]);
+      if (copiedMetaproject.length > 0) {
+        // A tracked file under a copied entry that still differs was left out with the copy.
+        // The worktree is removed after the run, so say it rather than lose it silently.
+        const leftOut = (await git(worktree, ["diff", "--name-only", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]))
+          .split("\n").filter((line) => line.length > 0);
+        if (leftOut.length > 0) {
+          console.error(
+            `trigger commit: ${leftOut.length} tracked Metaproject file(s) differ in the worktree and are not committed ` +
+            `(its Metaproject is a copy of the main checkout's): ${leftOut.slice(0, 5).join(", ")}${leftOut.length > 5 ? ", …" : ""}`,
+          );
+        }
+      }
       const staged = await git(worktree, ["diff", "--cached", "--name-only"]);
       if (staged.length > 0) {
         await git(
