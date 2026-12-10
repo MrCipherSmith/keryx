@@ -19,12 +19,22 @@
 // the check that carries the profile's own isolation requirement through to
 // this refusal.
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { detectSandboxLauncher } from "../process/sandbox/detect";
 import { defaultSandboxProfile } from "../process/sandbox/profile";
 import { wrapWithSandbox } from "../process/sandbox/wrap";
 import type { SandboxLauncherInfo } from "../process/sandbox/detect";
 import type { SandboxProfile } from "../process/sandbox/profile";
+
+/** The real path of `p`, or `p` itself when it cannot be resolved (it does not exist yet). */
+function canonicalPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
 
 export interface HookRunRequest {
   argv: string[];
@@ -303,7 +313,11 @@ export function createRealHookRunner(opts: CreateRealHookRunnerOptions): HookPro
       let spawnPath = req.argv[0] as string;
       let spawnArgs = req.argv.slice(1);
 
-      const baseProfile = opts.sandboxProfile ?? defaultSandboxProfile(resolvedCwd, resolvedCwd);
+      // The sandbox matches real paths: macOS Seatbelt checks `/private/var/folders/…` where `$TMPDIR` says
+      // `/var/folders/…`, so a profile that allows writes under the symlinked spelling allows none. A hook run in
+      // a worktree under the system temp folder (every `keryx trigger run`) then crashed on its first write.
+      const profileRoot = canonicalPath(resolvedCwd);
+      const baseProfile = opts.sandboxProfile ?? defaultSandboxProfile(profileRoot, profileRoot);
 
       if (req.runsIn === "unsandboxed") {
         if (baseProfile.required || req.isolationRequired === true) {
