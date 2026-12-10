@@ -210,7 +210,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         </div>}
         <Rounds rounds={review.rounds} interruptedId={review.runId} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
-        sessionReview={sessionResult ? { state: review.state, behind: isBehind(review.freshness), result: sessionResult } : undefined}
+        sessionReview={sessionResult && current ? { state: review.state, behind: isBehind(review.freshness), runId: current.id, result: sessionResult } : undefined}
         savedResult={(review.state === "ready" || review.state === "published") && facts}
         reviewIntent={reviewIntent} flow={flow} projectFlows={flows} reviewModels={reviewModels} runCommand={runCommand}
         publishCommand={publishCommand} onRunSnapshot={onRunSnapshot} onAccessLost={onAccessLost}

@@ -69,13 +69,20 @@ async function pressEscape(h: TestSetup): Promise<void> {
   await h.flush();
 }
 
-/** Wait for a frame matching `predicate` against a wall-clock deadline (not a render-pass count). */
-async function waitFor(h: TestSetup, predicate: (frame: string) => boolean, deadlineMs = 5_000): Promise<string> {
+/**
+ * Wait for a frame matching `predicate` against a wall-clock deadline (not a render-pass count).
+ *
+ * A wait that runs out throws with the last frame. It used to return that frame, and the deadline equalled the suite's
+ * 5 s test limit, so a stuck dialog ended as a bare timeout that named no screen. The deadline sits under that limit
+ * so the frame is reported before the runner gives up on the test.
+ */
+async function waitFor(h: TestSetup, predicate: (frame: string) => boolean, deadlineMs = 3_000): Promise<string> {
   const until = Date.now() + deadlineMs;
   for (;;) {
     await h.flush();
     const frame = h.captureCharFrame();
-    if (predicate(frame) || Date.now() >= until) return frame;
+    if (predicate(frame)) return frame;
+    if (Date.now() >= until) throw new Error(`no matching frame within ${deadlineMs} ms; the last frame was:\n${frame}`);
     await new Promise((resolve) => setTimeout(resolve, 15));
   }
 }

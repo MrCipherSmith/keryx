@@ -355,9 +355,9 @@ non-zero exit the signal; if tests were created or modified they must pass.
 | Failure | Action |
 |---------|--------|
 | Lint errors | Fix them in code, re-run `keryx health run --changed` |
-| Type errors | Fix the type errors in code, re-commit |
-| Test failures | Fix failing tests, re-commit |
-| Story build failure | Fix story code, re-commit |
+| Type errors | Fix the type errors in code, then 5.5 (commit, or list the files when auto-commit is off) |
+| Test failures | Fix failing tests, then 5.5 |
+| Story build failure | Fix story code, then 5.5 |
 
 Maximum 3 self-fix attempts per verification step.
 
@@ -517,13 +517,13 @@ second copy of a schema is how that happens.
 
 | Error | Action |
 |-------|--------|
-| Target file not found (expected to exist) | ABORT with error — dependency task may not have run |
-| Branch mismatch | ABORT — orchestrator must fix branch |
+| Target file not found (expected to exist) | ABORT with `STATUS: BLOCKED`, naming the missing path — a dependency task may not have run |
+| Branch mismatch | ABORT with `STATUS: NEEDS_CONTEXT` (Phase 1.4) — the dispatch named the wrong branch, and the orchestrator re-dispatches |
 | Lint fails after max attempts | Report as `partial`, include error details |
 | Type-check fails after max attempts | Report as `partial`, include error details |
 | Tests fail after max attempts | Report as `partial`, include failing test details |
 | Git commit fails (pre-commit hook) | Fix lint-staged issues, retry commit |
-| Acceptance criteria unclear | Implement best interpretation, note in report |
+| Acceptance criteria unclear | One reading fits the code: implement it and report `DONE_WITH_CONCERNS` naming that reading. A term nothing defines, or two readings that change different code: ABORT with `STATUS: NEEDS_CONTEXT`, stating both readings — a guess there builds a change nobody asked for |
 
 ---
 
@@ -573,8 +573,8 @@ Every final response to the orchestrator MUST begin with `STATUS: <STATUS>`. The
 |--------|----------|
 | `DONE` | All acceptance criteria met, all verifications pass (or pass after self-fix) |
 | `DONE_WITH_CONCERNS` | Task complete but: criteria required interpretation, workaround was used, unexpected discovery, verification passed with warnings |
-| `BLOCKED` | Unresolvable blocker: required file missing after checking, unresolvable type errors after 3 attempts, branch conflict needing orchestrator action |
-| `NEEDS_CONTEXT` | Task input is incomplete: `target_files` empty, `acceptance_criteria` uses undefined terms, `context` field missing required types |
+| `BLOCKED` | Unresolvable blocker: required file missing after checking, unresolvable type errors after 3 attempts, a merge conflict in the worktree needing orchestrator action (a branch that is not `workspace.branch` is `NEEDS_CONTEXT`, Phase 1.4) |
+| `NEEDS_CONTEXT` | Task input is incomplete: `target_files` empty, `acceptance_criteria` uses a term nothing defines or reads two ways that change different code, `context` field missing required types |
 
 ### Correct final response format
 

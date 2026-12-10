@@ -35,6 +35,7 @@ mod slots;
 mod ssh;
 mod ssh_workspace;
 pub mod version;
+pub mod voice;
 pub mod webkit;
 
 use tauri::menu::{Menu, MenuItem, Submenu};
@@ -66,6 +67,7 @@ pub fn run() {
         .manage(chromium::engine::Engines::default())
         .manage(chromium::consent::Consents::default())
         .manage(panel_mcp::PanelMcp::default())
+        .manage(voice::Voice::default())
         .manage(project_windows)
         .setup(|app| {
             // The main window is declared in tauri.conf.json with `create: false`
@@ -232,6 +234,11 @@ pub fn run() {
             panel_mcp::panel_mcp_entry,
             appupdate::app_update_check,
             appupdate::app_update_run,
+            voice::voice_status,
+            voice::voice_dictate,
+            voice::voice_dictate_stop,
+            voice::voice_speak,
+            voice::voice_speak_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Keryx app");
@@ -246,6 +253,7 @@ pub fn run() {
             session_menu::shutdown(handle);
             handle.state::<std::sync::Arc<telegram_serve::TelegramServe>>().shutdown();
             handle.state::<pty::PtyManager>().close_all();
+            handle.state::<voice::Voice>().shutdown();
             chromium::engine::close_all(handle);
             let _ = std::fs::remove_file(std::env::temp_dir().join(format!("keryx-panels-{}.sock", std::process::id())));
             handle.state::<bridge::AppState>().stop_all();

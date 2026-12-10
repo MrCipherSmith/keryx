@@ -46,7 +46,9 @@ import {
   type ManagedReviewIngestInput,
 } from "../review/managed";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
-import type { PrLookup, PrSnapshot } from "../review/complete-head-gate";
+import type { PrLookup } from "../review/complete-head-gate";
+import { defaultGitRunner } from "../review/git-base";
+import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import { checkFilterStats, renderFilterStatsLine } from "../review/filter-stats";
 import { costFrom, renderCostPerFinding, renderScopeEstimate } from "../review/cost";
 import { auditPackage } from "../review/severity-audit";
@@ -754,10 +756,28 @@ export function prHeadMismatchRefusal(input: { ref: string; localHead: string | 
   ].join("\n");
 }
 
-async function trackerPrLookup(ref: string): Promise<PrSnapshot | null> {
-  if (!(await githubAdapter.detect())) return null;
-  return githubAdapter.prStatus(ref);
+/** The round review.json gives `ref` on `head` in this project (or the project a session's worktree belongs to). */
+async function recordedRoundNumber(cwd: string, ref: string, head: string): Promise<number | undefined> {
+  try {
+    const { pullRequestPath } = await import("../review/session-publish-github");
+    const pr = pullRequestPath(ref);
+    if (pr === undefined) return undefined;
+    const { listReviewStates } = await import("../review/review-state");
+    const { savedRoundNumber } = await import("../review/review-state-rows");
+    return savedRoundNumber((await listReviewStates(await sessionProjectRoot(cwd) ?? cwd)).reviews, pr.repo, pr.number, head);
+  } catch {
+    return undefined; // The record is optional context: a round is never refused over it.
+  }
 }
+
+/**
+ * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
+ * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
+ */
+const trackerPrLookup: PrLookup = withGitHeadFallback(
+  async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+  (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
+);
 
 /**
  * Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the
@@ -1315,6 +1335,14 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
           excludeReviewId: result.reviewId,
           ...(forcedPrior === undefined ? {} : { forced: forcedPrior }),
         });
+    // review.json may already number this round (`review state open`). With the earlier round's package gone the
+    // search above finds no previous round and says 1; the number then recorded named the wrong round in Desktop.
+    const recordedRound = targetKind === "pr" && roundHead !== null ? await recordedRoundNumber(cwd, targetRef, roundHead) : undefined;
+    if (recordedRound !== undefined && recordedRound > detected.round.round) {
+      detected.round.warnings = [...(detected.round.warnings ?? []),
+        `review.json records this head as round ${recordedRound}, and no package of round ${recordedRound - 1} was found: this is a full review numbered ${recordedRound}`];
+      detected.round.round = recordedRound;
+    }
     await writeRoundRecord(result.path, detected.round, detected.priorFindings, detected.identity);
     // Only an ACP-owned shell supplies this child context. Desktop's isolated worker owns its own attempt.
     const sessionId = process.env.KERYX_REVIEW_SESSION_ID;

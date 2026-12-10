@@ -190,5 +190,10 @@ export interface DeskRunSnapshot {
   startedSessionId?: string;
   version: 1;
   runs: DeskRun[]; // newest request first, including any queued revision
+  /**
+   * The Review's findings across its rounds, on a plain status read (as `review` is). Absent when no round has a
+   * readable findings list.
+   */
+  ledger?: import("./findings-ledger-types").FindingsLedger;
 }
 export type DeskFinish = Pick<DeskRun, "state" | "phase" | "reason" | "result" | "usage" | "retryableBeforeSpend" | "reviewerProgress">;

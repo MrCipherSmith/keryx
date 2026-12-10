@@ -54,6 +54,17 @@ describe("Desktop publication requests", () => {
     }
   });
 
+  test("carries an edited general comment, and an edit request with a body or null", () => {
+    for (const bodyOverride of [null, "Edited **text**."] as const) {
+      const action = { kind: "save", id, settings: { ...settings, bodyOverride } } as const;
+      expect(parsePublicationRequest(JSON.stringify(action))).toEqual(action);
+    }
+    for (const body of [null, "Edited **text**."] as const) {
+      const action = { kind: "edit", id, body } as const;
+      expect(parsePublicationRequest(JSON.stringify(action))).toEqual(action);
+    }
+  });
+
   test("accepts concrete option IDs for more than 100 held findings", () => {
     const answers = Object.fromEntries(Array.from({ length: 160 }, (_, index) => [
       `F-${index}-${"f".repeat(150)}`, `option:${"a".repeat(64)}` as const,
@@ -74,6 +85,10 @@ describe("Desktop publication requests", () => {
       { kind: "save", id, settings: { ...settings, answers: { constructor: "dismiss" } } },
       { kind: "save", id, settings: { ...settings, answers: { "F-001": "accept" } } },
       { kind: "save", id, settings: { ...settings, answers: { "F-001": "option:1" } } },
+      { kind: "edit", id },
+      { kind: "edit", id, body: 7 },
+      { kind: "edit", id, body: "x".repeat(60_001) },
+      { kind: "edit", id, body: "x", settings },
     ]) {
       expect(() => parsePublicationRequest(JSON.stringify(input))).toThrow("Invalid Review publication request.");
     }

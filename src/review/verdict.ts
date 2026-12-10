@@ -38,6 +38,11 @@ export type VerdictFinding = {
   location?: string | undefined;
   /** `confirmed`, `unverifiable`, or `none` when nobody checked it. */
   verification: "confirmed" | "unverifiable" | "none";
+  /**
+   * Collected from a comment someone else left on the pull request (`source: "external"`), not found by this review.
+   * It counts in the round, but a published review does not present it as ours: its author already said it on GitHub.
+   */
+  external?: true;
 };
 
 export type InterimVerdict = {
@@ -133,6 +138,7 @@ function classify(loose: Loose, decisions: readonly PremiseQuestionDecision[]): 
     problem: oneLine(text(record.problem) ?? text(record.summary) ?? text(record.title) ?? "(no problem statement)"),
     ...(locationOf(record) === undefined ? {} : { location: locationOf(record) }),
     verification: verification === "confirmed" ? "confirmed" : verification === "unverifiable" ? "unverifiable" : "none",
+    ...(record.source === "external" && { external: true as const }),
   };
   if (verification === "refuted") return { finding, state: "refuted" };
   if (disposition !== undefined && RESOLVED_DISPOSITIONS.has(disposition)) return { finding, state: "resolved" };
@@ -321,6 +327,15 @@ function tallyVerdictFindings(loose: readonly Loose[], decisions: readonly Premi
   open.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || a.id.localeCompare(b.id));
 
   return { counts, open, minors, info, held, verified, unverified, refuted, dismissed, resolved };
+}
+
+/**
+ * Each ingested finding as the verdict classifies it, in the records' order: the finding and whether it counts (`kept`),
+ * waits on the operator (`held`), or is out (`refuted`, `dismissed`, `resolved`). The same rule as
+ * {@link ingestedFindingCounts}, per finding, for a reader that lists the findings and does not only count them.
+ */
+export function classifyIngestedFindings(records: readonly Record<string, unknown>[]): Array<ReturnType<typeof classify>> {
+  return records.map((record, index) => classify({ record, index, fallbackReviewer: "review-orchestrator" }, []));
 }
 
 /** Historical imports classify only the normalized records they have read from the project artifact. */

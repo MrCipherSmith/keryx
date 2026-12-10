@@ -28,7 +28,7 @@
 //
 // Prose is NOT matched, and that is a decision rather than an oversight. The
 // same tree carries sentences whose whole purpose is to deny a reference —
-// `There is no \`wave-executor\` agent` (job-orchestrator SKILL.md:733) — and a
+// `There is no \`wave-executor\` agent` (job-orchestrator SKILL.detail.md § 2.5) — and a
 // pattern wide enough to catch a prose mention flags those denials as defects.
 // A guard that fails on the correction is a guard that gets deleted, and the
 // three recurrences above show what happens next. The hole is stated here rather

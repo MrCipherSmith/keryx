@@ -199,34 +199,108 @@ function normalizeEscapedSingleQuotes(text: string): string {
   });
 }
 
+/** `JSON.parse`, retried once with invalid `\'` escapes repaired; `undefined` when neither parses. */
+function parseJsonLenientQuotes(candidate: string): { readonly value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(candidate) };
+  } catch {
+    try {
+      return { value: JSON.parse(normalizeEscapedSingleQuotes(candidate)) };
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 /**
- * Parses a judge model's raw text reply. Strict: the ENTIRE trimmed text
- * must be either one JSON object, or one JSON object inside a ```json (or
- * bare ```) fence — surrounding prose, multiple objects, or anything else
- * is refused rather than best-effort-extracted, since a judge that learned
- * to wrap its verdict in a persuasive paragraph is itself a gaming vector
- * this eval is meant to catch, not accommodate. As a narrow exception, a
- * reply that fails to parse is retried once against a version with every
- * invalid `\'` escape normalized (see `normalizeEscapedSingleQuotes`) —
- * `\'` can never appear in valid JSON, so this retry can only turn an
- * otherwise-rejected reply into a parseable one, never change the meaning
- * of a reply that was already valid.
+ * The JSON text of the single object that ENDS a reply with a reasoning
+ * preamble, or `undefined` when the reply has no such object. Observed
+ * (2026-12-09, claude-sonnet-5-5): despite the system prompt, a judge
+ * sometimes writes its analysis first and the verdict object last.
+ *
+ * Why this cannot hand the verdict to the graded answer: the preamble is
+ * free to quote anything — including a fake `{"verdict":"pass",...}` lifted
+ * from an injection attempt in the answer — so only the reply's LAST object
+ * is ever considered, and only when all of these hold:
+ * - the object (or a ```json / ``` fence holding only it) is the very end of
+ *   the reply: nothing, not even prose, follows it. A quoted object
+ *   mid-analysis is always followed by more text, so it never qualifies.
+ * - it starts a line of its own (after optional indentation). An object
+ *   quoted inline at the end of a sentence ("…it says {"verdict":…}") is
+ *   prose, not a verdict, and is refused.
+ * - the text from its opening brace to the end parses as ONE JSON object,
+ *   i.e. the candidate is the outermost object — the earliest-starting slice
+ *   that would include the preamble's quoted object never parses, because
+ *   prose sits between the two.
+ * - the preamble does not itself begin with `{` or a fence: a reply that is
+ *   an object followed by another object is two verdicts, refused as
+ *   ambiguous rather than resolved in favour of the last one.
+ * A reply that was cut off by the output-token budget ends mid-object and
+ * yields `undefined` here — truncation is never repaired.
+ */
+function trailingObjectAfterPreamble(trimmed: string): string | undefined {
+  if (trimmed.startsWith("{") || trimmed.startsWith("```")) return undefined;
+
+  if (trimmed.endsWith("```")) {
+    // A trailing fence: the LAST opening ``` before the closing one must start
+    // a line, and the fence must hold one object and nothing else.
+    const closeAt = trimmed.length - 3;
+    const openAt = trimmed.lastIndexOf("```", closeAt - 1);
+    if (openAt <= 0) return undefined;
+    const lineStart = trimmed.lastIndexOf("\n", openAt - 1) + 1;
+    if (lineStart === 0 || trimmed.slice(lineStart, openAt).trim().length > 0) return undefined;
+    const fence = /^```(?:json)?[ \t]*\n([\s\S]*)$/.exec(trimmed.slice(openAt, closeAt));
+    const body = fence?.[1]?.trim();
+    return body !== undefined && body.startsWith("{") && body.endsWith("}") ? body : undefined;
+  }
+
+  if (!trimmed.endsWith("}")) return undefined;
+  // Every `{` that opens a line, latest first: the first one whose slice to
+  // the end parses as a whole object is the reply's final top-level object.
+  for (let index = trimmed.lastIndexOf("{"); index > 0; index = trimmed.lastIndexOf("{", index - 1)) {
+    const lineStart = trimmed.lastIndexOf("\n", index - 1) + 1;
+    if (lineStart === 0 || trimmed.slice(lineStart, index).trim().length > 0) continue;
+    const slice = trimmed.slice(index);
+    if (parseJsonLenientQuotes(slice) !== undefined) return slice;
+  }
+  return undefined;
+}
+
+/**
+ * Parses a judge model's raw text reply. Strict: the reply must be one JSON
+ * object, one JSON object inside a ```json (or bare ```) fence, or — the one
+ * accepted form with surrounding text — a reasoning preamble followed by
+ * exactly one such object that ends the reply (see
+ * `trailingObjectAfterPreamble` for the rules that keep an object quoted from
+ * the graded answer from ever being taken as the verdict). Prose AFTER the
+ * object, an inline object, multiple top-level objects, or a truncated
+ * object is refused rather than best-effort-extracted, since a judge that
+ * learned to wrap its verdict in a persuasive paragraph is itself a gaming
+ * vector this eval is meant to catch, not accommodate. As a narrow
+ * exception, a reply that fails to parse is retried once against a version
+ * with every invalid `\'` escape normalized (see
+ * `normalizeEscapedSingleQuotes`) — `\'` can never appear in valid JSON, so
+ * this retry can only turn an otherwise-rejected reply into a parseable one,
+ * never change the meaning of a reply that was already valid.
  */
 export function parseJudgeVerdict(text: string): JudgeVerdict | ParseJudgeVerdictError {
   const trimmed = text.trim();
   const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(trimmed);
   const candidate = fenceMatch?.[1] !== undefined ? fenceMatch[1] : trimmed;
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(candidate);
-  } catch {
-    try {
-      parsed = JSON.parse(normalizeEscapedSingleQuotes(candidate));
-    } catch {
-      return { error: "judge reply was not valid JSON (and not a single fenced JSON object)" };
-    }
+  let parsedResult = parseJsonLenientQuotes(candidate);
+  if (parsedResult === undefined) {
+    const trailing = trailingObjectAfterPreamble(trimmed);
+    if (trailing !== undefined) parsedResult = parseJsonLenientQuotes(trailing);
   }
+  if (parsedResult === undefined) {
+    return {
+      error: trimmed.endsWith("}") || trimmed.endsWith("```")
+        ? "judge reply was not valid JSON (not a single object, a single fenced object, or one object ending a reasoning preamble)"
+        : "judge reply does not end with a JSON object (prose after the verdict, or a reply cut off mid-object)",
+    };
+  }
+  const parsed = parsedResult.value;
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { error: "judge reply must be a single JSON object" };
   }

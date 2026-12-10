@@ -720,7 +720,7 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
   }
 
   if (enableHealth) {
-    await writeTextIfMissing(path.join(metaprojectRoot, "health.config.json"), renderHealthConfig());
+    await writeTextIfMissing(path.join(metaprojectRoot, "health.config.json"), renderHealthConfig(path.dirname(metaprojectRoot)));
     await writeTextIfChanged(path.join(metaprojectRoot, "modules", "health.md"), renderHealthManifest());
     await writeTextIfChanged(path.join(metaprojectRoot, "core", "health", "README.md"), renderHealthCoreReadme());
     await writeTextIfChanged(path.join(metaprojectRoot, "skills", "health", "SKILL.md"), renderHealthSkillReadme());

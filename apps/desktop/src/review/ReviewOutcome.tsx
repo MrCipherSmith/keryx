@@ -3,6 +3,7 @@ import type { DeskRevision, DeskRun } from "../../../../src/review/desk-run-type
 import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { sameRange } from "../../../../src/review/board-badges";
 import { findingsLabel, SOURCE_LABEL } from "../reviews/model";
+import { absoluteTime } from "../lib/format";
 import { describeLaunchSettings } from "./reviewTurn";
 import { RUN_STATE_LABEL, singleReviewerFinished } from "./ReviewProgress";
 
@@ -24,7 +25,7 @@ export function savedOutcomeText(attempt: ReviewAttemptSummary): string {
 }
 
 function coveredFindings(attempt: ReviewAttemptSummary) {
-  return findingsLabel(attempt.findings, attempt.coverage !== "complete") || "Findings unrecorded";
+  return findingsLabel(attempt.findings, attempt.coverage !== "complete") || (attempt.state === "running" ? "None recorded yet" : "Findings unrecorded");
 }
 
 export function SavedReviewFacts({ attempt, currentRange, onOpenOriginSession, hideOrigin = false, originLabel = "Open review session" }: {
@@ -32,6 +33,7 @@ export function SavedReviewFacts({ attempt, currentRange, onOpenOriginSession, h
   onOpenOriginSession?: ((id: string) => Promise<void>) | undefined; hideOrigin?: boolean; originLabel?: string;
 }) {
   const verdict = localVerdict(attempt);
+  const running = attempt.state === "running";
   const savedRange = attempt.reviewed ?? attempt;
   const archived = !!currentRange && !sameRange(currentRange, savedRange);
   const previewScope = archived ? "Earlier pull request revision" : currentRange ? "Current pull request revision" : "Recorded review revision";
@@ -41,9 +43,12 @@ export function SavedReviewFacts({ attempt, currentRange, onOpenOriginSession, h
       <dt>Revision</dt><dd><code title={savedRange.baseSha}>{savedRange.baseSha.slice(0, 9)}</code> → <code title={savedRange.headSha}>{savedRange.headSha.slice(0, 9)}</code></dd>
       {verdict && <><dt>Local verdict</dt><dd>{verdict}</dd></>}
       <dt>Findings</dt><dd>{coveredFindings(attempt)}</dd>
-      <dt>Coverage</dt><dd>{coverageText(attempt)}</dd>
+      <dt>Coverage</dt><dd>{running && !attempt.coverage ? "Review in progress" : coverageText(attempt)}</dd>
       {attempt.assignments && <><dt>Assignments</dt><dd>{attempt.assignments.done} of {attempt.assignments.total} completed</dd></>}
-      <dt>Usage</dt><dd>{attempt.tokens === null ? "Tokens unreported" : `${attempt.tokens.toLocaleString()} tokens`}
+      <dt>Started</dt><dd><time dateTime={attempt.createdAt}>{absoluteTime(attempt.createdAt)}</time></dd>
+      {attempt.finishedAt && <><dt>Finished</dt><dd><time dateTime={attempt.finishedAt}>{absoluteTime(attempt.finishedAt)}</time></dd></>}
+      {running && attempt.sessionDeadline && <><dt>Time limit</dt><dd>Until <time dateTime={attempt.sessionDeadline}>{absoluteTime(attempt.sessionDeadline)}</time></dd></>}
+      <dt>Usage</dt><dd>{attempt.tokens === null ? (running ? "No tokens reported yet" : "Tokens unreported") : `${attempt.tokens.toLocaleString()} tokens`}
         {attempt.costUsd !== undefined && ` · ${attempt.costUsd} USD`}</dd>
       <dt>Settings</dt><dd>{attempt.settings ? describeLaunchSettings(attempt.settings) : "Unrecorded"}</dd>
       {attempt.settings && <><dt>Automatic publication</dt><dd>{attempt.settings.autoPublish ? "On" : "Off"}</dd></>}

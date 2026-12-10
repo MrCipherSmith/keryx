@@ -1179,6 +1179,23 @@ test("a reviewer of a review the host started resolves the Review category and t
   expect((await tool.invoke({ ...request, expected_model: { provider: session.providerId, model: session.modelId } })).status).toBe("Completed");
   expect(selections.at(-1)).toEqual({ provider: session.providerId, model: session.modelId });
 
+  // A project copy of the review skill older than `expected_model` names only the relative tier: the tier's pool
+  // applies, so the operator's models are not dropped for the session model.
+  const byTier = { task: request.task, label: request.label, review_wave: request.review_wave, save_result_to: request.save_result_to };
+  const count = selections.length;
+  expect((await tool.invoke({ ...byTier, model_tier: "standard" })).status).toBe("Completed");
+  expect(selections.slice(count)).toEqual([poolModel]);
+  // A tier whose pool the operator left empty, and a call with no tier, keep the session's own routing.
+  expect((await tool.invoke({ ...byTier, model_tier: "deep" })).status).toBe("Completed");
+  expect((await tool.invoke(byTier)).status).toBe("Completed");
+  expect(selections.slice(count + 1)).toEqual([
+    { provider: session.providerId, model: session.modelId }, { provider: session.providerId, model: session.modelId }]);
+  // The tier never replaces a model the caller named, and reaches no pool for a write-capable child.
+  expect((await tool.invoke({ ...request, model_tier: "standard", expected_model: { provider: "anthropic", model: "outside-the-pools" } })).output)
+    .toContain("does not match the review plan");
+  await tool.invoke({ ...byTier, model_tier: "standard", mode: "general" });
+  expect(selections.slice(count + 1)).not.toContainEqual(poolModel);
+
   // Fixed settings whose pool has nothing usable: refused, naming the pool. Adaptive: the project's Review route stands in.
   options = { mode: "auto", adaptive: false, modelPools: { strong: [], middle: [unavailable], light: [] } };
   const before = selections.length;

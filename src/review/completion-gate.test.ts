@@ -34,7 +34,9 @@ import {
   sessionReviewNames,
   sessionStartedAt,
   shellCommands,
+  spentSubagentPool,
 } from "./completion-gate";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../lib/subagent-pool";
 import { writeActiveReview } from "./active-review";
 import { SCRATCH_DIR } from "./mutate";
 
@@ -107,6 +109,43 @@ test("a session without the card tool (readline REPL) is told to run the command
   const stop = decideReviewGate({ ...idle, cardAvailable: false, continues: 20, open: open() });
   expect(stop.action).toBe("stop");
   if (stop.action === "stop") expect(stop.report).not.toContain("review_complete");
+});
+
+const POOL_SPENT_REFUSAL =
+  `spawn_subagent denied by MAE: budget inheritance denied: child maxRuntimeMs 120000 exceeds parent remaining 6727 (${SUBAGENT_POOL_SPENT_MARKER}: its children share 80 min of runtime.)`;
+
+test("a spent subagent pool stops the gate: a nudge cannot refill it, so the operator gets the reason instead of another refused dispatch", () => {
+  const decision = decideReviewGate({ ...idle, open: open(), childPoolSpent: POOL_SPENT_REFUSAL });
+  expect(decision.action).toBe("stop");
+  if (decision.action === "stop") {
+    expect(decision.report).toContain("cannot start another subagent");
+    expect(decision.report).toContain("exceeds parent remaining 6727");
+    expect(decision.report).toContain("operator sends the next message");
+    expect(decision.report).toContain("missing artifacts: report.md");
+  }
+  // A closed package or a session that ran no review is still accepted, spent pool or not.
+  expect(decideReviewGate({ ...idle, open: null, childPoolSpent: POOL_SPENT_REFUSAL }).action).toBe("accept");
+  expect(decideReviewGate({ ...idle, runSeen: false, open: open(), childPoolSpent: POOL_SPENT_REFUSAL }).action).toBe("accept");
+});
+
+describe("spentSubagentPool", () => {
+  const operator = { role: "user", content: "review the PR", provenance: "user" };
+  const nudge = { role: "user", content: "[keryx shell — control nudge · n] not finished", provenance: "harness" };
+  const admitted = { role: "tool", content: "subagent review-logic (sub:1) read_only via grok/grok-4.7 MAE reservation: rounds≤40" };
+  const spent = { role: "tool", content: POOL_SPENT_REFUSAL };
+  const tooBig = { role: "tool", content: "spawn_subagent denied by MAE: budget inheritance denied: child maxRuntimeMs 600000 exceeds parent remaining 0 (the turn's subagent runtime pool of 80 min has 0 ms left while 8 child(ren) still run)" };
+
+  test("the latest dispatch of the turn refused for a spent pool is reported, across harness nudges", () => {
+    expect(spentSubagentPool([operator, admitted, nudge, spent])).toBe(POOL_SPENT_REFUSAL);
+    expect(spentSubagentPool([operator, spent, nudge, { role: "assistant", content: "cannot dispatch" }])).toBe(POOL_SPENT_REFUSAL);
+  });
+
+  test("a child admitted after the refusal, the operator's next message, or a refusal while children still run is not a spent pool", () => {
+    expect(spentSubagentPool([operator, spent, admitted])).toBeUndefined();
+    expect(spentSubagentPool([spent, operator])).toBeUndefined();
+    expect(spentSubagentPool([operator, admitted, tooBig])).toBeUndefined();
+    expect(spentSubagentPool([])).toBeUndefined();
+  });
 });
 
 test("an unchanged package soft-stops after three continues with no new artifact", () => {

@@ -27,7 +27,7 @@ import { ReviewBoard, type ReviewTabIndicator } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
-import { RoutingDialog } from "./shell/RoutingDialog";
+import { RoutingSettings } from "./shell/RoutingSettings";
 import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
 import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
@@ -71,7 +71,7 @@ import { fetchReviewBoard, fetchReviewDetail } from "./platform/review";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
-import { supportsProviders } from "./acp/providers";
+import { supportsProviders, supportsRouting } from "./acp/providers";
 import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeProjectSettings } from "./platform/projects";
 import { activeProjectSessions, projectActivity, useProjectRail } from "./shell/projectRail";
 
@@ -760,6 +760,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const model = provider ? option.value.slice(provider.length + 1) : "";
     return provider && model ? [{ provider, model, label: option.name }] : [];
   }), [sessionModel]);
+  // Routing is the user's, not a session's: keryx serves it with no session. An older keryx only has the session's commands.
+  const routingSettings = supportsRouting(s.extensions)
+    ? <RoutingSettings key={cwd} cwd={cwd} models={reviewModels} rpc={s.rpc} />
+    : state.sessionId
+      ? <RoutingSettings key={state.sessionId} sessionId={state.sessionId} models={reviewModels} rpc={s.rpc} />
+      : s.extensions.length > 0 ? <p className="settings-row-help">Start a session to set up model routing with this keryx version.</p> : undefined;
   const currentReviewModel = reviewModels.find(choice => `${choice.provider}/${choice.model}` === sessionModel?.currentValue);
   const reviewModelInventory = useRef(reviewModels);
   reviewModelInventory.current = reviewModels;
@@ -771,12 +777,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     }
     setView("session");
   }, [s.loadSession]);
-  const [routingSession, setRoutingSession] = useState<string | null>(null);
   const checkReviewRouting = useCallback(async (sessionId: string) => {
     await acp.current.ensureReviewConnection();
     await openOriginReviewSession(sessionId);
-    setRoutingSession(sessionId);
-  }, [openOriginReviewSession]);
+    openSettings("routing");
+  }, [openOriginReviewSession, openSettings]);
   const resumingSessions = useRef(new Set<string>());
   const resumeInterruptedReview = useCallback(async (key: DeskRunKey, review: ReviewSummary) => {
     const id = review.sessionId;
@@ -803,7 +808,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const launchingReviews = useRef(new Map<string, string | null>());
   const [sessionReviewLaunch, noteSessionReviewLaunch] = useState(0);
   const startSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions, owner?: string, prompt?: string,
-    update?: Pick<UpdateRoundTurn, "mode" | "reopen">): Promise<DeskRunSnapshot> => {
+    update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead">): Promise<DeskRunSnapshot> => {
     assertSessionReviewBudget(options);
     if (options?.maxMinutes && !acp.current.supportsReviewDeadline) {
       throw new Error(reviewDeadlineUpgrade(host));
@@ -835,7 +840,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       const deadline = options?.maxMinutes ? Date.now() + options.maxMinutes * 60_000 : undefined;
       const sessionId = await sendReviewTurn(acp.current, target, id => {
         checkAccount();
-        return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }) });
+        return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }), ...(update?.reviewedHead && { updateFrom: update.reviewedHead }) });
       }, deadline,
         { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options);
       // The prompt was accepted. Update the board before a slower status read or a tab switch.
@@ -880,9 +885,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [startSessionReview, advanceSessionReview]);
 
   const draftReview = s.reviewDraftRequest;
-  useEffect(() => {
-    if (routingSession !== null && (routingSession !== state.sessionId || view !== "session")) setRoutingSession(null);
-  }, [routingSession, state.sessionId, view]);
   const sessionFlow = state.sessions.find(session => session.sessionId === state.sessionId);
   const shownSubject = (sessionFlow && sessionFlags(sessionFlow).subject) ?? (state.sessionId ? s.pendingSubjects.get(state.sessionId) : undefined);
   const shownFlowDir = sessionFlow && sessionFlags(sessionFlow).flow;
@@ -926,7 +928,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const { pinned, timeline } = splitReviewCards(oneCardPerRange(sessionReviews), activeReviews);
     const placeKey = (link: SessionReviewLink) => host ? JSON.stringify([identity, link.sessionId, link.id]) : `${link.sessionId}:${link.id}`;
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
-      memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }) };
+      memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
+      onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
       pinnedKeys: pinned.map(placeKey),
@@ -934,7 +937,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       cards: [...timeline].reverse().map(link => ({ key: placeKey(link), group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
-  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews]);
+  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview]);
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
@@ -1015,7 +1018,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => setRoutingSession(state.sessionId)}
+        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />
@@ -1078,18 +1081,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       </div>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>
       ) : null}
 
-      {view === "session" && routingSession !== null && routingSession === state.sessionId &&
-        !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
-        <RoutingDialog key={routingSession} sessionId={routingSession} models={reviewModels} rpc={s.rpc}
-          onClose={() => setRoutingSession(null)} />}
-
-      {view === "session" && !(routingSession && routingSession === state.sessionId) && draftReview && !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
+      {view === "session" && draftReview && !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
         <ReviewLaunchDialog key={JSON.stringify([draftReview.nonce, reviewViewer])} flows={flows.cards} defaultFlow={flowId}
           initialTarget={reviewLaunchTarget(draftReview.target, shownSubject)} models={reviewModels} loadTargets={loadReviewTargets}
           onApply={async (key, revision, options) => {

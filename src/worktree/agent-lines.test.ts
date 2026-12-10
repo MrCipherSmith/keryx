@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { worktreeAgentBlock, worktreeAgentLines } from "./agent-lines";
@@ -14,11 +14,21 @@ afterEach(() => fixture.cleanup());
 describe("worktreeAgentLines (spec 5.3)", () => {
   test("a linked worktree yields the absolute root and its index path", async () => {
     const worktree = addWorktree(fixture, "wt-lines");
+    mkdirSync(path.join(worktree, ".metaproject"));
+    writeFileSync(path.join(worktree, ".metaproject", "index.md"), "# index\n");
     const lines = await worktreeAgentLines(worktree);
     expect(lines).toEqual([
       `Worktree root: ${realpathSync(worktree)}`,
       `Metaproject index: ${path.join(realpathSync(worktree), ".metaproject", "index.md")}`,
     ]);
+  });
+
+  test("a worktree with no index is told there is none, not given a path to a missing file", async () => {
+    const worktree = addWorktree(fixture, "wt-no-index");
+    const lines = await worktreeAgentLines(worktree);
+    expect(lines?.[0]).toBe(`Worktree root: ${realpathSync(worktree)}`);
+    expect(lines?.[1]).toStartWith("Metaproject index: none in this worktree");
+    expect(lines?.[1]).not.toContain("index.md");
   });
 
   test("a subdirectory of the worktree resolves to the same root", async () => {

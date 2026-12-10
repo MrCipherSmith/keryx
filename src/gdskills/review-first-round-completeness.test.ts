@@ -91,7 +91,8 @@ describe("AC2: the counterpart is re-read every round, and asked for when it can
   });
 
   test("an unlocated counterpart is a question, not `state: unavailable`", () => {
-    expect(SKILL).toContain("If you cannot locate the producer, ask the operator where it is (Start question 2)");
+    // The cross-repo procedure lives in SKILL.detail.md; SKILL.md keeps the rule and the pointer.
+    expect(DETAIL).toContain("If you cannot locate the producer, ask the operator where it is (Start question 2)");
     expect(START_DETAIL).toContain("it asks the operator where it is; it never records\n   `state: unavailable` on its own");
   });
 });

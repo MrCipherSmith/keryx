@@ -47,6 +47,8 @@ import { checkDispositions, resolveReviewPackagePath, type FindingDispositionRec
 import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
 import { computeReadiness, PREMISE_DECISIONS_NOT_WAIVABLE, READINESS_ITEMS, readinessItemId, readinessLine, waiveReadiness, type ReadinessOptions } from "../review/readiness";
 import type { PrLookup } from "../review/complete-head-gate";
+import { defaultGitRunner } from "../review/git-base";
+import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import type { OperatorApplyResult, OperatorCardResult, OperatorConfirmSpec } from "./operator-confirm-tools";
 import { operatorDecisionSubject, reviewersLeftOut } from "../review/coverage";
 import { readOperatorDecisions, recordOperatorDecision, type OperatorDecisionKind, type OperatorDecisionSubject } from "../review/operator-decisions";
@@ -84,10 +86,14 @@ function shownBody(text: string): { lines: string[] } | { refusal: string } {
   return { lines: lines.map((line) => `  ${line}`) };
 }
 
-async function trackerPrLookup(ref: string): Promise<Awaited<ReturnType<PrLookup>>> {
-  if (!(await githubAdapter.detect())) return null;
-  return githubAdapter.prStatus(ref);
-}
+/**
+ * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
+ * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
+ */
+const trackerPrLookup: PrLookup = withGitHeadFallback(
+  async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+  (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
+);
 
 const packageSchema = { type: "string", description: "The review package: its directory or its review id." } as const;
 

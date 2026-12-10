@@ -100,6 +100,11 @@ export class RemainingBudgetLedger {
       : { maxRuntimeMs: this.remainingBudget.maxRuntimeMs };
   }
 
+  /** Granted reservations not yet released: children still running, whose unused time may still come back. */
+  get outstandingCount(): number {
+    return this.outstanding.size;
+  }
+
   /** How many children have been admitted so far, outside any scope. */
   get childCount(): number {
     return this.admittedChildren;
