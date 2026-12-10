@@ -8,15 +8,34 @@ import type { SessionReviewLink } from "./sessionReview";
  */
 /**
  * Show the latest attempt of each round. Legacy links with no round number still group by range.
+ *
+ * A round saved in review.json and the attempt the run store holds for it are one round, read from two places (the
+ * Reviews list joins them the same way, review-state-rows.ts). The attempt's card follows the round live, so the saved
+ * round's card is left out: each range's saved rounds give way to its attempts, oldest first on both sides. Shown
+ * beside it, the saved card read as a second, earlier round that was still running. The attempt's card carries the
+ * round it stands for (`joinedRound`): the round's number and whether it still runs come from review.json.
  */
 export function oneCardPerRange(links: readonly SessionReviewLink[]): SessionReviewLink[] {
   const seen = new Set<string>();
-  return recentSessionReviewLinks(links).filter(link => {
-    const range = JSON.stringify([link.sessionId, reviewCardGroup(link), link.revision.baseSha, link.revision.headSha,
-      link.savedRound ? link.id : link.round ?? null]);
-    if (seen.has(range)) return false;
-    seen.add(range);
+  const range = (link: SessionReviewLink) => JSON.stringify([link.sessionId, reviewCardGroup(link), link.revision.baseSha, link.revision.headSha]);
+  const cards = recentSessionReviewLinks(links).filter(link => {
+    const round = JSON.stringify([range(link), link.savedRound ? link.id : link.round ?? null]);
+    if (seen.has(round)) return false;
+    seen.add(round);
     return true;
+  });
+  const oldestFirst = [...cards].reverse();
+  const attempts = new Map<string, SessionReviewLink[]>();
+  for (const link of oldestFirst) if (!link.savedRound) attempts.set(range(link), [...attempts.get(range(link)) ?? [], link]);
+  const rounds = new Map<SessionReviewLink, SessionReviewLink>();
+  for (const link of oldestFirst) {
+    const attempt = link.savedRound ? attempts.get(range(link))?.shift() : undefined;
+    if (attempt) rounds.set(attempt, link);
+  }
+  const joined = new Set(rounds.values());
+  return cards.filter(link => !joined.has(link)).map(link => {
+    const round = rounds.get(link);
+    return round?.savedRound ? { ...link, joinedRound: round.savedRound, ...(round.interrupted && { joinedInterrupted: true as const }) } : link;
   });
 }
 

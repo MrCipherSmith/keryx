@@ -14,7 +14,7 @@ const SOURCES: Array<{ id: KeryxSource; label: string; help: string }> = [
   { id: "custom", label: "Custom executable", help: "A binary or wrapper script you choose, such as a development build." },
 ];
 
-function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: Array<{ id: T; label: string }>; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: Array<{ id: T; label: string }>; onChange: (v: T) => void; label: string }) {
   return (
     <div className="segmented" role="radiogroup" aria-label={label}>
       {options.map((o) => (
@@ -30,6 +30,7 @@ const SETTINGS_TABS = [
   { id: "appearance", label: "Appearance", icon: "sun" },
   { id: "projects", label: "Projects", icon: "folder" },
   { id: "sessions", label: "Sessions", icon: "chat" },
+  { id: "routing", label: "Routing", icon: "branch" },
   { id: "integrations", label: "Integrations", icon: "globe" },
   { id: "desktop", label: "Desktop", icon: "settings" },
 ] as const;
@@ -71,6 +72,8 @@ interface SettingsViewProps {
   agentVersion?: string | null;
   integrations?: ReactNode;
   projects?: ReactNode;
+  /** The Routing tab's form; absent where no keryx is connected to read and save it (no project open). */
+  routing?: ReactNode;
   telegramIntegration?: ReactNode;
   initialTab?: SettingsTab;
 }
@@ -83,7 +86,7 @@ function directionalIndex(key: string, index: number, length: number): number {
   return -1;
 }
 
-export function SettingsView({ onBack, agentVersion, integrations, projects, telegramIntegration, initialTab = "appearance" }: SettingsViewProps) {
+export function SettingsView({ onBack, agentVersion, integrations, projects, routing, telegramIntegration, initialTab = "appearance" }: SettingsViewProps) {
   const prefs = usePrefs();
   const appearance = useAppearanceMode(prefs.theme);
   const palette = appearance === "light" ? prefs.lightPalette : prefs.darkPalette;
@@ -386,6 +389,11 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, tel
                 />
               </div>
             </section>
+          </div>
+
+          <div {...panel("routing")}>
+            <h2 className="settings-panel-title">Routing</h2>
+            {tab === "routing" ? routing ?? <p className="settings-row-help">Open a project to set up model routing.</p> : null}
           </div>
 
           <div {...panel("projects")}>

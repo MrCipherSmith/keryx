@@ -86,6 +86,18 @@ test("active view: Pinned group first, archived left out; the switch shows archi
   await act(async () => buttonByText(host, "Active").click());
 });
 
+test("a row's tooltip is the whole user request (the title without one); the time's tooltip is the date", async () => {
+  const request = "Fix the flaky login test\nand say why it was flaky";
+  await render({ flags: [], trash: [] }, true, { sessions: [
+    { sessionId: "a", cwd: "/p", title: "Fix the flaky login test and say…", updatedAt: now, _meta: { keryx: { request } } },
+    { sessionId: "b", cwd: "/p", title: "Beta", updatedAt: now },
+  ] });
+  const rows = Array.from(host.querySelectorAll<HTMLButtonElement>(".session-item"));
+  expect(rows.map((row) => row.title)).toEqual([request, "Beta"]);
+  const time = rows[0]!.querySelector<HTMLElement>(".session-item-time")!;
+  expect(time.title).not.toBe("");
+  expect(time.title).not.toBe(time.textContent);
+});
 for (const remainingCount of [6, 0]) {
   test(`an active search can be cleared after the session count drops to ${remainingCount}`, async () => {
     const sessions = Array.from({ length: 7 }, (_, i) => ({

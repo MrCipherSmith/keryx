@@ -65,6 +65,8 @@ const PATHS = {
   comment: "M4 5h16v11H9l-5 4z",
   xCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5l5 5M14.5 9.5l-5 5",
   wand: "M15 4V2M15 10V8M11 6h2M17 6h2M4 20 14 10M18.5 3.5l1 1",
+  mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  speaker: "M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13",
 } as const;
 
 export type IconName = keyof typeof PATHS;

@@ -18,7 +18,9 @@ describe("AC5: the orchestrator skill tells the dispatcher to pass review_wave",
       // Flow 457: the round step names review_wave with the round's `<package>` placeholder; the chunk pass keeps `${PKG}`.
       const round = text.split("\n").find((l) => l.includes("review_wave") && l.includes("One batch"));
       expect(round).toContain('`review_wave: {"package": "<package>", "pass": "round"}`');
-      const line = text.split("\n").find((l) => l.includes("review_wave") && l.includes('"pass": "<chunk id>"'));
+      // The chunk pass is part of Scope B, which lives in the detail document beside SKILL.md.
+      const detail = readFileSync(path.join(path.dirname(file), "SKILL.detail.md"), "utf8");
+      const line = detail.split("\n").find((l) => l.includes("review_wave") && l.includes('"pass": "<chunk id>"'));
       expect(line).toBeDefined();
       expect(line).toContain("`spawn_subagent`");
       expect(line).toContain('"package": "${PKG}"');

@@ -12,18 +12,29 @@ export interface PublicationSettings {
   verdict: PublicationVerdict;
   verdictOverride?: PublicationVerdict | null;
   answers: Record<string, PublicationAnswer>;
+  /**
+   * The general comment as the operator or an agent edited it, published in place of the generated text. `null` drops
+   * a saved edit. Absent from a request: the saved draft's edit applies, so an agent's edit is not lost to a dialog that
+   * opened before it.
+   */
+  bodyOverride?: string | null;
 }
 
 export type PublicationRequest =
   | { kind: "skip"; id: string; settings?: never }
   | { kind: "preview"; id: string; settings?: PublicationSettings; refresh?: boolean }
   | { kind: "save"; id: string; settings: PublicationSettings }
-  | { kind: "submit"; id: string; settings: PublicationSettings; digest: string };
+  | { kind: "submit"; id: string; settings: PublicationSettings; digest: string }
+  /** Saves an edited general comment in the draft (`null`: back to the generated text). Publishes nothing. */
+  | { kind: "edit"; id: string; body: string | null; settings?: never };
 
 export interface PublicationState {
   version: 1;
   settings: PublicationSettings;
   body: string;
+  /** Present when `body` is an edited general comment: the text Keryx generated for the same settings. */
+  generatedBody?: string;
+  edited?: true;
   inlineCount: number;
   inlineComments?: { path: string; line: number; body: string }[];
   questions: {

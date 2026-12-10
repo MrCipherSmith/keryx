@@ -2300,19 +2300,36 @@ export function renderSecurityPrePushHook(): string {
     # Avoid rescanning content identical to a known tip on the destination.
     # Keep locally modified inherited files and never trust unrelated remotes.
     # Failed comparisons retain the candidates (conservative fallback).
-    if [ -n "$destination_remote" ] && [ -n "$range_files" ]; then
+    # One "git cat-file" reads every candidate at the pushed commit and at each
+    # distinct tip. A loop of two diffs and one grep per candidate for every tip
+    # took minutes against a remote with hundreds of branches, and its early-exit
+    # grep broke the pipe of the printf feeding it.
+    if [ -n "$destination_remote" ] && [ -n "$range_files" ] && [ -n "$remote_tips" ]; then
       range_files="$(printf '%s\\n' "$range_files" | LC_ALL=C sort -u)"
-      for published_tip in $remote_tips; do
-        if unpublished="$(git diff --name-only --no-renames "$published_tip" "$local_sha" 2>/dev/null)" &&
-           worktree_changes="$(git diff --name-only --no-renames "$local_sha" -- 2>/dev/null)"; then
-          differences="$(printf '%s\\n%s\\n' "$unpublished" "$worktree_changes" | LC_ALL=C sort -u)"
-          range_files="$(printf '%s\\n' "$range_files" | while IFS= read -r candidate; do
-            if printf '%s\\n' "$differences" | grep -Fqx -- "$candidate"; then
-              printf '%s\\n' "$candidate"
-            fi
-          done)"
-        fi
-      done
+      tips="$(printf '%s\\n' "$remote_tips" | LC_ALL=C sort -u)"
+      # Asks "<commit>:<path> <n> <L|T>": L for the pushed commit, T for a tip.
+      # A path with a blank is not asked about (the query splits there) and a
+      # push too large to ask about is not filtered: both stay candidates.
+      identical="$(printf '%s\\n%s\\n\\001\\n%s\\n' "$local_sha" "$tips" "$range_files" |
+        awk 'sep { file[++n] = $0; next } $0 == "\\001" { sep = 1; next } { tip[++m] = $0 }
+          END {
+            if (m * n > 2000000) exit
+            for (i = 1; i <= m; i++) for (j = 1; j <= n; j++)
+              if (file[j] !~ /[ \\t]/) print tip[i] ":" file[j] " " j " " (i == 1 ? "L" : "T")
+          }' |
+        git cat-file --batch-check='%(objectname) %(rest)' 2>/dev/null |
+        awk 'NF != 3 { next }
+          $3 == "L" { pushed[$2] = $1; next }
+          $3 == "T" && ($2 in pushed) && pushed[$2] == $1 { same[$2] = 1 }
+          END { list = ""; for (j in same) list = list " " j; if (list != "") print list " " }')"
+      if [ -n "$identical" ]; then
+        worktree_changes="$(git diff --name-only --no-renames "$local_sha" -- 2>/dev/null)" || identical=""
+      fi
+      if [ -n "$identical" ]; then
+        range_files="$(printf '%s\\n\\001\\n%s\\n' "$worktree_changes" "$range_files" |
+          awk -v drop="$identical" 'sep { n++; if (index(drop, " " n " ") == 0 || ($0 in edited)) print; next }
+            $0 == "\\001" { sep = 1; next } { edited[$0] = 1 }')"
+      fi
     fi
     if [ -n "$range_files" ]; then
       changed_files="$changed_files

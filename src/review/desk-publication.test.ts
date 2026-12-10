@@ -799,6 +799,84 @@ test("a concrete report option is saved by identity and published with the findi
   expect(JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8")).body).toContain(`**Selected answer:** ${selected.label}`);
 });
 
+test("an edited general comment replaces the generated text, survives a dialog that opened before it, and is what is posted", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, answers: { "fixture#F-002": "dismiss" as const } };
+  // The operator's answers are saved first, as Desktop saves them; the edit keeps every other saved setting.
+  const generated = await requestDeskPublication(project, key, { kind: "save", id, settings });
+  expect(generated.edited).toBeUndefined();
+  const text = "**Changes requested — 1 Major.**\n\nRewritten by the operator: the label check misses one case.";
+
+  // An agent's edit lands in the saved draft; it publishes nothing.
+  const edited = await requestDeskPublication(project, key, { kind: "edit", id, body: text });
+  expect(edited.body).toBe(text);
+  expect(edited.edited).toBe(true);
+  expect(edited.generatedBody).toBe(generated.body);
+  expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
+
+  // A dialog that opened before the edit sends its old settings without an edit of its own: the saved edit stays.
+  const reopened = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  expect(reopened.body).toBe(text);
+  // The dialog's own edit wins, and null takes the draft back to the generated text.
+  const mine = await requestDeskPublication(project, key, { kind: "preview", id, settings: { ...settings, bodyOverride: `${text} Mine.` } });
+  expect(mine.body).toBe(`${text} Mine.`);
+  expect((await requestDeskPublication(project, key, { kind: "preview", id, settings: { ...settings, bodyOverride: null } })).body).toBe(generated.body);
+
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings: reopened.settings });
+  await requestDeskPublication(project, key, { kind: "submit", id, settings: ready.settings, digest: ready.digest }, confirmFixture);
+  const posted = JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8")).body as string;
+  expect(posted.startsWith(text)).toBe(true);
+  expect(posted).not.toContain("### Major");
+});
+
+test("an edit back to nothing restores the generated text", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  await requestDeskPublication(project, key, { kind: "edit", id, body: "Edited." });
+  const restored = await requestDeskPublication(project, key, { kind: "edit", id, body: null });
+  expect(restored.body).toBe(preview.body);
+  expect(restored.edited).toBeUndefined();
+  expect(restored.settings.bodyOverride).toBeUndefined();
+});
+
+test("the security screen reads the text a person reads, not the generated round block", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, answers: { "fixture#F-002": "dismiss" as const } };
+  // Numeric ids and hashes like these sit in the round block of every review; the visible text names none of them.
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  await requestDeskPublication(project, key, { kind: "submit", id, settings: ready.settings, digest: ready.digest }, confirmFixture);
+  expect(JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8")).body).toContain("keryx:");
+});
+
+test("a secret written into the edited text is still withheld", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, answers: { "fixture#F-002": "dismiss" as const },
+    bodyOverride: `The fixture hard-codes ${"AKIA"}${"IOSFODNN7EXAMPLE"} on line 4.` };
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: ready.settings, digest: ready.digest }, confirmFixture))
+    .rejects.toThrow("security output check withheld");
+  expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
+});
+
+test("a finding collected from someone else's pull-request comment is not published as ours and sets no verdict", async () => {
+  const findingsFile = path.join(directory, "package", "findings.json");
+  const findings = JSON.parse(readFileSync(findingsFile, "utf8"));
+  findings.push({
+    id: "EXT-001", reviewer: "another-reviewer", severity: "major", source: "external",
+    problem: "Raised on the pull request by another reviewer.", impact: "Raised on the pull request by another reviewer.",
+    suggested_fix: "not recorded: an external comment states a problem, not a fix.",
+    evidence: "review 6274781088 by another-reviewer", confidence: "high", file: "src/a.ts", line: 1,
+  });
+  json(findingsFile, findings);
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, inline: true, answers: { "fixture#F-002": "dismiss" as const } };
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  expect(ready.body).not.toContain("EXT-001");
+  expect(ready.body).not.toContain("not recorded");
+  expect(ready.inlineComments?.some(comment => comment.body.includes("another reviewer"))).toBe(false);
+  // The fixture's own major still decides the recommendation; the external major adds nothing to it.
+  expect(ready.body).toContain("1 Major");
+});
+
 /** Flow 521 AC5: a package an agent made in a session, registered as a `session` Attempt of the same Review. */
 async function sessionAttempt(reviewId: string) {
   const pkg = path.join(project, ".metaproject", "reviews", reviewId);
@@ -813,6 +891,69 @@ async function sessionAttempt(reviewId: string) {
     store.close();
   }
 }
+
+test("a package that takes the name of a removed one leaves the earlier finished attempt alone", async () => {
+  // Round 1 of a pull request: finished, registered, waiting for a publication decision.
+  const first = await sessionAttempt("freed-name");
+  const before = new DeskRunStore();
+  const finished = before.byId(first.id)!.run;
+  before.close();
+  expect(finished.result?.report).toBeTruthy();
+  // Its package directory is removed (another session cleaned up by name), and the next round, on a new head, opens a
+  // package under the freed name. With the earlier package gone it is round 1 again.
+  rmSync(first.pkg, { recursive: true, force: true });
+  cpSync(path.join(directory, "package"), first.pkg, { recursive: true });
+  const manifest = JSON.parse(readFileSync(path.join(first.pkg, "manifest.json"), "utf8"));
+  const nextHead = "c".repeat(40);
+  json(path.join(first.pkg, "manifest.json"), { ...manifest, reviewId: "freed-name", target: { ...manifest.target, head: nextHead } });
+  writeFileSync(path.join(first.pkg, "report.md"), "# Managed Review Report\n\nNo reviewer findings recorded yet.\n");
+  const sessionId = "22222222-2222-4222-8222-222222222222";
+  const register = () => registerSessionPackage({ cwd: project, packageDir: first.pkg, sessionId, resolveKey: async () => key });
+  const draft = await register();
+  if (!("record" in draft)) throw new Error(draft.skipped);
+  expect(draft.record.attemptId).not.toBe(first.id);
+  const store = new DeskRunStore();
+  try {
+    // The finished attempt is what it was: its range, its report, its copied package.
+    expect(store.byId(first.id)?.run).toMatchObject({ state: finished.state, headSha: finished.headSha, result: { report: finished.result!.report } });
+    expect(existsSync(path.join(first.directory, "package", "report.md"))).toBe(true);
+    expect(readFileSync(path.join(first.directory, "package", "report.md"), "utf8")).not.toContain("No reviewer findings recorded yet.");
+    expect(store.byId(draft.record.attemptId)?.run).toMatchObject({ source: "session", sessionId, state: "running", headSha: nextHead });
+  } finally {
+    store.close();
+  }
+  // Registering the new package again refreshes its own attempt.
+  expect(await register()).toEqual({ record: draft.record });
+});
+
+test("a second package of one session for the same range closes the first package's draft as replaced", async () => {
+  const sessionId = "33333333-3333-4333-8333-333333333333";
+  const draft = async (reviewId: string, session = sessionId, head?: string) => {
+    const pkg = path.join(project, ".metaproject", "reviews", reviewId);
+    cpSync(path.join(directory, "package"), pkg, { recursive: true });
+    const manifest = JSON.parse(readFileSync(path.join(pkg, "manifest.json"), "utf8"));
+    json(path.join(pkg, "manifest.json"), { ...manifest, reviewId, target: { ...manifest.target, ...(head && { head }) } });
+    writeFileSync(path.join(pkg, "report.md"), "# Managed Review Report\n\nNo reviewer findings recorded yet.\n");
+    const result = await registerSessionPackage({ cwd: project, packageDir: pkg, sessionId: session, resolveKey: async () => key });
+    if (!("record" in result)) throw new Error(result.skipped);
+    return result.record.attemptId;
+  };
+  const first = await draft("plan-once");
+  const elsewhere = await draft("other-head", sessionId, "d".repeat(40));
+  const stranger = await draft("other-session", "44444444-4444-4444-8444-444444444444");
+  const second = await draft("plan-twice");
+  const store = new DeskRunStore();
+  try {
+    expect(store.byId(first)?.run).toMatchObject({ state: "cancelled", phase: "Session review replaced" });
+    expect(store.byId(first)?.run.finishedAt).toBeTruthy();
+    expect(store.byId(second)?.run.state).toBe("running");
+    // Another range of the same session and another session's draft are not this round's.
+    expect(store.byId(elsewhere)?.run.state).toBe("running");
+    expect(store.byId(stranger)?.run.state).toBe("running");
+  } finally {
+    store.close();
+  }
+});
 
 test("a session draft is visible while running, releases the worker slot, and reconciles after ingest", async () => {
   const pkg = path.join(project, ".metaproject", "reviews", "session-draft");

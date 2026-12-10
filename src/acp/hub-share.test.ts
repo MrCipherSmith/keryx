@@ -810,10 +810,10 @@ describe("a message from the Hub", () => {
   }, TIMEOUT_MS);
 });
 
-/** Every file under `dir`, read as text. */
-function storedText(dir: string): string {
+/** Every file under `dir`, read as text; with `historyOnly`, only the message history files (`*.jsonl`). */
+function storedText(dir: string, historyOnly = false): string {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
+    .filter((entry) => entry.isFile() && (!historyOnly || entry.name.endsWith(".jsonl")))
     .map((entry) => readFileSync(path.join(entry.parentPath, entry.name), "utf8"))
     .join("\n");
 }
@@ -857,9 +857,10 @@ describe("a turn the Hub started", () => {
       s.hub.send({ id: operationId(), kind: "message", text: message });
       // The turn is running, parked on its ask, when the client goes away.
       await s.h.waitFor(isAsk);
-      expect(storedText(path.join(s.h.projectDir, "data"))).not.toContain(message);
+      // The session is named from the request at once (summary `title`/`request`); the history is not written yet.
+      expect(storedText(path.join(s.h.projectDir, "data"), true)).not.toContain(message);
       await s.h.end();
-      expect(storedText(path.join(s.h.projectDir, "data"))).toContain(message);
+      expect(storedText(path.join(s.h.projectDir, "data"), true)).toContain(message);
       expect(s.h.stderr.filter((line) => line.includes("a turn started from Team Hub failed"))).toEqual([]);
       expect(existsSync(runLog(s))).toBe(false);
     } finally {

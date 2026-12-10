@@ -73,7 +73,7 @@ try {
   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
     await openSettings();
     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),
-      ["Appearance", "Projects", "Sessions", "Integrations", "Desktop"]);
+      ["Appearance", "Projects", "Sessions", "Routing", "Integrations", "Desktop"]);
     await key(tab("Appearance"), "ArrowDown");
     assert.equal(tab("Projects").getAttribute("aria-selected"), "true");
     assert.equal(document.activeElement, tab("Projects"));
@@ -92,6 +92,71 @@ try {
     assert.match(activePanel().textContent ?? "", /GitHub connector/);
     await act(() => tab("Desktop").click());
     assert.ok(activePanel().querySelector(executable));
+  });
+
+  await check("Routing switches /route and shows the model tiers only while it is off", async () => {
+    const { RoutingSettings } = await import("../shell/RoutingSettings");
+    const sent: string[] = [];
+    let on = true;
+    const rpc = async <T,>(_method: string, params?: unknown): Promise<T> => {
+      const { name, args } = params as { name: string; args: string };
+      sent.push(`/${name} ${args}`.trim());
+      if (name === "route") {
+        if (args) on = args === "on";
+        return { text: `Route: ${on ? "on" : "off"}\n` } as T;
+      }
+      return { text: JSON.stringify({ revision: "r", saveBlocked: false, enabled: false, projectEnabled: null, notices: [],
+        personalOverrides: false, projectOverrides: false, projectTrustRequired: false, tiers: [] }) } as T;
+    };
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+    await act(() => root.render(<SettingsView initialTab="routing" routing={<RoutingSettings sessionId="s1" models={[]} rpc={rpc} />} />));
+    await settle();
+    assert.equal(radio("On")?.getAttribute("aria-checked"), "true");
+    assert.equal(activePanel().querySelector('[aria-labelledby="s-tiers"]'), null);
+    await act(() => radio("Off")!.click());
+    await settle();
+    assert.equal(radio("Off")?.getAttribute("aria-checked"), "true");
+    assert.match(activePanel().querySelector('[aria-labelledby="s-tiers"]')?.textContent ?? "", /Strong.*Middle.*Light.*Save routing/);
+    assert.deepEqual(sent, ["/route", "/routing tiers", "/route off"]);
+
+    await act(() => root.render(<SettingsView initialTab="routing" />));
+    assert.match(activePanel().textContent ?? "", /Open a project to set up model routing/);
+  });
+
+  await check("Routing reads and saves with no session, so a running turn cannot defer it", async () => {
+    const { RoutingSettings } = await import("../shell/RoutingSettings");
+    const tiers = (revision: string) => ({ revision, saveBlocked: false, enabled: false, projectEnabled: null, notices: [],
+      personalOverrides: false, projectOverrides: false, projectTrustRequired: false, tiers: [] });
+    const sent: [string, unknown][] = [];
+    let route = true;
+    let refuse = "";
+    const rpc = async <T,>(method: string, params?: unknown): Promise<T> => {
+      sent.push([method, params]);
+      if (refuse) throw new Error(`_keryx/routing/set: ${refuse}`);
+      const change = params as { route?: boolean; tiers?: unknown };
+      if (change.route !== undefined) route = change.route;
+      return { route, tiers: tiers(change.tiers ? "r2" : "r1") } as T;
+    };
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+    const save = () => Array.from(activePanel().querySelectorAll("button")).find(button => button.textContent?.trim() === "Save routing");
+    await act(() => root.render(<SettingsView initialTab="routing" routing={<RoutingSettings cwd="/work/project" models={[]} rpc={rpc} />} />));
+    await settle();
+    assert.equal(radio("On")?.getAttribute("aria-checked"), "true");
+    await act(() => radio("Off")!.click());
+    await settle();
+    await act(() => save()!.click());
+    await settle();
+    assert.deepEqual(sent, [
+      ["_keryx/routing/get", { cwd: "/work/project" }],
+      ["_keryx/routing/set", { cwd: "/work/project", route: false }],
+      ["_keryx/routing/set", { cwd: "/work/project", tiers: { revision: "r1", modelPools: { strong: [], middle: [], light: [] }, enabled: false, replaceOverrides: false } }],
+    ]);
+    // The next save is made at the revision the last one answered, with no reload in between.
+    refuse = "routing settings revision conflict; read the settings again before writing";
+    await act(() => save()!.click());
+    await settle();
+    assert.equal((sent.at(-1)![1] as { tiers: { revision: string } }).tiers.revision, "r2");
+    assert.equal(activePanel().querySelector('[role="alert"]')?.textContent, "routing settings revision conflict; read the settings again before writingReload saved settings");
   });
 
   await check("Close and Escape leave Settings, with initial focus on Close", async () => {

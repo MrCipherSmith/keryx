@@ -11,12 +11,15 @@ import { lineCommentRange, type LineComment } from "./lineComments";
 import { useChatAttachments, type LocalAttachment, type SaveChatFile, type SaveChatImage } from "./chatImages";
 import { adoptNoSessionDraft, draftOf, withDraft } from "./drafts";
 import { decodeDraftText, useDraftStorage } from "./draftStorage";
+import { appendDictation } from "./speech";
 
 export interface ComposerHandle {
   focus(): void;
   hasDrafts(): boolean;
   /** Prefill the target session independently of which session the view has rendered. */
   setText(text: string, sessionId?: string): void;
+  /** Add dictated text to the end of the draft on screen. */
+  insertText(text: string): void;
   /** Open the mode or model picker (the /mode and /model commands). */
   openMenu(kind: "mode" | "model"): void;
   /** Attach a remark on a changed line to the next message (the Changes tab). False when it was not added. */
@@ -65,6 +68,15 @@ interface Props {
   usage?: Usage | null;
   onCompact?: () => void;
   onDetails?: () => void;
+  /** Voice controls; each part is present only where it works. */
+  voice?: ComposerVoice | undefined;
+}
+
+export interface ComposerVoice {
+  /** The microphone button: one press starts recording, the next ends it and the transcript lands in the draft. */
+  dictation?: { state: "idle" | "recording" | "stopping"; onToggle: () => void };
+  /** The speaker button: whether finished replies are read aloud; while one is being read, a press silences it. */
+  speech?: { enabled: boolean; speaking: boolean; onToggle: () => void; onStop: () => void };
 }
 
 export interface ComposerAttachment {
@@ -114,7 +126,7 @@ export function modelChoices(option: ConfigOption | undefined): ConfigSelectOpti
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange },
+  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
   ref,
 ) {
   const [drafts, setDrafts, draftSaveFailed] = useDraftStorage(projectIdentity, "text", decodeDraftText);
@@ -158,6 +170,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         if (!el) return;
         el.focus();
         el.setSelectionRange(t.length, t.length);
+      });
+    },
+    insertText: (spoken: string) => {
+      setDrafts((d) => withDraft(d, draftKey, appendDictation(draftOf(d, draftKey), spoken)));
+      requestAnimationFrame(() => {
+        const el = area.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
       });
     },
     openMenu: (kind) => setMenu(kind),
@@ -581,16 +602,36 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <Icon name="chevronDown" size={11} />
           </button>
         ) : null}
-        <div className="grow" />
+        {/* The send keys are the Send button's tooltip: spelled out in the row they pushed the button to a second line.
+            The reason sending is off fills the row's free space in place of the spacer, and truncates there. */}
+        {disabled && text && disabledReason ? <span className="composer-hint truncate" title={disabledReason}>{disabledReason}</span> : <div className="grow" />}
+        {voice?.speech ? (
+          <button type="button" className={`icon-btn composer-voice${voice.speech.enabled ? " is-on" : ""}${voice.speech.speaking ? " is-live" : ""}`}
+            aria-pressed={voice.speech.enabled}
+            aria-label={voice.speech.speaking ? "Stop reading aloud" : "Read replies aloud"}
+            title={voice.speech.speaking ? "Stop reading this reply" : voice.speech.enabled ? "Replies are read aloud · click to turn off" : "Read replies aloud when keryx finishes"}
+            onClick={voice.speech.speaking ? voice.speech.onStop : voice.speech.onToggle}>
+            <Icon name={voice.speech.speaking ? "stop" : "speaker"} size={16} />
+          </button>
+        ) : null}
+        {voice?.dictation ? (
+          <button type="button" className={`icon-btn composer-voice${voice.dictation.state === "recording" ? " is-live" : ""}`}
+            aria-pressed={voice.dictation.state === "recording"}
+            aria-label={voice.dictation.state === "recording" ? "Stop dictation" : "Dictate"}
+            title={voice.dictation.state === "recording" ? "Listening · click when you are done" : voice.dictation.state === "stopping" ? "Transcribing…" : "Dictate a message"}
+            disabled={disabled || voice.dictation.state === "stopping"}
+            onClick={voice.dictation.onToggle}>
+            <Icon name={voice.dictation.state === "stopping" ? "loader" : "mic"} size={16} />
+          </button>
+        ) : null}
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}
-        <span className="composer-hint truncate" title={disabled ? undefined : sendHint}>{disabled ? (text ? disabledReason : "") : busy ? "" : sendHint}</span>
         {busy ? (
           <button className="send-btn is-stop" onClick={onStop} title="Stop the current turn (Esc)" aria-label="Stop">
             {/* The glyph is a 10/24 square of the icon box: 24 gives a 10px square in the 30px button. */}
             <Icon name="stop" size={24} strokeWidth={0} className="filled" />
           </button>
         ) : (
-          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} title="Send" aria-label="Send">
+          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} title={`Send · ${sendHint}`} aria-label="Send">
             <Icon name="arrowUp" size={16} strokeWidth={2.25} />
           </button>
         )}

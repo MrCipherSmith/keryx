@@ -37,6 +37,7 @@ import { reviewerCallerId, withOrchestratorLog } from "../../../review/orchestra
 import { slateWriteSeedTool } from "./slate-tool";
 import { createMetaprojectAdapter } from "../metaproject-adapter";
 import { RemainingBudgetLedger } from "../../child/ledger";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../../../lib/subagent-pool";
 import { REVIEW_TURN_MAX_WAVES } from "../../../review/wave-limits";
 import { describeReviewWave, resolveReviewWave, REVIEW_WAVE_MAX_CHILDREN } from "../../../review/wave-key";
 import { type DispatchUsage, type HostAssignmentReceipt, NO_TEXT_PLACEHOLDER, formatOtherUsageLine, formatRecordLine, isEmptyBody, splitUsage } from "../../../review/dispatch-usage";
@@ -492,6 +493,30 @@ function childCapHint(reason: string, waveLabel: string | undefined): string {
     return ` (the turn cap is ${SUBAGENT_TURN_MAX_CHILDREN} children for calls outside a review wave. Next step: continue in a new turn, or pass review_wave so each chunk wave counts its own ${SUBAGENT_WAVE_MAX_CHILDREN}.)`;
   }
   return "";
+}
+
+/** Below this much runtime left in the turn's pool, no child is expected to finish useful work. */
+export const SUBAGENT_MIN_USEFUL_RUNTIME_MS = 60_000;
+
+/**
+ * What to do next, appended to a refusal from the turn's shared runtime pool. A model that is not told the pool
+ * refills only on the operator's next message retries with ever smaller timeouts, and a harness nudge drives it to
+ * retry again (session d386fd03: seven nudges against 6.7 s, then 0.7 s, of pool).
+ */
+export function runtimePoolHint(reason: string, running: number): string {
+  const match = /child maxRuntimeMs \d+ exceeds parent remaining (-?\d+)/.exec(reason);
+  if (match === null) return "";
+  const left = Math.max(0, Number(match[1]));
+  const pool = `${DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS / 60_000} min`;
+  if (left >= SUBAGENT_MIN_USEFUL_RUNTIME_MS) {
+    return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left: pass a timeout_ms of at most ${left}, or retry after running children finish and give back their unused time.)`;
+  }
+  if (running > 0) {
+    return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left while ${running} child(ren) still run; a finished child gives back its unused time, so retry after they finish.)`;
+  }
+  return ` (${SUBAGENT_POOL_SPENT_MARKER}: its children share ${pool} of runtime, a finished child gives back only its unused time and a timed-out child gives back none; ${left} ms remain. ` +
+    "The pool refills only when the operator sends the next message: not on a harness nudge, and a smaller timeout will not give a child time to finish. " +
+    "Next step: stop dispatching, report which children are still missing, and end the turn.)";
 }
 
 /**
@@ -1150,6 +1175,20 @@ export function reviewPoolOf(
   return undefined;
 }
 
+/**
+ * The operator pool a reviewer call reaches by its relative tier alone, with the pool's first model. A caller that
+ * follows a project copy of the review skill older than `expected_model` names only `model_tier`; without this the
+ * launch pools would be dropped without a word and every reviewer would run on the session model. `undefined` when the
+ * tier is missing or its pool is empty: an empty pool is the operator's "use the session's routing".
+ */
+export function reviewPoolOfTier(
+  options: DeskReviewOptions, tier: unknown,
+): { tier: DeskReviewPool; pool: readonly DeskReviewModel[]; model: DeskReviewModel } | undefined {
+  const name = tier === "deep" ? "strong" : tier === "standard" ? "middle" : tier === "light" ? "light" : undefined;
+  const model = name === undefined ? undefined : options.modelPools[name][0];
+  return name === undefined || model === undefined ? undefined : { tier: name, pool: options.modelPools[name], model };
+}
+
 export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubagentTool {
   const idSeq = deps.idSeq ?? (() => randomUUID());
   const clock = deps.clock ?? (() => new Date().toISOString());
@@ -1323,7 +1362,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             enum: [...MODEL_TIERS],
             description:
               "Deprecated relative size (light|standard|deep). Accepted for compatibility but " +
-              "ignored: model routing chooses the child's model. Use model_class instead.",
+              "ignored: model routing chooses the child's model. Use model_class instead. " +
+              "One exception: a reviewer of a review the host started with model pools, sent without " +
+              "expected_model, runs on the pool of this tier.",
           },
           expected_model: {
             type: "object",
@@ -1694,7 +1735,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // select nothing: with no review from the host this stays an ordinary subagent dispatch.
       const sessionReview = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
         ? undefined : deps.getSessionReview?.();
-      const sessionPool = sessionReview?.options === undefined ? undefined : reviewPoolOf(sessionReview.options, input.expected_model);
+      // No `expected_model` at all is what an older copy of the review skill sends: its `model_tier` then names the pool.
+      // A model the caller did name is never replaced by the tier.
+      const sessionPool = sessionReview?.options === undefined ? undefined
+        : input.expected_model === undefined ? reviewPoolOfTier(sessionReview.options, input.model_tier)
+        : reviewPoolOf(sessionReview.options, input.expected_model);
       const reviewRoute = desktopReviewer || sessionReview !== undefined;
       const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionReview?.options;
       const category = reviewRoute ? "review" : "subagents";
@@ -1736,7 +1781,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           return { status: "Denied", isError: true, output: "spawn_subagent: the Desktop review plan no longer matches the host-authorized Review model. Start a new review to apply routing changes." };
         }
       }
-      const legacyTierMigrationNotice = input.model_tier !== undefined
+      const legacyTierMigrationNotice = input.model_tier !== undefined && !(sessionPool !== undefined && input.expected_model === undefined)
         ? `ignored model_tier ${String(input.model_tier)} because model routing chooses the child's model; migrate the caller to model_class`
         : undefined;
       if (input.model_class !== undefined && !isModelClass(input.model_class)) {
@@ -2107,7 +2152,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}${spawned.kind === "model-mismatch" && !desktopReviewer
+          )}${runtimePoolHint(spawned.reason, ledger.outstandingCount)}${spawned.kind === "model-mismatch" && !desktopReviewer
             // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
             // "saved" for the operator to restore. Name the one step that makes the two agree.
             ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +

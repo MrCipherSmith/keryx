@@ -47,6 +47,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, rm, symlink } from "node:fs/promises";
 import { worktreeAgentBlock } from "../worktree/agent-lines";
 import { createWorktree } from "../worktree/create";
+import { METAPROJECT_DIR, NOT_BOUND } from "../worktree/metaproject";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -157,6 +158,28 @@ export function buildUnattendedRoster(
 /** Per-flow dispatch lock — beside the maintenance lock in the self-ignoring `.metaproject/data/.locks/`. */
 export function dispatchLockPath(projectRoot: string, flow: string): string {
   return path.join(keryxLocksDir(projectRoot), `dispatch-${flow.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`);
+}
+
+/**
+ * How many attempts a task has had. Its log holds one entry when an attempt starts and another when it ends, and
+ * `attempts.count` counts entries, so one run counted twice against `dispatch.maxAttempts`. An attempt is a `started`
+ * entry together with the entry that closes it, or a closing entry recorded on its own.
+ */
+function attemptsOf(task: Pick<FlowTask, "attempts">): number {
+  const log = task.attempts?.log;
+  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
+  let attempts = 0;
+  let open = false;
+  for (const entry of log) {
+    if (entry.outcome === "started") {
+      attempts += 1;
+      open = true;
+    } else {
+      if (!open) attempts += 1;
+      open = false;
+    }
+  }
+  return attempts;
 }
 
 export function triggerBranchName(flow: string, task: string): string {
@@ -671,7 +694,7 @@ async function dispatchLocked(
       task,
     );
   }
-  const attemptsSoFar = task.attempts?.count ?? 0;
+  const attemptsSoFar = attemptsOf(task);
   if (attemptsSoFar >= dispatch.maxAttempts) {
     return refusal(
       runId,
@@ -710,7 +733,12 @@ async function dispatchLocked(
       };
     }
   }
-  const worktree = path.join(parent, `${flow}-${task.id}-${runId}`.replace(/[^A-Za-z0-9._-]/g, "-"));
+  // The sandbox below is planned before the worktree exists, and it can only canonicalize paths that exist. Its
+  // rules then name the worktree as spelled here, while the kernel checks the real path: on macOS `$TMPDIR` is
+  // `/var/folders/…`, a link to `/private/var/folders/…`, so every write in the worktree, the agent's commands and
+  // the health gate alike, was refused. The parent exists from here on, so the worktree is named under its real path.
+  await mkdir(parent, { recursive: true });
+  const worktree = path.join(realOr(parent), `${flow}-${task.id}-${runId}`.replace(/[^A-Za-z0-9._-]/g, "-"));
   const scratchHome = `${worktree}-home`;
   const invocation = keryxInvocation();
   const gitCommon = await git(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "");
@@ -860,10 +888,13 @@ async function dispatchLocked(
         path: worktree,
         base: "HEAD",
         existingBranch: await branchExists(projectRoot, branch),
+        // `metaproject`: the run works by the project's Metaproject like any other worktree. In a
+        // project that keeps it out of git the step copies the main checkout's in, and the commit
+        // below leaves that copy out (`copiedMetaproject`).
         // No `indexes`: the dispatcher commits everything the run left in the tree, and a
         // derived index must never ride into that commit in a project that does not ignore it.
         // No `env` either: an unattended run never gets the owner's git-ignored `.env*` files.
-        only: ["deps", "ports"],
+        only: ["metaproject", "deps", "ports"],
       });
       preparedBy = created.prepare;
     } catch (error) {
@@ -879,6 +910,13 @@ async function dispatchLocked(
     await mkdir(scratchHome, { recursive: true });
     const recoveredNote = recovery.recovered !== undefined ? `; recovered a stale worktree at ${recovery.recovered}` : "";
     const startTip = await git(worktree, ["rev-parse", "HEAD"]);
+    // The top-level Metaproject entries this worktree holds as a copy of the main checkout's
+    // (the project does not track its Metaproject). They are the owner's working state, not the
+    // run's work, so they never enter the trigger commit: not in a project that does not ignore
+    // `.metaproject`, and not where a copied file replaced a tracked one.
+    const copiedMetaproject = preparedBy?.metaproject?.state === "copied"
+      ? preparedBy.metaproject.entries.map((name) => `${METAPROJECT_DIR}/${name}`)
+      : [];
     // A failed prepare step never stops the run (the worktree is usable); name it for the operator.
     for (const line of preparedBy?.errors ?? []) console.error(`worktree prepare: ${line}`);
     // A JS project's health gate needs its dependencies. `prepare` provides them when the
@@ -904,7 +942,8 @@ async function dispatchLocked(
         outcome: "started",
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
-      attemptNumber = after.tasks.find((t) => t.id === task.id)?.attempts?.count ?? attemptNumber;
+      const updated = after.tasks.find((t) => t.id === task.id);
+      attemptNumber = updated === undefined ? attemptNumber : attemptsOf(updated);
     } catch (error) {
       await cleanup();
       throw error;
@@ -913,6 +952,8 @@ async function dispatchLocked(
     const denials: UnattendedDenial[] = [];
     let timedOut = false;
     let providerError: string | undefined;
+    // A policy hook that refused the prompt: the model was never called, so the run must not read as "changed nothing".
+    let promptRefused: string | undefined;
     let terminal: string | undefined;
     let finishReason: string | undefined;
     let crashed: string | undefined;
@@ -976,6 +1017,7 @@ async function dispatchLocked(
         write: () => {},
         onSystem: (text) => {
           if (/\[error\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
+          if (/\[blocked\]/.test(text)) promptRefused ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
         },
         onUsage: (usage) => {
           if (routing.execution === undefined) meter.onUsage(usage);
@@ -1025,6 +1067,7 @@ async function dispatchLocked(
     const normal =
       crashed === undefined &&
       providerError === undefined &&
+      promptRefused === undefined &&
       !timedOut &&
       !spendStopped &&
       !usageMissing &&
@@ -1042,6 +1085,26 @@ async function dispatchLocked(
       // here with the operator's full rights — so this commit runs no hooks.
       const noHooks = ["-c", "core.hooksPath=/dev/null"];
       await git(worktree, [...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules"]);
+      // Unstaged after the add, not excluded from it: `git add` exits non-zero when one of its pathspecs names an
+      // ignored path, and a project that ignores `.metaproject` is the usual case. Two kinds never enter the commit:
+      // - keryx's own working state (`.metaproject/data`, `runtime`, `reports`, …), which keryx's hooks write during
+      //   the run. Committed, it made a run in which the model did nothing look like one that changed something;
+      // - the Metaproject entries copied from the main checkout.
+      // `literal`: an entry name is a directory listing's, never a pattern.
+      const notTheRunsWork = [...[...NOT_BOUND].map((entry) => `${METAPROJECT_DIR}/${entry}`), ...copiedMetaproject];
+      await git(worktree, ["reset", "-q", "--", ...notTheRunsWork.map((entry) => `:(literal)${entry}`)]);
+      if (copiedMetaproject.length > 0) {
+        // A tracked file under a copied entry that still differs was left out with the copy.
+        // The worktree is removed after the run, so say it rather than lose it silently.
+        const leftOut = (await git(worktree, ["diff", "--name-only", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]))
+          .split("\n").filter((line) => line.length > 0);
+        if (leftOut.length > 0) {
+          console.error(
+            `trigger commit: ${leftOut.length} tracked Metaproject file(s) differ in the worktree and are not committed ` +
+            `(its Metaproject is a copy of the main checkout's): ${leftOut.slice(0, 5).join(", ")}${leftOut.length > 5 ? ", …" : ""}`,
+          );
+        }
+      }
       const staged = await git(worktree, ["diff", "--cached", "--name-only"]);
       if (staged.length > 0) {
         await git(
@@ -1074,7 +1137,7 @@ async function dispatchLocked(
     }
 
     // --- 10. exactly one closing fact (AC2) ----------------------------------
-    const why = closingReason({ crashed, providerError, timedOut, spendStopped, usageMissing, finishReason, terminal, committed, gate, dispatch, commitNote });
+    const why = closingReason({ crashed, providerError, promptRefused, timedOut, spendStopped, usageMissing, finishReason, terminal, committed, gate, dispatch, commitNote });
     const done = normal && committed && gate?.pass === true;
     let closing: "done" | "failed" | "blocked";
     let closingNote = "";
@@ -1150,6 +1213,7 @@ async function dispatchLocked(
 function closingReason(input: {
   crashed: string | undefined;
   providerError: string | undefined;
+  promptRefused: string | undefined;
   timedOut: boolean;
   spendStopped: boolean;
   usageMissing: boolean;
@@ -1169,6 +1233,7 @@ function closingReason(input: {
   }
   if (input.crashed !== undefined) return `the agent run threw: ${input.crashed}`;
   if (input.providerError !== undefined) return `provider error: ${input.providerError}`;
+  if (input.promptRefused !== undefined) return `the prompt never reached the model: ${input.promptRefused}`;
   if (input.terminal !== undefined) return `the turn stopped unattended (${input.terminal})`;
   if (input.finishReason !== undefined) return `the turn was cut short (${input.finishReason})`;
   if (!input.committed) return `the run changed nothing on the trigger branch${input.commitNote}`;

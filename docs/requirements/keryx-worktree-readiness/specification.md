@@ -50,10 +50,12 @@ Version: 0.2.0
 | Метка checkout | `<worktree-git-dir>/keryx/checkout.json` (`<worktree-git-dir>` — `git rev-parse --git-dir` worktree, то есть `<common>/worktrees/<name>/`) | нет |
 | Окружение worktree | `<worktree-git-dir>/keryx/worktree.env` (порты) | нет |
 | Хеш lock-файлов | `<worktree-git-dir>/keryx/deps.json` | нет |
+| Привязка Metaproject | `<worktree-git-dir>/keryx/metaproject.json` (`own`, `copied` с путём источника или `none`) | нет |
+| Копия Metaproject | `<worktree>/.metaproject/` — только в проекте, который не отслеживает Metaproject в git (§5.1) | да, вне git |
 | Журнал портов клона | `<common-dir>/keryx/worktree-ports.jsonl` + `.lock` | нет |
 | Базовая линия flow | `<common-dir>/keryx/flow-baseline/<flow-id>.json` | нет |
 
-Всё, что пакет пишет о конкретном worktree, лежит в его собственном git-каталоге. Ничего не попадает в рабочую копию, поэтому не нужны ни `.gitignore`, ни `info/exclude`: отслеживаемый `.keryx/sandbox-policy.json` и остальной `.keryx/` не затрагиваются. `git worktree remove` удаляет git-каталог worktree вместе с меткой.
+Всё, что пакет пишет о конкретном worktree, лежит в его собственном git-каталоге. В рабочую копию попадает только копия Metaproject в проекте, который не хранит его в git (§5.1); больше ничего, поэтому не нужны ни `.gitignore`, ни `info/exclude`: отслеживаемый `.keryx/sandbox-policy.json` и остальной `.keryx/` не затрагиваются. `git worktree remove` удаляет git-каталог worktree вместе с меткой.
 
 **Метка checkout.** `{ "version": 1, "checkoutId": "<uuid v4>", "createdAt": "…", "flowId": "512" }` (схема [schemas/checkout.schema.json](schemas/checkout.schema.json)). `checkoutId` — случайный, а не хеш пути: git переиспользует путь `worktrees/<name>` после удаления, и хеш унаследовал бы чужие записи. Запись журнала портов с `checkoutId`, которого нет ни в одном живом `<common>/worktrees/*/keryx/checkout.json`, считается освобождённой.
 
@@ -81,8 +83,9 @@ Version: 0.2.0
 ### 5.1 Что worktree получает и чего не получает
 
 - **Из git ветки:** вся отслеживаемая часть `.metaproject/` — index, routing, rules, skills, wiki, закоммиченные flow и закоммиченные записи памяти `.metaproject/memory/`.
+- **Копией из основного checkout, если проект не отслеживает Metaproject:** когда `.metaproject/index.md` не отслеживается в git, `git worktree add` создаёт checkout без Metaproject, и агенту в нём не по чему работать. Шаг `metaproject` (`bindMetaproject`, `src/worktree/metaproject.ts`) копирует `.metaproject/` основного checkout в worktree и записывает привязку (§3). Не копируются записи верхнего уровня, которые являются рабочим состоянием checkout: `reviews`, `data`, `runtime`, `reports`, `jobs`, `workspaces`, `health`. Это копия, а не ссылка: файловые инструменты не выходят за реальный путь проекта. Повторный шаг обновляет копию: файлы с тем же путём заменяются, добавленные в worktree остаются. Worktree, который отслеживает свой Metaproject, шаг не трогает (`own`); проект без Metaproject получает `none`.
 - **Восстанавливается на месте при подготовке:** производные данные, которых нет в git, — индекс памяти (`keryx memory index`), по конфигурации ещё другие индексы. Они строятся из файлов ветки и принадлежат worktree.
-- **Не читается из другого checkout:** данные metaproject и хранилища — незакоммиченные записи, `runtime/`, `data/learning/`, `data/review-active/`, `data/ac-check/`, артефакты gdctx/gdwiki, история проверок соседнего или основного checkout. Пакет их не открывает ни на чтение, ни на запись. Единственное чтение из основного checkout — копирование перечисленных `.env`-файлов, каталогов зависимостей и lock-файлов при `prepare` по команде владельца (§7.1, §7.2); это не данные metaproject.
+- **Не читается из другого checkout:** в проекте, который отслеживает Metaproject, — незакоммиченные записи; в любом проекте — `runtime/`, `data/learning/`, `data/review-active/`, `data/ac-check/`, артефакты gdctx/gdwiki, история проверок соседнего или основного checkout. Пакет их не открывает ни на чтение, ни на запись. Чтения из основного checkout — два: копирование перечисленных `.env`-файлов, каталогов зависимостей и lock-файлов при `prepare` по команде владельца (§7.1, §7.2) и копия Metaproject из пункта выше.
 - **Общие данные проекта и пользователя:** то, что должно пережить worktree, переносится в пользовательскую область (`~/.keryx/memory`, обучение `scope: "user"`) командой владельца (§5.2) или коммитится в ветку как обычные записи памяти.
 - **Без изменений:** журнал решений (`src/decisions/store.ts`), номера flow и шина — существующее поведение.
 
@@ -97,7 +100,7 @@ Version: 0.2.0
 
 ### 5.3 Агенту — корень и индекс
 
-- Сессия `keryx shell`/`keryx acp`, подагент с `isolation: "worktree"`, внешний агент и `keryx trigger run` в worktree получают в стартовом контексте две строки: абсолютный корень worktree и путь `<worktree>/.metaproject/index.md`.
+- Сессия `keryx shell`/`keryx acp`, подагент с `isolation: "worktree"`, внешний агент и `keryx trigger run` в worktree получают в стартовом контексте две строки: абсолютный корень worktree и путь `<worktree>/.metaproject/index.md`. Если индекса в worktree нет, вторая строка говорит об этом и называет команду `keryx worktree prepare --only metaproject`.
 - Хук ориентации keryx и проверка `worktrees` в `keryx doctor` показывают, что текущий каталог — worktree, его `checkoutId` и состояние подготовки.
 - Правило «прочитать index в корне worktree перед первым действием» уже есть в правилах проекта; пакет гарантирует, что агент знает абсолютный корень.
 
@@ -107,9 +110,11 @@ Version: 0.2.0
 
 Этот пакет **не реализует** RP-08 и **не заявляет** соответствия ему. Он держится в стороне от запретов:
 
-- не читает и не пишет данные metaproject и хранилища другого checkout (MW-02 говорит о чтении оверлея); копирование `.env` и зависимостей из основного checkout по команде владельца — чтение обычных файлов проекта, не оверлея; данные worktree остаются в worktree и его git-каталоге;
+- не читает и не пишет хранилища и производные данные другого checkout (MW-02 говорит о чтении оверлея); копирование `.env` и зависимостей из основного checkout по команде владельца — чтение обычных файлов проекта, не оверлея; данные worktree остаются в worktree и его git-каталоге;
 - перенос в общую область — только командой владельца и только в пользовательскую область, а не в базу проекта и не в другой checkout;
 - `checkoutId` — локальная метка для портов и диагностики, не идентичность доступа.
+
+Копия Metaproject (§5.1) — расхождение с этим запретом, принятое сознательно: в проекте, который не хранит Metaproject в git, шаг `metaproject` читает незакоммиченные правила, навыки, wiki, flow и память основного checkout. Без этого worktree такого проекта остаётся без инструкций. Запись идёт только в worktree; основной checkout не изменяется.
 
 Известное расхождение, которое остаётся: пользовательская область `~/.keryx/memory` не делится по проектам так, как база RP-08. Это существующее поведение `memoryRootFor("user")`, пакет его не меняет. При реализации RP-08 `promote` должен перейти на `overlay.publish` в базу проекта, а `checkoutId` — на `CheckoutId`.
 
@@ -118,7 +123,7 @@ Version: 0.2.0
 | Команда | Что делает |
 |---|---|
 | `keryx worktree create <name> [--base <ref>] [--branch <b>] [--flow <id>] [--path <dir>]` | `git worktree add` + `prepare`; при `--flow` записывает головную ветку и путь в `flow.json` |
-| `keryx worktree prepare [--only env,deps,ports,indexes] [--json]` | подготовка текущего worktree; идемпотентна; пишет метку checkout |
+| `keryx worktree prepare [--only metaproject,env,deps,ports,indexes] [--json]` | подготовка текущего worktree; идемпотентна; пишет метку checkout |
 | `keryx worktree promote [--store memory,learning] [--dry-run]` | перенос выводов в пользовательскую область (§5.2) |
 | `keryx worktree env` | печатает `export`-строки портов для `eval` в терминале |
 | `keryx worktree exec -- <cmd>` | запускает команду в worktree с портами из `worktree.env` |
@@ -128,7 +133,7 @@ Version: 0.2.0
 | `keryx test baseline capture [--flow <id>]` | базовая линия (§7.6) |
 | `keryx test baseline show [--flow <id>] [--json]` | базовая линия и сравнение, только отчёт |
 
-Источник `.env` и зависимостей — основной checkout (`resolveMainCheckoutRoot()`): владелец сам запускает команду, а копируются только перечисленные файлы. Все команды отказываются вне git-репозитория. Ни одна не делает `git stash`, `git add`, commit или push.
+Источник `.env`, зависимостей и копии Metaproject — основной checkout (`resolveMainCheckoutRoot()`): владелец сам запускает команду, а копируются только перечисленные файлы. Все команды отказываются вне git-репозитория. Ни одна не делает `git stash`, `git add`, commit или push.
 
 ## 7. Контракты данных
 
@@ -198,8 +203,8 @@ interface CheckComparison {
 
 | С чем | Как |
 |---|---|
-| `keryx trigger run` | создание worktree переходит на `src/worktree` (create + prepare) |
-| Подагенты `isolation: "worktree"` | `provisionWorktrees` (`src/harness/child/worktree.ts`) после `create` вызывает `prepare --only indexes` и передаёт строки §5.3 |
+| `keryx trigger run` | создание worktree переходит на `src/worktree` (create + prepare с шагами `metaproject`, `deps`, `ports`). Диспетчер коммитит всё, что прогон оставил в дереве, поэтому записи, пришедшие копией Metaproject, в коммит не входят; отслеживаемый файл, который копия заменила, тоже остаётся вне коммита и называется в stderr |
+| Подагенты `isolation: "worktree"` | `provisionWorktrees` (`src/harness/child/worktree.ts`) после `create` привязывает Metaproject (`bindWorktreeMetaproject`), вызывает `prepare --only indexes` и передаёт строки §5.3 |
 | `keryx flow start` | в worktree записывает `headBranch`, запускает захват базовой линии в фоне |
 | `keryx doctor` | расширяется существующая проверка `worktrees`: метка, порты, подготовка, непереносённые записи |
 | Desktop: детали flow | блок «Перед слиянием» из `keryx worktree check --json`; сравнение базовой линии из `keryx test baseline show --json` |
@@ -215,7 +220,7 @@ interface CheckComparison {
 | AC1 | `create` + `prepare` на фикстуре: `.env` скопирован, неигнорируемый `.env.local` пропущен и назван, содержимое не в выводе |
 | AC2 | CoW-копия `node_modules` на APFS; повторный `prepare` — `skipped`; изменённый lock — `install` |
 | AC3 | Два worktree получают разные порты; `remove` первого освобождает порт; новый worktree с тем же именем после удаления получает новый `checkoutId` и не наследует записи; порт, занятый чужим процессом, пропускается |
-| AC4 | `prepare` пишет только в рабочую копию worktree и его git-каталог: `git status --porcelain` worktree пуст, а `git status --ignored --porcelain` показывает только скопированные `.env`-файлы и каталоги зависимостей; ответ `git check-ignore .keryx/sandbox-policy.json` не меняется; рабочая копия основного checkout не изменилась; `keryx worktree exec -- printenv PORT` печатает выделенный порт |
+| AC4 | `prepare` пишет только в рабочую копию worktree и его git-каталог: `git status --porcelain` worktree пуст, а `git status --ignored --porcelain` показывает только скопированные `.env`-файлы и каталоги зависимостей (в проекте, который не отслеживает Metaproject, к ним добавляется скопированный `.metaproject/`: среди игнорируемых, если проект его игнорирует, иначе среди неотслеживаемых); ответ `git check-ignore .keryx/sandbox-policy.json` не меняется; рабочая копия основного checkout не изменилась; `keryx worktree exec -- printenv PORT` печатает выделенный порт |
 | AC5 | `promote --dry-run` перечисляет незакоммиченную запись памяти и принятую запись обучения; `promote` переносит выбранные в пользовательскую область; рабочая копия основного и соседних checkout не изменилась; без TTY запись отказывается |
 | AC6 | Подагент в worktree получает две строки §5.3 в стартовом контексте |
 | AC7 | `flow.json` без `headBranch` читается; `create --flow` записывает оба поля |

@@ -379,6 +379,7 @@ test("buildOrientation names the worktree root and index inside a linked worktre
     for (const root of [fixture.main, worktree]) {
       await mkdir(path.join(root, ".metaproject", "data", "gdgraph", "artifacts"), { recursive: true });
       await writeFile(path.join(root, ".metaproject", "data", "gdgraph", "artifacts", "summary.md"), SUMMARY, "utf8");
+      await writeFile(path.join(root, ".metaproject", "index.md"), "# index\n", "utf8");
     }
     const inWorktree = await buildOrientation(worktree);
     expect(inWorktree).toContain(`Worktree root: ${realpathSync(worktree)}`);

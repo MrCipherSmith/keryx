@@ -5,10 +5,13 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { PUBLICATION_REQUEST_LIMIT, type PublicationOptionId, type PublicationRequest, type PublicationState } from "../review/desk-publication-types";
 import type { DeskRunKey } from "../review/desk-run-types";
+import { PUBLISHED_BODY_LIMIT } from "../review/publish";
 import { isAutonomousEnv } from "../review/run-profile";
 
 export const DESK_PUBLISH_USAGE =
-  "keryx review desk-publish --json --repo owner/name --repository-id ID --viewer LOGIN --number N (--request <JSON> | --request-file <path>)";
+  "keryx review desk-publish --json --repo owner/name --repository-id ID --viewer LOGIN --number N (--request <JSON> | --request-file <path>)\n" +
+  "  request kinds: preview, save, skip, submit (terminal only), and edit: {\"kind\":\"edit\",\"id\":\"<attempt>\",\"body\":\"<markdown>\"}\n" +
+  "  replaces the general comment of the saved draft (body null: back to the generated text). edit publishes nothing.";
 
 const TERMINAL_REQUIRED = "permission: Publishing a review requires an interactive terminal. Use Desktop or run this command in your terminal.";
 const verdict = z.enum(["approve", "suggestions", "changes", "comment"]);
@@ -24,12 +27,14 @@ const settings = z.strictObject({
   verdict,
   verdictOverride: verdict.nullable().optional(),
   answers: z.record(answerKey, z.union([z.enum(["uphold", "dismiss"]), optionId])),
+  bodyOverride: z.string().max(PUBLISHED_BODY_LIMIT).nullable().optional(),
 });
 const request = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("skip"), id: attemptId }),
   z.strictObject({ kind: z.literal("preview"), id: attemptId, settings: settings.optional(), refresh: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("save"), id: attemptId, settings }),
   z.strictObject({ kind: z.literal("submit"), id: attemptId, settings, digest: z.string().regex(/^[0-9a-f]{64}$/) }),
+  z.strictObject({ kind: z.literal("edit"), id: attemptId, body: z.string().max(PUBLISHED_BODY_LIMIT).nullable() }),
 ]);
 const target = z.strictObject({
   repo: z.string().regex(/^[A-Za-z0-9_-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/).refine(value => !value.startsWith("-")),
@@ -55,9 +60,10 @@ export function parsePublicationRequest(raw: string): PublicationRequest {
   const parsed = request.safeParse(data);
   if (!parsed.success) throw new Error("configuration: Invalid Review publication request.");
   const operation = parsed.data;
-  if (operation.kind === "skip") return operation;
-  const cleanSettings = ({ verdictOverride, ...rest }: z.infer<typeof settings>) =>
-    ({ ...rest, ...(verdictOverride === undefined ? {} : { verdictOverride }) });
+  if (operation.kind === "skip" || operation.kind === "edit") return operation;
+  const cleanSettings = ({ verdictOverride, bodyOverride, ...rest }: z.infer<typeof settings>) => ({
+    ...rest, ...(verdictOverride === undefined ? {} : { verdictOverride }), ...(bodyOverride === undefined ? {} : { bodyOverride }),
+  });
   if (operation.kind === "preview") {
     return {
       kind: "preview", id: operation.id,

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -28,6 +28,28 @@ test("both arms pin commit and remove gold before any turn", async () => {
       expect((await exec("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim()).toBe(f.commit);
       expect(await Bun.file(path.join(root, "gold.json")).exists()).toBe(false);
       expect(await readFile(path.join(root, "source.ts"), "utf8")).toContain("source");
+    }
+  } finally { await port.cleanup(); }
+  expect((await f.git("worktree", "list", "--porcelain")).stdout.match(/^worktree /gm)).toHaveLength(1);
+});
+test("both arms get the Metaproject a project keeps out of git, without today's memory", async () => {
+  const f = await fixture();
+  await writeFile(path.join(f.root, ".gitignore"), ".metaproject/\n.probe-worktrees/\n");
+  await f.git("add", ".gitignore"); await f.git("commit", "-m", "ignore");
+  const commit = (await f.git("rev-parse", "HEAD")).stdout.trim();
+  await mkdir(path.join(f.root, ".metaproject", "memory"), { recursive: true });
+  await mkdir(path.join(f.root, ".metaproject", "rules"));
+  await writeFile(path.join(f.root, ".metaproject", "index.md"), "# index\n");
+  await writeFile(path.join(f.root, ".metaproject", "rules", "rule.md"), "rule\n");
+  await writeFile(path.join(f.root, ".metaproject", "memory", "lesson.md"), "the pattern under test\n");
+  const port = createProbeGitPort({ ...f.options, commit });
+  try {
+    const result = await port.prepare(task);
+    for (const root of Object.values(result.roots)) {
+      expect(await readFile(path.join(root, ".metaproject", "index.md"), "utf8")).toBe("# index\n");
+      expect(await Bun.file(path.join(root, ".metaproject", "rules", "rule.md")).exists()).toBe(true);
+      expect(await Bun.file(path.join(root, ".metaproject", "memory", "lesson.md")).exists()).toBe(false);
+      expect(await Bun.file(path.join(root, "gold.json")).exists()).toBe(false);
     }
   } finally { await port.cleanup(); }
   expect((await f.git("worktree", "list", "--porcelain")).stdout.match(/^worktree /gm)).toHaveLength(1);

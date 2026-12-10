@@ -334,18 +334,29 @@ impl Pty {
             return;
         }
         self.detach();
+        // `exit` is set only after the shell was waited for. From then on its pid is free: the system may give
+        // it to another process, which can be another shell's session and group leader. A reaped shell is
+        // therefore never signalled by pid. What it left running is still found: a session id stays taken
+        // while the session has members, so a listed member is ours.
+        let reaped = self.exit.lock().unwrap().is_some();
         #[cfg(unix)]
         if let Some(pid) = self.pid {
             let members = session_members(pid as i32);
-            signal_all(pid as i32, &members, libc::SIGHUP);
-            let deadline = Instant::now() + grace;
-            while Instant::now() < deadline && !session_members(pid as i32).is_empty() {
-                std::thread::sleep(Duration::from_millis(20));
+            if !reaped || !members.is_empty() {
+                signal_all(pid as i32, &members, libc::SIGHUP);
+                let deadline = Instant::now() + grace;
+                while Instant::now() < deadline && !session_members(pid as i32).is_empty() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let left = session_members(pid as i32);
+                if !reaped || !left.is_empty() {
+                    signal_all(pid as i32, &left, libc::SIGKILL);
+                }
             }
-            let left = session_members(pid as i32);
-            signal_all(pid as i32, &left, libc::SIGKILL);
         }
-        let _ = self.killer.lock().unwrap().kill();
+        if !reaped {
+            let _ = self.killer.lock().unwrap().kill();
+        }
     }
 }
 

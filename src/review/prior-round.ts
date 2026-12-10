@@ -51,6 +51,7 @@ import {
   findingStatus,
   isOpenStatus,
   NOT_REVIEW_PACKAGES,
+  operatorSkippedReviewers,
   previousRoundFacts,
   packageFacts,
   packageHashesOf,
@@ -404,14 +405,18 @@ function diskCandidate(dir: string, cwd: string, source: "local-package" | "flow
     completed,
     recordedBase: recordedBaseOf(manifest),
     hashes: packageFacts(dir)?.hashes,
-    ...weakFacts(readJsonFile(path.join(dir, "research.json")), readJsonFile(path.join(dir, "round.json"))),
+    ...weakFacts(
+      readJsonFile(path.join(dir, "research.json")),
+      readJsonFile(path.join(dir, "round.json")),
+      operatorSkippedReviewers(readJsonFile(path.join(dir, "operator-decisions.json")), commitId(object(manifest.target)?.head)),
+    ),
     eligible,
     manifest,
   };
 }
 
-function weakFacts(research: unknown, round: unknown): Pick<RoundCandidate, "weak" | "prevMergeBase"> {
-  const facts = previousRoundFacts(research, round);
+function weakFacts(research: unknown, round: unknown, decided?: ReadonlySet<string>): Pick<RoundCandidate, "weak" | "prevMergeBase"> {
+  const facts = previousRoundFacts(research, round, decided);
   return { weak: facts.weak, prevMergeBase: facts.mergeBase };
 }
 

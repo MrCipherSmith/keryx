@@ -297,9 +297,13 @@ export const sharedWorktreePort: ChildWorktreePort = {
  * the start's own. `indexes:<name>` is the `indexes` step; which indexes it
  * builds is the mechanism's own config (`prepare.rebuildIndexes`, `memory` by
  * default). `deps` runs only when one of the two lists names it (AC42).
+ *
+ * `metaproject` is not a choice of either list: it always runs, and first. A child is an agent sent into the
+ * worktree, and a worktree of a project that does not track its Metaproject has none until that step copies it
+ * in. A configuration that names only `env` used to leave such a child without its index, rules and skills.
  */
 export function childPrepareSteps(configured: readonly string[], requested: readonly string[] = []): PrepareStep[] {
-  const out: PrepareStep[] = [];
+  const out: PrepareStep[] = ["metaproject"];
   for (const raw of [...configured, ...requested]) {
     const step = (raw.startsWith("indexes:") ? "indexes" : raw) as PrepareStep;
     if (["env", "deps", "ports", "indexes"].includes(step) && !out.includes(step)) out.push(step);

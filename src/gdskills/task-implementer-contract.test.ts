@@ -323,7 +323,7 @@ describe("AC5: the two contracts are loadable, so the refusals are the validator
 describe("AC3: claims that were deleted stay deleted", () => {
   test("no file in the skill package describes `wave-executor` as real", () => {
     // The name has been removed three times and returned three times. Denials
-    // are allowed — that is what job-orchestrator's SKILL.md:733 carries — so
+    // are allowed — that is what job-orchestrator's SKILL.detail.md § 2.5 carries — so
     // the rule is per line: any line naming it must be denying it.
     const offenders: string[] = [];
     for (const dir of SKILL_DIRS) {

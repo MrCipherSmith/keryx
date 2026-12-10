@@ -50,8 +50,9 @@ export function useReviewRuns(
       // The board observer checks viewer, repository and revision before updating a badge.
       if (action.kind !== "status") onSnapshot?.(key, { baseSha, headSha }, next);
       if (id !== generation.current) return "done";
+      // A read that follows one attempt carries neither the PR's range nor its findings ledger: both are kept.
       setSnapshot(previous => action.kind === "status" && action.activityId && previous?.review && !next.review
-        ? { ...next, review: previous.review } : next);
+        ? { ...next, review: previous.review, ...(previous.ledger && { ledger: previous.ledger }) } : next);
       setActivityLoaded(action.kind === "status" ? action.activityId : undefined);
       setReadError("");
       if (action.kind === "status") {
@@ -111,7 +112,7 @@ export function useReviewRuns(
     return () => { window.clearInterval(timer); window.removeEventListener("focus", poll); };
   }, [active, visible, request]);
 
-  return { activity: { follow, loaded: activityLoaded, error: readError }, runs: snapshot?.runs ?? [], review: snapshot?.review,
+  return { activity: { follow, loaded: activityLoaded, error: readError }, runs: snapshot?.runs ?? [], review: snapshot?.review, ledger: snapshot?.ledger,
     loaded: snapshot !== null, error: actionError?.message || readError,
     // An update round refused because the pull request moved again is a moved range too: the board must be re-read.
     staleRange: (!!snapshot?.review && (snapshot.review.headSha !== headSha || snapshot.review.baseSha !== baseSha)) ||
