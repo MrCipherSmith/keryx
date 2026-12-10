@@ -9,6 +9,7 @@ import { reviewCommand } from "../commands/review";
 import { CONTINUE_LINE, renderNext, reviewNext } from "./review-next";
 import { estimatePackage, planConfirmationFor, writePlanConfirmation } from "./estimate";
 import { buildRunProfile, writeRunProfile } from "./run-profile";
+import { resolveReviewWave } from "./wave-key";
 
 const ORIGINAL_CWD = process.cwd();
 const realError = console.error;
@@ -441,4 +442,23 @@ test("old-format state: a retry-state.json from an older build is read, and a re
   expect(next.notRun).toEqual([]);
   expect(next.dispatches.map((entry) => entry.reviewer)).toEqual(["review-style"]);
   expect(await readFile(path.join(pkg, "slices", "retry-state.json"), "utf8")).toContain("review-backend");
+});
+
+test("each dispatch names the review_wave of its original slice wave, so every wave gets its own spawn pool", async () => {
+  await slicePackage({ "src/m/a.ts": 400, "src/m/b.ts": 400, "src/m/c.ts": 400 }, 4000, 4000);
+  const next = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+  const first = next.dispatches.find((entry) => entry.reviewer === "review-logic");
+  expect(first?.reviewWave).toEqual({ package: pkg, pass: "slices-001" });
+  expect(renderNext(next, root)).toContain(`review_wave: {"package":".metaproject/reviews/r1","pass":"slices-001"}`);
+  await writeFile(path.join(pkg, "manifest.json"), "{}");
+  expect(await resolveReviewWave(root, first!.reviewWave)).toMatchObject({ ok: true });
+});
+test("a later wave of the same reviewer names a later slice pass", async () => {
+  await slicePackage({ "src/m/a.ts": 400, "src/m/b.ts": 400, "src/m/c.ts": 400 }, 4000, 4000);
+  const before = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+  const w1 = before.dispatches[0]!;
+  await writeRaw("review-logic-w1.txt", { reviewer: "review-logic", status: "DONE", slices: w1.slices }, 1);
+  const after = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+  const w2 = after.dispatches.find((entry) => entry.reviewer === "review-logic");
+  expect(w2?.reviewWave?.pass).toMatch(/^slices-00[2-9]$/);
 });

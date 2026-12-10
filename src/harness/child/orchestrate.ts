@@ -122,7 +122,7 @@ export function spawnSubagent(
     parentProvenance: ctx.parentProvenance,
     contextManifestHash: ctx.contextManifestHash,
     canonicalContractVersion: ctx.canonicalContractVersion,
-    parentRemainingBudget: ctx.ledger.remaining,
+    parentRemainingBudget: ctx.ledger.remainingFor(ctx.childScope),
     parentPolicy: ctx.parentPolicy,
     parentModel: ctx.parentModel,
     allowedProviders,

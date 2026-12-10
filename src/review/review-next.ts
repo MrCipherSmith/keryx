@@ -12,6 +12,8 @@ import { parseReviewResult, sha, type ParsedResult } from "./ledger";
 import { type RetryState, type ReviewerResult, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
 import { type SliceEntry, type SliceManifest } from "./slice";
 import { DRIVERS_DIR, RAW_DIR, packageReviewers } from "./wave-drivers";
+import { desktopPassAllocator } from "./desktop-review-passes";
+import { REVIEW_WAVE_ROUND } from "./wave-key";
 import { requiredSlices } from "./waves";
 
 /**
@@ -55,6 +57,11 @@ export type NextDispatch = {
   /** A stalled reviewer's open slices re-cut smaller: they exist on disk only after `--apply` (or `retry-plan`). */
   recut?: number;
   needsApply?: boolean;
+  /**
+   * The `review_wave` to pass on this dispatch's `spawn_subagent`: the original slice wave its slices belong to, so each
+   * wave counts its own children and runtime pool. `round` when the slices map to no original wave.
+   */
+  reviewWave?: { package: string; pass: string };
 };
 
 export type NextResult = {
@@ -221,6 +228,7 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
     await writeFileAtomic(statePath, `${JSON.stringify(state, null, 2)}\n`);
     for (const dispatch of dispatches) if (dispatch.needsApply === true) delete dispatch.needsApply;
   }
+  assignWaves(dispatches, manifest, packageDir);
   const planAuthorized = await planAuthorization(packageDir, manifest, input.apply === true);
   return {
     done: dispatches.length === 0 && blocked.length === 0,
@@ -234,6 +242,28 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
     planAuthorized,
     continue: planAuthorized === true && dispatches.length > 0,
   };
+}
+
+/**
+ * Name each dispatch's `review_wave` by the original slice wave of its slices (a re-cut slice by the slice it was cut
+ * from), with the allocator the Desktop admission uses, so the native spawn guard counts children and runtime per wave
+ * and not per round. A dispatch the allocator cannot place keeps `round`, which every package admits.
+ */
+function assignWaves(dispatches: NextDispatch[], manifest: SliceManifest, packageDir: string): void {
+  const parents = new Map(manifest.slices.map((entry) => [entry.id, entry.retryOf] as const));
+  const originOf = (id: string, seen = new Set<string>()): string[] => {
+    const from = parents.get(id);
+    if (from === undefined || from.length === 0 || seen.has(id)) return [id];
+    seen.add(id);
+    return from.flatMap((parent) => originOf(parent, seen));
+  };
+  let allocate: ((slices: readonly string[]) => string) | undefined;
+  try { allocate = desktopPassAllocator(manifest); } catch { allocate = undefined; }
+  for (const dispatch of dispatches) {
+    let pass = REVIEW_WAVE_ROUND;
+    try { pass = allocate?.(dispatch.slices.flatMap((id) => originOf(id))) ?? REVIEW_WAVE_ROUND; } catch { pass = REVIEW_WAVE_ROUND; }
+    dispatch.reviewWave = { package: packageDir, pass };
+  }
 }
 
 async function planAuthorization(packageDir: string, manifest: SliceManifest, autoAuthorize: boolean): Promise<boolean | null> {
@@ -319,6 +349,7 @@ export function renderNext(result: NextResult, relativeTo: string = process.cwd(
   for (const entry of result.dispatches) {
     lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
     lines.push(`    result: ${entry.result}${entry.driver === undefined ? "" : `  driver: ${entry.driver}`}`);
+    if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: rel(entry.reviewWave.package), pass: entry.reviewWave.pass })}`);
     lines.push(`    ${entry.detail}`);
     for (const question of entry.needsContext ?? []) lines.push(`    context: ${question}`);
     if (entry.needsApply === true) lines.push(`    ${entry.recut} re-cut slice(s) are written by \`keryx review next --package ${rel(result.package)} --apply\``);
