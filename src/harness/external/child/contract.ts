@@ -249,7 +249,7 @@ export function loadChildSchema(name: ChildContractName): Promise<JsonSchema> {
  */
 export async function checkChildContract<T>(name: ChildContractName, value: unknown): Promise<ContractCheck<T>> {
   const schema = await loadChildSchema(name);
-  const errors = (await validateJson(value, schema)).map((e) => `${e.path}: ${e.message}`);
+  const errors = (await validateJson(value, schema, undefined, { assertFormats: true })).map((e) => `${e.path}: ${e.message}`);
   if (errors.length > 0) return { ok: false, errors };
   const version = (value as { contract_version: string }).contract_version;
   if (!KNOWN_CHILD_CONTRACT_VERSIONS.includes(version)) {
