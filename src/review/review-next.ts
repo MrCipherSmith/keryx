@@ -260,7 +260,7 @@ function assignWaves(dispatches: NextDispatch[], manifest: SliceManifest, packag
   let allocate: ((slices: readonly string[]) => string) | undefined;
   try { allocate = desktopPassAllocator(manifest); } catch { allocate = undefined; }
   for (const dispatch of dispatches) {
-    let pass = REVIEW_WAVE_ROUND;
+    let pass: string;
     try { pass = allocate?.(dispatch.slices.flatMap((id) => originOf(id))) ?? REVIEW_WAVE_ROUND; } catch { pass = REVIEW_WAVE_ROUND; }
     dispatch.reviewWave = { package: packageDir, pass };
   }
