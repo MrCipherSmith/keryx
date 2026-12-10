@@ -892,6 +892,24 @@ async function sessionAttempt(reviewId: string) {
   }
 }
 
+test("a session attempt carries the reviewer usage its package's raw replies state", async () => {
+  const pkg = path.join(project, ".metaproject", "reviews", "with-usage");
+  cpSync(path.join(directory, "package"), pkg, { recursive: true });
+  json(path.join(pkg, "manifest.json"), { ...JSON.parse(readFileSync(path.join(pkg, "manifest.json"), "utf8")), reviewId: "with-usage" });
+  mkdirSync(path.join(pkg, "raw"), { recursive: true });
+  writeFileSync(path.join(pkg, "raw", "review-logic-w1.txt"), 'STATUS: DONE\nKERYX_USAGE {"tokens_in":300,"tokens_out":20,"by":"host"}\n');
+  const registered = await registerSessionPackage({ cwd: project, packageDir: pkg, resolveKey: async () => key });
+  if (!("record" in registered)) throw new Error(registered.skipped);
+  const store = new DeskRunStore();
+  try {
+    const usage = store.byId(registered.record.attemptId)!.run.usage;
+    expect(usage).toMatchObject({ partial: true, coordinator: {}, total: { totalTokens: 320 } });
+    expect(usage?.reviewers).toHaveLength(1);
+  } finally {
+    store.close();
+  }
+});
+
 test("a package that takes the name of a removed one leaves the earlier finished attempt alone", async () => {
   // Round 1 of a pull request: finished, registered, waiting for a publication decision.
   const first = await sessionAttempt("freed-name");
