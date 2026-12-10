@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, sessionReviewNames, sessionStartedAt } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -3792,6 +3792,7 @@ async function runAgentTurnCore(
       stalls: reviewGateStalls,
       lastSignature: lastReviewGateSignature,
       cardAvailable: deps.tools.some((tool) => tool.definition.name === "review_complete"),
+      childPoolSpent: spentSubagentPool(history),
     });
     if (gate.action === "continue") {
       reviewGateContinues += 1;

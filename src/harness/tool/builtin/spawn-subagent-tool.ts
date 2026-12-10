@@ -37,6 +37,7 @@ import { reviewerCallerId, withOrchestratorLog } from "../../../review/orchestra
 import { slateWriteSeedTool } from "./slate-tool";
 import { createMetaprojectAdapter } from "../metaproject-adapter";
 import { RemainingBudgetLedger } from "../../child/ledger";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../../../lib/subagent-pool";
 import { REVIEW_TURN_MAX_WAVES } from "../../../review/wave-limits";
 import { describeReviewWave, resolveReviewWave, REVIEW_WAVE_MAX_CHILDREN } from "../../../review/wave-key";
 import { type DispatchUsage, type HostAssignmentReceipt, NO_TEXT_PLACEHOLDER, formatOtherUsageLine, formatRecordLine, isEmptyBody, splitUsage } from "../../../review/dispatch-usage";
@@ -492,6 +493,30 @@ function childCapHint(reason: string, waveLabel: string | undefined): string {
     return ` (the turn cap is ${SUBAGENT_TURN_MAX_CHILDREN} children for calls outside a review wave. Next step: continue in a new turn, or pass review_wave so each chunk wave counts its own ${SUBAGENT_WAVE_MAX_CHILDREN}.)`;
   }
   return "";
+}
+
+/** Below this much runtime left in the turn's pool, no child is expected to finish useful work. */
+export const SUBAGENT_MIN_USEFUL_RUNTIME_MS = 60_000;
+
+/**
+ * What to do next, appended to a refusal from the turn's shared runtime pool. A model that is not told the pool
+ * refills only on the operator's next message retries with ever smaller timeouts, and a harness nudge drives it to
+ * retry again (session d386fd03: seven nudges against 6.7 s, then 0.7 s, of pool).
+ */
+export function runtimePoolHint(reason: string, running: number): string {
+  const match = /child maxRuntimeMs \d+ exceeds parent remaining (-?\d+)/.exec(reason);
+  if (match === null) return "";
+  const left = Math.max(0, Number(match[1]));
+  const pool = `${DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS / 60_000} min`;
+  if (left >= SUBAGENT_MIN_USEFUL_RUNTIME_MS) {
+    return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left: pass a timeout_ms of at most ${left}, or retry after running children finish and give back their unused time.)`;
+  }
+  if (running > 0) {
+    return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left while ${running} child(ren) still run; a finished child gives back its unused time, so retry after they finish.)`;
+  }
+  return ` (${SUBAGENT_POOL_SPENT_MARKER}: its children share ${pool} of runtime, a finished child gives back only its unused time and a timed-out child gives back none; ${left} ms remain. ` +
+    "The pool refills only when the operator sends the next message: not on a harness nudge, and a smaller timeout will not give a child time to finish. " +
+    "Next step: stop dispatching, report which children are still missing, and end the turn.)";
 }
 
 /**
@@ -2127,7 +2152,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}${spawned.kind === "model-mismatch" && !desktopReviewer
+          )}${runtimePoolHint(spawned.reason, ledger.outstandingCount)}${spawned.kind === "model-mismatch" && !desktopReviewer
             // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
             // "saved" for the operator to restore. Name the one step that makes the two agree.
             ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +
