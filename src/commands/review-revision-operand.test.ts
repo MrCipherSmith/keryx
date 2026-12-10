@@ -194,7 +194,7 @@ const ALLOWED: Readonly<Record<string, readonly [sites: number, reason: string]>
   "commands/research-sync.ts": [1, "git archive writes keryx's own temp file; the revision is the literal HEAD"],
   "commands/review-jev-comments.ts": [1, "ref defaults to HEAD; no caller passes a typed value"],
   "commands/review-jev-edit-guard.ts": [2, "HEAD followed by --, or --no-index with fixed paths"],
-  "commands/trigger-dispatch.ts": [3, "operand is refs/heads/<branch>, never dash-leading"],
+  "commands/trigger-dispatch.ts": [4, "operand is refs/heads/<branch>, never dash-leading; the diff of copied Metaproject entries names them after -- as :(literal) pathspecs"],
   "decisions/blind.ts": [2, "a word list of blocked git subcommands, not git"],
   "flow/folder-committed.ts": [1, "HEAD, paths follow --"],
   "flow/remote-flows.ts": [1, "ref is built from a remote name git listed"],
