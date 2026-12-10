@@ -5,6 +5,25 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.72] - 2026-12-10
+
+**Keryx Desktop 0.2.36** bundles Keryx CLI 0.4.72.
+
+### Added
+
+- Behaviour scenarios for `keryx skills eval` and `keryx skills judge-check` for the `task-implementer` skill. (#1446)
+
+### Changed
+
+- `task-implementer` gives one answer where it gave two: a branch mismatch is `NEEDS_CONTEXT`, a missing target file is `BLOCKED` and names the path, and unclear acceptance criteria are implemented with `DONE_WITH_CONCERNS` when one reading fits the code and stopped with `NEEDS_CONTEXT` otherwise. (#1447)
+
+### Fixed
+
+- Desktop: **Settings → Routing** reads and saves with no session, through the new `_keryx/routing/get` and `_keryx/routing/set` requests. A running turn no longer answers the tab with `main is busy: command deferred`, and the **Save routing** button is shown only once the settings are loaded. With no session the tab shows the saved tiers and the switch, but offers no models to add. The tab has not yet been looked at in the running application. (#1455)
+- A managed child's worktree always gets the Metaproject, whatever `externalAgents.managed.prepare` names, and the worktrees of a learning probe get it too, without `memory`. In a project that keeps `.metaproject` out of git they started with no index, rules or skills. (#1454)
+- `keryx trigger run` gives its worktree the Metaproject. When that is a copy of the main checkout's, the copied entries are left out of the trigger commit. (#1456)
+- The worktree lines an agent is given no longer name a `.metaproject/index.md` that is not there: they say there is none and which command gives one. (#1454)
+
 ## [0.4.71] - 2026-12-09
 
 **Keryx Desktop 0.2.35** bundles Keryx CLI 0.4.71.
