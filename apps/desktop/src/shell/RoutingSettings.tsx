@@ -175,7 +175,9 @@ export function RoutingSettings({ cwd, sessionId, models, rpc }: Props) {
         <div className="settings-row-text">
           <div className="settings-row-title">Route each request by category</div>
           <div className="settings-row-help">
-            Keryx sorts each request into a category and runs it on that category's model. The same switch as <code>/route</code>.
+            On: Keryx sorts each request into a category and runs it on that category's model.
+            Off: requests run on the session model, and subagents and reviewers take their models from the tiers below.
+            The same switch as <code>/route</code>.
           </div>
         </div>
         <Segmented<"on" | "off"> label="Automatic routing" value={route ? "on" : "off"}
@@ -188,7 +190,10 @@ export function RoutingSettings({ cwd, sessionId, models, rpc }: Props) {
       <h2 id="s-tiers">Model tiers</h2>
       <div className="review-launch-body">
         {settings ? <>
-          <p className="field-hint">These are your defaults across projects. Add models in preference order. Empty tiers use the session model.</p>
+          <p className="field-hint">
+            Used while automatic routing is off. Most subagents and reviewers run on Middle; Strong takes the hardest checks and Light the small ones.
+            Add models in preference order. An empty tier uses the session model. These are your defaults across projects; a review's launch settings can set its own.
+          </p>
           <label className="review-launch-adaptive">
             <input type="checkbox" checked={settings.projectEnabled ?? enabled} disabled={saving || settings.projectEnabled !== null}
               onChange={event => setEnabled(event.currentTarget.checked)} />
