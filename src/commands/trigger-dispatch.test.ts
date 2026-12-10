@@ -1109,6 +1109,34 @@ describe("a project that keeps its Metaproject index out of git", () => {
   }, 15_000);
 });
 
+describe("keryx's own working state never enters the trigger commit", () => {
+  const observation = ["--- /dev/null", "+++ b/.metaproject/data/learning/observations/today.jsonl", "@@ -0,0 +1 @@", "+{\"seen\":1}", ""].join("\n");
+
+  test("a run that only left keryx's working state behind changed nothing", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: observation }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("failed");
+    expect(record.detail).toContain("changed nothing");
+  });
+
+  test("the run's own work is committed without the working state beside it", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: observation }), { kind: "model_end" }],
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }, "c2"), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+  });
+});
+
 describe("R700-01/D9: project-hook trust is looked up under the main project root, not the worktree", () => {
   // These cases also build and run real project hooks across a Git worktree.
   // Allow that integration to finish before teardown removes its flow package.
