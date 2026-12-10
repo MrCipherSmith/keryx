@@ -5,6 +5,39 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.75] - 2026-12-10
+
+**Keryx Desktop 0.2.39** bundles Keryx CLI 0.4.75.
+
+This release adds session sync to the Team Hub, more shared project knowledge and a phone client. All of it has been verified by automated tests and CI only: it has not yet been run against a deployed Hub, from a second machine, on a real phone or against a real push service, or with real Telegram.
+
+### Upgrading
+
+- Update the Team Hub before any client: an older Hub refuses the new document kinds. Import `memory`, `rule`, `skill` and `decision` documents only after every client that syncs the project is updated, because older clients reject a context that holds them. (#1384)
+- Pair every machine again. A shared session of a machine paired before this release can be read but not controlled from the Hub until then ([Pairing and re-pairing](docs/docs/team-hub-deployment.md#pairing-and-re-pairing-machines)). (#1422, #1425)
+- Only the author of a shared session can now control it from the Hub; before, any operator could claim control. Everyone else who can open the project reads only. (#1422, #1424)
+- Session sync and notifications need a per-person sign-in, which is the Cloudflare SSO setup; notifications also need a public `https` address. A server behind an egress firewall must allow the browsers' push services. (#1385, #1406)
+- No new setting is required. Push settings and session size limits are optional, in `secrets/hub.env`. The Hub's database, and so its backups, now holds synced conversation history, personal-token digests and, with notifications on, the push key pair and device subscriptions. See the [upgrade notes](docs/docs/team-hub-deployment.md#upgrade-notes-for-the-session-sync-release).
+
+### Added
+
+- Session sync: copy your interactive sessions to a Team Hub. It is off until you turn it on for a checkout with `keryx hub session-sync manual|auto`; `auto` sends in the background after each completed turn, `keryx sessions sync` sends now, and `keryx sessions list` shows the state of each session. History is redacted before it is sent, and reasoning, rewind snapshots, spilled tool outputs and uncommitted file changes are never uploaded. The Hub stores copies and never runs them. See the [session sync guide](docs/docs/guides/team-hub-session-sync.md). (#1383, #1385, #1396)
+- Continue a session on another machine: `keryx sessions list --hub` and `keryx sessions pull <id>` restore a Hub copy as a new local session, and `/resume`, `/sessions` and Desktop's session list gain a **From Hub** group. A restore into a different repository asks first. File changes, rewind data and earlier reasoning do not come along. (#1407)
+- Session sharing: a synced session is private to its author until shared with the project, with `keryx sessions share <id> --project|--private` or in the web app; `keryx sessions forget` deletes the Hub copy. Sync history is not encrypted by the application, so whoever runs the Hub can read all of it, private sessions included. (#1385, #1397, #1407)
+- Team Hub web: a **Session library** to read, share and delete synced sessions, and a **Personal tokens** page for the tokens the command-line client sends history with. A Hub operator can switch sync off per Hub or per project, set a retention period and set size limits. (#1385, #1397)
+- Team Hub web can be installed on a phone's home screen and its session views work at phone width. It caches only the application itself, never session data. (#1386)
+- Web Push notifications when a shared session waits for an approval or an answer, when a turn finishes, or when a live share is lost. A notification carries no session text, title, machine or project name, and an approval is never answered from it. (#1406)
+- Telegram: the topic of a session that has a copy on the Hub carries an **Open on the Hub** link to it, and a live shell in the web app offers **Open in session library**. (#1403)
+- Desktop: a switch in the session header shares the session live with your Team Hub, off by default. Everyone who can open the project can read it; its author can also send messages, stop a turn and answer shell and patch approvals from the Hub. The switch has not yet been looked at in the running application. (#1387)
+- `keryx hub import` and context sync carry shared `memory`, `rule`, `skill` and `decision` documents next to `wiki` and `spec`. Every document, wiki and spec included, is now scanned for secrets before upload; one with a finding is not sent and is reported by path. Imported rules and skills are served as unreviewed, and nothing installs or runs them. (#1384)
+
+### Fixed
+
+- Two `keryx` processes changing a checkout's Hub connection at once could lose each other's fields. A write now waits for the other process. (#1422)
+- Desktop: a prompt sent while a turn started by a child agent's message was running was sent anyway and refused as busy, and queued prompts were lost the same way. That turn now counts as running. (#1450)
+- Desktop: an ordinary tool approval whose arguments held a `child` key could be shown as a child agent's request, which hid the untrusted-origin warning. Only the marker Keryx itself sets does that now. (#1450)
+- An external child run no longer fails because its result has a timestamp without a time zone offset. The strict date-time check applies to managed child contracts only. (#1452)
+
 ## [0.4.74] - 2026-12-10
 
 **Keryx Desktop 0.2.38** bundles Keryx CLI 0.4.74.
