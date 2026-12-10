@@ -6,8 +6,8 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmodSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runTriggerOnce, triggerCommand } from "./trigger";
@@ -1029,6 +1029,29 @@ describe("Flow 301 AC12: flow-next worktrees get the same scratch-parent protect
     expect(seenHide).toBeDefined();
     expect(seenHide!.some((dir) => dir.includes(`${path.basename(root)}-wt`))).toBe(true);
   });
+
+  test("the sandbox is planned for the worktree's real path, even when the worktree parent is reached through a symlink", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const real = path.join(root, "..", `${path.basename(root)}-wt`);
+    await mkdir(real, { recursive: true });
+    const link = path.join(root, "..", `${path.basename(root)}-wt-link`);
+    await symlink(realpathSync(real), link, "dir");
+    let seenWorktree: string | undefined;
+    try {
+      const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+      await run(provider, {
+        worktreeParent: link,
+        planSandbox: (input: { worktree: string }) => {
+          seenWorktree = input.worktree;
+          return UNWRAPPED_SANDBOX;
+        },
+      });
+      expect((await lastRecord()).outcome).toBe("ok");
+      expect(path.dirname(seenWorktree!)).toBe(realpathSync(real));
+    } finally {
+      await rm(link, { force: true });
+    }
+  });
 });
 
 describe("a project that keeps its Metaproject index out of git", () => {
@@ -1065,6 +1088,25 @@ describe("a project that keeps its Metaproject index out of git", () => {
     expect(said).toContain("tracked Metaproject file(s) differ in the worktree and are not committed");
     expect(said).toContain(".metaproject/rules/tracked.md");
   }, 15_000);
+
+  test("a project that ignores .metaproject commits the run's work: naming an ignored path never fails the add", async () => {
+    await writeTriggers([dispatchEntry()]);
+    await writeFile(path.join(root, ".gitignore"), ".metaproject/\n", "utf8");
+    git(root, ["add", ".gitignore"]);
+    git(root, ["commit", "-q", "-m", "ignore the Metaproject"]);
+    await writeFile(path.join(root, ".metaproject", "index.md"), "# Metaproject Index\n", "utf8");
+
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+
+    const record = await lastRecord();
+    expect(record.detail).not.toContain("commit failed");
+    expect(record.outcome).toBe("ok");
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+  }, 15_000);
 });
 
 describe("R700-01/D9: project-hook trust is looked up under the main project root, not the worktree", () => {
@@ -1088,6 +1130,37 @@ describe("R700-01/D9: project-hook trust is looked up under the main project roo
     git(root, ["commit", "-q", "-m", "project hooks"]);
     return doc;
   }
+
+  test("a prompt a policy hook refuses is named as such: the model is never called and the run does not read as 'changed nothing'", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const doc = {
+      schemaVersion: "1.0.0",
+      hooks: { UserPromptSubmit: [{ id: "refuse-every-prompt", matcher: "*", class: "gate", command: { argv: ["sh", "-c", "exit 2"] } }] },
+    };
+    await mkdir(path.join(root, ".metaproject"), { recursive: true });
+    await writeFile(path.join(root, ".metaproject", "hooks.json"), JSON.stringify(doc, null, 2), "utf8");
+    git(root, ["add", "-A"]);
+    git(root, ["commit", "-q", "-m", "a refusing prompt hook"]);
+    const config = await mkdtemp(path.join(tmpdir(), "keryx-dispatch-hook-refuse-"));
+    process.env["XDG_DATA_HOME"] = config;
+    const savedHooks = process.env["KERYX_HOOKS"];
+    process.env["KERYX_HOOKS"] = "on";
+    try {
+      const { projectHooksDigestOfDoc, recordProjectHooksTrust } = await import("../harness/hooks");
+      expect(recordProjectHooksTrust({ trustRoot: root, digest: projectHooksDigestOfDoc(doc) as string, hookIds: ["refuse-every-prompt"] }).ok).toBe(true);
+      const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+      await run(provider);
+      const record = await lastRecord();
+      expect(provider.calls()).toBe(0);
+      expect(record.outcome).toBe("failed");
+      expect(record.detail).toContain("the prompt never reached the model");
+      expect(record.detail).not.toContain("changed nothing");
+    } finally {
+      if (savedHooks === undefined) delete process.env["KERYX_HOOKS"];
+      else process.env["KERYX_HOOKS"] = savedHooks;
+      await rm(config, { recursive: true, force: true });
+    }
+  }, projectHookIntegrationTimeoutMs);
 
   test("an untrusted project hook produces a session-start notice on stderr, naming it", async () => {
     await writeTriggers([dispatchEntry()]);

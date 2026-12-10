@@ -711,7 +711,12 @@ async function dispatchLocked(
       };
     }
   }
-  const worktree = path.join(parent, `${flow}-${task.id}-${runId}`.replace(/[^A-Za-z0-9._-]/g, "-"));
+  // The sandbox below is planned before the worktree exists, and it can only canonicalize paths that exist. Its
+  // rules then name the worktree as spelled here, while the kernel checks the real path: on macOS `$TMPDIR` is
+  // `/var/folders/…`, a link to `/private/var/folders/…`, so every write in the worktree, the agent's commands and
+  // the health gate alike, was refused. The parent exists from here on, so the worktree is named under its real path.
+  await mkdir(parent, { recursive: true });
+  const worktree = path.join(realOr(parent), `${flow}-${task.id}-${runId}`.replace(/[^A-Za-z0-9._-]/g, "-"));
   const scratchHome = `${worktree}-home`;
   const invocation = keryxInvocation();
   const gitCommon = await git(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "");
@@ -924,6 +929,8 @@ async function dispatchLocked(
     const denials: UnattendedDenial[] = [];
     let timedOut = false;
     let providerError: string | undefined;
+    // A policy hook that refused the prompt: the model was never called, so the run must not read as "changed nothing".
+    let promptRefused: string | undefined;
     let terminal: string | undefined;
     let finishReason: string | undefined;
     let crashed: string | undefined;
@@ -987,6 +994,7 @@ async function dispatchLocked(
         write: () => {},
         onSystem: (text) => {
           if (/\[error\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
+          if (/\[blocked\]/.test(text)) promptRefused ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
         },
         onUsage: (usage) => {
           if (routing.execution === undefined) meter.onUsage(usage);
@@ -1036,6 +1044,7 @@ async function dispatchLocked(
     const normal =
       crashed === undefined &&
       providerError === undefined &&
+      promptRefused === undefined &&
       !timedOut &&
       !spendStopped &&
       !usageMissing &&
@@ -1052,12 +1061,12 @@ async function dispatchLocked(
       // (`core.hooksPath=.githooks`, husky) would run agent-edited hook scripts
       // here with the operator's full rights — so this commit runs no hooks.
       const noHooks = ["-c", "core.hooksPath=/dev/null"];
-      await git(worktree, [
-        ...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules",
-        // `literal`: an entry name is a directory listing's, never a pattern.
-        ...copiedMetaproject.map((entry) => `:(exclude,literal)${entry}`),
-      ]);
+      await git(worktree, [...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules"]);
       if (copiedMetaproject.length > 0) {
+        // The copy is unstaged after the add, not excluded from it: `git add` exits non-zero when one of its
+        // pathspecs names an ignored path, and a project that ignores `.metaproject` is the usual reason for a copy.
+        // `literal`: an entry name is a directory listing's, never a pattern.
+        await git(worktree, ["reset", "-q", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]);
         // A tracked file under a copied entry that still differs was left out with the copy.
         // The worktree is removed after the run, so say it rather than lose it silently.
         const leftOut = (await git(worktree, ["diff", "--name-only", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]))
@@ -1101,7 +1110,7 @@ async function dispatchLocked(
     }
 
     // --- 10. exactly one closing fact (AC2) ----------------------------------
-    const why = closingReason({ crashed, providerError, timedOut, spendStopped, usageMissing, finishReason, terminal, committed, gate, dispatch, commitNote });
+    const why = closingReason({ crashed, providerError, promptRefused, timedOut, spendStopped, usageMissing, finishReason, terminal, committed, gate, dispatch, commitNote });
     const done = normal && committed && gate?.pass === true;
     let closing: "done" | "failed" | "blocked";
     let closingNote = "";
@@ -1177,6 +1186,7 @@ async function dispatchLocked(
 function closingReason(input: {
   crashed: string | undefined;
   providerError: string | undefined;
+  promptRefused: string | undefined;
   timedOut: boolean;
   spendStopped: boolean;
   usageMissing: boolean;
@@ -1196,6 +1206,7 @@ function closingReason(input: {
   }
   if (input.crashed !== undefined) return `the agent run threw: ${input.crashed}`;
   if (input.providerError !== undefined) return `provider error: ${input.providerError}`;
+  if (input.promptRefused !== undefined) return `the prompt never reached the model: ${input.promptRefused}`;
   if (input.terminal !== undefined) return `the turn stopped unattended (${input.terminal})`;
   if (input.finishReason !== undefined) return `the turn was cut short (${input.finishReason})`;
   if (!input.committed) return `the run changed nothing on the trigger branch${input.commitNote}`;
