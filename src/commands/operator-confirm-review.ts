@@ -377,8 +377,14 @@ function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<Read
         const report = await computeReadiness(dir, readiness());
         const item = report.items.find((entry) => entry.id === id);
         if (item === undefined) return { refusal: `"${selector}" is not a readiness item.` };
-        if (item.status === "pass") return { refusal: `Readiness item ${item.number} ${item.id} passes: there is nothing to waive.` };
-        if (item.status === "waived") return { refusal: `Readiness item ${item.number} ${item.id} is already waived.` };
+        // A model that retried this card on an item that already passes spent a round each time (5 such refusals in two
+        // review sessions): the refusal names the step that follows instead.
+        const failing = report.items.filter((entry) => entry.status !== "pass" && entry.status !== "waived").map((entry) => entry.id);
+        const next = failing.length === 0
+          ? " Every readiness item passes or is waived: call review_complete now."
+          : ` Still failing: ${failing.join(", ")}; repair or waive those, then call review_complete.`;
+        if (item.status === "pass") return { refusal: `Readiness item ${item.number} ${item.id} passes: there is nothing to waive.${next}` };
+        if (item.status === "waived") return { refusal: `Readiness item ${item.number} ${item.id} is already waived.${next}` };
         const name = label(dir, ctx.projectRoot);
         return {
           title: `Accept failing readiness item ${item.number} (${item.id}) of ${name} as it is?`,
