@@ -376,6 +376,30 @@ in the same request is not saved either. A request with neither `route` nor
 `tiers` is refused. A client talking to a keryx that does not list these
 methods falls back to the two commands of the session it shows (§3.9.6).
 
+##### 3.9.3b Spoken recap — `_keryx/voice_recap`
+
+For a client that reads replies aloud (the speaker button of the composer). A
+reply is written to be read: its code, tables, paths and identifiers mean
+nothing when spoken. The client sends the text of a finished reply and reads
+out the recap it gets back.
+
+| Method | Params | Result |
+|---|---|---|
+| `_keryx/voice_recap` | `{ sessionId, text }` | `{ recap: string }` |
+
+`recap` is two to eight sentences of plain prose in the language of the
+reply, with no Markdown, code, paths or URLs. It is written by one model call
+on the model the session runs on, through the session's own provider. The
+call is outside the session: it has no tools, it is given only `text` (as
+quoted material, not as instructions), and it changes neither the session's
+history nor its transcript; no `session/update` is sent for it. Its tokens are
+added to the session's total. `text` over 24,000 characters is cut before the
+call. A session this connection does not hold answers `-32002`; empty `text`,
+`-32602`; a model call that fails, is refused or returns nothing, `-32603`,
+never an invented recap. The client decides which replies are worth a recap
+(Keryx Desktop: at least 200 characters of prose) and reads the reply itself
+when the request fails or the method is not listed.
+
 Task wire as the client reads it (§3.9.5): `jobId` is the id; `startedAt` /
 `endedAt` are ISO-8601 strings, as `BackgroundJobInfo` keeps them; `status`
 is `running` while running; `nextCursor` is a number passed back as `since`

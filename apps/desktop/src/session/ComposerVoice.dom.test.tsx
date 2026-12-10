@@ -62,27 +62,45 @@ test("each voice button appears only for the part that works here", async () => 
   expect(button("Dictate")).toBeNull();
 });
 
-test("the microphone button starts and ends a recording and waits for the transcript", async () => {
+const statusLine = () => host.querySelector(".composer-voice-status")?.textContent ?? null;
+
+test("the microphone button starts a dictation, shows what the recording is doing, and ends it", async () => {
   let toggles = 0;
-  const dictation = (state: "idle" | "recording" | "stopping") => ({ dictation: { state, onToggle: () => { toggles += 1; } } });
+  type State = NonNullable<Voice["dictation"]>["state"];
+  const dictation = (state: State, seconds = 0) => ({ dictation: { state, seconds, onToggle: () => { toggles += 1; } } });
   const ref = createRef<Handle>();
   await act(() => root.render(createElement(Composer, props(ref, dictation("idle")))));
+  expect(statusLine()).toBeNull();
   await act(() => button("Dictate")!.click());
   expect(toggles).toBe(1);
 
-  await act(() => root.render(createElement(Composer, props(ref, dictation("recording")))));
+  await act(() => root.render(createElement(Composer, props(ref, dictation("preparing")))));
+  expect(statusLine()).toBe("Preparing the microphone…");
   expect(button("Stop dictation")!.getAttribute("aria-pressed")).toBe("true");
+
+  await act(() => root.render(createElement(Composer, props(ref, dictation("listening", 67)))));
+  expect(statusLine()).toContain("Listening 1:07");
+  expect(host.querySelector(".voice-dot")).not.toBeNull();
+  expect(button("Stop dictation")!.classList.contains("is-recording")).toBe(true);
   await act(() => button("Stop dictation")!.click());
   expect(toggles).toBe(2);
 
+  await act(() => root.render(createElement(Composer, props(ref, dictation("transcribing")))));
+  expect(statusLine()).toContain("Writing down what you said");
+  expect(host.querySelector(".voice-dot")).toBeNull();
+  expect(button("Stop dictation")!.disabled).toBe(false);
+
   await act(() => root.render(createElement(Composer, props(ref, dictation("stopping")))));
-  expect(button("Dictate")!.disabled).toBe(true);
+  expect(statusLine()).toBe("Finishing…");
+  expect(button("Stop dictation")!.disabled).toBe(true);
 });
 
-test("dictation is off while a message cannot be written", async () => {
-  const voice = { dictation: { state: "idle" as const, onToggle: () => {} } };
-  await act(() => root.render(createElement(Composer, props(createRef<Handle>(), voice, "Starting keryx…"))));
+test("a dictation cannot start while a message cannot be written, but a running one can still be ended", async () => {
+  const voice = (state: "idle" | "listening") => ({ dictation: { state, seconds: 0, onToggle: () => {} } });
+  await act(() => root.render(createElement(Composer, props(createRef<Handle>(), voice("idle"), "Starting keryx…"))));
   expect(button("Dictate")!.disabled).toBe(true);
+  await act(() => root.render(createElement(Composer, props(createRef<Handle>(), voice("listening"), "Starting keryx…"))));
+  expect(button("Stop dictation")!.disabled).toBe(false);
 });
 
 test("the speaker button toggles reading aloud, and silences a reply being read", async () => {
@@ -93,7 +111,13 @@ test("the speaker button toggles reading aloud, and silences a reply being read"
   expect(button("Read replies aloud")!.getAttribute("aria-pressed")).toBe("true");
   await act(() => button("Read replies aloud")!.click());
 
+  expect(statusLine()).toBeNull();
+
   await act(() => root.render(createElement(Composer, props(ref, speech(true, true)))));
+  expect(statusLine()).toContain("Reading aloud");
+
+  await act(() => root.render(createElement(Composer, props(ref, { speech: { ...speech(true, true).speech, preparing: true } }))));
+  expect(statusLine()).toContain("Preparing a spoken recap");
   await act(() => button("Stop reading aloud")!.click());
   expect(calls).toEqual(["toggle", "stop"]);
 });
