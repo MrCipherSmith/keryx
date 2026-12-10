@@ -36,7 +36,7 @@ import {
   shellCommands,
   spentSubagentPool,
 } from "./completion-gate";
-import { SUBAGENT_POOL_SPENT_MARKER } from "../harness/child/ledger";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../lib/subagent-pool";
 import { writeActiveReview } from "./active-review";
 import { SCRATCH_DIR } from "./mutate";
 

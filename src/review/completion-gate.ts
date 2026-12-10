@@ -13,7 +13,7 @@ import { SCRATCH_DIR } from "./mutate";
 import { readManifestHead } from "./package-location";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { mapBounded } from "../lib/map-bounded";
-import { SUBAGENT_POOL_SPENT_MARKER } from "../harness/child/ledger";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../lib/subagent-pool";
 
 export const MAX_REVIEW_GATE_CONTINUES = 20;
 export const MAX_REVIEW_GATE_STALLS = 3;

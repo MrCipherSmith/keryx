@@ -19,13 +19,6 @@
 import { inheritBudget } from "./isolation";
 import type { BudgetReservation, ParentRemainingBudget } from "./isolation";
 
-/**
- * Opens the hint a `spawn_subagent` refusal carries when the turn's shared runtime pool is spent: too little is left
- * for a useful child and no running child will give time back. The managed-review gate reads it to stop nudging a
- * turn that can no longer dispatch.
- */
-export const SUBAGENT_POOL_SPENT_MARKER = "the subagent runtime pool of this operator turn is spent";
-
 /** Optional ceilings enforced by the ledger beyond the running budget. */
 export interface LedgerLimits {
   /** Maximum total children admitted over the ledger's lifetime. */

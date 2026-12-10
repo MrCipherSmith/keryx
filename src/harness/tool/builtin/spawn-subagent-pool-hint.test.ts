@@ -1,7 +1,8 @@
 // A refusal from the turn's shared subagent runtime pool says what to do next. Without it a model retried with
 // ever smaller timeouts while harness nudges drove more refused dispatches (session d386fd03).
 import { expect, test } from "bun:test";
-import { RemainingBudgetLedger, SUBAGENT_POOL_SPENT_MARKER } from "../../child/ledger";
+import { RemainingBudgetLedger } from "../../child/ledger";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../../../lib/subagent-pool";
 import { runtimePoolHint, SUBAGENT_MIN_USEFUL_RUNTIME_MS } from "./spawn-subagent-tool";
 
 const refusal = (asked: number, left: number): string =>

@@ -36,7 +36,8 @@ import type { AskReviewerContext } from "../../../review/desk-reviewer-question"
 import { reviewerCallerId, withOrchestratorLog } from "../../../review/orchestrator-log";
 import { slateWriteSeedTool } from "./slate-tool";
 import { createMetaprojectAdapter } from "../metaproject-adapter";
-import { RemainingBudgetLedger, SUBAGENT_POOL_SPENT_MARKER } from "../../child/ledger";
+import { RemainingBudgetLedger } from "../../child/ledger";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../../../lib/subagent-pool";
 import { REVIEW_TURN_MAX_WAVES } from "../../../review/wave-limits";
 import { describeReviewWave, resolveReviewWave, REVIEW_WAVE_MAX_CHILDREN } from "../../../review/wave-key";
 import { type DispatchUsage, type HostAssignmentReceipt, NO_TEXT_PLACEHOLDER, formatOtherUsageLine, formatRecordLine, isEmptyBody, splitUsage } from "../../../review/dispatch-usage";
