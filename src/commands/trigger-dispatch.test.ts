@@ -1170,7 +1170,9 @@ describe("R700-01/D9: project-hook trust is looked up under the main project roo
     try {
       const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
       await run(provider);
-      expect((await lastRecord()).outcome).toBe("ok");
+      // Only the notice is under test. Where no OS sandbox exists (CI without bubblewrap) the built-in prompt gate fails
+      // closed and the run ends there, so its outcome says nothing about trust; that the dispatch ran is what matters.
+      expect((await lastRecord()).dispatch?.task).toBe("T1");
       const noticeText = errored.join("\n");
       expect(noticeText).toContain("not trusted");
       expect(noticeText).toContain("release-hardening-poc");
@@ -1201,7 +1203,8 @@ describe("R700-01/D9: project-hook trust is looked up under the main project roo
 
       const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
       await run(provider);
-      expect((await lastRecord()).outcome).toBe("ok");
+      // As above: the outcome depends on whether an OS sandbox exists for the built-in prompt gate, not on trust.
+      expect((await lastRecord()).dispatch?.task).toBe("T1");
       expect(errored.some((line) => line.includes("not trusted"))).toBe(false);
     } finally {
       if (savedHooks === undefined) delete process.env["KERYX_HOOKS"];
