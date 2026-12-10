@@ -57,7 +57,14 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   const [questionIndex, setQuestionIndex] = useState(0);
   const [inlineOpen, setInlineOpen] = useState(false);
   const [error, setError] = useState("");
+  /** The general comment being edited here, not yet applied; null while the editor is closed. */
+  const [editing, setEditing] = useState<string | null>(null);
   const currentSettings = useRef<PublicationSettings>();
+  /**
+   * The edit this dialog made: undefined until the operator edits or resets here. Until then a request names no edit, so
+   * the draft keeps one an agent saved after this dialog opened, and Refresh preview shows it.
+   */
+  const localEdit = useRef<string | null | undefined>(undefined);
   const requestNumber = useRef(0);
   const activeRequest = useRef<PublicationRequest["kind"] | null>(null);
   const queuedPreview = useRef<Extract<PublicationRequest, { kind: "preview" }>>();
@@ -117,6 +124,8 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
 
   useEffect(() => {
     currentSettings.current = undefined;
+    localEdit.current = undefined;
+    setEditing(null);
     setDraft(undefined);
     setSettings(undefined);
     setQuestionIndex(0);
@@ -130,6 +139,21 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
     };
   }, [send, id]);
 
+  /** Settings for a request: the dialog's own edit when it made one, otherwise none, so the saved draft's edit stands. */
+  function outgoing(value: PublicationSettings): PublicationSettings {
+    const { bodyOverride: _saved, ...rest } = value;
+    return localEdit.current === undefined ? rest : { ...rest, bodyOverride: localEdit.current };
+  }
+
+  function applyEdit(text: string | null) {
+    const current = currentSettings.current;
+    if (!current || (activeRequest.current && activeRequest.current !== "preview")) return;
+    localEdit.current = text === null || text.trim() === "" ? null : text;
+    setEditing(null);
+    setPreviewStale(true);
+    void send({ kind: "preview", id, settings: outgoing(current) });
+  }
+
   function update(changes: Partial<PublicationSettings>) {
     const current = currentSettings.current;
     if (!current || (activeRequest.current && activeRequest.current !== "preview")) return;
@@ -137,13 +161,13 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
     currentSettings.current = options;
     setSettings(options);
     setPreviewStale(true);
-    void send({ kind: "preview", id, settings: options });
+    void send({ kind: "preview", id, settings: outgoing(options) });
   }
 
   function refreshPreview() {
     const latest = currentSettings.current;
     setPreviewStale(true);
-    void send({ kind: "preview", id, refresh: true, ...(latest && { settings: latest }) });
+    void send({ kind: "preview", id, refresh: true, ...(latest && { settings: outgoing(latest) }) });
   }
 
   const busy = pending !== null;
@@ -152,7 +176,8 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   const questions = draft?.questions ?? [];
   const question = questions[Math.min(questionIndex, questions.length - 1)];
   const unanswered = questions.filter(item => !choicesFor(item).some(choice => choice.id === settings?.answers[item.id])).length;
-  const canUsePreview = !!draft && !!settings && !busy && !previewStale && !posted;
+  // An edit still open in the editor is not what the preview shows, so nothing is saved or sent until it is applied.
+  const canUsePreview = !!draft && !!settings && !busy && !previewStale && !posted && editing === null;
   const headMoved = draft?.headMoved;
   // Merged at the reviewed commit: the review is a Comment only, so the verdict is not a choice.
   const merged = !!draft?.merged;
@@ -164,7 +189,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
     : busy ? "The preview is updating." : previewStale ? "Refresh the preview to update this review." : undefined;
   const publishButton = <button type="button" className={updateOffered ? "btn" : "btn btn-primary"}
     disabled={!canUsePreview || !draft.canSubmit || unanswered > 0}
-    onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings, digest: draft.digest }); }}>
+    onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings: outgoing(settings), digest: draft.digest }); }}>
     {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : merged ? "Publish comment" : "Submit review"}</button>;
 
   return createPortal(<Dialog title="Publish to GitHub" width={780} focusRoot
@@ -182,7 +207,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
           {!draft?.skipped && <button type="button" className="btn" disabled={busy || !draft}
             onClick={() => void send({ kind: "skip", id })}>Skip publication</button>}
           <button type="button" className="btn" disabled={!canUsePreview}
-            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings }); }}>Save locally</button>
+            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: outgoing(settings) }); }}>Save locally</button>
           {!updateOffered && publishButton}
         </>}
       </div>
@@ -260,9 +285,22 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       {draft && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
         <div className="review-detail-meta review-publish-preview-header">
           <strong>General comment preview</strong><span>{draft.inlineCount} inline comments</span>
-          {!posted && <button type="button" className="btn btn-sm" disabled={busy} onClick={refreshPreview}>Refresh preview</button>}
+          {draft.edited && <span className="badge" title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</span>}
+          {!posted && settings?.general && editing === null && <>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setEditing(draft.body)}>Edit</button>
+            {draft.edited && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => applyEdit(null)}>Reset to generated</button>}
+          </>}
+          {!posted && editing === null && <button type="button" className="btn btn-sm" disabled={busy} onClick={refreshPreview}>Refresh preview</button>}
         </div>
-        <Preview text={draft.body} />
+        {editing !== null ? <div className="review-publish-editor">
+          <textarea aria-label="Edit the general comment" value={editing} spellCheck
+            onChange={event => setEditing(event.currentTarget.value)} />
+          <small className="review-detail-muted">Markdown. This text replaces the generated general comment. It is checked again before it is published.</small>
+          <div className="review-publish-navigation">
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => applyEdit(editing)}>Apply</button>
+            <button type="button" className="btn btn-sm" onClick={() => setEditing(null)}>Cancel</button>
+          </div>
+        </div> : <Preview text={draft.body} />}
         {!!draft.inlineComments?.length && <details className="review-publish-inline" open={inlineOpen}
           onToggle={event => setInlineOpen(event.currentTarget.open)}>
           <summary>Preview inline comments</summary>

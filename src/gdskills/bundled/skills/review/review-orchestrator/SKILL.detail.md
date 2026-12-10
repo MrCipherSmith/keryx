@@ -39,6 +39,7 @@ section of SKILL.md unless this file has one of that name.
   - Pull request context — `keryx review context-collect`
 - Between waves — an authorized plan keeps the round going
 - Head moved
+- Editing the Desktop draft
 - Early verdict — the verdict is interim until `complete`
 - Early verifier — start on the first blocker or major
 - Recovery — collect, validate, ingest, dispatch only what is missing
@@ -664,6 +665,16 @@ A round is pinned to the head it planned (`head` in `<package>/round.json`, the 
    4. **Skip.**
 
    Publishing stays the operator's act (SKILL.md "PR Review Report Publication"): never `--yes`, never `gh pr review` or `gh pr comment`.
+
+## Editing the Desktop draft
+
+The general comment Desktop's **Publish to GitHub** dialog shows is a draft the operator can edit there. When the operator asks you to change it — drop a finding that is not ours, reword a line, cut internal wording — edit the same draft; the operator still reads it and presses **Submit review** in the dialog.
+
+1. **Read the draft.** `keryx review desk-publish --json --repo <owner/name> --repository-id <id> --viewer <login> --number <n> --request '{"kind":"preview","id":"<attempt>"}'`. The target fields and the attempt id are the ones `keryx review desk-run status` reports for the pull request. `body` is the text the dialog shows; `edited: true` with `generatedBody` means it was edited already.
+2. **Write the whole new text** to a file and save it: the same command with `--request-file <file>` holding `{"kind":"edit","id":"<attempt>","body":"<markdown>"}`. `"body": null` goes back to the generated text. An edit replaces the whole general comment and publishes nothing; inline comments and the verdict are not touched.
+3. **Tell the operator** what you changed and to press **Refresh preview** in an open dialog (a dialog opened later shows the edit at once). Never send `submit` or `skip`: publishing and skipping stay the operator's act.
+
+Keep the review honest when you edit: a finding the round did not make (an external comment, another reviewer's note) does not belong in our report as our finding, and nothing internal — dedupe keys, "not recorded" placeholders, raw JSON — belongs in the text. The edited text is screened for secrets and personal data again before it is published.
 
 ## Early verdict — the verdict is interim until `complete`
 

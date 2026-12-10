@@ -136,6 +136,8 @@
 .review-publish-navigation, .review-publish-footer { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .review-publish-footer { margin-inline-start: auto; justify-content: flex-end; }
 .review-publish-markdown { min-height: 3rem; max-height: min(24rem, 45vh); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); }
+.review-publish-editor { display: flex; flex-direction: column; gap: var(--sp-2); }
+.review-publish-editor textarea { min-height: min(24rem, 45vh); resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.45; padding: var(--sp-3); background: var(--bg-sunken); color: inherit; border: 1px solid var(--border-strong); border-radius: var(--r-md); }
 .review-publish-inline { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
 .review-publish-inline summary { cursor: pointer; }
 .review-publish-inline ol { display: grid; gap: var(--sp-3); max-height: min(24rem, 45vh); overflow: auto; overscroll-behavior: contain; padding-inline-start: var(--sp-4); }

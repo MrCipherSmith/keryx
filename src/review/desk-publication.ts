@@ -31,7 +31,7 @@ type Draft = { settings: PublicationSettings; savedAt: string };
 const answerSourceLimit = 8;
 type Operation = PublicationRequest | { kind: "automatic"; id: string; settings: PublicationSettings };
 type Receipt = { url?: string };
-type Prepared = { state: PublicationState; comments: ReviewComment[]; publicationBody: string; discussion?: string };
+type Prepared = { state: PublicationState; comments: ReviewComment[]; publicationBody: string; visibleBody: string; discussion?: string };
 type Subject = Awaited<ReturnType<typeof verifyDeskSubject>>;
 type HeadMoved = NonNullable<PublicationState["headMoved"]>;
 type PreviewCache = { key: string; expires: number; subject: Subject; placements?: [string, number[]][]; discussion?: string;
@@ -165,6 +165,11 @@ async function prepare(input: {
     return options.length ? { ...question, options } : { ...question, recommendation };
   });
   const saved = request.settings ?? draft?.settings;
+  // An edit is taken from the request only when the request names one; otherwise from the saved draft, where an agent's
+  // edit (an `edit` request) lands while a dialog may already be open on older settings.
+  const override = request.settings && Object.hasOwn(request.settings, "bodyOverride")
+    ? request.settings.bodyOverride : draft?.settings?.bodyOverride;
+  const bodyOverride = typeof override === "string" && override.trim() !== "" ? override : undefined;
   // An update round starts with the answers given to the same findings before; only answers, never the verdict or content.
   const savedAnswers: Record<string, unknown> | undefined = saved?.answers ?? await earlierAnswers(earlier);
   const selections = new Map<string, PublicationAnswer>();
@@ -211,6 +216,7 @@ async function prepare(input: {
       verdict: "comment", verdictOverride: "comment", answers }
     : { inline: saved?.inline ?? false, general: saved?.general ?? true, keryxTemplate: true,
       overlay: !!overlay, verdict: verdictOverride ?? deskReportRecommendation(complete, publishable), verdictOverride, answers };
+  if (bodyOverride !== undefined) settings.bodyOverride = bodyOverride;
   const largestAnswers = Object.fromEntries(questions.map(question => [question.id, question.options?.[0]?.id ?? "dismiss"]));
   const answerLimitExceeded = Buffer.byteLength(JSON.stringify({
     kind: "submit", id: request.id, settings: { ...settings, answers: largestAnswers }, digest: "0".repeat(64),
@@ -280,6 +286,10 @@ async function prepare(input: {
   let body = applyReviewOverlay(summary, overlay);
   if (headMoved) body = `${headMovedLine(headMoved)}\n\n${body}`;
   else if (merged) body = `${mergedLine(run.headSha)}\n\n${body}`;
+  const generatedBody = body;
+  // The edit replaces everything the preview shows; the round block below then lists only the findings it still names.
+  const edited = bodyOverride !== undefined && settings.general;
+  if (edited) body = bodyOverride;
   const visibleBody = body;
   const round = buildRoundBlock({ body, round: roundNumber,
     reviewId: manifest.reviewId, reviewedHead: run.headSha, findings: settings.general ? inBody : [] });
@@ -313,14 +323,15 @@ async function prepare(input: {
     : !settings.general && !comments.length ? headMoved
       ? "Enable General comment. Inline comments are not available when publishing for an earlier commit."
       : "Enable General comment or select inline comments that are on the diff." : undefined;
-  return { state: { version: 1, settings, body: visibleBody, inlineCount: comments.length, inlineComments: comments,
+  return { state: { version: 1, settings, body: visibleBody, ...(edited && { edited: true as const, generatedBody }),
+    inlineCount: comments.length, inlineComments: comments,
     questions: answerLimitExceeded ? [] : questions, overlayAvailable: !!overlay && !emptyOverlay,
     ...(overlay?.requiresApproval && { overlayRequiresApproval: true }),
     canSubmit: !blockedReason, digest, ...(blockedReason ? { blockedReason } : {}),
     ...(overlayWarning ? { overlayWarning } : emptyOverlay ? { overlayWarning: "This draft has no project overlay content. Only the Keryx template is shown." } : {}),
     ...(draft ? { savedAt: draft.savedAt } : {}), ...(publishedUrl ? { publishedUrl } : skipped ? { skipped: true } : {}),
     ...(headMoved && { headMoved }), ...(merged && { merged: true as const }) },
-    comments, publicationBody: body, ...(discussion && { discussion }) };
+    comments, publicationBody: body, visibleBody, ...(discussion && { discussion }) };
 }
 
 /** Why a superseded attempt is not published, in terms of what its newer round can do (T16 B1). */
@@ -413,13 +424,23 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     return state;
   }
   return withFileLock(path.join(directory, "publication.lock"), async () => {
-    const { state, comments, publicationBody, discussion } = await render();
+    const { state, comments, publicationBody, visibleBody, discussion } = await render();
     if (request.kind === "skip") {
       if (state.publishedUrl) return state;
       await writeFileAtomic(path.join(directory, PUBLICATION_SKIPPED), "true", { mode: 0o600 });
       return { ...state, skipped: true };
     }
     const savedAt = new Date().toISOString();
+    if (request.kind === "edit") {
+      verifyGithubBindingUnchanged(connection);
+      const { bodyOverride: _previous, ...kept } = state.settings;
+      const body = request.body === null || request.body.trim() === "" ? undefined : request.body;
+      const edited: Draft = { settings: body === undefined ? kept : { ...kept, bodyOverride: body }, savedAt };
+      const encoded = JSON.stringify(edited);
+      if (Buffer.byteLength(encoded) > draftLimit) throw new Error("configuration: The edited review is too large to save. Shorten it.");
+      await writeFileAtomic(path.join(directory, "publication-draft.json"), encoded, { mode: 0o600 });
+      return { ...(await render()).state, savedAt };
+    }
     const draft: Draft = { settings: state.settings, savedAt };
     const encoded = JSON.stringify(draft);
     if (Buffer.byteLength(encoded) > draftLimit) throw new Error("configuration: The review settings are too large to save. Split the review.");
@@ -435,7 +456,10 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
     if (request.kind === "submit" && !confirmSubmit) throw new Error("permission: Confirm the exact review before publishing.");
     const outbound = { event: eventFor[state.settings.verdict], body: publicationBody, comments, commit_id: run.headSha };
-    for (const body of [outbound.body, ...comments.map(comment => comment.body)]) {
+    // The text a person reads is screened: the visible body and each inline comment. The round block and the marker
+    // appended to it are generated from ids, paths and line numbers the visible body already prints, plus commit and
+    // quote hashes, and those hashes and numeric ids read as secrets and phone numbers to the screen.
+    for (const body of [visibleBody, ...comments.map(comment => comment.body)]) {
       if (!(await screenCommentBody(cwd, body)).ok) {
         throw new Error("configuration: The security output check withheld this draft. Review the selected content before submitting.");
       }
