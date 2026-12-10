@@ -302,7 +302,8 @@ export async function publishReview(packageDir: string, options: PublishOptions)
   const [verdict, { decisions }] = await Promise.all([computeVerdict(packageDir), premiseRecords(packageDir)]);
   const head = `${movedLine}${partial ? `${partialPublishHeader(readiness).join("\n")}\n` : ""}${runModeHeader(packageDir)}${report}\n${heldSection(verdict.held, decisions)}`;
   const foot = runModeFooter(packageDir);
-  const minors = minorSection(verdict.minors, report, PUBLISHED_BODY_LIMIT - head.length - foot.length - ROUND_BLOCK_LIMIT);
+  // A finding collected from someone else's pull-request comment is theirs, already on GitHub: it is not listed as ours.
+  const minors = minorSection(verdict.minors.filter((finding) => finding.external !== true), report, PUBLISHED_BODY_LIMIT - head.length - foot.length - ROUND_BLOCK_LIMIT);
   const visible = `${head}${minors}${foot}`;
   const findings = await readJsonFileOr<unknown>(path.join(packageDir, "findings.json"), []);
   const roundBlock = buildRoundBlock({ body: visible, round: readRoundNumber(packageDir) ?? 1, reviewId: manifest.reviewId, reviewedHead, findings: Array.isArray(findings) ? findings : [] });

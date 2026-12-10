@@ -857,6 +857,26 @@ test("a secret written into the edited text is still withheld", async () => {
   expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
 });
 
+test("a finding collected from someone else's pull-request comment is not published as ours and sets no verdict", async () => {
+  const findingsFile = path.join(directory, "package", "findings.json");
+  const findings = JSON.parse(readFileSync(findingsFile, "utf8"));
+  findings.push({
+    id: "EXT-001", reviewer: "another-reviewer", severity: "major", source: "external",
+    problem: "Raised on the pull request by another reviewer.", impact: "Raised on the pull request by another reviewer.",
+    suggested_fix: "not recorded: an external comment states a problem, not a fix.",
+    evidence: "review 6274781088 by another-reviewer", confidence: "high", file: "src/a.ts", line: 1,
+  });
+  json(findingsFile, findings);
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, inline: true, answers: { "fixture#F-002": "dismiss" as const } };
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  expect(ready.body).not.toContain("EXT-001");
+  expect(ready.body).not.toContain("not recorded");
+  expect(ready.inlineComments?.some(comment => comment.body.includes("another reviewer"))).toBe(false);
+  // The fixture's own major still decides the recommendation; the external major adds nothing to it.
+  expect(ready.body).toContain("1 Major");
+});
+
 /** Flow 521 AC5: a package an agent made in a session, registered as a `session` Attempt of the same Review. */
 async function sessionAttempt(reviewId: string) {
   const pkg = path.join(project, ".metaproject", "reviews", reviewId);

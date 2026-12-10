@@ -464,6 +464,17 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
     await expectRefused("attempt-cap");
   });
 
+  test("one earlier run is one attempt against the cap, though its log holds a start and an end", async () => {
+    await writeTriggers([dispatchEntry({ maxAttempts: 2 })]);
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "started" });
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "failed", detail: "earlier run" });
+    const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("ok");
+    expect(record.dispatch?.attempt).toBe(2);
+  });
+
   test("another dispatch holds the flow's dispatch lock (real overlap)", async () => {
     await writeTriggers([dispatchEntry()]);
     let resolveInside!: () => void;
@@ -1107,6 +1118,34 @@ describe("a project that keeps its Metaproject index out of git", () => {
     expect(record.outcome).toBe("ok");
     expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
   }, 15_000);
+});
+
+describe("keryx's own working state never enters the trigger commit", () => {
+  const observation = ["--- /dev/null", "+++ b/.metaproject/data/learning/observations/today.jsonl", "@@ -0,0 +1 @@", "+{\"seen\":1}", ""].join("\n");
+
+  test("a run that only left keryx's working state behind changed nothing", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: observation }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("failed");
+    expect(record.detail).toContain("changed nothing");
+  });
+
+  test("the run's own work is committed without the working state beside it", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: observation }), { kind: "model_end" }],
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }, "c2"), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+  });
 });
 
 describe("R700-01/D9: project-hook trust is looked up under the main project root, not the worktree", () => {

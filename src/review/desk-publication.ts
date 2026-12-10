@@ -196,7 +196,12 @@ async function prepare(input: {
       ...forReport(entry), ...(selectedAnswer && { selectedAnswer }),
     });
   }
-  const publishable = findings.filter(finding => finding.severity !== "info" || finding.question || finding.locationClass === "pr-process");
+  // A finding collected from someone else's pull-request comment is theirs and already on GitHub. It counts in the round,
+  // but the published review neither lists it as ours nor lets it set the recommended verdict.
+  const external = new Set([...verdict.open, ...verdict.minors, ...(verdict.info ?? []), ...verdict.held]
+    .filter(entry => entry.external === true).map(entry => entry.id));
+  const publishable = findings.filter(finding => !external.has(finding.id) &&
+    (finding.severity !== "info" || finding.question || finding.locationClass === "pr-process"));
   const answered = questions.every(question => Object.hasOwn(answers, question.id));
   const failing = failingItems(readiness).filter(item =>
     item.id !== "premise-decisions" || !answered ||
