@@ -455,7 +455,13 @@ button { font: inherit; }
 .composer-add[aria-expanded="true"] { background: var(--bg-selected); color: var(--accent-text); }
 .icon-btn.composer-voice { flex: none; width: 30px; height: 30px; border-radius: 50%; }
 .icon-btn.composer-voice.is-on { color: var(--accent-text); background: var(--bg-selected); }
-.icon-btn.composer-voice.is-live { color: var(--bg-surface); background: var(--fg); }
+.icon-btn.composer-voice.is-on:hover:not(:disabled) { color: var(--accent-text); background: var(--bg-selected); }
+.icon-btn.composer-voice.is-live, .icon-btn.composer-voice.is-live:hover:not(:disabled) { color: var(--bg-surface); background: var(--fg); }
+.icon-btn.composer-voice.is-recording, .icon-btn.composer-voice.is-recording:hover:not(:disabled) { color: var(--bg-surface); background: var(--danger); opacity: 1; }
+.composer-voice-status { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 12px 0; color: var(--fg-muted); font-size: var(--fs-sm); }
+.voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: voice-pulse 1.2s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
 .chip-btn {
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; max-width: 220px; min-width: 0; flex: 0 1 auto; overflow: hidden;
   font-size: var(--fs-sm); font-weight: 500; color: var(--fg-muted); background: var(--bg-sunken);

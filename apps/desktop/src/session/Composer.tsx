@@ -3,6 +3,7 @@ import type { AvailableCommand, ConfigOption, ConfigSelectGroup, ConfigSelectOpt
 import { MOD } from "../lib/prefs";
 import { AttachmentImage } from "./AttachmentImage";
 import { Icon, type IconName } from "../components/Icon";
+import { Spinner } from "../components/ui";
 import { Menu, type MenuItem } from "../components/Menu";
 import { flattenGroups, groupCommands } from "../acp/commands";
 import { ContextMeter } from "./ContextMeter";
@@ -73,10 +74,13 @@ interface Props {
 }
 
 export interface ComposerVoice {
-  /** The microphone button: one press starts recording, the next ends it and the transcript lands in the draft. */
-  dictation?: { state: "idle" | "recording" | "stopping"; onToggle: () => void };
+  /**
+   * The microphone button: one press starts a dictation, the next ends it. Each phrase lands in the draft at
+   * the pause that ends it; `state` and `seconds` are what the status line under the text says meanwhile.
+   */
+  dictation?: { state: DictationState; seconds: number; onToggle: () => void };
   /** The speaker button: whether finished replies are read aloud; while one is being read, a press silences it. */
-  speech?: { enabled: boolean; speaking: boolean; onToggle: () => void; onStop: () => void };
+  speech?: { enabled: boolean; speaking: boolean; /** The reply's recap is being written; nothing is audible yet. */ preparing?: boolean; onToggle: () => void; onStop: () => void };
 }
 
 export interface ComposerAttachment {
@@ -84,6 +88,23 @@ export interface ComposerAttachment {
   label: string;
   /** Tooltip: where it came from. */
   title?: string;
+}
+
+type DictationState = "idle" | "preparing" | "listening" | "transcribing" | "stopping";
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+/** What the voice status line says; null when nothing is being recorded or read. */
+export function voiceStatusText(voice: ComposerVoice | undefined): string | null {
+  const d = voice?.dictation;
+  if (d && d.state !== "idle") {
+    if (d.state === "preparing") return "Preparing the microphone…";
+    if (d.state === "listening") return `Listening ${clock(d.seconds)} · pause and your words appear · press the microphone to finish`;
+    if (d.state === "transcribing") return "Writing down what you said… wait before the next phrase";
+    return "Finishing…";
+  }
+  if (!voice?.speech?.speaking) return null;
+  return voice.speech.preparing ? "Preparing a spoken recap of the reply… · press the speaker to cancel" : "Reading aloud · press the speaker to stop";
 }
 
 export const COMPOSER_MAX_PX = 260;
@@ -403,6 +424,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         }))
     : [];
 
+  const voiceLine = voiceStatusText(voice);
   const sendHint = sendKey === "enter" ? "Return to send · Shift+Return for a new line" : `${MOD}Return to send`;
 
   return (
@@ -550,6 +572,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           if (!disabled) void localDraft.addFiles(files);
           area.current?.focus();
         }} />
+      {voiceLine ? (
+        <div className="composer-voice-status" role="status" aria-live="polite">
+          {voice?.dictation?.state === "listening" ? <span className="voice-dot" aria-hidden="true" /> : null}
+          <span className="truncate">{voiceLine}</span>
+        </div>
+      ) : null}
       <div className="composer-bar">
         <button type="button" ref={addBtn} className="icon-btn composer-add" aria-label="Add to message"
           title="Add attachments or slash commands" aria-haspopup="menu" aria-expanded={menu === "add"}
@@ -615,13 +643,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </button>
         ) : null}
         {voice?.dictation ? (
-          <button type="button" className={`icon-btn composer-voice${voice.dictation.state === "recording" ? " is-live" : ""}`}
-            aria-pressed={voice.dictation.state === "recording"}
-            aria-label={voice.dictation.state === "recording" ? "Stop dictation" : "Dictate"}
-            title={voice.dictation.state === "recording" ? "Listening · click when you are done" : voice.dictation.state === "stopping" ? "Transcribing…" : "Dictate a message"}
-            disabled={disabled || voice.dictation.state === "stopping"}
+          <button type="button" className={`icon-btn composer-voice${voice.dictation.state === "idle" ? "" : " is-recording"}`}
+            aria-pressed={voice.dictation.state !== "idle"}
+            aria-label={voice.dictation.state === "idle" ? "Dictate" : "Stop dictation"}
+            title={voice.dictation.state === "idle" ? "Dictate a message" : voice.dictation.state === "stopping" ? "Finishing…" : "Finish dictation"}
+            disabled={voice.dictation.state === "idle" ? disabled : voice.dictation.state === "stopping"}
             onClick={voice.dictation.onToggle}>
-            <Icon name={voice.dictation.state === "stopping" ? "loader" : "mic"} size={16} />
+            {voice.dictation.state === "idle" ? <Icon name="mic" size={16} />
+              : voice.dictation.state === "listening" ? <Icon name="stop" size={22} strokeWidth={0} className="filled" />
+              : <Spinner size={14} />}
           </button>
         ) : null}
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}

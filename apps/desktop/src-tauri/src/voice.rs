@@ -4,22 +4,28 @@
 //! `kesha` on the login-shell `PATH` the feature reports itself unavailable.
 //!
 //! Dictation is `kesha record --live`: it captures the default microphone and
-//! prints the transcript once, when the recording ends. The recording ends on a
-//! byte (or EOF) on its stdin, so that pipe stays open for as long as the user
-//! is speaking. Reading aloud is `kesha say --out <wav>` per chunk of text,
+//! prints the transcript once, when the recording ends; it never prints text
+//! while the user speaks. So a dictation is a run of recordings, one per
+//! phrase: with `--auto-stop` (kesha's VAD model) a recording ends at a pause,
+//! its transcript goes to the view, and the next recording starts. A recording
+//! also ends on a byte (or EOF) on its stdin, which is how the user's stop
+//! reaches it, so that pipe stays open while they speak. Without the VAD model
+//! the whole dictation is one recording. What kesha says on stderr (preparing,
+//! listening for N seconds, end of phrase) goes to the view as it happens: it
+//! is the only sign of life a recording gives. Reading aloud is `kesha say --out <wav>` per chunk of text,
 //! played with the system `afplay`; the next chunk is synthesized while the
 //! current one plays.
 
 use crate::bridge::AppState;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
 
 const POLL: Duration = Duration::from_millis(25);
 /// A reply is cut into chunks by the web view; these bound what one call may ask for.
@@ -30,6 +36,37 @@ const LIVE_DICTATION: bool = cfg!(all(target_os = "macos", target_arch = "aarch6
 /// Playback goes through `afplay`, which only macOS ships.
 const PLAYBACK: bool = cfg!(target_os = "macos");
 const AFPLAY: &str = "/usr/bin/afplay";
+/// Sent to the view that started the dictation.
+const DICTATION_EVENT: &str = "voice://dictation";
+
+/// What a dictation tells its view while it runs.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DictationEvent {
+    /// A recording is starting; the microphone is not open yet.
+    Preparing,
+    /// The microphone is open, for this many seconds of the current phrase.
+    Listening { seconds: u64 },
+    /// A phrase ended at a pause and is being transcribed; nothing is heard meanwhile.
+    Transcribing,
+    /// The transcript of one phrase.
+    Text { text: String },
+}
+
+/// The event a line of kesha's stderr stands for, if any.
+fn progress_of(line: &str) -> Option<DictationEvent> {
+    if line.contains("Preparing streaming ASR") {
+        return Some(DictationEvent::Preparing);
+    }
+    if line.contains("End of utterance detected") {
+        return Some(DictationEvent::Transcribing);
+    }
+    // "Listening (48000 Hz)..." when the microphone opens. "Listening... 7s" follows every second, but the
+    // kesha wrapper passes those on to a terminal only, so the view keeps its own clock.
+    let rest = &line[line.find("Listening")? + "Listening".len()..];
+    let seconds = rest.trim_start_matches('.').trim().strip_suffix('s').and_then(|n| n.parse().ok());
+    Some(DictationEvent::Listening { seconds: seconds.unwrap_or(0) })
+}
 
 #[derive(Default)]
 struct Dictation {
@@ -103,27 +140,52 @@ fn transcript_of(code: Option<i32>, stdout: &str, stderr: &str) -> Result<String
     Err(failure(stderr, code))
 }
 
-fn dictate(inner: &Inner, kesha: &Path, env: &HashMap<String, String>) -> Result<String, String> {
-    {
-        let mut slot = inner.dictation.lock().unwrap();
-        if slot.is_some() {
-            return Err("Dictation is already running.".to_string());
+/// One recording: the transcript of what was said, and whether it ended at a pause.
+struct Utterance {
+    text: String,
+    endpoint: bool,
+}
+
+enum RecordError {
+    /// `--auto-stop` was refused: kesha's VAD model is not installed.
+    NoVad,
+    Failed(String),
+}
+
+/// kesha's stderr to its end: whether a pause ended the recording, and the text for a failure report.
+fn read_progress(stderr: Option<ChildStderr>, emit: &(dyn Fn(DictationEvent) + Sync)) -> (bool, String) {
+    let mut endpoint = false;
+    let mut text = String::new();
+    let Some(stderr) = stderr else { return (endpoint, text) };
+    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        if let Some(event) = progress_of(&line) {
+            endpoint |= event == DictationEvent::Transcribing;
+            emit(event);
         }
-        *slot = Some(Dictation::default());
+        text.push_str(&line);
+        text.push('\n');
     }
-    let spawned = kesha_command(kesha, env)
-        .args(["record", "--live"])
+    (endpoint, text)
+}
+
+fn record_once(
+    inner: &Inner,
+    kesha: &Path,
+    env: &HashMap<String, String>,
+    auto_stop: bool,
+    emit: &(dyn Fn(DictationEvent) + Sync),
+) -> Result<Utterance, RecordError> {
+    let mut command = kesha_command(kesha, env);
+    command.args(["record", "--live"]);
+    if auto_stop {
+        command.arg("--auto-stop");
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => {
-            *inner.dictation.lock().unwrap() = None;
-            return Err(format!("Could not start kesha: {e}"));
-        }
-    };
+        .spawn()
+        .map_err(|e| RecordError::Failed(format!("Could not start kesha: {e}")))?;
     {
         let stdin = child.stdin.take();
         let mut slot = inner.dictation.lock().unwrap();
@@ -133,10 +195,61 @@ fn dictate(inner: &Inner, kesha: &Path, env: &HashMap<String, String>) -> Result
             _ => drop(stdin),
         }
     }
-    let output = child.wait_with_output();
+    emit(DictationEvent::Preparing);
+    let stderr = child.stderr.take();
+    let mut stdout = child.stdout.take();
+    let (text, (endpoint, errors)) = std::thread::scope(|scope| {
+        let progress = scope.spawn(move || read_progress(stderr, emit));
+        let mut text = String::new();
+        if let Some(out) = stdout.as_mut() {
+            let _ = out.read_to_string(&mut text);
+        }
+        (text, progress.join().unwrap_or_default())
+    });
+    let status = child.wait();
+    // A finished recording's stdin is of no use to a later stop.
+    if let Some(d) = inner.dictation.lock().unwrap().as_mut() {
+        d.stdin = None;
+    }
+    let status = status.map_err(|e| RecordError::Failed(format!("kesha did not finish: {e}")))?;
+    match transcript_of(status.code(), &text, &errors) {
+        Ok(text) => Ok(Utterance { text, endpoint }),
+        Err(_) if auto_stop && errors.to_lowercase().contains("vad") => Err(RecordError::NoVad),
+        Err(e) => Err(RecordError::Failed(e)),
+    }
+}
+
+/// Records phrase after phrase until the user stops, or a recording ends without a pause having
+/// ended it (kesha's own time limit, or no VAD model). Each transcript goes out as it is ready.
+fn dictate(inner: &Inner, kesha: &Path, env: &HashMap<String, String>, emit: &(dyn Fn(DictationEvent) + Sync)) -> Result<(), String> {
+    {
+        let mut slot = inner.dictation.lock().unwrap();
+        if slot.is_some() {
+            return Err("Dictation is already running.".to_string());
+        }
+        *slot = Some(Dictation::default());
+    }
+    let mut auto_stop = true;
+    let result = loop {
+        let stopped = !matches!(inner.dictation.lock().unwrap().as_ref(), Some(d) if !d.stop);
+        if stopped {
+            break Ok(());
+        }
+        match record_once(inner, kesha, env, auto_stop, emit) {
+            Ok(utterance) => {
+                if !utterance.text.is_empty() {
+                    emit(DictationEvent::Text { text: utterance.text });
+                }
+                if !utterance.endpoint {
+                    break Ok(());
+                }
+            }
+            Err(RecordError::NoVad) => auto_stop = false,
+            Err(RecordError::Failed(e)) => break Err(e),
+        }
+    };
     *inner.dictation.lock().unwrap() = None;
-    let output = output.map_err(|e| format!("kesha did not finish: {e}"))?;
-    transcript_of(output.status.code(), &String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr))
+    result
 }
 
 fn stop_dictation(inner: &Inner) {
@@ -303,16 +416,22 @@ pub async fn voice_status(app: AppHandle) -> Result<VoiceStatus, String> {
     blocking(move || Ok(status_for(located(&app).is_ok()))).await
 }
 
-/// Records until `voice_dictate_stop` (or kesha's own time limit) and resolves to the transcript; empty when nothing was said.
+/// Records until `voice_dictate_stop` (or kesha's own time limit). The transcripts and the
+/// recording's progress reach the calling view as `voice://dictation` events; this resolves when
+/// the dictation is over.
 #[tauri::command]
-pub async fn voice_dictate(app: AppHandle, voice: State<'_, Voice>) -> Result<String, String> {
+pub async fn voice_dictate(app: AppHandle, webview: Webview, voice: State<'_, Voice>) -> Result<(), String> {
     if !LIVE_DICTATION {
         return Err("Dictation needs a Mac with Apple Silicon.".to_string());
     }
     let inner = voice.0.clone();
+    let label = webview.label().to_string();
     blocking(move || {
         let (kesha, env) = located(&app)?;
-        dictate(&inner, &kesha, &env)
+        let emit = |event: DictationEvent| {
+            let _ = app.emit_to(label.as_str(), DICTATION_EVENT, event);
+        };
+        dictate(&inner, &kesha, &env, &emit)
     })
     .await
 }
@@ -404,24 +523,102 @@ mod tests {
         assert_eq!(find_kesha(&HashMap::new()), None);
     }
 
+    #[test]
+    fn keshas_progress_lines_become_events() {
+        assert_eq!(progress_of("Preparing streaming ASR (first run compiles models for the ANE, ~20 s)..."), Some(DictationEvent::Preparing));
+        assert_eq!(progress_of("Listening (48000 Hz)... transcript prints when recording stops; Ctrl-C stops and still prints."), Some(DictationEvent::Listening { seconds: 0 }));
+        assert_eq!(progress_of("Listening... 7s"), Some(DictationEvent::Listening { seconds: 7 }));
+        assert_eq!(progress_of("End of utterance detected."), Some(DictationEvent::Transcribing));
+        assert_eq!(progress_of("No speech detected."), None);
+        assert_eq!(serde_json::to_value(DictationEvent::Listening { seconds: 3 }).unwrap(), serde_json::json!({ "kind": "listening", "seconds": 3 }));
+        assert_eq!(serde_json::to_value(DictationEvent::Text { text: "hi".into() }).unwrap(), serde_json::json!({ "kind": "text", "text": "hi" }));
+    }
+
+    #[cfg(unix)]
+    fn collector() -> (Arc<Mutex<Vec<DictationEvent>>>, impl Fn(DictationEvent) + Sync + Send + 'static) {
+        let events: Arc<Mutex<Vec<DictationEvent>>> = Arc::default();
+        let sink = events.clone();
+        (events, move |event| sink.lock().unwrap().push(event))
+    }
+
+    #[cfg(unix)]
+    fn holds_stdin(voice: &Voice) -> bool {
+        matches!(voice.0.dictation.lock().unwrap().as_ref(), Some(d) if d.stdin.is_some())
+    }
+
+    #[cfg(unix)]
+    fn texts(events: &Mutex<Vec<DictationEvent>>) -> Vec<String> {
+        events.lock().unwrap().iter().filter_map(|e| match e {
+            DictationEvent::Text { text } => Some(text.clone()),
+            _ => None,
+        }).collect()
+    }
+
     #[cfg(unix)]
     #[test]
-    fn dictation_runs_until_it_is_stopped_and_returns_the_transcript() {
+    fn dictation_delivers_each_phrase_and_runs_until_it_is_stopped() {
         let dir = tempfile::tempdir().unwrap();
-        // Like the engine: records until a byte or EOF arrives on stdin, then prints the transcript.
-        let (kesha, env) = fake_kesha(dir.path(), "[ \"$1 $2\" = \"record --live\" ] || exit 2\nread _line\necho 'open the settings'\n");
+        // The first recording ends at a pause, like kesha with its VAD model; the next one waits for the stop.
+        let body = format!(
+            "[ \"$1 $2 $3\" = \"record --live --auto-stop\" ] || exit 2\nif [ ! -e \"{0}\" ]; then : > \"{0}\"; echo 'Listening... 1s' >&2; echo 'End of utterance detected.' >&2; echo 'first phrase'; exit 0; fi\n: > \"{1}\"\nread _line\necho 'second phrase'\n",
+            dir.path().join("ran-once").display(),
+            dir.path().join("second-started").display()
+        );
+        let (kesha, env) = fake_kesha(dir.path(), &body);
         let voice = Voice::default();
+        let (events, emit) = collector();
         let worker = {
             let (inner, kesha, env) = (voice.0.clone(), kesha.clone(), env.clone());
-            std::thread::spawn(move || dictate(&inner, &kesha, &env))
+            std::thread::spawn(move || dictate(&inner, &kesha, &env, &emit))
         };
-        while voice.0.dictation.lock().unwrap().is_none() {
+        // The second recording is up and holds the pipe a stop is written to.
+        while !dir.path().join("second-started").exists() || !holds_stdin(&voice) {
             std::thread::sleep(Duration::from_millis(5));
         }
-        // A second recording is refused while the first one holds the microphone.
-        assert!(dictate(&voice.0, &kesha, &env).is_err());
+        // A second dictation is refused while the first one holds the microphone.
+        let (_, other) = collector();
+        assert!(dictate(&voice.0, &kesha, &env, &other).is_err());
         stop_dictation(&voice.0);
-        assert_eq!(worker.join().unwrap(), Ok("open the settings".to_string()));
+        assert_eq!(worker.join().unwrap(), Ok(()));
+        assert_eq!(texts(&events), ["first phrase", "second phrase"]);
+        let seen = events.lock().unwrap();
+        assert!(seen.contains(&DictationEvent::Listening { seconds: 1 }) && seen.contains(&DictationEvent::Transcribing));
+        assert!(voice.0.dictation.lock().unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_the_vad_model_the_dictation_is_one_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = dir.path().join("plain-started");
+        let body = format!(
+            "if [ \"$3\" = \"--auto-stop\" ]; then echo 'error [E_MODEL_MISSING]: --auto-stop needs the VAD model; run kesha install --vad' >&2; exit 1; fi\n: > \"{}\"\nread _line\necho 'all in one'\n",
+            started.display()
+        );
+        let (kesha, env) = fake_kesha(dir.path(), &body);
+        let voice = Voice::default();
+        let (events, emit) = collector();
+        let worker = {
+            let (inner, kesha, env) = (voice.0.clone(), kesha, env);
+            std::thread::spawn(move || dictate(&inner, &kesha, &env, &emit))
+        };
+        // The plain recording is the second process: wait for it to hold the stop pipe.
+        while !started.exists() || !holds_stdin(&voice) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop_dictation(&voice.0);
+        assert_eq!(worker.join().unwrap(), Ok(()));
+        assert_eq!(texts(&events), ["all in one"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_that_fails_ends_the_dictation_with_keshas_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kesha, env) = fake_kesha(dir.path(), "echo 'error [E_MIC_UNAVAILABLE]: microphone access was denied' >&2\nexit 1\n");
+        let voice = Voice::default();
+        let (_, emit) = collector();
+        assert_eq!(dictate(&voice.0, &kesha, &env, &emit), Err("error [E_MIC_UNAVAILABLE]: microphone access was denied".to_string()));
         assert!(voice.0.dictation.lock().unwrap().is_none());
     }
 

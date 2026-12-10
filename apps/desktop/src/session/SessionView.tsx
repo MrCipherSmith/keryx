@@ -41,6 +41,7 @@ import { TelegramSessionDialog } from "./TelegramSessionDialog";
 import { TELEGRAM_SESSION } from "./telegramSession";
 import { useVoice } from "./useVoice";
 import { lastReply } from "./speech";
+import { hasExtension, VOICE_RECAP } from "../acp/providers";
 
 type Session = ReturnType<typeof useAcpSession>;
 
@@ -206,6 +207,11 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     onText: (text) => handle()?.insertText(text),
     onNotice: (level, title, body) => toast({ level, title, ...(body ? { body } : {}) }),
   });
+  // What is read is a recap the session's own model writes, where this keryx can make one.
+  const rpc = s.rpc;
+  const canRecap = hasExtension(s.extensions, VOICE_RECAP);
+  const recapOf = (sessionId: string | null) =>
+    canRecap && sessionId ? (text: string) => rpc<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => r.recap) : undefined;
   // A turn that ends in the session on screen is read aloud; switching sessions or replaying one is not a turn ending.
   const turn = useRef({ sessionId: state.sessionId, busy: state.busy });
   useEffect(() => {
@@ -214,8 +220,15 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     if (before.sessionId !== state.sessionId || !before.busy || state.busy || state.replaying) return;
     if (!prefs.speakReplies || !voice.status?.speech) return;
     const reply = lastReply(state.items);
-    if (reply) voice.speak(reply);
+    if (reply) voice.speak(reply, recapOf(state.sessionId));
   }, [state.sessionId, state.busy]);
+  // Turning it on reads the reply already on screen: the button answers at once, not at the next turn's end.
+  const toggleSpeakReplies = () => {
+    const on = !prefs.speakReplies;
+    setPrefs({ speakReplies: on });
+    const reply = on && !state.busy ? lastReply(state.items) : null;
+    if (reply) voice.speak(reply, recapOf(state.sessionId));
+  };
   const [repo, setRepo] = useState<{ cwd: string; name: string | null } | null>(null);
   // Only a real answer is remembered: a rejection (for example "busy") is retried with jitter and, if it never
   // succeeds, the repository simply stays unknown rather than being cached as "no GitHub remote".
@@ -522,8 +535,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onCompact={() => void run("/compact")}
             onDetails={() => setPrefs({ sidePanel: "info" })}
             voice={voice.status ? {
-              ...(voice.status.dictation ? { dictation: { state: voice.dictation, onToggle: voice.toggleDictation } } : {}),
-              ...(voice.status.speech ? { speech: { enabled: prefs.speakReplies, speaking: voice.speaking, onToggle: () => setPrefs({ speakReplies: !prefs.speakReplies }), onStop: voice.stopSpeaking } } : {}),
+              ...(voice.status.dictation ? { dictation: { state: voice.dictation, seconds: voice.seconds, onToggle: voice.toggleDictation } } : {}),
+              ...(voice.status.speech ? { speech: { enabled: prefs.speakReplies, speaking: voice.speaking, preparing: voice.recapping, onToggle: toggleSpeakReplies, onStop: voice.stopSpeaking } } : {}),
             } : undefined}
           />
           <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} checkout={checkout} />

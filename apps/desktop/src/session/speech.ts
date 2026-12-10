@@ -16,8 +16,8 @@ export function lastReply(items: readonly Item[]): string | null {
       parts.unshift(item.text);
       continue;
     }
-    // Thoughts and notes may trail the message; between two messages they end it.
-    if ((item.kind === "thought" || item.kind === "notice") && parts.length === 0) continue;
+    // Thoughts, notes and Run cards may trail the message; between two messages they end it.
+    if ((item.kind === "thought" || item.kind === "notice" || item.kind === "terminalRun") && parts.length === 0) continue;
     break;
   }
   const text = parts.join("\n\n").trim();
@@ -52,6 +52,17 @@ export function speakableLines(markdown: string): string[] {
     if (line !== "") lines.push(line);
   }
   return lines;
+}
+
+/**
+ * Prose a reply must carry before it is worth a spoken recap. Below it the reply is read as it is: a recap of
+ * two sentences is those two sentences, and a reply that is mostly code has nothing to retell.
+ */
+export const RECAP_MIN_PROSE_CHARS = 200;
+
+/** Whether a reply is long enough to be retold rather than read. */
+export function wantsRecap(markdown: string): boolean {
+  return speakableLines(markdown).join(" ").length >= RECAP_MIN_PROSE_CHARS;
 }
 
 function sentences(line: string): string[] {
