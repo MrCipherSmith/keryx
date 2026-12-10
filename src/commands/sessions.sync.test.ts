@@ -492,7 +492,9 @@ describe("keryx sessions sync: when a session is not sent", () => {
     expect(quotaLines).toHaveLength(2);
     expect(result.out.filter((line) => line.includes("more new session was not sent"))).toHaveLength(1);
     expect(result.text).toContain("sessions already on the Hub were still synced");
-    expect(result.text).toContain("keryx sessions forget <id>");
+    expect(result.text).toContain("does not free room");
+    expect(result.text).toContain("Hub operator");
+    expect(result.text).not.toContain("Once there is room");
     expect(result.text).not.toContain("were not tried");
     // Both new sessions stay queued, the one on the Hub is done.
     expect(entryOf(ws, onHub)).toBeUndefined();

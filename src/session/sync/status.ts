@@ -202,7 +202,7 @@ export function blockedAction(reason: UploadBlockedReason, tokenEnv: string): st
     case "sync-disabled":
       return "Ask the Hub administrator whether session sync is disabled for the Hub or for this project.";
     case "session-quota-reached":
-      return "`keryx sessions list --hub` shows your sessions on the Hub and `keryx sessions forget <id>` deletes one from it.";
+      return "The limit counts deleted sessions too, so `keryx sessions forget <id>` does not free room. Ask the Hub operator, or sync to another Hub.";
     case "access-denied":
     case "not-origin-installation":
     case "not-owner":
