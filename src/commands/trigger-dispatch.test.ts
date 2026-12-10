@@ -464,6 +464,17 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
     await expectRefused("attempt-cap");
   });
 
+  test("one earlier run is one attempt against the cap, though its log holds a start and an end", async () => {
+    await writeTriggers([dispatchEntry({ maxAttempts: 2 })]);
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "started" });
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "failed", detail: "earlier run" });
+    const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("ok");
+    expect(record.dispatch?.attempt).toBe(2);
+  });
+
   test("another dispatch holds the flow's dispatch lock (real overlap)", async () => {
     await writeTriggers([dispatchEntry()]);
     let resolveInside!: () => void;

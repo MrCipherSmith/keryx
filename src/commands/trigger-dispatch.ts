@@ -160,6 +160,28 @@ export function dispatchLockPath(projectRoot: string, flow: string): string {
   return path.join(keryxLocksDir(projectRoot), `dispatch-${flow.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`);
 }
 
+/**
+ * How many attempts a task has had. Its log holds one entry when an attempt starts and another when it ends, and
+ * `attempts.count` counts entries, so one run counted twice against `dispatch.maxAttempts`. An attempt is a `started`
+ * entry together with the entry that closes it, or a closing entry recorded on its own.
+ */
+function attemptsOf(task: Pick<FlowTask, "attempts">): number {
+  const log = task.attempts?.log;
+  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
+  let attempts = 0;
+  let open = false;
+  for (const entry of log) {
+    if (entry.outcome === "started") {
+      attempts += 1;
+      open = true;
+    } else {
+      if (!open) attempts += 1;
+      open = false;
+    }
+  }
+  return attempts;
+}
+
 export function triggerBranchName(flow: string, task: string): string {
   return `trigger/${flow}-${task}`.replace(/[^A-Za-z0-9/._-]/g, "-");
 }
@@ -672,7 +694,7 @@ async function dispatchLocked(
       task,
     );
   }
-  const attemptsSoFar = task.attempts?.count ?? 0;
+  const attemptsSoFar = attemptsOf(task);
   if (attemptsSoFar >= dispatch.maxAttempts) {
     return refusal(
       runId,
@@ -920,7 +942,8 @@ async function dispatchLocked(
         outcome: "started",
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
-      attemptNumber = after.tasks.find((t) => t.id === task.id)?.attempts?.count ?? attemptNumber;
+      const updated = after.tasks.find((t) => t.id === task.id);
+      attemptNumber = updated === undefined ? attemptNumber : attemptsOf(updated);
     } catch (error) {
       await cleanup();
       throw error;
