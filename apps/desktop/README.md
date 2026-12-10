@@ -23,6 +23,22 @@ The connection requires a known host key. If public-key authentication fails, ch
 
 Install Python 3 on the remote SSH PATH and Keryx on the remote login shell’s PATH. The file and flow readers use Node.js. GitHub integration uses Git and an authenticated GitHub CLI on the host. Desktop appearance is a preference of the macOS app.
 
+## Dictate a message and hear the reply (prototype)
+
+Voice runs through [Kesha Voice Kit](https://github.com/drakulavich/kesha-voice-kit), on this Mac, with nothing sent anywhere. Keryx does not bundle or download it: the two buttons appear in the composer only when `kesha` is on your login shell's PATH.
+
+```bash
+bun add -g kesha-cli
+kesha install --tts en ru
+```
+
+`kesha install` downloads the speech models; leave out `--tts …` if you only want dictation. Restart Keryx afterwards.
+
+- **Microphone button** (Apple Silicon only): press it, speak, press it again. The transcript is added to the end of the draft once the recording ends, not while you speak; you send it yourself. The first recording after an install takes about 20 seconds to start while the models are prepared. macOS asks for microphone access the first time.
+- **Speaker button** (macOS): when on, the closing message of each finished turn is read aloud, without its code blocks, tables and link addresses. While a reply is being read the button stops it. Starting a dictation stops it too.
+
+Failures are shown as kesha reports them, for example a missing model with the `kesha install` command that adds it.
+
 ## Dev loop
 
 ```sh

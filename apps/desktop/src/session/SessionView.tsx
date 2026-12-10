@@ -39,6 +39,8 @@ import { useProjectLocation } from "../project/ProjectLocation";
 import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
 import { TelegramSessionDialog } from "./TelegramSessionDialog";
 import { TELEGRAM_SESSION } from "./telegramSession";
+import { useVoice } from "./useVoice";
+import { lastReply } from "./speech";
 
 type Session = ReturnType<typeof useAcpSession>;
 
@@ -200,6 +202,20 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   };
   const run = (line: string, opts: { display?: string; replaceId?: number } = {}) => s.runCommand(line, ui, opts);
   const toast = useToast();
+  const voice = useVoice({
+    onText: (text) => handle()?.insertText(text),
+    onNotice: (level, title, body) => toast({ level, title, ...(body ? { body } : {}) }),
+  });
+  // A turn that ends in the session on screen is read aloud; switching sessions or replaying one is not a turn ending.
+  const turn = useRef({ sessionId: state.sessionId, busy: state.busy });
+  useEffect(() => {
+    const before = turn.current;
+    turn.current = { sessionId: state.sessionId, busy: state.busy };
+    if (before.sessionId !== state.sessionId || !before.busy || state.busy || state.replaying) return;
+    if (!prefs.speakReplies || !voice.status?.speech) return;
+    const reply = lastReply(state.items);
+    if (reply) voice.speak(reply);
+  }, [state.sessionId, state.busy]);
   const [repo, setRepo] = useState<{ cwd: string; name: string | null } | null>(null);
   // Only a real answer is remembered: a rejection (for example "busy") is retried with jitter and, if it never
   // succeeds, the repository simply stays unknown rather than being cached as "no GitHub remote".
@@ -505,6 +521,10 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             usage={state.usage}
             onCompact={() => void run("/compact")}
             onDetails={() => setPrefs({ sidePanel: "info" })}
+            voice={voice.status ? {
+              ...(voice.status.dictation ? { dictation: { state: voice.dictation, onToggle: voice.toggleDictation } } : {}),
+              ...(voice.status.speech ? { speech: { enabled: prefs.speakReplies, speaking: voice.speaking, onToggle: () => setPrefs({ speakReplies: !prefs.speakReplies }), onStop: voice.stopSpeaking } } : {}),
+            } : undefined}
           />
           <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} checkout={checkout} />
         </div>

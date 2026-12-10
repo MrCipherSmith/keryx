@@ -4,7 +4,17 @@ All notable changes to `keryx` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow semver.
 
 ## [Unreleased]
+
+## [0.4.74] - 2026-12-10
+
+**Keryx Desktop 0.2.38** bundles Keryx CLI 0.4.74.
+
+### Added
+
+- Desktop (prototype): dictate a message and hear the reply. The composer gains a microphone button and a speaker button that work through a [Kesha Voice Kit](https://github.com/drakulavich/kesha-voice-kit) you installed yourself; without `kesha` on your login shell's PATH they do not appear, and Keryx neither bundles nor downloads it. The microphone button records until you press it again and adds the transcript to the end of the draft (Apple Silicon only). With the speaker on, the closing message of each finished turn is read aloud without its code blocks, tables and link addresses (macOS only). The app now asks for microphone access. Neither recording nor playback has been tried in the running application yet. (#1469)
+
 ### Fixed
+
 - A `spawn_subagent` refusal from the turn's subagent runtime pool now says what to do next: the largest timeout that still fits, to wait for running children, or that the pool is spent and refills only on the operator's next message. A managed review stops at a spent pool instead of nudging the agent into more refused dispatches.
 
 ## [0.4.73] - 2026-12-10
