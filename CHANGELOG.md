@@ -5,15 +5,19 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.75] - 2026-12-11
+
+**Keryx Desktop 0.2.39** bundles Keryx CLI 0.4.75.
+
 ### Changed
 
-- Desktop (voice prototype): a dictation now shows what it is doing. A line under the message says whether the microphone is being prepared, is listening (with a clock) or a phrase is being written down, and the microphone button is red with a stop mark while it runs. With Kesha's VAD model installed (`kesha install --vad`) each phrase is added to the draft at the pause that ends it instead of all at once when you finish; nothing is heard while a phrase is being written down. Not yet tried in the running application.
-- Desktop (voice prototype): turning the speaker button on reads the reply already on screen, so the button answers at once and not only at the end of the next turn.
-- Desktop (voice prototype): a longer reply is no longer read word for word. The session's own model retells it in two to eight spoken sentences without code, paths or links, and that recap is read. This costs one extra model request per spoken reply, on the model the session runs on; its tokens are added to the session's total. A reply with under 200 characters of prose is read as written. The recap comes from the new `_keryx/voice_recap` request of `keryx acp` (shell profile), which takes a finished reply and leaves the session's history untouched. Not yet tried in the running application.
+- Desktop (voice prototype): a dictation now shows what it is doing. A line under the message says whether the microphone is being prepared, is listening (with a clock) or a phrase is being written down, and the microphone button is red with a stop mark while it runs. With Kesha's VAD model installed (`kesha install --vad`) each phrase is added to the draft at the pause that ends it instead of all at once when you finish; nothing is heard while a phrase is being written down. Not yet tried in the running application. (#1472)
+- Desktop (voice prototype): turning the speaker button on reads the reply already on screen, so the button answers at once and not only at the end of the next turn. (#1472)
+- Desktop (voice prototype): a longer reply is no longer read word for word. The session's own model retells it in two to eight spoken sentences without code, paths or links, and that recap is read. This costs one extra model request per spoken reply, on the model the session runs on; its tokens are added to the session's total. A reply with under 200 characters of prose is read as written. The recap comes from the new `_keryx/voice_recap` request of `keryx acp` (shell profile), which takes a finished reply and leaves the session's history untouched. Not yet tried in the running application. (#1472)
 
 ### Fixed
 
-- Desktop (voice prototype): the microphone and speaker buttons no longer look switched off under the pointer while they are on.
+- Desktop (voice prototype): the microphone and speaker buttons no longer look switched off under the pointer while they are on. (#1472)
 
 ## [0.4.74] - 2026-12-10
 
