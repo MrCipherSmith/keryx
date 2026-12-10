@@ -4,6 +4,8 @@ All notable changes to `keryx` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow semver.
 
 ## [Unreleased]
+### Fixed
+- A `spawn_subagent` refusal from the turn's subagent runtime pool now says what to do next: the largest timeout that still fits, to wait for running children, or that the pool is spent and refills only on the operator's next message. A managed review stops at a spent pool instead of nudging the agent into more refused dispatches.
 
 ## [0.4.72] - 2026-12-10
 

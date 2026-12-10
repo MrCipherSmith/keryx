@@ -13,6 +13,7 @@ import { SCRATCH_DIR } from "./mutate";
 import { readManifestHead } from "./package-location";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { mapBounded } from "../lib/map-bounded";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../harness/child/ledger";
 
 export const MAX_REVIEW_GATE_CONTINUES = 20;
 export const MAX_REVIEW_GATE_STALLS = 3;
@@ -250,7 +251,28 @@ type HistoryMessage = {
   ts?: string | undefined;
   toolCalls?: ReadonlyArray<{ id?: string | undefined; name?: string | undefined; arguments: string }> | undefined;
   toolCallId?: string | undefined;
+  provenance?: string | undefined;
 };
+
+/**
+ * The `spawn_subagent` refusal line that says this operator turn's subagent runtime pool is spent, when the latest
+ * dispatch outcome of the turn is that refusal; `undefined` otherwise. Walks back from the newest message and stops
+ * at an admitted child (`MAE reservation:`) or at the operator's own message, which starts a turn with a fresh pool.
+ */
+export function spentSubagentPool(history: ReadonlyArray<HistoryMessage>): string | undefined {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const message = history[i];
+    if (message === undefined) continue;
+    if (message.role === "user" && message.provenance !== "harness") return undefined;
+    if (message.role !== "tool" || typeof message.content !== "string") continue;
+    const content = message.content;
+    if (content.includes(SUBAGENT_POOL_SPENT_MARKER)) {
+      return content.split("\n").find((line) => line.includes(SUBAGENT_POOL_SPENT_MARKER))?.trim();
+    }
+    if (content.includes("MAE reservation:")) return undefined;
+  }
+  return undefined;
+}
 
 /**
  * `keryx review` subcommands that only look something up (a PR's linked Flow and review history, the board, the local
@@ -961,6 +983,11 @@ export type ReviewGateInput = {
   lastSignature: string | undefined;
   /** Whether this session has the `review_complete` card tool; false (a readline session) keeps the command wording. Default true. */
   cardAvailable?: boolean | undefined;
+  /**
+   * The refusal that says this turn's subagent runtime pool is spent ({@link spentSubagentPool}). A nudge cannot
+   * refill it, only the operator's next message can, so the gate stops instead of driving more refused dispatches.
+   */
+  childPoolSpent?: string | undefined;
 };
 
 export type ReviewGateDecision =
@@ -989,6 +1016,15 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
   const { open } = input;
   if (open === null || !input.runSeen) return { action: "accept" };
   const card = input.cardAvailable !== false;
+  if (input.childPoolSpent !== undefined) {
+    return {
+      action: "stop",
+      report:
+        `Review ${open.reviewId} is not complete, and this turn cannot start another subagent: ${nudgeLine(input.childPoolSpent)}\n` +
+        "The pool refills when the operator sends the next message. " +
+        `${card ? "The review_complete card" : "`keryx review complete`"} would still be refused on:\n${describeBlockers(open, card)}`,
+    };
+  }
   const stalls = input.lastSignature === open.signature ? input.stalls + 1 : 0;
   if (input.continues >= MAX_REVIEW_GATE_CONTINUES || stalls >= MAX_REVIEW_GATE_STALLS) {
     // A signature that ran out of budget only vouches for its first entries: say so instead of claiming no artifact is new.
