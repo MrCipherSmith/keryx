@@ -7,6 +7,21 @@ All notable changes to `keryx` are documented here. The format follows
 ### Fixed
 - A `spawn_subagent` refusal from the turn's subagent runtime pool now says what to do next: the largest timeout that still fits, to wait for running children, or that the pool is spent and refills only on the operator's next message. A managed review stops at a spent pool instead of nudging the agent into more refused dispatches.
 
+## [0.4.73] - 2026-12-10
+
+**Keryx Desktop 0.2.37** bundles Keryx CLI 0.4.73.
+
+### Added
+
+- Desktop: the general comment of a review can be edited in **Publish to GitHub** before it is published (**Edit**, **Reset to generated**). An agent can make the same edit when you ask it to, with the new `edit` request of `keryx review desk-publish`; it publishes nothing. The dialog has not yet been looked at in the running application. (#1467)
+
+### Fixed
+
+- A Desktop review whose visible text passed the security output check could still be withheld: the check also read the generated `keryx:findings` block, whose ids and hashes look like phone numbers and secrets. It now reads the text a person reads. (#1467)
+- `keryx trigger run` works on macOS again. In a project that keeps `.metaproject` in `.gitignore`, the trigger commit failed and the run's work was lost; this came in with 0.4.72. Independently, every dispatch on macOS ended before the model was called, because the prompt hook crashed in the sandbox, and the agent's commands and the health gate could not write in the worktree. The temp folder there is a link (`/var/folders` to `/private/var/folders`), and the sandbox now gets the real path. A prompt that a policy hook refuses is reported as such instead of "the run changed nothing". (#1466)
+- Desktop: closing a terminal tab whose shell has already exited no longer signals the shell's process id. That id is free by then and may belong to another process, or be another shell's process group; what the exited shell left running in its session is still stopped. Not yet checked in the running application. (#1461)
+- The worktree readiness requirements describe the `metaproject` prepare step, the copy a worktree gets when the project keeps `.metaproject` out of git, and what `keryx trigger run` leaves out of its commit. (#1458)
+
 ## [0.4.72] - 2026-12-10
 
 **Keryx Desktop 0.2.36** bundles Keryx CLI 0.4.72.
