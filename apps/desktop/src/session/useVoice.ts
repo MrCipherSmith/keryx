@@ -37,8 +37,8 @@ export function useVoice({ onText, onNotice }: Options): Voice {
 
   useEffect(() => {
     let live = true;
-    // A host without the commands (the browser dev bridge) simply has no voice.
-    voiceStatus().then((s) => { if (live && s.kesha) setStatus(s); }, () => {});
+    // A host without the commands (the browser dev bridge, a test double that answers null) simply has no voice.
+    voiceStatus().then((s) => { if (live && s?.kesha) setStatus(s); }, () => {});
     return () => { live = false; };
   }, []);
 
