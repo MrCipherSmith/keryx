@@ -60,6 +60,8 @@ export interface Prefs {
   sidePanelWidth: number;
   /** Per session: the user's choice to show (true) or fold (false) its subagents in the sidebar; absent = automatic. */
   subagentTree: Record<string, boolean>;
+  /** Read each finished reply aloud (needs Kesha Voice Kit; the composer's speaker button). */
+  speakReplies: boolean;
 }
 
 export type SidePanelTab = "terminal" | "browser" | "changes" | "activity" | "info" | "files";
@@ -107,6 +109,7 @@ const DEFAULTS: Prefs = {
   sidePanel: null,
   sidePanelWidth: 520,
   subagentTree: {},
+  speakReplies: false,
 };
 
 export const UI_FONTS: Record<UiFont, string> = {
@@ -174,6 +177,7 @@ export function parsePrefs(raw: string | null): Prefs {
         merged.subagentTree && typeof merged.subagentTree === "object" && !Array.isArray(merged.subagentTree)
           ? Object.fromEntries(Object.entries(merged.subagentTree).filter(([, v]) => typeof v === "boolean"))
           : {},
+      speakReplies: merged.speakReplies === true,
     };
   } catch {
     return DEFAULTS;
