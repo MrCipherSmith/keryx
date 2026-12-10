@@ -68,6 +68,13 @@ export const KERYX_ACP_EXTENSION_METHODS = {
   searchProvidersList: "_keryx/search_providers/list",
   searchProvidersConnect: "_keryx/search_providers/connect",
   searchProvidersSelect: "_keryx/search_providers/select",
+  /**
+   * Client → agent requests, shell profile (§3.9.3a): the Routing tab of the client's Settings. No session:
+   * `routingGet` `{ cwd? }` and `routingSet` `{ cwd?, route?, tiers?: { revision, modelPools, enabled, replaceOverrides } }`
+   * both answer `{ route, tiers }`, `tiers` being what `/routing tiers` describes.
+   */
+  routingGet: "_keryx/routing/get",
+  routingSet: "_keryx/routing/set",
   /** Agent → client notification, shell profile (§3.9.4): `{ sessionId, event }`, `event` the shell's `SpawnSubagentFleetEvent`. */
   subagent: "_keryx/subagent",
   /** Agent → client notification, shell profile (§3.9.5): `{ sessionId, event }` for a task's start, phase and exit (never output). */
@@ -168,6 +175,8 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.delegateResult,
         KERYX_ACP_EXTENSION_METHODS.delegateExited,
         KERYX_ACP_EXTENSION_METHODS.delegateTerminal,
+        KERYX_ACP_EXTENSION_METHODS.routingGet,
+        KERYX_ACP_EXTENSION_METHODS.routingSet,
       ]
     : [KERYX_ACP_EXTENSION_METHODS.info];
 }

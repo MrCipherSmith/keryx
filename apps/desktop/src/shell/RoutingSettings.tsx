@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ROUTING_MAX_TIER_MODELS, ROUTING_TIER_IDS, type RoutingTier, type TierSettingsSnapshot } from "../../../../src/harness/routing/model-class";
 import { COMMAND_METHOD } from "../acp/commands";
+import { ROUTING_GET, ROUTING_SET } from "../acp/providers";
 import type { CommandResult } from "../acp/types";
 import { Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
@@ -9,17 +10,76 @@ import { ModelTier, type ReviewLaunchModel } from "../review/ReviewLaunchDialog"
 import { Segmented } from "./SettingsView";
 
 type Pools = Record<RoutingTier, Pick<ReviewLaunchModel, "provider" | "model">[]>;
+type Rpc = <T>(method: string, params?: unknown) => Promise<T>;
 type Props = {
-  sessionId: string;
+  /** The project whose routing layer is shown beside the user's own. */
+  cwd?: string;
+  /** Only for a keryx without `_keryx/routing/*`: the session whose `/routing` and `/route` commands stand in. */
+  sessionId?: string;
   models: readonly ReviewLaunchModel[];
-  rpc: <T>(method: string, params?: unknown) => Promise<T>;
+  rpc: Rpc;
+};
+type Loaded = { route: boolean | null; tiers: TierSettingsSnapshot };
+type TiersChange = { revision: string; modelPools: Pools; enabled: boolean; replaceOverrides: boolean };
+/** Where the form reads and saves: routing belongs to the user, so a session is only the older keryx's way in. */
+type Store = {
+  load: () => Promise<Loaded>;
+  /** Answers the switch as saved; null where keryx did not say. */
+  setRoute: (on: boolean) => Promise<boolean | null>;
+  saveTiers: (tiers: TiersChange) => Promise<Loaded>;
 };
 const tierLabel = { strong: "Strong", middle: "Middle", light: "Light" };
 const emptyPools = (): Pools => ({ strong: [], middle: [], light: [] });
 const modelChoices = (entries: TierSettingsSnapshot["tiers"][number]["user"]) =>
   entries.map(({ providerId: provider, modelId: model }) => ({ provider, model }));
 
-async function commandText(rpc: Props["rpc"], name: "routing" | "route", sessionId: string, args: string): Promise<string> {
+function snapshotOf(value: unknown): TierSettingsSnapshot {
+  if (!value || typeof value !== "object" || typeof Reflect.get(value, "revision") !== "string" || !Array.isArray(Reflect.get(value, "tiers"))) {
+    throw new Error("Keryx returned invalid routing settings.");
+  }
+  return value as TierSettingsSnapshot;
+}
+
+/** `_keryx/routing/get|set`: no session, so a running turn cannot defer the form. */
+function directStore(rpc: Rpc, cwd: string | undefined): Store {
+  const call = async (method: string, params: Record<string, unknown>): Promise<Loaded> => {
+    let result: { route?: unknown; tiers?: unknown };
+    try {
+      result = await rpc(method, { ...(cwd === undefined ? {} : { cwd }), ...params });
+    } catch (reason) {
+      // keryx prefixes a refusal with the method's name; the form shows the reason alone.
+      throw new Error(errMessage(reason).replace(/^_keryx\/routing\/(get|set):\s*/, ""));
+    }
+    return { route: result?.route === true, tiers: snapshotOf(result?.tiers) };
+  };
+  return {
+    load: () => call(ROUTING_GET, {}),
+    setRoute: async route => (await call(ROUTING_SET, { route })).route,
+    saveTiers: tiers => call(ROUTING_SET, { tiers }),
+  };
+}
+
+/** The `/routing tiers` and `/route` commands of a session, for a keryx older than the requests above. */
+function commandStore(rpc: Rpc, sessionId: string): Store {
+  const load = async (): Promise<Loaded> => {
+    const [route, text] = await Promise.all([
+      routeState(rpc, sessionId).catch(() => null), commandText(rpc, "routing", sessionId, "tiers"),
+    ]);
+    let tiers: unknown;
+    try { tiers = JSON.parse(text); } catch { /* reported below */ }
+    return { route, tiers: snapshotOf(tiers) };
+  };
+  return {
+    load,
+    setRoute: on => routeState(rpc, sessionId, on ? "on" : "off"),
+    saveTiers: async ({ revision, ...body }) => {
+      await commandText(rpc, "routing", sessionId, `tiers ${revision} ${JSON.stringify(body)}`);
+      return load();
+    },
+  };
+}
+
+async function commandText(rpc: Rpc, name: "routing" | "route", sessionId: string, args: string): Promise<string> {
   const result = await rpc<CommandResult>(COMMAND_METHOD, { name, sessionId, args });
   if (result._meta?.keryx?.refused) {
     throw new Error(result.text);
@@ -29,13 +89,14 @@ async function commandText(rpc: Props["rpc"], name: "routing" | "route", session
 }
 
 /** `/route` answers `Route: on|off`; anything else (an older keryx) reads as "not offered". */
-async function routeState(rpc: Props["rpc"], sessionId: string, args = ""): Promise<boolean | null> {
+async function routeState(rpc: Rpc, sessionId: string, args = ""): Promise<boolean | null> {
   const state = /^Route:\s*(on|off)\b/i.exec(await commandText(rpc, "route", sessionId, args))?.[1];
   return state ? state.toLowerCase() === "on" : null;
 }
 
 /** The Routing tab of Settings: the `/route` switch and, while it is off, the model tiers `/routing` edits. */
-export function RoutingSettings({ sessionId, models, rpc }: Props) {
+export function RoutingSettings({ cwd, sessionId, models, rpc }: Props) {
+  const store = useMemo(() => (sessionId === undefined ? directStore(rpc, cwd) : commandStore(rpc, sessionId)), [rpc, cwd, sessionId]);
   const [settings, setSettings] = useState<TierSettingsSnapshot>();
   const [pools, setPools] = useState<Pools>(emptyPools);
   const [open, setOpen] = useState<RoutingTier>();
@@ -51,32 +112,27 @@ export function RoutingSettings({ sessionId, models, rpc }: Props) {
   const active = useRef(false);
   const toast = useToast();
   const available = useMemo(() => new Map(models.map(model => [JSON.stringify([model.provider, model.model]), model])), [models]);
+  /** Shows what keryx has saved; the form's unsaved picks are replaced by it. */
+  function show({ route, tiers }: Loaded) {
+    const next = emptyPools();
+    for (const row of tiers.tiers) next[row.tier] = modelChoices(row.user);
+    setPools(next);
+    setEnabled(tiers.enabled);
+    setReplaceOverrides(false);
+    setSettings(tiers);
+    setRoute(route);
+  }
   useEffect(() => {
     let cancelled = false;
     active.current = true;
     setSettings(undefined);
     setOpen(undefined);
-    setReplaceOverrides(false);
     setError("");
     setRouteError("");
-    void routeState(rpc, sessionId).catch(() => null).then(state => { if (!cancelled) setRoute(state); });
-    void commandText(rpc, "routing", sessionId, "tiers").then(text => {
-      let snapshot: TierSettingsSnapshot;
-      try {
-        snapshot = JSON.parse(text);
-        if (typeof snapshot.revision !== "string" || !Array.isArray(Reflect.get(snapshot, "tiers"))) throw new Error();
-      } catch {
-        throw new Error("Keryx returned invalid routing settings.");
-      }
-      if (cancelled) return;
-      const next = emptyPools();
-      for (const row of snapshot.tiers) next[row.tier] = modelChoices(row.user);
-      setPools(next);
-      setEnabled(snapshot.enabled);
-      setSettings(snapshot);
-    }).catch(reason => { if (!cancelled) setError(errMessage(reason)); });
+    void store.load().then(loaded => { if (!cancelled) show(loaded); })
+      .catch(reason => { if (!cancelled) setError(errMessage(reason)); });
     return () => { cancelled = true; active.current = false; };
-  }, [rpc, sessionId, reload]);
+  }, [store, reload]);
 
   // Saved at once, like `/route on|off`.
   async function switchRoute(on: boolean) {
@@ -84,7 +140,8 @@ export function RoutingSettings({ sessionId, models, rpc }: Props) {
     busy.current = true;
     setRouteError("");
     try {
-      const state = await routeState(rpc, sessionId, on ? "on" : "off");
+      // Tiers being edited stay as the user left them.
+      const state = await store.setRoute(on);
       if (active.current) setRoute(state ?? on);
     } catch (reason) {
       if (active.current) setRouteError(errMessage(reason));
@@ -99,10 +156,10 @@ export function RoutingSettings({ sessionId, models, rpc }: Props) {
     setSaving(true);
     setError("");
     try {
-      await commandText(rpc, "routing", sessionId, `tiers ${settings.revision} ${JSON.stringify({ modelPools: pools, enabled, replaceOverrides: enabled && replaceOverrides })}`);
+      const saved = await store.saveTiers({ revision: settings.revision, modelPools: pools, enabled, replaceOverrides: enabled && replaceOverrides });
       toast({ level: "ok", title: "Routing saved", body: "These tiers are your defaults across projects." });
       // The saved revision replaces the one this form was read at.
-      if (active.current) setReload(value => value + 1);
+      if (active.current) show(saved);
     } catch (reason) {
       if (active.current) setError(errMessage(reason));
     } finally {
@@ -147,7 +204,7 @@ export function RoutingSettings({ sessionId, models, rpc }: Props) {
           {settings.projectOverrides && <p className="field-hint">This project has approved routing settings. Project overrides take precedence.</p>}
           {settings.notices.map(notice => <p className="field-hint" key={notice}>{notice}</p>)}
           {settings.projectTrustRequired && <p className="field-hint">Use <code>/routing status</code> to inspect project routing and approve changes.</p>}
-          {!available.size && <p className="field-hint">Connect a provider in Keryx to add models.</p>}
+          {!available.size && <p className="field-hint">No models to add yet: open a session, or connect a provider in Keryx.</p>}
           {ROUTING_TIER_IDS.map(tier => {
             const project = settings.tiers.find(row => row.tier === tier)?.project;
             return <ModelTier key={tier} label={project ? `${tierLabel[tier]} · Project` : tierLabel[tier]}
@@ -162,11 +219,11 @@ export function RoutingSettings({ sessionId, models, rpc }: Props) {
             <button className="btn btn-sm" type="button" onClick={() => setReload(value => value + 1)}>Reload saved settings</button>}
         </div>}
       </div>
-      <div className="settings-actions">
-        <button className="btn btn-primary" type="button" disabled={!settings || settings.saveBlocked || saving} onClick={() => void save()}>
+      {settings && <div className="settings-actions">
+        <button className="btn btn-primary" type="button" disabled={settings.saveBlocked || saving} onClick={() => void save()}>
           {saving ? "Saving…" : "Save routing"}
         </button>
-      </div>
+      </div>}
     </section>}
   </>;
 }

@@ -353,6 +353,29 @@ learns `loginId` from the first `login_challenge` (matched by `providerId`).
 | `_keryx/search_providers/connect` | `{ providerId, apiKey? }` | `{ ok, error? }` |
 | `_keryx/search_providers/select` | `{ providerId }` | `{ ok, error? }` |
 
+##### 3.9.3a Routing settings — `_keryx/routing/*`
+
+The Routing tab of the client's Settings. Routing belongs to the user, not to
+a session: the `/route` opt-in is in the user's shell config and the model
+tiers are in the user's routing layer. `/routing tiers` and `/route` reach
+the same files through `_keryx/command`, which needs a held session and is
+refused while that session's turn runs; these two requests take no session
+and are served at any time after `initialize`.
+
+| Method | Params | Result |
+|---|---|---|
+| `_keryx/routing/get` | `{ cwd? }` | `{ route: boolean, tiers: TierSettingsSnapshot }` |
+| `_keryx/routing/set` | `{ cwd?, route?: boolean, tiers?: { revision, modelPools: { strong, middle, light }, enabled, replaceOverrides } }` | the same, read after the save |
+
+`cwd` names the project whose routing layer is shown beside the user's own
+(omitted: the ACP process's project); nothing is written to the project.
+`tiers` is what `/routing tiers` describes and `tiers.revision` is the
+revision the form was read at: a save at an older revision is refused with
+`-32602` and the engine's wording (`revision conflict`), and then `route`
+in the same request is not saved either. A request with neither `route` nor
+`tiers` is refused. A client talking to a keryx that does not list these
+methods falls back to the two commands of the session it shows (§3.9.6).
+
 Task wire as the client reads it (§3.9.5): `jobId` is the id; `startedAt` /
 `endedAt` are ISO-8601 strings, as `BackgroundJobInfo` keeps them; `status`
 is `running` while running; `nextCursor` is a number passed back as `since`
