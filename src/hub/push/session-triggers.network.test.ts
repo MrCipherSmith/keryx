@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { D, hubRun } from "../remote-v2/fixture.test-support";
+import { LIVE_SHELL_TRANSITION_BURST, LIVE_SHELL_TRANSITION_REFILL_MS } from "../remote-v2/live-shells";
 import type { Person } from "../session-sync/hub-harness.test-support";
 import { PUSH_PRESENCE_SECONDS_DEFAULT, pushPresencePath } from "./contract";
 import { createMachineHub, DEFAULT_ROLES, device, PLANTED, received, startedTurn, type Device, type MachineHub } from "./machine-hub.test-support";
@@ -136,4 +137,26 @@ test("a person who reported presence in the session gets no push for it while an
   await run.state(5, "failed");
   expect(await types(run.sessionId, mine)).toEqual(["turn-finished"]);
   expect(await types(run.sessionId, theirs)).toEqual(["approval-waiting", "turn-finished"]);
+});
+
+// --- A machine's approval requests are bounded by the same per-machine allowance as its live shells ---
+test("a machine that floods approval requests on one run tells people a bounded number of times, and another machine's run is not affected", async () => {
+  const mine = await device(hub, hub.owner);
+  const flooding = await startedTurn(hub);
+  await flooding.running();
+  const quiet = await startedTurn(hub);
+  await quiet.running();
+  const sent = async (): Promise<number> => { await hub.settle(); return service.requests.filter((request) => request.url === mine.subscription.endpoint).length; };
+  for (let round = 0; round < LIVE_SHELL_TRANSITION_BURST + 10; round += 1) expect((await flooding.runEvent(4 + round, approvalRequest(randomUUID()))).payload).toMatchObject({ localSeq: 4 + round });
+  expect(await sent()).toBe(LIVE_SHELL_TRANSITION_BURST);
+  // What was over the allowance is counted where the other push outcomes are.
+  expect(hub.h.app.push!.counters()).toMatchObject({ delivered: LIVE_SHELL_TRANSITION_BURST, throttled: 10 });
+  // The other machine has its own allowance.
+  await quiet.runEvent(4, approvalRequest(randomUUID()));
+  expect(await types(quiet.sessionId, mine)).toEqual(["approval-waiting"]);
+  expect(await sent()).toBe(LIVE_SHELL_TRANSITION_BURST + 1);
+  // The allowance comes back with time.
+  hub.h.advance(LIVE_SHELL_TRANSITION_REFILL_MS * 2);
+  await flooding.runEvent(4 + LIVE_SHELL_TRANSITION_BURST + 10, approvalRequest(randomUUID()));
+  expect(await sent()).toBe(LIVE_SHELL_TRANSITION_BURST + 2);
 });
