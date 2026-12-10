@@ -969,7 +969,7 @@ export async function initCommand(args: string[]): Promise<void> {
     await writeTextIfMissing(
       projectRoot,
       path.join(metaprojectRoot, "health.config.json"),
-      renderHealthConfig(),
+      renderHealthConfig(projectRoot),
     );
     await writeTextIfMissing(
       projectRoot,

@@ -38,6 +38,11 @@ export type VerdictFinding = {
   location?: string | undefined;
   /** `confirmed`, `unverifiable`, or `none` when nobody checked it. */
   verification: "confirmed" | "unverifiable" | "none";
+  /**
+   * Collected from a comment someone else left on the pull request (`source: "external"`), not found by this review.
+   * It counts in the round, but a published review does not present it as ours: its author already said it on GitHub.
+   */
+  external?: true;
 };
 
 export type InterimVerdict = {
@@ -133,6 +138,7 @@ function classify(loose: Loose, decisions: readonly PremiseQuestionDecision[]): 
     problem: oneLine(text(record.problem) ?? text(record.summary) ?? text(record.title) ?? "(no problem statement)"),
     ...(locationOf(record) === undefined ? {} : { location: locationOf(record) }),
     verification: verification === "confirmed" ? "confirmed" : verification === "unverifiable" ? "unverifiable" : "none",
+    ...(record.source === "external" && { external: true as const }),
   };
   if (verification === "refuted") return { finding, state: "refuted" };
   if (disposition !== undefined && RESOLVED_DISPOSITIONS.has(disposition)) return { finding, state: "resolved" };

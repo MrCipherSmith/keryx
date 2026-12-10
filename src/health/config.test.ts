@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DEFAULT_HEALTH_CONFIG, loadHealthConfig } from "./config";
+import { DEFAULT_HEALTH_CONFIG, loadHealthConfig, renderHealthConfig } from "./config";
 import type { Priority } from "./types";
 
 // T59: `loadHealthConfig` reads `.metaproject/health.config.json` through
@@ -157,4 +157,26 @@ test("a well-formed config with tightened thresholds survives unchanged", async 
       expect(config.ignore.paths).toContain("storybook-static/**");
     },
   );
+});
+
+test("the written config requires ESLint and TypeScript only in a project with a JavaScript toolchain", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-health-render-"));
+  try {
+    const required = (text: string) => {
+      const sources = JSON.parse(text).sources;
+      return [sources.eslint.required, sources.typescript.required];
+    };
+    expect(required(renderHealthConfig(root))).toEqual([false, false]);
+    // Everything else is the built-in default.
+    const plain = JSON.parse(renderHealthConfig(root));
+    expect({ ...plain, sources: {} }).toEqual({ ...DEFAULT_HEALTH_CONFIG, sources: {} });
+    await writeFile(path.join(root, "tsconfig.json"), "{}\n", "utf8");
+    expect(required(renderHealthConfig(root))).toEqual([true, true]);
+    await rm(path.join(root, "tsconfig.json"));
+    await writeFile(path.join(root, "package.json"), "{}\n", "utf8");
+    expect(required(renderHealthConfig(root))).toEqual([true, true]);
+    expect(required(renderHealthConfig())).toEqual([true, true]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

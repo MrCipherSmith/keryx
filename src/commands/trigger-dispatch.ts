@@ -47,7 +47,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, rm, symlink } from "node:fs/promises";
 import { worktreeAgentBlock } from "../worktree/agent-lines";
 import { createWorktree } from "../worktree/create";
-import { METAPROJECT_DIR } from "../worktree/metaproject";
+import { METAPROJECT_DIR, NOT_BOUND } from "../worktree/metaproject";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -158,6 +158,28 @@ export function buildUnattendedRoster(
 /** Per-flow dispatch lock — beside the maintenance lock in the self-ignoring `.metaproject/data/.locks/`. */
 export function dispatchLockPath(projectRoot: string, flow: string): string {
   return path.join(keryxLocksDir(projectRoot), `dispatch-${flow.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`);
+}
+
+/**
+ * How many attempts a task has had. Its log holds one entry when an attempt starts and another when it ends, and
+ * `attempts.count` counts entries, so one run counted twice against `dispatch.maxAttempts`. An attempt is a `started`
+ * entry together with the entry that closes it, or a closing entry recorded on its own.
+ */
+function attemptsOf(task: Pick<FlowTask, "attempts">): number {
+  const log = task.attempts?.log;
+  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
+  let attempts = 0;
+  let open = false;
+  for (const entry of log) {
+    if (entry.outcome === "started") {
+      attempts += 1;
+      open = true;
+    } else {
+      if (!open) attempts += 1;
+      open = false;
+    }
+  }
+  return attempts;
 }
 
 export function triggerBranchName(flow: string, task: string): string {
@@ -672,7 +694,7 @@ async function dispatchLocked(
       task,
     );
   }
-  const attemptsSoFar = task.attempts?.count ?? 0;
+  const attemptsSoFar = attemptsOf(task);
   if (attemptsSoFar >= dispatch.maxAttempts) {
     return refusal(
       runId,
@@ -920,7 +942,8 @@ async function dispatchLocked(
         outcome: "started",
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
-      attemptNumber = after.tasks.find((t) => t.id === task.id)?.attempts?.count ?? attemptNumber;
+      const updated = after.tasks.find((t) => t.id === task.id);
+      attemptNumber = updated === undefined ? attemptNumber : attemptsOf(updated);
     } catch (error) {
       await cleanup();
       throw error;
@@ -1062,11 +1085,15 @@ async function dispatchLocked(
       // here with the operator's full rights — so this commit runs no hooks.
       const noHooks = ["-c", "core.hooksPath=/dev/null"];
       await git(worktree, [...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules"]);
+      // Unstaged after the add, not excluded from it: `git add` exits non-zero when one of its pathspecs names an
+      // ignored path, and a project that ignores `.metaproject` is the usual case. Two kinds never enter the commit:
+      // - keryx's own working state (`.metaproject/data`, `runtime`, `reports`, …), which keryx's hooks write during
+      //   the run. Committed, it made a run in which the model did nothing look like one that changed something;
+      // - the Metaproject entries copied from the main checkout.
+      // `literal`: an entry name is a directory listing's, never a pattern.
+      const notTheRunsWork = [...[...NOT_BOUND].map((entry) => `${METAPROJECT_DIR}/${entry}`), ...copiedMetaproject];
+      await git(worktree, ["reset", "-q", "--", ...notTheRunsWork.map((entry) => `:(literal)${entry}`)]);
       if (copiedMetaproject.length > 0) {
-        // The copy is unstaged after the add, not excluded from it: `git add` exits non-zero when one of its
-        // pathspecs names an ignored path, and a project that ignores `.metaproject` is the usual reason for a copy.
-        // `literal`: an entry name is a directory listing's, never a pattern.
-        await git(worktree, ["reset", "-q", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]);
         // A tracked file under a copied entry that still differs was left out with the copy.
         // The worktree is removed after the run, so say it rather than lose it silently.
         const leftOut = (await git(worktree, ["diff", "--name-only", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]))
