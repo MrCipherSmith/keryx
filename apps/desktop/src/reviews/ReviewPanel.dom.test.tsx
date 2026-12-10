@@ -660,6 +660,63 @@ test("updates automatic verdicts and only enables submission after the latest co
   await click("Close");
 });
 
+test("the general comment is edited in the dialog, reset to the generated text, and an agent's saved edit is kept", async () => {
+  const requests: PublicationRequest[] = [];
+  const defaults: PublicationSettings = { inline: false, general: true, keryxTemplate: true, overlay: false,
+    verdict: "comment", verdictOverride: null, answers: {} };
+  // The saved draft, as the CLI keeps it: an agent's edit lands here while the dialog is open.
+  let savedEdit: string | undefined;
+  await show(async () => ({ version: 1, runs: [complete] }), { ...pr, number: 46 }, {
+    publishCommand: async (_cwd, _subject, request) => {
+      requests.push(request);
+      const settings = request.kind === "edit" ? defaults : request.settings ?? defaults;
+      const named = Object.hasOwn(settings, "bodyOverride");
+      const edit = named ? settings.bodyOverride ?? undefined : savedEdit;
+      if (request.kind === "save" || request.kind === "submit") savedEdit = edit;
+      return {
+        version: 1, settings: { ...settings, ...(edit !== undefined && { bodyOverride: edit }) },
+        body: edit ?? "Generated text", ...(edit !== undefined && { edited: true as const, generatedBody: "Generated text" }),
+        inlineCount: 0, overlayAvailable: false, canSubmit: true, digest: requests.length.toString(16).padStart(64, "0"), questions: [],
+      };
+    },
+  });
+  await click("View review result");
+  await click("Publish to GitHub");
+  const dialog = document.querySelector<HTMLElement>(".dialog")!;
+  const preview = () => dialog.querySelector(".review-publish-markdown")?.textContent;
+  expect(preview()).toContain("Generated text");
+
+  // An agent edits the draft after the dialog opened: Refresh preview shows it, since the dialog names no edit of its own.
+  savedEdit = "Agent text";
+  await click("Refresh preview");
+  expect(requests.at(-1)).toMatchObject({ kind: "preview", refresh: true });
+  expect(Object.hasOwn((requests.at(-1) as { settings: PublicationSettings }).settings, "bodyOverride")).toBe(false);
+  expect(preview()).toContain("Agent text");
+  expect(dialog.querySelector(".review-publish-preview-header .badge")?.textContent).toBe("Edited");
+
+  // The operator edits: nothing can be saved or sent until the edit is applied.
+  await click("Edit");
+  const editor = dialog.querySelector<HTMLTextAreaElement>(".review-publish-editor textarea")!;
+  expect(editor.value).toBe("Agent text");
+  expect(btn("Submit review").disabled).toBe(true);
+  expect(btn("Save locally").disabled).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "Operator text");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Apply");
+  expect(requests.at(-1)).toMatchObject({ kind: "preview", settings: { bodyOverride: "Operator text" } });
+  expect(preview()).toContain("Operator text");
+  await click("Submit review");
+  expect(requests.at(-1)).toMatchObject({ kind: "submit", settings: { bodyOverride: "Operator text" } });
+
+  await click("Reset to generated");
+  expect(requests.at(-1)).toMatchObject({ kind: "preview", settings: { bodyOverride: null } });
+  expect(preview()).toContain("Generated text");
+  expect([...dialog.querySelectorAll("button")].some(node => node.textContent === "Reset to generated")).toBe(false);
+  await click("Close");
+});
+
 test("a moved head locks the dialog to the as-is Comment for the reviewed commit", async () => {
   const requests: PublicationRequest[] = [];
   const reviewedHead = "b".repeat(40);

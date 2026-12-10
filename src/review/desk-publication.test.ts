@@ -799,6 +799,64 @@ test("a concrete report option is saved by identity and published with the findi
   expect(JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8")).body).toContain(`**Selected answer:** ${selected.label}`);
 });
 
+test("an edited general comment replaces the generated text, survives a dialog that opened before it, and is what is posted", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, answers: { "fixture#F-002": "dismiss" as const } };
+  // The operator's answers are saved first, as Desktop saves them; the edit keeps every other saved setting.
+  const generated = await requestDeskPublication(project, key, { kind: "save", id, settings });
+  expect(generated.edited).toBeUndefined();
+  const text = "**Changes requested — 1 Major.**\n\nRewritten by the operator: the label check misses one case.";
+
+  // An agent's edit lands in the saved draft; it publishes nothing.
+  const edited = await requestDeskPublication(project, key, { kind: "edit", id, body: text });
+  expect(edited.body).toBe(text);
+  expect(edited.edited).toBe(true);
+  expect(edited.generatedBody).toBe(generated.body);
+  expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
+
+  // A dialog that opened before the edit sends its old settings without an edit of its own: the saved edit stays.
+  const reopened = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  expect(reopened.body).toBe(text);
+  // The dialog's own edit wins, and null takes the draft back to the generated text.
+  const mine = await requestDeskPublication(project, key, { kind: "preview", id, settings: { ...settings, bodyOverride: `${text} Mine.` } });
+  expect(mine.body).toBe(`${text} Mine.`);
+  expect((await requestDeskPublication(project, key, { kind: "preview", id, settings: { ...settings, bodyOverride: null } })).body).toBe(generated.body);
+
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings: reopened.settings });
+  await requestDeskPublication(project, key, { kind: "submit", id, settings: ready.settings, digest: ready.digest }, confirmFixture);
+  const posted = JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8")).body as string;
+  expect(posted.startsWith(text)).toBe(true);
+  expect(posted).not.toContain("### Major");
+});
+
+test("an edit back to nothing restores the generated text", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  await requestDeskPublication(project, key, { kind: "edit", id, body: "Edited." });
+  const restored = await requestDeskPublication(project, key, { kind: "edit", id, body: null });
+  expect(restored.body).toBe(preview.body);
+  expect(restored.edited).toBeUndefined();
+  expect(restored.settings.bodyOverride).toBeUndefined();
+});
+
+test("the security screen reads the text a person reads, not the generated round block", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, answers: { "fixture#F-002": "dismiss" as const } };
+  // Numeric ids and hashes like these sit in the round block of every review; the visible text names none of them.
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  await requestDeskPublication(project, key, { kind: "submit", id, settings: ready.settings, digest: ready.digest }, confirmFixture);
+  expect(JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8")).body).toContain("keryx:");
+});
+
+test("a secret written into the edited text is still withheld", async () => {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const settings = { ...preview.settings, answers: { "fixture#F-002": "dismiss" as const },
+    bodyOverride: `The fixture hard-codes ${"AKIA"}${"IOSFODNN7EXAMPLE"} on line 4.` };
+  const ready = await requestDeskPublication(project, key, { kind: "preview", id, settings });
+  await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: ready.settings, digest: ready.digest }, confirmFixture))
+    .rejects.toThrow("security output check withheld");
+  expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
+});
+
 /** Flow 521 AC5: a package an agent made in a session, registered as a `session` Attempt of the same Review. */
 async function sessionAttempt(reviewId: string) {
   const pkg = path.join(project, ".metaproject", "reviews", reviewId);
