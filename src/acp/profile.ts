@@ -75,6 +75,13 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    */
   routingGet: "_keryx/routing/get",
   routingSet: "_keryx/routing/set",
+  /**
+   * Client → agent request, shell profile: `{ sessionId, text }` → `{ recap }`. `text` is a finished
+   * reply; `recap` retells it in a few sentences of plain prose for a client that reads replies
+   * aloud. One model call on the session's model, outside the session: no tools, and the session's
+   * history is untouched. Its tokens count towards the session's total.
+   */
+  voiceRecap: "_keryx/voice_recap",
   /** Agent → client notification, shell profile (§3.9.4): `{ sessionId, event }`, `event` the shell's `SpawnSubagentFleetEvent`. */
   subagent: "_keryx/subagent",
   /** Agent → client notification, shell profile (§3.9.5): `{ sessionId, event }` for a task's start, phase and exit (never output). */
@@ -196,6 +203,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.hubSessionPull,
         KERYX_ACP_EXTENSION_METHODS.routingGet,
         KERYX_ACP_EXTENSION_METHODS.routingSet,
+        KERYX_ACP_EXTENSION_METHODS.voiceRecap,
       ]
     : [KERYX_ACP_EXTENSION_METHODS.info];
 }

@@ -178,6 +178,7 @@ import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createRoutingHandlers } from "./shell-routing";
 import { createTasksHandlers, taskEventSink } from "./shell-tasks";
+import { createVoiceRecapHandlers } from "./shell-voice-recap";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
@@ -243,6 +244,8 @@ export interface AcpServerOptions {
   readonly dataDir?: string;
   /** Test seam for `_keryx/session_trash`: where the trash is (default: the user's real one). */
   readonly trash?: Pick<TrashOptions, "home" | "platform" | "env">;
+  /** Test seam for `_keryx/voice_recap`: how long the recap's model call may take (default: `VOICE_RECAP_TIMEOUT_MS`). */
+  readonly voiceRecapTimeoutMs?: number;
   /** Test seam for `_keryx/session_flags`: how long a write waits for another process's flags lock (default: the store's). */
   readonly sessionFlagsLock?: FlagsLockTiming;
   readonly idSeq?: () => string;
@@ -4085,6 +4088,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                   const state = registry.get(sessionId);
                   return state === undefined ? undefined : jobsFor(sessionId, state.resolvedRoot);
                 },
+              }).requests,
+              ...createVoiceRecapHandlers({
+                requireInitialized,
+                modelOf: (sessionId, method) => {
+                  if (registry.get(sessionId) === undefined) return undefined;
+                  refuseIfOpening(method, sessionId);
+                  touch(sessionId);
+                  return sessionModel(sessionId, method).binding;
+                },
+                work: withSessionWork,
+                // Outside any turn: the session's total grows, and no turn's tally is touched.
+                onUsage: (sessionId, usage) => {
+                  sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? { inputTokens: 0, outputTokens: 0 }, usage));
+                },
+                ...(options.voiceRecapTimeoutMs === undefined ? {} : { timeoutMs: options.voiceRecapTimeoutMs }),
               }).requests,
               [SESSION_REVIEWS_METHOD]: handleSessionReviews,
               [SESSION_REVIEW_REQUEST_METHOD]: handleSessionReviewRequest,
