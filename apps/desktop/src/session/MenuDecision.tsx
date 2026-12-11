@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog } from "../components/ui";
@@ -62,16 +63,16 @@ function DecisionForm({ decision, readError }: { decision: Decision | null | und
   const reason = pending && decision.reasonStep;
   const title = reason ? "Optional reason" : pending ? decision.kind === "question" ? "Question to answer" : "Approval needed" : "Keryx decision";
   return <Dialog title={title} onClose={busy ? null : close} focusRoot width={560} footer={<>
-    <button type="button" className="btn" onClick={close}>Close</button>
+    <Button type="button" onClick={close}>Close</Button>
     {reason && <>
-      {decision.options.some(o => o.id === "skip") && <button type="button" className="btn" disabled={busy} onClick={() => void send({ kind: "option", choice: "skip" })}>Skip</button>}
-      {decision.allowFreeform && <button type="button" className="btn btn-primary" disabled={busy || !text.trim() || new TextEncoder().encode(text).length > 8000}
-        onClick={() => void send({ kind: "own", text })}>{busy ? "Sending…" : "Send reason"}</button>}
+      {decision.options.some(o => o.id === "skip") && <Button type="button" disabled={busy} onClick={() => void send({ kind: "option", choice: "skip" })}>Skip</Button>}
+      {decision.allowFreeform && <Button type="button" variant="primary" disabled={busy || !text.trim() || new TextEncoder().encode(text).length > 8000}
+        onClick={() => void send({ kind: "own", text })}>{busy ? "Sending…" : "Send reason"}</Button>}
     </>}
     {pending && !reason && (decision.options.length > 0 || decision.allowFreeform) &&
-      <button type="button" className="btn btn-primary" disabled={busy || !valid} onClick={() => void send(answer)}>
+      <Button type="button" variant="primary" disabled={busy || !valid} onClick={() => void send(answer)}>
         {busy ? "Sending…" : "Send answer"}
-      </button>}
+      </Button>}
   </>}>
     {pending ? <>
       <p className="field-hint">{decision.source === "serve" ? "Serve" : "Shell"} · {decision.title} · {decision.project}</p>

@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { COMMAND_METHOD, parseCommandLine } from "../acp/commands";
 import type { CommandResult, CommandView, ViewRow } from "../acp/types";
@@ -61,15 +62,15 @@ export function RunsTab({ sessionId, api, schedule, onSchedule }: { sessionId: s
     <div className="runs-tab" data-runs-tab>
       <div className="runs-bar">
         {schedule ? (
-          <button className="btn btn-sm btn-ghost" onClick={() => onSchedule(null)} title="Show the runs of every schedule">
+          <Button size="sm" variant="ghost" onClick={() => onSchedule(null)} title="Show the runs of every schedule">
             {schedule} · show all
-          </button>
+          </Button>
         ) : (
           <span className="field-hint">All schedules</span>
         )}
-        <button className="icon-btn icon-btn-sm" onClick={() => void load()} disabled={loading} aria-label="Refresh runs" title="Refresh">
+        <IconButton size="sm" onClick={() => void load()} disabled={loading} label="Refresh runs" title="Refresh">
           {loading ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
-        </button>
+        </IconButton>
       </div>
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {!loading && rows.length === 0 && !error ? <p className="field-hint activity-empty">{view?.body?.trim() || "No runs yet."}</p> : null}
@@ -128,12 +129,12 @@ function RunDetail({ send, command, label, onBack }: { send: (line: string) => P
   return (
     <div className="runs-tab" data-run-detail>
       <div className="runs-bar">
-        <button className="btn btn-sm btn-ghost providers-back" onClick={onBack}>
+        <Button size="sm" variant="ghost" className="providers-back" onClick={onBack}>
           <Icon name="chevronRight" size={12} className="flip" /> All runs
-        </button>
-        <button className="icon-btn icon-btn-sm" onClick={() => void load()} disabled={loading} aria-label="Refresh run" title="Refresh">
+        </Button>
+        <IconButton size="sm" onClick={() => void load()} disabled={loading} label="Refresh run" title="Refresh">
           {loading ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
-        </button>
+        </IconButton>
       </div>
       <div className="subagent-title">
         <strong className="truncate">{view?.title ?? label}</strong>

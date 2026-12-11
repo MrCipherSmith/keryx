@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useState } from "react";
 import type { ReviewPrMode } from "../../../../src/review/review-rule-types";
 import { Spinner } from "../components/ui";
@@ -17,7 +18,7 @@ export function PullRequestAutomation({ number, open, ...props }: RulesProps & {
     if (await request({ kind: "mode", number, choice })) setDraft(null);
   }
   return <section className="pr-automation" aria-label="Pull request automation">
-    <div className="rule-heading"><h3>Review automation</h3><button className="btn btn-sm" disabled={saving} onClick={refresh}>Refresh activity</button></div>
+    <div className="rule-heading"><h3>Review automation</h3><Button size="sm" disabled={saving} onClick={refresh}>Refresh activity</Button></div>
     {error && <p className="inline-banner tone-warn" role="alert">{error}</p>}
     {!snapshot && !error && <Spinner label="Loading automation settings" />}
     {snapshot && <>
@@ -35,8 +36,8 @@ export function PullRequestAutomation({ number, open, ...props }: RulesProps & {
         : selectedRule?.enabled ? describeRule(selectedRule)
         : "The selected rule is unavailable. Choose another rule to resume automatic reviews."}</p>
       {open && draft !== null && selected !== saved && <div className="rule-actions">
-        <button className="btn btn-primary" disabled={saving || !available} onClick={() => void apply()}>Save mode</button>
-        <button className="btn" disabled={saving} onClick={() => setDraft(null)}>Cancel</button>
+        <Button variant="primary" disabled={saving || !available} onClick={() => void apply()}>Save mode</Button>
+        <Button disabled={saving} onClick={() => setDraft(null)}>Cancel</Button>
       </div>}
       <RuleActivity events={snapshot.activity.filter(event => event.number === number)} />
     </>}

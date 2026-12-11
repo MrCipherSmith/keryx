@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { DESK_RUN_SCOPE, hasDeskWorker, type DeskRevision, type DeskRun, type DeskRunKey } from "../../../../src/review/desk-run-types";
 import { SOURCE_LABEL } from "../reviews/model";
@@ -75,8 +76,7 @@ function ReviewReport({ run, loadAttempt, onAccessLost }: { run: DeskRun } & Rep
   if (!inline && !deferred) return null;
   return <details className="desk-run-report" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>Open review report</summary>
-    {error && <div role="alert" className="inline-banner tone-warn">{error} <button className="btn btn-sm"
-      onClick={() => setAttempt(n => n + 1)}>Retry report</button></div>}
+    {error && <div role="alert" className="inline-banner tone-warn">{error} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Retry report</Button></div>}
     {open && (inline || report) && <ReviewReportMarkdown text={inline || report || ""} label="Review report" />}
     {!inline && report === "" && <p>Report unavailable.</p>}
     {open && !error && !inline && report === null && <Spinner label="Loading report" />}
@@ -122,18 +122,18 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
         {publicationPending && <span className="badge review-publication-pending">Action required</span>}
       </div>
       <div className="review-action-row">
-        {onOpenSession && (run.sessionId || hasDeskWorker(run)) && <button className="btn review-icon-action" type="button"
+        {onOpenSession && (run.sessionId || hasDeskWorker(run)) && <Button className="review-icon-action" type="button"
           aria-label={sessionLabel} title={sessionLabel} aria-haspopup="dialog" onClick={() => onOpenSession(run.id)}>
           <Icon name={question ? "comment" : "chat"} />
-        </button>}
-        {active && hasDeskWorker(run) && <button className="btn review-icon-action" type="button" aria-label={stopLabel} title={stopLabel}
-          disabled={working || run.state === "cancelling"} onClick={() => onCancel(run.id)}><Icon name="stop" /></button>}
+        </Button>}
+        {active && hasDeskWorker(run) && <Button className="review-icon-action" type="button" aria-label={stopLabel} title={stopLabel}
+          disabled={working || run.state === "cancelling"} onClick={() => onCancel(run.id)}><Icon name="stop" /></Button>}
         {onLifecycle && <ReviewLifecycle run={run} working={working} command={onLifecycle} load={loadAttempt} />}
       </div>
     </header>
     {publicationPending && <div className="review-publish-actions">
       <span>Choose whether to publish on GitHub.</span>
-      <button className="btn btn-sm" type="button" aria-haspopup="dialog" onClick={() => setPublishOpen(true)}>Review publication</button>
+      <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setPublishOpen(true)}>Review publication</Button>
     </div>}
     <div className="review-detail-meta">
       <span>{SOURCE_LABEL[run.source]}</span>
@@ -177,9 +177,9 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     {hasDeskWorker(run) || run.reviewerProgress ? <ReviewSessions onAnswer={onAnswer} working={working} answerError={answerError} run={run} activity={activity} loadAttempt={loadAttempt} onAccessLost={onAccessLost} /> : null}
     <ReviewReport run={run} loadAttempt={loadAttempt} onAccessLost={onAccessLost} />
     {draft && !publicationPending && <div className="review-publish-actions">
-      <button className="btn btn-sm" type="button" aria-haspopup="dialog" onClick={() => setPublishOpen(true)}>
+      <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setPublishOpen(true)}>
         {run.publication === "published" ? "View publication" : "Publish to GitHub"}
-      </button>
+      </Button>
       {run.publication === "skipped" && <span className="review-detail-muted">Publication skipped</span>}
     </div>}
     {draft && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} desktopRound={run.round} command={draft.publishCommand}
@@ -220,8 +220,8 @@ export function latestAttempt(runs: readonly DeskRun[], card: DeskRevision) {
 export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef, savedResult, attempt }: Props) {
   const latest = attempt ?? latestAttempt(runs, card);
   return <section className="desk-runs" aria-label="Latest Keryx review">
-    <header className="desk-run-head"><h3 ref={headingRef} tabIndex={-1}>Latest review</h3><button className="btn review-icon-action" type="button"
-      disabled={working} aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></button></header>
+    <header className="desk-run-head"><h3 ref={headingRef} tabIndex={-1}>Latest review</h3><Button className="review-icon-action" type="button"
+      disabled={working} aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></Button></header>
     <p className="review-detail-muted">GitHub review decision · {card.decision ? DECISION_LABEL[card.decision] : "No decision"}</p>
     {error && <p className="inline-banner tone-warn" role="alert">{error}</p>}
     {!loaded && !error && <Spinner label="Loading review history" />}

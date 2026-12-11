@@ -52,7 +52,8 @@ const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[
 
 test("without voice there is no microphone and no speaker button", async () => {
   await act(() => root.render(createElement(Composer, props(createRef<Handle>()))));
-  expect(host.querySelector(".composer-voice")).toBeNull();
+  expect(button("Dictate")).toBeNull();
+  expect(button("Read replies aloud")).toBeNull();
 });
 
 test("each voice button appears only for the part that works here", async () => {
@@ -81,7 +82,7 @@ test("the microphone button starts a dictation, shows what the recording is doin
   await act(() => root.render(createElement(Composer, props(ref, dictation("listening", 67)))));
   expect(statusLine()).toContain("Listening 1:07");
   expect(host.querySelector(".voice-dot")).not.toBeNull();
-  expect(button("Stop dictation")!.classList.contains("is-recording")).toBe(true);
+  expect(button("Stop dictation")!.dataset["tone"]).toBe("danger");
   await act(() => button("Stop dictation")!.click());
   expect(toggles).toBe(2);
 

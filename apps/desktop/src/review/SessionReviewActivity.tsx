@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canContinueDeskRun, type CoordinatorEvent, type DeskRevision, type DeskRun } from "../../../../src/review/desk-run-types";
 import { absoluteTime, errMessage } from "../lib/format";
@@ -182,7 +183,7 @@ function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInRev
         {verdict && <span> · {verdict}</span>}
       </summary>
       <SavedReviewFacts attempt={attempt} hideOrigin />
-      {onOpenInReviews && <button type="button" className="btn btn-sm" onClick={() => onOpenInReviews(link.key)}>Open in Reviews</button>}
+      {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}>Open in Reviews</Button>}
     </details>
   </article>;
 }
@@ -409,19 +410,19 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         </div>
         {(needsPublication || canResume || awaitAnswer) && <span className="badge review-publication-pending">Action required</span>}
         {run && <div className="review-action-row">
-          <button className="btn btn-sm review-icon-action" type="button" aria-label={sessionLabel} title={sessionLabel}
-            aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name={terminal ? "file" : "chat"} size={14} /></button>
-          <button className="btn btn-sm review-icon-action session-review-toggle" type="button" aria-expanded={expanded}
+          <Button size="sm" className="review-icon-action" type="button" aria-label={sessionLabel} title={sessionLabel}
+            aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name={terminal ? "file" : "chat"} size={14} /></Button>
+          <Button size="sm" className="review-icon-action session-review-toggle" type="button" aria-expanded={expanded}
             aria-label={`${expanded ? "Hide" : "Show"} details of review #${link.key.number}${run.round ? ` round ${run.round}` : ""}`}
             title={expanded ? "Hide details" : "Show details"}
-            onClick={() => setExpanded(value => !value)}><Icon name={expanded ? "chevronDown" : "chevronUp"} size={13} /></button>
+            onClick={() => setExpanded(value => !value)}><Icon name={expanded ? "chevronDown" : "chevronUp"} size={13} /></Button>
         </div>}
       </header>
-      {error && <div className="session-review-message" role="alert">{error} <button className="btn btn-sm" onClick={() => void refresh()}>Retry status</button></div>}
+      {error && <div className="session-review-message" role="alert">{error} <Button size="sm" onClick={() => void refresh()}>Retry status</Button></div>}
       {awaitAnswer && <p className="session-review-message">{questions.length} {questions.length === 1 ? "question is" : "questions are"} waiting for a reply.</p>}
       {run && needsPublication && <div className="review-publish-actions">
         <span>Choose whether to publish on GitHub.</span>
-        <button className="btn btn-sm" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Review publication</button>
+        <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Review publication</Button>
       </div>}
       {expanded && (link.prompt || run) && <div className="session-review-body">
         {link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
@@ -446,17 +447,17 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
           }}>
             <label>Context for the coordinator<textarea maxLength={2000} value={guidance}
               onChange={event => setGuidance(event.target.value)} rows={2} /></label>
-            <button type="submit" className="btn btn-sm" disabled={working}>Continue review</button>
+            <Button type="submit" size="sm" disabled={working}>Continue review</Button>
           </form>}
           {(events.length > 0 || before !== undefined) && <details>
             <summary>Review activity</summary>
-            {before !== undefined && <button className="btn btn-sm" type="button" disabled={historyLoading} onClick={() => void loadEarlier()}>
+            {before !== undefined && <Button size="sm" type="button" disabled={historyLoading} onClick={() => void loadEarlier()}>
               {historyLoading ? "Loading activity…" : "Load earlier activity"}
-            </button>}
-            {history && <button className="btn btn-sm" type="button" disabled={historyLoading} onClick={() => {
+            </Button>}
+            {history && <Button size="sm" type="button" disabled={historyLoading} onClick={() => {
               setHistory(undefined);
               setHistoryError("");
-            }}>Back to latest activity</button>}
+            }}>Back to latest activity</Button>}
             {historyError && <p role="alert">{historyError}</p>}
             <ReviewTranscript actor="Coordinator" events={events} loading={false} error={error} followLatest={!history} />
           </details>}
@@ -494,7 +495,7 @@ function ReviewFacts({ run, link, onOpenInReviews }: {
       {run.phase && <><dt>Stage</dt><dd>{run.phase}</dd></>}
       {started && <><dt>Started</dt><dd>{absoluteTime(started)}</dd></>}
     </dl>
-    {onOpenInReviews && <button type="button" className="btn btn-sm" onClick={() => onOpenInReviews(link.key)}
-      aria-label={`Open review of pull request #${link.key.number} in Reviews`}>Open in Reviews</button>}
+    {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}
+      aria-label={`Open review of pull request #${link.key.number} in Reviews`}>Open in Reviews</Button>}
   </div>;
 }

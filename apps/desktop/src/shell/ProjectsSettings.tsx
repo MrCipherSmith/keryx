@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Dialog } from "../components/ui";
@@ -89,7 +90,7 @@ export function ProjectsSettings({ current, saved, recent, removed, onAdd, onOpe
     <section aria-labelledby={id}>
       <div className="projects-settings-heading">
         <h2 id={id} className="settings-panel-title">Projects</h2>
-        <button className="btn" onClick={onAdd}><Icon name="plus" size={14} /> Add Project…</button>
+        <Button onClick={onAdd}><Icon name="plus" size={14} /> Add Project…</Button>
       </div>
       {!listed.length && <p className="settings-row-help">No projects saved. Add a local folder or connect over SSH.</p>}
       {([{ remote: false, title: "Local projects" }, { remote: true, title: "SSH projects" }]).map(({ remote, title }) => {
@@ -115,12 +116,12 @@ export function ProjectsSettings({ current, saved, recent, removed, onAdd, onOpe
                       <div className="settings-row-help">{location}</div>
                     </div>
                     <div className="projects-settings-actions" role="group" aria-label={`Actions for ${project.name} at ${location}`}>
-                      {current !== target && <button className="btn" disabled={busy !== null} onClick={() => open(project, false)}>Open</button>}
-                      <button className="btn" disabled={busy !== null} onClick={() => open(project, true)}>Project Settings</button>
-                      <button className="icon-btn" aria-label="Rename" title="Rename" disabled={busy !== null}
-                        onClick={() => { setName(project.name); setDialog({ kind: "rename", project }); }}><Icon name="pencil" size={15} /></button>
-                      <button className="icon-btn" aria-label="Remove from Keryx" title="Remove from Keryx" disabled={busy !== null}
-                        onClick={() => setDialog({ kind: "remove", project })}><Icon name="x" size={15} /></button>
+                      {current !== target && <Button disabled={busy !== null} onClick={() => open(project, false)}>Open</Button>}
+                      <Button disabled={busy !== null} onClick={() => open(project, true)}>Project Settings</Button>
+                      <IconButton label="Rename" title="Rename" disabled={busy !== null}
+                        onClick={() => { setName(project.name); setDialog({ kind: "rename", project }); }}><Icon name="pencil" size={15} /></IconButton>
+                      <IconButton label="Remove from Keryx" title="Remove from Keryx" disabled={busy !== null}
+                        onClick={() => setDialog({ kind: "remove", project })}><Icon name="x" size={15} /></IconButton>
                     </div>
                     {busy === target && <div className="settings-row-help" role="status">Working…</div>}
                     {error?.target === target && <div className="settings-row-help" role="alert">{error.message}</div>}
@@ -133,8 +134,8 @@ export function ProjectsSettings({ current, saved, recent, removed, onAdd, onOpe
       })}
       {dialog?.kind === "rename" && (
         <Dialog title="Rename project" icon="pencil" onClose={() => setDialog(null)} footer={<>
-          <button className="btn" onClick={() => setDialog(null)}>Cancel</button>
-          <button className="btn btn-primary" form={`${id}-rename`} type="submit" disabled={!validProject({ ...dialog.project, name: name.trim() })}>Save name</button>
+          <Button onClick={() => setDialog(null)}>Cancel</Button>
+          <Button variant="primary" form={`${id}-rename`} type="submit" disabled={!validProject({ ...dialog.project, name: name.trim() })}>Save name</Button>
         </>}>
           <form id={`${id}-rename`} onSubmit={event => { event.preventDefault(); if (validProject({ ...dialog.project, name: name.trim() })) save(dialog.project); }}>
             <label className="field">
@@ -146,8 +147,8 @@ export function ProjectsSettings({ current, saved, recent, removed, onAdd, onOpe
       )}
       {dialog?.kind === "remove" && (
         <Dialog title={`Remove ${dialog.project.name} from Keryx?`} icon="folder" onClose={() => setDialog(null)} footer={<>
-          <button className="btn" autoFocus onClick={() => setDialog(null)}>Cancel</button>
-          <button className="btn" onClick={() => remove(dialog.project)}>Remove from Keryx</button>
+          <Button autoFocus onClick={() => setDialog(null)}>Cancel</Button>
+          <Button onClick={() => remove(dialog.project)}>Remove from Keryx</Button>
         </>}>
           <p>This removes the project from your lists and closes it if open. You can add the folder again and resume saved sessions.</p>
         </Dialog>

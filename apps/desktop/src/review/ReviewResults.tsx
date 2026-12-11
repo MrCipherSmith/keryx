@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { memo, useMemo, useState } from "react";
 import { openPullRequest } from "../platform/commands";
 import { useToast } from "../components/Toasts";
@@ -60,9 +61,9 @@ function ReviewAction({ card, onSubscribe, subscriptions }: Pick<ReviewActions, 
         event.preventDefault();
         void openPullRequest(href).catch(error => toast({ level: "error", title: "Could not open pull request", body: errMessage(error) }));
       }}><Icon name="external" size={13} />Open on GitHub</a>}
-    {onSubscribe && <button type="button" className={`btn btn-sm${following ? " is-following" : ""}`} aria-haspopup="dialog"
+    {onSubscribe && <Button type="button" size="sm" className={following ? "is-following" : undefined} aria-haspopup="dialog"
       aria-label={`${watchText}: PR #${card.number}`} title={watchTitle} onClick={() => onSubscribe(card)}>
-      <Icon name="bell" size={13} />{watchText}</button>}
+      <Icon name="bell" size={13} />{watchText}</Button>}
   </div>;
 }
 

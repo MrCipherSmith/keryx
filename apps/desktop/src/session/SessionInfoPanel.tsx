@@ -1,3 +1,4 @@
+import { IconButton } from "../components/Button";
 import { memo, useEffect, useMemo, useState } from "react";
 import type { ConfigOption } from "../acp/types";
 import { absoluteTime, copyText, formatTokens, relativeTime } from "../lib/format";
@@ -48,9 +49,9 @@ function CopyButton({ value, what, disabledReason }: { value: string; what: stri
     else toast({ level: "error", title: `Could not copy the ${what}`, detail: value });
   };
   return (
-    <button type="button" className="icon-btn info-copy" disabled={!!disabledReason} onClick={() => void copy()} aria-label={`Copy ${what}`} title={disabledReason ?? `Copy ${what}`}>
+    <IconButton type="button" className="info-copy" disabled={!!disabledReason} onClick={() => void copy()} label={`Copy ${what}`} title={disabledReason ?? `Copy ${what}`}>
       <Icon name="copy" size={12} />
-    </button>
+    </IconButton>
   );
 }
 

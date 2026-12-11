@@ -450,14 +450,6 @@ button { font: inherit; }
 .composer textarea:disabled { cursor: not-allowed; }
 .composer-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; padding: 4px 6px 6px 8px; }
 .composer-bar > .grow { flex: 1 1 0; min-width: 0; }
-/* Round and 30px, like the send/stop button at the other end of the bar. */
-.icon-btn.composer-add { flex: none; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 50%; }
-.composer-add[aria-expanded="true"] { background: var(--bg-selected); color: var(--accent-text); }
-.icon-btn.composer-voice { flex: none; width: 30px; height: 30px; border-radius: 50%; }
-.icon-btn.composer-voice.is-on { color: var(--accent-text); background: var(--bg-selected); }
-.icon-btn.composer-voice.is-on:hover:not(:disabled) { color: var(--accent-text); background: var(--bg-selected); }
-.icon-btn.composer-voice.is-live, .icon-btn.composer-voice.is-live:hover:not(:disabled) { color: var(--bg-surface); background: var(--fg); }
-.icon-btn.composer-voice.is-recording, .icon-btn.composer-voice.is-recording:hover:not(:disabled) { color: var(--bg-surface); background: var(--danger); opacity: 1; }
 .composer-voice-status { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 12px 0; color: var(--fg-muted); font-size: var(--fs-sm); }
 .voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: voice-pulse 1.2s ease-in-out infinite; }
 @keyframes voice-pulse { 50% { opacity: 0.3; } }
@@ -490,14 +482,8 @@ button { font: inherit; }
 .composer-hint { flex: 1 1 0; min-width: 0; text-align: right; font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
 /* The hint gives way first when the column is narrow (a side panel open); the chips then truncate, then the row wraps. */
 @container composer (max-width: 640px) { .composer-hint { display: none; } }
-.send-btn {
-  display: grid; place-items: center; width: 30px; height: 30px; flex: none; margin-left: auto; padding: 0; border-radius: 50%;
-  color: var(--accent-fg); background: var(--accent); border: 0; cursor: default; transition: background-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
-}
-.send-btn:hover:not(:disabled, .is-stop) { background: var(--accent-hover); }
-.send-btn:disabled { opacity: 0.3; }
-.send-btn.is-stop { background: var(--fg); color: var(--bg-surface); }
-.send-btn.is-stop:hover { background: var(--fg-muted); }
+/* The send/stop button is a RoundButton; the bar only places it: last, and at the right edge of a wrapped row. */
+.send-btn { margin-left: auto; }
 .slash-pop {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 10; list-style: none; margin: 0; padding: 4px;
   max-height: min(340px, 50vh); overflow-y: auto; overscroll-behavior: contain;

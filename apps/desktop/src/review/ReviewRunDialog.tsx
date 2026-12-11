@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { hasDeskWorker, type DeskRun } from "../../../../src/review/desk-run-types";
@@ -23,10 +24,10 @@ export function ReviewRunHistory({ runs, onSelect }: { runs: DeskRun[]; onSelect
     anchor.current?.focus();
   }
   return <div className="review-run-history">
-    <button ref={anchor} className="btn btn-sm" aria-haspopup="menu" aria-expanded={open && !!runs.length}
+    <Button ref={anchor} size="sm" aria-haspopup="menu" aria-expanded={open && !!runs.length}
       disabled={!runs.length} onClick={() => setOpen(value => !value)}>
       <Icon name="history" size={14} /> History{runs.length > 0 && <span>{runs.length}</span>}
-    </button>
+    </Button>
     {open && runs.length > 0 && createPortal(<div className="review-run-menu"><Menu anchor={anchor.current} label="Review run history" onClose={close}
       items={runs.map(run => ({
         id: run.id,
@@ -82,21 +83,21 @@ export function ReviewRunDialog({ onClose, error, onAnswer, onRefresh, onOpenWor
       {reportedCosts.length > 0 && <span>Reported cost {reportedCosts.map(cost =>
         `${cost.amount.toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${cost.currency}`).join(" + ")}</span>}
       <time dateTime={run.createdAt}>{absoluteTime(run.createdAt)}</time>
-    </div>{onOpenWorkspace && <button className="btn btn-sm btn-primary" onClick={() => void openWorkspace()}
-      disabled={openingWorkspace}>Open in Sessions</button>}<button className="btn btn-sm" onClick={onClose} data-autofocus>Close</button></>}>
+    </div>{onOpenWorkspace && <Button size="sm" variant="primary" onClick={() => void openWorkspace()}
+      disabled={openingWorkspace}>Open in Sessions</Button>}<Button size="sm" onClick={onClose} data-autofocus>Close</Button></>}>
     <div className="review-run-dialog">
       {ruleBudget && <p className="review-detail-muted">Inherited rule budget · {runLimits(ruleBudget.budgetMinutes, ruleBudget.budgetTokens)}</p>}
       {workspaceError && <p role="alert" className="inline-banner tone-warn">{workspaceError}</p>}
-      {error && <p role="alert" className="inline-banner tone-warn">{error} <button className="btn btn-sm" onClick={onRefresh} disabled={working}>Refresh session</button></p>}
+      {error && <p role="alert" className="inline-banner tone-warn">{error} <Button size="sm" onClick={onRefresh} disabled={working}>Refresh session</Button></p>}
       {questions.length > 0 && !visibleCoordinator && <section className="review-question-chooser">
         <h3>Questions needing your answer</h3>
-        {questions.map(item => <button key={item.id} className="btn review-answer-option" onClick={() => setChosen(item)}>
+        {questions.map(item => <Button key={item.id} className="review-answer-option" onClick={() => setChosen(item)}>
           <strong>{item.reviewerSessionId ? (item.reviewer || "Reviewer") + (item.wave != null ? " · Wave " + item.wave : "") : "Coordinator"}</strong>
           <span>{item.question}</span>
-        </button>)}
+        </Button>)}
       </section>}
       {visibleCoordinator && <div>
-        {questions.length > 1 && <button className="btn btn-sm" onClick={() => setChosen(undefined)}>All questions</button>}
+        {questions.length > 1 && <Button size="sm" onClick={() => setChosen(undefined)}>All questions</Button>}
         <ReviewQuestion legend="Coordinator question" key={coordinator.id} question={coordinator} working={working}
           onAnswer={answer => onAnswer(run.id, coordinator.id, answer)} />
       </div>}

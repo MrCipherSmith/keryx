@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { ExternalBadge } from "./ExternalBadge";
 import { memo, useCallback, useMemo, useState, useId, useRef } from "react";
 import { sessionFlags, type SessionInfo } from "../acp/types";
@@ -165,11 +166,10 @@ export const SessionSidebar = memo(function SessionSidebar({
       onOpenArchive(id, title);
     },
   });
-  const moreButton = (id: string, title: string) => <button className="icon-btn session-more"
-    aria-label={`More for ${title}`} aria-haspopup="menu" aria-expanded={menu?.id === id} title="More" disabled={!ready}
+  const moreButton = (id: string, title: string) => <IconButton className="session-more" label={`More for ${title}`} aria-haspopup="menu" aria-expanded={menu?.id === id} title="More" disabled={!ready}
     onClick={event => setMenu(menu?.id === id ? null : { id, anchor: event.currentTarget })}>
     <Icon name="more" size={14} />
-  </button>;
+  </IconButton>;
   const menuItems = (s: SessionInfo): MenuItem[] => {
     const flags = sessionFlags(s);
     const archived = flags.archivedAt !== undefined;
@@ -224,23 +224,19 @@ export const SessionSidebar = memo(function SessionSidebar({
       <div className="sidebar-head">
         <h2>Sessions</h2>
         <div className="grow" />
-        <button
-          className="icon-btn"
-          onClick={onNew}
+        <IconButton onClick={onNew}
           disabled={!ready}
           title={`New session (${MOD}N)`}
-          aria-label="New session"
-        >
+          label="New session"
+>
           <Icon name="plus" size={16} />
-        </button>
-        <button
-          className="icon-btn"
-          onClick={onCollapse}
+        </IconButton>
+        <IconButton onClick={onCollapse}
           title="Hide sessions"
-          aria-label="Hide sessions"
-        >
+          label="Hide sessions"
+>
           <Icon name="chevronRight" size={14} className="flip" />
-        </button>
+        </IconButton>
       </div>
       {canOrganize ? (
         <div
@@ -447,20 +443,16 @@ export const SessionSidebar = memo(function SessionSidebar({
           onClose={trashing ? null : () => setConfirm(null)}
           footer={
             <>
-              <button
-                className="btn"
-                onClick={() => setConfirm(null)}
+              <Button onClick={() => setConfirm(null)}
                 disabled={trashing}
-              >
+>
                 Cancel
-              </button>
-              <button
-                className="btn btn-danger"
-                onClick={() => void trash()}
+              </Button>
+              <Button variant="danger" onClick={() => void trash()}
                 disabled={trashing}
-              >
+>
                 {trashing ? <Spinner size={12} /> : null} Move to Trash
-              </button>
+              </Button>
             </>
           }
         >

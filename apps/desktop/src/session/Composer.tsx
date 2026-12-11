@@ -1,9 +1,10 @@
+import { IconButton } from "../components/Button";
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailableCommand, ConfigOption, ConfigSelectGroup, ConfigSelectOption, SessionModeState } from "../acp/types";
 import { MOD } from "../lib/prefs";
 import { AttachmentImage } from "./AttachmentImage";
 import { Icon, type IconName } from "../components/Icon";
-import { Spinner } from "../components/ui";
+import { RoundButton } from "../components/RoundButton";
 import { Menu, type MenuItem } from "../components/Menu";
 import { flattenGroups, groupCommands } from "../acp/commands";
 import { ContextMeter } from "./ContextMeter";
@@ -497,9 +498,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <Icon name="pick" size={12} />
               <span className="truncate">{a.label}</span>
               {onRemoveAttachment ? (
-                <button className="icon-btn icon-btn-sm" onClick={() => onRemoveAttachment(a.key)} aria-label={`Remove ${a.label}`} title="Remove">
+                <IconButton size="sm" onClick={() => onRemoveAttachment(a.key)} label={`Remove ${a.label}`} title="Remove">
                   <Icon name="x" size={10} />
-                </button>
+                </IconButton>
               ) : null}
             </li>
           ))}
@@ -517,8 +518,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 <Icon name={item.kind === "unavailable" ? "alert" : item.kind === "folder" ? "folder" : "file"} size={12} />
                 <span className="truncate">{item.label}{item.kind === "unavailable" ? " · unavailable" : ""}</span>
               </>}
-              <button type="button" className="icon-btn icon-btn-sm" disabled={localDraft.pending} onClick={() => void localDraft.discard(item)}
-                aria-label={`Remove ${item.kind === "image" ? `image ${i + 1}` : item.kind === "line-comment" ? `comment on ${lineCommentRange(item.comment)}` : item.label}`} title="Remove attachment"><Icon name="x" size={12} /></button>
+              <IconButton type="button" size="sm" disabled={localDraft.pending} onClick={() => void localDraft.discard(item)}
+                label={`Remove ${item.kind === "image" ? `image ${i + 1}` : item.kind === "line-comment" ? `comment on ${lineCommentRange(item.comment)}` : item.label}`} title="Remove attachment"><Icon name="x" size={12} /></IconButton>
             </li>
           ))}
         </ul>
@@ -579,11 +580,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         </div>
       ) : null}
       <div className="composer-bar">
-        <button type="button" ref={addBtn} className="icon-btn composer-add" aria-label="Add to message"
+        <RoundButton ref={addBtn} tone="outline" glyph="plus" label="Add to message"
           title="Add attachments or slash commands" aria-haspopup="menu" aria-expanded={menu === "add"}
-          disabled={disabled} onClick={() => setMenu(menu === "add" ? null : "add")}>
-          <Icon name="plus" size={18} />
-        </button>
+          disabled={disabled} onClick={() => setMenu(menu === "add" ? null : "add")} />
         {modes && modes.availableModes.length > 0 ? (
           <button
             ref={modeBtn}
@@ -634,36 +633,30 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             The reason sending is off fills the row's free space in place of the spacer, and truncates there. */}
         {disabled && text && disabledReason ? <span className="composer-hint truncate" title={disabledReason}>{disabledReason}</span> : <div className="grow" />}
         {voice?.speech ? (
-          <button type="button" className={`icon-btn composer-voice${voice.speech.enabled ? " is-on" : ""}${voice.speech.speaking ? " is-live" : ""}`}
-            aria-pressed={voice.speech.enabled}
-            aria-label={voice.speech.speaking ? "Stop reading aloud" : "Read replies aloud"}
+          <RoundButton
+            tone={voice.speech.speaking ? "inverse" : "plain"}
+            glyph={voice.speech.speaking ? "stop" : "speaker"}
+            pressed={voice.speech.enabled}
+            label={voice.speech.speaking ? "Stop reading aloud" : "Read replies aloud"}
             title={voice.speech.speaking ? "Stop reading this reply" : voice.speech.enabled ? "Replies are read aloud · click to turn off" : "Read replies aloud when keryx finishes"}
-            onClick={voice.speech.speaking ? voice.speech.onStop : voice.speech.onToggle}>
-            <Icon name={voice.speech.speaking ? "stop" : "speaker"} size={16} />
-          </button>
+            onClick={voice.speech.speaking ? voice.speech.onStop : voice.speech.onToggle} />
         ) : null}
         {voice?.dictation ? (
-          <button type="button" className={`icon-btn composer-voice${voice.dictation.state === "idle" ? "" : " is-recording"}`}
-            aria-pressed={voice.dictation.state !== "idle"}
-            aria-label={voice.dictation.state === "idle" ? "Dictate" : "Stop dictation"}
+          <RoundButton
+            tone={voice.dictation.state === "idle" ? "plain" : "danger"}
+            glyph={voice.dictation.state === "idle" ? "mic" : voice.dictation.state === "listening" ? "stop" : "busy"}
+            pressed={voice.dictation.state !== "idle"}
+            label={voice.dictation.state === "idle" ? "Dictate" : "Stop dictation"}
             title={voice.dictation.state === "idle" ? "Dictate a message" : voice.dictation.state === "stopping" ? "Finishing…" : "Finish dictation"}
             disabled={voice.dictation.state === "idle" ? disabled : voice.dictation.state === "stopping"}
-            onClick={voice.dictation.onToggle}>
-            {voice.dictation.state === "idle" ? <Icon name="mic" size={16} />
-              : voice.dictation.state === "listening" ? <Icon name="stop" size={22} strokeWidth={0} className="filled" />
-              : <Spinner size={14} />}
-          </button>
+            onClick={voice.dictation.onToggle} />
         ) : null}
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}
         {busy ? (
-          <button className="send-btn is-stop" onClick={onStop} title="Stop the current turn (Esc)" aria-label="Stop">
-            {/* The glyph is a 10/24 square of the icon box: 24 gives a 10px square in the 30px button. */}
-            <Icon name="stop" size={24} strokeWidth={0} className="filled" />
-          </button>
+          <RoundButton className="send-btn" tone="inverse" glyph="stop" label="Stop" title="Stop the current turn (Esc)" onClick={onStop} />
         ) : (
-          <button className="send-btn" onClick={() => void send()} disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} title={`Send · ${sendHint}`} aria-label="Send">
-            <Icon name="arrowUp" size={16} strokeWidth={2.25} />
-          </button>
+          <RoundButton className="send-btn" tone="accent" glyph="arrowUp" label="Send" title={`Send · ${sendHint}`}
+            disabled={disabled || localDraft.pending || hasUnavailableAttachments || (!text.trim() && !hasAttachments)} onClick={() => void send()} />
         )}
       </div>
       {menu === "add" && !disabled ? (

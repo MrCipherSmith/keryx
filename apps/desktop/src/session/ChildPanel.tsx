@@ -1,6 +1,7 @@
 // The parts of a subagent's detail that only a managed child has (child channel §8): its facts, brief, last
 // report, keryx's signals, and the operator's controls. Everything a child wrote is shown as plain text.
 
+import { Button } from "../components/Button";
 import { useState, type ReactNode } from "react";
 import { CHILD_LOG, CHILD_RESUME_COMMAND, CHILD_SEND, CHILD_STOP, type ChildBrief, type ChildEnvelope, type ChildLogEntry } from "../acp/types";
 import { Icon } from "../components/Icon";
@@ -235,14 +236,14 @@ export function ChildControls({ agent, sessionId, api }: { agent: Subagent; sess
       ) : null}
       <div className="child-actions">
         {canSend ? (
-          <button className="btn btn-sm btn-primary" disabled={!text.trim() || sending} onClick={() => void send()}>
+          <Button size="sm" variant="primary" disabled={!text.trim() || sending} onClick={() => void send()}>
             Send
-          </button>
+          </Button>
         ) : null}
         {canStop ? (
-          <button className="btn btn-sm" onClick={() => setConfirmStop(true)}>
+          <Button size="sm" onClick={() => setConfirmStop(true)}>
             Stop
-          </button>
+          </Button>
         ) : null}
       </div>
       {note ? <div className={note.ok ? "field-hint" : "field-error"} role={note.ok ? "status" : "alert"}>{note.text}</div> : null}
@@ -255,8 +256,8 @@ export function ChildControls({ agent, sessionId, api }: { agent: Subagent; sess
           onClose={() => setConfirmStop(false)}
           footer={
             <>
-              <button className="btn" onClick={() => setConfirmStop(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={() => void stop()}>Stop</button>
+              <Button onClick={() => setConfirmStop(false)}>Cancel</Button>
+              <Button variant="primary" onClick={() => void stop()}>Stop</Button>
             </>
           }
         >
@@ -274,17 +275,15 @@ export function ContinueInTerminal({ agent, sessionId, api }: { agent: Subagent;
   if (!open || !isStoppedChild(agent) || !api.extensions.includes(CHILD_RESUME_COMMAND)) return null;
   return (
     <>
-      <button
-        className="btn btn-sm"
-        data-continue-terminal={agent.id}
+      <Button size="sm" data-continue-terminal={agent.id}
         title="Open the agent's own CLI on this child's session, in a terminal tab"
         onClick={() => {
           setError(null);
           open(sessionId, agent.id, childHandle(agent)).catch((e: unknown) => setError(`Could not open the terminal: ${errText(e)}`));
         }}
-      >
+>
         <Icon name="terminal" size={13} /> Continue in terminal
-      </button>
+      </Button>
       {error ? <div className="field-error" role="alert">{error}</div> : null}
     </>
   );
@@ -317,9 +316,9 @@ export function ChildOlderEntries({ agent, sessionId, api, render }: { agent: Su
   return (
     <div className="child-older" data-child-older={agent.id}>
       {more ? (
-        <button className="btn btn-sm btn-ghost" disabled={loading} onClick={() => void load()}>
+        <Button size="sm" variant="ghost" disabled={loading} onClick={() => void load()}>
           {loading ? "Loading…" : older.length ? "Load more" : "Load older entries"}
-        </button>
+        </Button>
       ) : <div className="field-hint">Start of the record.</div>}
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {older.map((e) => <div key={e.seq} data-seq={e.seq}>{render(e)}</div>)}

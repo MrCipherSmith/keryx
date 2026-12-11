@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { httpUrl, isCustomProviderName } from "../../../../src/acp/provider-input";
 import { AcpRequestTimeout } from "../acp/client";
@@ -91,7 +92,7 @@ function ProviderListStatus({ error, refresh, search = false }: { error: string 
     <div className="notice notice-error" role="alert">
       <Icon name="alert" size={14} />
       <span>{error}</span>
-      <button type="button" className="btn btn-sm" onClick={() => void refresh()}>Retry</button>
+      <Button type="button" size="sm" onClick={() => void refresh()}>Retry</Button>
     </div>
   );
   return <div className="loading-row" role="status"><Spinner /> {search ? "Loading search providers…" : "Loading providers…"}</div>;
@@ -130,9 +131,9 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
       width={560}
       onClose={onClose}
       footer={
-        <button className="btn" onClick={onClose}>
+        <Button onClick={onClose}>
           Close
-        </button>
+        </Button>
       }
     >
       {missing ? (
@@ -247,12 +248,12 @@ function ConnectedTab({
               {tests[p.id] ? <span className={`providers-test ${tests[p.id]!.ok ? "is-ok" : "is-bad"}`}>{tests[p.id]!.text}</span> : null}
               {p.refusal ? <span className="field-hint">{p.refusal}</span> : null}
             </div>
-            <button className="btn btn-sm" disabled={busy[p.id] !== undefined} onClick={() => void test(p)}>
+            <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => void test(p)}>
               {busy[p.id] === "test" ? "Testing…" : "Test"}
-            </button>
-            <button className="btn btn-sm" disabled={busy[p.id] !== undefined} onClick={() => setConfirm(p)}>
+            </Button>
+            <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => setConfirm(p)}>
               Disconnect
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -265,12 +266,12 @@ function ConnectedTab({
           onClose={() => setConfirm(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setConfirm(null)}>
+              <Button onClick={() => setConfirm(null)}>
                 Cancel
-              </button>
-              <button className="btn btn-primary" onClick={() => void disconnect(confirm)}>
+              </Button>
+              <Button variant="primary" onClick={() => void disconnect(confirm)}>
                 Disconnect
-              </button>
+              </Button>
             </>
           }
         >
@@ -317,9 +318,9 @@ function AddTab({ providers, api, presel, onConnected }: { providers: ProviderIn
               <span className="field-hint">Connected</span>
             ) : null}
           </div>
-          <button className="btn btn-sm" disabled={!!x.refusal} onClick={() => setPicked(x.id)}>
+          <Button size="sm" disabled={!!x.refusal} onClick={() => setPicked(x.id)}>
             {x.connected ? "Reconnect" : "Connect"}
-          </button>
+          </Button>
         </li>
       ))}
       <li className="providers-row" data-provider={CUSTOM}>
@@ -327,9 +328,9 @@ function AddTab({ providers, api, presel, onConnected }: { providers: ProviderIn
           <span className="providers-row-label">Custom provider</span>
           <span className="field-hint">Any OpenAI-compatible endpoint.</span>
         </div>
-        <button className="btn btn-sm" onClick={() => setPicked(CUSTOM)}>
+        <Button size="sm" onClick={() => setPicked(CUSTOM)}>
           Add
-        </button>
+        </Button>
       </li>
     </ul>
   );
@@ -337,9 +338,9 @@ function AddTab({ providers, api, presel, onConnected }: { providers: ProviderIn
 
 function BackLink({ onClick }: { onClick: () => void }) {
   return (
-    <button className="btn btn-sm btn-ghost providers-back" onClick={onClick}>
+    <Button size="sm" variant="ghost" className="providers-back" onClick={onClick}>
       <Icon name="chevronRight" size={12} className="flip" /> All providers
-    </button>
+    </Button>
   );
 }
 
@@ -422,9 +423,9 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
       ) : null}
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {hasKey || (!hasDevice && provider.authMethods.includes("none")) ? (
-        <button type="submit" className="btn btn-primary" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy}>
           {busy ? "Connecting…" : "Connect"}
-        </button>
+        </Button>
       ) : null}
       {hasDevice ? <DeviceLogin provider={provider} api={api} onConnected={onConnected} /> : null}
     </form>
@@ -496,9 +497,9 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
         <input ref={keyRef} type="password" autoComplete="off" spellCheck={false} name="custom-api-key" />
       </label>
       {error ? <div className="field-error" role="alert">{error}</div> : null}
-      <button type="submit" className="btn btn-primary" disabled={busy}>
+      <Button type="submit" variant="primary" disabled={busy}>
         {busy ? "Connecting…" : "Add provider"}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -577,9 +578,9 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
   if (!waiting) {
     return (
       <div className="providers-device">
-        <button type="button" className="btn btn-primary" onClick={() => void start()}>
+        <Button type="button" variant="primary" onClick={() => void start()}>
           Sign in with {provider.label}
-        </button>
+        </Button>
         {message ? <div className="field-hint" role="status">{message}</div> : null}
       </div>
     );
@@ -594,12 +595,12 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
           </div>
           <div className="device-code-url mono truncate">{challenge.verificationUri}</div>
           <div className="providers-device-actions">
-            <button type="button" className="btn btn-sm" onClick={() => void copy()}>
+            <Button type="button" size="sm" onClick={() => void copy()}>
               <Icon name="copy" size={13} /> {copied ? "Copied" : "Copy"}
-            </button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => void open(loginUrl(challenge))}>
+            </Button>
+            <Button type="button" size="sm" variant="primary" onClick={() => void open(loginUrl(challenge))}>
               <Icon name="external" size={13} /> Open browser
-            </button>
+            </Button>
           </div>
           <div className="field-hint">
             <Spinner size={12} /> Waiting for you to approve in the browser…
@@ -611,9 +612,9 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
         </div>
       )}
       {message ? <div className="field-hint">{message}</div> : null}
-      <button type="button" className="btn btn-sm" onClick={cancel} disabled={!challenge}>
+      <Button type="button" size="sm" onClick={cancel} disabled={!challenge}>
         Cancel
-      </button>
+      </Button>
     </div>
   );
 }
@@ -677,13 +678,13 @@ function SearchTab({ api, setNote }: { api: ProvidersApi; setNote: (t: string | 
               {p.refusal ? <span className="providers-refusal">{p.refusal}</span> : null}
             </div>
             {p.refusal ? null : p.connected ? (
-              <button className="btn btn-sm" disabled={p.selected || busy !== null} onClick={() => void select(p)}>
+              <Button size="sm" disabled={p.selected || busy !== null} onClick={() => void select(p)}>
                 Use
-              </button>
+              </Button>
             ) : p.needsKey === false ? (
-              <button className="btn btn-sm" disabled={busy !== null} onClick={() => void select(p)}>
+              <Button size="sm" disabled={busy !== null} onClick={() => void select(p)}>
                 Use
-              </button>
+              </Button>
             ) : (
               <>
                 <input
@@ -695,9 +696,9 @@ function SearchTab({ api, setNote }: { api: ProvidersApi; setNote: (t: string | 
                   aria-label={`${p.label} API key`}
                   className="providers-inline-key"
                 />
-                <button className="btn btn-sm" disabled={busy !== null} onClick={() => void connect(p)}>
+                <Button size="sm" disabled={busy !== null} onClick={() => void connect(p)}>
                   Connect
-                </button>
+                </Button>
               </>
             )}
           </li>

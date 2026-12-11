@@ -4,6 +4,7 @@
 // "Update and relaunch" hands over to `keryx app update --wait-pid --relaunch`
 // and the app quits, so the CLI can swap the bundle.
 
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
@@ -117,19 +118,19 @@ export function UpdateBanner() {
         {error ? <div className="toast-body update-banner-error">{error}</div> : null}
         {model.canUpdate ? (
           <div className="update-banner-actions">
-            <button className="btn btn-primary" disabled={busy} onClick={() => void update()}>
+            <Button variant="primary" disabled={busy} onClick={() => void update()}>
               {busy ? <Spinner size={12} /> : <Icon name="refresh" size={14} />} Update and relaunch
-            </button>
-            <button className="btn" disabled={busy} onClick={dismiss}>
+            </Button>
+            <Button disabled={busy} onClick={dismiss}>
               {model.required ? "Later" : "Skip this version"}
-            </button>
+            </Button>
           </div>
         ) : null}
       </div>
       <div className="toast-actions">
-        <button className="icon-btn" disabled={busy} onClick={() => setHidden(true)} aria-label="Hide" title="Hide">
+        <IconButton disabled={busy} onClick={() => setHidden(true)} label="Hide" title="Hide">
           <Icon name="x" size={14} />
-        </button>
+        </IconButton>
       </div>
     </div>
   );

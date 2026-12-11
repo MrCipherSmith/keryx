@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../components/Icon";
 import { renderRepositoryMarkdown } from "../components/Markdown";
@@ -293,14 +294,14 @@ export function OpenSpecView({ cwd, active = true, query, collection: controlled
     <div className="openspec-view">
       <div className="metaproject-controls" role="group" aria-label="OpenSpec collection">
         {(["spec", "change", "archive"] as const).map(kind => (
-          <button className="btn btn-sm" key={kind} aria-pressed={collection === kind} onClick={() => changeCollection(kind)}>
+          <Button size="sm" key={kind} aria-pressed={collection === kind} onClick={() => changeCollection(kind)}>
             {kind === "spec" ? "Specs" : kind === "change" ? "Changes" : "Archive"}
-          </button>
+          </Button>
         ))}
-        <button className="icon-btn" aria-label="Refresh OpenSpec" title="Refresh OpenSpec" onClick={() => setRevision(value => value + 1)}><Icon name="refresh" /></button>
+        <IconButton label="Refresh OpenSpec" title="Refresh OpenSpec" onClick={() => setRevision(value => value + 1)}><Icon name="refresh" /></IconButton>
       </div>
       {loading && <p role="status">Loading OpenSpec…</p>}
-      {error && <div className="inline-banner tone-warn" role="alert">{error} <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}
+      {error && <div className="inline-banner tone-warn" role="alert">{error} <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>}
       {list && list.openSpec.availability !== "ready" && <p role="status">OpenSpec {list.openSpec.availability}.{list.openSpec.truncated ? " Results are limited." : ""}</p>}
       {list?.openSpec.diagnostics.map((item, index) => <p className="metaproject-meta" key={`${item.code}-${index}`}>{item.code}: {item.message}</p>)}
       <div className="metaproject-panes">
@@ -318,9 +319,9 @@ export function OpenSpecView({ cwd, active = true, query, collection: controlled
             ))}
           </ul>
           {searching && <p role="status">Searching OpenSpec…</p>}
-          {searchError && <p role="alert">{searchError} <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Retry search</button></p>}
+          {searchError && <p role="alert">{searchError} <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry search</Button></p>}
           {list && !searching && !searchError && !entries.length && <p>{searchQuery ? "No results." : "No entries in this collection."}</p>}
-          {(searchQuery ? hits?.nextCursor : list?.nextCursor) && <button className="btn btn-sm" disabled={loadingPage} onClick={() => void more()}>{loadingPage ? "Loading…" : "Load more"}</button>}
+          {(searchQuery ? hits?.nextCursor : list?.nextCursor) && <Button size="sm" disabled={loadingPage} onClick={() => void more()}>{loadingPage ? "Loading…" : "Load more"}</Button>}
         </nav>
         <section ref={content} className="metaproject-content" aria-label="OpenSpec detail">
           {selected && (loading || opening) && <p role="status">Loading document…</p>}
@@ -330,20 +331,20 @@ export function OpenSpecView({ cwd, active = true, query, collection: controlled
                 <h2>{detail.openSpec.entry.title}</h2>
                 <p className="metaproject-meta">{detail.openSpec.entry.archiveDate ? `Archived ${detail.openSpec.entry.archiveDate}` : detail.openSpec.entry.kind} · {detail.openSpec.entry.path}</p>
                 <div className="metaproject-document-actions">
-                  <button className="btn btn-sm" onClick={() => onGraph(detail.openSpec!.entry.id, detail.node ?? detail.openSpec!.entry)}><Icon name="branch" size={14} />View in Graph</button>
-                  {links.map(link => <button className="btn btn-sm" key={link.href} onClick={() => void (link.pullRequest ? openPullRequest : openExternal)(link.href).catch(cause => setError(errMessage(cause)))}>{link.label}<Icon name="external" size={14} /></button>)}
+                  <Button size="sm" onClick={() => onGraph(detail.openSpec!.entry.id, detail.node ?? detail.openSpec!.entry)}><Icon name="branch" size={14} />View in Graph</Button>
+                  {links.map(link => <Button size="sm" key={link.href} onClick={() => void (link.pullRequest ? openPullRequest : openExternal)(link.href).catch(cause => setError(errMessage(cause)))}>{link.label}<Icon name="external" size={14} /></Button>)}
                 </div>
               </header>
               {detail.relationships?.length ? (
                 <section className="metaproject-document-links"><h3>Related documents</h3>
                   {detail.relationships.map(({ node, edge }, index) => (
                     <div className="metaproject-related-document" key={`${node.id}-${edge.kind}-${index}`}>
-                      <button className="btn btn-sm" onClick={() => {
+                      <Button size="sm" onClick={() => {
                         if (node.kind === "spec" || node.kind === "change" || node.kind === "archive") {
                           openEntry({ id: node.id, collection: node.kind });
                         } else if (onNavigate) onNavigate(node);
                         else onGraph(node.id, node);
-                      }}>{relatedLabel(node, edge.kind)}</button>
+                      }}>{relatedLabel(node, edge.kind)}</Button>
                       {edge.provenance?.length ? <details><summary>Source</summary>
                         {edge.provenance.map(item => <p className="metaproject-meta" key={`${item.path}-${item.index ?? ""}`}>{item.path}{item.index === undefined ? "" : ` (link ${item.index})`} · {item.digest}</p>)}
                       </details> : null}
@@ -353,10 +354,10 @@ export function OpenSpecView({ cwd, active = true, query, collection: controlled
               ) : null}
               {detail.openSpec.artifacts.length > 1 && <div className="metaproject-artifacts" aria-label="OpenSpec documents">
                 {detail.openSpec.artifacts.map(source => (
-                  <button className="btn btn-sm" key={source.path} title={source.path} aria-pressed={source.path === artifact?.source.path}
+                  <Button size="sm" key={source.path} title={source.path} aria-pressed={source.path === artifact?.source.path}
                     onClick={() => choose({ id: detail.openSpec!.entry.id, collection, artifact: source.path, digest: source.digest })}>
                     {source.path.split("/").at(-1) === "spec.md" && entry?.kind !== "spec" ? `Requirements · ${source.path.split("/").at(-2)}` : artifactLabel(source.path)}
-                  </button>
+                  </Button>
                 ))}
               </div>}
               {artifact && (
@@ -412,7 +413,7 @@ export function OpenSpecView({ cwd, active = true, query, collection: controlled
                   {history.entries.length ? history.entries.map(item => (
                     <button className="metaproject-row" key={item.entry.id} onClick={() => openEntry({ id: item.entry.id, collection: "archive", artifact: item.source.path, digest: item.source.digest })}>{item.entry.title} · {item.source.path}</button>
                   )) : <p>No archived changes.</p>}
-                  {history.nextCursor && <button className="btn btn-sm" disabled={loadingHistory} onClick={() => void moreHistory()}>{loadingHistory ? "Loading…" : "Load more history"}</button>}
+                  {history.nextCursor && <Button size="sm" disabled={loadingHistory} onClick={() => void moreHistory()}>{loadingHistory ? "Loading…" : "Load more history"}</Button>}
                 </section>
               )}
             </article>

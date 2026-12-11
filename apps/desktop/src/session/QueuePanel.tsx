@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useLayoutEffect, useRef } from "react";
 import { Icon } from "../components/Icon";
 import type { QueueEdit, QueuedPrompt } from "./reducer";
@@ -28,7 +29,7 @@ export function QueuePanel({ queue, busy, paused = false, onResume, onForce, onE
         <span className="queue-panel-help">
           {paused ? "Resume to send in order, or choose Send now to send a message first." : queue.some(q => q.editDraft !== undefined) ? "An edited message waits here until you save or cancel." : busy ? "Sent in order when the turn ends. Send now stops the turn and sends that message." : "Sent in order."}
         </span>
-        {paused && <button type="button" className="btn btn-sm" onClick={onResume}>Resume queue</button>}
+        {paused && <Button type="button" size="sm" onClick={onResume}>Resume queue</Button>}
       </header>
       <ol className="queue-panel-list">
         {queue.map((item, index) => (
@@ -62,26 +63,26 @@ function QueueRow({ item, index, busy, onEdit, onForce, onRemove }: Omit<Props, 
               }
             }} />
           <span className="queue-row-actions">
-            <button type="button" className="btn btn-sm" onClick={() => onEdit(item.id, "cancel")}>Cancel</button>
-            <button type="submit" className="btn btn-sm btn-primary" disabled={!item.editDraft.trim()}>Save</button>
+            <Button type="button" size="sm" onClick={() => onEdit(item.id, "cancel")}>Cancel</Button>
+            <Button type="submit" size="sm" variant="primary" disabled={!item.editDraft.trim()}>Save</Button>
           </span>
         </form>
       ) : (
         <>
           <span className="queue-row-text" title={item.text} dir="auto">{item.text}</span>
           <span className="queue-row-actions">
-            <button className="btn btn-sm" onClick={() => onForce(index)} aria-label={`Send queued message ${n} now`}
+            <Button size="sm" onClick={() => onForce(index)} aria-label={`Send queued message ${n} now`}
               title={busy ? "Stop the current turn and send this message" : "Send this message next"}>
               <Icon name="arrowUp" size={12} />Send now
-            </button>
+            </Button>
             {!item.issueLaunchId && !item.resumeIssueQuestions ? (
-              <button ref={editButton} className="btn btn-sm" onClick={() => onEdit(item.id, "begin")} aria-label={`Edit queued message ${n}`}>
+              <Button ref={editButton} size="sm" onClick={() => onEdit(item.id, "begin")} aria-label={`Edit queued message ${n}`}>
                 <Icon name="pencil" size={12} />Edit
-              </button>
+              </Button>
             ) : null}
-            <button className="icon-btn icon-btn-sm" onClick={() => onRemove(index)} aria-label={`Delete queued message ${n}`} title="Delete">
+            <IconButton size="sm" onClick={() => onRemove(index)} label={`Delete queued message ${n}`} title="Delete">
               <Icon name="x" size={12} />
-            </button>
+            </IconButton>
           </span>
         </>
       )}

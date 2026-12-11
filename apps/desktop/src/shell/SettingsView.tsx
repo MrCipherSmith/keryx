@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { desktopVersion, hostKind, pickFile, settingsGet, settingsSet, type BrowserEngineSetting, type KeryxSource, type Settings } from "../platform/commands";
 import { setPrefs, useAppearanceMode, usePrefs, MOD, PALETTES, type PaletteId, type Prefs } from "../lib/prefs";
@@ -205,9 +206,9 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
       <header className="settings-head">
         <h1>Settings</h1>
         {onBack ? (
-          <button ref={closeButton} className="icon-btn" onClick={onBack} aria-label="Close Settings" title="Close Settings">
+          <IconButton ref={closeButton} onClick={onBack} label="Close Settings" title="Close Settings">
             <Icon name="x" size={17} />
-          </button>
+          </IconButton>
         ) : null}
       </header>
       <div className="settings-layout">
@@ -467,23 +468,21 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
                           onChange={(e) => update({ customPath: e.target.value })}
                         />
                       </label>
-                      <button
-                        className="btn"
-                        onClick={() =>
+                      <Button onClick={() =>
                           void pickFile("Choose a keryx executable").then((p) => {
                             if (p) update({ customPath: p });
                           })
                         }
-                      >
+>
                         Browse…
-                      </button>
+                      </Button>
                     </div>
                   ) : null}
                   <div className="settings-actions">
                     {error ? <span className="field-error">{error}</span> : null}
-                    <button className="btn btn-primary" onClick={() => void save()} disabled={!dirty || saving || (settings.keryxSource === "custom" && !settings.customPath?.trim())}>
+                    <Button variant="primary" onClick={() => void save()} disabled={!dirty || saving || (settings.keryxSource === "custom" && !settings.customPath?.trim())}>
                       {saving ? <Spinner /> : null} Save
-                    </button>
+                    </Button>
                   </div>
                 </>
               )}

@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { ExternalBadge } from "./ExternalBadge";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TASKS_KILL, TASKS_OUTPUT, isRunning, supportsTasks, type TaskInfo, type TaskOutputResult } from "../acp/providers";
@@ -127,9 +128,9 @@ function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessi
   if (current) {
     return (
       <>
-        <button ref={back} className="btn btn-sm btn-ghost providers-back" onClick={() => onSelect(null)}>
+        <Button ref={back} size="sm" variant="ghost" className="providers-back" onClick={() => onSelect(null)}>
           <Icon name="chevronRight" size={12} className="flip" /> All subagents
-        </button>
+        </Button>
         <SubagentDetail agent={current} live={{ sessionId, api }} />
       </>
     );
@@ -216,9 +217,9 @@ function OpenTerminal({ runId }: { runId: string }) {
   useEffect(() => onDelegateChange(() => tick((n) => n + 1)), []);
   if (!isDelegateRunOpen(runId)) return null;
   return (
-    <button className="btn btn-sm" data-open-terminal={runId} onClick={() => void focusDelegateRun(runId)}>
+    <Button size="sm" data-open-terminal={runId} onClick={() => void focusDelegateRun(runId)}>
       <Icon name="terminal" size={13} /> Open terminal
-    </button>
+    </Button>
   );
 }
 
@@ -294,14 +295,12 @@ function TasksTab({ sessionId, tasks, api, onRefresh, pollMs }: { sessionId: str
   if (current) {
     return (
       <>
-        <button className="btn btn-sm btn-ghost providers-back" onClick={() => setSelected(null)}>
+        <Button size="sm" variant="ghost" className="providers-back" onClick={() => setSelected(null)}>
           <Icon name="chevronRight" size={12} className="flip" /> All tasks
-        </button>
+        </Button>
         <TaskHeader task={current} now={now} />
         <div className="task-actions">
-          <button
-            className="btn btn-sm"
-            data-open-task-terminal={current.id}
+          <Button size="sm" data-open-task-terminal={current.id}
             onClick={() =>
               openStreamTab({
                 key: `task:${sessionId}:${current.id}`,
@@ -311,13 +310,13 @@ function TasksTab({ sessionId, tasks, api, onRefresh, pollMs }: { sessionId: str
               })
             }
             title="Follow this task's output in a terminal tab of the side panel"
-          >
+>
             <Icon name="terminal" size={13} /> Open in terminal
-          </button>
+          </Button>
           {isRunning(current) ? (
-            <button className="btn btn-sm" onClick={() => setKill(current)}>
+            <Button size="sm" onClick={() => setKill(current)}>
               Kill
-            </button>
+            </Button>
           ) : null}
         </div>
         {error ? <div className="field-error" role="alert">{error}</div> : null}
@@ -377,12 +376,12 @@ function KillDialog({ task, onCancel, onKill }: { task: TaskInfo; onCancel: () =
       onClose={onCancel}
       footer={
         <>
-          <button className="btn" onClick={onCancel}>
+          <Button onClick={onCancel}>
             Cancel
-          </button>
-          <button className="btn btn-primary" onClick={onKill}>
+          </Button>
+          <Button variant="primary" onClick={onKill}>
             Kill
-          </button>
+          </Button>
         </>
       }
     >

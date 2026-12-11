@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
@@ -97,9 +98,9 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, api =
     <div className="changes-panel">
       <div className="changes-head">
         <span className="grow">{files ? (files.length === 0 ? "No changes" : `${files.length} changed file${files.length === 1 ? "" : "s"}`) : "Changes"}</span>
-        <button type="button" className="icon-btn icon-btn-sm" onClick={() => void refresh()} aria-label="Refresh changes" title="Refresh">
+        <IconButton type="button" size="sm" onClick={() => void refresh()} label="Refresh changes" title="Refresh">
           <Icon name="refresh" size={13} />
-        </button>
+        </IconButton>
       </div>
       {list.state === "loading" ? <div className="changes-note" role="status"><Spinner size={14} /> Reading changes…</div> : null}
       {list.state === "error" ? <div className="changes-note changes-error" role="alert">{list.message}</div> : null}
@@ -111,9 +112,9 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, api =
             ))}
           </ul>
           {files.length > showFiles ? (
-            <button type="button" className="btn btn-sm changes-more" onClick={() => setShowFiles((n) => n + FILE_CAP)}>
+            <Button type="button" size="sm" className="changes-more" onClick={() => setShowFiles((n) => n + FILE_CAP)}>
               Show {Math.min(FILE_CAP, files.length - showFiles)} more
-            </button>
+            </Button>
           ) : null}
           {list.state === "ready" && list.value.truncated ? (
             <div className="changes-note" role="status">Only the first {files.length} changed files are listed.</div>
@@ -252,8 +253,8 @@ function DiffBody({ diff, canComment, onComment }: { diff: FileDiff; canComment:
                   />
                 </label>
                 <div className="changes-comment-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => setSel(null)}>Cancel</button>
-                  <button type="submit" className="btn btn-sm btn-primary" disabled={!text.trim()}>Add comment</button>
+                  <Button type="button" size="sm" onClick={() => setSel(null)}>Cancel</Button>
+                  <Button type="submit" size="sm" variant="primary" disabled={!text.trim()}>Add comment</Button>
                 </div>
               </form>
             ) : null}
@@ -261,9 +262,9 @@ function DiffBody({ diff, canComment, onComment }: { diff: FileDiff; canComment:
         ))}
       </div>
       {lines.length > shown ? (
-        <button type="button" className="btn btn-sm changes-more" onClick={() => setShown((n) => n + LINE_CAP)}>
+        <Button type="button" size="sm" className="changes-more" onClick={() => setShown((n) => n + LINE_CAP)}>
           Show {Math.min(LINE_CAP, lines.length - shown)} more lines
-        </button>
+        </Button>
       ) : null}
     </>
   );

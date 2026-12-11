@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -58,23 +59,21 @@ export function DelegateResultCard({ item }: { item: DelegateResultItem }) {
       </div>
       <footer className="delegate-result-actions">
         {truncated ? (
-          <button type="button" className="btn btn-sm btn-ghost" data-delegate-toggle aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          <Button type="button" size="sm" variant="ghost" data-delegate-toggle aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
             {expanded ? "Show less" : "Show all"}
-          </button>
+          </Button>
         ) : null}
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          data-delegate-open
+        <Button
+          type="button" size="sm" variant="ghost" data-delegate-open
           disabled={!open}
           title={open ? "Show the run's terminal tab" : "The terminal tab is closed"}
           onClick={() => void focusDelegateRun(item.runId)}
-        >
+>
           Open terminal
-        </button>
-        <button type="button" className="btn btn-sm btn-ghost" data-delegate-copy onClick={copy}>
+        </Button>
+        <Button type="button" size="sm" variant="ghost" data-delegate-copy onClick={copy}>
           {copied ? "Copied" : "Copy"}
-        </button>
+        </Button>
       </footer>
     </section>
   );

@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { busyDelay, isBusy } from "../lib/busy";
 import { schedulePreview } from "../lib/previewQueue";
 import { useEffect, useRef, useState } from "react";
@@ -91,7 +92,7 @@ export function AttachmentImage({ path, alt, eager = false, load = localImage }:
       {src && !failed ? (
         <img className="sent-image" src={src} alt={alt} onLoad={(e) => { height.current = e.currentTarget.offsetHeight; }} onError={() => { resolved.delete(path); setFailed(true); }} />
       ) : (
-        <span className="sent-image-label" style={failed ? undefined : { display: "inline-block", minHeight: height.current ?? 96 }}>{failed ? (busyGaveUp ? "Could not load the image (busy)" : "Image no longer available") : "Loading image…"} · {basename(path)}{failed && busyGaveUp ? <> <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRetry((n) => n + 1)}>Retry</button></> : null}</span>
+        <span className="sent-image-label" style={failed ? undefined : { display: "inline-block", minHeight: height.current ?? 96 }}>{failed ? (busyGaveUp ? "Could not load the image (busy)" : "Image no longer available") : "Loading image…"} · {basename(path)}{failed && busyGaveUp ? <> <Button type="button" size="sm" variant="ghost" onClick={() => setRetry((n) => n + 1)}>Retry</Button></> : null}</span>
       )}
     </span>
   );

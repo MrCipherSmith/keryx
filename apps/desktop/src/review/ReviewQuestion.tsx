@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useState } from "react";
 import type { DeskQuestion } from "../../../../src/review/desk-run-types";
 
@@ -11,14 +12,13 @@ export function ReviewQuestion({ question, working, onAnswer, initialText = "", 
   return <fieldset className="review-question" disabled={working}>
     <legend>{legend}</legend>
     <p>{question.question}</p>
-    {question.options.map(option => <button key={option.id} type="button" className="btn review-answer-option"
-      onClick={() => onAnswer(option.id)}>
+    {question.options.map(option => <Button key={option.id} type="button" className="review-answer-option" onClick={() => onAnswer(option.id)}>
       <span>{option.label}{option.recommended && " (recommended)"}</span>
       {option.description && <small>{option.description}</small>}
-    </button>)}
+    </Button>)}
     {question.allowFreeform && <form onSubmit={e => { e.preventDefault(); if (canReply) onAnswer(text.trim()); }}>
       <label>Your reply<textarea maxLength={2000} value={text} onChange={e => setText(e.target.value)} rows={2} /></label>
-      <button type="submit" className="btn btn-primary btn-sm" disabled={!canReply}>Send reply</button>
+      <Button type="submit" variant="primary" size="sm" disabled={!canReply}>Send reply</Button>
     </form>}
   </fieldset>;
 }

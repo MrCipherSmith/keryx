@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../components/Toasts";
@@ -659,10 +660,10 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
         <input ref={search} type="search" aria-label="Search pull requests" placeholder="Search by title or #number"
           value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
-      <button className="btn btn-sm" disabled={!filterKey.current} onClick={() => setFiltering(true)} aria-haspopup="dialog"
+      <Button size="sm" disabled={!filterKey.current} onClick={() => setFiltering(true)} aria-haspopup="dialog"
         aria-label={"Filters" + (active.length ? " (" + active.length + ")" : "")} title={"Filters" + (active.length ? " (" + active.length + ")" : "")}>
         <Icon name="checklist" size={14} /> <span className="toolbar-label">Filters</span>{active.length > 0 && <span className="filter-count">({active.length})</span>}
-      </button>
+      </Button>
       <div className="grow" />
       {!viewOnly && <ReviewWatcher key={JSON.stringify(watcherTarget)} cwd={cwd} target={watcherTarget} command={watcherCommand} active={tabActive} onPollCompleted={watcherPolled} onWatchingChange={setWatchingTarget} onAccessLost={accessLost} />}
       <div className="segmented" role="group" aria-label="Review view">
@@ -670,9 +671,9 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
           aria-label={mode === "board" ? "Board" : "List"} title={mode === "board" ? "Board" : "List"}
           onClick={() => setView(mode)}><Icon name={mode} size={14} /> <span className="toolbar-label">{mode === "board" ? "Board" : "List"}</span></button>)}
       </div>
-      <button className="btn btn-sm" disabled={loading} onClick={refresh} aria-label="Refresh pull requests" title="Refresh pull requests">
+      <Button size="sm" disabled={loading} onClick={refresh} aria-label="Refresh pull requests" title="Refresh pull requests">
         {loading ? <Spinner /> : <Icon name="refresh" size={15} />} <span className="toolbar-label">Refresh</span>
-      </button>
+      </Button>
     </div>
     {(snapshot || repo || (needRepositories && alternatives.length > 0) || active.length > 0) && <div className="review-context">
       {snapshot && <>
@@ -682,8 +683,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
           : <strong>{snapshot.repo}</strong>}
         <span>Signed in as {snapshot.viewer}</span>
         <div className="review-quick-filters" role="group" aria-label="Quick filters">
-          {(Object.keys(QUICK_FILTERS) as QuickFilter[]).map(quick => <button key={quick} type="button" className="btn btn-sm"
-            aria-pressed={!!filters[quick]} disabled={!filterKey.current} onClick={() => toggleQuick(quick)}>{QUICK_FILTERS[quick]}</button>)}
+          {(Object.keys(QUICK_FILTERS) as QuickFilter[]).map(quick => <Button key={quick} type="button" size="sm" aria-pressed={!!filters[quick]} disabled={!filterKey.current} onClick={() => toggleQuick(quick)}>{QUICK_FILTERS[quick]}</Button>)}
         </div>
         {view === "board" && <label className="review-grouping">Group by
           <select className="select-compact" value={grouping} onChange={(e) => chooseGrouping(e.target.value === "role" ? "role" : "status")}>
@@ -692,10 +692,10 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
         </label>}
         <span className="grow" />
         <span>{error ? "Last available snapshot" : warningKey ? "Partial snapshot" : "Synced"} <time dateTime={snapshot.fetchedAt}>{absoluteTime(snapshot.fetchedAt)}</time></span>
-        {warningKey && <button ref={warningToggle} className="icon-btn" aria-label="Sync details" title="Sync details"
+        {warningKey && <IconButton ref={warningToggle} label="Sync details" title="Sync details"
           aria-expanded={showWarning} aria-controls={warningId} onClick={() => setDismissedWarning(showWarning ? warningKey : "")}>
           <Icon name="info" size={15} />
-        </button>}
+        </IconButton>}
       </>}
       {needRepositories && alternatives.length > 0 && <select className="select-compact" aria-label="Base repository"
         value={repo ?? ""} onChange={(e) => selectRepo(e.target.value)}>
@@ -704,35 +704,35 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
       </select>}
       {!snapshot && repo && <><strong>{repo}</strong><button className="link-btn" onClick={() => selectRepo()}>Use default repository</button></>}
       {active.length > 0 && <div className="review-active-filters">
-        <button className="icon-btn" aria-label="Clear filters" title="Clear filters" onClick={() => applyFilters(EMPTY_FILTERS)}>
+        <IconButton label="Clear filters" title="Clear filters" onClick={() => applyFilters(EMPTY_FILTERS)}>
           <Icon name="clearFilters" size={16} />
-        </button>
+        </IconButton>
         {active.map((label) => <span key={label}>{label}</span>)}
       </div>}
     </div>}
     {error && <div className="inline-banner tone-warn" role="alert">
       <Icon name="alert" size={15} /><span>{displayReason(error)}</span>
-      <button className="btn btn-sm" onClick={refresh}>Try again</button>
+      <Button size="sm" onClick={refresh}>Try again</Button>
     </div>}
     {focusNotice && <div className="inline-banner tone-warn review-focus-notice" role="status">
       <Icon name="alert" size={15} /><span>{focusNotice}</span>
-      <button className="icon-btn" aria-label="Dismiss notice" title="Dismiss notice" onClick={() => { setFocusNotice(""); search.current?.focus(); }}>
+      <IconButton label="Dismiss notice" title="Dismiss notice" onClick={() => { setFocusNotice(""); search.current?.focus(); }}>
         <Icon name="x" size={15} />
-      </button>
+      </IconButton>
     </div>}
     {showWarning && snapshot && <div id={warningId} className="inline-banner tone-warn" role="status">
       <Icon name="alert" size={15} /><div><strong>Partial sync</strong>{snapshot.warnings.map((w) => <div key={w}>{w}</div>)}</div>
-      <button className="icon-btn review-dismiss-warning" aria-label="Hide sync details" title="Hide sync details"
+      <IconButton className="review-dismiss-warning" label="Hide sync details" title="Hide sync details"
         onClick={() => { setDismissedWarning(warningKey); warningToggle.current?.focus(); }}>
         <Icon name="x" size={15} />
-      </button>
+      </IconButton>
     </div>}
     {!snapshot && loading && <div className="review-loading" role="status"><Spinner /> Loading pull requests…</div>}
     {tabActive && snapshot && (visible.length ? <ReviewResults view={view} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} onOpen={openDetails} onReview={openReview} work={work}
         {...(watcherTarget && { onSubscribe: subscribe, subscriptions })} /> :
       <EmptyState icon={q || active.length ? "search" : "pr"}
         title={q || active.length ? "No matching pull requests" : snapshot.warnings.length ? "No pull requests in the available data" : "No open pull requests"}
-        actions={q || active.length ? <button className="btn" onClick={reset}>Reset search and filters</button> : undefined}>
+        actions={q || active.length ? <Button onClick={reset}>Reset search and filters</Button> : undefined}>
         {q || active.length ? "Try another title, number, or filter." : undefined}
       </EmptyState>)}
     </section>

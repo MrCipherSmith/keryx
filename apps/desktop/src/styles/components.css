@@ -41,6 +41,28 @@
 .icon-btn:active:not(:disabled) { background: var(--bg-active); }
 .icon-btn:disabled { opacity: 0.4; }
 .icon-btn-sm { width: 22px; height: 22px; }
+
+/* The round icon button (components/RoundButton.tsx). Its box is fixed here and nowhere else: no rule
+   outside this block sets its size, padding, border or radius, so every round button is the same circle
+   whatever glyph it holds. A tone is a data attribute, not a class, so it cannot meet `.tone-*`. */
+.round-btn {
+  display: inline-grid; place-items: center; box-sizing: border-box; width: 30px; height: 30px; flex: none; padding: 0; overflow: hidden;
+  color: var(--fg-muted); background: transparent; border: 1px solid transparent; border-radius: 50%; cursor: default;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+.round-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+.round-btn:active:not(:disabled) { background: var(--bg-active); }
+.round-btn:disabled { opacity: 0.4; }
+.round-btn[data-tone="outline"] { border-color: var(--border); }
+/* On: a pressed toggle, or the button whose menu is open. It keeps this look under the pointer. */
+.round-btn[aria-pressed="true"], .round-btn[aria-pressed="true"]:hover:not(:disabled),
+.round-btn[aria-expanded="true"], .round-btn[aria-expanded="true"]:hover:not(:disabled) { background: var(--bg-selected); color: var(--accent-text); }
+.round-btn[data-tone="accent"] { background: var(--accent); color: var(--accent-fg); }
+.round-btn[data-tone="accent"]:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-fg); }
+.round-btn[data-tone="inverse"], .round-btn[data-tone="inverse"][aria-pressed="true"] { background: var(--fg); color: var(--bg-surface); }
+.round-btn[data-tone="inverse"]:hover:not(:disabled) { background: var(--fg-muted); color: var(--bg-surface); }
+.round-btn[data-tone="danger"], .round-btn[data-tone="danger"][aria-pressed="true"],
+.round-btn[data-tone="danger"]:hover:not(:disabled) { background: var(--danger); color: var(--bg-surface); }
 .link-btn {
   font: inherit; color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer;
   text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px;

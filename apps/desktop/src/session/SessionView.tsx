@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lookupWithRetry } from "../lib/repoLookup";
 import { BrandMark } from "../components/BrandMark";
@@ -382,22 +383,20 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       <section className="session-main" aria-label={host ? "Remote conversation" : "Conversation"}>
         {sessionControls && createPortal(<>
           {!sidebarOpen ? (
-            <button
-              className="icon-btn titlebar-toggle"
-              onClick={() => (narrow ? setNarrowSidebar(true) : (setFloating(null), setPrefs({ sessionSidebar: true })))}
+            <IconButton className="titlebar-toggle" onClick={() => (narrow ? setNarrowSidebar(true) : (setFloating(null), setPrefs({ sessionSidebar: true })))}
               ref={showSessions}
-              aria-label="Show sessions"
+              label="Show sessions"
               title="Show sessions"
-            >
+>
               <Icon name="list" size={15} />
-            </button>
+            </IconButton>
           ) : null}
           {visible && !host && isTauri() && ready ? (
-            <button className="icon-btn titlebar-toggle" aria-label="Telegram session"
+            <IconButton className="titlebar-toggle" label="Telegram session"
               title={state.telegram?.state === "active" ? "Telegram session connected" : "Telegram session"}
               onClick={() => setTelegramDialog(state.sessionId)}>
               <Icon name="telegram" size={15} />
-            </button>
+            </IconButton>
           ) : null}
         </>, sessionControls)}
         {visible && ready && telegramDialog !== null && telegramDialog === state.sessionId && (
@@ -412,9 +411,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
               <div key={b.id} className={`inline-banner tone-${b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"}`}>
                 <Icon name={b.level === "info" ? "info" : "alert"} size={14} />
                 <span>{b.text}</span>
-                <button className="icon-btn icon-btn-sm" onClick={() => s.dismissBanner(b.id)} aria-label="Dismiss" title="Dismiss">
+                <IconButton size="sm" onClick={() => s.dismissBanner(b.id)} label="Dismiss" title="Dismiss">
                   <Icon name="x" size={12} />
-                </button>
+                </IconButton>
               </div>
             ))}
           </div>
@@ -433,7 +432,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             <div className="inline-banner tone-warn" role="status">
               <Icon name="alert" size={14} />
               <span>Flow preparation stopped before it was ready. Continue from the saved work and review any new permission requests.</span>
-              <button className="btn btn-sm btn-primary" onClick={() => state.sessionId && s.resumeIssuePreparation(state.sessionId)}>Resume preparation</button>
+              <Button size="sm" variant="primary" onClick={() => state.sessionId && s.resumeIssuePreparation(state.sessionId)}>Resume preparation</Button>
             </div>
           </div>
         ) : null}
@@ -442,9 +441,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             <div className="inline-banner tone-neutral">
               <Icon name="info" size={14} />
               <span>{lostText(state.lostReason)}. What you see is its last state.</span>
-              <button className="btn btn-sm btn-primary" onClick={s.reopen}>
+              <Button size="sm" variant="primary" onClick={s.reopen}>
                 <Icon name="refresh" size={13} /> Reopen
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -460,10 +459,10 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
                     : "This keryx closes a session whenever another one opens, so the app cannot use it."}{" "}
                 {host ? `Update Keryx on ${host}, then reconnect.` : "Choose another keryx to continue."}
               </span>
-              {!host && <button className="btn btn-sm" onClick={onGoSettings}>Choose keryx</button>}
-              <button className="btn btn-sm btn-primary" onClick={s.restart}>
+              {!host && <Button size="sm" onClick={onGoSettings}>Choose keryx</Button>}
+              <Button size="sm" variant="primary" onClick={s.restart}>
                 <Icon name="refresh" size={13} /> Restart
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -550,12 +549,12 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           onClose={() => answer(false)}
           footer={
             <>
-              <button className="btn" onClick={() => answer(false)}>
+              <Button onClick={() => answer(false)}>
                 Cancel
-              </button>
-              <button className="btn btn-primary" data-autofocus onClick={() => answer(true)}>
+              </Button>
+              <Button variant="primary" data-autofocus onClick={() => answer(true)}>
                 {ask.label}
-              </button>
+              </Button>
             </>
           }
         >
@@ -600,13 +599,13 @@ function ExitBanner({ host, exit, onRestart }: { host?: string; exit: { code: nu
             {exit?.code != null ? <> with exit code {exit.code}</> : null}. Your sessions are saved.
           </span>
           {tail ? (
-            <button className="btn btn-sm btn-ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
               {open ? "Hide output" : "Show output"}
-            </button>
+            </Button>
           ) : null}
-          <button className="btn btn-sm btn-primary" onClick={onRestart}>
+          <Button size="sm" variant="primary" onClick={onRestart}>
             <Icon name="refresh" size={13} /> {host ? "Reconnect" : "Restart"}
-          </button>
+          </Button>
         </div>
         {open && tail ? <pre className="exit-tail">{tail.split("\n").slice(-30).join("\n")}</pre> : null}
       </div>

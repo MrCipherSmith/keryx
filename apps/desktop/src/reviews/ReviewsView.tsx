@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import type { DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import { reviewNeedsViewer, type ReviewState, type ReviewSummary, type ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -353,10 +354,10 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
           <option value="">Any source</option>
           {(Object.keys(SOURCE_LABEL) as Array<keyof typeof SOURCE_LABEL>).map(source => <option key={source} value={source}>{SOURCE_LABEL[source]}</option>)}
         </select>
-        <button className="btn btn-sm" aria-pressed={showClosed} disabled={!snapshot || filters.state === "closed"} onClick={() => setIncludeClosed(value => !value)}
+        <Button size="sm" aria-pressed={showClosed} disabled={!snapshot || filters.state === "closed"} onClick={() => setIncludeClosed(value => !value)}
           aria-label="Show closed" title={filters.state === "closed" ? "The Closed filter includes closed reviews" : `Show closed${closedCount ? ` (${closedCount})` : ""}`}>
           <Icon name="archive" size={14} /> <span className="toolbar-label">Show closed</span>
-        </button>
+        </Button>
         <div className="grow" />
         {active && rulesTarget && <ProjectReviewRules key={"rules-" + JSON.stringify(rulesTarget)} cwd={cwd} target={rulesTarget} command={rulesCommand} onAccessLost={accessLost} />}
         <div className="segmented" role="group" aria-label="Reviews view">
@@ -364,9 +365,9 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
             aria-label={mode === "board" ? "Board" : "List"} title={mode === "board" ? "Board" : "List"}
             onClick={() => setView(mode)}><Icon name={mode} size={14} /> <span className="toolbar-label">{mode === "board" ? "Board" : "List"}</span></button>)}
         </div>
-        <button className="btn btn-sm" disabled={read.loading} onClick={refresh} aria-label="Refresh reviews" title="Refresh reviews">
+        <Button size="sm" disabled={read.loading} onClick={refresh} aria-label="Refresh reviews" title="Refresh reviews">
           {read.loading ? <Spinner /> : <Icon name="refresh" size={15} />} <span className="toolbar-label">Refresh</span>
-        </button>
+        </Button>
       </div>
       {snapshot && <div className="review-context">
         <Icon name="branch" size={14} />
@@ -379,7 +380,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
       </div>}
       {read.error && <div className="inline-banner tone-warn" role="alert">
         <Icon name="alert" size={15} /><span>{snapshot ? "Last available list. " : ""}{plainError(read.error)}</span>
-        <button className="btn btn-sm" onClick={refresh}>Try again</button>
+        <Button size="sm" onClick={refresh}>Try again</Button>
       </div>}
       {snapshot && snapshot.warnings.length > 0 && <div className="inline-banner tone-warn" role="status">
         <Icon name="alert" size={15} /><div>{snapshot.warnings.map(warning => <div key={warning}>{warning}</div>)}</div>
@@ -389,9 +390,9 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
       {active && snapshot && (visible.length ? <ReviewList view={view} reviews={visible} showClosed={showClosed} selectedId={review?.id} onOpen={openReview} onDetails={onOpenOriginSession ? openDetails : undefined} />
         : <EmptyState icon={narrowed ? "search" : "checklist"}
           title={narrowed ? "No matching reviews" : snapshot.reviews.length ? "No open reviews" : "No Keryx reviews yet"}
-          actions={narrowed ? <button className="btn" onClick={resetFilters}>Reset search and filters</button>
-            : !snapshot.reviews.length ? onChoosePullRequest && <button className="btn" onClick={onChoosePullRequest}>Choose a pull request</button>
-              : closedCount && !showClosed ? <button className="btn" onClick={() => setIncludeClosed(true)}>Show closed</button> : undefined}>
+          actions={narrowed ? <Button onClick={resetFilters}>Reset search and filters</Button>
+            : !snapshot.reviews.length ? onChoosePullRequest && <Button onClick={onChoosePullRequest}>Choose a pull request</Button>
+              : closedCount && !showClosed ? <Button onClick={() => setIncludeClosed(true)}>Show closed</Button> : undefined}>
           {narrowed ? "Try another title, number, or filter." : snapshot.reviews.length ? undefined : "Start a review from a pull request; its rounds appear here."}
         </EmptyState>)}
     </section>
@@ -422,8 +423,7 @@ interface ReviewListActions {
 }
 
 function ReviewDetailsAction({ review, onDetails }: Pick<ReviewListActions, "onDetails"> & { review: ReviewSummary }) {
-  return review.sessionId && onDetails ? <button type="button" className="btn btn-sm"
-    aria-label={`Review details for #${review.number}`} onClick={() => onDetails(review.id)}>Details</button> : null;
+  return review.sessionId && onDetails ? <Button type="button" size="sm" aria-label={`Review details for #${review.number}`} onClick={() => onDetails(review.id)}>Details</Button> : null;
 }
 
 function ReviewTile({ review, selected, onOpen, onDetails }: ReviewListActions & { review: ReviewSummary; selected: boolean }) {

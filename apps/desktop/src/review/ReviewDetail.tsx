@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
@@ -108,7 +109,7 @@ function Discussion({ data }: { data: ReviewDetailSnapshot }) {
       <DiscussionMarkdown body={data.description} />
     </section>}
     <div className="discussion-heading"><h3>Conversation</h3>
-      {unread.length > 0 && <button className="btn btn-sm" onClick={markRead}>Mark {unread.length} as read</button>}
+      {unread.length > 0 && <Button size="sm" onClick={markRead}>Mark {unread.length} as read</Button>}
     </div>
     {activity.length > 0 && <section className="discussion-conversation" aria-label="Conversation">{activity.map(({ item, label }) =>
       <Message key={item.id} item={item} label={label} read={visibleRead} />)}</section>}
@@ -243,20 +244,20 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
       <div className="sheet-head-row">
         <span className="flow-id">{repo} #{card.number}</span>
         <span className="grow" />
-        <button ref={closeButton} className="icon-btn" onClick={onClose} aria-label="Close details"><Icon name="x" size={16} /></button>
+        <IconButton ref={closeButton} onClick={onClose} label="Close details"><Icon name="x" size={16} /></IconButton>
       </div>
       <h2 className="sheet-title">{card.title}</h2>
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
-        {!viewOnly && (hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</button>
-          : card.state === "open" && <button className="btn btn-sm btn-primary" onClick={() => start(false)}
+        {!viewOnly && (hasReview && onOpenInReviews ? <Button size="sm" variant="primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</Button>
+          : card.state === "open" && <Button size="sm" variant="primary" onClick={() => start(false)}
             disabled={local.working || !local.loaded || action.open || launchBlocked || !!revisionChanged}>
             {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
-          </button>)}
+          </Button>)}
         <div className="review-action-row">
-          <button className="btn review-icon-action" type="button" disabled={busy} aria-label="Refresh details"
-            title="Refresh details" onClick={refreshDetails}><Icon name="refresh" /></button>
-          {onOpenSession && <button className="btn review-icon-action" type="button" aria-label="Open in Sessions"
-            title="Open in Sessions" onClick={onOpenSession}><Icon name="chat" /></button>}
+          <Button className="review-icon-action" type="button" disabled={busy} aria-label="Refresh details"
+            title="Refresh details" onClick={refreshDetails}><Icon name="refresh" /></Button>
+          {onOpenSession && <Button className="review-icon-action" type="button" aria-label="Open in Sessions"
+            title="Open in Sessions" onClick={onOpenSession}><Icon name="chat" /></Button>}
           <ReviewBrowserLink className="btn review-icon-action review-pr-link" url={card.url} label="Open pull request"><Icon name="external" /></ReviewBrowserLink>
         </div>
       </div>
@@ -289,7 +290,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
       onAuxClick={tab === "checks" || tab === "discussion" ? followLink : undefined} aria-busy={busy}>
       {revisionChanged && <div className="inline-banner tone-warn" role="status">
         <span>The PR revision changed. Refresh the board to load the latest range.</span>
-        {onRefreshBoard && <button className="btn btn-sm" onClick={onRefreshBoard}>Refresh board</button>}
+        {onRefreshBoard && <Button size="sm" onClick={onRefreshBoard}>Refresh board</Button>}
       </div>}
       {tab === "automation" ? <PullRequestAutomation cwd={cwd} target={rulesTarget} number={card.number} open={card.state === "open"} command={rulesCommand} onAccessLost={onAccessLost} /> : <>
       {busy && <Spinner label="Loading PR details" />}

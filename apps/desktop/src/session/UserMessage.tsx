@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { memo, useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
@@ -57,18 +58,18 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
             <textarea aria-label="Edit sent message" autoFocus rows={3} value={draft} onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.stopPropagation(); cancel(); } }} />
             <div className="user-msg-actions">
-              <button type="button" className="btn btn-sm" aria-label="Cancel editing" onClick={cancel}>Cancel</button>
-              <button type="submit" className="btn btn-sm btn-primary" disabled={!onEdit || (!draft.trim() && !hasContext)}>Send as new message</button>
+              <Button type="button" size="sm" aria-label="Cancel editing" onClick={cancel}>Cancel</Button>
+              <Button type="submit" size="sm" variant="primary" disabled={!onEdit || (!draft.trim() && !hasContext)}>Send as new message</Button>
             </div>
           </form>
         )}
       </div>
       {draft === null ? (
         <div className="user-msg-actions" role="group" aria-label="Message actions">
-          <button ref={editButton} type="button" className="icon-btn icon-btn-sm" aria-label="Edit message" aria-describedby={unavailable ? noteId : failed ? failedId : undefined} title={unavailable ? CANNOT_RESEND : "Edit and resend"}
-            disabled={!onEdit || unavailable} onClick={() => setDraft(text)}><Icon name="pencil" size={14} /></button>
-          <button type="button" className="icon-btn icon-btn-sm" aria-label="Copy message" title="Copy message"
-            onClick={() => void copy()}><Icon name="copy" size={14} /></button>
+          <IconButton ref={editButton} type="button" size="sm" label="Edit message" aria-describedby={unavailable ? noteId : failed ? failedId : undefined} title={unavailable ? CANNOT_RESEND : "Edit and resend"}
+            disabled={!onEdit || unavailable} onClick={() => setDraft(text)}><Icon name="pencil" size={14} /></IconButton>
+          <IconButton type="button" size="sm" label="Copy message" title="Copy message"
+            onClick={() => void copy()}><Icon name="copy" size={14} /></IconButton>
         </div>
       ) : null}
       {unavailable ? <div id={noteId} className="user-msg-note" role="note">{CANNOT_RESEND}: the saved history does not keep the original attachments. Send a new message with fresh attachments.</div> : null}
