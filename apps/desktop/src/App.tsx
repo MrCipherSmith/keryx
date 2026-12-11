@@ -1,3 +1,4 @@
+import { Button } from "./components/Button";
 import { reviewStateId } from "../../../src/review/review-state-id";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
@@ -178,12 +179,12 @@ function PathPrompt({ title, onDone }: { title: string; onDone: (v: string | nul
       onClose={() => onDone(null)}
       footer={
         <>
-          <button className="btn" onClick={() => onDone(null)}>
+          <Button onClick={() => onDone(null)}>
             Cancel
-          </button>
-          <button className="btn btn-primary" disabled={!value.trim()} onClick={() => onDone(value.trim())}>
+          </Button>
+          <Button variant="primary" disabled={!value.trim()} onClick={() => onDone(value.trim())}>
             Open
-          </button>
+          </Button>
         </>
       }
     >
@@ -1036,7 +1037,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           {reviewViewer ? <IssueOriginDetail key={JSON.stringify([reviewViewer, hostIssueOrigin])}
             cwd={cwd} login={reviewViewer} origin={hostIssueOrigin} close={() => setIssueOrigin(null)}
             onWork={(action, ref, origin) => issueWork.run({login: reviewViewer, action, ref, origin})} />
-            : <>{sshGitHubBlocked}<button className="btn" onClick={() => setIssueOrigin(null)}>Back to Issues</button></>}
+            : <>{sshGitHubBlocked}<Button onClick={() => setIssueOrigin(null)}>Back to Issues</Button></>}
         </div> : browseBlocked || <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd}
           preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
           request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
@@ -1053,7 +1054,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       <div className="view" hidden={view !== "reviews"}>
         {sshGitHubBlocked ?? (reviewDisconnected ? (
           <EmptyState title="GitHub is not connected" icon="checklist">
-            <button className="btn" onClick={openProjectSettings}>Choose an account</button>
+            <Button onClick={openProjectSettings}>Choose an account</Button>
           </EmptyState>
         ) : (githubAccount || githubAccountError) ? (
           <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
@@ -1069,7 +1070,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       <div className="view" hidden={view !== "review"}>
         {browseBlocked || (!localBrowsing && reviewDisconnected ? (
           <EmptyState title="GitHub is not connected" icon="pr">
-            <button className="btn" onClick={openProjectSettings}>Choose an account</button>
+            <Button onClick={openProjectSettings}>Choose an account</Button>
           </EmptyState>
         ) : (
           <ReviewBoard key={JSON.stringify([boardViewer, localGitHub])} expectedViewer={boardViewer} onIndicatorChange={updateReviewNotice} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews} onWatcherPoll={noteWatcherPoll} onIdentityChange={setBoardIdentity}
@@ -1118,8 +1119,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ) : null}
 
       {confirmClose && <Dialog title="Close this project?" onClose={() => setConfirmClose(false)} footer={<>
-        <button className="btn" data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</button>
-        <button className="btn btn-danger" onClick={() => void closeProject()}>Close project</button>
+        <Button data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</Button>
+        <Button variant="danger" onClick={() => void closeProject()}>Close project</Button>
       </>}>
         <p>Closing stops active work and clears queued messages. Draft text and line comments are saved for reopening. Reattach files, images and folders after reopening.</p>
       </Dialog>}

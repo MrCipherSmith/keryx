@@ -1,6 +1,7 @@
 // Settings for `keryx wiki enrich`: run mode, provider and model, group size, groups at a time, scope and
 // workers. The dialog only builds the argv (projectCommands.ts); the caller runs it in a terminal tab.
 
+import { Button } from "../components/Button";
 import { useEffect, useMemo, useState } from "react";
 import { Dialog } from "../components/ui";
 import { PROVIDERS_LIST, type ProviderInfo, type ProvidersListResult } from "../acp/providers";
@@ -78,33 +79,29 @@ export function WikiEnrichDialog({ listProviders, onRun, onClose, initial = DEFA
       footer={
         <>
           {waves ? (
-            <button
-              className="btn btn-ghost"
-              disabled={!built.ok}
+            <Button variant="ghost" disabled={!built.ok}
               title="Print the related groups and run nothing (--list)"
               onClick={() => {
                 const p = previewGroupsArgs(s);
                 if (p.ok) onRun(p.args, "wiki enrich groups");
               }}
-            >
+>
               Preview groups
-            </button>
+            </Button>
           ) : null}
           <span className="grow" />
-          <button className="btn" onClick={onClose}>
+          <Button onClick={onClose}>
             Cancel
-          </button>
-          <button
-            className="btn btn-primary"
-            disabled={!built.ok}
+          </Button>
+          <Button variant="primary" disabled={!built.ok}
             onClick={() => {
               if (!built.ok) return;
               onRun(built.args, "wiki enrich");
               onClose();
             }}
-          >
+>
             Run
-          </button>
+          </Button>
         </>
       }
     >

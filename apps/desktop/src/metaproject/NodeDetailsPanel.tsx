@@ -1,3 +1,5 @@
+import { Badge, Banner } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { MetaprojectDetail, MetaprojectDetailV2, MetaprojectNeighbors, MetaprojectNode } from "../../../../src/integrations/metaproject-explorer-contract";
 import { Icon } from "../components/Icon";
@@ -99,10 +101,10 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Problem({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return <div className="inline-banner tone-danger metaproject-details-problem" role="alert">
+  return <Banner tone="danger" className="metaproject-details-problem" role="alert">
     <span>{message}</span>
-    <button type="button" className="btn btn-sm" onClick={onRetry}>Retry</button>
-  </div>;
+    <Button type="button" size="sm" onClick={onRetry}>Retry</Button>
+  </Banner>;
 }
 
 function Loading({ children }: { children: string }) {
@@ -278,16 +280,16 @@ export function NodeDetailsPanel({
       {list.map((document, index) => <section className="metaproject-details-doc" key={document.id}>
         {document.id !== node.id && <h3>{document.title}</h3>}
         {(document.id !== node.id || document.status) && <p className="metaproject-details-meta">
-          {document.status && <span className="badge badge-neutral">{document.status}</span>}
+          {document.status && <Badge tone="neutral">{document.status}</Badge>}
           {document.id !== node.id && <span className="mono">{document.path}</span>}
         </p>}
         {document.suggested && <p className="metaproject-details-meta">Matching component page</p>}
         {preview?.id === document.id && preview.text && <p className="metaproject-details-preview">{preview.text}</p>}
         <div className="metaproject-details-actions">
-          <button
-            type="button" className={`btn btn-sm ${index === 0 ? "btn-primary" : "btn-ghost"}`}
+          <Button
+            type="button" size="sm" variant={index === 0 ? "primary" : "ghost"}
             onClick={() => onOpen(document)} aria-label={`Open ${document.title} in ${where}`} title={document.path}
-          ><Icon name="file" size={14} />Open in {where}</button>
+          ><Icon name="file" size={14} />Open in {where}</Button>
         </div>
       </section>)}
       {documentsPending && <Loading>Looking for linked documents…</Loading>}
@@ -296,12 +298,12 @@ export function NodeDetailsPanel({
         icon={wiki ? "list" : "checklist"}
         title={wiki ? "No Wiki page is linked to this node." : "No OpenSpec document is linked to this node."}
         actions={<>
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onFind(kind)}>
+          <Button type="button" size="sm" variant="primary" onClick={() => onFind(kind)}>
             <Icon name="search" size={14} />{wiki ? "Find a Wiki page" : "Find an OpenSpec document"}
-          </button>
-          {onDraft && <button type="button" className="btn btn-sm btn-ghost" disabled={drafting} onClick={() => void draft(kind)}>
+          </Button>
+          {onDraft && <Button type="button" size="sm" variant="ghost" disabled={drafting} onClick={() => void draft(kind)}>
             <Icon name="pencil" size={14} />{drafting ? "Opening session…" : wiki ? "Draft Wiki page" : "Draft OpenSpec change"}
-          </button>}
+          </Button>}
         </>}
       >
         <p>{wiki ? "Search the Wiki for a page that covers this path." : "Search OpenSpec for a spec or change that covers this path."}</p>
@@ -346,21 +348,21 @@ export function NodeDetailsPanel({
       <div className="metaproject-details-toprow">
         <NodeKindBadge kind={node.kind} icon />
         <span className="grow" />
-        <button ref={close} type="button" className="icon-btn" onClick={onClose} aria-label="Close graph node details" title="Close (Esc)"><Icon name="x" /></button>
+        <IconButton ref={close} type="button" onClick={onClose} label="Close graph node details" title="Close (Esc)"><Icon name="x" /></IconButton>
       </div>
       <h2>{node.title}</h2>
       <div className="metaproject-details-path">
         <code>{node.path}</code>
-        <button type="button" className="icon-btn" onClick={() => void copyPath()} aria-label="Copy path" title="Copy path">
+        <IconButton type="button" onClick={() => void copyPath()} label="Copy path" title="Copy path">
           <Icon name={copyState === "Copied" ? "check" : "copy"} size={14} />
-        </button>
+        </IconButton>
         <span className="metaproject-details-copied" role="status">{copyState}</span>
       </div>
     </header>
     <div className="info-section metaproject-details-facts">
       {node.module && <Fact label="Module">{moduleControl(node.module)}</Fact>}
       {node.pageType && <Fact label="Page type">{node.pageType}</Fact>}
-      {node.status && <Fact label="Status"><span className="badge badge-neutral">{node.status}</span></Fact>}
+      {node.status && <Fact label="Status"><Badge tone="neutral">{node.status}</Badge></Fact>}
       {node.line !== undefined && <Fact label="Line">{node.line}</Fact>}
       <Fact label="Relationships">{relationFact}</Fact>
     </div>

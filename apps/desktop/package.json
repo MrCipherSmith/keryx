@@ -1,12 +1,13 @@
 {
   "name": "@keryx/desktop",
-  "version": "0.2.40",
+  "version": "0.2.41",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "dev:browser": "bun run dev/browser.ts",
     "dev:bridge": "bun run dev/bridge.ts",
+    "dev:kit": "bun run dev/kit.tsx",
     "build": "tsc --noEmit && vite build",
     "test": "bun test src",
     "tauri": "tauri"

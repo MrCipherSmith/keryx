@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button } from "../components/Button";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { formatDuration } from "./duration";
@@ -60,9 +62,9 @@ export function TerminalRunCard({ item }: { item: TerminalRunItem }) {
         <Icon name="terminal" size={14} />
         <code className="run-card-command">{item.command}</code>
         {ended ? (
-          <span className={`badge ${ok ? "badge-ok" : "badge-danger"}`} data-run-exit>
+          <Badge className={`${ok ? "badge-ok" : "badge-danger"}`} data-run-exit>
             {item.exitCode === null ? "ended by a signal" : `exit ${item.exitCode}`}
-          </span>
+          </Badge>
         ) : null}
         {item.durationMs !== undefined ? (
           <span className="run-card-dur" data-run-duration>
@@ -82,9 +84,9 @@ export function TerminalRunCard({ item }: { item: TerminalRunItem }) {
       </div>
       {item.output !== undefined ? (
         <div className="run-card-body">
-          <button type="button" className="btn btn-sm btn-ghost" data-run-output-toggle aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <Button type="button" size="sm" variant="ghost" data-run-output-toggle aria-expanded={open} onClick={() => setOpen((v) => !v)}>
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} /> Output
-          </button>
+          </Button>
           {open ? (
             <pre className="out-pre run-card-output" data-run-output>
               {item.output}
@@ -95,23 +97,21 @@ export function TerminalRunCard({ item }: { item: TerminalRunItem }) {
       {live && (item.tabOpen || canSendNow) ? (
         <footer className="run-card-actions">
           {item.tabOpen ? (
-            <button type="button" className="btn btn-sm btn-ghost" data-run-show title="Show the run's terminal tab" onClick={() => void showTerminalRunTab(item.runId)}>
+            <Button type="button" size="sm" variant="ghost" data-run-show title="Show the run's terminal tab" onClick={() => void showTerminalRunTab(item.runId)}>
               Show tab
-            </button>
+            </Button>
           ) : null}
           {canSendNow ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              data-run-send-now
+            <Button
+              type="button" size="sm" variant="ghost" data-run-send-now
               title="Send the output so far to the agent"
               onClick={() => {
                 sendNowUsed.current = true;
                 sendTerminalRunNow(item.runId);
               }}
-            >
+>
               Send output now
-            </button>
+            </Button>
           ) : null}
         </footer>
       ) : null}

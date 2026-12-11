@@ -1,3 +1,4 @@
+import { IconButton } from "./Button";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText } from "../lib/format";
 import { Icon } from "./Icon";
@@ -51,13 +52,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </div>
             <div className="toast-actions">
               {t.detail ? (
-                <button className="icon-btn" onClick={() => void copyText(t.detail ?? "")} aria-label="Copy output" title="Copy output">
+                <IconButton onClick={() => void copyText(t.detail ?? "")} label="Copy output" title="Copy output">
                   <Icon name="copy" size={14} />
-                </button>
+                </IconButton>
               ) : null}
-              <button className="icon-btn" onClick={() => dismiss(t.id)} aria-label="Dismiss" title="Dismiss">
+              <IconButton onClick={() => dismiss(t.id)} label="Dismiss" title="Dismiss">
                 <Icon name="x" size={14} />
-              </button>
+              </IconButton>
             </div>
           </div>
         ))}

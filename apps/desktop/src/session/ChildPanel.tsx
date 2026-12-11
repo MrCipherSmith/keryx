@@ -1,6 +1,8 @@
 // The parts of a subagent's detail that only a managed child has (child channel §8): its facts, brief, last
 // report, keryx's signals, and the operator's controls. Everything a child wrote is shown as plain text.
 
+import { Badge } from "../components/Status";
+import { Button } from "../components/Button";
 import { useState, type ReactNode } from "react";
 import { CHILD_LOG, CHILD_RESUME_COMMAND, CHILD_SEND, CHILD_STOP, type ChildBrief, type ChildEnvelope, type ChildLogEntry } from "../acp/types";
 import { Icon } from "../components/Icon";
@@ -38,12 +40,10 @@ export const CHILD_LOG_PAGE = 100;
 export function TierBadge({ tier }: { tier: Subagent["tier"] }) {
   if (!tier) return null;
   return (
-    <span
-      className={`badge child-tier tier-${tier}`}
-      title={tier === "gated" ? "Each permission request goes to keryx's gate" : "May read and edit files in its worktree; commands that change anything are denied"}
-    >
+    <Badge className={`child-tier tier-${tier}`} title={tier === "gated" ? "Each permission request goes to keryx's gate" : "May read and edit files in its worktree; commands that change anything are denied"}
+>
       {tier}
-    </span>
+    </Badge>
   );
 }
 
@@ -77,8 +77,8 @@ export function ChildBriefView({ brief }: { brief: ChildBrief }) {
       <summary className="tool-label">Brief</summary>
       <div className="child-brief-title">
         <strong>{visibleProse(brief.title)}</strong>
-        {brief.role ? <span className="badge badge-neutral">{brief.role}</span> : null}
-        {brief.deliverable.kind ? <span className="badge badge-neutral">{brief.deliverable.kind}</span> : null}
+        {brief.role ? <Badge tone="neutral">{brief.role}</Badge> : null}
+        {brief.deliverable.kind ? <Badge tone="neutral">{brief.deliverable.kind}</Badge> : null}
       </div>
       <div className="child-text">{visibleProse(brief.objective)}</div>
       {out.length ? <div className="field-hint">Out of scope: {out.map(visibleText).join(", ")}</div> : null}
@@ -101,8 +101,8 @@ export function ChildReportView({ brief, envelope }: { brief?: ChildBrief; envel
     <section className="child-report" data-child-report={envelope.turn} aria-label={`Report of turn ${envelope.turn}`}>
       <div className="child-report-head">
         <span className="tool-label">Last report · turn {envelope.turn}</span>
-        {report ? <span className={`badge child-status status-${report.status.toLowerCase()}`}>{report.status}</span> : <span className="badge child-status status-invalid">no valid report</span>}
-        {envelope.kind !== "turn" ? <span className="badge badge-neutral">{envelope.kind}</span> : null}
+        {report ? <Badge className={`child-status status-${report.status.toLowerCase()}`}>{report.status}</Badge> : <Badge className="child-status status-invalid">no valid report</Badge>}
+        {envelope.kind !== "turn" ? <Badge tone="neutral">{envelope.kind}</Badge> : null}
       </div>
       {report ? <div className="child-text">{visibleProse(report.summary)}</div> : null}
       {!report && envelope.report_errors?.length ? (
@@ -140,7 +140,7 @@ export function ChildReportView({ brief, envelope }: { brief?: ChildBrief; envel
         <div className="child-blockers">
           <div className="tool-label">Blockers</div>
           <ul className="child-list">
-            {report.blockers.map((b, i) => <li key={i}><span className="badge badge-neutral">{b.type}</span> {visibleProse(b.message)}</li>)}
+            {report.blockers.map((b, i) => <li key={i}><Badge tone="neutral">{b.type}</Badge> {visibleProse(b.message)}</li>)}
           </ul>
         </div>
       ) : null}
@@ -235,14 +235,14 @@ export function ChildControls({ agent, sessionId, api }: { agent: Subagent; sess
       ) : null}
       <div className="child-actions">
         {canSend ? (
-          <button className="btn btn-sm btn-primary" disabled={!text.trim() || sending} onClick={() => void send()}>
+          <Button size="sm" variant="primary" disabled={!text.trim() || sending} onClick={() => void send()}>
             Send
-          </button>
+          </Button>
         ) : null}
         {canStop ? (
-          <button className="btn btn-sm" onClick={() => setConfirmStop(true)}>
+          <Button size="sm" onClick={() => setConfirmStop(true)}>
             Stop
-          </button>
+          </Button>
         ) : null}
       </div>
       {note ? <div className={note.ok ? "field-hint" : "field-error"} role={note.ok ? "status" : "alert"}>{note.text}</div> : null}
@@ -255,8 +255,8 @@ export function ChildControls({ agent, sessionId, api }: { agent: Subagent; sess
           onClose={() => setConfirmStop(false)}
           footer={
             <>
-              <button className="btn" onClick={() => setConfirmStop(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={() => void stop()}>Stop</button>
+              <Button onClick={() => setConfirmStop(false)}>Cancel</Button>
+              <Button variant="primary" onClick={() => void stop()}>Stop</Button>
             </>
           }
         >
@@ -274,17 +274,15 @@ export function ContinueInTerminal({ agent, sessionId, api }: { agent: Subagent;
   if (!open || !isStoppedChild(agent) || !api.extensions.includes(CHILD_RESUME_COMMAND)) return null;
   return (
     <>
-      <button
-        className="btn btn-sm"
-        data-continue-terminal={agent.id}
+      <Button size="sm" data-continue-terminal={agent.id}
         title="Open the agent's own CLI on this child's session, in a terminal tab"
         onClick={() => {
           setError(null);
           open(sessionId, agent.id, childHandle(agent)).catch((e: unknown) => setError(`Could not open the terminal: ${errText(e)}`));
         }}
-      >
+>
         <Icon name="terminal" size={13} /> Continue in terminal
-      </button>
+      </Button>
       {error ? <div className="field-error" role="alert">{error}</div> : null}
     </>
   );
@@ -317,9 +315,9 @@ export function ChildOlderEntries({ agent, sessionId, api, render }: { agent: Su
   return (
     <div className="child-older" data-child-older={agent.id}>
       {more ? (
-        <button className="btn btn-sm btn-ghost" disabled={loading} onClick={() => void load()}>
+        <Button size="sm" variant="ghost" disabled={loading} onClick={() => void load()}>
           {loading ? "Loading…" : older.length ? "Load more" : "Load older entries"}
-        </button>
+        </Button>
       ) : <div className="field-hint">Start of the record.</div>}
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {older.map((e) => <div key={e.seq} data-seq={e.seq}>{render(e)}</div>)}

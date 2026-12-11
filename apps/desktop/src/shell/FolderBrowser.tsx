@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
@@ -70,7 +72,7 @@ export function FolderBrowser({ browser, busy = false, host }: { browser: Return
         <label>{remote ? "Remote folder" : "Local folder"}<input ref={location} className="mono" disabled={busy} value={address} spellCheck={false} onChange={e => setAddress(e.target.value)}
           aria-invalid={invalidAddress || undefined} aria-describedby={invalidAddress ? addressHint : undefined}
           onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (validAddress) void browse(address); } }} /></label>
-        <button type="button" className="btn" disabled={busy || loading || !validAddress || address === listing?.path} onClick={() => void browse(address)}>Go</button>
+        <Button type="button" disabled={busy || loading || !validAddress || address === listing?.path} onClick={() => void browse(address)}>Go</Button>
       </div>
       {invalidAddress && <small id={addressHint} className="field-hint">{remote ? "Enter an absolute remote folder path." : "Enter an absolute folder path."}</small>}
       {listing && <div className="ssh-folder-entries" aria-label={`Folders in ${listing.path}`} role="group">
@@ -87,9 +89,9 @@ export function FolderBrowser({ browser, busy = false, host }: { browser: Return
       </div>}
     </section>}
     {loading && <p className="ssh-folder-status" role="status"><Spinner /> {listing || !remote ? "Loading folders…" : `Connecting to ${host}…`}</p>}
-    {browseError && <div className="inline-banner tone-warn" role="alert"><span>{browseError.message}</span>
-      {(listing || !remote) && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void browse(browseError.path)}>Retry folder</button>}
-      {listing && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => { setBrowseError(null); setAddress(listing.path); }}>Stay here</button>}
-    </div>}
+    {browseError && <Banner tone="warn" role="alert"><span>{browseError.message}</span>
+      {(listing || !remote) && <Button type="button" size="sm" disabled={busy} onClick={() => void browse(browseError.path)}>Retry folder</Button>}
+      {listing && <Button type="button" size="sm" disabled={busy} onClick={() => { setBrowseError(null); setAddress(listing.path); }}>Stay here</Button>}
+    </Banner>}
   </>;
 }

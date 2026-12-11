@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
@@ -30,10 +31,10 @@ function LocalFolderPicker({ title, start, listFolders, chooseFolder, onDone }: 
   }
 
   return <Dialog title={title} icon="folderOpen" width={520} onClose={systemBusy ? null : () => onDone(null)} footer={<>
-    <button type="button" className="btn" disabled={systemBusy} onClick={() => void openSystemChooser()}>Open system chooser…</button>
-    <button type="button" className="btn" disabled={systemBusy} onClick={() => onDone(null)}>Cancel</button>
-    <button type="button" className="btn btn-primary" disabled={systemBusy || loading || !listing || !!browseError || address !== listing.path}
-      onClick={() => listing && !browser.browsing() && onDone(listing.path)}>Choose Folder</button>
+    <Button type="button" disabled={systemBusy} onClick={() => void openSystemChooser()}>Open system chooser…</Button>
+    <Button type="button" disabled={systemBusy} onClick={() => onDone(null)}>Cancel</Button>
+    <Button type="button" variant="primary" disabled={systemBusy || loading || !listing || !!browseError || address !== listing.path}
+      onClick={() => listing && !browser.browsing() && onDone(listing.path)}>Choose Folder</Button>
   </>}>
     <FolderBrowser browser={browser} busy={systemBusy || loading} />
     {systemError && <p role="alert">{systemError}</p>}
@@ -135,8 +136,8 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
   }
 
   return <><Dialog title="Add Project" width={520} onClose={busy ? null : onClose} footer={<>
-    <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-    <button className="btn btn-primary" form="add-project-form" type="submit" disabled={!ready}>Open Project</button>
+    <Button disabled={busy} onClick={onClose}>Cancel</Button>
+    <Button variant="primary" form="add-project-form" type="submit" disabled={!ready}>Open Project</Button>
   </>}><form id="add-project-form" className="ssh-project-form" onSubmit={submit}>
     <label>Project name<input disabled={busy} value={name} onChange={e => setName(e.target.value)} placeholder="Defaults to the folder name" /></label>
     <label><span><input type="checkbox" disabled={busy || !allowSsh} checked={ssh}
@@ -152,18 +153,18 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
           aria-describedby={alias && !canConnect ? "ssh-alias-error" : undefined} placeholder="devbox" spellCheck={false} autoCapitalize="none"
           onChange={e => { setHost(e.target.value); setRemoteRefs([]); setReference(""); resetBrowse(); }}
           onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setError(null); void browse(); } }} /></label>
-        {!listing && <button type="button" className="btn" disabled={busy || loading || !canConnect} onClick={() => { setError(null); void browse(); }}>
+        {!listing && <Button type="button" disabled={busy || loading || !canConnect} onClick={() => { setError(null); void browse(); }}>
           {loading ? "Connecting…" : browseError ? "Retry connection" : "Connect"}
-        </button>}
+        </Button>}
       </div>
       {alias && !canConnect && <small id="ssh-alias-error" className="field-hint">Enter a host name or an alias from your SSH config.</small>}
       <FolderBrowser browser={browser} busy={busy} host={alias} />
       {browseError?.publicKeyDenied &&
         <div>
           <small className="field-hint">Your SSH agent can keep the key unlocked for up to one hour.</small>
-          <button type="button" className="btn" disabled={busy || loading} onClick={() => void unlock()}>
+          <Button type="button" disabled={busy || loading} onClick={() => void unlock()}>
             {working ? "Unlocking SSH key…" : "Unlock SSH key…"}
-          </button>
+          </Button>
         </div>}
     </> : <>
       <div className="ssh-folder-controls">
@@ -171,17 +172,17 @@ export function AddProject({ onClose, onOpen, allowSsh, listFolders = listSshFol
           spellCheck={false} autoCapitalize="none" aria-invalid={invalidLocalPath || undefined}
           aria-describedby={invalidLocalPath ? "local-project-folder-error" : "local-project-folder-hint"}
           onChange={e => { setLocalPath(e.target.value); setError(null); }} /></label>
-        <button type="button" className="btn" disabled={busy} onClick={() => void pick(false)}>Choose project folder…</button>
+        <Button type="button" disabled={busy} onClick={() => void pick(false)}>Choose project folder…</Button>
       </div>
       {invalidLocalPath
         ? <small className="field-hint" id="local-project-folder-error">Enter an absolute folder path.</small>
         : <small className="field-hint" id="local-project-folder-hint">Paste an absolute path or choose a folder.</small>}
     </>}
     {(!ssh || listing) && <fieldset disabled={busy}><legend>Reference folders (read-only)</legend>
-      {references.length > 0 && <ul>{references.map(folder => <li key={folder}>{folder} <button type="button" className="btn btn-sm" aria-label={`Remove ${folder}`} onClick={() => setRefs(items => items.filter(item => item !== folder))}>Remove</button></li>)}</ul>}
+      {references.length > 0 && <ul>{references.map(folder => <li key={folder}>{folder} <Button type="button" size="sm" aria-label={`Remove ${folder}`} onClick={() => setRefs(items => items.filter(item => item !== folder))}>Remove</Button></li>)}</ul>}
       {ssh && <label>Absolute remote reference path<input value={reference} onChange={e => setReference(e.target.value)} placeholder="/home/me/docs"
         onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (references.length < 16) addReference(reference); } }} /></label>}
-      <button type="button" className="btn" ref={referenceButton} disabled={references.length >= 16 || (ssh && !absolutePath(reference))} onClick={() => ssh ? addReference(reference) : void pick(true)}>Add reference folder</button>
+      <Button type="button" ref={referenceButton} disabled={references.length >= 16 || (ssh && !absolutePath(reference))} onClick={() => ssh ? addReference(reference) : void pick(true)}>Add reference folder</Button>
     </fieldset>}
     {error && <p role="alert">{error}</p>}
   </form></Dialog>

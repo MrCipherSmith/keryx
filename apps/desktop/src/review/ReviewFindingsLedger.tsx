@@ -1,6 +1,7 @@
 // The findings of one Review across its rounds: what is still open on the head the latest round read, what a later
 // round found fixed, and what did not stand. Before this, each round showed only its own counts, and after an update
 // round nothing said which of the first round's findings were still there.
+import { Badge } from "../components/Status";
 import { useState } from "react";
 import type { FindingsLedger, LedgerFinding, LedgerSeverity, LedgerStatus } from "../../../../src/review/findings-ledger-types";
 
@@ -44,8 +45,8 @@ function Group({ title, findings, latestRound, open }: { title: string; findings
       const note = STATUS_NOTE[finding.status];
       return <li key={finding.key} className="review-ledger-finding">
         <span className="review-ledger-tags">
-          <span className={`badge ${SEVERITY[finding.severity].tone}`}>{SEVERITY[finding.severity].label}</span>
-          {note && <span className="badge badge-neutral">{note}</span>}
+          <Badge className={`${SEVERITY[finding.severity].tone}`}>{SEVERITY[finding.severity].label}</Badge>
+          {note && <Badge tone="neutral">{note}</Badge>}
         </span>
         <span className="review-ledger-problem" title={finding.problem}>{finding.problem}</span>
         <span className="review-ledger-meta">

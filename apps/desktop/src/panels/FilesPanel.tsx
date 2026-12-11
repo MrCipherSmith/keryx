@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { highlightToHtml, languageForPath } from "../components/highlight";
@@ -158,15 +159,15 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
                 <Icon name="file" size={12} />
                 <span className="truncate">{baseName(tab.path)}</span>
               </button>
-              <button className="icon-btn icon-btn-sm" onClick={() => close(tab.path)} aria-label={`Close ${tab.path}`} title="Close tab">
+              <IconButton size="sm" onClick={() => close(tab.path)} label={`Close ${tab.path}`} title="Close tab">
                 <Icon name="x" size={11} />
-              </button>
+              </IconButton>
             </div>
           ))}
         </div>
-        <button type="button" className="icon-btn icon-btn-sm" onClick={refresh} aria-label="Refresh files" title="Refresh files">
+        <IconButton type="button" size="sm" onClick={refresh} label="Refresh files" title="Refresh files">
           <Icon name="refresh" size={13} />
-        </button>
+        </IconButton>
       </div>
       {/* The tree stays mounted behind a file tab, so its scroll position, search and open folders are kept. */}
       <div className="files-tree" hidden={viewer !== null}>
@@ -188,9 +189,9 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
           {error ? (
             <div className="files-error" role="alert">
               <span>{error}</span>
-              <button className="btn btn-sm" onClick={refresh}>
+              <Button size="sm" onClick={refresh}>
                 Retry
-              </button>
+              </Button>
             </div>
           ) : null}
           {searching ? (
@@ -243,7 +244,7 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
         <div className="files-viewer" data-testid="files-viewer" role="tabpanel" aria-label={viewer.path}>
           <div className="files-viewer-head">
             <span className="files-viewer-path" title={viewer.path}>{viewer.path}</span>
-            <button className="btn btn-sm" onClick={() => copyPath(viewer.path)}>{copied === viewer.path ? "Copied" : "Copy @path"}</button>
+            <Button size="sm" onClick={() => copyPath(viewer.path)}>{copied === viewer.path ? "Copied" : "Copy @path"}</Button>
           </div>
           {viewer.state === "loading" ? (
             <div className="files-note">Loading…</div>

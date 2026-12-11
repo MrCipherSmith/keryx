@@ -1,3 +1,4 @@
+import { IconButton } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { onOverlayChange, overlayOpen } from "../components/ui";
@@ -230,14 +231,14 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
               <Icon name="globe" size={12} />
               <span className="truncate">{tabLabel(t)}</span>
             </button>
-            <button className="icon-btn icon-btn-sm" onClick={() => close(t.id)} aria-label={`Close ${tabLabel(t)}`} title="Close tab">
+            <IconButton size="sm" onClick={() => close(t.id)} label={`Close ${tabLabel(t)}`} title="Close tab">
               <Icon name="x" size={11} />
-            </button>
+            </IconButton>
           </div>
         ))}
-        <button className="icon-btn icon-btn-sm" onClick={newTab} aria-label="New browser tab" title="New tab">
+        <IconButton size="sm" onClick={newTab} label="New browser tab" title="New tab">
           <Icon name="plus" size={13} />
-        </button>
+        </IconButton>
       </div>
       <form
         className="browser-bar"
@@ -246,15 +247,15 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
           if (address.trim()) void go(address);
         }}
       >
-        <button type="button" className="icon-btn icon-btn-sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "back")} aria-label="Back" title="Back">
+        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "back")} label="Back" title="Back">
           <Icon name="arrowLeft" size={13} />
-        </button>
-        <button type="button" className="icon-btn icon-btn-sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "forward")} aria-label="Forward" title="Forward">
+        </IconButton>
+        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "forward")} label="Forward" title="Forward">
           <Icon name="arrowRight" size={13} />
-        </button>
-        <button type="button" className="icon-btn icon-btn-sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "reload")} aria-label="Reload" title="Reload">
+        </IconButton>
+        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "reload")} label="Reload" title="Reload">
           <Icon name={activeTab?.loading ? "loader" : "refresh"} size={13} />
-        </button>
+        </IconButton>
         <input
           ref={input}
           className="browser-address"
@@ -290,26 +291,24 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
             }
           }}
         />
-        <button
+        <IconButton
           type="button"
-          className={`icon-btn icon-btn-sm${picking !== null ? " is-on" : ""}`}
+          size="sm" className={picking !== null ? "is-on" : undefined}
           disabled={!activeTab || activeTab.loading}
           onClick={() => void togglePick()}
           aria-pressed={picking !== null}
-          aria-label={picking !== null ? "Stop picking" : "Pick an element"}
+          label={picking !== null ? "Stop picking" : "Pick an element"}
           title={picking !== null ? "Stop picking (Esc in the page)" : "Pick an element to add to the message (⌘⇧C)"}
         >
           <Icon name="pick" size={13} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn icon-btn-sm"
-          onClick={() => setCookiesOpen(true)}
-          aria-label="Import cookies from Chrome"
+        </IconButton>
+        <IconButton
+          type="button" size="sm" onClick={() => setCookiesOpen(true)}
+          label="Import cookies from Chrome"
           title="Import cookies from Chrome…"
-        >
+>
           <Icon name="lock" size={13} />
-        </button>
+        </IconButton>
       </form>
       {cookiesOpen ? <CookieImportDialog cwd={cwd} engine={engine} onClose={() => setCookiesOpen(false)} /> : null}
       {error ? (

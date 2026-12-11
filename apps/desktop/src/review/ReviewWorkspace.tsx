@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import type { ReviewState } from "../../../../src/review/review-entity";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -242,22 +244,22 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
 
   return <div className="review-workspace-block" aria-busy={local.working}>
     <div className="sheet-actions review-detail-actions">
-      {!sessionOwnsAction && card.state === "open" && <button className="btn btn-sm btn-primary" onClick={launch}
+      {!sessionOwnsAction && card.state === "open" && <Button size="sm" variant="primary" onClick={launch}
         disabled={local.working || !local.loaded || ((startNewRound || !action.open) && (revisionChanged || local.review?.open === false || local.review?.unavailable))}>
         {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : startNewRound ? (sessionBehind ? "New review round" : "Start new round") : action.label}
-      </button>}
-      {!sessionOwnsAction && card.state === "open" && action.retry && <button className="btn btn-sm" onClick={start}
-        disabled={local.working || !local.loaded || revisionChanged || local.review?.open === false || local.review?.unavailable}>Retry review</button>}
+      </Button>}
+      {!sessionOwnsAction && card.state === "open" && action.retry && <Button size="sm" onClick={start}
+        disabled={local.working || !local.loaded || revisionChanged || local.review?.open === false || local.review?.unavailable}>Retry review</Button>}
       <ReviewRunHistory runs={local.runs} onSelect={setSessionId} />
     </div>
     {associatedFlow ? (onOpenFlow ? <button className="link-btn review-associated-flow" onClick={() => onOpenFlow(associatedFlow.dir)}>Flow #{associatedFlow.id} · {associatedFlow.title}</button>
       : <span className="review-associated-flow">Flow #{associatedFlow.id} · {associatedFlow.title}</span>)
       : associatedFlowId && <span className="review-associated-flow">Flow #{associatedFlowId}</span>}
-    {revisionChanged && <div className="inline-banner tone-warn" role="status">
+    {revisionChanged && <Banner tone="warn" role="status">
       <span>The PR revision changed. Refresh to load the latest range.</span>
-      {onRefreshBoard && <button className="btn btn-sm" onClick={onRefreshBoard}>Refresh</button>}
-    </div>}
-    {local.review?.unavailable && <p className="inline-banner tone-warn" role="alert">The local review status could not be read. Refresh runs before starting a round.</p>}
+      {onRefreshBoard && <Button size="sm" onClick={onRefreshBoard}>Refresh</Button>}
+    </Banner>}
+    {local.review?.unavailable && <Banner tone="warn" as="p" role="alert">The local review status could not be read. Refresh runs before starting a round.</Banner>}
     {planRun && <ReviewPlanSummary data={{
       title: planRunIsCurrent ? (card.title || planRun.pullRequestTitle || `${target.repo} #${target.number}`)
         : (planRun.pullRequestTitle || `${target.repo} #${target.number}`),

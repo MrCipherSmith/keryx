@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../components/Icon";
@@ -34,11 +36,11 @@ export function SubagentArchive({ title, subagents, loading, unavailable, onRetr
   const current = rows.find(agent => agent.id === selected) ?? rows[0];
   return createPortal(<div className="subagent-archive"><Dialog width={1000} title={<>
     Subagent archive <small className="archive-parent" title={title}>{title}</small>
-  </>} onClose={onClose} footer={<button className="btn btn-sm" onClick={onClose}>Close</button>}>
+  </>} onClose={onClose} footer={<Button size="sm" onClick={onClose}>Close</Button>}>
     {loading ? <Spinner label="Loading subagent history" /> : unavailable ?
-      <div role="alert" className="inline-banner tone-warn">Could not load this session’s subagents.
-        <button className="btn btn-sm" onClick={onRetry}>Retry</button>
-      </div> : <div className="archive-panes">
+      <Banner role="alert" tone="warn">Could not load this session’s subagents.
+        <Button size="sm" onClick={onRetry}>Retry</Button>
+      </Banner> : <div className="archive-panes">
         <div className="archive-index">
           <label className="archive-search"><Icon name="search" size={14} />
             <input type="search" aria-label="Filter subagents by name" placeholder="Filter by name" data-autofocus value={query}
@@ -55,7 +57,7 @@ export function SubagentArchive({ title, subagents, loading, unavailable, onRetr
                 <StartedAt timestamp={agent.startedAt} />
               </button>
             </li>)}
-            {rows.length > limit && <li><button className="btn btn-sm" onClick={() => setLimit(value => value + 100)}>Show more subagents</button></li>}
+            {rows.length > limit && <li><Button size="sm" onClick={() => setLimit(value => value + 100)}>Show more subagents</Button></li>}
           </ul>
           {!rows.length && <p role="status" className="archive-empty">{needle ? "No matching subagents." : "No subagents recorded."}</p>}
         </div>

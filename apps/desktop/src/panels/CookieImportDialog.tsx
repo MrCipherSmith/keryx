@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useMemo, useState } from "react";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { Dialog, Spinner } from "../components/ui";
@@ -130,17 +131,17 @@ export function CookieImportDialog({
 
   const footer = chromium ? (
     <>
-      <button className="btn" onClick={onClose}>
+      <Button onClick={onClose}>
         {result ? "Done" : "Cancel"}
-      </button>
-      <button className="btn btn-primary" disabled={busy || !profile || pickedList.length === 0} onClick={() => void run()}>
+      </Button>
+      <Button variant="primary" disabled={busy || !profile || pickedList.length === 0} onClick={() => void run()}>
         {busy ? <Spinner /> : null} {result || last ? "Re-import" : "Import"} {pickedList.length ? `${pickedList.length} domain${pickedList.length === 1 ? "" : "s"}` : ""}
-      </button>
+      </Button>
     </>
   ) : (
-    <button className="btn" onClick={onClose}>
+    <Button onClick={onClose}>
       Close
-    </button>
+    </Button>
   );
 
   return (

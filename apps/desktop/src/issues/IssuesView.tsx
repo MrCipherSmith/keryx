@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { IssueRef } from "../../../../src/integrations/issues-contract";
 import type { SessionInfo } from "../acp/types";
@@ -56,6 +57,6 @@ export function IssuesView({cwd, preferred, projectLogin, onWork, onViewerChange
         onWork={(action, issue, flowDir) => onWork(login, action, issue, flowDir)} />}</>}
     {!loaded && <p role="status">Loading GitHub accounts…</p>}
     {loaded && !login && <div role="status"><p>{error || "Connect a GitHub account to view issues."}</p>
-      <button className="btn" onClick={onSettings}>GitHub settings</button> <button className="btn" onClick={() => refresh(n => n+1)}>Retry</button></div>}
+      <Button onClick={onSettings}>GitHub settings</Button> <Button onClick={() => refresh(n => n+1)}>Retry</Button></div>}
   </div>;
 }

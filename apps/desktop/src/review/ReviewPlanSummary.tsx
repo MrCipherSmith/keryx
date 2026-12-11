@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import type { DeskReviewerProgress, DeskRun, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewCard } from "./types";
 import "./ReviewPlanSummary.css";
@@ -171,6 +172,6 @@ export function ReviewPlanSummary({ data }: { data: ReviewPlanSummaryData }) {
       </details>}
     </section>
     <p className="review-plan-summary-stage" role="status">Current stage: {readableStage(data.stage, data.runState, data.assignmentProgress)}</p>
-    {data.operatorStep && <p className="inline-banner tone-warn review-plan-summary-operator" role="alert">{data.operatorStep}</p>}
+    {data.operatorStep && <Banner tone="warn" as="p" className="review-plan-summary-operator" role="alert">{data.operatorStep}</Banner>}
   </section>;
 }
