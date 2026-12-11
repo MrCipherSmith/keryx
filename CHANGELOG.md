@@ -9,6 +9,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 **Keryx Desktop 0.2.42** bundles Keryx CLI 0.5.0.
 
+**Keryx Desktop 0.3.0** is a version number change only: the same code as 0.2.42, bundling Keryx CLI 0.5.0.
+
 This release adds session sync to the Team Hub, more shared project knowledge and a phone client. All of it has been verified by automated tests and CI only: it has not yet been run against a deployed Hub, from a second machine, on a real phone or against a real push service, or with real Telegram.
 
 ### Upgrading
