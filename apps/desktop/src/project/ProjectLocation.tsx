@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "../components/ui";
 import { basename } from "../lib/format";
@@ -24,13 +25,13 @@ function FolderChoice({ host, cwd, choice, finish }: {
   const { listing, loading, browseError, address, browse } = browser;
   useEffect(() => { void browse(cwd); }, [browse, cwd]);
   return <Dialog title={choice.title} width={520} onClose={() => finish(null)} footer={<>
-    <button className="btn" onClick={() => finish(null)}>Cancel</button>
-    <button className="btn btn-primary" disabled={!listing || loading || !!browseError || address !== listing.path}
-      onClick={() => listing && !browser.browsing() && finish(listing.path)}>Choose folder</button>
+    <Button onClick={() => finish(null)}>Cancel</Button>
+    <Button variant="primary" disabled={!listing || loading || !!browseError || address !== listing.path}
+      onClick={() => listing && !browser.browsing() && finish(listing.path)}>Choose folder</Button>
   </>}>
     <p className="field-label">SSH · {host}</p>
     <FolderBrowser browser={browser} host={host} />
-    {browseError && !listing && <button className="btn" onClick={() => void browse(cwd)}>Retry connection</button>}
+    {browseError && !listing && <Button onClick={() => void browse(cwd)}>Retry connection</Button>}
   </Dialog>;
 }
 

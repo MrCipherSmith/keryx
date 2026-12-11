@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
@@ -71,11 +72,11 @@ export function LinkedProjectsSettings({ cwd }: { cwd: string }) {
                 {project.description ? <div className="settings-row-help truncate" title={project.description}>{project.description}</div> : null}
                 <div className="settings-row-help truncate">{linkedProjectFacts(project)}</div>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" disabled={busy !== null}
+              <Button type="button" variant="ghost" size="sm" disabled={busy !== null}
                 aria-label={`Remove ${project.name}`} title="Unlink (the folder is not touched)"
                 onClick={() => void run(`remove:${project.name}`, () => removeLinkedProject(cwd, project.name))}>
                 {busy === `remove:${project.name}` ? <Spinner /> : <Icon name="x" size={13} />}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -83,9 +84,9 @@ export function LinkedProjectsSettings({ cwd }: { cwd: string }) {
       {result?.warnings.map((warning) => <p key={warning} className="settings-row-help">{warning}</p>)}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="settings-actions">
-        <button type="button" className="btn" disabled={busy !== null} onClick={() => void add()}>
+        <Button type="button" disabled={busy !== null} onClick={() => void add()}>
           {busy === "add" ? <Spinner /> : <Icon name="plus" size={13} />} Add folder…
-        </button>
+        </Button>
       </div>
     </section>
   );

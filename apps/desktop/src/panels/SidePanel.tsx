@@ -1,3 +1,4 @@
+import { IconButton } from "../components/Button";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
 import { Icon } from "../components/Icon";
@@ -71,9 +72,9 @@ export function SidePanel({ cwd, visible = true, remoteHost, minWidth, maxWidth 
           ))}
         </div>
         <span className="grow" />
-        <button className="icon-btn icon-btn-sm" onClick={() => setPrefs({ sidePanel: null })} aria-label="Close side panel" title="Close panel">
+        <IconButton size="sm" onClick={() => setPrefs({ sidePanel: null })} label="Close side panel" title="Close panel">
           <Icon name="x" size={13} />
-        </button>
+        </IconButton>
       </div>
       <div className="side-body">
         <Suspense fallback={<Spinner size={14} />}>

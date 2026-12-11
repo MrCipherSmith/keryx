@@ -1,3 +1,5 @@
+import { Badge, Banner } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { flowsCreate, type FlowCard } from "../platform/commands";
 import { prLabel, relativeTime, absoluteTime, errMessage } from "../lib/format";
@@ -135,50 +137,46 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
             <Icon name="list" size={14} /> List
           </button>
         </div>
-        <button
-          className="icon-btn"
-          onClick={() => void flows.refresh()}
-          aria-label="Refresh flows"
+        <IconButton onClick={() => void flows.refresh()}
+          label="Refresh flows"
           title={flows.refreshedAt ? `Refreshed ${relativeTime(new Date(flows.refreshedAt).toISOString())}` : "Refresh"}
-        >
+>
           {flows.loading ? <Spinner /> : <Icon name="refresh" size={15} />}
-        </button>
+        </IconButton>
       </div>
 
       {flows.error ? (
-        <div className="inline-banner tone-danger">
+        <Banner tone="danger">
           <Icon name="alert" size={14} />
           <span>Could not read flows: {flows.error}</span>
-          <button className="btn btn-sm" onClick={() => void flows.refresh()}>
+          <Button size="sm" onClick={() => void flows.refresh()}>
             Try again
-          </button>
-        </div>
+          </Button>
+        </Banner>
       ) : null}
 
       {broken.length > 0 ? (
-        <div className="inline-banner tone-warn">
+        <Banner tone="warn">
           <Icon name="alert" size={14} />
           <span>
             {broken.length} flow{broken.length > 1 ? "s" : ""} could not be read. They are shown with a{" "}
             <strong>Unreadable</strong> badge.
           </span>
-        </div>
+        </Banner>
       ) : null}
 
       {flows.empty && !flows.loading && !flows.error ? (
         <EmptyState icon="board" title="No flows in this project" actions={
-          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+          <Button variant="primary" onClick={() => setCreating(true)}>
             <Icon name="plus" size={14} /> Create flow
-          </button>
+          </Button>
         } />
       ) : visible.length === 0 && !flows.loading && flows.cards.length > 0 ? (
         <EmptyState icon="search" title="No flows match">
-          <button
-            className="btn"
-            onClick={() => onFiltersChange({ query: "", owner: "" })}
-          >
+          <Button onClick={() => onFiltersChange({ query: "", owner: "" })}
+>
             Clear filters
-          </button>
+          </Button>
         </EmptyState>
       ) : view === "board" ? (
         <Board onOpenSession={onOpenSession} lanes={lanes} onOpen={setOpenDir} openDir={openDir} loading={flows.loading && flows.cards.length === 0} />
@@ -289,9 +287,9 @@ function Lane({
         <span className="lane-count">{cards.length}</span>
         <div className="grow" />
         {isDone ? (
-          <button className="icon-btn icon-btn-sm" onClick={() => setCollapsed(true)} aria-label="Collapse Done" title="Collapse">
+          <IconButton size="sm" onClick={() => setCollapsed(true)} label="Collapse Done" title="Collapse">
             <Icon name="chevronRight" size={14} />
-          </button>
+          </IconButton>
         ) : null}
       </header>
       <div className="lane-body">
@@ -333,9 +331,9 @@ const FlowCardView = memo(function FlowCardView({
     <button type="button" className="flow-card-main" onClick={() => onOpen(card.dir)} title={card.title}>
       <div className="flow-card-top">
         <span className="flow-id">#{card.id}</span>
-        {card.blocked ? <span className="badge badge-danger">Blocked</span> : null}
-        {card.error ? <span className="badge badge-danger">Unreadable</span> : null}
-        {card.completionExceptions ? <span className="badge badge-warn" title="Completed with recorded exceptions">Exceptions</span> : null}
+        {card.blocked ? <Badge tone="danger">Blocked</Badge> : null}
+        {card.error ? <Badge tone="danger">Unreadable</Badge> : null}
+        {card.completionExceptions ? <Badge tone="warn" title="Completed with recorded exceptions">Exceptions</Badge> : null}
         <span className="grow" />
         <time className="flow-time" dateTime={card.updatedAt ?? undefined} title={absoluteTime(card.updatedAt)}>
           {relativeTime(card.updatedAt)}
@@ -381,8 +379,8 @@ const FlowCardView = memo(function FlowCardView({
 
 function FlowSessionButton({ card, onOpenSession }: { card: FlowCard; onOpenSession: Props["onOpenSession"] }) {
   const label = `Open flow #${card.id} in Sessions`;
-  return <button type="button" className="icon-btn" title={label} aria-label={label}
-    onClick={event => { event.stopPropagation(); onOpenSession(card); }}><Icon name="chat" size={15} /></button>;
+  return <IconButton type="button" title={label} label={label}
+    onClick={event => { event.stopPropagation(); onOpenSession(card); }}><Icon name="chat" size={15} /></IconButton>;
 }
 
 function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]; onOpen: (dir: string) => void; openDir: string | null; onOpenSession: Props["onOpenSession"] }) {
@@ -420,7 +418,7 @@ function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]
               <td className="col-id mono">{c.id}</td>
               <td className="col-title">
                 <span className="truncate">{c.title}</span>
-                {c.error ? <span className="badge badge-danger">Unreadable</span> : null}
+                {c.error ? <Badge tone="danger">Unreadable</Badge> : null}
               </td>
               <td className="col-status">
                 <StatusPill card={c} />

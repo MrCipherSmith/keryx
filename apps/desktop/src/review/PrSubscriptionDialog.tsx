@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useState } from "react";
 import { PR_WATCH_TOPICS, type PrRepairModel, type PrRepairSettings, type PrWatchTopic } from "../../../../src/review/watcher-types";
 import { ModelPicker, type ReviewLaunchModel } from "./ReviewLaunchDialog";
@@ -48,13 +49,13 @@ export function PrSubscriptionDialog({ number, owned, watching, models = [], cur
   }
 
   return <Dialog title={`PR #${number} subscription`} icon="bell" width={500} onClose={saving ? null : onClose} footer={<>
-    {saved && <button type="button" className="btn" disabled={saving} onClick={() => void save([], false)}>Unsubscribe</button>}
+    {saved && <Button type="button" disabled={saving} onClick={() => void save([], false)}>Unsubscribe</Button>}
     <span className="grow" />
-    <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-    <button type="button" className="btn btn-primary" disabled={!available || (!topics.length && !rebase && !repairEnabled) || (repairEnabled && !modelAvailable) || saving}
+    <Button type="button" disabled={saving} onClick={onClose}>Cancel</Button>
+    <Button type="button" variant="primary" disabled={!available || (!topics.length && !rebase && !repairEnabled) || (repairEnabled && !modelAvailable) || saving}
       onClick={() => void save(topics, rebase, repairEnabled && modelAvailable ? { ...repair, model: { provider: model!.provider, model: model!.model } } : undefined)}>
       {saved ? "Save" : "Subscribe"}
-    </button>
+    </Button>
   </>}>
     <div className="review-watcher">
       {error && <p role="alert" className="watcher-notice">{error} <button type="button" className="link-btn" onClick={refresh}>Retry</button></p>}
@@ -100,8 +101,8 @@ export function PrSubscriptionDialog({ number, owned, watching, models = [], cur
               Return to Ready for review after a successful push</label>
             <div className="rule-heading">
               <span>{model ? `${model.provider} · ${model.model}` : "Choose a repair model"}</span>
-              <button className="btn btn-sm" type="button" aria-expanded={pickModel} disabled={!models.length}
-                onClick={() => setPickModel(value => !value)}>Choose model</button>
+              <Button size="sm" type="button" aria-expanded={pickModel} disabled={!models.length}
+                onClick={() => setPickModel(value => !value)}>Choose model</Button>
             </div>
             {pickModel && <ModelPicker tier="Repair" choices={[...models]} onClose={() => setPickModel(false)}
               onSelect={choice => { setPickedModel(choice); setPickModel(false); }} />}

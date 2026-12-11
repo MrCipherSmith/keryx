@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useState } from "react";
 import { Dialog } from "../components/ui";
 import { browserConsentAnswer, onConsent, onConsentClosed, type ConsentRequest } from "../platform/panels";
@@ -40,15 +41,15 @@ export function ConsentDialog({ host = HOST }: { host?: typeof HOST }) {
       focusRoot
       footer={
         <>
-          <button className="btn" onClick={() => answer(false, false)}>
+          <Button onClick={() => answer(false, false)}>
             Don't allow
-          </button>
-          <button className="btn" onClick={() => answer(true, true)}>
+          </Button>
+          <Button onClick={() => answer(true, true)}>
             Allow for this session
-          </button>
-          <button className="btn btn-primary" onClick={() => answer(true, false)}>
+          </Button>
+          <Button variant="primary" onClick={() => answer(true, false)}>
             Allow once
-          </button>
+          </Button>
         </>
       }
     >

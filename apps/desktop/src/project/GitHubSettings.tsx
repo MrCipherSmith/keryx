@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Dialog, EmptyState, Spinner } from "../components/ui";
@@ -8,11 +9,10 @@ import { LinkedProjectsSettings } from "./LinkedProjects";
 
 export function ProjectGitHubAccountButton({ account, host, onOpen }: { account: Pick<ProjectGitHubAccount, "login" | "configured">; host?: string; onOpen?: () => void }) {
   const label = `GitHub · ${account.login ? `@${account.login}` : account.configured ? "Not connected" : "Active account in gh"}${host ? ` on ${host}` : ""}`;
-  return <button type="button" className="btn btn-ghost btn-sm project-github-account"
-    onClick={onOpen} title={`${label} · Open Project Settings`}>
+  return <Button type="button" variant="ghost" size="sm" className="project-github-account" onClick={onOpen} title={`${label} · Open Project Settings`}>
     <Icon name="user" size={13} />
     <span className="truncate">{label}</span>
-  </button>;
+  </Button>;
 }
 
 export function SshGitHubUnavailable({ ssh, account, onSettings }: {
@@ -23,8 +23,8 @@ export function SshGitHubUnavailable({ ssh, account, onSettings }: {
     : account?.login ? `@${account.login} is unavailable on ${ssh.host}`
     : ssh.list?.accounts.length ? `Choose a GitHub account on ${ssh.host}` : `No GitHub account connected on ${ssh.host}`;
   return <EmptyState title={title} icon="user" actions={<>
-    <button className="btn" onClick={onSettings}>Project Settings</button>
-    {ssh.error && <button className="btn" onClick={ssh.reload}>Retry</button>}
+    <Button onClick={onSettings}>Project Settings</Button>
+    {ssh.error && <Button onClick={ssh.reload}>Retry</Button>}
   </>}>
     {ssh.error || (account?.login ? `Reconnect @${account.login} or choose another saved account.` : undefined)}
   </EmptyState>;
@@ -48,7 +48,7 @@ export function SshGitHubBrowsingUnavailable({ browsing, onSettings }: { browsin
   }
   const repositoryMissing = !preference.repository && !repositories?.length;
   return <EmptyState title={repositoryMissing ? "Choose a GitHub repository" : "Choose a GitHub account on this computer"} icon="user"
-    actions={<button className="btn" onClick={onSettings}>Project Settings</button>}>
+    actions={<Button onClick={onSettings}>Project Settings</Button>}>
     {repositoryMissing ? repositoryError || "Enter a GitHub repository URL in Project Settings." : accountError}
   </EmptyState>;
 }
@@ -91,19 +91,19 @@ function SshGitHubBrowsingSettings({ host, browsing }: { host: string; browsing:
       {accountError && <p className="field-error" role="alert">{accountError}</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="settings-actions">
-        <button className="btn btn-ghost" onClick={onLocalIntegrations}>Manage accounts on this computer</button>
-        <button className="btn btn-ghost" onClick={reload}>Refresh connection</button>
+        <Button variant="ghost" onClick={onLocalIntegrations}>Manage accounts on this computer</Button>
+        <Button variant="ghost" onClick={reload}>Refresh connection</Button>
       </div>
     </>}
     <div className="settings-actions">
-      <button className="btn" onClick={() => {
+      <Button onClick={() => {
         const override = repository.trim() ? normalizeGitHubRepository(repository) : undefined;
         if (source === "local" && repository.trim() && !override) { setError("Enter a GitHub.com repository URL or owner/repository."); return; }
         try {
           save({ source, ...(login && { login }), ...(override && { repository: override }) });
           setSaved(true);
         } catch (failure) { setError(errMessage(failure)); }
-      }}>Save GitHub connection</button>
+      }}>Save GitHub connection</Button>
       {saved && <span role="status">Saved</span>}
     </div>
   </section>;
@@ -173,10 +173,10 @@ export function GitHubIntegrations({ onRemoteLogin, ssh }: { onRemoteLogin?: () 
             ? `Sign in on ${ssh.host}, then refresh this list.`
             : "Add accounts here, then choose which account each project uses in Project Settings."}</p>
         </div>
-        <button className="btn btn-primary" disabled={connecting || (onRemoteLogin ? loading : accounts === null)} onClick={() => void connect()}>
+        <Button variant="primary" disabled={connecting || (onRemoteLogin ? loading : accounts === null)} onClick={() => void connect()}>
           {connecting ? <Spinner /> : <Icon name="plus" />}
           Connect account
-        </button>
+        </Button>
       </div>
       {connecting && !onRemoteLogin ? <p role="status">Paste the one-time code on GitHub to finish signing in.</p> : null}
       {error || loginError ? <p className="field-error" role="alert">{loginError || error}</p> : null}
@@ -195,7 +195,7 @@ export function GitHubIntegrations({ onRemoteLogin, ssh }: { onRemoteLogin?: () 
         </ul>
       ) : null}
       <div className="settings-actions">
-        <button className="btn" disabled={loading || connecting} onClick={reload}><Icon name="refresh" /> Refresh accounts</button>
+        <Button disabled={loading || connecting} onClick={reload}><Icon name="refresh" /> Refresh accounts</Button>
       </div>
     </section>
   );
@@ -242,17 +242,17 @@ export function ProjectGitHubSettings({ cwd, account, ssh, browsing, effectiveLo
       onClose={saving ? null : onClose}
       footer={
         <>
-          <button className="btn" disabled={saving} onClick={onClose}>{onboarding ? "Later" : "Close"}</button>
+          <Button disabled={saving} onClick={onClose}>{onboarding ? "Later" : "Close"}</Button>
           {canSelect && (onboarding || account?.login) ? (
-            <button className="btn" disabled={saving} onClick={() => void save(null)}>
+            <Button disabled={saving} onClick={() => void save(null)}>
               {onboarding ? "Continue without GitHub" : "Disconnect from project"}
-            </button>
+            </Button>
           ) : null}
           {canSelect ? (
-            <button className="btn btn-primary" disabled={saving || !canUse} onClick={() => void save(selectedAccount?.login ?? selectedLogin)}>
+            <Button variant="primary" disabled={saving || !canUse} onClick={() => void save(selectedAccount?.login ?? selectedLogin)}>
               {saving ? <Spinner /> : null}
               Use account
-            </button>
+            </Button>
           ) : null}
         </>
       }
@@ -277,14 +277,14 @@ export function ProjectGitHubSettings({ cwd, account, ssh, browsing, effectiveLo
           {loading ? <div className="loading-row"><Spinner /> Loading accounts…</div> : null}
           {error || saveError ? <p className="field-error" role="alert">{saveError || error}</p> : null}
           <div className="settings-actions">
-            {error || ssh ? <button className="btn btn-ghost" disabled={saving || loading} onClick={reload}>{error ? "Retry" : "Refresh accounts"}</button> : null}
-            <button className="btn btn-ghost" disabled={saving} onClick={onIntegrations}>Manage GitHub accounts <Icon name="arrowRight" /></button>
+            {error || ssh ? <Button variant="ghost" disabled={saving || loading} onClick={reload}>{error ? "Retry" : "Refresh accounts"}</Button> : null}
+            <Button variant="ghost" disabled={saving} onClick={onIntegrations}>Manage GitHub accounts <Icon name="arrowRight" /></Button>
           </div>
         </>
       ) : accountError ? (
         <>
           <p className="field-error" role="alert">{accountError}</p>
-          <button className="btn" onClick={onRetryAccount}>Retry</button>
+          <Button onClick={onRetryAccount}>Retry</Button>
         </>
       ) : account === null ? (
         <div className="loading-row"><Spinner /> Loading project settings…</div>

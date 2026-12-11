@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DeskQuestion, DeskReviewerSession, DeskRun } from "../../../../src/review/desk-run-types";
@@ -65,10 +67,10 @@ export function ReviewerDialog({ run, session, error, loading, working, onAnswer
         {duration != null ? `Elapsed ${duration}` : session.startedAt ? "Started " + absoluteTime(session.startedAt) : "Time unreported"}
       </span>
     </div>
-    {onCoordinator && <button className="btn btn-sm" onClick={onCoordinator}>{allQuestions.length > 1 ? "All questions" : "Coordinator session"}</button>}
-    <button className="btn btn-sm" onClick={onClose} data-autofocus>Close</button>
+    {onCoordinator && <Button size="sm" onClick={onCoordinator}>{allQuestions.length > 1 ? "All questions" : "Coordinator session"}</Button>}
+    <Button size="sm" onClick={onClose} data-autofocus>Close</Button>
   </>}>
-    {error && <div role="alert" className="inline-banner tone-warn">{error} <button className="btn btn-sm" onClick={onRetry}>Retry</button></div>}
+    {error && <Banner role="alert" tone="warn">{error} <Button size="sm" onClick={onRetry}>Retry</Button></Banner>}
     <div className="review-run-dialog">
       {session.needsContext && !questions.length && <p className="review-context-note">
         This reviewer finished with missing evidence. See the request for context in the result below.
@@ -79,7 +81,7 @@ export function ReviewerDialog({ run, session, error, loading, working, onAnswer
         <SessionOutcome title="Reviewer result" state={session.state} reason={session.outcomeReason}
           result={session.finalOutput || (session.outcomeReason ? undefined : "No reviewer output recorded.")} />}
       {forwardTo && <section className="review-context-forward">
-        {forwardId !== forwardTo.id ? <button className="btn btn-sm" onClick={() => setForwardId(forwardTo.id)}>Provide context to coordinator</button> : <>
+        {forwardId !== forwardTo.id ? <Button size="sm" onClick={() => setForwardId(forwardTo.id)}>Provide context to coordinator</Button> : <>
           <h3>Context for the coordinator</h3>
           <p>{session.reviewer} has finished. Choose an option to answer the coordinator’s current question, or add context to the draft and send it to the coordinator.</p>
           <ReviewQuestion key={forwardTo.id} legend="Coordinator question" working={working} question={forwardTo}
@@ -172,7 +174,7 @@ export function ReviewSessions({ run, loadAttempt, onAccessLost, activity, onAns
           </button>;
         })}
       </div> : <p className="review-detail-muted">{error ? "Reviewer details unavailable." : loading ? "Loading reviewers…" : "No reviewer sessions recorded."}</p>}
-      {!selected && error && <p role="alert" className="inline-banner tone-warn">{error} <button className="btn btn-sm" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>}
+      {!selected && error && <Banner role="alert" tone="warn" as="p">{error} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Retry</Button></Banner>}
     </details>
     {session && <ReviewerDialog key={session.id} run={run} session={session} working={working} onAnswer={onAnswer} error={answerError || activity.error} loading={activity.loaded !== run.id}
       onClose={() => setSelected(null)} onRetry={() => setAttempt(n => n + 1)} />}

@@ -1,3 +1,5 @@
+import { Badge, Banner } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   flowsAction,
@@ -137,11 +139,11 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
         <div className="sheet-head-row">
           <span className="flow-id flow-id-lg">#{c.id}</span>
           <StatusPill card={c} />
-          {c.completionExceptions ? <span className="badge badge-warn">Exceptions</span> : null}
+          {c.completionExceptions ? <Badge tone="warn">Exceptions</Badge> : null}
           <span className="grow" />
-          <button className="icon-btn" onClick={onClose} aria-label="Close details" title="Close (Esc)">
+          <IconButton onClick={onClose} label="Close details" title="Close (Esc)">
             <Icon name="x" size={16} />
-          </button>
+          </IconButton>
         </div>
         <h2 className="sheet-title">{c.title}</h2>
         <dl className="meta-row">
@@ -190,18 +192,16 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           ) : null}
         </dl>
         <div className="sheet-actions">
-          {card.hasIssue && onOpenIssue && <button className="btn btn-sm" onClick={() => onOpenIssue(card.dir)}>Open source issue</button>}
-          <button
-            ref={workBtn}
-            className="btn btn-primary"
-            onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
+          {card.hasIssue && onOpenIssue && <Button size="sm" onClick={() => onOpenIssue(card.dir)}>Open source issue</Button>}
+          <Button
+            ref={workBtn} variant="primary" onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
             aria-haspopup={linked.length > 0 ? "menu" : undefined}
             aria-expanded={linked.length > 0 ? workMenu : undefined}
             title={linked.length === 0 ? "Start a new session for this flow" : "Continue in a linked session or start a new one"}
-          >
+>
             <Icon name="chat" size={14} /> Work on this flow
             {linked.length > 0 ? <Icon name="chevronDown" size={12} /> : null}
-          </button>
+          </Button>
           {workMenu ? (
             <Menu
               anchor={workBtn.current}
@@ -223,22 +223,20 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
             />
           ) : null}
           <span className="grow" />
-          <button className="btn btn-ghost" onClick={() => setForm({ kind: "commands" })} title="Commands that run in a terminal">
+          <Button variant="ghost" onClick={() => setForm({ kind: "commands" })} title="Commands that run in a terminal">
             <Icon name="terminal" size={14} /> Terminal commands
-          </button>
+          </Button>
         </div>
         <div className="flow-state-bar" role="group" aria-label="Flow state">
           {actions.map((a) => (
             // A disabled button gets no hover events in WebKit, so the tooltip sits on a wrapper.
             <span key={a.id} className="flow-state-item" title={a.hint}>
-              <button
-                className="btn btn-sm"
-                disabled={!a.enabled || busy !== null || !detail}
+              <Button size="sm" disabled={!a.enabled || busy !== null || !detail}
                 aria-describedby={a.enabled ? undefined : `hint-${a.id}`}
                 onClick={() => onAction(a.id)}
-              >
+>
                 {busy === a.id ? <Spinner /> : <Icon name={ACTION_ICON[a.id]} size={13} />} {a.label}
-              </button>
+              </Button>
               {a.enabled ? null : (
                 <span id={`hint-${a.id}`} className="sr-only">
                   {a.hint}
@@ -269,18 +267,18 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
 
       <div className="sheet-body" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {error ? (
-          <div className="inline-banner tone-danger">
+          <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>{error}</span>
-          </div>
+          </Banner>
         ) : null}
         {c.error ? (
-          <div className="inline-banner tone-danger">
+          <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>
               <code>flow.json</code> could not be read: {c.error}
             </span>
-          </div>
+          </Banner>
         ) : null}
         {!detail && !error ? (
           <div className="loading-row">
@@ -328,17 +326,15 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           onClose={() => setForm(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setForm(null)}>
+              <Button onClick={() => setForm(null)}>
                 Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                data-autofocus
+              </Button>
+              <Button variant="primary" data-autofocus
                 disabled={busy !== null}
                 onClick={() => void run({ type: "freeze" }, "Criteria frozen").then((ok) => ok && setForm(null))}
-              >
+>
                 {busy === "freeze" ? <Spinner /> : null} Freeze criteria
-              </button>
+              </Button>
             </>
           }
         >
@@ -381,9 +377,9 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           icon="target"
           onClose={() => setForm(null)}
           footer={
-            <button className="btn btn-primary" data-autofocus onClick={() => setForm(null)}>
+            <Button variant="primary" data-autofocus onClick={() => setForm(null)}>
               Done
-            </button>
+            </Button>
           }
         >
           <NextTaskResult output={form.output} />
@@ -407,16 +403,16 @@ function NextTaskResult({ output }: { output: string }) {
         <p>
           Next up: <strong className="mono">{task.id}</strong> {task.title}
           {task.kind ? <span className="tag" style={{ marginLeft: 8 }}>{task.kind}</span> : null}
-          {resumed ? <span className="badge badge-warn" style={{ marginLeft: 8 }}>started before, never finished</span> : null}
+          {resumed ? <Badge tone="warn" style={{ marginLeft: 8 }}>started before, never finished</Badge> : null}
         </p>
       ) : null}
       {unresolved.length > 0 ? (
-        <div className="inline-banner tone-warn">
+        <Banner tone="warn">
           <Icon name="alert" size={14} />
           <span>
             Also started and left open: {unresolved.map((u) => `${u.task?.id}${u.task?.title ? ` ${u.task.title}` : ""}`).join(", ")}
           </span>
-        </div>
+        </Banner>
       ) : null}
       <details open={!parsed || (parsed.kind !== "none" && !task?.id)}>
         <summary className="dialog-sub">Raw output of keryx flow next</summary>
@@ -485,10 +481,10 @@ function Overview({ d }: { d: FlowDetail }) {
         </div>
       </div>
       {unfrozen ? (
-        <div className="inline-banner tone-info">
+        <Banner tone="info">
           <Icon name="snowflake" size={14} />
           <span>Criteria are not frozen yet: use Freeze criteria at the top.</span>
-        </div>
+        </Banner>
       ) : null}
       <DocSection title="Description" text={d.docs.description} />
       <DocSection title="Plan" text={d.docs.plan} />
@@ -589,9 +585,9 @@ function Tasks({
     <div className="tasks">
       {!closed ? (
         <div className="tasks-toolbar">
-          <button className="btn btn-sm" onClick={onAdd}>
+          <Button size="sm" onClick={onAdd}>
             <Icon name="plus" size={13} /> Add task
-          </button>
+          </Button>
         </div>
       ) : null}
       {d.tasks.length === 0 ? (
@@ -627,12 +623,12 @@ function Tasks({
               </div>
               {t.status !== "done" && !closed ? (
                 <div className="task-actions">
-                  <button className="btn btn-sm btn-ghost" onClick={() => onAttempt(t)} disabled={busy !== null}>
+                  <Button size="sm" variant="ghost" onClick={() => onAttempt(t)} disabled={busy !== null}>
                     Attempt…
-                  </button>
-                  <button className="btn btn-sm" onClick={() => onDone(t)} disabled={busy !== null} title={flowRef(d.card) ? `keryx flow task done ${flowRef(d.card)} ${t.id}` : "Mark this task done"}>
+                  </Button>
+                  <Button size="sm" onClick={() => onDone(t)} disabled={busy !== null} title={flowRef(d.card) ? `keryx flow task done ${flowRef(d.card)} ${t.id}` : "Mark this task done"}>
                     {busy === "taskDone" ? <Spinner /> : <Icon name="check" size={13} />} Done
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </li>
@@ -754,11 +750,11 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
         <section>
           <div className="gate-readiness-heading">
             <h3 className="section-title">Completion readiness</h3>
-            <button className="btn" disabled={checking} onClick={() => void checkReadiness()}>
+            <Button disabled={checking} onClick={() => void checkReadiness()}>
               {checking ? "Checking…" : "Check readiness"}
-            </button>
+            </Button>
           </div>
-          {checkError ? <p className="inline-banner tone-danger" role="alert">{checkError}</p> : null}
+          {checkError ? <Banner tone="danger" as="p" role="alert">{checkError}</Banner> : null}
           {current ? (
             <details className="gate-attempt" open>
               <summary>
@@ -805,7 +801,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
                   <span>
                     {s.kind === "complete" ? "Completion" : `Confirmed ${s.criterion ?? ""}`}
                     {s.identity?.value ? <> by {s.identity.value}</> : null}
-                    {s.exceptions && s.exceptions.length ? <span className="badge badge-warn">{s.exceptions.length} exception(s)</span> : null}
+                    {s.exceptions && s.exceptions.length ? <Badge tone="warn">{s.exceptions.length} exception(s)</Badge> : null}
                   </span>
                   <span className="grow" />
                   <time title={absoluteTime(s.at)}>{relativeTime(s.at)}</time>
@@ -865,12 +861,12 @@ export function TextFormDialog({
       onClose={sending ? null : onCancel}
       footer={
         <>
-          <button className="btn" disabled={sending} onClick={onCancel}>
+          <Button disabled={sending} onClick={onCancel}>
             Cancel
-          </button>
-          <button className={`btn ${tone === "danger" ? "btn-danger" : "btn-primary"}`} onClick={() => void submitNow()} disabled={sending}>
+          </Button>
+          <Button variant={tone === "danger" ? "danger" : "primary"} onClick={() => void submitNow()} disabled={sending}>
             {sending ? <Spinner /> : null} {submit}
-          </button>
+          </Button>
         </>
       }
     >
@@ -924,12 +920,12 @@ function TaskAddDialog({
       onClose={onCancel}
       footer={
         <>
-          <button className="btn" onClick={onCancel}>
+          <Button onClick={onCancel}>
             Cancel
-          </button>
-          <button className="btn btn-primary" onClick={submit} disabled={busy}>
+          </Button>
+          <Button variant="primary" onClick={submit} disabled={busy}>
             {busy ? <Spinner /> : null} Add task
-          </button>
+          </Button>
         </>
       }
     >
@@ -984,12 +980,12 @@ function AttemptDialog({
       onClose={onCancel}
       footer={
         <>
-          <button className="btn" onClick={onCancel}>
+          <Button onClick={onCancel}>
             Cancel
-          </button>
-          <button className="btn btn-primary" onClick={submit} disabled={busy}>
+          </Button>
+          <Button variant="primary" onClick={submit} disabled={busy}>
             {busy ? <Spinner /> : null} Record attempt
-          </button>
+          </Button>
         </>
       }
     >
@@ -1029,9 +1025,9 @@ function CommandsDialog({ card, onClose }: { card: FlowCard; onClose: () => void
       onClose={onClose}
       width={520}
       footer={
-        <button className="btn btn-primary" data-autofocus onClick={onClose}>
+        <Button variant="primary" data-autofocus onClick={onClose}>
           Done
-        </button>
+        </Button>
       }
     >
       <p className="dialog-sub">
@@ -1046,9 +1042,7 @@ function CommandsDialog({ card, onClose }: { card: FlowCard; onClose: () => void
           <li key={c.command}>
             <span className="command-label">{c.label}</span>
             <code className="command-code">{c.command}</code>
-            <button
-              className="icon-btn"
-              aria-label={`${copied === c.command ? "Copied" : "Copy"}: ${c.command}`}
+            <IconButton label={`${copied === c.command ? "Copied" : "Copy"}: ${c.command}`}
               title="Copy"
               onClick={() =>
                 void copyText(c.command).then((ok) => {
@@ -1062,9 +1056,9 @@ function CommandsDialog({ card, onClose }: { card: FlowCard; onClose: () => void
                   timer.current = window.setTimeout(() => setCopied(null), 1200);
                 })
               }
-            >
+>
               <Icon name={copied === c.command ? "check" : "copy"} size={14} />
-            </button>
+            </IconButton>
           </li>
         ))}
       </ul>

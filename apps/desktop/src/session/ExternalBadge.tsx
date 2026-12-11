@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Icon } from "../components/Icon";
 
 /**
@@ -7,9 +8,9 @@ import { Icon } from "../components/Icon";
 export function ExternalBadge({ agentId }: { agentId?: string | undefined }) {
   const who = agentId ? ` (${agentId})` : "";
   return (
-    <span className="badge badge-external" title={`Runs an external agent CLI${who}, outside keryx's own model loop`}>
+    <Badge className="badge-external" title={`Runs an external agent CLI${who}, outside keryx's own model loop`}>
       <Icon name="terminal" size={10} />
       external
-    </span>
+    </Badge>
   );
 }

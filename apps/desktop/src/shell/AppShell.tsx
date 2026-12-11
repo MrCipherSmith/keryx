@@ -1,3 +1,4 @@
+import { IconButton } from "../components/Button";
 import { useWindowWidth } from "../lib/useWindowWidth";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
@@ -194,16 +195,14 @@ function SideToggles() {
   return (
     <>
       {items.map((i) => (
-        <button
-          key={i.tab}
-          className={`icon-btn titlebar-toggle${prefs.sidePanel === i.tab ? " is-on" : ""}`}
-          onClick={() => toggleSidePanel(i.tab, prefs.sidePanel)}
+        <IconButton
+          key={i.tab} className={`titlebar-toggle${prefs.sidePanel === i.tab ? " is-on" : ""}`} onClick={() => toggleSidePanel(i.tab, prefs.sidePanel)}
           aria-pressed={prefs.sidePanel === i.tab}
           title={`${prefs.sidePanel === i.tab ? "Hide" : "Show"} ${i.label.toLowerCase()} (${i.keys})`}
-          aria-label={i.label}
-        >
+          label={i.label}
+>
           <Icon name={i.icon} size={15} />
-        </button>
+        </IconButton>
       ))}
     </>
   );
@@ -215,15 +214,13 @@ function InfoToggle({ show }: { show: boolean }) {
   if (!show) return null;
   const on = prefs.sidePanel === "info";
   return (
-    <button
-      className={`icon-btn titlebar-toggle${on ? " is-on" : ""}`}
-      onClick={() => toggleSidePanel("info", prefs.sidePanel)}
+    <IconButton className={`titlebar-toggle${on ? " is-on" : ""}`} onClick={() => toggleSidePanel("info", prefs.sidePanel)}
       aria-pressed={on}
       title={on ? "Hide session info" : "Show session info"}
-      aria-label="Session info"
-    >
+      label="Session info"
+>
       <Icon name="info" size={15} />
-    </button>
+    </IconButton>
   );
 }
 
@@ -231,12 +228,11 @@ function ActivityToggle() {
   const { sidePanel } = usePrefs();
   const running = useActivityRunning();
   const on = sidePanel === "activity";
-  return <button type="button" className={`icon-btn titlebar-toggle titlebar-activity${on ? " is-on" : ""}`}
-    onClick={() => toggleSidePanel("activity", sidePanel)} aria-pressed={on} aria-label="Activity"
+  return <IconButton type="button" className={`titlebar-toggle titlebar-activity${on ? " is-on" : ""}`} onClick={() => toggleSidePanel("activity", sidePanel)} aria-pressed={on} label="Activity"
     title={`${on ? "Hide" : "Show"} activity${running ? ` · ${running} running` : ""}`}>
     <Icon name="checklist" size={15} />
     {running > 0 && <span className="tab-count" aria-label={`${running} running`}>{running}</span>}
-  </button>;
+  </IconButton>;
 }
 
 function TitleBar(p: ShellProps) {
@@ -286,8 +282,8 @@ function TitleBar(p: ShellProps) {
         {p.view === "session" && <div className="titlebar-session-controls" ref={slotRef("sessionControls")} />}
       </div>
       <div className="titlebar-right" data-tauri-drag-region>
-        {p.view === "session" && p.onOpenSourceIssue && <button className="icon-btn" aria-label="Open source issue"
-          title="Open source issue" onClick={p.onOpenSourceIssue}><Icon name="circleDot" size={15} /></button>}
+        {p.view === "session" && p.onOpenSourceIssue && <IconButton label="Open source issue"
+          title="Open source issue" onClick={p.onOpenSourceIssue}><Icon name="circleDot" size={15} /></IconButton>}
         <InfoToggle show={p.view === "session"} />
         {p.view === "session" && p.hasSession && <ActivityToggle />}
         <SideToggles />

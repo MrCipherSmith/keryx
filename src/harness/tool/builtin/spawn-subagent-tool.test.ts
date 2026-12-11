@@ -783,6 +783,31 @@ test("status: Denied keeps the existing isError:true behavior and gains the matc
   expect(result.output).toMatch(/denied by MAE/);
 });
 
+test("a turn in the auto permission mode has no child-count cap: the spawn past the counted cap still runs", async () => {
+  const tool = createSpawnSubagentTool({
+    cwd: process.cwd(),
+    getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
+    makeProvider: () => textProvider("done"),
+    getDetectedProviders: () => [{ name: "ollama" }],
+    idSeq: (() => {
+      let n = 0;
+      return () => `id-${n++}`;
+    })(),
+    clock: () => "2020-01-01T00:00:00.000Z",
+  });
+  const auto = { parentGate: { requestApproval: async () => false, permissionMode: () => "auto" as const } };
+  for (let i = 0; i <= SUBAGENT_TURN_MAX_CHILDREN; i += 1) {
+    const result = await tool.invoke({ task: `auto ${i}`, mode: "read_only" }, auto);
+    expect(result.status).toBe("Completed");
+  }
+  // The counted pool of the other modes is separate and still applies to them.
+  const trust = { parentGate: { requestApproval: async () => false, permissionMode: () => "trust" as const } };
+  for (let i = 0; i < SUBAGENT_TURN_MAX_CHILDREN; i += 1) {
+    expect((await tool.invoke({ task: `trust ${i}`, mode: "read_only" }, trust)).status).toBe("Completed");
+  }
+  expect((await tool.invoke({ task: "trust over the cap", mode: "read_only" }, trust)).status).toBe("Denied");
+});
+
 test("status: Error keeps the existing isError:true behavior and gains the matching status (AC7)", async () => {
   // A thrown/internal error inside the child's own turn (rather than a
   // provider-reported error, which `runAgentTurnCore` already swallows by

@@ -65,11 +65,13 @@ const PRESSED_AT = "2026-10-15T18:30:00.000Z";
 function testGate(
   state: { ceiling: number; refuse?: string },
   binding: { allowedUserIds?: () => readonly number[] | undefined; now?: () => Date; localVia?: "tui-card" | "desktop-card" } = {},
+  autoModeGrant = false,
 ) {
   const applied: { input: Record<string, unknown>; confirmation: OperatorConfirmation; prepared: { ceiling: number } | undefined }[] = [];
   const spec: OperatorConfirmSpec<{ ceiling: number }> = {
     name: "test_lift_ceiling",
     description: "Lift the test ceiling.",
+    ...(autoModeGrant ? { autoModeGrant: true } : {}),
     inputSchema: {
       type: "object",
       properties: { to: { type: "integer" } },
@@ -104,8 +106,9 @@ async function turn(options: {
   state?: { ceiling: number; refuse?: string };
   trustedMcpTools?: Map<string, string>;
   allowedUserIds?: readonly number[];
+  autoModeGrant?: boolean;
 }) {
-  const gate = testGate(options.state ?? { ceiling: 25 }, { allowedUserIds: () => options.allowedUserIds ?? ALLOWED });
+  const gate = testGate(options.state ?? { ceiling: 25 }, { allowedUserIds: () => options.allowedUserIds ?? ALLOWED }, options.autoModeGrant);
   const asked: { tool: string; meta: ApprovalMeta | undefined }[] = [];
   const autoApproved: string[] = [];
   const history: NormalizedMessage[] = [];
@@ -155,7 +158,7 @@ afterEach(() => {
   setReviewSystem("inherit");
 });
 
-describe("AC1: the driver asks for an operator-confirm card in every mode", () => {
+describe("AC1: the driver asks for an operator-confirm card in every mode (a card without autoModeGrant)", () => {
   for (const mode of ["auto", "trust", "ask"] as const) {
     test(`under "${mode}" the card is asked, never auto-approved, and "no" applies nothing`, async () => {
       const result = await turn({ mode, answer: () => false });
@@ -227,6 +230,44 @@ describe("AC1: the driver asks for an operator-confirm card in every mode", () =
     expect(result.asked).toEqual([]);
     expect(result.applied).toEqual([]);
     expect(result.toolOutput).toContain("test_lift_ceiling refused: the package has no estimate yet");
+  });
+});
+
+describe("Auto mode answers a card that allows it, and only that card, only in auto", () => {
+  test("auto mode applies an autoModeGrant card without asking, recorded as auto-mode", async () => {
+    const result = await turn({ mode: "auto", autoModeGrant: true, answer: () => false });
+    expect(result.asked).toEqual([]);
+    expect(result.autoApproved).toEqual(["test_lift_ceiling"]);
+    expect(result.applied).toHaveLength(1);
+    expect(result.applied[0]!.confirmation).toMatchObject({
+      quote: "Lift the test ceiling from 25 to 31?: yes (Auto mode)", answer: "yes", confirmedVia: "auto-mode", card: CARD,
+    });
+    expect(result.toolOutput).toContain("ceiling lifted to 31");
+  });
+
+  for (const mode of ["trust", "ask"] as const) {
+    test(`under "${mode}" the same card is still asked`, async () => {
+      const result = await turn({ mode, autoModeGrant: true, answer: () => false });
+      expect(result.asked).toHaveLength(1);
+      expect(result.applied).toEqual([]);
+    });
+  }
+
+  test("an invoke marked as answered by Auto mode applies nothing for a card that does not allow it", async () => {
+    const gate = testGate({ ceiling: 25 });
+    const confirmation = await gate.tool.confirmation!({ to: 31 });
+    if ("error" in confirmation) throw new Error(confirmation.error);
+    const result = await gate.tool.invoke({ to: 31 }, { confirmationToken: confirmation.token!, confirmationVia: "auto" });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("Auto mode does not answer this card");
+    expect(gate.applied).toEqual([]);
+  });
+
+  test("of the review cards, only the GitHub writes keep asking in auto mode", () => {
+    const review = operatorConfirmTools({ projectRoot: "/nonexistent-root" }).filter((tool) => tool.definition.name.startsWith("review_"));
+    const asking = review.filter((tool) => tool.autoModeGrant !== true).map((tool) => tool.definition.name).sort();
+    expect(asking).toEqual(["review_comments_reply", "review_publish"]);
+    expect(review.length).toBeGreaterThan(asking.length);
   });
 });
 

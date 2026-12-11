@@ -1,3 +1,5 @@
+import { Badge, Banner } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
@@ -65,7 +67,7 @@ function Message({ item, label, read }: { item: ReviewMessage; label: string; re
       <strong>{item.author}</strong>
       {item.own && <span>You</span>}
       <span className="discussion-event">{label}</span>
-      {!item.own && !read.has(item.id) && <span className="badge">Unread</span>}
+      {!item.own && !read.has(item.id) && <Badge>Unread</Badge>}
       <time dateTime={item.createdAt} title={absoluteTime(item.createdAt)}><ReviewBrowserLink url={item.url}>{relativeTime(item.createdAt)}</ReviewBrowserLink></time>
     </div>
     {item.body && <DiscussionMarkdown body={item.body} />}
@@ -108,7 +110,7 @@ function Discussion({ data }: { data: ReviewDetailSnapshot }) {
       <DiscussionMarkdown body={data.description} />
     </section>}
     <div className="discussion-heading"><h3>Conversation</h3>
-      {unread.length > 0 && <button className="btn btn-sm" onClick={markRead}>Mark {unread.length} as read</button>}
+      {unread.length > 0 && <Button size="sm" onClick={markRead}>Mark {unread.length} as read</Button>}
     </div>
     {activity.length > 0 && <section className="discussion-conversation" aria-label="Conversation">{activity.map(({ item, label }) =>
       <Message key={item.id} item={item} label={label} read={visibleRead} />)}</section>}
@@ -116,7 +118,7 @@ function Discussion({ data }: { data: ReviewDetailSnapshot }) {
     {data.threads.map(thread => <section key={thread.id} className="review-detail-thread">
       <header className="review-detail-meta">
         <strong className="mono">{thread.path}{thread.line !== null ? `:${thread.line}` : ""}</strong>
-        <span className="badge" data-resolved={thread.resolved}>{thread.resolved ? "Resolved" : "Unresolved"}</span>
+        <Badge data-resolved={thread.resolved}>{thread.resolved ? "Resolved" : "Unresolved"}</Badge>
         {thread.outdated && <span>Outdated</span>}
       </header>
       {thread.messages.map((item, i) => <Message key={item.id} item={item} label={i === 0 ? "Inline comment" : "Reply"} read={visibleRead} />)}
@@ -243,25 +245,25 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
       <div className="sheet-head-row">
         <span className="flow-id">{repo} #{card.number}</span>
         <span className="grow" />
-        <button ref={closeButton} className="icon-btn" onClick={onClose} aria-label="Close details"><Icon name="x" size={16} /></button>
+        <IconButton ref={closeButton} onClick={onClose} label="Close details"><Icon name="x" size={16} /></IconButton>
       </div>
       <h2 className="sheet-title">{card.title}</h2>
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
-        {!viewOnly && (hasReview && onOpenInReviews ? <button className="btn btn-sm btn-primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</button>
-          : card.state === "open" && <button className="btn btn-sm btn-primary" onClick={() => start(false)}
+        {!viewOnly && (hasReview && onOpenInReviews ? <Button size="sm" variant="primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</Button>
+          : card.state === "open" && <Button size="sm" variant="primary" onClick={() => start(false)}
             disabled={local.working || !local.loaded || action.open || launchBlocked || !!revisionChanged}>
             {local.working ? "Updating review…" : !local.loaded && !local.error ? "Checking review…" : action.label}
-          </button>)}
+          </Button>)}
         <div className="review-action-row">
-          <button className="btn review-icon-action" type="button" disabled={busy} aria-label="Refresh details"
-            title="Refresh details" onClick={refreshDetails}><Icon name="refresh" /></button>
-          {onOpenSession && <button className="btn review-icon-action" type="button" aria-label="Open in Sessions"
-            title="Open in Sessions" onClick={onOpenSession}><Icon name="chat" /></button>}
+          <Button className="review-icon-action" type="button" disabled={busy} aria-label="Refresh details"
+            title="Refresh details" onClick={refreshDetails}><Icon name="refresh" /></Button>
+          {onOpenSession && <Button className="review-icon-action" type="button" aria-label="Open in Sessions"
+            title="Open in Sessions" onClick={onOpenSession}><Icon name="chat" /></Button>}
           <ReviewBrowserLink className="btn review-icon-action review-pr-link" url={card.url} label="Open pull request"><Icon name="external" /></ReviewBrowserLink>
         </div>
       </div>
-      {local.error && !local.staleRange && <p className="inline-banner tone-warn" role="alert">{local.error}</p>}
-      {local.review?.unavailable && <p className="inline-banner tone-warn" role="alert">The local review status could not be read. Refresh details before starting a round.</p>}
+      {local.error && !local.staleRange && <Banner tone="warn" as="p" role="alert">{local.error}</Banner>}
+      {local.review?.unavailable && <Banner tone="warn" as="p" role="alert">The local review status could not be read. Refresh details before starting a round.</Banner>}
       {associatedFlow ? (onOpenFlow ? <button className="link-btn review-associated-flow" onClick={() => onOpenFlow(associatedFlow.dir)}>Flow #{associatedFlow.id} · {associatedFlow.title}</button>
         : <span className="review-associated-flow">Flow #{associatedFlow.id} · {associatedFlow.title}</span>)
         : associatedFlowId && <span className="review-associated-flow">Flow #{associatedFlowId}</span>}
@@ -287,15 +289,15 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
     </div>
     <div className="sheet-body review-detail-body" onClick={tab === "checks" || tab === "discussion" ? followLink : undefined}
       onAuxClick={tab === "checks" || tab === "discussion" ? followLink : undefined} aria-busy={busy}>
-      {revisionChanged && <div className="inline-banner tone-warn" role="status">
+      {revisionChanged && <Banner tone="warn" role="status">
         <span>The PR revision changed. Refresh the board to load the latest range.</span>
-        {onRefreshBoard && <button className="btn btn-sm" onClick={onRefreshBoard}>Refresh board</button>}
-      </div>}
+        {onRefreshBoard && <Button size="sm" onClick={onRefreshBoard}>Refresh board</Button>}
+      </Banner>}
       {tab === "automation" ? <PullRequestAutomation cwd={cwd} target={rulesTarget} number={card.number} open={card.state === "open"} command={rulesCommand} onAccessLost={onAccessLost} /> : <>
       {busy && <Spinner label="Loading PR details" />}
-      {error && <div className="inline-banner" role="alert">{error}</div>}
+      {error && <Banner role="alert">{error}</Banner>}
       {data && <>
-        {data.warnings.map(w => <p className="inline-banner" key={w} role="status">{w}</p>)}
+        {data.warnings.map(w => <Banner as="p" key={w} role="status">{w}</Banner>)}
         <div className="review-detail-meta"><span>Read {absoluteTime(data.fetchedAt)}</span><span className="mono">{data.headSha.slice(0, 9)}</span></div>
         {tab === "discussion" ? <Discussion key={JSON.stringify([data.viewer, data.repositoryId, data.number])} data={data} /> : <ReviewChecks checks={data.checks} partial={!!data.warnings.length} />}
       </>}

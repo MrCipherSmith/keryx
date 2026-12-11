@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, Spinner } from "../components/ui";
 import { telegramServeRestart, telegramServeStart, telegramServeStatus, telegramServeStop, type TelegramServeStatus } from "../platform/commands";
@@ -104,16 +105,16 @@ export function TelegramServeSettings({ children }: { children?: (channelRefresh
       {status?.reason ? <p className="field-error" role="alert">{status.reason}</p> : null}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="settings-actions">
-        {canStart ? <button className="btn btn-primary" disabled={transitioning} onClick={() => void run("start", status.state === "needs_setup")}>{busy === "start" ? <Spinner /> : null}{startLabel}</button> : null}
-        {canStop ? <button className="btn" disabled={transitioning} onClick={() => setConfirm("stop")}>Stop</button> : null}
-        {owned && status?.state === "running" ? <button className="btn" disabled={transitioning} onClick={() => setConfirm("restart")}>Restart</button> : null}
-        <button className="btn btn-ghost" disabled={transitioning} onClick={() => void refresh()}>{error || status?.state === "blocked" || status?.state === "failed" ? "Retry" : "Refresh"}</button>
+        {canStart ? <Button variant="primary" disabled={transitioning} onClick={() => void run("start", status.state === "needs_setup")}>{busy === "start" ? <Spinner /> : null}{startLabel}</Button> : null}
+        {canStop ? <Button disabled={transitioning} onClick={() => setConfirm("stop")}>Stop</Button> : null}
+        {owned && status?.state === "running" ? <Button disabled={transitioning} onClick={() => setConfirm("restart")}>Restart</Button> : null}
+        <Button variant="ghost" disabled={transitioning} onClick={() => void refresh()}>{error || status?.state === "blocked" || status?.state === "failed" ? "Retry" : "Refresh"}</Button>
       </div>
       {status || error ? children?.(channelRefreshKey) : null}
       {confirm ? (
         <Dialog title={confirm === "stop" ? "Stop local service?" : "Restart local service?"} onClose={() => setConfirm(null)} footer={<>
-          <button className="btn" onClick={() => setConfirm(null)}>Cancel</button>
-          <button className="btn btn-primary" disabled={transitioning || !owned} onClick={() => void run(confirm)}>{confirm === "stop" ? "Stop service" : "Restart service"}</button>
+          <Button onClick={() => setConfirm(null)}>Cancel</Button>
+          <Button variant="primary" disabled={transitioning || !owned} onClick={() => void run(confirm)}>{confirm === "stop" ? "Stop service" : "Restart service"}</Button>
         </>}>
           <p>This may interrupt connected remote sessions. Your service settings and bot connection will be kept.</p>
         </Dialog>

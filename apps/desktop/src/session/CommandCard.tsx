@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button } from "../components/Button";
 import { useState } from "react";
 import type { CommandView, ViewAction, ViewField } from "../acp/types";
 import { fieldError, fieldVisible, fillTemplate, initialValues, invalidFields, missingRequired, type FieldValues } from "../acp/commands";
@@ -16,7 +18,7 @@ export function CommandCard({ item, onRun }: { item: CommandItem; onRun?: RunCom
       <button className="command-head" onClick={() => setOpen((o) => !o)} aria-expanded={hasBody ? open : undefined} disabled={!hasBody}>
         <Icon name="command" size={13} />
         <span className="command-line mono truncate">{item.line}</span>
-        {item.error ? <span className="badge badge-danger">error</span> : item.refused ? <span className="badge badge-warn">refused</span> : null}
+        {item.error ? <Badge tone="danger">error</Badge> : item.refused ? <Badge tone="warn">refused</Badge> : null}
         {hasBody ? <Icon name={open ? "chevronDown" : "chevronRight"} size={13} /> : null}
       </button>
       {open && hasBody ? (
@@ -70,11 +72,11 @@ export function CommandViewPanel({ view, itemId, onRun }: { view: CommandView; i
                 <span className="command-row-label">{r.label}</span>
                 {r.detail ? <span className="command-row-detail">{r.detail}</span> : null}
               </div>
-              {r.status ? <span className="badge badge-neutral">{r.status}</span> : null}
+              {r.status ? <Badge tone="neutral">{r.status}</Badge> : null}
               {(r.actions ?? []).map((a) => (
-                <button key={a.label + a.command} className="btn btn-sm" disabled={!onRun || busy} onClick={() => act(a)}>
+                <Button key={a.label + a.command} size="sm" disabled={!onRun || busy} onClick={() => act(a)}>
                   {a.label}
-                </button>
+                </Button>
               ))}
             </li>
           ))}
@@ -90,20 +92,18 @@ export function CommandViewPanel({ view, itemId, onRun }: { view: CommandView; i
           onClose={() => setConfirming(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setConfirming(null)}>
+              <Button onClick={() => setConfirming(null)}>
                 Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                data-autofocus
+              </Button>
+              <Button variant="primary" data-autofocus
                 onClick={() => {
                   const a = confirming;
                   setConfirming(null);
                   void run(a.command);
                 }}
-              >
+>
                 {confirming.label}
-              </button>
+              </Button>
             </>
           }
         >
@@ -149,9 +149,9 @@ export function ViewFormPanel({ form, disabled, onSubmit }: { form: NonNullable<
           <FieldInput key={f.id} field={f} value={values[f.id]} onChange={(v) => set(f.id, v)} disabled={disabled} />
         ))}
       <div>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={disabled || blocked}>
+        <Button type="submit" size="sm" variant="primary" disabled={disabled || blocked}>
           {form.submitLabel ?? "Submit"}
-        </button>
+        </Button>
         {missing.length > 0 && form.disabled === undefined ? (
           <span className="field-hint" role="note">
             Fill in {missing.map((f) => f.label).join(", ")} first.

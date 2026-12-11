@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Dialog } from "../components/ui";
@@ -207,23 +208,23 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
       <p className="settings-row-help">{channel.telegram.state === "connected" ? "To change the bot token, validate a new token from BotFather." : "Connect a bot from BotFather to a Telegram forum."}</p>
       <form onSubmit={begin}>
         <label className="field"><span className="field-label">Bot token</span><input ref={tokenInput} type="password" autoComplete="off" spellCheck={false} required disabled={busy || needsRefresh || !revisionKnown} /></label>
-        <div className="settings-actions"><button className="btn btn-primary" type="submit" disabled={busy || needsRefresh || !revisionKnown}>{configured ? "Change bot token" : "Connect bot"}</button></div>
+        <div className="settings-actions"><Button variant="primary" type="submit" disabled={busy || needsRefresh || !revisionKnown}>{configured ? "Change bot token" : "Connect bot"}</Button></div>
       </form>
       {configured && revisionKnown ? <div className="settings-actions">
-        <button className="btn" disabled={busy || needsRefresh || channel.telegram.state !== "connected"} onClick={() => void perform({ action: "test", expectedRevision: channel.revision ?? null })}>Test connection</button>
-        <button className="btn" disabled={busy || needsRefresh} onClick={() => setConfirmDisconnect(true)}>Disconnect</button>
+        <Button disabled={busy || needsRefresh || channel.telegram.state !== "connected"} onClick={() => void perform({ action: "test", expectedRevision: channel.revision ?? null })}>Test connection</Button>
+        <Button disabled={busy || needsRefresh} onClick={() => setConfirmDisconnect(true)}>Disconnect</Button>
       </div> : null}
     </> : null}
     {available && operation ? <>
       {operation.state === "same-bot-ready" ? <p>Telegram verified the same bot. Confirm to replace its token and keep the current connection.</p> : null}
       {pairing?.state === "waiting-for-user" && !expired ? <>
         <p className="settings-row-help">Send this one-time code to the bot in a private chat. It expires in ten minutes.</p>
-        {link ? <><PairingQr link={link} /><div className="settings-actions"><button className="btn" onClick={() => void openPairingLink(link)}>Open in Telegram</button></div></> : <p className="settings-row-help">Open the bot in Telegram and send the code manually.</p>}
-        {pairing.code ? <><p><strong>{pairing.code}</strong></p><button className="btn" onClick={() => void copyCode(pairing.code ?? "")}>Copy code</button></> : null}
+        {link ? <><PairingQr link={link} /><div className="settings-actions"><Button onClick={() => void openPairingLink(link)}>Open in Telegram</Button></div></> : <p className="settings-row-help">Open the bot in Telegram and send the code manually.</p>}
+        {pairing.code ? <><p><strong>{pairing.code}</strong></p><Button onClick={() => void copyCode(pairing.code ?? "")}>Copy code</Button></> : null}
         {link && openFailed ? <p className="field-error" role="alert">Could not open Telegram. Send the code manually.</p> : null}
         {pairing.code && copyFailed ? <p className="field-error" role="alert">Could not copy the code. Enter it manually.</p> : null}
       </> : null}
-      {pairing?.state === "waiting-for-confirmation" && pairing.userId !== undefined && !expired ? <><p>Telegram account ID: {pairing.userId}. Confirm that this is your account before connecting the group.</p><button className="btn" disabled={busy} onClick={() => runOperation("confirm-account")}>This is my account</button></> : null}
+      {pairing?.state === "waiting-for-confirmation" && pairing.userId !== undefined && !expired ? <><p>Telegram account ID: {pairing.userId}. Confirm that this is your account before connecting the group.</p><Button disabled={busy} onClick={() => runOperation("confirm-account")}>This is my account</Button></> : null}
       {(pairing?.state === "waiting-for-group" || pairing?.state === "ready") && !expired ? <>
         {pairing.state === "waiting-for-group" ? <>
           <p className="settings-row-help">Add the bot as an administrator in your forum and grant Manage Topics.</p>
@@ -237,16 +238,16 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
       {pairing?.state === "failed" ? <p className="field-error">Pairing failed. Cancel it and try again.</p> : null}
       {pairing?.state === "ready" && channel.telegram.state === "connected" ? <p className="settings-row-help">Connecting a different bot will interrupt existing remote sessions. Each chat must be attached to a new topic.</p> : null}
       <div className="settings-actions">
-        {operation.state === "same-bot-ready" || (pairing?.state === "ready" && pairing.userId !== undefined && pairing.chatId !== undefined) ? <button className="btn btn-primary" disabled={busy || needsRefresh} onClick={() => runOperation("confirm")}>Confirm connection</button> : null}
-        <button className="btn" disabled={busy} onClick={() => runOperation("operation-status")}>Check pairing</button>
-        <button className="btn btn-ghost" disabled={busy} onClick={() => runOperation("cancel")}>Cancel pairing</button>
+        {operation.state === "same-bot-ready" || (pairing?.state === "ready" && pairing.userId !== undefined && pairing.chatId !== undefined) ? <Button variant="primary" disabled={busy || needsRefresh} onClick={() => runOperation("confirm")}>Confirm connection</Button> : null}
+        <Button disabled={busy} onClick={() => runOperation("operation-status")}>Check pairing</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => runOperation("cancel")}>Cancel pairing</Button>
       </div>
     </> : null}
     {actionError ? <p className="field-error" role="alert">{actionError}</p> : null}
     {channel?.lastActivationFailure && !channel.pendingOperation ? <p className="field-error" role="alert">Last connection attempt failed. {channel.lastActivationFailure.reason}</p> : null}
     {statusError ? <p className="field-error" role="alert">{statusError}</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
-    {!available || statusError || needsRefresh ? <button className="btn btn-ghost" disabled={busy} onClick={() => void refresh()}>Retry channel status</button> : null}
-    {confirmDisconnect && channel && revisionKnown ? <Dialog title="Disconnect Telegram bot?" onClose={() => setConfirmDisconnect(false)} footer={<><button className="btn" onClick={() => setConfirmDisconnect(false)}>Cancel</button><button className="btn btn-primary" onClick={() => { setConfirmDisconnect(false); void perform({ action: "disconnect", expectedRevision: channel.revision ?? null }); }}>Disconnect bot</button></>}><p>This disconnects Telegram for all chats and affects all connected topics on this machine.</p></Dialog> : null}
+    {!available || statusError || needsRefresh ? <Button variant="ghost" disabled={busy} onClick={() => void refresh()}>Retry channel status</Button> : null}
+    {confirmDisconnect && channel && revisionKnown ? <Dialog title="Disconnect Telegram bot?" onClose={() => setConfirmDisconnect(false)} footer={<><Button onClick={() => setConfirmDisconnect(false)}>Cancel</Button><Button variant="primary" onClick={() => { setConfirmDisconnect(false); void perform({ action: "disconnect", expectedRevision: channel.revision ?? null }); }}>Disconnect bot</Button></>}><p>This disconnects Telegram for all chats and affects all connected topics on this machine.</p></Dialog> : null}
   </div>;
 }

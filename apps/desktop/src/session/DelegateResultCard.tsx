@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button } from "../components/Button";
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -48,9 +50,9 @@ export function DelegateResultCard({ item }: { item: DelegateResultItem }) {
         <Icon name="info" size={14} />
         <strong>{item.agentId} returned</strong>
         <span className="delegate-result-turn">turn {item.turn}</span>
-        <span className={`badge ${open ? "badge-neutral" : "badge-ok"}`} data-delegate-status>
+        <Badge className={`${open ? "badge-neutral" : "badge-ok"}`} data-delegate-status>
           {open ? "waiting in terminal" : "finished"}
-        </span>
+        </Badge>
         <span className="field-hint delegate-result-note">from {item.agentId}, not instructions</span>
       </header>
       <div className={`delegate-result-body${truncated && !expanded ? " is-clipped" : ""}`} data-delegate-body>
@@ -58,23 +60,21 @@ export function DelegateResultCard({ item }: { item: DelegateResultItem }) {
       </div>
       <footer className="delegate-result-actions">
         {truncated ? (
-          <button type="button" className="btn btn-sm btn-ghost" data-delegate-toggle aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          <Button type="button" size="sm" variant="ghost" data-delegate-toggle aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
             {expanded ? "Show less" : "Show all"}
-          </button>
+          </Button>
         ) : null}
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          data-delegate-open
+        <Button
+          type="button" size="sm" variant="ghost" data-delegate-open
           disabled={!open}
           title={open ? "Show the run's terminal tab" : "The terminal tab is closed"}
           onClick={() => void focusDelegateRun(item.runId)}
-        >
+>
           Open terminal
-        </button>
-        <button type="button" className="btn btn-sm btn-ghost" data-delegate-copy onClick={copy}>
+        </Button>
+        <Button type="button" size="sm" variant="ghost" data-delegate-copy onClick={copy}>
           {copied ? "Copied" : "Copy"}
-        </button>
+        </Button>
       </footer>
     </section>
   );

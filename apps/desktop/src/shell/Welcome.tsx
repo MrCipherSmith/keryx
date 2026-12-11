@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "../components/BrandMark";
 import { hostKind, settingsGet, type Settings } from "../platform/commands";
@@ -111,8 +113,7 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [],
               </button>
             </h2>
             {!collapsed && settings && recents.length > 0 && (
-              <button type="button" className="btn btn-ghost btn-sm"
-                onClick={() => removeRecents(recents.map(([key]) => key))}>Clear list</button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => removeRecents(recents.map(([key]) => key))}>Clear list</Button>
             )}
           </div>
           {error && <p className="recents-empty" role="alert">{error}</p>}
@@ -134,36 +135,34 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [],
                         <span className="recent-path">{target}</span>
                       </span>
                     </button>
-                    <button type="button" className="icon-btn recent-remove"
-                      ref={button => {
+                    <IconButton type="button" className="recent-remove" ref={button => {
                         if (button) removeButtons.current.set(key, button);
                         else removeButtons.current.delete(key);
                       }}
-                      aria-label={`Remove ${target} from recent projects`}
+                      label={`Remove ${target} from recent projects`}
                       title="Remove from recent projects" onClick={() => {
                         const nextButton = next ? removeButtons.current.get(next) : null;
                         removeRecents([key], nextButton ?? disclosure.current);
                       }}>
                       <Icon name="x" size={14} />
-                    </button>
+                    </IconButton>
                   </li>;
                 })}
               </ul>
               {olderCount > 0 && (
-                <button type="button" className="btn btn-ghost btn-sm recents-more"
-                  onClick={() => setShowAll(value => !value)}>
+                <Button type="button" variant="ghost" size="sm" className="recents-more" onClick={() => setShowAll(value => !value)}>
                   {showAll ? "Show less" : `Show ${olderCount} more`}
-                </button>
+                </Button>
               )}
             </> : settings && <p className="recents-empty">Projects you open appear here.</p>}
           </div>
         </section>
 
         <footer className="welcome-foot">
-          <button className="btn btn-ghost btn-sm" onClick={onSettings}>
+          <Button variant="ghost" size="sm" onClick={onSettings}>
             <Icon name="settings" size={13} /> Settings
-          </button>
-          {host === "browser-dev" ? <span className="badge badge-info">Browser dev mode</span> : null}
+          </Button>
+          {host === "browser-dev" ? <Badge tone="info">Browser dev mode</Badge> : null}
         </footer>
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   rankMetaprojectSearchHits,
@@ -775,7 +777,7 @@ function Explorer({
         <p className="metaproject-meta">
           {[detail.node.pageType, detail.node.status, detail.node.path].filter(Boolean).join(" · ")}
         </p>
-        <button className="btn btn-sm" onClick={() => viewInGraph(detail.node.id, detail.node)}><Icon name="branch" size={14} />View in Graph</button>
+        <Button size="sm" onClick={() => viewInGraph(detail.node.id, detail.node)}><Icon name="branch" size={14} />View in Graph</Button>
       </header>
       {unresolvedLink?.selection === selection && (
         <p className="metaproject-meta" role="status">{unresolvedLink.message}</p>
@@ -838,7 +840,7 @@ function Explorer({
       {catalog && !catalog.hasSymbolLayer && <p id={symbolReasonId} className="metaproject-filter-note">{NO_SYMBOL_LAYER}</p>}
       {filtersChanged && (
         <div className="menu-footer metaproject-filters-pop-footer">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={resetFilters}>Reset filters</button>
+          <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>Reset filters</Button>
         </div>
       )}
     </FiltersPopover>
@@ -850,7 +852,7 @@ function Explorer({
     <section className="flows metaproject" ref={root} aria-label="Metaproject explorer">
       <header className="flows-toolbar metaproject-header">
         <div className="flows-heading"><h1>Metaproject</h1></div>
-        {canGoBack && <button className="btn btn-sm" onClick={back}><Icon name="arrowLeft" size={14} />Back</button>}
+        {canGoBack && <Button size="sm" onClick={back}><Icon name="arrowLeft" size={14} />Back</Button>}
         <label className="search-field">
           <Icon name="search" size={14} />
           <input
@@ -868,22 +870,22 @@ function Explorer({
         </div>
       </header>
       {protocolError && (
-        <div className="inline-banner tone-warn" role="alert">
+        <Banner tone="warn" role="alert">
           <span>{protocolError}</span>
-          <button className="btn btn-sm" onClick={() => setNegotiation(value => value + 1)}>Retry</button>
-        </div>
+          <Button size="sm" onClick={() => setNegotiation(value => value + 1)}>Retry</Button>
+        </Banner>
       )}
       {error && (
-        <div className="inline-banner tone-warn" role="alert">
+        <Banner tone="warn" role="alert">
           <span>{error.message}</span>
-          <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Retry</button>
-        </div>
+          <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button>
+        </Banner>
       )}
       {snapshotMismatch && (
-        <div className="inline-banner tone-warn" role="alert">
+        <Banner tone="warn" role="alert">
           <span>Project knowledge changed while loading.</span>
-          <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Refresh catalog</button>
-        </div>
+          <Button size="sm" onClick={() => setRevision(value => value + 1)}>Refresh catalog</Button>
+        </Banner>
       )}
       {protocol === 2 && <OpenSpecView
         cwd={cwd}
@@ -904,32 +906,32 @@ function Explorer({
       {mode === "openspec" && protocol !== 2 && !protocolError && <p role="status">{protocol === 1
         ? "This CLI does not support OpenSpec. Choose a newer CLI in Desktop Settings."
         : "Checking OpenSpec support…"}</p>}
-      {mode !== "openspec" && loading && !protocolError && <div className="inline-banner tone-neutral" role="status">Loading project knowledge…</div>}
+      {mode !== "openspec" && loading && !protocolError && <Banner tone="neutral" role="status">Loading project knowledge…</Banner>}
       {mode !== "openspec" && catalog && graphState && (
         <>
           {graphState.graph !== "ready" && (
-            <div className="inline-banner tone-warn metaproject-freshness" role="status">
+            <Banner tone="warn" className="metaproject-freshness" role="status">
               <span className="metaproject-freshness-state">Graph is {graphState.graph}.</span>
               {graphState.graphReason && (
-                <button type="button" className="btn btn-ghost btn-sm metaproject-freshness-toggle" aria-expanded={freshnessOpen}
+                <Button type="button" variant="ghost" size="sm" className="metaproject-freshness-toggle" aria-expanded={freshnessOpen}
                   aria-controls={freshnessReasonId} onClick={() => setFreshnessReason(freshnessOpen ? null : graphState.graphReason ?? null)}>
                   Details<Icon name={freshnessOpen ? "chevronUp" : "chevronDown"} size={12} />
-                </button>
+                </Button>
               )}
               {freshnessOpen && <p id={freshnessReasonId} className="metaproject-freshness-reason">{graphState.graphReason}</p>}
-              <button className="btn metaproject-rebuild" disabled={rebuilding} onClick={() => void rebuild()}>
+              <Button className="metaproject-rebuild" disabled={rebuilding} onClick={() => void rebuild()}>
                 {rebuilding ? "Rebuilding…" : "Rebuild graph"}
-              </button>
-            </div>
+              </Button>
+            </Banner>
           )}
           <div className={`metaproject-panes${mode === "graph" ? " metaproject-graph-panes" : ""}`}>
             <nav className="metaproject-list" aria-labelledby={listHeadingId} ref={list}>
               <h2 id={listHeadingId}>{listHeading}</h2>
               {searchFailure && (
-                <div className="inline-banner tone-warn" role="alert">
+                <Banner tone="warn" role="alert">
                   <span>Search failed. {searchFailure}</span>
-                  <button className="btn btn-sm" onClick={() => setSearchAttempt(value => value + 1)}>Retry search</button>
-                </div>
+                  <Button size="sm" onClick={() => setSearchAttempt(value => value + 1)}>Retry search</Button>
+                </Banner>
               )}
               {treeScope ? (
                 <MetaprojectTree key={treeScope} scope={treeScope} label={treeScope === "graph" ? "Project files" : "Wiki pages"}
@@ -950,7 +952,7 @@ function Explorer({
                   </li>
                 ))}
               </ul>
-              {resolvedSearch?.nextCursor && <button className="btn" onClick={() => void loadMoreSearch()}>Load more results</button>}
+              {resolvedSearch?.nextCursor && <Button onClick={() => void loadMoreSearch()}>Load more results</Button>}
               {!results.length && (
                 searching
                   ? <p role="status">Searching project knowledge…</p>
@@ -960,20 +962,20 @@ function Explorer({
             </nav>
             <section className="metaproject-content" ref={content} aria-label={mode === "wiki" ? "Wiki article" : "Relationship graph"}>
               {(detailError || (mode === "wiki" && relationshipError)) && (
-                <div className="inline-banner tone-warn" role="alert">
+                <Banner tone="warn" role="alert">
                   <span>{[detailError, mode === "wiki" ? relationshipError : ""].filter(Boolean).join(" · ")}</span>
-                  <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Retry</button>
-                </div>
+                  <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button>
+                </Banner>
               )}
               {mode === "wiki" && detailPanel}
               {mode === "wiki" && loadingDetail && <p role="status">Loading item…</p>}
               {mode === "graph" && !(graphProjection && showGraph) && <div className="metaproject-filter-strip">{filtersButton}</div>}
               {mode === "graph" && filters}
               {mode === "graph" && relationshipError && !panelOpen && (
-                <div className="inline-banner tone-warn" role="alert">
+                <Banner tone="warn" role="alert">
                   <span>{relationshipError}</span>
-                  <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Retry</button>
-                </div>
+                  <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button>
+                </Banner>
               )}
               {mode === "graph" && relationshipsLoading && !graphProjection && <p role="status">Loading relationships…</p>}
               {graphProjection && showGraph && (
@@ -994,7 +996,7 @@ function Explorer({
               {mode === "wiki" && loadingRelationships && <p role="status">Loading relationships…</p>}
               {!selection && mode === "wiki" && searchQuery ? (
                 <EmptyState icon="search" title={wikiEmptyTitle}
-                  actions={<button className="btn btn-sm" onClick={() => setRoute(current => ({ ...current, query: "" }))}>Clear search</button>}>
+                  actions={<Button size="sm" onClick={() => setRoute(current => ({ ...current, query: "" }))}>Clear search</Button>}>
                   {results.length ? "Pick a page from the results to read it." : searching ? "Results appear here as soon as the search finishes." : "Clear the search to read the first Wiki page."}
                 </EmptyState>
               ) : !selection && <p>{mode === "wiki" ? "Select a Wiki page to read it." : "Select an item to explore it."}</p>}
