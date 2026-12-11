@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Update and relaunch** in Keryx Desktop now works for an account outside the admin group, which cannot write `/Applications`. Before, `keryx app update` failed with `EACCES` after the app had already quit, and the old app came back with the error only in `app-update.log`. When the install folder is not writable, the update now asks for your password in a dialog and installs through `sudo` (`--elevate`, implied by the app's `--wait-pid`), and the app reopens as you, not as root. A Desktop app with this fix stays open until the download is verified and the password given, and shows a failure in its card instead of relaunching (`--ready-file`, `updateProtocol` 2 in `keryx app status --json`). After the app quits, the update now also waits up to 10 s for the app's helper processes to exit. A terminal `keryx app update` into such a folder now says to use `sudo` instead of failing with `EACCES`.
+- A `sudo keryx app install`/`update` no longer leaves `Keryx.app` owned by uid 501, which is some other account on many Macs. Unpacking drops the owner recorded in the archive, and release archives now record `root:wheel`.
+
 ## [0.5.1] - 2026-12-11
 
 ### Changed
