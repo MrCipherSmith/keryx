@@ -37,7 +37,7 @@ import { reviewConfirmSpecs } from "./operator-confirm-review";
  * How the operator's yes reached the tool: this shell's card, the remote topic's mirror of it, or the card dialog of
  * the Desktop app (an ACP client that declared it shows operator cards; TM-04 §6c says what that press proves).
  */
-export type ConfirmedVia = "tui-card" | "remote-card" | "desktop-card";
+export type ConfirmedVia = "tui-card" | "remote-card" | "desktop-card" | "auto-mode";
 
 /** What the operator is shown. Built from state, never from the model's input alone. */
 export interface OperatorCard {
@@ -92,6 +92,11 @@ export interface OperatorConfirmSpec<P = unknown> {
   /** What the model reads. The framework appends that the operator always confirms. */
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
+  /**
+   * The session's `auto` permission mode answers this card itself, recorded as `confirmedVia: "auto-mode"`. Set only on a
+   * decision whose effect stays in local review state; never on a GitHub write.
+   */
+  readonly autoModeGrant?: boolean;
   buildCard(input: Record<string, unknown>, ctx: OperatorConfirmContext): Promise<OperatorCardResult<P>>;
   /**
    * The effect, after the operator's yes. Receives what `buildCard` prepared for exactly this card,
@@ -182,6 +187,7 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
       inputSchema: spec.inputSchema,
       risk: "write",
     },
+    ...(spec.autoModeGrant === true ? { autoModeGrant: true } : {}),
     confirmation: async (input) => {
       const nested = nestedAgentCardRefusal(env);
       if (nested !== undefined) return { error: nested };
@@ -214,6 +220,8 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
       }
       pending.delete(token as string);
       const remote = ctx?.confirmationVia === "remote";
+      const auto = ctx?.confirmationVia === "auto";
+      if (auto && spec.autoModeGrant !== true) return refuse("Auto mode does not answer this card");
       let pressedBy: number | undefined;
       let pressedAt: string | undefined;
       if (remote) {
@@ -229,10 +237,10 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
         }
       }
       const confirmation: OperatorConfirmation = {
-        quote: `${entry.card.title}: yes`,
+        quote: auto ? `${entry.card.title}: yes (Auto mode)` : `${entry.card.title}: yes`,
         answer: "yes",
         at: now().toISOString(),
-        confirmedVia: remote ? "remote-card" : (binding.localVia ?? "tui-card"),
+        confirmedVia: remote ? "remote-card" : auto ? "auto-mode" : (binding.localVia ?? "tui-card"),
         ...(remote ? { pressedBy: pressedBy as number, pressedAt: pressedAt as string } : {}),
         subject: entry.card.subject,
         card: entry.shown,

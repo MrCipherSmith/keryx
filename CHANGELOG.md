@@ -5,10 +5,24 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.77] - 2026-12-11
+
+**Keryx Desktop 0.2.41** bundles Keryx CLI 0.4.77.
+
+### Changed
+
+- An agent session in the `auto` permission mode (a Desktop review launched in Auto) no longer stops for the review's local decisions. `review_confirm_plan`, `review_chunks_answer`, `review_waive_coverage`, `review_waive_readiness`, `review_waive_mutation`, `review_override_reviewers`, `review_decide_premise` and `review_complete` are answered by the mode itself and recorded with `confirmedVia: "auto-mode"` and a quote ending in "(Auto mode)", so the record shows no person pressed them. `review_publish` and `review_comments_reply`, the GitHub writes, still ask in every mode, and so does a hook's ask. The `trust` and `ask` modes are unchanged.
+- In the `auto` mode a routine command or a working-memory note after untrusted content is no longer held by the untrusted-content latch, as in `trust` and review-auto; the mode's own approver judges it. A command outside the routine table, or chained to a risky one, still meets the latch.
+- In the `auto` mode `spawn_subagent` counts no children and no review waves: the turn has one pool of 24 hours of child runtime instead of 32 children per turn or wave and 80 minutes per pool. The run's own time budget and the operator's cancel are the limits; the depth cap stays. Other modes keep the counted caps.
+- The review-orchestrator skill tells an Auto review to take the recommended option at every question, to publish with `review_publish` (COMMENT, partial when readiness fails) only when the launch settings say `publish automatically`, and otherwise to leave the draft for Desktop without asking.
+- Desktop: buttons, banners and badges are drawn by shared components, so they keep one size and one look for each state; the composer's round buttons are now the same circle. `bun run dev:kit` shows every one of them in both themes and `apps/desktop/DESIGN.md` describes the design system. A control that is off shows the not-allowed cursor. Not yet looked at in the running application. (#1477)
+
 ### Fixed
 
-- Desktop: a web link in a message now opens in your browser. Only links to pull requests did; any other link (an issue, a commit, documentation) looked like a link and did nothing. The pointer shows which links open, and hovering one shows its address. Not yet checked in the running application.
-- Desktop: the Edit button of a sent message says why it is off while keryx is working or the session is not ready, instead of only looking dimmed.
+- Desktop publication no longer refuses a review because the pull request's base branch moved forward. A review stayed bound to the base tip it ran on, so any later commit on the base branch blocked it with "The pull request is closed or its revision moved". When the head is unchanged and GitHub reports the current base ahead of the reviewed one, the review publishes as reviewed, inline comments included. A retargeted or rewritten base still refuses.
+- A review of a pull request that was merged at another commit than the reviewed one can now be published as a post-merge Comment. It is a general comment only, pinned to the merged head, and its first line names both commits. A pull request closed without a merge still refuses.
+- Desktop: a web link in a message now opens in your browser. Only links to pull requests did; any other link (an issue, a commit, documentation) looked like a link and did nothing. The pointer shows which links open, and hovering one shows its address. Not yet checked in the running application. (#1477)
+- Desktop: the Edit button of a sent message says why it is off while keryx is working or the session is not ready, instead of only looking dimmed. (#1477)
 
 ## [0.4.76] - 2026-12-11
 

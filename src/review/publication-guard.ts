@@ -24,8 +24,12 @@ export function headMovedLine(moved: { reviewedHead: string; currentHead: string
     "this review does not cover the newer commits.";
 }
 
-/** The first body line of a review published after the pull request was merged at the reviewed commit. */
-export function mergedLine(reviewedHead: string): string {
+/** The first body line of a review published after the pull request was merged, at the reviewed commit or another. */
+export function mergedLine(reviewedHead: string, mergedHead?: string): string {
+  if (mergedHead && mergedHead !== reviewedHead) {
+    return `Reviewed commit \`${reviewedHead}\`. The pull request was merged at \`${mergedHead}\` before the review was published; ` +
+      "this is a post-merge comment and does not cover the commits after the reviewed one.";
+  }
   return `Reviewed commit \`${reviewedHead}\`. The pull request was merged at this commit before the review was published; ` +
     "this is a post-merge comment.";
 }
