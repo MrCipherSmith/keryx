@@ -36,7 +36,7 @@ type Subject = Awaited<ReturnType<typeof verifyDeskSubject>>;
 type HeadMoved = NonNullable<PublicationState["headMoved"]>;
 type PreviewCache = { key: string; expires: number; subject: Subject; placements?: [string, number[]][]; discussion?: string;
   /** GitHub's definitive answer for one current head: ahead of the reviewed head, or not (diverged, behind, identical). */
-  headStatus?: { head: string; ahead: boolean } };
+  headStatus?: { head: string; ahead: boolean }; baseStatus?: { base: string; ahead: boolean } };
 const draftLimit = 3 * PUBLICATION_REQUEST_LIMIT;
 const previewCacheLimit = 2 * PUBLICATION_REQUEST_LIMIT;
 const previewCacheFile = "publication-preview-cache.json";
@@ -112,6 +112,26 @@ async function reviewedHeadInPull(cwd: string, key: DeskRunKey, auth: GithubConn
   return status === "ahead";
 }
 
+/**
+ * Whether the pull request's base only moved forward from the reviewed base: GitHub reports the current base `ahead` of
+ * it. The base branch advancing is routine; with the head unchanged the pull request's own changes are the reviewed ones.
+ * A retarget or a rewritten base (`diverged`, `behind`) or any failed read fails closed, as for the head.
+ */
+async function baseAdvancedFrom(cwd: string, key: DeskRunKey, auth: GithubConnection, cache: PreviewCache,
+  reviewedBase: string, currentBase: string): Promise<boolean> {
+  if (cache.baseStatus?.base === currentBase) return cache.baseStatus.ahead;
+  let status: string;
+  try {
+    status = (await boardGh(cwd, ["api", "--hostname", "github.com",
+      `repos/${key.repo}/compare/${reviewedBase}...${currentBase}?per_page=1`, "--jq", ".status"], auth)).trim();
+  } catch {
+    return false;
+  }
+  if (!["ahead", "behind", "diverged", "identical"].includes(status)) return false;
+  cache.baseStatus = { base: currentBase, ahead: status === "ahead" };
+  return status === "ahead";
+}
+
 /** The finding answers of the newest earlier attempt that saved a publication draft; never its other settings. */
 async function earlierAnswers(directories: readonly string[]): Promise<Record<string, unknown> | undefined> {
   for (const directory of directories) {
@@ -126,14 +146,16 @@ async function prepare(input: {
   key: DeskRunKey; auth: GithubConnection; request: Operation; current: boolean; headMoved?: HeadMoved; cache: PreviewCache;
   /** The pull request is open on the reviewed base. */
   open: boolean;
-  /** The pull request was merged at the reviewed commit: the draft is a Comment for it. */
+  /** The pull request was merged: the draft is a Comment for it. */
   merged: boolean;
+  /** The pull request was merged at another commit than the reviewed one: a general comment only, no inline lines. */
+  mergedHead?: string | undefined;
   /** Earlier-round attempts of the same Review, newest first: an attempt without a draft of its own takes their answers. */
   earlier: readonly string[];
   /** A later round of the same Review exists: this attempt is superseded and is not published as is (T14 B6). */
   newerRound?: NewerRound | undefined;
 }): Promise<Prepared> {
-  const { cwd, directory, run, key, auth, request, current, open, merged, headMoved, cache, earlier, newerRound } = input;
+  const { cwd, directory, run, key, auth, request, current, open, merged, mergedHead, headMoved, cache, earlier, newerRound } = input;
   const packageDir = path.join(directory, "package");
   const target = `https://github.com/${key.repo}/pull/${key.number}`;
   const manifest = await json<ManagedReviewManifest>(directory, "package/manifest.json", 2 * 1024 * 1024);
@@ -216,8 +238,9 @@ async function prepare(input: {
     // The as-is variant is a Comment only, and the current diff cannot place lines on the reviewed commit.
     ? { inline: false, general: saved?.general ?? true, keryxTemplate: true, overlay: !!overlay,
       verdict: "comment", verdictOverride: "comment", answers }
-    // A merged pull request takes a Comment only; its diff is the reviewed one, so inline comments still place.
-    : merged ? { inline: saved?.inline ?? false, general: saved?.general ?? true, keryxTemplate: true, overlay: !!overlay,
+    // A merged pull request takes a Comment only. Merged at the reviewed commit its diff is the reviewed one, so inline
+    // comments still place; merged at another commit they cannot.
+    : merged ? { inline: mergedHead ? false : saved?.inline ?? false, general: saved?.general ?? true, keryxTemplate: true, overlay: !!overlay,
       verdict: "comment", verdictOverride: "comment", answers }
     : { inline: saved?.inline ?? false, general: saved?.general ?? true, keryxTemplate: true,
       overlay: !!overlay, verdict: verdictOverride ?? deskReportRecommendation(complete, publishable), verdictOverride, answers };
@@ -230,7 +253,7 @@ async function prepare(input: {
   const inBody: DeskReportFinding[] = [];
   const revision = { repo: key.repo, head: run.headSha };
   let inlineUnavailable = false;
-  if (settings.inline && (current || merged) && publishable.some(finding => finding.file && finding.line)) {
+  if (settings.inline && (current || merged && !mergedHead) && publishable.some(finding => finding.file && finding.line)) {
     try {
       let hunks: Map<string, Set<number>>;
       if (Array.isArray(cache.placements) && cache.placements.every(entry =>
@@ -290,7 +313,7 @@ async function prepare(input: {
   });
   let body = applyReviewOverlay(summary, overlay);
   if (headMoved) body = `${headMovedLine(headMoved)}\n\n${body}`;
-  else if (merged) body = `${mergedLine(run.headSha)}\n\n${body}`;
+  else if (merged) body = `${mergedLine(run.headSha, mergedHead)}\n\n${body}`;
   const generatedBody = body;
   // The edit replaces everything the preview shows; the round block below then lists only the findings it still names.
   const edited = bodyOverride !== undefined && settings.general;
@@ -304,7 +327,7 @@ async function prepare(input: {
   const publishedUrl = receipt && (receipt.url ?? await findPreviousPublication(cwd, key, auth, marker));
   // A further push changes the current head, so it must make an earlier as-is preview stale.
   const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion,
-    ...(headMoved ? [headMoved.currentHead] : []), ...(merged ? ["merged"] : [])]);
+    ...(headMoved ? [headMoved.currentHead] : []), ...(merged ? ["merged", mergedHead ?? run.headSha] : [])]);
   const approval = eventFor[settings.verdict] === "APPROVE";
   const templateChanged = request.kind === "automatic" &&
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
@@ -325,7 +348,7 @@ async function prepare(input: {
     : inlineUnavailable ? "The pull request diff is unavailable. Retry or turn off inline comments."
     : comments.length > 100 || body.length > PUBLISHED_BODY_LIMIT || comments.some(comment => comment.body.length > PUBLISHED_BODY_LIMIT)
       ? "This draft exceeds the GitHub review size limit. Change what is included or split the review."
-    : !settings.general && !comments.length ? headMoved
+    : !settings.general && !comments.length ? headMoved || mergedHead
       ? "Enable General comment. Inline comments are not available when publishing for an earlier commit."
       : "Enable General comment or select inline comments that are on the diff." : undefined;
   return { state: { version: 1, settings, body: visibleBody, ...(edited && { edited: true as const, generatedBody }),
@@ -396,11 +419,16 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   }
   const cache = await previewSubject(cwd, directory, key, connection, request, run);
   const pr = cache.subject;
-  const open = pr.state === "OPEN" && pr.baseRefOid === run.baseSha;
+  // The base branch moving forward under an open pull request is routine and does not change what was reviewed.
+  const baseAdvanced = pr.state === "OPEN" && pr.baseRefOid !== run.baseSha && sha.test(pr.baseRefOid) &&
+    await baseAdvancedFrom(cwd, key, connection, cache, run.baseSha, pr.baseRefOid);
+  const open = pr.state === "OPEN" && (pr.baseRefOid === run.baseSha || baseAdvanced);
   const current = open && pr.headRefOid === run.headSha;
-  // Merged at the reviewed commit while the round ran: the review still reaches the author, as a Comment only. A round a
-  // later one superseded, or a merge of another commit, stays unpublished.
-  const merged = pr.state === "MERGED" && pr.headRefOid === run.headSha && newerRound === undefined;
+  // Merged while or after the round ran: the review still reaches the author, as a post-merge Comment only. Merged at
+  // another commit than the reviewed one it is a general comment pinned to the merged head. A superseded round stays
+  // unpublished: a later round of the same Review speaks for it.
+  const merged = pr.state === "MERGED" && newerRound === undefined && sha.test(pr.headRefOid);
+  const mergedHead = merged && pr.headRefOid !== run.headSha ? pr.headRefOid : undefined;
   if (request.kind === "automatic" && merged) throw new Error("configuration: This review needs a publication decision in Desktop.");
   // Automatic publication never posts the as-is variant, so it is refused before any further GitHub read.
   if (request.kind === "automatic" && open && !current) throw new Error("configuration: This review needs a publication decision in Desktop.");
@@ -411,15 +439,23 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     ? { reviewedHead: run.headSha, currentHead: pr.headRefOid } : undefined;
   // The write requires the PR exactly as rendered: the reviewed range, or the as-is variant's current head.
   const expected = headMoved ? { baseSha: run.baseSha, headSha: headMoved.currentHead } : run;
-  const render = () => prepare({ cwd, directory, run, key, auth: connection, request, current, open, merged, ...(headMoved && { headMoved }), cache, earlier, newerRound });
-  // The write requires the PR exactly as rendered. A merged pull request is read again: still merged, at the reviewed commit.
+  const render = () => prepare({ cwd, directory, run, key, auth: connection, request, current, open, merged, mergedHead, ...(headMoved && { headMoved }), cache, earlier, newerRound });
+  // The write requires the PR exactly as rendered. A merged pull request is read again: still merged, at the same commit.
+  // An open one whose base moved is read again too: still open at the rendered head, its base still ahead of the reviewed.
   const verifySubject = async (auth: GithubConnection) => {
-    if (!merged) {
+    if (!merged && !baseAdvanced) {
       await verifyDeskSubject(cwd, key, expected, auth);
       return;
     }
     const now = await verifyDeskSubject(cwd, key, undefined, auth);
-    if (now.state !== "MERGED" || now.headRefOid !== run.headSha) {
+    if (!merged) {
+      if (now.state !== "OPEN" || now.headRefOid !== expected.headSha ||
+          now.baseRefOid !== pr.baseRefOid && !(sha.test(now.baseRefOid) && await baseAdvancedFrom(cwd, key, auth, cache, run.baseSha, now.baseRefOid))) {
+        throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
+      }
+      return;
+    }
+    if (now.state !== "MERGED" || now.headRefOid !== pr.headRefOid) {
       throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
     }
   };
@@ -460,7 +496,7 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     if (request.kind === "submit" && request.digest !== state.digest) throw new Error("stale: The review preview changed. Refresh it before submitting.");
     if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
     if (request.kind === "submit" && !confirmSubmit) throw new Error("permission: Confirm the exact review before publishing.");
-    const outbound = { event: eventFor[state.settings.verdict], body: publicationBody, comments, commit_id: run.headSha };
+    const outbound = { event: eventFor[state.settings.verdict], body: publicationBody, comments, commit_id: mergedHead ?? run.headSha };
     // The text a person reads is screened: the visible body and each inline comment. The round block and the marker
     // appended to it are generated from ids, paths and line numbers the visible body already prints, plus commit and
     // quote hashes, and those hashes and numeric ids read as secrets and phone numbers to the screen.
