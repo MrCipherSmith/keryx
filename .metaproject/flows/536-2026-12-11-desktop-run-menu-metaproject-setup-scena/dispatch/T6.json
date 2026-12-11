@@ -1,0 +1,59 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "536",
+  "dispatch_id": "536-T6",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Shared setup scenarios module, Desktop setupRun, useSetupRunner, Run menu sections, CI paths and docs",
+    "description": "Make the red tests from T5 pass by implementing approach steps 1-5 of plan.md. The tests pin the API, and the T5 dispatch (.metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/dispatch/T5.json, task.description) states it in prose.\n\n1. Create `src/commands/setup-scenarios.ts` with NO node imports. Move into it from `src/commands/setup-guide.ts`: SETUP_SCENARIO_IDS, SetupScenarioId, SetupStep, SetupScenario, SetupPromptOptions, INDEX_PATH, PROMPT_RULES, buildSetupAgentPrompt, the scenario definitions, PROMPT_ROOT_PLACEHOLDER, SETUP_SCENARIOS and setupScenario. Add `readonly diagnostic?: true` to SetupStep, with a one-line doc: a read whose non-zero exit reports findings, not a failure, so a runner continues past it. Set it on Repair's `keryx standard doctor`, `keryx status` and `keryx modules status` only. `setup-guide.ts` re-exports every moved symbol and keeps detectSetupScenario, parseSetupArgs and the renderers, so no importer changes. The output of `keryx setup`, the `/setup` modal and the generated agent prompt stay byte-identical (AC9).\n2. Create `apps/desktop/src/project/setupRun.ts`, importing from `../../../../src/commands/setup-scenarios` as other Desktop files import root `src/` modules. It exports `SetupRunStep`, `setupRunSteps`, `setupScript`, `setupRunArgv` and `setupTitle`, with exactly the behaviour the tests and the T5 description pin. The script is POSIX sh and reads keryx from `$1`. Every literal it embeds (step lines, args, the tab name) is single-quoted with `'` escaped as `'\\''`. Keep it readable: a small `run` shell function, called once per step.\n3. In `apps/desktop/src/project/useProjectRunner.ts`, move the tab, exit and toast logic into a shared internal hook. `useProjectRunner(cwd, keryxPath)` keeps its signature and behaviour. Add `useSetupRunner(cwd, keryxPath)` returning `(scenario) => Promise<boolean>`: it opens `ptyOpenRun(cwd, setupRunArgv(scenario, keryxPath), setupTitle(scenario), 100, 30)` under the same guards, toasts and showTerminalTab.\n4. `apps/desktop/src/project/projectCommands.ts`: widen group to \"Project\" | \"Check\" | \"Wiki\" and add graph-build, sync, status, doctor and standard-doctor. Update the header comment. `ProjectMenu.tsx`: add the `runSetup` prop and the sections Setup (Init, Refresh, Repair), Project, Check and Wiki, then Wiki enrich…. Give the Setup entries the `play` icon and a description of `<title> · <n> steps`, and the Check entries a fitting existing icon. Update the button `title` text. `App.tsx`: create `const runSetup = useSetupRunner(cwd, host && s.keryxPath ? \"keryx\" : s.keryxPath)`, mirroring how runProject is created at line ~320, and pass `runSetup={(sc) => void runSetup(sc)}` to ProjectMenu. The command palette keeps listing PROJECT_COMMANDS as it does; add no Setup entries there.\n5. Add `src/commands/setup-scenarios.ts` to BOTH `paths` lists in `.github/workflows/desktop-check.yml`, and extend the header comment by one line saying why (AC11). Add a short `### Run menu` subsection to `docs/docs/desktop-app.md` in the section that fits best. It says what Setup Init/Refresh/Repair run, that diagnostics continue, that Init refuses over an existing .metaproject, and what the Project, Check and Wiki entries are. Keep the house style: plain, short sentences.\n\nDo not edit the T5 test files except to fix a mistake that contradicts the pinned API; name any such edit in your result. Do not edit src/commands/setup-guide.test.ts, src/tui/setup-modal.test.ts or src/session/commands/project-inspection.test.ts.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC1: The Run menu opens with a Setup section listing Init, Refresh and Repair, in that order. Each entry shows its scenario title (from scratch, after a pull, partial or stale) and its number of required steps.",
+    "AC2: A Setup entry runs exactly the required steps of the same scenario in `src/commands/setup-scenarios.ts`, in order, each as an argv with no shell syntax. `keryx setup` and the `/setup` modal read the same module. A step whose command holds a `<placeholder>`, a quote or a shell operator is refused, never run.",
+    "AC3: Choosing a Setup entry opens one terminal tab titled `Setup · Init`, `Setup · Refresh` or `Setup · Repair`. Its process is `/bin/sh -c <script> keryx-setup <the window's keryx path>`. The keryx path reaches the script only as `$1`, never inside the script text. Each step prints a `▶ [i/n] keryx …` header before it runs, and a run whose steps all pass ends with `✓ <Tab>: n steps done` and exit 0.",
+    "AC4: When a non-diagnostic step exits non-zero, no later step runs. The tab prints that step's command line and exit code, and the run exits with the same code, so the toast reports `Setup · <Tab> failed`.",
+    "AC5: When one of Repair's diagnostic steps (`keryx standard doctor`, `keryx status`, `keryx modules status`) exits non-zero, the tab prints its exit and the run goes on to the next step. A finished run says how many diagnostics reported findings.",
+    "AC6: When `.metaproject/index.md` exists in the project, the Init entry runs no keryx step. It prints that Init rewrites the scaffold and that Refresh or Repair is the one to use, and exits non-zero.",
+    "AC7: In browser dev mode, or before the window's keryx has started, a Setup entry opens no tab and shows the same error toast as the existing project commands.",
+    "AC8: Graph build (`keryx gdgraph build`) and Sync (`keryx sync --apply`) are added to the Project group. A new Check group holds Status (`keryx status`), Doctor (`keryx doctor`) and Standard doctor (`keryx standard doctor`). Init, Update, the six Wiki entries and Wiki enrich… stay as they were. Every command id is unique.",
+    "AC9: `keryx setup` output, the `/setup` modal and the generated agent prompt are unchanged, and the existing tests that import `setup-guide` pass without edits.",
+    "AC10: The Desktop web view type-checks.",
+    "AC11: Desktop Check runs on a pull request that changes only `src/commands/setup-scenarios.ts`: the file is in both `paths` lists of the workflow."
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/resolved/T6.implement.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "src/commands/setup-guide.ts",
+    "apps/desktop/src/project/projectCommands.ts",
+    "apps/desktop/src/project/ProjectMenu.tsx",
+    "apps/desktop/src/project/useProjectRunner.ts",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/project/setupRun.test.ts",
+    "apps/desktop/src/project/ProjectMenu.dom.test.tsx",
+    "apps/desktop/src/project/projectCommands.test.ts",
+    ".github/workflows/desktop-check.yml",
+    "docs/docs/desktop-app.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/resolved/T6.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b. Before the first write run `cd /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b && pwd && git branch --show-current`; run every git command as `git -C /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Operator rule for this repository: do not run tests locally (no `bun test` of any kind); CI on the pull request is the test signal. Allowed quick checks: `cd apps/desktop && bunx tsc --noEmit` (must pass) and, from the root, `bunx tsc --noEmit -p .` only if it finishes within two minutes; report whether you ran it.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg or grep."
+  ],
+  "allowed_actions": ["read", "write", "run-command"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-11T21:25:00Z", "created_by": "flow-orchestrator" }
+}
