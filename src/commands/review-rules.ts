@@ -52,6 +52,7 @@ const actions = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("status"), number: number.optional() }),
   z.strictObject({ kind: z.literal("mode"), number, choice }),
   z.strictObject({ kind: z.literal("subscription"), number, topics: z.array(z.enum(PR_WATCH_TOPICS)).max(PR_WATCH_TOPICS.length), rebase: z.boolean().optional(), repair: repair.optional() }),
+  z.strictObject({ kind: z.literal("follow"), number, follow: z.boolean() }),
   z.strictObject({ kind: z.literal("save"), rule, expected: rule.nullable().optional(), number: number.optional() }),
   z.strictObject({ kind: z.literal("delete"), id, expected: rule.optional(), number: number.optional() }),
 ]);

@@ -40,6 +40,10 @@ export function watcherTransaction<T>(action: (db: Database) => T): T {
       watcher TEXT NOT NULL, number INTEGER NOT NULL, baseSha TEXT NOT NULL, headSha TEXT NOT NULL,
       PRIMARY KEY (watcher, number, baseSha, headSha)
     );
+    CREATE TABLE IF NOT EXISTS review_pr_follow_attempts (
+      watcher TEXT NOT NULL, number INTEGER NOT NULL, baseSha TEXT NOT NULL, headSha TEXT NOT NULL,
+      PRIMARY KEY (watcher, number, baseSha, headSha)
+    );
     CREATE TABLE IF NOT EXISTS review_pr_subscription_events (
       id INTEGER PRIMARY KEY, watcher TEXT NOT NULL, number INTEGER NOT NULL, event TEXT NOT NULL
     );
@@ -66,6 +70,8 @@ export function watcherTransaction<T>(action: (db: Database) => T): T {
       const columns = db.query<{ name: string }, []>("PRAGMA table_info(review_pr_subscriptions)").all();
       if (!columns.some(column => column.name === "rebase"))
         db.exec("ALTER TABLE review_pr_subscriptions ADD COLUMN rebase INTEGER NOT NULL DEFAULT 0");
+      if (!columns.some(column => column.name === "follow"))
+        db.exec("ALTER TABLE review_pr_subscriptions ADD COLUMN follow INTEGER NOT NULL DEFAULT 0");
       return action(db);
     }).immediate();
   } finally {

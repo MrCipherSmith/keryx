@@ -3,7 +3,9 @@ import { parseArgs } from "node:util";
 import { projectGithubConnection } from "../review/board-github";
 import { DeskRunStore } from "../review/desk-run-store";
 import { requestDeskRun, resolveDeskSubject } from "../review/desk-run-service";
-import { advanceReview } from "../review/review-advance";
+import { advanceReview, type AdvanceDeps } from "../review/review-advance";
+import type { AdvanceFollowedReview } from "../review/watcher-follow";
+import { resolveWatcherCheckout } from "../review/watcher-project";
 
 export const ADVANCE_USAGE =
   "keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA]";
@@ -31,8 +33,15 @@ export async function runReviewAdvance(args: string[], cwd = process.cwd()): Pro
   const snapshot = await advanceReview({
     repo: v.repo, number, id: v.id, repositoryId: v["repository-id"], viewer: v.viewer,
     ...(v.base !== undefined && { revision: { baseSha: v.base, headSha: v.head! } }),
-  }, {
-    resolve: async (repo, pr) => resolveDeskSubject(cwd, repo, pr, await projectGithubConnection(cwd)),
+  }, advanceDeps(cwd));
+  await new Promise<void>((resolve, reject) =>
+    process.stdout.write(JSON.stringify(snapshot) + "\n", (error) => (error ? reject(error) : resolve())),
+  );
+}
+
+function advanceDeps(cwd: string, viewer?: string): AdvanceDeps {
+  return {
+    resolve: async (repo, pr) => resolveDeskSubject(cwd, repo, pr, await projectGithubConnection(cwd, process.env, viewer)),
     history: (key) => {
       const store = new DeskRunStore();
       try { return store.history(key).runs; } finally { store.close(); }
@@ -41,8 +50,12 @@ export async function runReviewAdvance(args: string[], cwd = process.cwd()): Pro
       const { resolveDeskReviewOptions } = await import("./review-desk-provider");
       return requestDeskRun(cwd, key, { action: "start", revision, ...(options && { options }) }, resolveDeskReviewOptions);
     },
-  });
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(snapshot) + "\n", (error) => (error ? reject(error) : resolve())),
-  );
+  };
 }
+
+/** The watcher's follow mode: the same update round, on the range the watcher saw, under the watcher's account. */
+export const advanceFollowedReview: AdvanceFollowedReview = async (project, key, revision) => {
+  const checkout = await resolveWatcherCheckout(project, key.repo);
+  return advanceReview({ repo: key.repo, number: key.number, repositoryId: key.repositoryId, viewer: key.viewer, revision },
+    advanceDeps(checkout, key.viewer));
+};
