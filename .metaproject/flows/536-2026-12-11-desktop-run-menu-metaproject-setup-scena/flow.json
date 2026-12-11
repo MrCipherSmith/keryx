@@ -11,7 +11,7 @@
   "title": "Desktop Run menu: Metaproject setup scenarios (Init, Refresh, Repair) and frequent setup commands",
   "status": "in-progress",
   "createdAt": "2026-12-11T21:03:58.259Z",
-  "updatedAt": "2026-12-11T21:12:42.618Z",
+  "updatedAt": "2026-12-11T22:56:38.341Z",
   "source": {
     "type": "description",
     "ref": null
@@ -96,7 +96,7 @@
       "id": "T5",
       "title": "Red tests: setupRun steps/argv/script and a /bin/sh run with a fake keryx (pass, stop on failure, diagnostic continue, Init guard); ProjectMenu DOM; projectCommands entries",
       "kind": "test",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -108,41 +108,78 @@
           }
         ]
       },
-      "acRefs": [],
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6",
+        "AC7",
+        "AC8"
+      ],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-11T21:32:03.397Z",
+            "outcome": "started",
+            "detail": "536-T6"
+          }
+        ]
       },
-      "acRefs": [],
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6",
+        "AC7",
+        "AC8",
+        "AC9",
+        "AC10",
+        "AC11"
+      ],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "Quick check: bunx tsc --noEmit in apps/desktop",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-11T22:56:15.886Z",
+            "outcome": "started",
+            "detail": "orchestrator re-runs the desktop type-check"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "desktop tsc exit 0 via scratch tsconfig resolving packages from the main checkout (worktree has no node_modules); the T6 worker's root tsc over src/scripts/bench also exit 0"
     },
     {
       "id": "T8",
@@ -266,6 +303,31 @@
       "at": "2026-12-11T21:12:42.618Z",
       "event": "task-attempt",
       "detail": "T5: started (attempt 1) — 536-T5"
+    },
+    {
+      "at": "2026-12-11T21:31:40.988Z",
+      "event": "task-done",
+      "detail": "T5: Red tests: setupRun steps/argv/script and a /bin/sh run with a fake keryx (pass, stop on failure, diagnostic continue, Init guard); ProjectMenu DOM; projectCommands entries"
+    },
+    {
+      "at": "2026-12-11T21:32:03.397Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 536-T6"
+    },
+    {
+      "at": "2026-12-11T22:56:15.651Z",
+      "event": "task-done",
+      "detail": "T6: Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section"
+    },
+    {
+      "at": "2026-12-11T22:56:15.886Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — orchestrator re-runs the desktop type-check"
+    },
+    {
+      "at": "2026-12-11T22:56:38.341Z",
+      "event": "task-done",
+      "detail": "T7: Quick check: bunx tsc --noEmit in apps/desktop"
     }
   ],
   "origin": {

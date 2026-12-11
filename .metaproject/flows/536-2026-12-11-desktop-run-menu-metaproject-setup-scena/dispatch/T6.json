@@ -50,7 +50,8 @@
     "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b. Before the first write run `cd /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b && pwd && git branch --show-current`; run every git command as `git -C /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b`.",
     "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
     "Operator rule for this repository: do not run tests locally (no `bun test` of any kind); CI on the pull request is the test signal. Allowed quick checks: `cd apps/desktop && bunx tsc --noEmit` (must pass) and, from the root, `bunx tsc --noEmit -p .` only if it finishes within two minutes; report whether you ran it.",
-    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg or grep."
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg or grep.",
+    "This worktree has no node_modules, so `bunx tsc --noEmit` in apps/desktop stops at the missing vite/client types. Do not run bun install. Type-check through a scratch tsconfig placed OUTSIDE the worktree (for example /private/tmp/claude-502/-Users-tsaitler-aleksandr-work-sandbox-keryx--claude-worktrees-run-button-cli-commands-63cf5b/b19c7bba-334a-4196-8461-0a720ae81b5e/scratchpad). It extends apps/desktop/tsconfig.json and resolves packages from the main checkout (/Users/tsaitler.aleksandr/work/sandbox/keryx/node_modules and /Users/tsaitler.aleksandr/work/sandbox/keryx/apps/desktop/node_modules), as the T5 worker did. Report the exact command and its result."
   ],
   "allowed_actions": ["read", "write", "run-command"],
   "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/journal.md" },

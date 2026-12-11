@@ -42,3 +42,38 @@
 - Concerns, journaled and carried into T6:
   - This worktree has no `node_modules`, so `cd apps/desktop && bunx tsc --noEmit` stops at "Cannot find type definition file for 'vite/client'". The worker type-checked through a scratch tsconfig that resolves packages from the main checkout's `node_modules`. T7 needs installed dependencies or the same workaround.
   - T6 must wire `runSetup` in `App.tsx`; it is already in the T6 dispatch.
+
+### T6 result (DONE_WITH_CONCERNS)
+
+- Changed:
+  - `src/commands/setup-scenarios.ts` (new, no Node imports; `diagnostic?: true` on Repair's three reads);
+  - `src/commands/setup-guide.ts` (re-exports);
+  - `apps/desktop/src/project/setupRun.ts` (new);
+  - `useProjectRunner.ts` (internal `useTerminalRuns`, new `useSetupRunner`);
+  - `projectCommands.ts`, `ProjectMenu.tsx`, `App.tsx`;
+  - `.github/workflows/desktop-check.yml`;
+  - `docs/docs/desktop-app.md` (a `### Run menu` subsection).
+- Worker verification:
+  - Desktop tsc passes through the scratch tsconfig;
+  - root tsc over `src`, `scripts` and `bench` passes;
+  - `bun run src/cli.ts setup` and its `init`, `refresh`, `repair` and `--help` forms are byte-identical before and after;
+  - the generated scripts parse with `/bin/sh -n`.
+
+  No tests were run (operator rule).
+- Validation: `keryx skills contracts validate results/T6.json --schema task-implementer-output --resolved resolved/T6.implement.json` rejects four extra top-level keys (`questions`, `errors`, `metrics`, `timestamp_utc`). Enforcement is `warn`, so the result is accepted and the miss is journaled here. Project context is cited.
+- Deviations, accepted:
+  - `setupRunSteps` takes only plain words (`[A-Za-z0-9._:/@+=-]`) rather than refusing listed characters. That is stricter, and it still refuses every character T5 names.
+  - `INDEX_PATH`, `PROMPT_RULES` and `PROMPT_ROOT_PLACEHOLDER` moved but stay private, as before.
+- Operator answers to the `behavior_changes` (question tool, 2026-12-11), all as implemented:
+  - new entry descriptions and the Run tooltip: «Как сделано (Recommended)»;
+  - Setup tab output (the diagnostic line names the step, a blank line between steps, the Init refusal on stderr with exit 2): «Как сделано (Recommended)»;
+  - browser-mode toast detail lists the scenario's required commands: «Список команд (Recommended)».
+- Check entries use the `checklist` icon. This needs no operator decision.
+- Noticed, not changed (out of scope, follow-up candidates):
+  - `src/tui/setup-run.ts` (`runSetupSteps`, the shell `/setup` Run) still stops at the first failed required step and does not read `diagnostic`. TUI Repair therefore stops at `keryx standard doctor` whenever doctor finds an error.
+  - The header of `src/commands/setup-guide.ts` ("never runs a command", Run hands the prompt to an agent) was already out of date before this flow: `src/tui/setup-run.ts` runs the steps itself.
+- 2026-12-11T21:31:40.988Z - task-done: T5: Red tests: setupRun steps/argv/script and a /bin/sh run with a fake keryx (pass, stop on failure, diagnostic continue, Init guard); ProjectMenu DOM; projectCommands entries
+- 2026-12-11T21:32:03.397Z - task-attempt: T6: started (attempt 1) — 536-T6
+- 2026-12-11T22:56:15.651Z - task-done: T6: Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section
+- 2026-12-11T22:56:15.886Z - task-attempt: T7: started (attempt 1) — orchestrator re-runs the desktop type-check
+- 2026-12-11T22:56:38.341Z - task-done: T7: Quick check: bunx tsc --noEmit in apps/desktop
