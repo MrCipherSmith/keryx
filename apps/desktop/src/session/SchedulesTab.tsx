@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useState } from "react";
 import { COMMAND_METHOD, parseCommandLine } from "../acp/commands";
@@ -164,7 +165,7 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
           <li key={r.id} className="schedule-row" data-schedule={r.id}>
             <div className="schedule-main">
               <span className="schedule-name truncate">{r.label}</span>
-              {r.status ? <span className={`badge ${r.status === "paused" ? "badge-warn" : "badge-ok"}`}>{r.status}</span> : null}
+              {r.status ? <Badge className={`${r.status === "paused" ? "badge-warn" : "badge-ok"}`}>{r.status}</Badge> : null}
             </div>
             {r.detail ? <div className="schedule-detail">{r.detail}</div> : null}
             <div className="schedule-actions">

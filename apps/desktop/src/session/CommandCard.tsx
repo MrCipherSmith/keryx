@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useState } from "react";
 import type { CommandView, ViewAction, ViewField } from "../acp/types";
@@ -17,7 +18,7 @@ export function CommandCard({ item, onRun }: { item: CommandItem; onRun?: RunCom
       <button className="command-head" onClick={() => setOpen((o) => !o)} aria-expanded={hasBody ? open : undefined} disabled={!hasBody}>
         <Icon name="command" size={13} />
         <span className="command-line mono truncate">{item.line}</span>
-        {item.error ? <span className="badge badge-danger">error</span> : item.refused ? <span className="badge badge-warn">refused</span> : null}
+        {item.error ? <Badge tone="danger">error</Badge> : item.refused ? <Badge tone="warn">refused</Badge> : null}
         {hasBody ? <Icon name={open ? "chevronDown" : "chevronRight"} size={13} /> : null}
       </button>
       {open && hasBody ? (
@@ -71,7 +72,7 @@ export function CommandViewPanel({ view, itemId, onRun }: { view: CommandView; i
                 <span className="command-row-label">{r.label}</span>
                 {r.detail ? <span className="command-row-detail">{r.detail}</span> : null}
               </div>
-              {r.status ? <span className="badge badge-neutral">{r.status}</span> : null}
+              {r.status ? <Badge tone="neutral">{r.status}</Badge> : null}
               {(r.actions ?? []).map((a) => (
                 <Button key={a.label + a.command} size="sm" disabled={!onRun || busy} onClick={() => act(a)}>
                   {a.label}

@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
@@ -87,8 +88,8 @@ export function ReviewRunDialog({ onClose, error, onAnswer, onRefresh, onOpenWor
       disabled={openingWorkspace}>Open in Sessions</Button>}<Button size="sm" onClick={onClose} data-autofocus>Close</Button></>}>
     <div className="review-run-dialog">
       {ruleBudget && <p className="review-detail-muted">Inherited rule budget · {runLimits(ruleBudget.budgetMinutes, ruleBudget.budgetTokens)}</p>}
-      {workspaceError && <p role="alert" className="inline-banner tone-warn">{workspaceError}</p>}
-      {error && <p role="alert" className="inline-banner tone-warn">{error} <Button size="sm" onClick={onRefresh} disabled={working}>Refresh session</Button></p>}
+      {workspaceError && <Banner role="alert" tone="warn" as="p">{workspaceError}</Banner>}
+      {error && <Banner role="alert" tone="warn" as="p">{error} <Button size="sm" onClick={onRefresh} disabled={working}>Refresh session</Button></Banner>}
       {questions.length > 0 && !visibleCoordinator && <section className="review-question-chooser">
         <h3>Questions needing your answer</h3>
         {questions.map(item => <Button key={item.id} className="review-answer-option" onClick={() => setChosen(item)}>

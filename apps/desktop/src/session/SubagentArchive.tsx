@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -37,9 +38,9 @@ export function SubagentArchive({ title, subagents, loading, unavailable, onRetr
     Subagent archive <small className="archive-parent" title={title}>{title}</small>
   </>} onClose={onClose} footer={<Button size="sm" onClick={onClose}>Close</Button>}>
     {loading ? <Spinner label="Loading subagent history" /> : unavailable ?
-      <div role="alert" className="inline-banner tone-warn">Could not load this session’s subagents.
+      <Banner role="alert" tone="warn">Could not load this session’s subagents.
         <Button size="sm" onClick={onRetry}>Retry</Button>
-      </div> : <div className="archive-panes">
+      </Banner> : <div className="archive-panes">
         <div className="archive-index">
           <label className="archive-search"><Icon name="search" size={14} />
             <input type="search" aria-label="Filter subagents by name" placeholder="Filter by name" data-autofocus value={query}

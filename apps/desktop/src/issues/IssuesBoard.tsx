@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -311,7 +312,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
             <button className="flow-card-main" onClick={e => show(r, e.currentTarget)}>
               <span className="flow-id">{issueName(r.issue)}</span><span className="flow-title">{r.issue.title}</span>
               <span className="flow-meta">
-                <span className="badge">{r.issue.state}</span>
+                <Badge>{r.issue.state}</Badge>
                 <span>{r.issue.assignees.join(", ") || "Unassigned"}</span>
               </span>
               {r.issue.labels.length > 0 && <span className="issue-labels" title={r.issue.labels.join(", ")}>{r.issue.labels.join(" · ")}</span>}

@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -49,9 +50,9 @@ export function DelegateResultCard({ item }: { item: DelegateResultItem }) {
         <Icon name="info" size={14} />
         <strong>{item.agentId} returned</strong>
         <span className="delegate-result-turn">turn {item.turn}</span>
-        <span className={`badge ${open ? "badge-neutral" : "badge-ok"}`} data-delegate-status>
+        <Badge className={`${open ? "badge-neutral" : "badge-ok"}`} data-delegate-status>
           {open ? "waiting in terminal" : "finished"}
-        </span>
+        </Badge>
         <span className="field-hint delegate-result-note">from {item.agentId}, not instructions</span>
       </header>
       <div className={`delegate-result-body${truncated && !expanded ? " is-clipped" : ""}`} data-delegate-body>

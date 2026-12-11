@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import {
   METAPROJECT_EDGE_KINDS_V2,
@@ -27,9 +28,9 @@ const KIND_BADGES: Record<MetaprojectNodeKind, { icon: IconName; tone: string }>
 /** A node kind as a text badge; the icon is decorative and the tint never carries meaning alone. */
 export function NodeKindBadge({ kind, icon = false }: { kind: MetaprojectNodeKind; icon?: boolean }) {
   const badge = KIND_BADGES[kind];
-  return <span className={`badge ${badge.tone} metaproject-kind-badge`}>
+  return <Badge className={`${badge.tone} metaproject-kind-badge`}>
     {icon && <Icon name={badge.icon} size={12} />}{NODE_KIND_LABELS[kind]}
-  </span>;
+  </Badge>;
 }
 
 export type RelationshipDirection = "incoming" | "outgoing";

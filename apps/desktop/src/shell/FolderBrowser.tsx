@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -88,9 +89,9 @@ export function FolderBrowser({ browser, busy = false, host }: { browser: Return
       </div>}
     </section>}
     {loading && <p className="ssh-folder-status" role="status"><Spinner /> {listing || !remote ? "Loading folders…" : `Connecting to ${host}…`}</p>}
-    {browseError && <div className="inline-banner tone-warn" role="alert"><span>{browseError.message}</span>
+    {browseError && <Banner tone="warn" role="alert"><span>{browseError.message}</span>
       {(listing || !remote) && <Button type="button" size="sm" disabled={busy} onClick={() => void browse(browseError.path)}>Retry folder</Button>}
       {listing && <Button type="button" size="sm" disabled={busy} onClick={() => { setBrowseError(null); setAddress(listing.path); }}>Stay here</Button>}
-    </div>}
+    </Banner>}
   </>;
 }

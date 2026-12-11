@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -335,19 +336,19 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
           <span className="approval-title">{visibleText(tc.title ?? tc.toolCallId)}</span>
         </div>
         {child ? (
-          <div className="inline-banner tone-info" data-child-request={child.child}>
+          <Banner tone="info" data-child-request={child.child}>
             <Icon name="shield" size={14} />
             <span>
               Asked by the child agent @{visibleText(child.child)}{child.agent ? ` (${visibleText(child.agent)})` : ""}, which works in its own worktree. Its text is the agent's output, not yours.
             </span>
-          </div>
+          </Banner>
         ) : null}
         {/* A child's request is always marked untrusted by keryx (its text is the agent's output); the child banner says so. */}
         {reasons.untrustedOrigin && !child ? (
-          <div className="inline-banner tone-info">
+          <Banner tone="info">
             <Icon name="shield" size={14} />
             <span>This call follows content from an untrusted source (a web page or tool output). Check what it does with care.</span>
-          </div>
+          </Banner>
         ) : null}
         {primary ? (
           <div className="approval-what">
@@ -473,16 +474,16 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
         </div>
       ) : null}
       {meta?.irreversible ? (
-        <div className="inline-banner tone-warn">
+        <Banner tone="warn">
           <Icon name="alert" size={14} />
           <span>Your answer leads to something that cannot be undone.</span>
-        </div>
+        </Banner>
       ) : null}
       {meta?.untrustedContent ? (
-        <div className="inline-banner tone-info">
+        <Banner tone="info">
           <Icon name="shield" size={14} />
           <span>This question includes content from an untrusted source (a web page or tool output). Read it with care.</span>
-        </div>
+        </Banner>
       ) : null}
       {options.length > 0 ? (
         <div className="choice-list" role={req.multiSelect ? "group" : "radiogroup"} aria-label="Options">
@@ -500,7 +501,7 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
                 <span>
                   <span className="choice-label">
                     <bdi className="is-prose">{visibleProse(o.label)}</bdi>
-                    {o.label === recommended ? <span className="badge badge-ok">Recommended</span> : null}
+                    {o.label === recommended ? <Badge tone="ok">Recommended</Badge> : null}
                   </span>
                   {o.description ? (
                     <span className="choice-help is-prose" dir="auto">

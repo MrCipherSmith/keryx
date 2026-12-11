@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import type { DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import { reviewNeedsViewer, type ReviewState, type ReviewSummary, type ReviewsSnapshot } from "../../../../src/review/review-entity";
@@ -378,14 +379,14 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
         <span className="grow" />
         <span>{read.error ? "Last available list" : snapshot.warnings.length ? "Partial list" : "Synced"} <time dateTime={snapshot.fetchedAt}>{absoluteTime(snapshot.fetchedAt)}</time></span>
       </div>}
-      {read.error && <div className="inline-banner tone-warn" role="alert">
+      {read.error && <Banner tone="warn" role="alert">
         <Icon name="alert" size={15} /><span>{snapshot ? "Last available list. " : ""}{plainError(read.error)}</span>
         <Button size="sm" onClick={refresh}>Try again</Button>
-      </div>}
-      {snapshot && snapshot.warnings.length > 0 && <div className="inline-banner tone-warn" role="status">
+      </Banner>}
+      {snapshot && snapshot.warnings.length > 0 && <Banner tone="warn" role="status">
         <Icon name="alert" size={15} /><div>{snapshot.warnings.map(warning => <div key={warning}>{warning}</div>)}</div>
-      </div>}
-      {notice && <p className="inline-banner" role="status">{notice}</p>}
+      </Banner>}
+      {notice && <Banner as="p" role="status">{notice}</Banner>}
       {!snapshot && read.loading && <div className="review-loading" role="status"><Spinner /> Loading reviews…</div>}
       {active && snapshot && (visible.length ? <ReviewList view={view} reviews={visible} showClosed={showClosed} selectedId={review?.id} onOpen={openReview} onDetails={onOpenOriginSession ? openDetails : undefined} />
         : <EmptyState icon={narrowed ? "search" : "checklist"}
@@ -431,7 +432,7 @@ function ReviewTile({ review, selected, onOpen, onDetails }: ReviewListActions &
   return <article className="flow-card review-summary-card" aria-current={selected || undefined}>
     <button className="review-card" onClick={() => onOpen(review)}>
       <span className="flow-card-top"><span className="flow-id">#{review.number}</span><span className="grow" />
-        <span className="badge">{state}</span></span>
+        <Badge>{state}</Badge></span>
       <span className="flow-title">{reviewTitle(review)}</span>
       {/* Without its PR card (a closed Review read while Show closed was off) the PR number stands alone. */}
       {review.card && <span className="flow-meta"><span className="meta-item"><Icon name="user" size={12} />{review.card.author || "Unknown author"}</span></span>}

@@ -64,6 +64,16 @@ printf '#!/bin/sh\nexec bun run /path/to/keryx/src/cli.ts "$@"\n' \
 chmod +x src-tauri/binaries/keryx-aarch64-apple-darwin
 ```
 
+## UI kit and design system
+
+[DESIGN.md](DESIGN.md) is the design system: the tokens, the shared components and the rules for using them. To see every kit component in every state, in both themes, with the app's real stylesheets:
+
+```sh
+bun run dev:kit
+```
+
+It serves the gallery at `http://127.0.0.1:1430` (`?theme=dark` for the dark theme). Look at a change to a token or a kit component there first.
+
 ## Browser dev mode (no Tauri)
 
 To iterate on the web view in a plain browser:

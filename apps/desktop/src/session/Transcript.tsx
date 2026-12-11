@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { BrandMark } from "../components/BrandMark";
 import type { ToolCallContent, ToolKind } from "../acp/types";
@@ -181,11 +182,11 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
           {primary && !title.includes(primary.value) ? <span className="tool-target">{primary.value}</span> : null}
         </span>
         {item.autoApproved ? (
-          <span className="badge badge-ok" title="Allowed by the session's permission mode without asking">
+          <Badge tone="ok" title="Allowed by the session's permission mode without asking">
             auto-approved
-          </span>
+          </Badge>
         ) : null}
-        {item.status === "failed" ? <span className="badge badge-danger">failed</span> : null}
+        {item.status === "failed" ? <Badge tone="danger">failed</Badge> : null}
         {dur !== null && dur >= 0 ? <span className="tool-dur">{formatDuration(dur)}</span> : null}
         {hasBody ? <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="tool-chev" /> : <span className="tool-chev" />}
       </button>

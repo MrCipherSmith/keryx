@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { createPortal } from "react-dom";
 import { useProjectLocation } from "../project/ProjectLocation";
@@ -307,7 +308,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
           <IconButton type="submit" className="review-launch-find-button" label="Find pull request" title="Find pull request"><Icon name="search" size={16} /></IconButton>
         </form>
         {lookup && !snapshot && !readError && <Spinner label="Finding pull requests" />}
-        {readError && <p className="inline-banner tone-warn" role="alert">{readError}</p>}
+        {readError && <Banner tone="warn" as="p" role="alert">{readError}</Banner>}
         {snapshot && <>
           <label htmlFor={id + "-pr"}>{snapshot.repo} · {snapshot.viewer}</label>
           {cards.length ? <select className="select-compact" aria-label="Pull request" id={id + "-pr"} value={number}
@@ -367,9 +368,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
             : "Automatic posting requires full coverage from the review orchestrator."}
         </small>
       </section>
-      {!modelsValid && <p role="alert" className="inline-banner tone-warn">Unavailable model selection · {[...new Set(unavailableModels)].join(", ")}. Remove or replace these models before starting.</p>}
-      {card && (!card.baseSha || !card.headSha) && <p role="alert" className="inline-banner tone-warn">The PR revision is unavailable. Find the pull request again.</p>}
-      {applyError && <p className="inline-banner tone-warn" role="alert">{applyError}</p>}
+      {!modelsValid && <Banner role="alert" tone="warn" as="p">Unavailable model selection · {[...new Set(unavailableModels)].join(", ")}. Remove or replace these models before starting.</Banner>}
+      {card && (!card.baseSha || !card.headSha) && <Banner role="alert" tone="warn" as="p">The PR revision is unavailable. Find the pull request again.</Banner>}
+      {applyError && <Banner tone="warn" as="p" role="alert">{applyError}</Banner>}
     </fieldset>
   </Dialog></div>, document.body);
 }

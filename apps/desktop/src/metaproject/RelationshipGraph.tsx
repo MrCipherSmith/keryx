@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { IconButton } from "../components/Button";
 import cytoscape from "cytoscape";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -321,7 +322,7 @@ export function RelationshipGraph({ projection, busy = false, onSelect, onShowHi
           {layout.truncated && (
             <>
               <span> · </span>
-              <span className="badge badge-warn">limited</span>
+              <Badge tone="warn">limited</Badge>
             </>
           )}
         </p>

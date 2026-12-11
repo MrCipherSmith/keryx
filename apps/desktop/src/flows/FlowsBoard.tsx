@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { flowsCreate, type FlowCard } from "../platform/commands";
@@ -145,23 +146,23 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
       </div>
 
       {flows.error ? (
-        <div className="inline-banner tone-danger">
+        <Banner tone="danger">
           <Icon name="alert" size={14} />
           <span>Could not read flows: {flows.error}</span>
           <Button size="sm" onClick={() => void flows.refresh()}>
             Try again
           </Button>
-        </div>
+        </Banner>
       ) : null}
 
       {broken.length > 0 ? (
-        <div className="inline-banner tone-warn">
+        <Banner tone="warn">
           <Icon name="alert" size={14} />
           <span>
             {broken.length} flow{broken.length > 1 ? "s" : ""} could not be read. They are shown with a{" "}
             <strong>Unreadable</strong> badge.
           </span>
-        </div>
+        </Banner>
       ) : null}
 
       {flows.empty && !flows.loading && !flows.error ? (
@@ -330,9 +331,9 @@ const FlowCardView = memo(function FlowCardView({
     <button type="button" className="flow-card-main" onClick={() => onOpen(card.dir)} title={card.title}>
       <div className="flow-card-top">
         <span className="flow-id">#{card.id}</span>
-        {card.blocked ? <span className="badge badge-danger">Blocked</span> : null}
-        {card.error ? <span className="badge badge-danger">Unreadable</span> : null}
-        {card.completionExceptions ? <span className="badge badge-warn" title="Completed with recorded exceptions">Exceptions</span> : null}
+        {card.blocked ? <Badge tone="danger">Blocked</Badge> : null}
+        {card.error ? <Badge tone="danger">Unreadable</Badge> : null}
+        {card.completionExceptions ? <Badge tone="warn" title="Completed with recorded exceptions">Exceptions</Badge> : null}
         <span className="grow" />
         <time className="flow-time" dateTime={card.updatedAt ?? undefined} title={absoluteTime(card.updatedAt)}>
           {relativeTime(card.updatedAt)}
@@ -417,7 +418,7 @@ function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]
               <td className="col-id mono">{c.id}</td>
               <td className="col-title">
                 <span className="truncate">{c.title}</span>
-                {c.error ? <span className="badge badge-danger">Unreadable</span> : null}
+                {c.error ? <Badge tone="danger">Unreadable</Badge> : null}
               </td>
               <td className="col-status">
                 <StatusPill card={c} />

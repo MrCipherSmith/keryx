@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewRound, ReviewSummary } from "../../../../src/review/review-entity";
@@ -193,22 +194,22 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       </div>
     </header>
     <div className="sheet-body review-detail-body">
-      {resumeError && <p role="alert" className="inline-banner tone-warn">{resumeError}</p>}
+      {resumeError && <Banner role="alert" tone="warn" as="p">{resumeError}</Banner>}
       {review.state === "interrupted" ? <>
-        <div className="inline-banner tone-warn" role="status">
+        <Banner tone="warn" role="status">
           <span>{card ? "Resume continues the saved round in its original session with its current permissions."
             : "This round was interrupted and its pull request could not be read. Refresh access before resuming."}</span>
           {!card && <Button type="button" size="sm" onClick={onRefresh}>Refresh pull request access</Button>}
           {onResumeReview && card && <Button type="button" variant="primary" disabled={resuming} onClick={() => void resume()}>
             {resuming ? "Resuming…" : "Resume review"}
           </Button>}
-        </div>
-        {card && missingModels.length > 0 && <div className="inline-banner tone-warn">
+        </Banner>
+        {card && missingModels.length > 0 && <Banner tone="warn">
           <span>{unavailableReviewModelMessage(missingModels)}</span>
           {onCheckReviewRouting && review.sessionId && <Button type="button" size="sm" onClick={() => {
             void onCheckReviewRouting(review.sessionId!).catch(error => { if (mounted.current) setResumeError(errMessage(error)); });
           }}>Check model routing</Button>}
-        </div>}
+        </Banner>}
         <Rounds rounds={review.rounds} interruptedId={review.runId} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
         sessionReview={sessionResult && current ? { state: review.state, behind: isBehind(review.freshness), runId: current.id, result: sessionResult } : undefined}
@@ -218,10 +219,10 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onRefreshBoard={onRefresh} onLeave={onClose} onIntentConsumed={onIntentConsumed}>
         <Rounds rounds={review.rounds} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </ReviewWorkspace> : <>
-        <div className="inline-banner tone-warn" role="status">
+        <Banner tone="warn" role="status">
           <span>GitHub did not return this pull request, so its current range is unknown. Refresh the Reviews list to try again.</span>
           <Button size="sm" onClick={onRefresh}>Refresh</Button>
-        </div>
+        </Banner>
         <Rounds rounds={review.rounds} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
         {sessionResult}
       </>}

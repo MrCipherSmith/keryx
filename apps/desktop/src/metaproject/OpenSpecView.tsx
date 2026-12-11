@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../components/Icon";
@@ -301,7 +302,7 @@ export function OpenSpecView({ cwd, active = true, query, collection: controlled
         <IconButton label="Refresh OpenSpec" title="Refresh OpenSpec" onClick={() => setRevision(value => value + 1)}><Icon name="refresh" /></IconButton>
       </div>
       {loading && <p role="status">Loading OpenSpec…</p>}
-      {error && <div className="inline-banner tone-warn" role="alert">{error} <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>}
+      {error && <Banner tone="warn" role="alert">{error} <Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></Banner>}
       {list && list.openSpec.availability !== "ready" && <p role="status">OpenSpec {list.openSpec.availability}.{list.openSpec.truncated ? " Results are limited." : ""}</p>}
       {list?.openSpec.diagnostics.map((item, index) => <p className="metaproject-meta" key={`${item.code}-${index}`}>{item.code}: {item.message}</p>)}
       <div className="metaproject-panes">

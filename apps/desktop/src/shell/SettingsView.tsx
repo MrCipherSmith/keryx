@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { desktopVersion, hostKind, pickFile, settingsGet, settingsSet, type BrowserEngineSetting, type KeryxSource, type Settings } from "../platform/commands";
@@ -435,12 +436,12 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
             <section className="settings-group" aria-labelledby="s-keryx">
               <h2 id="s-keryx">Which keryx to run</h2>
               {host === "browser-dev" ? (
-                <div className="inline-banner tone-info">
+                <Banner tone="info">
                   <Icon name="info" size={14} />
                   <span>
                     Browser dev mode always runs <code>KERYX_DEV_CMD</code> from the dev bridge; this choice is stored but not used.
                   </span>
-                </div>
+                </Banner>
               ) : null}
               {!settings ? (
                 <div className="loading-row">{error ?? <><Spinner /> Loading…</>}</div>

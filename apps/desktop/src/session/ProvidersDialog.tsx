@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { httpUrl, isCustomProviderName } from "../../../../src/acp/provider-input";
@@ -673,7 +674,7 @@ function SearchTab({ api, setNote }: { api: ProvidersApi; setNote: (t: string | 
           <li key={p.id} className="providers-row" data-search-provider={p.id}>
             <div className="providers-row-main">
               <span className="providers-row-label">
-                {p.label} {p.selected ? <span className="badge badge-ok">in use</span> : null}
+                {p.label} {p.selected ? <Badge tone="ok">in use</Badge> : null}
               </span>
               {p.refusal ? <span className="providers-refusal">{p.refusal}</span> : null}
             </div>

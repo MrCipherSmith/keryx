@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -66,14 +67,14 @@ function RulesDialog({ onClose, ...props }: RulesProps & { onClose: () => void }
     <div className="project-review-rules" data-review-board-dialog>
       <p><strong>{props.target.repo}</strong> · {props.target.viewer}</p>
       <p className="review-detail-muted">Enabled rules use the PR watcher’s schedule. Turn on the watcher to run reviews in the background.</p>
-      {error && <p className="inline-banner tone-warn" role="alert">{error} <Button size="sm" disabled={saving} onClick={refresh}>Refresh rules</Button></p>}
+      {error && <Banner tone="warn" as="p" role="alert">{error} <Button size="sm" disabled={saving} onClick={refresh}>Refresh rules</Button></Banner>}
       {!snapshot && !error && <Spinner label="Loading rules" />}
       {snapshot && (editor ? <RuleEditor key={editor.draft.id} initial={editor.draft} saving={saving} onCancel={() => setEditor(null)}
         onSave={async rule => { if (await request({ kind: "save", rule, expected: editor.expected })) setEditor(null); }} /> : <>
         <div className="rule-heading"><h3>Project rules</h3><Button variant="primary" size="sm" onClick={() => setEditor({ draft: newRule(), expected: null })}>New rule</Button></div>
         {!snapshot.rules.length && <p className="review-detail-muted">No automatic review rules yet.</p>}
         {snapshot.rules.map(rule => <article key={rule.id} className="rule-entry" aria-label={rule.name}>
-          <div className="rule-heading"><strong>{rule.name}</strong><span className="badge">{rule.enabled ? "Enabled" : "Disabled"}</span></div>
+          <div className="rule-heading"><strong>{rule.name}</strong><Badge>{rule.enabled ? "Enabled" : "Disabled"}</Badge></div>
           <p>{describeRule(rule)}</p>
           <small>{runLimits(rule.budgetMinutes, rule.budgetTokens)}</small>
           {confirmDelete?.id === rule.id ? <div className="rule-actions">

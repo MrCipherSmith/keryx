@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { COMMAND_METHOD, parseCommandLine } from "../acp/commands";
@@ -94,7 +95,7 @@ function RunRow({ row, onOpen }: { row: ViewRow; onOpen: (command: string) => vo
         <span className="activity-label">{row.label}</span>
         {row.detail ? <span className="activity-detail">{row.detail}</span> : null}
       </span>
-      {row.status ? <span className={`badge ${bad ? "badge-warn" : "badge-ok"}`}>{row.status}</span> : null}
+      {row.status ? <Badge className={`${bad ? "badge-warn" : "badge-ok"}`}>{row.status}</Badge> : null}
     </button>
   );
 }
@@ -160,7 +161,7 @@ function RunSection({ id, row, tail }: { id: string; row: ViewRow; tail?: boolea
     <section className="run-section" data-run-section={id}>
       <div className="run-section-head">
         <span className="truncate">{row.label}</span>
-        {row.status === "truncated" ? <span className="badge badge-warn">last 64 KB only</span> : null}
+        {row.status === "truncated" ? <Badge tone="warn">last 64 KB only</Badge> : null}
       </div>
       {missing ? (
         <p className="field-hint">{text}</p>

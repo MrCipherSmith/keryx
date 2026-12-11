@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -61,9 +62,9 @@ export function TerminalRunCard({ item }: { item: TerminalRunItem }) {
         <Icon name="terminal" size={14} />
         <code className="run-card-command">{item.command}</code>
         {ended ? (
-          <span className={`badge ${ok ? "badge-ok" : "badge-danger"}`} data-run-exit>
+          <Badge className={`${ok ? "badge-ok" : "badge-danger"}`} data-run-exit>
             {item.exitCode === null ? "ended by a signal" : `exit ${item.exitCode}`}
-          </span>
+          </Badge>
         ) : null}
         {item.durationMs !== undefined ? (
           <span className="run-card-dur" data-run-duration>

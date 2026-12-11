@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -710,23 +711,23 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
         {active.map((label) => <span key={label}>{label}</span>)}
       </div>}
     </div>}
-    {error && <div className="inline-banner tone-warn" role="alert">
+    {error && <Banner tone="warn" role="alert">
       <Icon name="alert" size={15} /><span>{displayReason(error)}</span>
       <Button size="sm" onClick={refresh}>Try again</Button>
-    </div>}
-    {focusNotice && <div className="inline-banner tone-warn review-focus-notice" role="status">
+    </Banner>}
+    {focusNotice && <Banner tone="warn" className="review-focus-notice" role="status">
       <Icon name="alert" size={15} /><span>{focusNotice}</span>
       <IconButton label="Dismiss notice" title="Dismiss notice" onClick={() => { setFocusNotice(""); search.current?.focus(); }}>
         <Icon name="x" size={15} />
       </IconButton>
-    </div>}
-    {showWarning && snapshot && <div id={warningId} className="inline-banner tone-warn" role="status">
+    </Banner>}
+    {showWarning && snapshot && <Banner id={warningId} tone="warn" role="status">
       <Icon name="alert" size={15} /><div><strong>Partial sync</strong>{snapshot.warnings.map((w) => <div key={w}>{w}</div>)}</div>
       <IconButton className="review-dismiss-warning" label="Hide sync details" title="Hide sync details"
         onClick={() => { setDismissedWarning(warningKey); warningToggle.current?.focus(); }}>
         <Icon name="x" size={15} />
       </IconButton>
-    </div>}
+    </Banner>}
     {!snapshot && loading && <div className="review-loading" role="status"><Spinner /> Loading pull requests…</div>}
     {tabActive && snapshot && (visible.length ? <ReviewResults view={view} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} onOpen={openDetails} onReview={openReview} work={work}
         {...(watcherTarget && { onSubscribe: subscribe, subscriptions })} /> :

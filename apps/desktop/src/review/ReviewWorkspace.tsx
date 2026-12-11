@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import type { ReviewState } from "../../../../src/review/review-entity";
@@ -254,11 +255,11 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
     {associatedFlow ? (onOpenFlow ? <button className="link-btn review-associated-flow" onClick={() => onOpenFlow(associatedFlow.dir)}>Flow #{associatedFlow.id} · {associatedFlow.title}</button>
       : <span className="review-associated-flow">Flow #{associatedFlow.id} · {associatedFlow.title}</span>)
       : associatedFlowId && <span className="review-associated-flow">Flow #{associatedFlowId}</span>}
-    {revisionChanged && <div className="inline-banner tone-warn" role="status">
+    {revisionChanged && <Banner tone="warn" role="status">
       <span>The PR revision changed. Refresh to load the latest range.</span>
       {onRefreshBoard && <Button size="sm" onClick={onRefreshBoard}>Refresh</Button>}
-    </div>}
-    {local.review?.unavailable && <p className="inline-banner tone-warn" role="alert">The local review status could not be read. Refresh runs before starting a round.</p>}
+    </Banner>}
+    {local.review?.unavailable && <Banner tone="warn" as="p" role="alert">The local review status could not be read. Refresh runs before starting a round.</Banner>}
     {planRun && <ReviewPlanSummary data={{
       title: planRunIsCurrent ? (card.title || planRun.pullRequestTitle || `${target.repo} #${target.number}`)
         : (planRun.pullRequestTitle || `${target.repo} #${target.number}`),

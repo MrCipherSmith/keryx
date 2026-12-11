@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -138,7 +139,7 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
         <div className="sheet-head-row">
           <span className="flow-id flow-id-lg">#{c.id}</span>
           <StatusPill card={c} />
-          {c.completionExceptions ? <span className="badge badge-warn">Exceptions</span> : null}
+          {c.completionExceptions ? <Badge tone="warn">Exceptions</Badge> : null}
           <span className="grow" />
           <IconButton onClick={onClose} label="Close details" title="Close (Esc)">
             <Icon name="x" size={16} />
@@ -266,18 +267,18 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
 
       <div className="sheet-body" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {error ? (
-          <div className="inline-banner tone-danger">
+          <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>{error}</span>
-          </div>
+          </Banner>
         ) : null}
         {c.error ? (
-          <div className="inline-banner tone-danger">
+          <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>
               <code>flow.json</code> could not be read: {c.error}
             </span>
-          </div>
+          </Banner>
         ) : null}
         {!detail && !error ? (
           <div className="loading-row">
@@ -402,16 +403,16 @@ function NextTaskResult({ output }: { output: string }) {
         <p>
           Next up: <strong className="mono">{task.id}</strong> {task.title}
           {task.kind ? <span className="tag" style={{ marginLeft: 8 }}>{task.kind}</span> : null}
-          {resumed ? <span className="badge badge-warn" style={{ marginLeft: 8 }}>started before, never finished</span> : null}
+          {resumed ? <Badge tone="warn" style={{ marginLeft: 8 }}>started before, never finished</Badge> : null}
         </p>
       ) : null}
       {unresolved.length > 0 ? (
-        <div className="inline-banner tone-warn">
+        <Banner tone="warn">
           <Icon name="alert" size={14} />
           <span>
             Also started and left open: {unresolved.map((u) => `${u.task?.id}${u.task?.title ? ` ${u.task.title}` : ""}`).join(", ")}
           </span>
-        </div>
+        </Banner>
       ) : null}
       <details open={!parsed || (parsed.kind !== "none" && !task?.id)}>
         <summary className="dialog-sub">Raw output of keryx flow next</summary>
@@ -480,10 +481,10 @@ function Overview({ d }: { d: FlowDetail }) {
         </div>
       </div>
       {unfrozen ? (
-        <div className="inline-banner tone-info">
+        <Banner tone="info">
           <Icon name="snowflake" size={14} />
           <span>Criteria are not frozen yet: use Freeze criteria at the top.</span>
-        </div>
+        </Banner>
       ) : null}
       <DocSection title="Description" text={d.docs.description} />
       <DocSection title="Plan" text={d.docs.plan} />
@@ -753,7 +754,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
               {checking ? "Checking…" : "Check readiness"}
             </Button>
           </div>
-          {checkError ? <p className="inline-banner tone-danger" role="alert">{checkError}</p> : null}
+          {checkError ? <Banner tone="danger" as="p" role="alert">{checkError}</Banner> : null}
           {current ? (
             <details className="gate-attempt" open>
               <summary>
@@ -800,7 +801,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
                   <span>
                     {s.kind === "complete" ? "Completion" : `Confirmed ${s.criterion ?? ""}`}
                     {s.identity?.value ? <> by {s.identity.value}</> : null}
-                    {s.exceptions && s.exceptions.length ? <span className="badge badge-warn">{s.exceptions.length} exception(s)</span> : null}
+                    {s.exceptions && s.exceptions.length ? <Badge tone="warn">{s.exceptions.length} exception(s)</Badge> : null}
                   </span>
                   <span className="grow" />
                   <time title={absoluteTime(s.at)}>{relativeTime(s.at)}</time>

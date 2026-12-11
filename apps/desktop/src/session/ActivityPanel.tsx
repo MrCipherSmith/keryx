@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { ExternalBadge } from "./ExternalBadge";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -152,7 +153,7 @@ function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessi
               {a.detail || (a.managed && a.brief) ? <span className="activity-detail truncate">{a.managed && a.brief ? a.brief.title : a.detail}</span> : null}
             </span>
             {a.managed ? <TierBadge tier={a.tier} /> : null}
-            {a.model ? <span className="badge badge-neutral truncate activity-model">{a.model}</span> : null}
+            {a.model ? <Badge tone="neutral" className="truncate activity-model">{a.model}</Badge> : null}
             {a.runtime === "external" ? <ExternalBadge /> : null}
           </button>
         </li>
@@ -174,7 +175,7 @@ export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sess
           <StatusDot status={agent.status} />
         </span>
         <strong className="truncate">{agent.managed ? childHandle(agent) : agent.label}</strong>
-        <span className="badge badge-neutral">{statusLabel(agent.status)}</span>
+        <Badge tone="neutral">{statusLabel(agent.status)}</Badge>
         {agent.managed ? <TierBadge tier={agent.tier} /> : null}
         {agent.runtime === "external" ? <ExternalBadge /> : null}
       </div>

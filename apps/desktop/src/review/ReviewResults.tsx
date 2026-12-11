@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { memo, useMemo, useState } from "react";
 import { openPullRequest } from "../platform/commands";
@@ -22,10 +23,10 @@ interface ReviewActions {
 
 function ReviewTags({ card }: { card: ReviewCard }) {
   return <span className="review-tags">
-    <span className={`badge pr-${card.state}`}>{STATE_LABEL[card.state]}</span>
-    {prState(card) === "draft" && <span className="badge">Draft</span>}
-    {card.decision && <span className={`badge pr-${card.decision.toLowerCase()}`}>{DECISION_LABEL[card.decision]}</span>}
-    {card.reviewers.length > 0 && <span className="badge pr-review_requested" title={card.reviewers.join(", ")}>Review requested</span>}
+    <Badge className={`pr-${card.state}`}>{STATE_LABEL[card.state]}</Badge>
+    {prState(card) === "draft" && <Badge>Draft</Badge>}
+    {card.decision && <Badge className={`pr-${card.decision.toLowerCase()}`}>{DECISION_LABEL[card.decision]}</Badge>}
+    {card.reviewers.length > 0 && <Badge className="pr-review_requested" title={card.reviewers.join(", ")}>Review requested</Badge>}
     <KeryxReviewTag card={card} />
   </span>;
 }
@@ -43,8 +44,8 @@ function KeryxReviewTag({ card }: { card: ReviewCard }) {
   if (!published) return null;
   const tag = published.verdict ? PUBLISHED_TAG[published.verdict] : undefined;
   const text = `Reviewed${tag ? ` · ${tag.label}` : ""}`;
-  return <span className={`badge keryx-reviewed ${tag?.tone ?? ""}`.trim()} title={`Keryx review published on GitHub${tag ? `: ${tag.label}` : ""}`}>
-    <Icon name={tag?.icon ?? "check"} size={11} />{text}</span>;
+  return <Badge className={`keryx-reviewed ${tag?.tone ?? ""}`} title={`Keryx review published on GitHub${tag ? `: ${tag.label}` : ""}`}>
+    <Icon name={tag?.icon ?? "check"} size={11} />{text}</Badge>;
 }
 
 /** The card's own actions, each with visible text; the Keryx work (review, Flow, session) is the work row. */

@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { MetaprojectDetail, MetaprojectDetailV2, MetaprojectNeighbors, MetaprojectNode } from "../../../../src/integrations/metaproject-explorer-contract";
@@ -100,10 +101,10 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Problem({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return <div className="inline-banner tone-danger metaproject-details-problem" role="alert">
+  return <Banner tone="danger" className="metaproject-details-problem" role="alert">
     <span>{message}</span>
     <Button type="button" size="sm" onClick={onRetry}>Retry</Button>
-  </div>;
+  </Banner>;
 }
 
 function Loading({ children }: { children: string }) {
@@ -279,7 +280,7 @@ export function NodeDetailsPanel({
       {list.map((document, index) => <section className="metaproject-details-doc" key={document.id}>
         {document.id !== node.id && <h3>{document.title}</h3>}
         {(document.id !== node.id || document.status) && <p className="metaproject-details-meta">
-          {document.status && <span className="badge badge-neutral">{document.status}</span>}
+          {document.status && <Badge tone="neutral">{document.status}</Badge>}
           {document.id !== node.id && <span className="mono">{document.path}</span>}
         </p>}
         {document.suggested && <p className="metaproject-details-meta">Matching component page</p>}
@@ -361,7 +362,7 @@ export function NodeDetailsPanel({
     <div className="info-section metaproject-details-facts">
       {node.module && <Fact label="Module">{moduleControl(node.module)}</Fact>}
       {node.pageType && <Fact label="Page type">{node.pageType}</Fact>}
-      {node.status && <Fact label="Status"><span className="badge badge-neutral">{node.status}</span></Fact>}
+      {node.status && <Fact label="Status"><Badge tone="neutral">{node.status}</Badge></Fact>}
       {node.line !== undefined && <Fact label="Line">{node.line}</Fact>}
       <Fact label="Relationships">{relationFact}</Fact>
     </div>

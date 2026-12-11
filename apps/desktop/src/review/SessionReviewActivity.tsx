@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canContinueDeskRun, type CoordinatorEvent, type DeskRevision, type DeskRun } from "../../../../src/review/desk-run-types";
@@ -408,7 +409,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
             data-tone={stillReviewing ? "active" : statusTone(run, awaitAnswer)}>{status}</span></strong>
       {run && <span className="session-review-summary">{compactSummary(run, joined?.savedRound ?? joined?.round)}{!current && " · Earlier round"}</span>}
         </div>
-        {(needsPublication || canResume || awaitAnswer) && <span className="badge review-publication-pending">Action required</span>}
+        {(needsPublication || canResume || awaitAnswer) && <Badge className="review-publication-pending">Action required</Badge>}
         {run && <div className="review-action-row">
           <Button size="sm" className="review-icon-action" type="button" aria-label={sessionLabel} title={sessionLabel}
             aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name={terminal ? "file" : "chat"} size={14} /></Button>

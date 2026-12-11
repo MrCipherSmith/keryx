@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "../components/BrandMark";
@@ -161,7 +162,7 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [],
           <Button variant="ghost" size="sm" onClick={onSettings}>
             <Icon name="settings" size={13} /> Settings
           </Button>
-          {host === "browser-dev" ? <span className="badge badge-info">Browser dev mode</span> : null}
+          {host === "browser-dev" ? <Badge tone="info">Browser dev mode</Badge> : null}
         </footer>
       </div>
     </div>

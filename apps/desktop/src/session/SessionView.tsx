@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lookupWithRetry } from "../lib/repoLookup";
@@ -408,48 +409,48 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         {state.banners.length > 0 ? (
           <div className="session-banners">
             {state.banners.map((b) => (
-              <div key={b.id} className={`inline-banner tone-${b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"}`}>
+              <Banner key={b.id} className={`tone-${b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"}`}>
                 <Icon name={b.level === "info" ? "info" : "alert"} size={14} />
                 <span>{b.text}</span>
                 <IconButton size="sm" onClick={() => s.dismissBanner(b.id)} label="Dismiss" title="Dismiss">
                   <Icon name="x" size={12} />
                 </IconButton>
-              </div>
+              </Banner>
             ))}
           </div>
         ) : null}
         {state.phase === "exited" ? <ExitBanner host={host} exit={state.exit} onRestart={s.restart} /> : null}
         {state.interrupted && !state.pendingIssuePreparation && (
           <div className="session-banners">
-            <div className="inline-banner tone-warn" role="status">
+            <Banner tone="warn" role="status">
               <Icon name="alert" size={14} />
               <span><strong>Interrupted.</strong> You can continue from the saved conversation.</span>
-            </div>
+            </Banner>
           </div>
         )}
         {ready && state.sessionId && !state.busy && state.pendingIssuePreparation ? (
           <div className="session-banners">
-            <div className="inline-banner tone-warn" role="status">
+            <Banner tone="warn" role="status">
               <Icon name="alert" size={14} />
               <span>Flow preparation stopped before it was ready. Continue from the saved work and review any new permission requests.</span>
               <Button size="sm" variant="primary" onClick={() => state.sessionId && s.resumeIssuePreparation(state.sessionId)}>Resume preparation</Button>
-            </div>
+            </Banner>
           </div>
         ) : null}
         {state.phase === "ready" && state.sessionId && !state.held && !state.loadingIds.includes(state.sessionId) ? (
           <div className="session-banners">
-            <div className="inline-banner tone-neutral">
+            <Banner tone="neutral">
               <Icon name="info" size={14} />
               <span>{lostText(state.lostReason)}. What you see is its last state.</span>
               <Button size="sm" variant="primary" onClick={s.reopen}>
                 <Icon name="refresh" size={13} /> Reopen
               </Button>
-            </div>
+            </Banner>
           </div>
         ) : null}
         {s.fatal && s.fatal.kind !== "leased" ? (
           <div className="session-banners">
-            <div className="inline-banner tone-warn" role="alert">
+            <Banner tone="warn" role="alert">
               <Icon name="alert" size={14} />
               <span>
                 {s.fatal.kind === "incompatible"
@@ -463,15 +464,15 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
               <Button size="sm" variant="primary" onClick={s.restart}>
                 <Icon name="refresh" size={13} /> Restart
               </Button>
-            </div>
+            </Banner>
           </div>
         ) : null}
         {state.phase === "starting" && !incompatible ? (
           <div className="session-banners">
-            <div className="inline-banner tone-neutral">
+            <Banner tone="neutral">
               <Spinner size={13} />
               <span>{host ? `Connecting to ${projectName} on ${host}…` : `Starting keryx in ${projectName}…`}</span>
-            </div>
+            </Banner>
           </div>
         ) : null}
 

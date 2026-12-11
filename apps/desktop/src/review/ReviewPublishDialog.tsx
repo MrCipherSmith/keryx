@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -217,21 +218,21 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}
         {desktopRound !== undefined && ` · Desktop round ${desktopRound}`}</p>
       {draft?.skipped && <p className="review-detail-muted" role="status">Publication skipped. This review is saved locally.</p>}
-      {error && <div className="inline-banner tone-warn" role="alert">
+      {error && <Banner tone="warn" role="alert">
         <span>{error}</span>
         {!draft && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}
-      </div>}
+      </Banner>}
       {settings && draft && !posted && <>
-        {headMoved && <div id={headMovedNotice} className="inline-banner tone-warn review-publish-head-moved" role="status"><span>
+        {headMoved && <Banner id={headMovedNotice} tone="warn" className="review-publish-head-moved" role="status"><span>
           Reviewed commit <code title={headMoved.reviewedHead}>{shortSha(headMoved.reviewedHead)}</code>. The pull request has moved
           to <code title={headMoved.currentHead}>{shortSha(headMoved.currentHead)}</code> since. Publishing as is posts a Comment
           for the reviewed commit only. The verdict is Comment only, and inline comments are off because they cannot be
           placed on an earlier commit.
-        </span></div>}
-        {merged && <div id={headMovedNotice} className="inline-banner tone-warn review-publish-head-moved" role="status"><span>
+        </span></Banner>}
+        {merged && <Banner id={headMovedNotice} tone="warn" className="review-publish-head-moved" role="status"><span>
           This pull request was merged at the reviewed commit. The review is published as a Comment: Approve and Request
           changes are not available on a merged pull request.
-        </span></div>}
+        </span></Banner>}
         {/* While the preview updates, its progress line below already says so. */}
         {updateOffered && updateReason && !busy && <p id={updateReasonId} className="review-detail-muted">{updateReason}</p>}
         <div className="review-publish-settings">
@@ -271,7 +272,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
               <input type="radio" name={answerName} value={choice.id} checked={settings.answers[question.id] === choice.id}
                 onChange={() => update({ answers: { ...currentSettings.current?.answers, [question.id]: choice.id } })} />
               <span className="review-publish-choice">{choice.label}
-                {choice.id === question.recommendation && <> <span className="badge">Recommended</span></>}
+                {choice.id === question.recommendation && <> <Badge>Recommended</Badge></>}
               </span>
             </label>)}
           </fieldset>
@@ -286,7 +287,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       {draft && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
         <div className="review-detail-meta review-publish-preview-header">
           <strong>General comment preview</strong><span>{draft.inlineCount} inline comments</span>
-          {draft.edited && <span className="badge" title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</span>}
+          {draft.edited && <Badge title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</Badge>}
           {!posted && settings?.general && editing === null && <>
             <Button type="button" size="sm" disabled={busy} onClick={() => setEditing(draft.body)}>Edit</Button>
             {draft.edited && <Button type="button" size="sm" disabled={busy} onClick={() => applyEdit(null)}>Reset to generated</Button>}

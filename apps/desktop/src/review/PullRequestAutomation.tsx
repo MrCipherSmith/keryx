@@ -1,3 +1,4 @@
+import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useState } from "react";
 import type { ReviewPrMode } from "../../../../src/review/review-rule-types";
@@ -19,7 +20,7 @@ export function PullRequestAutomation({ number, open, ...props }: RulesProps & {
   }
   return <section className="pr-automation" aria-label="Pull request automation">
     <div className="rule-heading"><h3>Review automation</h3><Button size="sm" disabled={saving} onClick={refresh}>Refresh activity</Button></div>
-    {error && <p className="inline-banner tone-warn" role="alert">{error}</p>}
+    {error && <Banner tone="warn" as="p" role="alert">{error}</Banner>}
     {!snapshot && !error && <Spinner label="Loading automation settings" />}
     {snapshot && <>
       <label>Review mode<select className="select-compact" value={selected} disabled={saving || !open} onChange={e => setDraft(e.target.value)}>

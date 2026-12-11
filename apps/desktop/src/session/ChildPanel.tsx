@@ -1,6 +1,7 @@
 // The parts of a subagent's detail that only a managed child has (child channel §8): its facts, brief, last
 // report, keryx's signals, and the operator's controls. Everything a child wrote is shown as plain text.
 
+import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useState, type ReactNode } from "react";
 import { CHILD_LOG, CHILD_RESUME_COMMAND, CHILD_SEND, CHILD_STOP, type ChildBrief, type ChildEnvelope, type ChildLogEntry } from "../acp/types";
@@ -39,12 +40,10 @@ export const CHILD_LOG_PAGE = 100;
 export function TierBadge({ tier }: { tier: Subagent["tier"] }) {
   if (!tier) return null;
   return (
-    <span
-      className={`badge child-tier tier-${tier}`}
-      title={tier === "gated" ? "Each permission request goes to keryx's gate" : "May read and edit files in its worktree; commands that change anything are denied"}
-    >
+    <Badge className={`child-tier tier-${tier}`} title={tier === "gated" ? "Each permission request goes to keryx's gate" : "May read and edit files in its worktree; commands that change anything are denied"}
+>
       {tier}
-    </span>
+    </Badge>
   );
 }
 
@@ -78,8 +77,8 @@ export function ChildBriefView({ brief }: { brief: ChildBrief }) {
       <summary className="tool-label">Brief</summary>
       <div className="child-brief-title">
         <strong>{visibleProse(brief.title)}</strong>
-        {brief.role ? <span className="badge badge-neutral">{brief.role}</span> : null}
-        {brief.deliverable.kind ? <span className="badge badge-neutral">{brief.deliverable.kind}</span> : null}
+        {brief.role ? <Badge tone="neutral">{brief.role}</Badge> : null}
+        {brief.deliverable.kind ? <Badge tone="neutral">{brief.deliverable.kind}</Badge> : null}
       </div>
       <div className="child-text">{visibleProse(brief.objective)}</div>
       {out.length ? <div className="field-hint">Out of scope: {out.map(visibleText).join(", ")}</div> : null}
@@ -102,8 +101,8 @@ export function ChildReportView({ brief, envelope }: { brief?: ChildBrief; envel
     <section className="child-report" data-child-report={envelope.turn} aria-label={`Report of turn ${envelope.turn}`}>
       <div className="child-report-head">
         <span className="tool-label">Last report · turn {envelope.turn}</span>
-        {report ? <span className={`badge child-status status-${report.status.toLowerCase()}`}>{report.status}</span> : <span className="badge child-status status-invalid">no valid report</span>}
-        {envelope.kind !== "turn" ? <span className="badge badge-neutral">{envelope.kind}</span> : null}
+        {report ? <Badge className={`child-status status-${report.status.toLowerCase()}`}>{report.status}</Badge> : <Badge className="child-status status-invalid">no valid report</Badge>}
+        {envelope.kind !== "turn" ? <Badge tone="neutral">{envelope.kind}</Badge> : null}
       </div>
       {report ? <div className="child-text">{visibleProse(report.summary)}</div> : null}
       {!report && envelope.report_errors?.length ? (
@@ -141,7 +140,7 @@ export function ChildReportView({ brief, envelope }: { brief?: ChildBrief; envel
         <div className="child-blockers">
           <div className="tool-label">Blockers</div>
           <ul className="child-list">
-            {report.blockers.map((b, i) => <li key={i}><span className="badge badge-neutral">{b.type}</span> {visibleProse(b.message)}</li>)}
+            {report.blockers.map((b, i) => <li key={i}><Badge tone="neutral">{b.type}</Badge> {visibleProse(b.message)}</li>)}
           </ul>
         </div>
       ) : null}

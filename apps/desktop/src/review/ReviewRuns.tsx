@@ -1,3 +1,4 @@
+import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { DESK_RUN_SCOPE, hasDeskWorker, type DeskRevision, type DeskRun, type DeskRunKey } from "../../../../src/review/desk-run-types";
@@ -76,7 +77,7 @@ function ReviewReport({ run, loadAttempt, onAccessLost }: { run: DeskRun } & Rep
   if (!inline && !deferred) return null;
   return <details className="desk-run-report" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>Open review report</summary>
-    {error && <div role="alert" className="inline-banner tone-warn">{error} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Retry report</Button></div>}
+    {error && <Banner role="alert" tone="warn">{error} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Retry report</Button></Banner>}
     {open && (inline || report) && <ReviewReportMarkdown text={inline || report || ""} label="Review report" />}
     {!inline && report === "" && <p>Report unavailable.</p>}
     {open && !error && !inline && report === null && <Spinner label="Loading report" />}
@@ -118,8 +119,8 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     <header className="desk-run-head">
       <div className="desk-run-state">
         <strong className={active && !question ? "review-live-state" : undefined}>{runStatusLabel(run)}</strong>
-        {historic && <span className="badge">Earlier revision</span>}
-        {publicationPending && <span className="badge review-publication-pending">Action required</span>}
+        {historic && <Badge>Earlier revision</Badge>}
+        {publicationPending && <Badge className="review-publication-pending">Action required</Badge>}
       </div>
       <div className="review-action-row">
         {onOpenSession && (run.sessionId || hasDeskWorker(run)) && <Button className="review-icon-action" type="button"
@@ -172,7 +173,7 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     </dl>
     {run.decision && <p className="desk-run-reason"><strong>Operator reason</strong> · {run.decision.reason}</p>}
     {active && run.reason && <p className="desk-run-reason">{run.reason}</p>}
-    {result?.reviewed && !sameRange(result.reviewed, run) && <p className="inline-banner tone-warn">The recorded review covers a different range from the request.</p>}
+    {result?.reviewed && !sameRange(result.reviewed, run) && <Banner tone="warn" as="p">The recorded review covers a different range from the request.</Banner>}
     {run.usage ? <ReviewUsage usage={run.usage} /> : !active && <p className="review-detail-muted">Token usage was not recorded.</p>}
     {hasDeskWorker(run) || run.reviewerProgress ? <ReviewSessions onAnswer={onAnswer} working={working} answerError={answerError} run={run} activity={activity} loadAttempt={loadAttempt} onAccessLost={onAccessLost} /> : null}
     <ReviewReport run={run} loadAttempt={loadAttempt} onAccessLost={onAccessLost} />
@@ -223,7 +224,7 @@ export function ReviewRuns({ activity, card, runs, error, loaded, working, onCan
     <header className="desk-run-head"><h3 ref={headingRef} tabIndex={-1}>Latest review</h3><Button className="review-icon-action" type="button"
       disabled={working} aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></Button></header>
     <p className="review-detail-muted">GitHub review decision · {card.decision ? DECISION_LABEL[card.decision] : "No decision"}</p>
-    {error && <p className="inline-banner tone-warn" role="alert">{error}</p>}
+    {error && <Banner tone="warn" as="p" role="alert">{error}</Banner>}
     {!loaded && !error && <Spinner label="Loading review history" />}
     {loaded && !latest && (savedResult || <p className="review-detail-muted">{runs.length ? "Archived reviews are available in History." : "No Keryx reviews for this pull request yet."}</p>)}
     {latest && <RunAttempt key={latest.id} publication={publication} onPublicationDecision={onRefresh} onAnswer={onAnswer} answerError={error} onOpenSession={onOpenSession} activity={activity} run={latest} card={card} working={working} onCancel={onCancel} loadAttempt={loadAttempt} onAccessLost={onAccessLost} onLifecycle={onLifecycle} />}
