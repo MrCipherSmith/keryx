@@ -138,6 +138,7 @@ type ChunksPrepared = { dir: string; planKey: string; answer: "yes" | "no" };
 function chunksAnswerSpec(): OperatorConfirmSpec<ChunksPrepared> {
   return {
     name: "review_chunks_answer",
+    autoModeGrant: true,
     description:
       "Record the operator's answer to the chunk-run question: a blast-radius chunk run needs more review passes than the ceiling allows. " +
       "Pass the review package and the answer you are asking for (yes lifts the ceiling for this plan, no stops the run). Same effect as `keryx review chunks estimate --answer`.",
@@ -317,6 +318,7 @@ type CoveragePrepared = { dir: string; files: string[] };
 function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
   return {
     name: "review_waive_coverage",
+    autoModeGrant: true,
     description:
       "Accept that the in-scope files no review slice or chunk covered stay unreviewed, so `keryx review complete` passes its coverage gate. Pass the review package. " +
       "Same effect as `keryx review complete --waive-coverage`: records the waiver (the operator's yes, the time, the files); call review_complete afterwards to close the review.",
@@ -367,6 +369,7 @@ function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<Read
   const readiness = (): ReadinessOptions => ({ prLookup: seams.prLookup ?? trackerPrLookup, prFiles: seams.prFiles ?? githubPrFiles });
   return {
     name: "review_waive_readiness",
+    autoModeGrant: true,
     description:
       "Accept one failing item of the review readiness checklist as it is, so the review can complete or be published as a partial review. Pass the review package and the item (its number or id). " +
       "Same effect as `keryx review complete --waive <item>`: records the waiver (the operator's yes, the time) in the manifest and the report header; call review_complete afterwards to close the review.",
@@ -443,6 +446,7 @@ function decisionSpec(kind: OperatorDecisionKind): OperatorConfirmSpec<DecisionP
   const mutation = kind === "mutation-waiver";
   return {
     name: mutation ? "review_waive_mutation" : "review_override_reviewers",
+    autoModeGrant: true,
     description: mutation
       ? "Record the operator's waiver of the mutation pass: the proposed mutants stay unrun and the review records `Not run: mutation pass`. Pass the review package and the reason. " +
         "Same effect as `keryx review waive-mutation` at a terminal. A mutationWaiver quote you write into the dispatch is not accepted on its own."
@@ -601,6 +605,7 @@ type PlanPrepared = { dir: string; planKey: string };
 function confirmPlanSpec(): OperatorConfirmSpec<PlanPrepared> {
   return {
     name: "review_confirm_plan",
+    autoModeGrant: true,
     description:
       "Confirm a review plan over the threshold: the operator sees the dispatches and minutes `keryx review estimate` computes and says yes before any wave runs. Pass the review package. " +
       "Same effect as `keryx review confirm-plan` at a terminal; records plan-confirmation.json for exactly this plan.",
@@ -650,6 +655,7 @@ type PremisePrepared = { dir: string; finding: string; answer: "uphold" | "dismi
 function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
   return {
     name: "review_decide_premise",
+    autoModeGrant: true,
     description:
       "Record the operator's answer to a finding the premise judge held (verdict challenged or owner-decision): uphold keeps it at its original severity, dismiss records it dismissed-incorrect with the reason as evidence. " +
       "Pass the review package, the finding (its global_id or id), the answer you are asking for and the reason. Same effect as `keryx review decide-premise` at a terminal. A held finding never goes to a fixer before this is answered.",
@@ -827,6 +833,7 @@ const factsDigest = (facts: CompletionFacts): string => createHash("sha256").upd
 function completeSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<CompletePrepared> {
   return {
     name: "review_complete",
+    autoModeGrant: true,
     description:
       "Close a review round: the operator sees the reviewed head SHA, the report's evidence level and every waiver the package carries (readiness, coverage, mutation, reviewer override), and says yes before the round is closed. " +
       "Pass the review package; the round closes against the head the package recorded. Same gates and same effect as `keryx review complete` at a terminal; " +

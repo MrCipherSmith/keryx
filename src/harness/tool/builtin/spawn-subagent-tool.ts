@@ -483,6 +483,13 @@ export const SUBAGENT_TURN_MAX_WAVES = REVIEW_TURN_MAX_WAVES;
  */
 export const SUBAGENT_WAVE_RUNTIME_MS = DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS;
 
+/**
+ * The pool of a turn whose session runs in the `auto` permission mode: the operator chose a review that runs to its end
+ * without stops, so no child-count, wave-count or per-wave cap applies and one day of runtime is the only pool. The run's
+ * own time budget and the operator's cancel are the hard limits.
+ */
+export const AUTO_MODE_SUBAGENT_RUNTIME_MS = 24 * 60 * 60_000;
+
 const SUBAGENT_LEDGER_CAPS = {
   maxChildren: SUBAGENT_TURN_MAX_CHILDREN,
   maxScopeChildren: SUBAGENT_WAVE_MAX_CHILDREN,
@@ -1215,7 +1222,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
   const ledgerLimits = {
     maxRuntimeMs: DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS,
   };
-  let ledger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+  let strictLedger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+  let autoLedger = new RemainingBudgetLedger({ maxRuntimeMs: AUTO_MODE_SUBAGENT_RUNTIME_MS });
   const routingBudgets = new Map<string, RoutingBudgetLedger>();
   const emitHostFleetEvent = (event: SpawnSubagentFleetEvent): void => {
     try {
@@ -1226,7 +1234,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
   };
   deps.onLedgerReady?.({
     resetBudget: () => {
-      ledger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+      strictLedger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+      autoLedger = new RemainingBudgetLedger({ maxRuntimeMs: AUTO_MODE_SUBAGENT_RUNTIME_MS });
       routingBudgets.clear();
     },
   });
@@ -1589,6 +1598,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // posture the parent's own calls go through, read live from the call context. Without that
       // context (a host that does not pass it), or with a host-built roster, it stays read-only.
       const parentGate = toolCtx?.parentGate;
+      // Auto mode admits children against its own uncapped pool; every other mode keeps the counted caps.
+      const autoMode = parentGate?.permissionMode?.() === "auto";
+      const ledger = autoMode ? autoLedger : strictLedger;
       const inheritsGate = mode === "general" && deps.childTools === undefined && parentGate?.requestApproval !== undefined;
       if (input.context_files !== undefined && isExternalRuntimeRequest) {
         return {
@@ -1621,7 +1633,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           kind: "native-preflight", runtime: "keryx", mode, cwd: childCwd,
           budget: { requestedRuntimeMs, reservationRuntimeMs, timeoutMs: operatorTimeoutMs,
             remainingRuntimeMs: ledger.remaining.maxRuntimeMs, childCount: ledger.childCount,
-            maxChildren: SUBAGENT_TURN_MAX_CHILDREN, canReserve: budget.ok,
+            maxChildren: autoMode ? null : SUBAGENT_TURN_MAX_CHILDREN, canReserve: budget.ok,
             ...(!budget.ok ? { reason: budget.reason } : {}) },
           limits: { maxRounds, advisoryToolCalls: advisoryToolCalls ?? null,
             hardToolCalls: configuredMaxToolCalls ?? null, summaryChars: MAX_CHILD_SUMMARY_CHARS },
@@ -2105,7 +2117,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         detected: detected.length > 0 ? detected : [{ name: parent.providerId }],
         config: {
           maxTreeDepth: 2,
-          maxChildren: SUBAGENT_TURN_MAX_CHILDREN,
+          // Auto mode counts no children (its ledger is uncapped; unset would mean orchestrate's default 16); the depth
+          // cap stays in every mode.
+          maxChildren: autoMode ? Number.MAX_SAFE_INTEGER : SUBAGENT_TURN_MAX_CHILDREN,
           // The producer `resolveChildModel` has always consumed and nothing
           // built. Total over the tier vocabulary by construction, so a
           // `{kind:"tier"}` request can never hit that resolver's fail-closed
