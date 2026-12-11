@@ -200,6 +200,7 @@ import {
   storedTerminalRuns,
   TERMINAL_RESULTS_PROMPT,
   trailingNotesAwaitingTurn,
+  terminalResultNonce,
   terminalResultNote,
   terminalResultsMeta,
   terminalResultText,
@@ -2656,7 +2657,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** One labelled untrusted note per terminal result, each with its own nonce, stored before the turn they start. */
   function appendTerminalResultNotes(sessionId: string, results: readonly TerminalResult[]): void {
-    const notes = results.map((result) => terminalResultNote(result, randomBytes(6).toString("hex")));
+    const notes = results.map((result) => terminalResultNote(result, terminalResultNonce(randomBytes(6))));
     appendInjectedNotes(sessionId, notes, ACP_AGENT_METHODS.sessionPrompt, "terminal result");
   }
 
