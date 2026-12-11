@@ -5,9 +5,15 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
 ### Changed
 
-- Team Hub web: a card on the **Machines** page lists sessions that need recovery or are busy first, folds closed sessions into a collapsed group with their count, and shows the session controller as **You** or a shortened id, with the full id on hover. Sessions still opening stay listed, at the bottom.
+- Team Hub web: a card on the **Machines** page lists sessions that need recovery or are busy first, folds closed sessions into a collapsed group with their count, and shows the session controller as **You** or a shortened id, with the full id on hover. Sessions still opening stay listed, at the bottom. (#1481)
+
+### Fixed
+
+- A machine paired again with the same Hub now connects. Before, `keryx hub machine unpair` followed by `pair` left `keryx serve` retrying `machine-disconnected` forever, because the new machine reused the old one's local ledger. `pair` now keeps the used ledger as `control.<ledger-id>.sqlite`, prints its path and starts a new one, and a ledger with an unfinished launch is refused with `recovery-required`. A refused connection now reports the Hub's reason as `hub-refused-<code>`. A machine already stuck on 0.5.0 needs one more `unpair` and `pair` after updating. (#1482)
 
 ## [0.5.0] - 2026-12-11
 
