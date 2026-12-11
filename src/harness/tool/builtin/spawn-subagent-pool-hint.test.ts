@@ -29,6 +29,19 @@ test("enough time left for a useful child names the largest timeout that fits", 
   expect(hint).toContain(`timeout_ms of at most ${left}`);
 });
 
+test("a spent wave pool points at the next wave and never says the turn is spent", () => {
+  const hint = runtimePoolHint(refusal(300_000, 1_000), 0, "pkg/slices-001");
+  expect(hint).not.toContain(SUBAGENT_POOL_SPENT_MARKER);
+  expect(hint).toContain("wave pkg/slices-001");
+  expect(hint).toContain("keryx review next");
+  expect(hint).not.toContain("operator sends the next message");
+});
+
+test("a wave pool with useful time left names the largest timeout that fits", () => {
+  const left = SUBAGENT_MIN_USEFUL_RUNTIME_MS + 5;
+  expect(runtimePoolHint(refusal(600_000, left), 2, "pkg/round")).toContain(`timeout_ms of at most ${left}`);
+});
+
 test("a refusal that is not about the runtime pool gets no pool hint", () => {
   expect(runtimePoolHint("subagent child count cap 32 reached", 0)).toBe("");
   expect(runtimePoolHint("child maxToolCalls 5 exceeds parent remaining 2", 0)).toBe("");

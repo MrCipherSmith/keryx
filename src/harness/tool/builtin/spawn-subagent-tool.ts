@@ -475,10 +475,19 @@ export const SUBAGENT_WAVE_MAX_CHILDREN = REVIEW_WAVE_MAX_CHILDREN;
 /** Native review waves one parent turn may open. */
 export const SUBAGENT_TURN_MAX_WAVES = REVIEW_TURN_MAX_WAVES;
 
+/**
+ * Each review wave reserves from its own runtime pool of the turn pool's size. A Desktop or automatic review runs every
+ * wave inside one turn, and with one shared pool its later waves were refused once the first ones had spent it (48
+ * refusals in 10 review sessions, 2026-11-17 … 2026-12-10). A wave name must resolve to a real pass of a real package,
+ * so the total stays bounded by the waves a package records.
+ */
+export const SUBAGENT_WAVE_RUNTIME_MS = DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS;
+
 const SUBAGENT_LEDGER_CAPS = {
   maxChildren: SUBAGENT_TURN_MAX_CHILDREN,
   maxScopeChildren: SUBAGENT_WAVE_MAX_CHILDREN,
   maxScopes: SUBAGENT_TURN_MAX_WAVES,
+  maxScopeRuntimeMs: SUBAGENT_WAVE_RUNTIME_MS,
 } as const;
 
 /** What to do next, appended to a refusal that came from a child-count cap. */
@@ -503,10 +512,19 @@ export const SUBAGENT_MIN_USEFUL_RUNTIME_MS = 60_000;
  * refills only on the operator's next message retries with ever smaller timeouts, and a harness nudge drives it to
  * retry again (session d386fd03: seven nudges against 6.7 s, then 0.7 s, of pool).
  */
-export function runtimePoolHint(reason: string, running: number): string {
+export function runtimePoolHint(reason: string, running: number, waveLabel?: string): string {
   const match = /child maxRuntimeMs \d+ exceeds parent remaining (-?\d+)/.exec(reason);
   if (match === null) return "";
   const left = Math.max(0, Number(match[1]));
+  if (waveLabel !== undefined) {
+    // A wave has its own pool: when it is spent the round is not over, the next wave starts with a full one.
+    const wavePool = `${SUBAGENT_WAVE_RUNTIME_MS / 60_000} min`;
+    if (left >= SUBAGENT_MIN_USEFUL_RUNTIME_MS) {
+      return ` (wave ${waveLabel}'s runtime pool of ${wavePool} has ${left} ms left: pass a timeout_ms of at most ${left}, or retry after its running children finish.)`;
+    }
+    return ` (wave ${waveLabel}'s runtime pool of ${wavePool} is spent, ${left} ms remain${running > 0 ? ` while ${running} child(ren) still run` : ""}. ` +
+      "Next step: wait for its running children, then run `keryx review next` and dispatch the review_wave it prints for each reviewer; another wave starts with a full pool.)";
+  }
   const pool = `${DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS / 60_000} min`;
   if (left >= SUBAGENT_MIN_USEFUL_RUNTIME_MS) {
     return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left: pass a timeout_ms of at most ${left}, or retry after running children finish and give back their unused time.)`;
@@ -2152,7 +2170,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}${runtimePoolHint(spawned.reason, ledger.outstandingCount)}${spawned.kind === "model-mismatch" && !desktopReviewer
+          )}${runtimePoolHint(spawned.reason, ledger.outstandingCount,
+            waveKey === undefined ? undefined : describeReviewWave(waveKey))}${spawned.kind === "model-mismatch" && !desktopReviewer
             // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
             // "saved" for the operator to restore. Name the one step that makes the two agree.
             ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +

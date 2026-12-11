@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A review that runs every wave inside one turn (a Desktop or automatic review) no longer has its later reviewer waves refused once the first ones spent the turn's 80-minute subagent runtime pool: each review wave now reserves from a pool of its own. `keryx review next` prints the `review_wave` each dispatch passes (`reviewWave` in `--json`), so a round's waves are told apart; before, the skill named every reviewer of a round `round`, one wave. Ten review sessions between 2026-11-17 and 2026-12-10 met 48 such refusals.
+- A Desktop review run in an agent session records its reviewers' token usage, read from the host's usage lines in the package's `raw/` replies; it recorded none before. The orchestrating session's own tokens are still not counted, so the usage is marked partial.
+- A review published from an agent session (the `review_publish` card) went out under whichever account `gh` had active globally, not the project's selected GitHub account, so a private repository answered HTTP 404 and nothing was posted. The card, its readiness reads and `review_comments_reply` now run with the project's account, and a 404 names the account GitHub answered as.
+- When an operator card fails after the operator's yes, the card only closed and the agent asked the same card again, so the operator saw the same form with no error. The agent is now told to give the operator the reason first and not to repeat the card until the cause is fixed.
+- `review_waive_readiness` on a readiness item that already passes, or is already waived, now names the next step (`review_complete`, or the items still failing) instead of only refusing.
+
 ## [0.4.75] - 2026-12-11
 
 **Keryx Desktop 0.2.39** bundles Keryx CLI 0.4.75.

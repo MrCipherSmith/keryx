@@ -241,7 +241,10 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
         const result = await spec.apply(input, context(ctx?.signal), confirmation, entry.prepared);
         return { output: result.output, isError: result.isError ?? false };
       } catch (error) {
-        return { output: `${spec.name} failed after the operator's yes: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+        // The operator pressed yes and their card simply closed: a model that asked the same card again showed them the
+        // same form three times with no error (a session's review_publish, HTTP 404 each time). Say what to do instead.
+        return { output: `${spec.name} failed after the operator's yes: ${error instanceof Error ? error.message : String(error)} ` +
+          `The operator's card only closed; they have not seen this failure. Tell them this reason before anything else, and do not call ${spec.name} again until its cause is fixed: the same card fails the same way.`, isError: true };
       }
     },
   };

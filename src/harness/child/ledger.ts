@@ -32,11 +32,17 @@ export interface LedgerLimits {
   maxCostUnits?: number;
   /**
    * Children one named scope (a review wave) may start. A child admitted under a scope counts against that scope
-   * only, never against `maxChildren`; the runtime budget stays shared by every scope. Needs `maxScopes`.
+   * only, never against `maxChildren`. Needs `maxScopes`.
    */
   maxScopeChildren?: number;
   /** Most distinct scopes the ledger will open; a child for one more is denied. */
   maxScopes?: number;
+  /**
+   * Runtime pool of each named scope. When set, a scoped child reserves from its own scope's pool, which opens at this
+   * size, instead of the shared one, so a review that runs every wave inside one turn is not cut off by the turn's pool
+   * after its first waves. The total stays bounded by `maxScopes` times this. Unset: every scope shares the pool.
+   */
+  maxScopeRuntimeMs?: number;
 }
 
 /** Result of {@link RemainingBudgetLedger.admit}: a granted reservation or a denial. */
@@ -72,10 +78,13 @@ export class RemainingBudgetLedger {
   private readonly maxScopeChildren: number | undefined;
   private readonly maxScopes: number | undefined;
   private readonly scopeCounts = new Map<string, number>();
+  private readonly maxScopeRuntimeMs: number | undefined;
+  /** Runtime left in each opened scope's own pool; used only when `maxScopeRuntimeMs` is set. */
+  private readonly scopeRuntime = new Map<string, number>();
   /** Remaining cost budget; `undefined` when cost is not tracked (no ceiling). */
   private costUnitsRemaining: number | undefined;
-  /** Live grants, keyed by reservation id, so a release can be bounded by them. */
-  private readonly outstanding = new Map<string, BudgetReservation>();
+  /** Live grants, keyed by reservation id, so a release can be bounded by them and refunded to the pool they came from. */
+  private readonly outstanding = new Map<string, { reservation: BudgetReservation; scope: string | undefined }>();
 
   constructor(initial: ParentRemainingBudget, limits: LedgerLimits = {}) {
     this.remainingBudget =
@@ -85,7 +94,24 @@ export class RemainingBudgetLedger {
     this.maxChildren = limits.maxChildren;
     this.maxScopeChildren = limits.maxScopeChildren;
     this.maxScopes = limits.maxScopes;
+    this.maxScopeRuntimeMs = limits.maxScopeRuntimeMs;
     this.costUnitsRemaining = limits.maxCostUnits;
+  }
+
+  /** The runtime pool a child of `scope` reserves from: its scope's own pool when scopes have one, else the shared one. */
+  private scopedPool(scope: string | undefined): string | undefined {
+    return scope !== undefined && this.maxScopeRuntimeMs !== undefined ? scope : undefined;
+  }
+
+  /**
+   * The budget a child of `scope` is measured against: the shared budget, with the runtime of the scope's own pool
+   * when scopes have one (a scope not opened yet has its whole pool). The tool-call dimension always stays shared.
+   */
+  remainingFor(scope?: string): ParentRemainingBudget {
+    const pool = this.scopedPool(scope);
+    const shared = this.remaining;
+    if (pool === undefined) return shared;
+    return { ...shared, maxRuntimeMs: this.scopeRuntime.get(pool) ?? this.maxScopeRuntimeMs! };
   }
 
   /** Remaining cost budget, or `undefined` when cost is not tracked. */
@@ -142,7 +168,7 @@ export class RemainingBudgetLedger {
         return { ok: false, reason: `scope child count cap ${this.maxScopeChildren} reached` };
       }
     }
-    const granted = inheritBudget(this.remainingBudget, request);
+    const granted = inheritBudget(this.remainingFor(scope), request);
     if (!granted.ok) {
       return { ok: false, reason: granted.reason };
     }
@@ -165,10 +191,17 @@ export class RemainingBudgetLedger {
     if (!granted.ok) return granted;
     const cost = request.costUnits ?? 0;
 
-    this.remainingBudget = decrement(this.remainingBudget, granted.reservation);
+    const pool = this.scopedPool(scope);
+    if (pool === undefined) {
+      this.remainingBudget = decrement(this.remainingBudget, granted.reservation);
+    } else {
+      // The runtime comes out of the scope's own pool; the tool-call dimension stays shared.
+      this.scopeRuntime.set(pool, this.remainingFor(pool).maxRuntimeMs - granted.reservation.maxRuntimeMs);
+      this.remainingBudget = decrement(this.remainingBudget, { ...granted.reservation, maxRuntimeMs: 0 });
+    }
     if (scope === undefined) this.admittedChildren += 1;
     else this.scopeCounts.set(scope, this.scopeChildCount(scope) + 1);
-    this.outstanding.set(granted.reservation.reservationId, granted.reservation);
+    this.outstanding.set(granted.reservation.reservationId, { reservation: granted.reservation, scope: pool });
     if (this.costUnitsRemaining !== undefined) {
       this.costUnitsRemaining -= cost;
     }
@@ -205,14 +238,20 @@ export class RemainingBudgetLedger {
    * the ledger still reads no clock.
    */
   release(reservationId: string, used: { maxRuntimeMs?: number; maxToolCalls?: number }): void {
-    const granted = this.outstanding.get(reservationId);
-    if (granted === undefined) {
+    const held = this.outstanding.get(reservationId);
+    if (held === undefined) {
       return;
     }
     this.outstanding.delete(reservationId);
+    const granted = held.reservation;
 
     const usedRuntime = Math.max(0, used.maxRuntimeMs ?? granted.maxRuntimeMs);
-    const refundRuntime = Math.max(0, granted.maxRuntimeMs - usedRuntime);
+    let refundRuntime = Math.max(0, granted.maxRuntimeMs - usedRuntime);
+    if (held.scope !== undefined) {
+      // A scoped grant gives its unused runtime back to its own scope's pool, never to the shared one.
+      this.scopeRuntime.set(held.scope, (this.scopeRuntime.get(held.scope) ?? 0) + refundRuntime);
+      refundRuntime = 0;
+    }
 
     if (this.remainingBudget.maxToolCalls !== undefined && granted.maxToolCalls !== undefined) {
       const usedCalls = Math.max(0, used.maxToolCalls ?? granted.maxToolCalls);

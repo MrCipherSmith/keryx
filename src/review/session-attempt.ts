@@ -21,6 +21,7 @@ import { computeReadiness, failingItems, type ReadinessOptions } from "./readine
 import { readRoundNumber } from "./round-record";
 import { pullRequestPath } from "./session-publish-github";
 import { newerRoundOf } from "./update-round";
+import { packageReviewerUsage } from "./package-usage";
 import type { ManagedReviewManifest } from "./types";
 import { ingestedFindingCounts } from "./verdict";
 
@@ -156,6 +157,7 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   const base = baseSha.toLowerCase();
   const head = headSha.toLowerCase();
   const sessionId = input.sessionId ?? store.byId(id)?.run.sessionId;
+  const usage = await packageReviewerUsage(input.packageDir);
   const run: DeskRun = {
     id,
     source: "session",
@@ -169,6 +171,7 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
     createdAt: typeof manifest.createdAt === "string" ? manifest.createdAt : at,
     startedAt: typeof manifest.createdAt === "string" ? manifest.createdAt : null,
     finishedAt: hasReport ? at : null,
+    ...(usage === undefined ? {} : { usage }),
     result: hasReport ? {
       reviewed: { baseSha: base, headSha: head },
       // Desktop derives the publication verdict from the package itself; the session package carries none.
