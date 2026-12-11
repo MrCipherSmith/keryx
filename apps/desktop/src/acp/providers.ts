@@ -19,6 +19,9 @@ export const SEARCH_PROVIDERS_SELECT = "_keryx/search_providers/select";
 export const ROUTING_GET = "_keryx/routing/get";
 export const ROUTING_SET = "_keryx/routing/set";
 
+/** A finished reply retold for the ear by the session's model: `{ sessionId, text }` → `{ recap }`. */
+export const VOICE_RECAP = "_keryx/voice_recap";
+
 export const SUBAGENT_NOTIFICATION = "_keryx/subagent";
 export const TASKS_EVENT = "_keryx/tasks/event";
 export const TASKS_LIST = "_keryx/tasks/list";

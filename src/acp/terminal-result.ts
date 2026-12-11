@@ -52,6 +52,20 @@ export const TERMINAL_RESULT_MAX_BYTES = 16 * 1024;
 export const TERMINAL_OUTPUT_CUT_LINE = "[… earlier output was cut; the end of the output follows]";
 
 const NONCE = /^[0-9a-f]+$/;
+const NONCE_LETTERS = "abcdef";
+
+/**
+ * A note's nonce from fresh random bytes: their lowercase hex, its first character turned into a hex
+ * letter. The stored history is redacted whole (`redactHistory` in `src/session/store.ts`), and an
+ * all-digit nonce reads as a phone number there, so the tag lost its nonce and the note could no longer
+ * be read back. A nonce that starts with a letter is never a bare number. Pure.
+ */
+export function terminalResultNonce(bytes: Uint8Array): string {
+  const hex = Buffer.from(bytes).toString("hex");
+  if (hex.length === 0) throw new Error("terminal result nonce: no random bytes");
+  return `${NONCE_LETTERS[Number.parseInt(hex.charAt(0), 16) % NONCE_LETTERS.length]}${hex.slice(1)}`;
+}
+
 const FIELDS: ReadonlySet<string> = new Set(["runId", "command", "state", "exitCode", "durationMs", "output"]);
 
 /** One validated result. `exitCode: null` = the process ended by a signal; a running snapshot has none. */

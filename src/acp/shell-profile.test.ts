@@ -503,6 +503,7 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
           "_keryx/hub_session_pull",
           "_keryx/routing/get",
           "_keryx/routing/set",
+          "_keryx/voice_recap",
         ],
         liveSessions: true,
         issuePreparation: true,

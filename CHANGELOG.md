@@ -5,9 +5,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.4.75] - 2026-12-10
+## [0.4.76] - 2026-12-11
 
-**Keryx Desktop 0.2.39** bundles Keryx CLI 0.4.75.
+**Keryx Desktop 0.2.40** bundles Keryx CLI 0.4.76.
 
 This release adds session sync to the Team Hub, more shared project knowledge and a phone client. All of it has been verified by automated tests and CI only: it has not yet been run against a deployed Hub, from a second machine, on a real phone or against a real push service, or with real Telegram.
 
@@ -37,6 +37,20 @@ This release adds session sync to the Team Hub, more shared project knowledge an
 - Desktop: a prompt sent while a turn started by a child agent's message was running was sent anyway and refused as busy, and queued prompts were lost the same way. That turn now counts as running. (#1450)
 - Desktop: an ordinary tool approval whose arguments held a `child` key could be shown as a child agent's request, which hid the untrusted-origin warning. Only the marker Keryx itself sets does that now. (#1450)
 - An external child run no longer fails because its result has a timestamp without a time zone offset. The strict date-time check applies to managed child contracts only. (#1452)
+
+## [0.4.75] - 2026-12-11
+
+**Keryx Desktop 0.2.39** bundles Keryx CLI 0.4.75.
+
+### Changed
+
+- Desktop (voice prototype): a dictation now shows what it is doing. A line under the message says whether the microphone is being prepared, is listening (with a clock) or a phrase is being written down, and the microphone button is red with a stop mark while it runs. With Kesha's VAD model installed (`kesha install --vad`) each phrase is added to the draft at the pause that ends it instead of all at once when you finish; nothing is heard while a phrase is being written down. Not yet tried in the running application. (#1472)
+- Desktop (voice prototype): turning the speaker button on reads the reply already on screen, so the button answers at once and not only at the end of the next turn. (#1472)
+- Desktop (voice prototype): a longer reply is no longer read word for word. The session's own model retells it in two to eight spoken sentences without code, paths or links, and that recap is read. This costs one extra model request per spoken reply, on the model the session runs on; its tokens are added to the session's total. A reply with under 200 characters of prose is read as written. The recap comes from the new `_keryx/voice_recap` request of `keryx acp` (shell profile), which takes a finished reply and leaves the session's history untouched. Not yet tried in the running application. (#1472)
+
+### Fixed
+
+- Desktop (voice prototype): the microphone and speaker buttons no longer look switched off under the pointer while they are on. (#1472)
 
 ## [0.4.74] - 2026-12-10
 

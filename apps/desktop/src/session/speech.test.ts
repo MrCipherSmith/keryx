@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Item } from "./reducer";
-import { appendDictation, lastReply, speakableChunks, speakableLines } from "./speech";
+import { appendDictation, lastReply, speakableChunks, speakableLines, wantsRecap } from "./speech";
 
 const agent = (id: number, text: string): Item => ({ kind: "agent", id, text });
 const user = (id: number, text: string): Item => ({ kind: "user", id, text });
@@ -18,6 +18,11 @@ describe("lastReply", () => {
   test("skips a trailing thought or note, but not one between two messages", () => {
     expect(lastReply([user(1, "hi"), agent(2, "Hello."), thought(3, "done")])).toBe("Hello.");
     expect(lastReply([agent(1, "Earlier."), thought(2, "hmm"), agent(3, "Final.")])).toBe("Final.");
+  });
+
+  test("skips a Run card that trails the message", () => {
+    const run = { kind: "terminalRun", id: 9 } as unknown as Item;
+    expect(lastReply([user(1, "hi"), agent(2, "Run this."), run])).toBe("Run this.");
   });
 
   test("is nothing when the turn ended on a tool call or said nothing", () => {
@@ -83,6 +88,15 @@ describe("speakableChunks", () => {
   test("nothing speakable gives no chunks", () => {
     expect(speakableChunks("```\ncode only\n```")).toEqual([]);
     expect(speakableChunks("")).toEqual([]);
+  });
+});
+
+describe("wantsRecap", () => {
+  test("counts prose only: a long diff with one sentence is read as it is", () => {
+    const code = ["```ts", ...Array.from({ length: 40 }, (_, i) => `const value${i} = compute(${i});`), "```"].join("\n");
+    expect(wantsRecap(`Fixed it.\n${code}`)).toBe(false);
+    expect(wantsRecap("Short answer.")).toBe(false);
+    expect(wantsRecap(Array.from({ length: 12 }, () => "This sentence explains one more thing.").join(" "))).toBe(true);
   });
 });
 
