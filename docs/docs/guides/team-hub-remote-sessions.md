@@ -503,6 +503,25 @@ not revoke the machine in the Hub; do that in the web UI. It refuses with
 `recovery-required` while a launch is unresolved, so finish
 [recovery](#recover-after-a-crash) first.
 
+## Pair a machine again
+
+Stop `keryx serve`, run `unpair`, create a new pairing code in the Hub, then run
+`pair`, `allow` and `configure` as for a new machine. The Hub treats it as a new
+machine: sessions of the earlier enrollment do not move to it, and you can revoke
+the old entry in the web UI.
+
+`pair` starts a new ledger. It keeps the earlier one in the same directory as
+`control.<ledger-id>.sqlite` and prints its path.
+
+Keryx 0.5.0 reused the old ledger, so a machine paired again with the same Hub
+never connected and `keryx serve` kept printing `machine-disconnected`. After you
+upgrade, repeat the steps above once, with a new pairing code.
+
+When the Hub refuses a connection, `keryx serve` prints its reason as
+`Hub machine: hub-refused-<code>`, for example `hub-refused-scope-denied` (the
+machine claims something it does not own) or `hub-refused-recovery-required` (the
+ledger is not the one this machine was paired with).
+
 ## Known limitations
 
 - **It is a beta.** Live multi-machine runs, a public Cloudflare Access route and
