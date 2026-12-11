@@ -94,6 +94,7 @@ export class MachineConnection {
         this.socket = ws;
         return new Promise((resolve, reject) => {
             this.handshakeReject = reject;
+            let refusal: MachineError | undefined;
             const timeout = setTimeout(() => { this.close(); reject(new MachineError('machine-handshake-timeout')); }, 10000);
             this.handshakeTimer = timeout;
             const fail = () => {
@@ -107,11 +108,18 @@ export class MachineConnection {
                 if (this.timer)
                     clearInterval(this.timer);
                 this.options.onDisconnect?.();
-                reject(new MachineError('machine-disconnected'));
+                reject(refusal ?? new MachineError('machine-disconnected'));
             };
             ws.onopen = () => ws.send(JSON.stringify({ v: 2, type: 'hello', messageId: randomUUID(), epoch: 0, payload: { machineId: this.options.machineId, ledgerId: this.options.ledgerId, daemonId: this.options.daemonId, agentVersion: this.options.agentVersion, capabilities: [], lastHubSequence: this.options.lastHubSequence ?? 0, runCursors: this.options.runCursors ?? [], sessionCursors: this.options.sessionCursors ?? [] } }));
             let chain = Promise.resolve();
             ws.onmessage = event => {
+                // The Hub answers a refused hello with an error frame, then closes. Read its code now: the close event
+                // can run before the queued handler below, and the close alone says nothing about why.
+                if (this.epoch === 0 && generation === this.generation) {
+                    const early = parseMachineFrame(typeof event.data === 'string' ? event.data : new Uint8Array(), 'hub-to-machine');
+                    if (early.ok && early.value.type === 'error')
+                        refusal = new MachineError(`hub-refused-${early.value.payload.code}`);
+                }
                 chain = chain.then(async () => {
                     if (generation !== this.generation)
                         return;

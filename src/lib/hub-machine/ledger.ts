@@ -1,7 +1,7 @@
 import { canonicalDigest, validateControl, LIMITS, type Control } from '../../remote-control/protocol';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { MachineError } from './errors';
 import { ensurePrivateDirectory, validateProtectedFile, protectedWrite } from './secure-state';
@@ -592,5 +592,31 @@ export class MachineLedger {
             throw new MachineError('payload-conflict');
         return;
     } this.db.query('INSERT INTO machine_reconciliations VALUES(?,?,?)').run(digest, JSON.stringify(report), JSON.stringify(receipt)); }
+    /** Whether any command, event or result was ever recorded: history that belongs to the enrollment that wrote it. */
+    hasHistory(): boolean { return this.db.query('SELECT 1 FROM machine_commands UNION ALL SELECT 1 FROM machine_events UNION ALL SELECT 1 FROM machine_discarded_logs UNION ALL SELECT 1 FROM machine_retired_logs UNION ALL SELECT 1 FROM machine_results LIMIT 1').get() !== null; }
     close(): void { this.db.close(); }
+}
+/**
+ * A new enrollment is a new machine to the Hub, so it must not inherit an earlier one's ledger: its cursors name sessions and runs
+ * the new machine does not own (the Hub refuses the hello), and its command sequences collide with the new machine's. A used ledger
+ * is renamed beside the new one, never deleted. One with an unresolved launch is refused instead: that is still evidence to act on.
+ * The caller holds the daemon lock. Returns the archive's file name, or null when there was nothing to set aside.
+ */
+export function setAsideLedger(file: string): string | null {
+    if (!existsSync(file))
+        return null;
+    const ledger = new MachineLedger(file);
+    let archive: string;
+    try {
+        if (ledger.unresolved().length)
+            throw new MachineError('recovery-required');
+        if (!ledger.hasHistory())
+            return null;
+        archive = `control.${ledger.ledgerId}.sqlite`;
+    }
+    finally {
+        ledger.close();
+    }
+    renameSync(file, path.join(path.dirname(file), archive));
+    return archive;
 }
