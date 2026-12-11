@@ -1,0 +1,72 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "slice-02 holds only records of flow 532 (seven dispatch inputs, flow.json, seven resolved-context files, five worker results); it holds no frontend source. I judged them as records: each claim a result file makes about the web client was read against the code at the head. The claims hold. One info: three result files carry a timestamp later than the commit that contains them. No frontend defect is reported from this slice, because the component, hook and stylesheet diffs are not in it.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+      "line": null,
+      "quote": "\"timestamp_utc\": \"2026-12-08T04:35:00Z\"",
+      "problem": "The result's timestamp is later than the commit that holds the file. Head f8ed34b3c was committed at 2026-12-08T08:11:23+04:00, which is 04:11:23Z; T6.json says 04:35:00Z, and results/T13.json and results/T9.json say 04:20:00Z. flow.json in the same commit records T6 done at 03:34:17Z and T13 and T9 done at 04:11:23Z. The round values (:35:00, :20:00) read as estimates, not clock readings.",
+      "impact": "No effect on the web client. Anyone ordering the flow's events by the result files gets an order the commit history and flow.json contradict; flow.json is the record to trust for times.",
+      "suggested_fix": "None required for merge. If the records are corrected, take the time from the flow history, or leave the field null as `duration_ms` already is.",
+      "evidence": "`keryx ctx run -- git log -4 --format='%H %cI %s'` at the head: f8ed34b3c 2026-12-08T08:11:23+04:00. flow.json history: `\"at\": \"2026-12-08T03:34:17.321Z\"` task-done T6; `\"at\": \"2026-12-08T04:11:23.376Z\"` task-done T13; `\"at\": \"2026-12-08T04:11:23.704Z\"` task-done T9. results/T13.json and results/T9.json: `\"timestamp_utc\": \"2026-12-08T04:20:00Z\"`.",
+      "confidence": "high",
+      "reviewer": "review-frontend",
+      "dedupe_key": "flow-532-result-timestamps-after-commit",
+      "blocking_merge": false,
+      "location_class": "pr-process",
+      "publication": "omit"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-02"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Frontend Review (round 1, slice-02)
+
+### Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, supplied slice
+- Slice read in full: slice-02 (flow 532 records: `dispatch/T5,T6,T7,T9,T10,T12,T13.json`, `flow.json`, `resolved/*.json`, `results/T6,T9,T10,T12,T13.json`)
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 1
+
+### Record claims checked against the code at the head (all hold)
+- T13: the three reads use `networkMode: "always"`: `hooks.ts` spreads `ATTEMPT_OFFLINE` into `useSyncedSessionList`, `useSyncedSession` and `useSessionArchive`.
+- T13: with that mode the query library does not read again on reconnect: `@tanstack/query-core` `queryClient.js:684` sets `refetchOnReconnect = networkMode !== "always"`; the feature sets no override.
+- T13: visibility change and delete are plain requests, not query-library mutations: `owner-controls.tsx` awaits `setSessionVisibility` / `deleteSession` directly; a network failure is `ApiError(0, "network-error")`, which `isDefiniteRefusal` does not count as a refusal, so it shows as result unknown.
+- T13 F-003: the query client is at `app/App.tsx:149` with `retry: false, refetchOnWindowFocus: false, staleTime: 15000` and no `networkMode`.
+- T12: `ApiError` has `public readonly detail?`; `readSession` builds the deleted state from the one 410 reply through `tombstoneOf`, which checks every field; no second request remains in `api.ts`. `tests/localization.case.ts` lists `['library',libraryEn,libraryRu]`.
+- T6 decisions 5, 6, 7, 8, 13 and 15: `useLibraryCache` (confirmed result re-reads the list only; refused or unknown re-reads session and list with `refetchType: "all"`), the generation filter in `transcript.tsx`, `listedSessions`, `toEntry` / `toolCallsOf`, `navigation.ts` (`synced` read only with `view=library` and a project, cleared by `navigate()` on any other tab), and the focus targets in `view.tsx`, `list.tsx`, `session-view.tsx`, `owner-controls.tsx`.
+- T6 decisions 9, 10 and 14: `<Markdown safeLinksOnly>` for assistant text only and `<pre>` for the rest; `.session-library-transcript .session-transcript-body { max-height: none; overflow: visible }` and `.session-library-fold > pre { max-height: 24rem }`; `library: Archive` in `App.tsx`.
+- T9: the stylesheet fix `.session-library [role="status"] { min-width: 0; overflow-wrap: anywhere; }` is in `session-library.css`, and the touch block uses the condition `(max-width: 767px), (pointer: coarse)` with 44 px.
+- Test counts: declarations in `session-library.case.tsx` and `session-library-transcript.case.tsx` (with their parameterised loops) are consistent with T13's 45 and 27; I counted declarations, I did not run them.
+
+### Not verified
+- Nothing was run (exec budget 0). Test results, the browser run and the mutation counts in the records are taken as stated.
+- The scratch-directory artifacts the results name (`/private/tmp/.../p4b-browser*`) were not opened; they are outside the repository.
+- T6's result still describes the second tombstone request and its `AbortSignal.timeout`; T12 removed both. I read that as the record of an earlier state, not a contradiction.
+- The React, MobX and Storybook rule files the skill names (`.metaproject/rules/stacks/react`, `mobx`, `storybook`) do not exist in this checkout (`stacks/` holds `ts-js-node` only), and the application uses the query library, not MobX. No Part A-C table was applied; no source file was in this slice to apply one to.
+- `journal.md`, `plan.md`, `tasks.md`, `context.md` and the source and test diffs are in other slices and were not reviewed here. Source files were read only as far as needed to check a record's claim.
+
+### Routing audit
+- graph_used: not-relevant (the slice holds records; each claim named its file)
+- wiki_used: not-relevant (no intent question the records did not answer)
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx read`, `keryx ctx run -- git log`)
+- raw_rg_used: no

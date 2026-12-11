@@ -49,6 +49,23 @@ the local service and connects a bot. Share individual sessions from the
 [illustrated setup guide](guides/desktop-telegram.md) and
 [Desktop Telegram module](desktop-telegram-module.md).
 
+## Share a session with Team Hub
+
+A switch in the session header shares the session live with your self-hosted
+Team Hub. It is off by default and sends `/remote-control hub on` or `off`.
+The header shows one of four states: **off**, **connecting**, **shared** or
+**connection lost**. A lost connection never blocks a turn, and the share
+reconnects by itself. Sharing ends when the session is released or the app
+stops its agent. The Hub can end it too (machine unenrolled, access removed, or
+the lease taken by another process): the switch then returns to Off and must be
+turned on again. A message sent from the Team Hub is marked **Via Team Hub**
+while its turn is live; the mark is not kept after a reload. It always runs with
+approvals required, whatever permission mode the session is in. The switch is
+not shown for a conversation that runs on a remote host. The folder must be one
+enrolled working copy. See
+[Share a Desktop session](guides/team-hub-remote-sessions.md#share-a-desktop-session)
+for what the Hub can do and the limits.
+
 ## Configure model routing
 
 In **Sessions**, run `/routing` to open the model routing dialog. Use **Add
@@ -498,6 +515,35 @@ a running turn or is open in another keryx. The ⋯ menu needs a keryx whose
 shell profile lists `_keryx/session_flags` and `_keryx/session_trash` (the
 bundled one does); with an older keryx the list has no menu and no Archived
 view.
+
+### From Hub
+
+When your project is connected to a Team Hub and the keryx the app runs serves
+`_keryx/hub_sessions` and `_keryx/hub_session_pull` (the bundled one does), the
+session list has a group **From Hub** below the day groups. It lists the
+sessions stored on the Hub that you may read, except the ones you wrote on this
+machine that are still in the list as local sessions. Click a row to restore it
+as a new local session of the open project; the app then shows it. If the
+session was recorded in another repository, a dialog asks first, and nothing is
+created until you choose **Restore here**. When the Hub cannot be reached or
+refuses, the group shows one line with the reason.
+
+The app lists at most 200 sessions (two pages of 100). When the Hub holds more,
+a line under the rows says so and names `keryx sessions list --hub`, which lists
+them all. When the project is not connected to a Hub, the app checks again each
+time its window gets focus, so after `keryx hub connect` the group appears
+without a restart.
+
+The group's list and a running restore belong to the window, not to the group on
+screen: if you hide the group while a restore runs, the restore still finishes
+and opens its session. A row you already restored in this window opens that
+local session instead of restoring it again, and its hint says so. Once the
+Hub copy has changed, the row restores again as a new local session; the older
+copy stays in the list. A restore keryx has not answered within three minutes
+keeps its spinner and the note "Still restoring: keryx has not answered yet.";
+you can restore another row meanwhile, and the late answer still opens its
+session. See
+[Continue a session on another machine](guides/team-hub-session-sync.md#continue-a-session-on-another-machine).
 
 ### Session info
 

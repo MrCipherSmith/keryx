@@ -5,6 +5,14 @@ import { startShellStateExports } from "../session/shell-state-exports";
 import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
+import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
+import { hubPickerCheckout } from "../session/sync/hub-picker";
+import { quoteRestoredSystemLines } from "../session/restored-history";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
+import { runReadlineSessions } from "./shell-hub-sessions";
+import { hubRestoreModelCheck } from "./hub-restore-model";
+import { sessionSyncExitFlush, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
+import { sessionSyncNoticesSlot, sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
 //
@@ -141,7 +149,7 @@ import { computeBotMetrics } from "../review/bot/metrics";
 import { parseReviewSystem, resetOperatorDenials, setReviewSystem, type ReviewSystem } from "../review/review-system";
 import { createReviewAgentHost } from "./review-agents-runtime/host";
 import { keryxConfigDir } from "../lib/config-dir";
-import { selfAnsweredLine } from "../lib/terminal-safe";
+import { selfAnsweredLine, terminalSafe } from "../lib/terminal-safe";
 import { loadReviewDepth } from "../tui/review-panel";
 import { isReviewLayersCommand, isReviewParityCommand, isReviewReadinessCommand, isReviewsCommand, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText, renderReviewsText } from "../tui/reviews-inspector";
 import { isRemoteControlCommand, readlineRemoteControlText } from "../tui/remote-control-surface";
@@ -222,7 +230,10 @@ import {
   resolveMaxAutoWake,
   resolveReasoningEffort,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "./agent";
+import { beginRewindableTurn } from "./rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { buildShellHookRuntime, type ShellHookContext } from "./agent-hooks";
 import type { HookRuntime } from "../harness/hooks";
 import { type DetectedProvider, detectProviders, pickAgentMode, pickProviderModel } from "./select";
@@ -233,6 +244,7 @@ import {
   exportSessionMarkdown,
   persistCompacted,
   persistHistory,
+  resolveProjectRoot as resolveSessionProjectRoot,
   shortSessionId,
   type SessionHandle,
 } from "../session";
@@ -317,6 +329,7 @@ const READLINE_AGENT_COMMANDS: readonly string[] = [
   "/search-provider",
   "/search-connect",
   "/new",
+  "/sessions",
   "/goal",
   "/clear",
   "/compact",
@@ -908,7 +921,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       if (opened.resumed) {
         resumed = true;
         system(
-          `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context msgs)\n`,
+          `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context msgs)\n`,
         );
       }
     } catch (cause) {
@@ -996,6 +1009,24 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     }
   };
   let saveFailureShown = false;
+  // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+  const turnMark = sessionTurnMarker();
+  /**
+   * Session sync: a chat turn settled, or this loop lets the session go. Chat stores a session the same way the
+   * agent shell does, so it states the same two moments; only while this process still owns the session.
+   */
+  const emitSessionSync = (type: "turn-completed" | "session-finalized", handle: SessionHandle): void => {
+    emitSessionSyncSignal({
+      type,
+      handle,
+      surface: deps.session?.busSurface === "tui" ? "shell-tui" : "shell-readline",
+      interactive: deps.session?.interactive === true,
+    });
+  };
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live === undefined || !leaseWatch.canPersist()) return;
+    emitSessionSync(type, live);
+  };
 
   let closing = false;
   let activeTurn: { user: string; text: string; abort: AbortController } | undefined;
@@ -1020,7 +1051,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // Chat has no Slate; do not fabricate Seeds or accepted memory.
     preserve: async () => {},
     cleanup: async () => {},
-    release: () => { leaveBus(); releaseLease(); },
+    release: () => { turnMark.close(); signalSessionSync("session-finalized"); leaveBus(); releaseLease(); },
     progress: (stage) => { if (stage === "failed") process.exitCode = 1; if (sessionsOn) system(`${preservationProgress(stage)}\n`); },
   });
   const finalize = async (): Promise<void> => { await finalizeChat(); };
@@ -1157,9 +1188,13 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           // §6.2: lease the new session first, release the current one after.
           // A refusal keeps the current session and its lease.
           try {
+            const outgoing = leaseWatch.canPersist() ? live : undefined;
             const next = switchLeasedSession(lease, () =>
               openLeased({ cwd: sessionCwd, provider: providerName, model: modelName }),
             );
+            // The switch is taken, so the outgoing session gets no later turn. A refused switch throws above and
+            // finalizes nothing: the session it keeps goes on.
+            if (outgoing !== undefined) emitSessionSync("session-finalized", outgoing);
             holdLease(next.lease);
             live = next.handle;
           } catch (cause) {
@@ -1252,6 +1287,20 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       continue;
     }
 
+    // Flow 534 (hub-session-sync specification 5.4.4): a restored session continued in chat mode is told once where
+    // it came from, before the person's line: the Hub's record as a line of data, then the shell's own sentences.
+    // Chat mode has no control nonce, so neither line has a marker; chat mode sends the history as it is stored,
+    // so the note does not say the earlier tool rounds are given as text.
+    const noteLines = await addRestoreOriginNote({
+      history,
+      sessionDir: leaseWatch.canPersist() ? live?.dir : undefined,
+      cwd: sessionCwd,
+      requiresToolReplay: false,
+      envelope: (notice) => notice,
+      now: deps.clock,
+    });
+    if (noteLines > 0) archive.push(...history.slice(-noteLines));
+
     // A normal line is one turn: push the user message, then stream a reply.
     history.push({ role: "user", content: line, provenance: "project" });
 
@@ -1265,7 +1314,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       providerId: providerName,
       modelId: modelName,
       systemInstruction: SYSTEM_INSTRUCTION,
-      messages: [...history],
+      // Review HUB-D3-002: chat mode sends the history as it is stored, except a restored line recorded
+      // with the system role, which goes as quoted text in the user role. Always a copy.
+      messages: [...quoteRestoredSystemLines(history)],
       budget: { maxOutputTokens: resolvedMaxOutputTokens, runReservation: resolvedMaxOutputTokens },
       ...(modelParams.temperature !== undefined ? { options: { temperature: modelParams.temperature } } : {}),
       stream: true,
@@ -1280,6 +1331,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // A turn is now running: the bus heartbeat reports `working` until this
     // one settles, cleared right before the loop's trailing blank line below.
     busWorking = true;
+    turnMark.open(live?.dir);
     // Signal the start of a streamed reply so a rich wrapper can show a role
     // label + spinner; a no-op (no output) when no wrapper is attached.
     io.onTurnStart?.(() => turn.abort.abort());
@@ -1332,6 +1384,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      // The mark goes only after the files hold the settled turn: its reader is another process.
+      turnMark.close();
+      signalSessionSync("turn-completed");
     } else if (accumulated.length > 0) {
       // A partial reply streamed before the error: keep it so the history stays
       // strictly alternating (user → assistant).
@@ -1339,11 +1394,15 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      // The mark goes only after the files hold the settled turn: its reader is another process.
+      turnMark.close();
+      signalSessionSync("turn-completed");
     } else {
       // No reply at all: drop the just-pushed user message so a failed turn leaves
       // no dangling user message (two consecutive user-role messages are rejected
       // by strict providers like the Anthropic Messages API).
       history.pop();
+      turnMark.close();
     }
 
     busWorking = false;
@@ -1787,6 +1846,11 @@ export async function runAgentRepl(
     initialPrompt?: string;
     /** Deterministic interactive recovery test seams. */
     recovery?: import("./agent").InteractiveRecovery;
+    /**
+     * True only when a person drives this REPL (a terminal, no `--print` one-shot prompt). Omitted
+     * means not interactive: the session-sync signal then reports the run as unattended.
+     */
+    interactive?: boolean;
   },
   deps: AgentDeps,
   metaprojectPort: MetaprojectPort,
@@ -2441,12 +2505,17 @@ export async function runAgentRepl(
    * current one is touched, and release the current lease only after. On a
    * refusal, say so and return false: the current session and lease stay.
    */
-  let activeSessionSwitch: Promise<SessionHandle | false> | undefined;
-  const performSessionSwitch = async (): Promise<SessionHandle | false> => {
+  type SwitchedSession = ReturnType<typeof openLeased>;
+  let activeSessionSwitch: Promise<SwitchedSession | false> | undefined;
+  /**
+   * With `resumeId` (`/sessions`) the target is that session of the checkout; without it, a new session (`/new`).
+   * Answers what was opened, or false when the switch was refused.
+   */
+  const performSessionSwitch = async (resumeId?: string): Promise<SwitchedSession | false> => {
     try {
       if (finalizing) return false;
       const next = await switchPreservedSession(lease, () =>
-        openLeased({ cwd: sessionCwd, provider: deps.providerId, model: deps.modelId }),
+        openLeased({ cwd: sessionCwd, provider: deps.providerId, model: deps.modelId, ...(resumeId !== undefined ? { resumeId } : {}) }),
         async () => {
           if (finalizing) throw new Error("shell is shutting down");
           // A taken-over generation belongs to the successor; never close or write it.
@@ -2457,23 +2526,53 @@ export async function runAgentRepl(
           if (live !== undefined) live = persistHistory(live, history, { archive, provider: deps.providerId, model: deps.modelId });
           await (sessionOpts?.closeSlateForSwitch ?? closeSlateSession)(slateSession, mintTimestampAttemptId);
           if (finalizing || !leaseWatch.canPersist()) throw new Error("session ownership unavailable");
+          // Last: nothing above can refuse the switch any more, and the outgoing session gets no later turn.
+          signalSessionSync("session-finalized");
         },
       );
       holdLease(next.lease);
       agentIo.trustedMcpTools?.clear();
       agentIo.hcLaunchGrants?.clear();
       resetOperatorDenials();
-      return next.handle;
+      return next;
     } catch (cause) {
       agentIo.onSystem?.(`${cause instanceof Error ? cause.message : String(cause)}\nKept the current session.\n`);
       return false;
     }
   };
-  const switchNewSession = async (): Promise<SessionHandle | false> => {
-    const flight = Promise.resolve().then(performSessionSwitch);
+  const switchSession = async (resumeId?: string): Promise<SwitchedSession | false> => {
+    const flight = Promise.resolve().then(() => performSessionSwitch(resumeId));
     activeSessionSwitch = flight;
     try { return await flight; }
     finally { if (activeSessionSwitch === flight) activeSessionSwitch = undefined; }
+  };
+  /**
+   * Makes the session a switch opened the one this loop works in, and says so with `notice`. `/new` and `/sessions`
+   * share it; a new session's history is empty, a resumed one's is what the store holds.
+   */
+  const adoptSwitchedSession = async (opened: SwitchedSession, notice: (opened: SessionHandle) => string): Promise<void> => {
+    lastToolOutput = undefined;
+    lastToolName = undefined;
+    live = opened.handle;
+    // The session may be another person's, restored a moment ago, and this shell's control nonce is older than
+    // it: a line that carries the nonce must not reach the model as the shell's own. A scrubbed line differs
+    // from the stored one, so the next save rewrites it, and a synced session is then sent whole again.
+    history = scrubControlNonceFromHistory(opened.history, deps.controlNonce);
+    archive = scrubControlNonceFromHistory(opened.archive.length > 0 ? opened.archive : opened.history, deps.controlNonce);
+    nextArchiveIndex = history.length;
+    slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
+    slateSessionBox.current = slateSession;
+    // AC8: presence.sessionId follows every in-process session switch.
+    // review r1 F5: defensive second layer — see the matching comment
+    // in `runShell`.
+    try {
+      await bus?.setSession(live.summary.id);
+    } catch (cause) {
+      agentIo.onSystem?.(busErrorLine(cause));
+    }
+    agentIo.onSystem?.(notice(live));
+    // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
+    sessionSyncNotices.sessionChanged();
   };
   const releaseLease = (): void => {
     releaseSessionLease(lease);
@@ -2492,7 +2591,7 @@ export async function runAgentRepl(
       nextArchiveIndex = history.length;
       if (opened.resumed) {
         agentIo.onSystem?.(
-          `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context · archive ${archive.length})\n`,
+          `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context · archive ${archive.length})\n`,
         );
       } else {
         agentIo.onSystem?.(
@@ -2667,8 +2766,15 @@ export async function runAgentRepl(
     syncArchive();
     save();
   };
+  /** Session sync: a turn settled, or this REPL lets the session go. Only while this process still owns it. */
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live !== undefined && leaseWatch.canPersist()) emitSessionSyncSignal({ type, handle: live, surface: "shell-readline", interactive: rich.interactive === true });
+  };
   const preservationAbort = new AbortController();
   let finalizing = false;
+  const sessionSyncNotices = sessionSyncNoticesSlot();
+  // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+  const turnMark = sessionTurnMarker();
   let activeAgentAbort: AbortController | undefined;
   let activeAgentFlight: Promise<unknown> | undefined;
 
@@ -2701,6 +2807,9 @@ export async function runAgentRepl(
       await deps.sweepBackgroundJobs?.();
     },
     release: () => {
+      sessionSyncNotices.detach();
+      turnMark.close();
+      signalSessionSync("session-finalized");
       detachSlateSession(slateSession);
       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
       leaveBus(); releaseLease();
@@ -2712,6 +2821,10 @@ export async function runAgentRepl(
   });
   const finalizeForSignal = async (): Promise<void> => { await finalizeShell(); };
   if (sessionOpts?.finalizerBox !== undefined) sessionOpts.finalizerBox.current = finalizeForSignal;
+  // Session sync notices for the session this REPL has open: failing, blocked, stopped, and the recovery after one.
+  // Subscribing prints the problem that session already has, so one recorded before this line is not lost.
+  // Only where a person reads the output; `--print` and piped runs keep their output to the answer.
+  if (rich.interactive === true) sessionSyncNotices.attach(subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\n`)));
   if (live !== undefined && leaseWatch.canPersist()) {
     try {
       const replay = await replayProjectPreservationOutboxes({ cwd: sessionCwd, dir: live.dir, signal: preservationAbort.signal });
@@ -2771,12 +2884,20 @@ export async function runAgentRepl(
     turnToolCalls = 0;
     turnText = "";
     turnError = undefined;
-    syncArchive();
-    rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: typedLine });
+    // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first turn
+    // keeps the note. The note is asked for with the origin and the session the turn below is given.
+    await beginRewindableTurn({
+      io: agentIo, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: typedLine,
+      turn: {
+        ...(looksLikeHcMessage(typedLine) ? { origin: "agent-message" as const } : {}),
+        ...(slateSession !== undefined ? { slateSession } : {}),
+      },
+    });
     events?.emit({ type: "turn_start", prompt: typedLine, provider: deps.providerId, model: deps.modelId });
     deps.resetSubagentBudget?.();
     startSpinner();
     busWorking = true;
+    turnMark.open(live?.dir);
     activeTurnAbort = new AbortController();
     try {
       if (finalizing) return;
@@ -2798,6 +2919,8 @@ export async function runAgentRepl(
       // answered nothing produce the same empty text in the transcript, and a
       // reader that cannot tell them apart will score a crash as an answer.
       turnError = error instanceof Error ? error.message : String(error);
+      // A turn that threw settles nothing more: its mark goes now. The settled paths below clear it after the save.
+      turnMark.close();
       throw error;
     } finally {
       activeAgentFlight = undefined;
@@ -2817,6 +2940,8 @@ export async function runAgentRepl(
     }
     if (finalizing) return;
     flushSessionCheckpoint();
+    turnMark.close();
+    signalSessionSync("turn-completed");
     const usageLine = formatUsage(turnUsage);
     if (usageLine.length > 0) {
       out(`\n${GUTTER}${usageLine}\n`);
@@ -2888,6 +3013,7 @@ export async function runAgentRepl(
       out(`\n${GUTTER}${style.cyan("●")} ${style.bold("keryx")}\n`);
       startSpinner();
       busWorking = true;
+      turnMark.open(live?.dir);
       activeTurnAbort = new AbortController();
       try {
         if (finalizing) return;
@@ -2911,6 +3037,8 @@ export async function runAgentRepl(
       }
       if (finalizing) return;
       flushSessionCheckpoint();
+      turnMark.close();
+      signalSessionSync("turn-completed");
       out(`\n${GUTTER}${turnSeparator()}\n\n`);
       printPromptWithBusNotice();
       continue;
@@ -3097,8 +3225,8 @@ export async function runAgentRepl(
         // close). Archive whatever slate the ABOUT-TO-BE-ABANDONED session
         // was building before switching away from it. Flow 271 (§6.2): lease
         // the new session first; a refusal keeps session, slate and lease.
-        const nextLive = sessionsOn ? await switchNewSession() : undefined;
-        if (nextLive === false) {
+        const opened = sessionsOn ? await switchSession() : undefined;
+        if (opened === false) {
           printPromptWithBusNotice();
           continue;
         }
@@ -3110,30 +3238,36 @@ export async function runAgentRepl(
         lastToolOutput = undefined;
         lastToolName = undefined;
         resetOperatorDenials();
-        if (nextLive !== undefined) {
-          live = nextLive;
-          history = [];
-          archive = [];
-          nextArchiveIndex = 0;
-          slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
-          slateSessionBox.current = slateSession;
-          // AC8: presence.sessionId follows every in-process session switch.
-          // review r1 F5: defensive second layer — see the matching comment
-          // in `runShell`.
-          try {
-            await bus?.setSession(live.summary.id);
-          } catch (cause) {
-            agentIo.onSystem?.(busErrorLine(cause));
-          }
-          agentIo.onSystem?.(
-            `New session ${shortSessionId(live.summary.id)} (previous kept on disk)\n`,
-          );
+        if (opened !== undefined) {
+          await adoptSwitchedSession(opened, (handle) => `New session ${shortSessionId(handle.summary.id)} (previous kept on disk)\n`);
         } else {
           history = [];
           archive = [];
           agentIo.trustedMcpTools?.clear();
           agentIo.hcLaunchGrants?.clear();
           agentIo.onSystem?.("Conversation cleared.\n");
+        }
+      } else if (command === "/sessions") {
+        // Flow 534 (hub-session-sync specification 5.4.2): the sessions of the checkout and the "From Hub" group as one
+        // numbered list. A Hub row is restored first; the switch itself is the one `/new` goes through.
+        if (!sessionsOn) {
+          agentIo.onSystem?.("No persistent session.\n");
+        } else {
+          const choice = await runReadlineSessions({
+            ...hubPickerCheckout(sessionCwd),
+            ...(live !== undefined ? { currentSessionId: live.summary.id } : {}),
+            isModelConfigured: hubRestoreModelCheck(),
+            print: (text) => agentIo.onSystem?.(text),
+            prompt: async (question) => {
+              out(`${GUTTER}${style.dim(question)}`);
+              return readLine();
+            },
+          });
+          const opened = choice.kind === "switch" ? await switchSession(choice.sessionId) : false;
+          if (opened !== false) {
+            await adoptSwitchedSession(opened, (handle) =>
+              `Resumed session ${shortSessionId(handle.summary.id)} · ${terminalSafe(handle.summary.title).text} (${history.length} context · archive ${archive.length})\n`);
+          }
         }
       } else if (command === "/rewind") {
         agentIo.onSystem?.(await rewindCommand.run(rest));
@@ -3911,7 +4045,12 @@ export interface ShellCommandRuntime {
   isTty?: boolean;
   launchAgent?: typeof launchTuiAgentShell;
   launchChat?: typeof launchTuiChatShell;
+  /** Session sync sender of this process; a test passes its own so no outbox outside the test is drained. */
+  startSessionSync?: typeof startSessionSyncSender;
 }
+
+/** Stands in for the sender in a run no person drives: nothing is recorded, nothing is sent, no exit waits on it. */
+const NO_SESSION_SYNC: SessionSyncSender = { flush: async () => {}, stop: () => {} };
 
 
 /** What {@link makeSignalShutdown} tears down; each part injectable for tests. */
@@ -3927,6 +4066,11 @@ export interface SignalShutdownParts {
   readonly releaseLease: (lease: SessionLeaseHandle | undefined) => void;
   readonly exit: (code: number) => void;
   readonly preserve?: () => Promise<void>;
+  /**
+   * The bounded flush of session sync. It runs after `preserve` (the finalizer emits `session-finalized`) and after
+   * the bus presence and the lease are released, beside the job sweep and the MCP close, so a slow Hub delays none of them.
+   */
+  readonly flushSessionSync?: () => Promise<void>;
   readonly cleanupTimeoutMs?: number;
   /** Shared by every handler of one process so SIGINT/SIGTERM/SIGHUP do not each start a shutdown. */
   readonly guard?: { startedAt: number | undefined };
@@ -3976,6 +4120,7 @@ export function makeSignalShutdown(parts: SignalShutdownParts, code: number): ()
           Promise.allSettled([
             Promise.resolve().then(() => parts.jobRegistryBox.current?.sweepAll()),
             Promise.resolve().then(() => parts.closeMcp()),
+            Promise.resolve().then(() => parts.flushSessionSync?.()),
           ]),
           new Promise<void>((resolve) => { timer = setTimeout(resolve, parts.cleanupTimeoutMs ?? 10_000); }),
         ]);
@@ -4156,6 +4301,23 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     for (const warning of warnings) process.stderr.write(`keryx: ${warning}\n`);
   }
   const surface = chooseShellSurface(flags, runtime.isTty ?? process.stdout.isTTY === true);
+  // Session sync (hub-session-sync 5.2): one sender per process, and only in a run a person drives. The full-screen
+  // shell is one; the readline shell is one when its input is a terminal and it was given no one-shot prompt. A
+  // `--print` or piped run records nothing, so it starts no sender: it uploads nothing and its exit never waits on
+  // the network. The sender is told the checkout it works in, and reports every upload outcome and every change of
+  // a session's outbox record to the status feed the shells and their notices read.
+  const readlineIsInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt: flags.printPrompt });
+  const noteSessionSync = sessionSyncOutcomeObserver();
+  let sessionSync: SessionSyncSender = surface !== "readline" || readlineIsInteractive
+    ? (runtime.startSessionSync ?? startSessionSyncSender)({
+        // The root a session records (the nearest `.git`), which is the one the outbox entries name.
+        projectPaths: [resolveSessionProjectRoot(process.cwd())],
+        onOutcome: noteSessionSync,
+        onRecorded: noteSessionSync,
+      })
+    : NO_SESSION_SYNC;
+  // Every exit of this run, a signal included, flushes the sender it holds at that moment.
+  const flushSessionSyncAtExit = sessionSyncExitFlush(() => sessionSync);
   // R700-01 fix (flow 319): shared across the TUI attempt AND the readline
   // fallback below — built at most once per process (`getShellHooks` caches
   // it) and its notices consumed at most once (`takeNotices()`, from
@@ -4513,6 +4675,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       ...(flags.name !== undefined ? { busName: flags.name } : {}),
     };
 
+    // False while the full-screen shell is the whole run: it returned, or it threw. True only on the way to the readline shell.
+    let fallsThroughToReadline = false;
     try {
     if (surface === "tui-chat") {
       // Chat: the SAME `runShell` the readline fallback below runs, rendered
@@ -4562,6 +4726,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
                 ...leaseFlagOpts,
                 ...(flags.name !== undefined ? { busName: flags.name } : {}),
                 busSurface: "tui",
+                interactive: true,
                 leaseBox: chatLeaseBox,
                 busBox: chatBusBox,
               },
@@ -4610,30 +4775,47 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       return;
     }
     // else: optional dep absent / init failed → fall through to the readline shell.
+    fallsThroughToReadline = true;
     } finally {
-      reviewAgentsSessionOpen = false;
-      const reviewAgentsStop = await reviewAgentsHost?.close();
-      if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");
-      // The chat TUI's bus client and lease (flow 273 T6, flow 271, AC7).
-      // Idempotent: `runShell` usually released both already on its own
-      // return. Bus first, so a peer never sees presence outlive the lease.
-      chatBusBox.current?.leave();
-      chatBusBox.current = undefined;
-      releaseSessionLease(chatLeaseBox.current);
-      chatLeaseBox.current = undefined;
-      // Runs on every exit from the TUI branch — the two `return`s above and
-      // the fall-through to readline alike. Each connected server is a child
-      // process holding a pipe; on fall-through the readline path builds its
-      // own runtime, so not closing here would leave two sets alive.
-      // `mcpRuntime` is undefined when nothing ever asked for it, which is
-      // the `--chat` case.
-      if (mcpRuntime !== undefined) {
-        await mcpRuntime.close();
-        // AFTER the alternate screen is gone. Printed at start-up it lands
-        // ~170 lines before the renderer mounts and is wiped by it, so the
-        // operator never sees "your mcp-servers.json has a trailing comma"
-        // — the exact bargain `reportMcpProblems` exists to honour.
-        reportMcpProblems(mcpRuntime);
+      try {
+        reviewAgentsSessionOpen = false;
+        const reviewAgentsStop = await reviewAgentsHost?.close();
+        if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");
+        // The chat TUI's bus client and lease (flow 273 T6, flow 271, AC7).
+        // Idempotent: `runShell` usually released both already on its own
+        // return. Bus first, so a peer never sees presence outlive the lease.
+        chatBusBox.current?.leave();
+        chatBusBox.current = undefined;
+        releaseSessionLease(chatLeaseBox.current);
+        chatLeaseBox.current = undefined;
+        // Runs on every exit from the TUI branch — the two `return`s above and
+        // the fall-through to readline alike. Each connected server is a child
+        // process holding a pipe; on fall-through the readline path builds its
+        // own runtime, so not closing here would leave two sets alive.
+        // `mcpRuntime` is undefined when nothing ever asked for it, which is
+        // the `--chat` case.
+        if (mcpRuntime !== undefined) {
+          await mcpRuntime.close();
+          // AFTER the alternate screen is gone. Printed at start-up it lands
+          // ~170 lines before the renderer mounts and is wiped by it, so the
+          // operator never sees "your mcp-servers.json has a trailing comma"
+          // — the exact bargain `reportMcpProblems` exists to honour.
+          reportMcpProblems(mcpRuntime);
+        }
+      } finally {
+        if (!fallsThroughToReadline) {
+          // The full-screen shell finalized its session before it returned. The flush is the last thing the exit
+          // does, after the review agents, the lease and the MCP servers are gone: nothing is held for a slow Hub.
+          // Bounded, and it never rejects.
+          await flushSessionSyncAtExit();
+          // An upload still in flight past the flush deadline must not hold the process until its request times out.
+          sessionSync.stop();
+        } else if (!readlineIsInteractive) {
+          // No session ended, and the readline shell that follows is not driven by a person: it needs no sender.
+          sessionSync.stop();
+          sessionSync = NO_SESSION_SYNC;
+        }
+        // Otherwise the readline shell that follows keeps the sender, and flushes and stops it at its own exit.
       }
     }
   }
@@ -4681,6 +4863,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         leaseBox,
         jobRegistryBox,
         preserve: async () => { await finalizerBox.current?.(); },
+        flushSessionSync: flushSessionSyncAtExit,
         closeMcp: () => readlineMcp?.close(),
         closeReadline: () => rl.close(),
         beforeAbort: () => {
@@ -5086,9 +5269,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               // Best-effort; a SessionStart hook failure must never block the shell.
             });
         }
+        // A `--print` one-shot run and piped stdin are not a person at the keyboard.
+        const replInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt });
         let endReason = "normal";
         try {
-          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
+          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
         } catch (cause) {
           endReason = "error";
           throw cause;
@@ -5143,6 +5328,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             ...(resumeId !== undefined ? { resumeId } : {}),
             ...leaseFlagOpts,
             ...(flags.name !== undefined ? { busName: flags.name } : {}),
+            interactive: readlineIsInteractive,
             leaseBox,
             busBox,
             finalizerBox,
@@ -5165,6 +5351,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     } catch {
       // Exiting; a failed close must not become the last thing printed.
     }
+    await flushSessionSyncAtExit();
+    sessionSync.stop();
     destroy();
     rl.close();
   }

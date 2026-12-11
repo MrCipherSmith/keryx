@@ -200,6 +200,18 @@ button { font: inherit; }
 .session-main { position: relative; }
 .titlebar-toggle { color: var(--fg-subtle); }
 .titlebar-toggle.is-on { color: var(--accent-text); background: var(--bg-selected); }
+/* The session's Team Hub share: its switch and the state keryx reports, which the text carries (the colour only repeats it). */
+.hub-share { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+/* --fg-muted, not --fg-subtle: these words are information at 11-12px, and --fg-subtle is under 4.5:1 in the light theme. */
+.hub-share-state { font-size: var(--fs-sm); color: var(--fg-muted); white-space: nowrap; }
+.hub-share.is-shared .hub-share-state { color: var(--accent-text); }
+.hub-share.is-lost .hub-share-state { color: var(--warn); }
+.session-sync-state { font-size: var(--fs-sm); color: var(--fg-muted); white-space: nowrap; }
+.session-sync-state.is-failing, .session-sync-state.is-blocked, .session-sync-state.is-stopped { color: var(--warn); }
+.hub-share .icon-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+/* A command in flight: the shared hover and press look is for a button that takes a click, and this one ignores it. */
+.hub-share .icon-btn[aria-disabled="true"]:hover, .hub-share .icon-btn[aria-disabled="true"]:active { background: transparent; color: var(--fg-subtle); }
+.hub-share .icon-btn.is-on[aria-disabled="true"]:hover, .hub-share .icon-btn.is-on[aria-disabled="true"]:active { background: var(--bg-selected); color: var(--accent-text); }
 .info-panel { display: flex; flex-direction: column; width: 280px; min-height: 0; background: var(--bg-canvas); border-left: 1px solid var(--border); }
 .info-body { overflow-y: auto; padding: 0 var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-3); align-content: start; }
 .info-section { display: grid; min-width: 0; gap: 6px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
@@ -262,6 +274,26 @@ button { font: inherit; }
 .session-item-mark.is-waiting { color: var(--warn); }
 .session-item.is-released .session-item-title { color: var(--fg-muted); }
 .sidebar-empty { padding: var(--sp-3) var(--sp-2); color: var(--fg-muted); font-size: var(--fs-sm); line-height: 1.45; }
+/* The fold button and Refresh share one row, so neither lies on the other and the folded count keeps its place. */
+.hub-sessions-head { display: flex; align-items: flex-end; gap: 4px; padding-right: 4px; }
+.hub-sessions-head .session-bucket { flex: 1; width: auto; min-width: 0; }
+.hub-sessions-refresh { flex: none; width: 24px; height: 24px; color: var(--fg-subtle); }
+.hub-sessions-refresh[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.hub-sessions-refresh[aria-disabled="true"]:hover, .hub-sessions-refresh[aria-disabled="true"]:active { background: transparent; color: var(--fg-subtle); }
+/* The status line beside the rows, or of a folded group: for a screen reader only. */
+.hub-sessions-line.is-quiet { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hub-sessions-more { margin: 0; padding: 2px var(--sp-2) 6px; color: var(--fg-muted); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
+.hub-sessions-line { margin: 0; padding: 4px var(--sp-2) 6px; color: var(--fg-muted); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.hub-session-item { flex-wrap: wrap; row-gap: 1px; }
+/* The second line has the row's full width: the marks sit there, so the title keeps the first line. */
+.hub-session-second { flex: 0 0 100%; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.hub-session-meta { flex: 1; min-width: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
+.hub-session-item .session-item-time { color: var(--fg-muted); }
+.hub-session-mark { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--fg-muted); }
+.hub-session-restored { border-color: transparent; background: var(--bg-selected); color: var(--accent-text); }
+.hub-session-note { margin: 0; padding: 0 var(--sp-2) 6px; color: var(--danger); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
+/* Still running is not a failure: the refusal alone is drawn in the error colour. */
+.hub-session-note.is-progress { color: var(--fg-muted); }
 .sidebar-float { position: absolute; inset: 0; z-index: 20; background: var(--bg-overlay); animation: fade-in var(--dur) ease-out; }
 .sidebar-float.is-hover { background: transparent; pointer-events: none; }
 .sidebar-float-panel { height: 100%; width: max-content; pointer-events: auto; }

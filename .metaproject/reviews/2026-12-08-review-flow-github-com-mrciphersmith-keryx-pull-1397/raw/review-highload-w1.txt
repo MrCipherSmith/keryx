@@ -1,0 +1,52 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "Slice-02 holds only records of flow 532 (seven dispatch files, flow.json, seven resolved-context files, five worker results); it contains no executable code. No concurrency, resource, retry or idempotency defect can be anchored in it. The concurrency-relevant claims the records make were checked against the code at the head and hold: every library request passes the client's 15 s timeout and the query's abort signal; the three library reads use networkMode 'always' and do not re-read by themselves; the visibility change and delete are plain requests guarded by a busy state; the write-path lists of lanes that ran at the same time (T5/T6/T7, T10/T12) are disjoint. No findings.",
+  "findings": [],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": [
+    { "id": "slice-02", "status": "DONE", "coverage": "read in full, lines 1-2269" }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## High-Load Review
+
+Scope: branch `feat-/hss-p4b-session-library-16e68e`, merge-base f6c2e822a, head f8ed34b3c, diff mode, slice-02 only. Load profile: not provided; concrete triggers considered were several lanes writing in one checkout, a lost reply followed by a repeated change, and reads attempted offline. Files reviewed in the slice: `.metaproject/flows/532-2026-12-08-hss-p4b-session-library/` `dispatch/T5,T6,T7,T9,T10,T12,T13.json`, `flow.json`, `resolved/T5,T6,T7,T9,T10,T12,T13.*.json`, `results/T6,T9,T10,T12,T13.json`.
+
+Summary: the slice is flow records, not code, so the lens has nothing of its own to rate there. The records' claims that touch concurrency were compared with the code and none is contradicted. Stats: blocker 0 | major 0 | minor 0 | info 0.
+
+### Findings
+
+- CLI / Multi-Session: None detected.
+- Concurrency & Races: None detected.
+- Resources: None detected.
+- Caching: None detected.
+- Lock Contention: None detected.
+- Async / Queues: None detected.
+- Retry / Timeout / Circuit Breaker: None detected.
+- Idempotency & Distributed Invariants: None detected.
+
+### Clean areas, with the sites they rest on
+
+- Part 0, lanes sharing one checkout. Write-path lists of the dispatches that ran at the same time are disjoint: `dispatch/T5.json` (`src/hub/session-sync/web-library.http.test.ts`), `dispatch/T6.json` (session-library feature, library catalogs, `App.tsx`, `navigation.ts`, its tests), `dispatch/T7.json` (`data-access.tsx`, `common.*.ts`, its two tests); `dispatch/T10.json` (README, CONTRACTS, `docs/**`) against `dispatch/T12.json` (`client.ts`, the feature, its tests, `localization.case.ts`). `dispatch/T9.json` and `dispatch/T13.json` name overlapping paths (`mobile-pwa.e2e.mjs`, `browser-support.mjs`, `session-library.css`, the generated bundle), and `flow.json` marks T9 done after T13 started; T13 was dispatched from T9's finished result (`results/T9.json` F-001) and `results/T13.json` says it left both test files unchanged, so the records show no two writers of one file.
+- Part 0 / F, timeouts and abort. `results/T6.json` ("all requests go through the client's 15 s timeout") and `results/T13.json` ("requests keep the query's abort signal") hold: `apps/hub-web/src/api/client.ts` `request()` combines `controller.signal`, `AbortSignal.timeout(15000)` and the caller's signal; `apps/hub-web/src/features/session-library/hooks.ts` passes `signal` from each `queryFn` to `listSessions`, `readSession`, `readArchivePage`.
+- Part F, retry. `results/T13.json` ("no automatic retry loop was added"; "does not read again by itself when the connection returns") holds: `hooks.ts` `ATTEMPT_OFFLINE = { networkMode: "always" }` on the three reads, and Retry is a person's action. No uncapped loop in the feature.
+- Part A / G, repeated or lost change. `results/T13.json` ("plain requests, not query-library mutations") holds: `owner-controls.tsx` calls `setSessionVisibility` / `deleteSession` directly, with every control disabled while `busy !== null`, so one page cannot send two changes at once. A lost reply leaves the client's stored `Idempotency-Key` for that operation in `client.ts` `operations`; the Hub's session-sync routes are answered at `src/hub/server.ts:292` (`syncedSessions.handle`) before the generic key replay at `server.ts:334-404`, and `src/hub/session-sync/http.ts:405-407` sets the visibility without reading the key, so a later repeat of the same change under the old key is applied, not replayed from a stored answer.
+- Parts B, C, D, E: nothing in the slice or in the claims it makes bears on pools, shared caches across users, transactions or queues. Query keys start with the client scope (`api.ts` `libraryKeys`), as `results/T10.json` assumes for sign-out.
+
+### Not verified
+
+- No test or build was run (exec budget 0). Git history was not read.
+- The order "session-sync routes before the generic key replay" rests on the line numbers of a search over `src/hub/server.ts` (292 before 334) and on `http.ts:405-407`; the lines between were not read in full.
+- The code files of the feature belong to other slices; they were read here only to check the records' claims (`hooks.ts`, `api.ts`, `client.ts`, `owner-controls.tsx`), not reviewed as a whole.
+- Outside this lens and not filed: the `timestamp_utc` of `results/T6.json` (04:35:00Z), `results/T9.json` and `results/T13.json` (04:20:00Z) and the single `created_at` 03:15:00Z of all seven dispatches do not agree with the task times in `flow.json` (T6 done 03:34:17Z, T13 added 04:01:38Z, T5 started 03:12:29Z).
+
+Routing audit: graph_used: not-relevant (the dispatch named the slice; four named files read); wiki_used: not-relevant (records checked against code, no domain question); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

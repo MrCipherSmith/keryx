@@ -1,0 +1,45 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-testing-practices",
+  "status": "DONE",
+  "slices": ["slice-08"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/session/sync/uploader.test.ts",
+      "quote": "jest.advanceTimersByTime(10_000);",
+      "problem": "The heartbeat test hard-codes the interval (10_000) and the stale age (5 minutes) instead of deriving them from the uploader's LOCK_HEARTBEAT_MS / LOCK_STALE_MS (uploader.ts:147-148). The test is correct today, but a deliberate change of either constant breaks it with an opaque assertion, and it pins the exact boundary (advance == interval).",
+      "why_it_matters": "Maintenance cost only; the suite can still fail when the heartbeat is removed.",
+      "suggested_fix": "Export the two constants (or a test-support accessor) and advance by LOCK_HEARTBEAT_MS, plant the lock at now - 2 * LOCK_STALE_MS."
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/session/sync/uploader.test.ts",
+      "quote": "timeoutSignal: on.timeoutSignal,",
+      "problem": "Every upload in this file injects timeoutSignal, and the 'hang' fault aborts at once, so the production default (real AbortSignal.timeout and its duration) is never exercised here. Only the mapping from an aborted signal to a retryable 'transport' outcome is pinned.",
+      "why_it_matters": "A wrong default timeout value or a missing signal on a request would not fail this suite. I did not search other suites for coverage of the default, so this may be pinned elsewhere.",
+      "suggested_fix": "Add one small test of the default timeout wiring (assert a signal is passed on each request and its configured duration), or note where it is covered."
+    }
+  ],
+  "mutant_candidates": [
+    {"id": "M1", "file": "src/session/sync/uploader.ts", "anchor": "const LOCK_STALE_MS = 60_000;", "replacement": "const LOCK_STALE_MS = 3_600_000;", "kind": "behavior"},
+    {"id": "M2", "file": "src/session/sync/uploader.ts", "anchor": "}, LOCK_HEARTBEAT_MS);", "replacement": "}, 3_600_000);", "kind": "behavior"},
+    {"id": "M3", "file": "src/session/sync/uploader.ts", "anchor": "if (this.staleRounds > MAX_STALE_ROUNDS) {", "replacement": "if (this.staleRounds > MAX_STALE_ROUNDS + 5) {", "kind": "behavior"},
+    {"id": "M4", "file": "src/session/sync/uploader.ts", "anchor": "const TRANSPORT_RESENDS = 2;", "replacement": "const TRANSPORT_RESENDS = 0;", "kind": "behavior"}
+  ]
+}
+```
+
+## Summary
+
+Mutation pass: not run. The brief sets `exec_budget_s: 0` and allows no test run, so no mutation was executed and I report no result. I listed 4 mutant_candidates (the lock stale and heartbeat constants, the stale-round cap, the resend count) for the main session to run through `keryx review mutate`. This is a partial list: I did not enumerate every changed branch in uploader.ts (596 lines, outside this slice). By reading, a test for each exists (the takeover test, the heartbeat test, the three-recovery test with four 409s, and the three-send transport tests); that is a reading, not a result.
+
+Reading of slice-08 (src/session/sync/uploader.test.ts, read in full, 1381 lines): the suite meets the tdd-workflow rule. It runs against the real in-process Hub application and puts faults only around the transport; it uses no sleeps or real clock for waits, owns its data under temp dirs, and cleans up. It compares the Hub's copy line by line with the local serialization, and asserts positive artifacts (outcome kind, wire sequence via `summaryOf`) before every negative assertion. The "stopped / blocked / no request made" tests assert both an outcome and the exact request log. I found no fixture that contradicts its name, and no tests that rely only on falsy state. Two minor/info observations above. No blocker or major.
+
+Counts: blocker 0, major 0, minor 1, info 1.
+Not verified: test results (the round's tests had not finished), the Hub-side wire contract beyond what the tests assert, and coverage of the default timeout elsewhere.

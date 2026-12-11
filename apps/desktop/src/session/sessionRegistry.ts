@@ -1,6 +1,7 @@
 import { isChildPermissionParams } from "./children";
 import type { RoutedUpdate } from "./reducer";
-import type { TelegramTurn } from "./telegramSession";
+import type { HubShareState } from "./hubShare";
+import type { RemoteTurn } from "./remoteTurn";
 
 /** What switching to a session takes. */
 export type SwitchPlan =
@@ -24,7 +25,10 @@ export class SessionRegistry<Turn = unknown> {
   readonly loading = new Set<string>();
   /** The running prompt turn of each session that has one. */
   readonly turns = new Map<string, Turn>();
-  readonly telegramTurns = new Map<string, TelegramTurn>();
+  /** The turn keryx runs for a message from Telegram or the Team Hub, per session that has one. */
+  readonly remoteTurns = new Map<string, RemoteTurn>();
+  /** Each session's Team Hub share as keryx last said it; a session not listed shares nothing. */
+  readonly hubShares = new Map<string, HubShareState>();
   /**
    * Sessions running a wake turn keryx started by itself for child messages (`_keryx/child_wake` with
    * `started: true`, until the one with `finished: true`): a running turn like any other.
@@ -55,7 +59,8 @@ export class SessionRegistry<Turn = unknown> {
     this.held.clear();
     this.loading.clear();
     this.turns.clear();
-    this.telegramTurns.clear();
+    this.remoteTurns.clear();
+    this.hubShares.clear();
     this.wakeTurns.clear();
     this.commands.clear();
     this.heldForCaller.clear();
@@ -113,6 +118,8 @@ export class SessionRegistry<Turn = unknown> {
   loadFailed(sessionId: string): void {
     this.loading.delete(sessionId);
     this.loadIntents.delete(sessionId);
+    // A state keryx sent for a session that never became held is not one to judge a later answer by.
+    this.hubShares.delete(sessionId);
   }
 
   /** A session/new starts: returns its intent. */
@@ -185,13 +192,13 @@ export class SessionRegistry<Turn = unknown> {
 
   /** Whether the session runs a turn: this client's, a Telegram line's or a wake turn keryx started. */
   hasTurn(sessionId: string): boolean {
-    return this.turns.has(sessionId) || this.telegramTurns.has(sessionId) || this.wakeTurns.has(sessionId);
+    return this.turns.has(sessionId) || this.remoteTurns.has(sessionId) || this.wakeTurns.has(sessionId);
   }
 
   /**
    * A permission or ask_user request may raise a dialog only for a session this window holds and
    * that has a turn running or a command in flight (a command such as /delegate asks mid-request).
-   * A managed child's permission request (child channel §2.4: `rawInput.child` names it) is the
+   * A managed child's permission request (child channel §2.4: `_meta.keryx.child` names it) is the
    * exception: a child works in the background, so it is admitted whenever the session is held,
    * whatever its parent is doing. Anything else — no string sessionId, an unknown or released
    * session, a session doing neither — is answered "cancelled" (fail closed). Returns the session, or null.
@@ -207,7 +214,8 @@ export class SessionRegistry<Turn = unknown> {
   /** keryx released the session (idle cap). True when the window held it. */
   release(sessionId: string): boolean {
     this.turns.delete(sessionId);
-    this.telegramTurns.delete(sessionId);
+    this.remoteTurns.delete(sessionId);
+    this.hubShares.delete(sessionId);
     this.wakeTurns.delete(sessionId);
     this.commands.delete(sessionId);
     this.heldForCaller.delete(sessionId);

@@ -1,0 +1,140 @@
+STATUS: DONE_WITH_CONCERNS
+blocker: 0 | major: 1 | minor: 4 | info: 3
+
+Scope: commit b8df8d456, apps/desktop only, reviewed by reading against head sources. Nothing was run.
+
+================================================================================
+F1  MAJOR  Any state update while a command is in flight marks it settled, whatever it says
+    apps/desktop/src/session/useAcpSession.ts:453 (mark), :1347-1350 (use)
+    same root, older code: :454 + :406-412 (any update ends a hold)
+
+The mark is `if (hubShareCommands.current.has(u.sessionId)) hubShareUpdated.current.add(u.sessionId)`.
+It does not look at the reported state, at the direction of the command, or at whether the state
+changed. So an update that is not this command's outcome settles it.
+
+Ordering A (keryx's own background reconnect):
+  1. share is `shared` (or `lost`); user clicks -> `hub off` sent, label "Stopping…".
+  2. keryx's poll flips `shared` -> `lost` (or `lost` -> `shared`) before it handles the command.
+     -> hubShareUpdated gets the session.
+  3. the reply does not arrive within 15 s (AcpRequestTimeout).
+  4. line 1348: `!timedOut || reported` is true -> dispatch pending:false, note:null. No hold.
+What the user sees: the switch is free again and says "Connection lost" / "Shared", with no note
+that the turn-off got no answer. The command is still unresolved in keryx; if it lands later the
+share goes "Off" by itself. A slow reply and a `lost`/`shared` flip have the same cause (Hub
+unreachable), so the two tend to come together.
+
+Ordering B (an EARLIER command's update):
+  1. `hub on` times out with no update -> hold; `connecting` arrives -> hold ends, switch free.
+  2. user clicks -> `hub off` in flight.
+  3. the first command's progress `connecting` -> `shared` arrives -> marks the `hub off` as reported.
+  4. `hub off` reply is lost -> treated as settled: free switch, "Shared", no note, no hold.
+
+Ordering C (re-send): keryx re-sends the unchanged state after a session/load (reloadSession after
+/compact or /rewind, :1255) while a command is in flight. The reducer ignores the unchanged state
+(reducer.ts:563), the hook still marks the command reported.
+
+Ordering D (hold, code that predates this commit but has the same flaw): `hub off` timed out and
+is held; a background `shared` <-> `lost` flip arrives -> endHubShareHold(sessionId, false) frees the
+switch and erases the timeout note although nothing settled the command.
+
+Fix: remember the direction of the command in flight (Map<sessionId, "on" | "off"> instead of the
+Set) and count an update as the outcome only when it agrees with it: `off` for a turn-off;
+`connecting` / `shared` for a turn-on. Apply the same test before ending a hold on an update (keep
+the direction in the hold record). Add fixture cases: `hub off` + `lost` in flight + lost reply
+must hold and show the note; a held `hub off` + `lost` must stay held.
+
+================================================================================
+F2  MINOR  A command still in flight when its session is released is not ended with it
+    apps/desktop/src/session/useAcpSession.ts:1344-1355, :421-430, :1324
+
+dropHubShareHolds(sid) removes the hold and the mark, but not the in-flight entry, and the
+command's continuation checks only `l.client !== client`, never that the session is the same held
+session it was sent for.
+Ordering: click `hub on` -> session released (idle cap, or trash) -> session loaded again on the
+same connection -> the old request times out.
+  - until the timeout (up to 15 s) the reloaded session shows a free switch, but :1324 refuses
+    every click because `inFlight.has(sessionId)`: clicks do nothing, nothing is shown;
+  - at the timeout a hold is created for the reloaded session and pending:true + the timeout note
+    are dispatched (:1353-1355): a 60 s hold and a note for a command that belonged to the
+    released session. A non-timeout error shows "Could not turn Team Hub sharing on…" there too.
+The commit's claim "a hold ends with its session" holds only for holds that already exist at the
+release. The fixture releases only after the timeout (hub-share.fixture.tsx:345-349).
+Fix: give each command a per-session generation (or clear a token in dropHubShareHolds) and return
+after the await when the session was released or reset in between; delete the in-flight entry in
+dropHubShareHolds as well.
+
+================================================================================
+F3  MINOR  A reload of a held session drops the pending flag, the hook keeps the hold (not introduced here)
+    apps/desktop/src/session/reducer.ts:1012-1039 (loadDone builds the conversation from the replayed
+    one), apps/desktop/src/session/useAcpSession.ts:1255-1263
+
+reloadSession (after /compact or /rewind) is not a release, so dropHubShareHolds does not run, and
+loadDone does not carry `pending` / `command` / `note` over.
+Ordering: `hub on` times out -> hold, note shown -> /compact reloads the session.
+What the user sees: the note is gone and the switch looks free, but clicks are ignored until the
+hold's 60 s end; then the timeout note appears again from the hold's timer.
+Fix: carry `hubShare.pending/command/note` over in loadDone for a session the window held, or drop
+the hold on reload like on release.
+
+================================================================================
+F4  MINOR  The new "state before a lost answer" test can pass without the code it covers
+    apps/desktop/src/test/hub-share.fixture.tsx:312-328
+
+The case depends on `shareState` landing within commandMs = 200 ms of the click. On a loaded
+machine the timeout fires first, a hold is created, and the update then ends the hold with
+note:null: every assertion (not pending, no notice, label, next command sent) passes through the
+old hold path, with `hubShareUpdated` never read. On a fast machine the case does fail without the
+new code (the hold leaves the note), so it is a real test with a silent, timing-dependent fallback.
+Also `waitFor` is bounded by 500 event-loop yields, not by time.
+Fix: make the distinction observable, e.g. assert the timeout note was never rendered (record
+notices), or set commandMs after the update is applied / drive the timeout with fake timers.
+
+================================================================================
+F5  MINOR  A dismissed timeout note comes back when the hold ends (not introduced here)
+    apps/desktop/src/session/useAcpSession.ts:411, :1353
+
+Ordering: timeout -> note -> user dismisses it -> 60 s backstop -> endHubShareHold(sessionId, true)
+dispatches `note: hold.note` -> the same note is shown again.
+Fix: at the hold's end keep the reducer's current note (dispatch a "hold ended" action that only
+clears pending), or clear hold.note on dismiss.
+
+================================================================================
+F6  INFO  hubShareLabel's fallback for a pending view without `command` (hubShare.ts:47) is reached
+    only by tests: both production dispatches with pending:true pass `command` (:1328, :1355). The
+    older reducer tests (reducer.test.ts:511, :526, :541-542) still exercise only that fallback.
+
+F7  INFO  hub-share.fixture.tsx:347-356 says "the old hold's timer leaves no note behind" but never
+    waits past the old hold's 600 ms before the next timeout note appears, so that sentence is not
+    asserted. The release case itself is real: without dropHubShareHolds(sid) the next click is
+    refused by hubShareHeld and `nextCommand` fails. HubShareControl.dom.test.tsx:18 title does
+    not mention the release or the state-before-lost-answer cases it now runs.
+
+F8  INFO  Unmount (not verified): the cleanup at useAcpSession.ts:431-434 clears existing hold
+    timers, but a command whose timeout fires after unmount would create a new 60 s hold timer at
+    :1353 unless unmount closes the client first (AcpClient.close rejects pending requests with a
+    non-timeout error, client.ts:108-112). I did not read the hook's unmount path.
+
+================================================================================
+Checked and found sound
+- Label: direction comes from the command sent; the HUB_SHARE update keeps `command` and `pending`
+  (reducer.ts:564), pending:false removes `command` (reducer.ts:989-992). Reducer stays pure.
+- Keys: holds, in-flight set and marks are per session id; a second session is not affected.
+  Release / reset clear the marks; a stale mark is also cleared at each command start (:1326), so
+  the set does not grow.
+- Connection reset: AcpClient.close rejects in-flight requests, `finally` clears the in-flight
+  entry, the `l.client !== client` guard stops late dispatches; releaseConversation clears hubShare.
+- Release of a session with an existing hold: timer cleared, hold removed, reload gets a free switch.
+- No way found for the switch to stay disabled forever: every pending:true is paired with a
+  request that settles within commandMs or a hold with a backstop timer.
+
+Not read
+- useAcpSession.ts outside lines 380-490, 728-777, 1250-1360, 1405-1449 (the unmount path, restart
+  and exit handlers around :850-950 were seen only through the diff hunks).
+- reducer.ts outside 540-566, 836-850, 978-1072; reducer.test.ts outside 490-579.
+- acp/client.ts outside 40-117. The server side (src/acp) was not read: the orderings rely on the
+  behaviour given in the brief (state before the answer, no update on a refused `hub on`,
+  background `lost` <-> `shared` flips).
+- No test was run.
+
+Routing audit: graph_used: no (not-relevant, files were named); wiki_used: no (not-relevant);
+ctx_used: yes (keryx ctx rg); raw_rg_used: no.

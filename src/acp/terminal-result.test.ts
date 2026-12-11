@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildAgentSystemInstruction } from "../commands/agent";
 import type { NormalizedMessage } from "../harness/provider/types";
+import { redactSensitiveText } from "../security/service";
 import { delegateResultNote } from "./delegate-turn-hook";
 import {
   clientTakesTerminalResults,
@@ -20,6 +21,7 @@ import {
   TERMINAL_RESULT_MAX_BYTES,
   TERMINAL_RESULTS_MAX,
   TERMINAL_RESULTS_PROMPT,
+  terminalResultNonce,
   terminalResultNote,
   terminalResultsMeta,
   type TerminalResult,
@@ -153,6 +155,30 @@ describe("parseTerminalResults: every refusal", () => {
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) expect(parsed.reason).toContain('unknown field "__proto__"');
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+  });
+});
+
+describe("terminalResultNonce", () => {
+  // Random bytes whose hex is all digits: before the fix that was the nonce, and the stored history's
+  // redaction masked it as a phone number (`<terminal-result-[REDACTED:phone]>`), so the note could no
+  // longer be read back.
+  const ALL_DIGIT_BYTES = Uint8Array.from([0x12, 0x34, 0x56, 0x78, 0x90, 0x12]);
+
+  test("random bytes whose hex is all digits still give a nonce that starts with a hex letter", () => {
+    const nonce = terminalResultNonce(ALL_DIGIT_BYTES);
+    expect(nonce).toBe("b23456789012");
+    expect(nonce).toMatch(/^[a-f][0-9a-f]{11}$/);
+    expect(terminalResultNonce(Uint8Array.from([0xab, 0xcd, 0xef, 0x01, 0x23, 0x45]))).toMatch(/^[a-f]bcdef012345$/);
+    expect(() => terminalResultNonce(new Uint8Array(0))).toThrow("no random bytes");
+  });
+
+  test("a note with that nonce passes the stored history's redaction unchanged and reads back", () => {
+    const digits = Buffer.from(ALL_DIGIT_BYTES).toString("hex");
+    // The redactor is not weakened: the all-digit nonce is still masked.
+    expect(redactSensitiveText(`<terminal-result-${digits}>`)).toBe("<terminal-result-[REDACTED:phone]>");
+    const note = terminalResultNote(accepted(exited()), terminalResultNonce(ALL_DIGIT_BYTES));
+    expect(redactSensitiveText(note)).toBe(note);
+    expect(parseTerminalResultNote(redactSensitiveText(note))).toMatchObject({ runId: "run-1", output: "12 pass\n0 fail" });
   });
 });
 

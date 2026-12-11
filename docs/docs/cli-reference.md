@@ -386,7 +386,10 @@ current state); the setting lives in
 Inspect the append-only agent sessions recorded for the current project.
 
 ```
-keryx sessions list | fork <id> | export <id> | path
+keryx sessions list [--hub] | fork <id> | export <id> | path | sync [<id>] [--json]
+keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]
+keryx sessions share <id> --project | --private [--json]
+keryx sessions forget <id> [--yes] [--json]
 ```
 
 | Subcommand | Description |
@@ -395,6 +398,54 @@ keryx sessions list | fork <id> | export <id> | path
 | `fork <id>` | Branch a session: a new session with the same history and `parentSessionId` set to the original. `--title "<t>"` names it, `--json` prints the result as JSON. Writing to the fork never touches its source. |
 | `export <id>` | Emit one session in full, for archiving or review. |
 | `path` | Print the directory sessions are stored under. |
+| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit; a session with no record of an interactive turn (never synced and nothing queued) is refused. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. When a session meets something that holds for the whole checkout (the token, the project scope, sync disabled on the Hub), or the Hub gives no usable answer for two sessions in a row, the sessions after it are not tried and a last line says how many; they stay queued, and the sessions with the fewest failed attempts go first on the next run. A `failed` result carries `queued`: `false` means nothing retries it by itself. `--json` prints `{ schemaVersion, project, mode, results, refusal?, notAttempted? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
+| `list --hub` | Print the sessions stored on the Team Hub that you may read, for the Hub project this checkout is connected to: one row per session with its Hub session id, visibility, owner, the machine it was written on, when it was synced, its git state (`branch@commit`, with `+` for uncommitted changes) and its title. A row written by this installation is marked `*`. The list is read page after page to the end; when it reached the page limit first, a last line says it was cut. `--json` prints `{ schemaVersion, project, hub: { url, projectId }, sessions, truncated }`, each session `{ id, title, ownerLabel, ownerId, visibility, machineLabel, projectPath, localSessionId, syncedAt, git: { remote, branch, head, dirty }, generation, lineCount, fromThisInstallation }`; the token and the name of its variable are not in it. An empty list prints a line saying so. `list` without `--hub` is the local listing. |
+| `pull <hub-session-id>` | Restore a session stored on the Hub as a **new local session** in this checkout, or in the one `--into <path>` names (it must be connected to the same Hub address and project). The identifier is a Hub session id, or a local session of this checkout that was synced (full, short or a unique prefix); an identifier that fits several local sessions is refused and the message names them. Prints the new local session id, the title, the context and archive line counts, how many tool outputs were withheld (their full output stayed on the machine that wrote it), and how the recorded repository, branch, commit and uncommitted-changes state compare with the checkout. When the session was recorded in another repository, a terminal is asked first, naming both repositories; without a terminal the command refuses unless `--yes` is given, and a confirmation is recorded in the new session with its time. It ends with the way to continue: `keryx shell -r <short id>`. A pulled session has no slate and no rewind data, and its first turn carries a note naming where it came from. `--json` prints `{ schemaVersion, hubSessionId, sessionId, shortId, title, project, contextLines, archiveLines, withheldOutputs, repositoryMismatchConfirmed, comparison, resume }`. Exit code `0` when the session was restored; `1` when it was refused (not connected, another Hub project, a session you cannot read, a download that changed or does not match its digest, a repository that was not confirmed). Nothing is created by a refusal. |
+| `share <id>` | Set who can read a session you own: `--project` lets everyone with access to the project read it (agents and shared tokens included), `--private` makes it readable by you alone again. Exactly one of the two flags. `<id>` is a local session (full, short or a unique prefix) that was synced, else a Hub session id. Prints the new visibility and one sentence on who can read the session now. A person who is not the owner is refused (`Only the owner of this session can do that`), and a session that is private to its owner answers anyone else with the same words as one that does not exist. `--json` prints `{ schemaVersion, hubSessionId, title, visibility }`. Exit code `0`, or `1` when refused. |
+| `forget <id>` | Delete the Hub copy of a session you own. It asks on a terminal first (the Hub copy is removed, the local session stays, sync stops for it, and this cannot be undone); without a terminal it refuses unless `--yes` is given. After the Hub confirms, the local session's sync state records the stop and its queue entry is dropped, so nothing is sent for it again; its history files are not touched. While the session is being uploaded the command refuses with `upload-in-progress` and deletes nothing. A session that is already deleted is reported as such with exit code `0`. `--json` prints `{ schemaVersion, hubSessionId, outcome: "deleted" \| "already-deleted", localSessions: [{ id, stopped }] }`. Exit code `0`, or `1` when refused or declined. |
+
+The `SYNC` column of `list` is the state of the session's copy on the Team Hub:
+blank (never synced), `pending` (history waits to be sent), `synced`, `retrying`
+(a send failed and is tried again), `failing` (it kept failing; still retried,
+more slowly), `blocked` (something on your side or the Hub's must change first)
+or `stopped` (sync of this session ended: it was deleted on the Hub or reached a
+size limit). The column is printed only when at least one listed session has a
+state. A `failing`, `blocked` or `stopped` session has a
+`! sync <state>: <reason>: <last error>` line under its row. In `--json` every
+row carries `sync`: `null`, or `{ state, reason, detail, attempts, at }`.
+
+Session sync has three modes per checkout, set with
+`keryx hub session-sync off|manual|auto`: `off` (the default) records and sends
+nothing, `manual` records which sessions have unsent history and sends only when
+`keryx sessions sync` runs, `auto` also sends in the background after each turn
+and when the shell or the agent server exits. Only interactive sessions are
+sent: a session of an unattended run or of an external agent is refused in every
+mode. The token is read from the environment variable the checkout's Hub binding
+names (`KERYX_HUB_TOKEN` unless `keryx hub connect` was given another name); it
+must be a personal token, and its value is never printed or stored by sync. The
+binding is looked up at the checkout root (the git top level), so run
+`keryx hub connect` there: a connection made only from a subdirectory is not
+used. A running shell also sends history another checkout left queued, but only
+when that checkout is bound to the same Hub address and the same token variable.
+A `keryx shell` run that is not interactive (`--print`, or the line-mode shell
+with input that is not a terminal) and `keryx acp --profile editor` run no sync
+client.
+
+Setting the environment variable `KERYX_SESSION_SYNC=off` turns the background
+sync client off for one process, whatever the checkout's mode: a `keryx shell`
+or `keryx acp` started with it records and sends nothing. `keryx sessions sync`
+is a command you run yourself and is not affected by it.
+
+`list --hub`, `pull`, `share` and `forget` use the checkout's Hub binding (looked
+up at the checkout root) and the token variable it names. Each exits `1` with a
+one-line reason on stderr when the checkout is not connected, its binding cannot
+be read, the token variable is empty (the line names the variable, never its
+value), the Hub refuses the token, or the Hub refuses or does not answer; with
+`--json` the same refusal is also printed on stdout as
+`{ schemaVersion: 1, refusal: { reason, message } }`. An unknown flag is refused
+by name, and a missing argument prints the usage line. Titles, owner and machine
+labels, repositories and paths that come from the Hub are printed with control
+characters escaped.
 
 `session` is accepted as a singular alias. Sessions are per-project — isolated by
 git root, or by absolute cwd outside a repository — so `list` never shows another
@@ -498,7 +549,27 @@ is what the keryx desktop app launches, and is open to any ACP client:
 - **Session updates:** `plan` when the execution plan changes (and on
   `session/load`), `usage_update` after every model call (`used`/`size` per
   ACP, plus `_meta.keryx.call`/`turn`/`session` input and output token
-  totals), and `session_info_update` with the session title.
+  totals), and `session_info_update` with the session title. Three more report
+  Team Hub state: `_keryx/hub_share` (`{ hubShare: { state } }`, the live
+  share is `off`, `connecting`, `shared` or `lost`), `_keryx/hub_share/turn`
+  (`{ phase: "started" | "finished", turnId }` around a turn a Hub message
+  started) and `_keryx/session_sync` (`{ sessionSync: { state, reason?,
+  message? } }`, the state of the session's copy on the Hub).
+- **Team Hub sessions:** the request `_keryx/hub_sessions {cwd}` lists the
+  sessions stored on the Hub for that project (`{ sessions, truncated? }` or
+  `{ unavailable: { reason, message } }`; it reads at most two pages of 100),
+  and `_keryx/hub_session_pull {cwd, hubSessionId,
+  confirmRepositoryMismatch?}` restores one as a new local session
+  (`{ sessionId }`, `{ confirm: { recorded, current } }` or
+  `{ refused: { reason, message } }`). The client may stop either one with the
+  notification `$/cancel_request {requestId}`; the stopped request still
+  answers, with reason `cancelled`. Only these two requests can be stopped this
+  way; a turn is stopped with `session/cancel`. The shapes are in the
+  [desktop client specification](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-desktop-client/specification.md),
+  sections 3.9.5c to 3.9.5e.
+- **Turns from the Hub or Telegram:** a turn started by a message from the
+  Team Hub or from Telegram always runs in `ask`, whatever the session's
+  permission mode.
 - **Discovery:** `initialize` carries `_meta.keryx = {profile, profiles,
   extensions, liveSessions: true, issuePreparation: true, minDesktopVersion,
   terminalResults: true}` in this profile; `_keryx/info` answers
@@ -603,7 +674,7 @@ promised here.
 | `session/prompt` | Runs a real harness turn in that session and streams `session/update` notifications (assistant text, reasoning, tool calls and their results) as the turn runs — not buffered to the end — resolving with the spec's `stopReason` (`end_turn`, `max_tokens`, `max_turn_requests`, or `cancelled`) once it finishes. One turn per session at a time: a second `session/prompt` for a session whose turn is still running is refused with `-32600` and `data.condition: "session-busy"` rather than interleaved into the same transcript. Wait for the first turn's response before prompting again; `session/cancel` shortens that wait but does not end it, because the slot is freed by the cancelled turn itself once it observes the abort — a turn parked in a long tool call frees it a moment later, not instantly. |
 | `session/cancel` | A notification (no reply). Aborts the running turn — the same abort path a local hard-stop uses — and settles any `session/request_permission` the turn had open as a local denial, so a pending ask never leaves the client hanging. The turn's `session/prompt` response resolves `stopReason: "cancelled"`, and no further `session/update` for that turn is sent afterwards. Cancelling an unknown or already-finished session is a harmless no-op. |
 | `session/list` | Lists the project's durable sessions — the same store `keryx sessions` and `keryx shell --resume` read. An omitted `cwd` lists the sessions of the ACP process's own project root (refusing an optional parameter would itself be a conformance break); a provided `cwd` filters to that project. One page per call; there is no pagination (`nextCursor`) today. |
-| `session/load` | Loads a session created anywhere — including one created outside any ACP connection, such as with `keryx shell` — and replays its history as `session/update` notifications **before** responding, as the spec requires. `user`/`assistant` messages become `user_message_chunk`/`agent_message_chunk`; a stored tool call/result pair becomes a `tool_call` + `tool_call_update` sharing one id; `system` messages are dropped (there is no ACP chunk for them). A replayed tool call's status is always reported `completed` — the persisted transcript keeps only the final content, not a separate success/failure marker, so that is the honest approximation available, not a claim that the original call actually succeeded. Loading a session that has a turn in flight is refused the same way `session/prompt` is (`-32600`, `data.condition: "session-busy"`): the load would replace the history the running turn is still writing to. A session whose transcript exists but cannot be read is answered `-32603` with the session id, the transcript's path and the reason in `error.data` — not `resourceNotFound` (the session does exist) and not an empty replay (which would tell the client the conversation had no messages). This is the one error on this wire that names a path on the agent's filesystem; it is the transcript under the data directory the client itself launched the agent with, and it is there because "which file, and why" is what makes the failure fixable. `mcpServers` is handled as for `session/new`, and the list a load carries **replaces** the session's servers: the session is rebound to the set for its new list, a set no session uses any more is stopped, and nothing is started if the load itself is refused. Like `session/new`, the response carries `configOptions` and is followed by one `available_commands_update`. |
+| `session/load` | Loads a session created anywhere — including one created outside any ACP connection, such as with `keryx shell` — and replays its history as `session/update` notifications **before** responding, as the spec requires. `user`/`assistant` messages become `user_message_chunk`/`agent_message_chunk`; a stored tool call/result pair becomes a `tool_call` + `tool_call_update` sharing one id; `system` messages are dropped (there is no ACP chunk for them), except a system line that came with a session restored from the Team Hub: it replays as a `user_message_chunk` whose text starts with a fixed header saying it was restored, with `_meta.keryx.parentTurn`. The note that says where a restored session came from is not replayed. A replayed tool call's status is always reported `completed` — the persisted transcript keeps only the final content, not a separate success/failure marker, so that is the honest approximation available, not a claim that the original call actually succeeded. Loading a session that has a turn in flight is refused the same way `session/prompt` is (`-32600`, `data.condition: "session-busy"`): the load would replace the history the running turn is still writing to. A session whose transcript exists but cannot be read is answered `-32603` with the session id, the transcript's path and the reason in `error.data` — not `resourceNotFound` (the session does exist) and not an empty replay (which would tell the client the conversation had no messages). This is the one error on this wire that names a path on the agent's filesystem; it is the transcript under the data directory the client itself launched the agent with, and it is there because "which file, and why" is what makes the failure fixable. `mcpServers` is handled as for `session/new`, and the list a load carries **replaces** the session's servers: the session is rebound to the set for its new list, a set no session uses any more is stopped, and nothing is started if the load itself is refused. Like `session/new`, the response carries `configOptions` and is followed by one `available_commands_update`. |
 
 ### Tools a session offers
 
@@ -1012,7 +1083,16 @@ Refusals print a named message, exit non-zero and write nothing:
   live shell to the chosen session. Sessions written by `keryx agents external
   run` appear there too. They are marked `acp:<agent>` in the row's description,
   and typing `acp` in the filter finds them. `keryx shell -c` never continues
-  one: it continues the newest session of the shell's own kind.
+  one: it continues the newest session of the shell's own kind. Both pickers
+  (and `/resume` in the TUI) end with a group **From Hub**: the sessions stored on
+  the Team Hub that you may read, when the checkout is connected to one. Choosing
+  a row restores it as a new local session and switches to it. The picker asks
+  the Hub for one page of 50 sessions and says when the Hub holds more
+  (`keryx sessions list --hub` lists all). The TUI opens at once and takes the
+  Hub's rows in when they arrive. The readline shell has `/sessions` in agent
+  mode only, as a numbered list of up to 20 local and up to 20 Hub rows; a line
+  that is not a number cancels it. See the
+  [session sync guide](guides/team-hub-session-sync.md#the-picker).
 - **Governance** (TUI sidebar, Ops card, Governance tab; always present). The row shows one of
   five states:
   - `no report — click to run`: there is no stored report.
@@ -1486,6 +1566,10 @@ MiniMax's `reasoning_split`.
 provider's own past reasoning: `"none"` (default), `"deepseek"` (echoes an
 owned `reasoning_content` field back for a tool-using round), or
 `"minimax"` (an owned `raw_content` replay item replaces `content`).
+`"deepseek"` also marks the provider as one that refuses a tool history
+without replay data: a session restored from the Team Hub carries no replay
+data, so its earlier tool rounds are sent to such a provider as plain text
+(see [Session sync](guides/team-hub-session-sync.md#what-comes-with-it-and-what-does-not)).
 
 Two worked examples, alongside the inline-tags one above:
 
@@ -2231,9 +2315,9 @@ raw token from older shells is still accepted by `serve`.
 
 | Route | Description |
 |---|---|
-| `POST /v1/remote/register` | A shell asks for a topic for its session. Idempotent per session. |
+| `POST /v1/remote/register` | A shell asks for a topic for its session. Idempotent per session. The body may carry `hubLink`: the session's address in the Team Hub session library, `null` for none, absent to say nothing. `serve` keeps only an address of exactly the library shape and writes it into the topic's status notes as **Open on the Hub**, followed by the host. |
 | `POST /v1/remote/deregister` | The shell stops remote control; the topic gets a closing note and is archived (closed, still readable), not deleted. |
-| `POST /v1/remote/heartbeat` | Keeps the session alive; a heartbeat from an unregistered session is refused with a reason. |
+| `POST /v1/remote/heartbeat` | Keeps the session alive; a heartbeat from an unregistered session is refused with a reason. It carries `hubLink` as `register` does; a heartbeat that states a new link makes `serve` post one note "Session history on the Hub: …" in the topic. |
 | `POST /v1/remote/reply` | Text for the topic. Replies over 4096 characters are split. |
 | `POST /v1/remote/approval` | Raises an approval question in the topic, with Allow and Deny buttons. |
 | `POST /v1/remote/approval-ack` | The shell says what it did with the answer to an approval (`{sessionId, approvalId, applied?}`). `serve` waits 5 seconds (`approvalAckMs`) after a button press: an ack in time edits the message to "Allowed by ..." or "Denied by ..." when `applied` is true, to "Not applied ..." when it is false (the shell had no question waiting for that id), and none leaves it saying the answer was sent to the shell, **not confirmed**. An ack without `applied` (a shell older than the field) means received only and is treated as applied, so an older shell over-reports Allowed; the ack names its session in the body and is authorised by the shared shell token, like the other shell routes; a non-boolean `applied` is a `400`. An ack that arrives later is accepted and changes nothing; an unknown id, or one of another session, is a `404`. |
@@ -8302,6 +8386,7 @@ Team Hub prototype for canonical project context, immutable code snapshots and h
 ```bash
 keryx hub serve
 keryx hub status
+keryx hub session-sync [off|manual|auto]
 keryx hub update [version] [--check|--dry-run] [--install-dir path] [--yes]
 keryx hub mcp --url https://hub.example.com/mcp [--token-env NAME]
 keryx hub connect --url http://127.0.0.1:7331 --project <id> [--token-env NAME]
@@ -8314,13 +8399,15 @@ keryx hub fetch --delivery <id> [--token-env NAME]
 
 `serve` uses the `KERYX_HUB_*` server environment. Client credentials use `KERYX_HUB_TOKEN` or the named environment variable; they are never saved in the checkout. `connect` explicitly binds each checkout with a distinct identity and records the authoritative binding in permission-restricted user configuration outside the repository. HTTPS is required for non-loopback URLs.
 
-`status` reads only this checkout's authoritative local binding and prints `url`, `projectId` and `checkoutId`. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+`status` reads only this checkout's authoritative local binding and prints one JSON document with `url`, `projectId` and `checkoutId` and a `syncedHistory` sentence stating that synced session history is private to its author by default, that a session shared with the project can be read by everyone with access to the project (agents and shared tokens included), that it is stored on the Hub without application-level encryption and that whoever runs the Hub can read all of it. The sentence is the same whatever the session sync mode. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+
+`session-sync` shows or sets whether this checkout's interactive sessions sync to the Hub: `off` (the default), `manual` (history is sent only on command) or `auto` (after every completed turn). Without an argument it prints the current mode; with a mode it stores it in the checkout's Hub binding (both copies) and prints it. A binding value that is not exactly `manual` or `auto` counts as `off`. Re-connecting the checkout to the same Hub and project keeps the mode, and a checkout that is not connected refuses the change. For `manual` and `auto` the command also states that synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator, and that it needs a personal token in the environment variable the binding names. The command needs no network and no token, and `status` output does not depend on the mode.
 
 `update` operates on a release-installed Hub on this computer, outside the checkout. Run it on the Hub server, for example through an existing SSH session. The default installation is `~/keryx-team-hub`; choose another with `--install-dir`. An omitted version means the latest stable published release; explicit stable versions accept an optional `v` prefix. `--check` reports release availability and `--dry-run` validates/previews without changing the installation, data or services. Normal update delegates to the installation-owned `hubctl` with its lock, artifact verification, consistent backup, copied-data trial and health checks. It inherits the terminal so the tool can request confirmation; `--yes` is the explicit noninteractive confirmation and cannot be combined with check/dry-run. CI builds the image; the server does not pull source or rebuild a checkout. A legacy source-build installation is refused until migrated. The tool and installation directories must be owned by root or the invoking Unix user and must not be writable by other users; root does not implicitly trust another account's executable. No project binding, Hub bearer or MCP privilege authorizes an update; the operator needs local installation/Docker access. The installed tool's failure status is preserved. Use `keryx hub update --help` for the complete syntax.
 
 `mcp` is a local stdio bridge to the shared Hub MCP endpoint. It needs no checkout or local binding. The agent key comes from `KERYX_HUB_TOKEN` or `--token-env NAME`; optional Cloudflare Service Auth uses both `KERYX_CF_ACCESS_CLIENT_ID` and `KERYX_CF_ACCESS_CLIENT_SECRET`. Credentials are never accepted as raw flags. Remote URLs require HTTPS; loopback HTTP is allowed for local testing. Redirects are refused, stdout contains only MCP messages, and network failures do not automatically retry writes. See [Hub MCP clients](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-mcp/clients.md) for configuration and compatibility limits.
 
-`import` reads bounded OpenSpec/wiki Markdown without executing OpenSpec, and batches larger imports; imported content does not grant approval. `sync` refreshes shared project context under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup.
+`import` reads bounded Markdown without executing OpenSpec and batches larger imports; imported content does not grant approval. It uploads six document kinds from fixed checkout roots: `spec` (`openspec/specs`, `openspec/changes`), `decision` (`.metaproject/wiki/decisions`), `wiki` (the rest of `.metaproject/wiki`), `memory` (`.metaproject/memory`), `rule` (`.metaproject/rules` and `.metaproject/skills/project-rules`, `.md` and `.mdc`) and `skill` (the rest of `.metaproject/skills`, and `.metaproject/project-skills`). Generated and machine-local data under `.metaproject/data`, flow state, configuration JSON and non-Markdown skill files are not uploaded, so a skill arrives as its Markdown instructions only. A document's kind is fixed at its first import. Before upload every document is scanned for secrets on this computer: a document with a secret finding, or one whose scan fails, is withheld, listed under `withheld` in the JSON result (path, kind, reason, policy ids — never the matched value) and on standard error, while the other documents are imported and the exit code stays 0. The secrets policy is on for this scan whatever the project's security configuration says; the entropy detector follows the project's configuration. The scan covers `keryx hub import` only: documents sent through the Hub web import form or directly to the Hub API are not scanned. A symlink is never followed: one at a path no kind would import is skipped, while a symlink at an importable path or any symlinked directory stops the import with an error naming the path. Update the Hub before any client; a Hub on the previous build refuses the new kinds with `invalid-kind` and nothing is stored. `sync` refreshes shared project context of every kind under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup. Synced rules and skills stay in that cache; nothing installs them into the checkout's `.metaproject`.
 
 `submit` sends tracked regular file bytes/modes and subsequent updates/deletions. Symlinks, submodules and unsafe/over-quota snapshots are refused. `pull` previews selected or named revision changes; `--apply` requires safe local state, refuses staged/local/untracked collisions and active Git operations, and records original bytes in a recovery checkpoint before writes. HEAD/index remain unchanged. An unchanged previously applied Hub snapshot can receive another selected revision; subsequent local edits are refused.
 
@@ -8332,7 +8419,7 @@ An older globally installed CLI may not have `hub`; use the prototype source/rel
 bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts --help
 ```
 
-The standalone context client has no `update` or `machine` subcommands; use the full Keryx CLI on the appropriate host. Machine commands are described next.
+The standalone context client has no `update`, `machine` or `import` subcommands; use the full Keryx CLI on the appropriate host. `import` is refused there because the secret scan it requires is part of the full installation. Machine commands are described next.
 
 ### hub machine
 

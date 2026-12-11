@@ -497,6 +497,10 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
           "_keryx/delegate_result",
           "_keryx/delegate_exited",
           "_keryx/delegate_terminal",
+          "_keryx/hub_share",
+          "_keryx/session_sync",
+          "_keryx/hub_sessions",
+          "_keryx/hub_session_pull",
           "_keryx/routing/get",
           "_keryx/routing/set",
           "_keryx/voice_recap",
@@ -543,6 +547,68 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
       expect(c.messages()).toEqual([]);
     } finally {
       await c.kill();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("flow 534 AC10 — the Hub session requests are served by the shell profile and by no other", () => {
+  const HUB_REQUESTS = ["_keryx/hub_sessions", "_keryx/hub_session_pull"] as const;
+  const hubSessionId = "00000000-0000-4000-8000-000000000000";
+
+  test("shell profile: the dispatcher reaches both handlers, which answer for a checkout that is not connected and refuse a bad shape as invalid params", async () => {
+    const h = shellHarness();
+    try {
+      const init = await h.initialize();
+      const advertised = (init.result?.["_meta"] as { keryx: { extensions: string[] } }).keryx.extensions;
+      for (const method of HUB_REQUESTS) expect(advertised).toContain(method);
+
+      // The harness's project directory was made a moment ago: nothing ever connected it to a Hub.
+      const listId = h.request("_keryx/hub_sessions", { cwd: h.projectDir });
+      const list = await h.waitFor((f) => f.id === listId);
+      expect(list.error).toBeUndefined();
+      expect(list.result).toEqual({ unavailable: { reason: "not-connected", message: expect.stringContaining("not connected to a Team Hub") } });
+
+      const pullId = h.request("_keryx/hub_session_pull", { cwd: h.projectDir, hubSessionId });
+      const pull = await h.waitFor((f) => f.id === pullId);
+      expect(pull.error).toBeUndefined();
+      expect(pull.result).toEqual({ refused: { reason: "not-connected", message: expect.stringContaining("not connected to a Team Hub") } });
+
+      const badList = h.request("_keryx/hub_sessions", { cwd: "not/absolute" });
+      expect((await h.waitFor((f) => f.id === badList)).error?.code).toBe(-32602);
+      const badPull = h.request("_keryx/hub_session_pull", { cwd: h.projectDir });
+      expect((await h.waitFor((f) => f.id === badPull)).error?.code).toBe(-32602);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("shell profile: neither request is served before initialize", async () => {
+    const h = shellHarness();
+    try {
+      for (const method of HUB_REQUESTS) {
+        const id = h.request(method, { cwd: h.projectDir, hubSessionId });
+        const reply = await h.waitFor((f) => f.id === id);
+        expect(reply.result).toBeUndefined();
+        expect(reply.error?.code).toBe(-32600);
+      }
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("editor profile: neither is advertised and both answer method-not-found", async () => {
+    const h = shellHarness({ profile: "editor" });
+    try {
+      const init = await h.initialize();
+      expect(JSON.stringify(init.result)).not.toContain("hub_session");
+      for (const method of HUB_REQUESTS) {
+        const id = h.request(method, { cwd: h.projectDir, hubSessionId });
+        const reply = await h.waitFor((f) => f.id === id);
+        expect(reply.result).toBeUndefined();
+        expect(reply.error?.code).toBe(-32601);
+      }
+    } finally {
+      await h.end();
     }
   }, TIMEOUT_MS);
 });

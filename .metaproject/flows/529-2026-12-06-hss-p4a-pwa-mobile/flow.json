@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "529",
+  "slug": "hss-p4a-pwa-mobile",
+  "title": "Hub session sync P4a: installable Hub web app and mobile layouts for live remote sessions",
+  "status": "in-progress",
+  "createdAt": "2026-12-06T23:32:13.793Z",
+  "updatedAt": "2026-12-07T01:11:19.021Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:5b4e42768a8c0afe4cbc716edd3556796907d58e72608467a710123a867782c8",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "docs/hub-session-sync",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5, T6 and T7, which split the implementation by slice"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests are written inside T5, T6 and T7 with the code they prove; verification tasks are T8 and T9"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Static install assets: manifest, icons, service worker, build embedding, static route, registration, unit tests (AC1 AC2 AC3 AC8 AC9)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T23:37:30.170Z",
+            "outcome": "started",
+            "detail": "529-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Data access statement in the workspace chrome, EN and RU, component tests (AC6)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T23:37:30.512Z",
+            "outcome": "started",
+            "detail": "529-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Mobile layouts of the live remote-session views and the 375 px browser test with installability and cache checks (AC4 AC5)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5",
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T23:45:36.949Z",
+            "outcome": "started",
+            "detail": "529-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Mutation check of the service worker criteria (AC2 AC3)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Desktop regression: check:hub-web and desktop browser journeys against the baseline (AC7)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-06T23:32:13.793Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-06T23:35:42.087Z",
+      "event": "task-added",
+      "detail": "T5: Static install assets: manifest, icons, service worker, build embedding, static route, registration, unit tests (AC1 AC2 AC3 AC8 AC9)"
+    },
+    {
+      "at": "2026-12-06T23:35:42.398Z",
+      "event": "task-added",
+      "detail": "T6: Data access statement in the workspace chrome, EN and RU, component tests (AC6)"
+    },
+    {
+      "at": "2026-12-06T23:35:42.728Z",
+      "event": "task-added",
+      "detail": "T7: Mobile layouts of the live remote-session views and the 375 px browser test with installability and cache checks (AC4 AC5)"
+    },
+    {
+      "at": "2026-12-06T23:35:43.057Z",
+      "event": "task-added",
+      "detail": "T8: Mutation check of the service worker criteria (AC2 AC3)"
+    },
+    {
+      "at": "2026-12-06T23:35:43.363Z",
+      "event": "task-added",
+      "detail": "T9: Desktop regression: check:hub-web and desktop browser journeys against the baseline (AC7)"
+    },
+    {
+      "at": "2026-12-06T23:35:43.691Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-06T23:35:44.024Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-06T23:36:07.493Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-06T23:36:07.837Z",
+      "event": "frozen",
+      "detail": "9 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-06T23:36:08.182Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-06T23:37:30.170Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 529-T5"
+    },
+    {
+      "at": "2026-12-06T23:37:30.512Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 529-T6"
+    },
+    {
+      "at": "2026-12-06T23:41:54.219Z",
+      "event": "task-done",
+      "detail": "T6: Data access statement in the workspace chrome, EN and RU, component tests (AC6)"
+    },
+    {
+      "at": "2026-12-06T23:44:52.863Z",
+      "event": "task-done",
+      "detail": "T5: Static install assets: manifest, icons, service worker, build embedding, static route, registration, unit tests (AC1 AC2 AC3 AC8 AC9)"
+    },
+    {
+      "at": "2026-12-06T23:45:36.949Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 529-T7"
+    },
+    {
+      "at": "2026-12-07T00:12:57.110Z",
+      "event": "task-done",
+      "detail": "T7: Mobile layouts of the live remote-session views and the 375 px browser test with installability and cache checks (AC4 AC5)"
+    },
+    {
+      "at": "2026-12-07T00:13:49.876Z",
+      "event": "task-done",
+      "detail": "T8: Mutation check of the service worker criteria (AC2 AC3)"
+    },
+    {
+      "at": "2026-12-07T01:11:19.021Z",
+      "event": "task-done",
+      "detail": "T9: Desktop regression: check:hub-web and desktop browser journeys against the baseline (AC7)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/hub/web.sso.test.ts src/hub/web-pwa.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/hub/web-pwa.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/hub/web-pwa.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun run --cwd apps/hub-web test"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun run check:hub-web && KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-desktop"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun run --cwd apps/hub-web test"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun scripts/build-hub-web.ts --check && bun test scripts/build-hub-web.test.ts scripts/package-team-hub.test.ts"
+    }
+  }
+}

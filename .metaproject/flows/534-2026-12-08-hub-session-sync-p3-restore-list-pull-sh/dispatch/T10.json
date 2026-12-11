@@ -1,0 +1,92 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T10",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Origin note: pending record, first-turn note in the shells and the agent server",
+    "description": "Specification 5.4.4 and AC-10: the first turn after a restore carries one note stating the origin machine label, the original project path, the current project path, and the recorded versus current repository, branch, commit and uncommitted-changes flag; specification 5.5: the note says when the history was simplified. The design is fixed in plan.md section 'Origin note'. What exists: task T6 writes `SessionSummary.restoredFrom` with `notePending: true`, `originMachineLabel`, `originProjectPath`, the recorded `git`, `withheldOutputs` and an optional `repositoryMismatch`; src/session/store.ts exports `readSessionRestoredFrom(sessionDir)` and `clearRestoreNotePending(sessionDir)`; src/session/sync/restore.ts exports `compareRepository(recorded, current)`; task T8 added `ProviderDescription.requiresToolReplay` (read from `provider.describe()`) and converts restored tool rounds to text for such a provider at request time. Finish line: (1) src/session/sync/restore-note.ts exports a pure `buildRestoreOriginNote({ restoredFrom, currentProjectPath, comparison, requiresToolReplay })` returning the note text, and `takeRestoreOriginNote({ sessionDir, cwd, requiresToolReplay, collectGitState })` which returns `undefined` for a session that was not restored or whose note is not pending, and otherwise collects the CURRENT git state of the checkout, builds the note, clears the pending flag BEFORE returning (a crash between the two loses the note and never repeats it) and returns the note as a ready history line `{ role: \"user\", content, provenance: \"harness\", injected: true }`. The text names: that this conversation was restored from the Team Hub and continued on another machine or checkout; the origin machine label; the original project path; the current project path; for repository, branch, commit and uncommitted changes the recorded and the current value, and a plain statement when the repository differs (and that the person confirmed the mismatch, with the time, when recorded) or when the recorded repository is unknown; that file paths, working-copy state and tool outputs mentioned in the earlier conversation describe the origin machine and may not hold here; how many tool outputs were withheld (only when more than zero) and that their full text stayed on the origin machine; that reasoning of earlier turns was not carried over; and, only when `requiresToolReplay` is true, that the earlier tool rounds are given as plain-text records. Values that come from the Hub (machine label, paths, remote, branch) are data: bound their length, strip control characters, and place them so they cannot be read as instructions (state them as quoted values); test this with a hostile machine label. `collectGitState` failing or returning nothing yields a note that says the current repository state is unknown; it never throws into the turn. (2) The note is added to the history exactly once, before the person's message of the first turn after the restore, at each turn entry point that runs an interactive session: the readline shell (src/commands/shell.ts), the full-screen shell (src/tui/tui-shell.ts) and the agent server (src/acp/server.ts). Find the narrowest shared place: if `runAgentTurn` in src/commands/agent.ts (signature at about line 2451) knows the session directory and the provider and is the one function all three call, put ONE call there and none in the three surfaces; otherwise one call per surface. The agent server already has `appendInjectedNotes` (src/acp/server.ts about 2468) which pushes harness lines and persists; reuse the project's existing form of a harness line (how the control nonce envelope `harnessEnvelopePrefix` is applied to harness-injected user lines in src/commands/agent.ts about 1692-1714 and 3060 — follow what the existing injected notes do so the model treats the note as coming from the shell, and say what you did). Unattended and external-agent runs do not restore sessions; do not add the note path to them unless the shared function makes it unavoidable, and then it must be a no-op for a session without `restoredFrom`. (3) The note line is part of the history from then on (it is persisted with the turn like any injected harness line); it is NOT counted as an operator turn (see `injected` in src/harness/provider/types.ts and `isOperatorMessage` in src/session/compact.ts) and does not become the session title. (4) Tests first and seen red, in src/session/sync/restore-note.test.ts: restore a session from the real in-process Hub (helpers of restore-integration.test.ts) into a second checkout with a different path and a git repository whose state differs from the recorded one; assert the restored context has no note before the first turn; `takeRestoreOriginNote` returns one line with every item AC3 lists (assert each value: the machine label, both paths, recorded and current remote, branch, commit, both uncommitted-changes flags, the withheld count, and the plain-text sentence present exactly when `requiresToolReplay` is true); a second call returns `undefined`; after the session is closed and opened again through the store (`openSession`/`loadContext`) it still returns `undefined`; a session created normally returns `undefined` and its summary is not written; the flag is cleared on disk before the function returns (make `collectGitState` observe the summary); a failing `collectGitState` still yields a note. Then a behaviour test of the wiring: drive one real turn through the narrowest function you wired (the agent-turn test helpers in src/commands/agent.test-helpers.ts and the scripted providers of src/commands/agent.test.ts; task T8's src/commands/agent.restored-history.test.ts, if it exists, shows how) on a restored session and assert the request the scripted provider received has the note immediately before the person's message, exactly once, and a second turn adds none; and that with a provider whose description has `requiresToolReplay` the note carries the plain-text sentence. If a surface's call site cannot be reached by a behaviour test without driving a whole shell, say so plainly per surface instead of writing a source-text test.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC3: (spec AC-10, AC-9) The first turn after a restore carries exactly one origin note, placed before the person's message, that names the origin machine label, the original project path, the current project path, and the recorded and the current repository, branch, commit and uncommitted-changes flag, states how many tool outputs were withheld, and states that earlier tool rounds are given as plain text when the provider requires replay data; the note is absent from the restored context before that turn, is not added on a later turn or after the session is closed and opened again, and a session that was not restored gets no note. [verify: exec `bun test src/session/sync/restore-note.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T10.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "docs/requirements/hub-session-sync/specification.md",
+    "src/session/store.ts",
+    "src/session/sync/restore.ts",
+    "src/session/sync/restore-integration.test.ts",
+    "src/session/sync/git-state.ts",
+    "src/harness/provider/types.ts",
+    "src/session/compact.ts",
+    "src/commands/agent.test-helpers.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T10.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/session/sync/restore-note.ts (new), src/session/sync/restore-note.test.ts (new), src/session/sync/index.ts, and the call site(s): src/commands/agent.ts (one call in or beside `runAgentTurn`) OR one call each in src/commands/shell.ts, src/tui/tui-shell.ts and src/acp/server.ts; a new behaviour test file for the wiring under src/commands or src/acp. Keep every god-file edit to a call and its import.",
+    "Targeted tests: bun test src/session/sync/restore-note.test.ts src/session/sync/restore-integration.test.ts src/commands/agent.restored-history.test.ts src/shell-source-audits.test.ts src/lib/import-policy.live.test.ts plus the new wiring test file",
+    "src/commands/agent.ts, src/commands/shell.ts, src/tui/tui-shell.ts and src/acp/server.ts are very large: read only the regions you need with offset and limit, found through `keryx ctx rg`.",
+    "After editing src/tui/tui-shell.ts or src/commands/agent-commands.ts the native command coverage inventory is stale: do NOT regenerate it (a later task does); report that you touched the file.",
+    "No other worker is editing these files while you run."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T07:27:55.001Z",
+    "created_by": "flow-orchestrator"
+  }
+}

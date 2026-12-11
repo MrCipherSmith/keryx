@@ -6,6 +6,7 @@ import {
   childPermission,
   criteriaRows,
   formatCost,
+  isChildPermissionParams,
   isMessageableChild,
   isStoppedChild,
   liveLogStart,
@@ -21,7 +22,7 @@ import {
   stopOutcome,
 } from "./children";
 import { BRIEF, CHILD_PERMISSION, childLog, childRecord, childUpserts, envelope, fakeChildServer, refusal, REPORT, stoppedUpsert, wake } from "./childChannel.fixture";
-import { initialState, reducer, sessionMarks, type Action, type WindowState } from "./reducer";
+import { initialState, pendingQueueSend, reducer, sessionMarks, type Action, type WindowState } from "./reducer";
 
 const fold = (...events: unknown[]) => events.reduce<readonly Subagent[]>((l, e) => applySubagentEvent(l, e), []);
 
@@ -175,6 +176,13 @@ test("a child's permission request names the child; any other request does not",
   expect(childPermission({ toolCall: { toolCallId: "t", rawInput: { child: " " } } })).toBeNull();
 });
 
+test("a tool call whose model-chosen rawInput carries `child` is not a child's request", () => {
+  const spoof = { toolCall: { toolCallId: "t", rawInput: { child: "claude-1", agent: "claude-cli", request: { command: "ls" } } } };
+  expect(childPermission(spoof)).toBeNull();
+  expect(isChildPermissionParams({ sessionId: "s1", ...spoof })).toBe(false);
+  expect(isChildPermissionParams(CHILD_PERMISSION)).toBe(true);
+});
+
 describe("_keryx/child_wake (§6.3)", () => {
   const run = (s: WindowState, ...a: Action[]) => a.reduce(reducer, s);
   const one = run({ ...initialState, phase: "ready" }, { t: "created", sessionId: "s1", show: true });
@@ -197,6 +205,24 @@ describe("_keryx/child_wake (§6.3)", () => {
   test("a turn of this client also ends the mark", () => {
     const s = run(one, w(wake(true, 1)), { t: "busy", sessionId: "s1", busy: true }, { t: "busy", sessionId: "s1", busy: false });
     expect(s.convs.s1!.childWake).toBeNull();
+  });
+
+  test("a wake turn is a running turn: a queued prompt waits, and a refused send does not clear the mark", () => {
+    let s = run(one, w(wake(true, 1)), { t: "queueAdd", sessionId: "s1", text: "next" });
+    expect(pendingQueueSend(s.convs.s1!, false)).toBeNull();
+    s = run(s, { t: "busy", sessionId: "s1", busy: true }, { t: "busy", sessionId: "s1", busy: false });
+    // the send keryx refused as busy ended; the wake turn still runs until its `finished`
+    s = run(one, w(wake(true, 1)), { t: "queueAdd", sessionId: "s1", text: "next" });
+    expect(sessionMarks(s, new Map()).s1!.busy).toBe(true);
+    s = run(s, w({ ...wake(false, 0), finished: true }));
+    expect(pendingQueueSend(s.convs.s1!, false)?.text).toBe("next");
+  });
+
+  test("a refused send's busy round trip leaves the wake mark on", () => {
+    // childWake is cleared only when a client turn starts: here the `busy:false` that ends a refused send keeps it.
+    const s = run(one, { t: "busy", sessionId: "s1", busy: true }, w(wake(true, 1)), { t: "busy", sessionId: "s1", busy: false });
+    expect(s.convs.s1!.childWake).not.toBeNull();
+    expect(sessionMarks(s, new Map()).s1!.busy).toBe(true);
   });
 
   test("at the cap: no busy mark, a notice that the messages wait", () => {

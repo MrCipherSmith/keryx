@@ -25,6 +25,19 @@ describe('HTTP boundary and private state', () => {
   for(const [status,code] of [[401,'unauthorized'],[403,'access-denied'],[403,'human-required']] as const){vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({error:{code,message:'No'}},{status}));await expect(getJson('/projects')).rejects.toBeInstanceOf(ApiError);}
   expect(lost).toHaveBeenCalledTimes(2);
  });
+ test('a refused reply keeps its error object next to the code and the message',async()=>{
+  const tombstone={id:'s1',deleted:true};
+  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({error:{code:'session-deleted',message:'Gone',tombstone}},{status:410}));
+  const error=await getJson('/projects').catch((caught:unknown)=>caught);
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({status:410,code:'session-deleted',message:'Gone',detail:{tombstone}});
+ });
+ test('a refused reply without an error object leaves the detail empty and old constructor calls work',async()=>{
+  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({nope:true},{status:400}));
+  const error=await getJson('/projects').catch((caught:unknown)=>caught);
+  expect(error).toMatchObject({status:400,code:'request-failed'});expect((error as ApiError).detail).toBeUndefined();
+  expect(new ApiError(404,'not-found','No').detail).toBeUndefined();
+ });
  test('expired Access HTML is not parsed or rendered as content',async()=>{
   vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response('<script>evil</script>',{status:401,headers:{'Content-Type':'text/html'}}));
   await expect(getJson('/projects')).rejects.toMatchObject({status:401});
@@ -41,6 +54,14 @@ describe('HTTP boundary and private state', () => {
   for(let index=0;index<100;index++)await expect(postJson('/projects',{name:String(index)})).rejects.toMatchObject({code:'network-error'});
   await expect(postJson('/projects',{name:'over capacity'})).rejects.toMatchObject({code:'pending-operation-limit'});expect(mocked).toHaveBeenCalledTimes(100);
   await expect(postJson('/projects',{name:'0'})).rejects.toMatchObject({code:'network-error'});expect(keys.at(-1)).toBe(keys[0]);
+ });
+ test('an untracked report takes no place among the unresolved operations and never reuses a key',async()=>{
+  const keys:string[]=[];vi.spyOn(globalThis,'fetch').mockImplementation(async(_url,init)=>{keys.push(new Headers(init?.headers).get('Idempotency-Key')!);throw new TypeError('offline');});
+  for(let index=0;index<101;index++)await expect(postJson('/push/presence',{id:String(index)},{untracked:true})).rejects.toMatchObject({code:'network-error'});
+  await expect(postJson('/push/presence',{id:'0'},{untracked:true})).rejects.toMatchObject({code:'network-error'});
+  expect(keys.every(key=>key.length>0)).toBe(true);expect(new Set(keys).size).toBe(keys.length);
+  // The places are all still free for a person's own action.
+  await expect(postJson('/projects',{name:'own action'})).rejects.toMatchObject({code:'network-error'});
  });
  test('private drafts clear centrally' ,()=>{useDraftStore.getState().put('p1',{text:'private',version:1});expect(useDraftStore.getState().drafts.p1).toBeDefined();useDraftStore.getState().clearAll();expect(useDraftStore.getState().drafts).toEqual({});});
 });

@@ -1,0 +1,311 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "526",
+  "slug": "hss-p2a-client-groundwork",
+  "title": "Hub session sync P2a: client groundwork (turn signal, upload serializer, prefix digest, sync state)",
+  "status": "implemented",
+  "createdAt": "2026-12-06T22:01:30.077Z",
+  "updatedAt": "2026-12-06T23:00:31.675Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:8c52d3bd3e5624d8a0324235aea457267604f90d2210ec01ce92905d85eaaf1a",
+  "acConfirmed": {},
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1383"
+  },
+  "baseBranch": "docs/hub-session-sync",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:03:25.032Z",
+            "outcome": "started",
+            "detail": "526-T2"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests are written inside each implement task"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T5",
+      "title": "Canonical line form, prefix digest, upload serializer, git state, fixture builder",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:03:25.367Z",
+            "outcome": "started",
+            "detail": "526-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Per-session sync state file and installation identifier",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:03:25.696Z",
+            "outcome": "started",
+            "detail": "526-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Typecheck, targeted tests, shell source audit, native coverage inventory",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Review round 1 fixes: serializer path scrub, slate frames, emit ordering",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:36:47.273Z",
+            "outcome": "started",
+            "detail": "526-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-06T22:01:30.077Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-06T22:03:11.365Z",
+      "event": "task-added",
+      "detail": "T5: Canonical line form, prefix digest, upload serializer, git state, fixture builder"
+    },
+    {
+      "at": "2026-12-06T22:03:11.697Z",
+      "event": "task-added",
+      "detail": "T6: Per-session sync state file and installation identifier"
+    },
+    {
+      "at": "2026-12-06T22:03:12.063Z",
+      "event": "task-added",
+      "detail": "T7: Typecheck, targeted tests, shell source audit, native coverage inventory"
+    },
+    {
+      "at": "2026-12-06T22:03:12.724Z",
+      "event": "frozen",
+      "detail": "8 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-06T22:03:13.079Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-06T22:03:13.421Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-06T22:03:13.750Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-06T22:03:25.032Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1) — 526-T2"
+    },
+    {
+      "at": "2026-12-06T22:03:25.367Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 526-T5"
+    },
+    {
+      "at": "2026-12-06T22:03:25.696Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 526-T6"
+    },
+    {
+      "at": "2026-12-06T22:08:36.224Z",
+      "event": "task-done",
+      "detail": "T6: Per-session sync state file and installation identifier"
+    },
+    {
+      "at": "2026-12-06T22:15:58.180Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-06T22:22:26.510Z",
+      "event": "task-done",
+      "detail": "T5: Canonical line form, prefix digest, upload serializer, git state, fixture builder"
+    },
+    {
+      "at": "2026-12-06T22:29:33.402Z",
+      "event": "task-done",
+      "detail": "T7: Typecheck, targeted tests, shell source audit, native coverage inventory"
+    },
+    {
+      "at": "2026-12-06T22:36:46.979Z",
+      "event": "task-added",
+      "detail": "T8: Review round 1 fixes: serializer path scrub, slate frames, emit ordering"
+    },
+    {
+      "at": "2026-12-06T22:36:47.273Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 526-T8"
+    },
+    {
+      "at": "2026-12-06T22:53:56.802Z",
+      "event": "task-done",
+      "detail": "T8: Review round 1 fixes: serializer path scrub, slate frames, emit ordering"
+    },
+    {
+      "at": "2026-12-06T23:00:31.345Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1383 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-06T23:00:31.675Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/signal.test.ts src/session/sync/emit-points.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/signal.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/signal.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/upload-serializer.test.ts src/session/sync/git-state.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/upload-serializer.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/canonical.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/session/sync/state.test.ts"
+    },
+    "AC8": {
+      "kind": "invariant",
+      "check": "git diff --name-only origin/docs/hub-session-sync...HEAD -- src/hub | wc -l"
+    }
+  }
+}

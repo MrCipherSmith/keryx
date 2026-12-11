@@ -427,6 +427,9 @@ What is in it today:
   `/resume`, `/sessions`, `/status`, `/flows`, `/compact`, `/new`, and
   `keryx sessions list|fork|export` — `fork` branches a conversation into a new
   session that keeps its ancestry, without editing a transcript by hand.
+  `keryx sessions sync|list --hub|pull|share|forget` copy sessions to a Team Hub
+  and restore them on another machine
+  ([session sync guide](docs/docs/guides/team-hub-session-sync.md)).
   `/status` is the session inspector (identity, context window and limits when
   the provider reported them); there is no `/session-info` or `/info`.
 - **`/rewind`: undo a turn.** Before the first mutating tool call of a turn,

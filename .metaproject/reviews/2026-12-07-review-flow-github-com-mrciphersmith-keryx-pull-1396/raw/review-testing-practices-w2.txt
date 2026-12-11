@@ -1,0 +1,72 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-testing-practices",
+  "status": "DONE_WITH_CONCERNS",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "quote": "const sessionSync = startSessionSyncSender({\n    ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),\n    onOutcome: sessionSyncOutcomeObserver(parsed.dataDir),\n  });",
+      "problem": "The ACP process wiring is pinned by no test: the sender start with dataDir and the observer, and the finally-block `await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS); sessionSync.stop();`. The shell got a `startSessionSync` seam and shell-session-sync.test.ts that fails when a flush is dropped; acpCommand has no such seam and no test (the only test file mentioning sync under src/acp, found with `keryx ctx rg` over src/commands/acp.test.ts and src/acp, is session-sync-status.test.ts, which drives runAcpServer and never starts a sender).",
+      "why_it_matters": "The desktop client runs through `keryx acp --profile shell`; deleting the flush, the stop, or the onOutcome wiring leaves every suite green, and the exit flush is exactly the gate the shell tests pin for the other surface.",
+      "suggested_fix": "Add a `startSessionSync` seam to acpCommand's runtime (as ShellCommandRuntime has) and a recording-sender test asserting start, then flush:3000, then stop, and that onOutcome reaches the status feed."
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/shell-session-sync.test.ts",
+      "quote": "expect(preserve()).rejects.toThrow(\"the finalizer failed\");",
+      "problem": "Floating assertions: `expect(...).rejects` is not awaited here, in `expect(run).rejects.toThrow(\"the renderer failed\");` in the same file, and in `expect(run(w, ws, \"auto\", [\"--force\"])).rejects.toThrow(/--force/);` in src/commands/sessions.sync.test.ts (3 sites, found with `rejects.toThrow` over the two files). A mismatch surfaces as an unhandled rejection after the line instead of failing the assertion, and a promise that resolves instead of rejecting is never observed by the test.",
+      "why_it_matters": "These assertions are the only pins on three failure paths (finalizer error still reported, renderer throw propagates, unknown flag refused by name); they can pass or fail outside the test that owns them.",
+      "suggested_fix": "Use `await expect(...).rejects.toThrow(...)` at all three sites."
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/commands/shell.ts",
+      "quote": "if (rich.interactive === true) stopSessionSyncNotices = subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\\n`));",
+      "problem": "Mutation candidate, not run (exec_budget_s is 0): delete the `rich.interactive === true` gate. The readline-shell tests that reach the notice are the fall-through test (stdin is a TTY, so interactive) and a `--print` run in which no outcome is ever reported, so no fixture builds the non-interactive run with an outcome that separates the gate from its absence. The comment's claim that `--print` and piped runs keep their output to the answer is unpinned. Read-based, not a run result.",
+      "why_it_matters": "A regression would print sync notices into piped or --print output, which scripts parse.",
+      "suggested_fix": "In the `--print` test, call `options()?.onOutcome?.(ref, REFUSED)` after the turn signal and assert the notice text is absent from stdout."
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "quote": "send: (sessionId, sessionSync) => { if (!stopping) sendUpdate(sessionId, { sessionUpdate: KERYX_SESSION_SYNC_UPDATE, sessionSync }); },",
+      "problem": "Mutation candidate, not run: delete `if (!stopping)`. The test `after the connection ended nothing more is sent` ends the connection first, and `sessionSyncUpdates?.close()` then unsubscribes, so the listener is gone and the guard is never what stops the send. No fixture notes an outcome in the window after `stopping = true` and before `close()` runs. Read-based, not a run result.",
+      "why_it_matters": "The guard exists for that window; it is unprotected against the next edit.",
+      "suggested_fix": "Either drop the guard as redundant with close(), or pin it: note an outcome from inside a teardown that runs after `stopping` is set and assert no frame follows."
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "src/commands/sessions.list.test.ts",
+      "quote": "const entryFile = path.join(dataDir, \"sync\", \"outbox\", `${createHash(\"sha256\").update(dirOf(ids.pending)).digest(\"hex\")}.json`);",
+      "problem": "The test hard-codes the outbox's private file layout (directory and sha256-of-session-dir file name) to corrupt one entry. If the layout changes, the write lands in a stray file and the later `cell(ids.pending) === \"\"` assertion fails loudly, but the failure points at the listing, not at this coupling. Same shape in sessions.sync.test.ts for the trusted binding copy name.",
+      "why_it_matters": "Maintenance cost only.",
+      "suggested_fix": "Export a path helper from outbox.ts and the binding store and use it in both tests."
+    }
+  ]
+}
+```
+
+## Summary
+
+Slice-04 read in full: ACP `_keryx/session_sync` (profile, protocol, server wiring, session-sync-status.ts), `keryx sessions sync` and the SYNC column, the shell sender start/flush/stop wiring, and the tests for each.
+
+The tests are strong where it matters: real outbox and sync-state writers instead of mocks, a real in-process Hub for sessions sync, a transport-level fake for the token-refusal path with a check that the token never appears in frames or printed output, and positive artifacts before negative assertions (the "never queued is told nothing" test proves the connection moved on first).
+
+Mutation pass: not run. The brief gave exec_budget_s 0 and read-only tools, so no `keryx review mutate`; 0 changed branches were run. Candidates for the main session:
+- `src/acp/server.ts`: delete `if (!stopping)` in the sync `send` (looks unpinned: F-004).
+- `src/acp/session-sync-status.ts`: delete `if (status.state !== "none")` in `resend` (looks pinned by the quiet-session load test); delete `if (sessionId !== undefined)`.
+- `src/commands/shell.ts`: delete `rich.interactive === true` (looks unpinned: F-003); delete `if (!fallsThroughToReadline)` (looks pinned by the fall-through test); reorder flush/stop at the three exit sites (looks pinned).
+- `src/commands/sessions.ts`: `sync.state === "none" ? null : sync` and the `syncTroubleLine` state filter (look pinned by the list tests).
+- `src/commands/sessions-sync.ts`: `retryStopped` only with an id; project filter in `queuedTargets` (look pinned).
+
+Counts: blocker 0, major 0, minor 4, info 1. Not verified: the round's listed tests had not finished and nothing was executed here.

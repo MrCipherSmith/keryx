@@ -1,0 +1,117 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "Wave 5 (slice-09: canonical, hub-client, outbox, sender, state, status, upload-plan, uploader, serializer). The upload path is sound under one process: uploads of one session are serialized by a heartbeated file lock, resends reuse one operation id, stale expectations are bounded (3 rounds), steps are bounded, and the in-process outbox read-modify-write cannot interleave because every step is synchronous. One major: the outbox is shared by every keryx process and `keryx sessions sync`, but its compare-then-write steps are not atomic across processes, so a turn queued at the wrong instant can be erased. The rest is minor cost and bookkeeping. Tests were not run (not run: tests-to-run).",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "reviewer": "review-highload",
+      "file": "src/session/sync/outbox.ts",
+      "line": null,
+      "quote": "if (entry.revision === revision) return unlinkIfPresent(entryFile(sessionDir, dataDir));",
+      "problem": "The outbox's header says the single background sender and the turn hook are the only writers, so read-modify-write on an entry is left unlocked. The outbox lives under the shared data directory, and every interactive keryx process starts its own sender (startSessionSyncSender) that drains ALL entries, not only its own sessions'. `keryx sessions sync` is a third writer. So several processes do check-then-act on one entry file: removeOutboxEntryIfUnchanged reads the entry, compares the revision, then unlinks; enqueueOutboxEntry, recordOutboxFailure and recordOutboxBlocked read the entry and then write it back whole. The revision check protects against an enqueue between the upload and the remove only inside one process; across processes it is a classic TOCTOU.",
+      "impact": "Process A finishes uploading session S, reads the entry (revision R1 equals the one it started with). Between that read and the unlink, process B's turn hook enqueues S again (revision R2, newer turn). A then unlinks the R2 entry: the new turn is never uploaded until yet another turn of S arrives, and if S ends there its last turn stays unsynced with no pending marker (status shows `synced`). The same window lets a recordOutboxFailure from a draining process B overwrite a fresh enqueue with the old revision (read R1, enqueue writes R2, B writes R1 + attempts+1), after which A's removeOutboxEntryIfUnchanged(R1) succeeds and deletes the newer turn's marker. Trigger: two keryx sessions (or one session and `keryx sessions sync`) on one machine with the Hub in auto mode, one session's turn landing while another process is finishing or failing an upload of it. The window is short but this is exactly the concurrent-sessions case the lens treats as certain to happen, and the outcome is a lost update.",
+      "suggested_fix": "Make the outbox's compare-and-write atomic across processes: take the shared file lock (withFileLock in lib/file-lock) per entry file around enqueue, recordOutboxFailure, recordOutboxBlocked and removeOutboxEntryIfUnchanged (a lock beside the entry, named from the same hash), or make the entry append-only with a monotonic revision and let the remover unlink only through a rename-then-verify step. If the lock is judged too heavy, at minimum re-read the revision after a write and requeue when it moved, and correct the header comment, which now states a premise (one writer) that the process model contradicts.",
+      "evidence": "outbox.ts header: 'Read-modify-write on one entry is not locked: the single background sender and the turn hook are the only writers'. sender.ts startSessionSyncSender is called once per process and Sender.drainOnce iterates listOutboxEntries(...) for every entry regardless of which process queued it. src/commands/sessions-sync.ts is a further consumer (grep: outbox is used only by sender.ts, outbox.ts and sessions-sync.ts). removeOutboxEntryIfUnchanged: readOutboxEntry, compare, unlinkIfPresent as three separate steps.",
+      "confidence": "medium",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/outbox.ts:enqueueOutboxEntry (read existing, write merged)",
+          "src/session/sync/outbox.ts:recordOutboxFailure (read, write attempts+1)",
+          "src/session/sync/outbox.ts:recordOutboxBlocked (read, write blocked)",
+          "src/session/sync/outbox.ts:removeOutboxEntryIfUnchanged (read, compare, unlink or reset write)",
+          "src/session/sync/sender.ts:recordOutcome (reads attempts, then recordOutboxFailure)"
+        ],
+        "enumeration_method": "read all of outbox.ts in the slice; every exported mutator begins with readOutboxEntry and ends in writeEntry or unlinkSync with no lock; `keryx ctx rg 'outbox' src --glob '!src/session/sync/**' -l` plus `rg 'removeOutboxEntry|listOutboxEntries' src --glob '!*.test.ts'` showed the only callers outside outbox.ts are sender.ts and commands/sessions-sync.ts"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "const attempts = (readOutboxEntry(sessionDir, dataDir)?.attempts ?? 0) + 1;",
+      "problem": "uploadSession returns `failed` with code `busy` and retryable true when another process holds the session's upload lock. recordOutcome treats it like any retryable failure: attempts + 1, status `retrying`, and after OUTBOX_MAX_ATTEMPTS (5) `failing` with the capped 15 minute delay. Every process drains every entry (F-001), so the entry of a session that process A is uploading healthily is also tried by B, C and so on at their startup drain and at each requeue.",
+      "impact": "With several keryx processes on one machine, a healthy upload that takes a while (a long session, chunked) accumulates `busy` results from the other processes' drains; five of them put the entry into `failing` with a 15 minute nextAttemptAt, and the shell of that session can print a `failing` notice (NOTICE_STATES) for a session that is syncing fine. If A then fails once, the entry already sits at a long backoff. Not data loss; wrong status and a delayed retry.",
+      "suggested_fix": "Do not count `busy` as an attempt: in recordOutcome leave the entry untouched (or set only a short nextAttemptAt) when outcome.code === 'busy'. Optionally let a process drain only entries whose session it opened, and leave the rest to their own process or to the command.",
+      "evidence": "uploader.ts: 'return outcome ?? failed(\"busy\", \"Another process is uploading this session; it is retried later.\", true);'; sender.ts recordOutcome case \"failed\" has no branch for code busy.",
+      "confidence": "medium"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "src/session/sync/uploader.ts",
+      "line": null,
+      "quote": "if (!(error instanceof HubSyncTransportError) || resends >= TRANSPORT_RESENDS) throw error;",
+      "problem": "withTransportRetry resends a request up to twice with no delay between sends, and every outbox entry is tried independently, one after another, with no shared knowledge that the Hub just was unreachable. Each hop has its own 30 s timeout (HUB_SYNC_REQUEST_TIMEOUT_MS).",
+      "impact": "Hub down or black-holed with K queued entries (for example after a long offline period): a drain spends up to K x 3 x 30 s serially (the first request of each is the settings read) before it ends, and a refused-connection Hub gets 3 immediate hits per entry per drain. Per-entry backoff bounds the repeat, so it is a stall and a mild retry burst, not a runaway. Entries that failed together also share their backoff schedule (jitter is at most 25 percent), so they come back together.",
+      "suggested_fix": "Add a short pause with jitter between transport resends, and in drainOnce stop the pass (or skip the remaining entries of the same hub URL) after one transport failure, leaving the remaining entries for the next scheduled drain.",
+      "evidence": "uploader.ts withTransportRetry has no sleep; sender.ts drainOnce loops `for (const entry of listOutboxEntries(...).entries)` and calls syncSession for each with no per-hub failure memory.",
+      "confidence": "medium"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "outcome = runKind === \"unreadable\" ? UNREADABLE_SUMMARY : await uploadOnce(deps, binding, ref, options.retryStopped === true);",
+      "problem": "An outbox entry whose session directory no longer exists (or whose summary cannot be read) is recorded as `failing` with the capped delay and is retried forever; nothing removes it. No code outside sender.ts, outbox.ts and sessions-sync.ts touches the outbox, so removing a session does not clean its entry. Both drainOnce and scheduleNext read and parse every outbox file synchronously (Glob scanSync plus readConfigFile per file), on every drain and again after it.",
+      "impact": "The outbox grows by one file per queued session that is later removed or damaged and never shrinks; each drain (every process, every 15 minutes at least, plus every queued turn) does O(entries) synchronous reads on the event loop of an interactive process, and the session list keeps showing a permanent `failing` state for a session that no longer exists. Slow growth, but unbounded by design.",
+      "suggested_fix": "Treat a missing session directory as terminal: drop the entry (and report nothing), and cap the age of a `failing` entry (for example drop or park entries older than N days, visible only through the command). Read the outbox once per drain and pass the listing to scheduleNext instead of listing it twice.",
+      "evidence": "recordOutcome case \"unreadable\" calls recordOutboxFailure(..., \"failing\", ...) with nextAttemptAt = after(cappedDelayMs()) and never removeOutboxEntry; storedSessionRunKind returns \"unreadable\" for a missing summary.json (readConfigFile not ok).",
+      "confidence": "medium"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "src/session/sync/canonical.ts",
+      "line": null,
+      "quote": "if (prefixDigestAt(canonicalLines, seq) !== acknowledged.prefixDigest) {",
+      "problem": "Each upload re-reads and re-redacts the whole session, canonicalizes and hashes every line, and then nextStep recomputes the acknowledged prefix digest from line 0 (decideArchiveUpload) on every step, plus prefixDigestAt(archive.canonical, from + count) in withLines for every request body. All of it is synchronous CPU work, and the sender runs inside the interactive process, 500 ms after each turn.",
+      "impact": "For a long session the work per turn grows with the history, not with the new lines: about 3N sha256 folds per step, and a chunked upload of k requests costs O(N x k). On a session of tens of thousands of lines this is a blocking stall of the interactive UI after each turn, for an upload that sends one new line. Magnitude not measured (the Hub's maxArchiveLines value was not read here).",
+      "suggested_fix": "Cache the canonical lines and the running prefix digests of the serialized session between steps of one call (the uploader already holds `material`), compute the digests incrementally once, and let decideArchiveUpload take the prefix digest at `seq` from that cache. Longer term, verify only the tail against the state file when the file's mtime and size are unchanged.",
+      "evidence": "canonical.ts prefixDigestAt loops from 0 to count; upload-plan.ts nextStep calls decideArchiveUpload(material.upload.archive.canonical, ...) on every call and withLines calls prefixDigestAt(archive.canonical, from + count); UploadRun.converge calls nextStep once per request.",
+      "confidence": "low"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "reviewer": "review-highload",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "fetch: (input, init) => base(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, abandoned]) : abandoned }),",
+      "problem": "One AbortSignal.any composite is created per Hub request over the lifetime of a process-long `abandoned` signal. In runtimes that hold dependent signals strongly this would grow with the number of requests; the spec's wording and current engines release them, so this is a note, not a defect, and it was not verified for this runtime.",
+      "impact": "None shown. Worth a test that counts request-signal listeners after many uploads if the sender is meant to live for days.",
+      "suggested_fix": "None required; if the runtime retains them, build the composite once per upload instead of per request.",
+      "evidence": "sender.ts Sender constructor; no runtime check done (read-only round).",
+      "confidence": "low"
+    }
+  ],
+  "slices": ["slice-09"],
+  "stats": { "blocker": 0, "major": 1, "minor": 4, "info": 1 }
+}
+```
+
+## High-Load Review (wave 5, slice-09)
+
+Scope: PR 1396, base 9f6f352d7, head 9870d1f3f; load profile not provided; concrete triggers used: several keryx processes and `keryx sessions sync` sharing one data directory, a Hub that is down with many queued sessions, long sessions uploaded on every turn. Files read in full: canonical.ts, hub-client.ts, index.ts, outbox.ts, sender.test-support.ts, sender.ts, state.ts (diff hunks), status.ts, upload-plan.ts, upload-serializer.ts (hunks), uploader.ts.
+
+Summary: one major (the outbox's cross-process compare-then-write can erase a queued turn), four minor, one info. Stats: blocker 0 | major 1 | minor 4 | info 1.
+
+CLI / Multi-Session: F-001, F-002, F-004.
+Retry / Timeout: F-003.
+Resources: F-005, F-006.
+Concurrency & Races, Caching, Lock Contention, Async / Queues, Idempotency: None detected beyond the above.
+
+Clean areas reviewed: upload lock with heartbeat and stale takeover (a second process reports `busy`, does not queue); resends reuse one step object and so one operation id; stale-expectation recovery bounded by MAX_STALE_ROUNDS and the step count by archive lines + 16; drain loop (one drain at a time, `drainAgain`, `requeued` bounded by MAX_UPLOAD_ROUNDS, timers unreferenced, `stop` aborts requests in flight); in-process outbox updates (synchronous, so no interleaving); status feed bounded by sessions uploaded in the process; hub-client never attaches the request or token to an error.
+
+Not verified: tests were not run (the round's test output was not available); the Hub's actual limit values and the cost figures in F-005; the AbortSignal.any behaviour of the runtime.

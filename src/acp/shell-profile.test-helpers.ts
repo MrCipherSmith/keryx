@@ -2,16 +2,50 @@
 // in-process `keryx acp --profile shell` connection driven by a scripted
 // provider, plus the few frame readers both files need.
 
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { PermissionMode } from "../commands/permission-mode";
+import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
 import { loadAcpFixtureProvider, type AcpFixtureEvent } from "./fixture-provider";
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION } from "./protocol";
 import type { AcpServerOptions } from "./server";
 import { harness, type Frame } from "./server-harness.test-helpers";
 
 export type Round = readonly AcpFixtureEvent[];
+
+/** Fixture files written under the temp directory by the helpers below, until `removeFixtureFiles` runs. */
+const fixtureFiles: string[] = [];
+
+/** Removes every fixture file the helpers wrote; a suite calls it from its `afterEach`. */
+export function removeFixtureFiles(): void {
+  for (const file of fixtureFiles.splice(0)) rmSync(file, { force: true });
+}
+
+function writeFixture(name: string, turns: readonly Round[]): string {
+  const file = path.join(tmpdir(), `${name}-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+  writeFileSync(file, JSON.stringify({ turns }), "utf8");
+  fixtureFiles.push(file);
+  return file;
+}
+
+/** A provider that answers `rounds` by call order and keeps every request it was sent, as it was sent. */
+export function recordingProvider(rounds: readonly Round[]): { provider: ProviderPort; requests: NormalizedRequest[] } {
+  const scripted = loadAcpFixtureProvider(writeFixture("keryx-acp-recording-fixture", rounds));
+  const requests: NormalizedRequest[] = [];
+  return {
+    requests,
+    provider: {
+      ...scripted,
+      describe: () => scripted.describe(),
+      stream: (request, options) => {
+        // A copy of the lines: the server's history array goes on changing after the call.
+        requests.push({ ...request, messages: request.messages.map((message) => ({ ...message })) });
+        return scripted.stream(request, options);
+      },
+    },
+  };
+}
 
 export function toolRound(id: string, toolName: string, input: unknown, usage?: { inputTokens: number; outputTokens: number }): Round {
   return [
@@ -48,10 +82,8 @@ export type ShellHarness = ReturnType<typeof harness> & {
 
 /** An in-process connection in the `shell` profile (or `editor`, for contrast), with no keryx MCP config. */
 export function shellHarness(options: ShellHarnessOptions = {}): ShellHarness {
-  const fixtureFile = path.join(tmpdir(), `keryx-acp-shell-fixture-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
-  writeFileSync(fixtureFile, JSON.stringify({ turns: options.rounds ?? [] }), "utf8");
   const h = harness({
-    provider: loadAcpFixtureProvider(fixtureFile),
+    provider: loadAcpFixtureProvider(writeFixture("keryx-acp-shell-fixture", options.rounds ?? [])),
     profile: options.profile ?? "shell",
     permissionModeDefault: () => options.storedMode,
     // No keryx MCP config: the rule `/status` reads and the turn builds by agree.

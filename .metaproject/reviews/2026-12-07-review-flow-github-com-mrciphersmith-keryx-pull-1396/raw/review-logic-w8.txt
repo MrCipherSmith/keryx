@@ -1,0 +1,103 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Wave 8 (canonical, hub-client, outbox, sender, state, status, upload-plan, upload-serializer, uploader, sender test-support). The digests equal the Hub's definition, and the upload loop (nextStep, chunking, stale recovery, limit-versus-counters check, lock heartbeat) and the outbox state machine match specification 7.1. One major: the Hub binding is looked up by the exact directory `keryx hub connect` / `hub session-sync` ran in, but sessions carry the git root, so a connect from a subdirectory leaves sync silently off. Three minor and one info finding.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "const connector = new HubConnector({ cwd: projectPath,",
+      "problem": "The sender finds a checkout's binding with `new HubConnector({ cwd: session.projectPath })`. `projectPath` is `resolveProjectRoot(cwd)` at session creation (src/session/store.ts:665, src/session/paths.ts:19: the nearest ancestor holding `.git`). The binding file is keyed by `digest(resolve(cwd))` of the directory the command ran in (src/hub/connector.ts:116-118), and `keryx hub connect` / `keryx hub session-sync` pass `process.cwd()` unchanged (src/hub/client-command.ts:64, :102). When the person runs `keryx hub session-sync auto` (or connect) from a subdirectory of the repository, the mode is stored under the subdirectory's key, `status()` for the git root answers `connection: null`, `bindingOf` returns \"none\", `record()` writes no entry and `drainOnce` deletes any entry. The command printed `Session sync: auto` and showed the privacy notice, yet nothing is ever queued, sent or shown (status stays `none`, no shell notice).",
+      "impact": "Silent wrong result on a named input: the explicitly chosen `auto` mode has no effect and no surface says so. History the person believes is being copied to the Hub is not.",
+      "suggested_fix": "Make the two keys agree. Either resolve the project root in `hubCommand` before building the connector (so connect, session-sync and the resolver use `resolveProjectRoot(process.cwd())`), or have `hubBindingResolver` try `projectPath` and, when no binding exists there, fall back to the binding of the checkout root the connect ran in; at minimum make `keryx hub session-sync <mode>` refuse or warn when `resolve(cwd) !== resolveProjectRoot(cwd)`. Add a test that connects from `<root>/sub` and drives a session of `<root>`.",
+      "evidence": "src/session/sync/sender.ts `hubBindingResolver` (diff slice-09); src/hub/connector.ts:116-118 (binding path = digest of resolved cwd); src/hub/client-command.ts:64 and :102 (`cwd: process.cwd()`); src/session/store.ts:665 and src/session/paths.ts:19-35 (project root = nearest `.git` ancestor). Not executed (read-only round): the chain is read from these lines at the head SHA.",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/sender.ts: hubBindingResolver (used by Sender.record and Sender.drainOnce through bindingOf)",
+          "src/commands/sessions-sync.ts (the command resolves the binding through the same resolver)",
+          "src/hub/client-command.ts:25-38 sessionSyncCommand (writes the mode under process.cwd())"
+        ],
+        "enumeration_method": "keryx ctx rg for `new HubConnector(` and `hubBindingResolver` under src (non-test): the sender resolver takes `projectPath` (git root), every command site takes `process.cwd()`; they agree only when the person runs the command at the repository root."
+      },
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "if (earliest !== undefined) this.scheduleDrain(earliest - nowMs);",
+      "problem": "`scheduleNext` waits until the earliest `nextAttemptAt` still ahead, with no upper bound. The backoff writes at most now + 15 min, but `nextAttemptAt` is a stored absolute time: if the clock moved backward after it was written (a wrong clock corrected later, a restored image), the entry holds a time far in the future. `isDue` then skips the entry until that time, and `scheduleDrain(earliest - nowMs)` hands `setTimeout` a delay that can exceed 2^31-1 ms (about 24.8 days).",
+      "impact": "On a runtime that clamps such a delay to 1 ms (Node does; not verified on this Bun) the sender re-lists the outbox every millisecond for as long as the entry stays in the future; on one that does not, the entry is not retried for the whole skew. Either way a session with a skewed `nextAttemptAt` does not sync until the time passes or the command is run.",
+      "suggested_fix": "Bound the wait to the backoff cap, and treat an entry whose `nextAttemptAt` is more than `OUTBOX_BACKOFF_CAP_MS` ahead of now as due: `const at = Math.min(Date.parse(...), nowMs + OUTBOX_BACKOFF_CAP_MS)` in both `isDue` and `scheduleNext`.",
+      "evidence": "Sender.scheduleNext and isDue in slice-09; outboxBackoffDelayMs caps the written delay at OUTBOX_BACKOFF_CAP_MS, nothing caps the read side. Not executed.",
+      "confidence": "low",
+      "location_class": "in-diff",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "if (!recordOutcome(deps, ref.sessionDir, before, outcome)) return { outcome: total, requeued: false };",
+      "problem": "`syncSession` documents \"Never throws\", and only the upload is inside the try. `recordOutcome` (outbox writes via `writeOwnerOnlyFileAtomic`, `unlinkIfPresent` which rethrows anything but ENOENT) runs outside it, so a full disk or a permission error in `<data dir>/sync/outbox` rejects `syncSession`. In the drain that aborts the whole pass (`drainUntilQuiet` catches, `scheduleNext` then sees no entry whose time is still ahead and schedules nothing), so the other due entries wait for the next turn or the exit flush. `keryx sessions sync` calls `syncSession` directly (src/commands/sessions-sync.ts:184).",
+      "impact": "An outbox write error turns into a rejected promise in the command and a silently stalled drain in the sender; the upload itself had already succeeded or failed with a proper outcome that is then lost.",
+      "suggested_fix": "Wrap `recordOutcome` in the same fixed-message guard (return the upload outcome with `requeued: false` when recording throws), or correct the doc comment and catch in the command.",
+      "evidence": "slice-09 `syncSession`, `recordOutcome`, `unlinkIfPresent`, `Sender.drainUntilQuiet`.",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/session/sync/outbox.ts",
+      "line": null,
+      "quote": "After this many failed attempts a caller marks the entry `failing` and stops retrying.",
+      "problem": "The comment on `OUTBOX_MAX_ATTEMPTS` says a `failing` entry is no longer retried. Specification 7.1 and the code say the opposite: a `failing` entry is tried again at the capped 15-minute interval (`recordOutcome` writes `nextAttemptAt` after `cappedDelayMs()`, `isDue` and `scheduleNext` honour it) and by the command.",
+      "impact": "A reader of the outbox module takes `failing` for terminal and may \"fix\" the sender into dropping retries, or misread a status text.",
+      "suggested_fix": "Reword: \"... marks the entry `failing`; it is then retried only at the capped interval.\"",
+      "evidence": "specification.md:282-285; slice-09 outbox.ts constant comment vs sender.ts `recordOutcome`.",
+      "confidence": "high",
+      "location_class": "in-diff",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "src/session/sync/outbox.ts",
+      "line": null,
+      "quote": "Read-modify-write on one entry is not locked: the single background sender and",
+      "problem": "The header states the sender and the turn hook are the only writers, but each `keryx shell` / `keryx acp` process runs its own sender, plus `keryx sessions sync`; all share one outbox directory. Between `removeOutboxEntryIfUnchanged` reading the revision and `unlinkIfPresent`, another process can `enqueueOutboxEntry` for the same session; that turn's entry is then unlinked.",
+      "impact": "Narrow window, and bounded: the next turn of the session queues it again and the upload sends the whole current history by counters, not by entry, so nothing is lost for good. Noted because the stated single-writer premise is not what the processes do.",
+      "suggested_fix": "None needed now; correct the header to name the cross-process case, or take the per-session upload lock around the revision check and unlink.",
+      "evidence": "slice-09 outbox.ts header and removeOutboxEntryIfUnchanged; sender.ts startSessionSyncSender (one per process).",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "reviewer": "review-logic"
+    }
+  ],
+  "slices": ["slice-09"],
+  "stats": { "blocker": 0, "major": 1, "minor": 3, "info": 1 }
+}
+```
+
+## Logic Review (wave 8, slice-09)
+
+Read in full: canonical.ts (hunk), hub-client.ts, index.ts, outbox.ts, sender.test-support.ts, sender.ts, state.ts, status.ts, upload-plan.ts, upload-serializer.ts (hunks), uploader.ts. Spec compliance gate: ran against specification 5.2 and 7.1; the retry, backoff, `failing`, `blocked`, `stopped` and single-writer rules match the code.
+
+Checked and found sound: the digest definition equals `src/hub/session-sync/contract.ts` (same seed texts, same key sort with undefined dropped, top-level `ts` removed); the converge loop (one request per `nextStep`, same operation id on a transport resend, stale-expectation adoption, a limit refusal that the Hub's counters explain adopts them and only a refusal on unchanged counters stops the session); request-size planning (envelope + margin, chunks, closing append carries context and meta); the stop record read as stopped when unreadable; the lock heartbeat (nonce read from the lock file the shared lock writes, takeover only after 60 s without refresh); the sender's single-drain / drainAgain / flush / halt interplay; the outbox revision rule for a turn queued during an upload.
+
+Not verified: test results (not run in this round); Bun's handling of a timeout over 2^31-1 ms (F-002); the `keryx sessions sync` call site beyond its line 184.
+
+Routing audit: graph_used no (not-relevant: slice read in full, callers checked by `keryx ctx rg`), wiki_used no (not-relevant), ctx_used yes, raw_rg_used no.

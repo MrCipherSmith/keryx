@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "for": "test",
+  "files": [
+    "src/hub/session-sync/web-library.http.test.ts"
+  ],
+  "entries": [
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/activity/test.mdc",
+      "sha256": "6d9a4b902bbf4b19310710f9090854e8548db4d0fde4c16d204a137d5f8a6cb7",
+      "bytes": 2070,
+      "reason": "bundled-default",
+      "tier": "must_read"
+    },
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "bytes": 4676,
+      "reason": "glob:**/*.ts",
+      "tier": "must_read"
+    },
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "bytes": 4910,
+      "reason": "glob:**/*.ts",
+      "tier": "must_read"
+    },
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "bytes": 3389,
+      "reason": "glob:**/*.ts",
+      "tier": "must_read"
+    },
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "bytes": 2938,
+      "reason": "glob:**/*.ts",
+      "tier": "must_read"
+    },
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "bytes": 3734,
+      "reason": "bundled-default",
+      "tier": "must_read"
+    },
+    {
+      "kind": "rule",
+      "source": "bundled",
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "bytes": 2701,
+      "reason": "when-relevant",
+      "tier": "on_demand",
+      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
+    }
+  ],
+  "budget": {
+    "limitBytes": 131072,
+    "usedBytes": 0,
+    "exceeded": false,
+    "limitSource": "default"
+  },
+  "warnings": []
+}

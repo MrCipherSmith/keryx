@@ -41,6 +41,9 @@ import { useProjectLocation } from "../project/ProjectLocation";
 import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
 import { TelegramSessionDialog } from "./TelegramSessionDialog";
 import { TELEGRAM_SESSION } from "./telegramSession";
+import { HubShareControl, HubShareNotice } from "./HubShareControl";
+import { HubRestoreQuestion } from "./HubRestoreQuestion";
+import { SessionSyncNotice, SessionSyncStatus } from "./SessionSyncStatus";
 import { useVoice } from "./useVoice";
 import { lastReply } from "./speech";
 import { hasExtension, VOICE_RECAP } from "../acp/providers";
@@ -339,6 +342,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       currentId={state.sessionId}
       ready={state.phase === "ready" && !incompatible}
       canOrganize={state.canOrganize}
+      hub={s.hubSessions}
       onNew={() => void s.newSession()}
       onLoad={(id) => {
         setNarrowSidebar(false);
@@ -399,7 +403,12 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
               <Icon name="telegram" size={15} />
             </IconButton>
           ) : null}
+          {visible && !host && ready ? <HubShareControl s={s} /> : null}
+          {visible && !host && ready ? <SessionSyncStatus s={s} /> : null}
         </>, sessionControls)}
+        {/* Not in the sidebar: the restore asks after its download, when the sidebar may be off screen. Drawn
+            wherever the sidebar's From Hub group can be, a remote host's window included: a row chosen there asks too. */}
+        {visible ? <HubRestoreQuestion store={s.hubSessions.store} /> : null}
         {visible && ready && telegramDialog !== null && telegramDialog === state.sessionId && (
           <TelegramSessionDialog key={telegramDialog} supported={s.extensions.includes(TELEGRAM_SESSION)} attachment={state.telegram}
             onControl={(operation, name) => s.telegramSession(telegramDialog, operation, name)}
@@ -419,6 +428,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             ))}
           </div>
         ) : null}
+        {!host && ready ? <HubShareNotice s={s} /> : null}
+        {!host && ready ? <SessionSyncNotice s={s} /> : null}
         {state.phase === "exited" ? <ExitBanner host={host} exit={state.exit} onRestart={s.restart} /> : null}
         {state.interrupted && !state.pendingIssuePreparation && (
           <div className="session-banners">

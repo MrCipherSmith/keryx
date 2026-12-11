@@ -9,7 +9,7 @@
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
-import type { AcpSessionMode, AcpSessionModeState } from "./protocol";
+import { KERYX_HUB_SHARE_UPDATE, KERYX_SESSION_SYNC_UPDATE, type AcpSessionMode, type AcpSessionModeState } from "./protocol";
 
 export type AcpProfile = "editor" | "shell";
 
@@ -121,6 +121,21 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    */
   delegateTerminal: "_keryx/delegate_terminal",
   /**
+   * Client → agent request, shell profile (hub-session-sync specification 5.4.2): `{ cwd }` → `{ sessions: [{ id,
+   * title, ownerLabel, visibility, machineLabel, projectPath, syncedAt, git, lineCount, fromThisInstallation,
+   * localSessionId? }], truncated? }` (`truncated: true` when the Hub holds more than was read), or `{ unavailable: { reason, message } }` when the checkout is not connected, has no
+   * token, or the Hub did not answer. The sessions stored on the Team Hub that the caller may read.
+   */
+  hubSessions: "_keryx/hub_sessions",
+  /**
+   * Client → agent request, shell profile: `{ cwd, hubSessionId, confirmRepositoryMismatch? }` → `{ sessionId }`
+   * (restored as a new local session of `cwd`), `{ confirm: { recorded, current } }` (recorded in another
+   * repository: nothing was created; send it again with `confirmRepositoryMismatch: { recorded, current }`, the
+   * two values of that answer, and it restores only if they still are the ones found; `true` confirms whatever is
+   * found), or `{ refused: { reason, message } }`.
+   */
+  hubSessionPull: "_keryx/hub_session_pull",
+  /**
    * keryx-external-child-channel §7.3, shell profile, for a client that declared
    * `_meta.keryx.managedChildren`. Client → agent requests: `_keryx/child_send`
    * `{ sessionId, runId, text }` → `{ started, turn } | { queued, position } | { refused, message }`;
@@ -182,6 +197,10 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.delegateResult,
         KERYX_ACP_EXTENSION_METHODS.delegateExited,
         KERYX_ACP_EXTENSION_METHODS.delegateTerminal,
+        KERYX_HUB_SHARE_UPDATE,
+        KERYX_SESSION_SYNC_UPDATE,
+        KERYX_ACP_EXTENSION_METHODS.hubSessions,
+        KERYX_ACP_EXTENSION_METHODS.hubSessionPull,
         KERYX_ACP_EXTENSION_METHODS.routingGet,
         KERYX_ACP_EXTENSION_METHODS.routingSet,
         KERYX_ACP_EXTENSION_METHODS.voiceRecap,

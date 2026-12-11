@@ -1,0 +1,30 @@
+{
+  "status": "DONE_WITH_CONCERNS",
+  "task": "T10",
+  "summary": "Documented the session library and the P4b delivery state in apps/hub-web README and CONTRACTS, the user guide for session sync, and the hub-session-sync requirements package (versions bumped, section 7.2 added).",
+  "changed_files": [
+    "apps/hub-web/README.md",
+    "apps/hub-web/CONTRACTS.md",
+    "docs/docs/guides/team-hub-session-sync.md",
+    "docs/requirements/hub-session-sync/README.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md"
+  ],
+  "project_context_applied": [
+    "docs/requirements/hub-session-sync/specification.md (read in full; sections 6, 7, 7.1, 9.1 and AC-26/31/32 checked against the code)",
+    "rule bundled implement/tdd-workflow: tests-first not applicable to prose, per dispatch",
+    "rules error-handling, solid-principles, security-baseline: no code changed; no secrets or personal data written"
+  ],
+  "verification": {
+    "check:doc-links": "pass, 2432 relative links, 0 broken",
+    "check:retired-spellings": "pass, 0 undeclared",
+    "docs:check full run": "not run (includes tests beyond a 2 minute docs check)"
+  },
+  "not_checked": [
+    "Whether apps/hub-web/tests/mobile-pwa.e2e.mjs covers the library at 375/320 px: it did not at read time, so no statement about it was written.",
+    "Sign-out dropping the library data is stated from plan decision 9 and the scope-keyed query keys, not from a test I ran.",
+    "Nav label wording 'Session library' in the project navigation is from library.en.ts nav key; the rendered sidebar was not viewed.",
+    "The code worker's files were still changing; statements were read against the tree at the time."
+  ],
+  "notes": "docs/docs: no page describes the Hub web pages or the installable app; the only page that names Personal tokens is the session sync guide, so the library section was added there, and the stale statements (no screen to share or delete, private-only) were corrected. No new page created. specification 7.1 got two pointers that its P2b sentences are as of P2b. Not delivered, stated in 7.2: keryx hub status sentence, link from live shell to stored copy."
+}

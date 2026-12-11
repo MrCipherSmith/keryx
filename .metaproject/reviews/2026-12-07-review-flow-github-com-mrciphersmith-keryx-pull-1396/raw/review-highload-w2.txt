@@ -1,0 +1,31 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-highload",
+  "status": "DONE",
+  "findings": [],
+  "slices": ["slice-03"]
+}
+```
+
+## High-Load Review
+
+Scope: PR 1396, base 9f6f352d7, head 9870d1f3f, diff mode, slice-03 only (wave 2 of 6). Load profile: not provided; the concrete triggers considered were N concurrent sessions per window and retries on a failed upload. Files reviewed: flow resolved/*.json records (T6-T11), the desktop session-sync status code (sessionSync.ts, SessionSyncStatus.tsx, SessionView.tsx hunk, reducer.ts hunks, styles.css), its tests, and the docs/spec/protocol hunks.
+
+Summary: this slice holds no concurrent-execution code. The sender, uploader, outbox and lock are in other waves. The desktop part is a read-only reducer for `_keryx/session_sync` updates, one small view object per held session, replaced and not accumulated. The docs state backoff, attempt cap and drain bounds; I checked those against `src/session/sync/outbox.ts` (`OUTBOX_MAX_ATTEMPTS = 5`, `OUTBOX_BACKOFF_CAP_MS = 15 * 60_000`) and `sender.ts` (jitter, `attempts >= OUTBOX_MAX_ATTEMPTS`) and they match. Stats: blocker 0 | major 0 | minor 0 | info 0.
+
+Findings by group:
+- CLI / Multi-Session: None detected. Per-session state in the reducer is bounded (one value per held session, dropped on release or connection loss); an unchanged report is deduplicated by `sameSessionSync`.
+- Concurrency & Races: None detected. The reducer is pure and the update is ignored for a session that is not held.
+- Resources: None detected.
+- Caching: None detected.
+- Lock Contention: None detected (not in this slice).
+- Async / Queues: None detected.
+- Retry / Timeout / Circuit Breaker: None detected in this slice; the documented policy (5 s start, doubling, 15 min cap, up to a quarter jitter, 5 attempts then `failing`, retried at the cap) matches the constants checked.
+- Idempotency & Distributed Invariants: None detected. The protocol.md client note (re-read the session before treating an `archive-lines` or `owner-bytes` 413 as final) is consistent with the order of checks it cites (limits before expectations).
+
+Clean Areas: Part 0 (state shared across sessions in one window), Part B (resource bounds of the reducer state), Part F (documented policy matches the code constants), Part G (documented idempotency by `operationId`).
+
+Not verified: the behaviour of sender.ts, uploader.ts, outbox.ts and the lock (other waves); test output (not run at the time of the brief).

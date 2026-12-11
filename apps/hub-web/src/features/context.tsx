@@ -50,6 +50,22 @@ function useWrite<T, D = undefined>(resources: string[], onSaved?: (result: T, s
   });
 }
 
+type DocumentKind = HubDocument['kind'];
+/** Filter order; a `Record` over the kind, so a kind the Hub adds fails the build here until it has both labels. */
+const KIND_LABELS: Record<DocumentKind, { one: string; filter: string }> = {
+  spec: { one: 'specification', filter: 'specifications' },
+  wiki: { one: 'wiki', filter: 'wiki' },
+  memory: { one: 'memory', filter: 'memory' },
+  rule: { one: 'rule', filter: 'rules' },
+  skill: { one: 'skill', filter: 'skills' },
+  decision: { one: 'decision', filter: 'decisions' },
+};
+const KIND_ORDER = Object.keys(KIND_LABELS) as DocumentKind[];
+/** Translated name of a kind. A kind this bundle does not know (a Hub newer than the open page) shows as the Hub sent it. */
+function kindName(kind: string, t: (key: string) => string): string {
+  return Object.hasOwn(KIND_LABELS, kind) ? t(KIND_LABELS[kind as DocumentKind].one) : kind;
+}
+
 function wikiScalar(value: string | undefined) {
   const scalar = value?.trim();
   if (scalar?.startsWith('"') && scalar.endsWith('"')) return scalar.slice(1, -1).replace(/\\(["\\])/g, '$1');
@@ -81,12 +97,14 @@ export function DocumentsView() {
   const docs = useResource<{ documents: HubDocument[] }>('documents');
   const project = useResource<Project>('project');
   const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<'all' | HubDocument['kind']>('all');
+  const [kind, setKind] = useState<'all' | DocumentKind>('all');
   const catalogue = useMemo(() => (docs.data?.documents ?? []).map(doc => ({ doc, title: documentPresentation(doc).title })), [docs.data]);
   const documents = docs.data?.documents ?? [];
   const selected = documents.find(item => item.id === location.documentId);
+  // Only the kinds the loaded documents hold, plus a selected kind whose last document has gone, so its pressed button stays visible.
+  const kinds = KIND_ORDER.filter(value => value === kind || documents.some(doc => doc.kind === value));
   const filtered = catalogue.filter(({ doc, title }) => (kind === 'all' || doc.kind === kind) &&
-    `${title} ${doc.path} ${doc.kind} ${doc.approval} ${t(doc.kind === 'spec' ? 'specification' : 'wiki')} ${t(`common:status.${doc.approval}`)}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+    `${title} ${doc.path} ${doc.kind} ${doc.approval} ${kindName(doc.kind, t)} ${t(`common:status.${doc.approval}`)}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <>
     {!location.documentId && <PageHeading title={t('documents')} action={project.data ? <ImportForm key={`${scopeKey}:${projectId}`} project={project.data} /> : undefined} />}
     {!location.documentId && <ErrorNotice error={project.error} />}
@@ -97,9 +115,9 @@ export function DocumentsView() {
       list={<div className="document-catalogue">
         <Field label={t('searchDocuments')}><Input value={search} onChange={event => setSearch(event.target.value)} type="search" /></Field>
         <div className="document-filters" role="group" aria-label={t('kind')}>
-          {(['all', 'spec', 'wiki'] as const).map(value => (
+          {(['all', ...kinds] as const).map(value => (
             <Button key={value} variant={kind === value ? 'primary' : 'ghost'} aria-pressed={kind === value} onClick={() => setKind(value)}>
-              {t(value === 'spec' ? 'specifications' : value)}
+              {t(value === 'all' ? 'all' : KIND_LABELS[value].filter)}
             </Button>
           ))}
         </div>
@@ -154,7 +172,7 @@ function DocumentDetail({ document: doc }: { document: HubDocument }) {
   return <div className="space-y-5"><article className="document-reader">
     <h1>{presentation.title}</h1>
     <p className="document-path">{doc.path}</p>
-    <div className="flex flex-wrap items-center gap-2"><StatusBadge status={doc.approval} /><span className="text-xs text-slate-500">{t(doc.kind === 'spec' ? 'specification' : 'wiki')} · {t('version')} {doc.version}</span></div>
+    <div className="flex flex-wrap items-center gap-2"><StatusBadge status={doc.approval} /><span className="text-xs text-slate-500">{kindName(doc.kind, t)} · {t('version')} {doc.version}</span></div>
     <div className="document-reader-toolbar"><Button variant={raw ? 'secondary' : 'primary'} aria-pressed={!raw} onClick={() => setRaw(false)}>{t('preview')}</Button><Button variant={raw ? 'primary' : 'secondary'} aria-pressed={raw} onClick={() => setRaw(true)}>{t('rawSource')}</Button></div>
     {raw ? <pre className={`${codeClass} whitespace-pre-wrap break-words`}>{doc.content}</pre> : <>
       {presentation.summary && <p className="document-abstract">{presentation.summary}</p>}

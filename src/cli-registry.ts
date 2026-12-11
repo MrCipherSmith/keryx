@@ -57,7 +57,7 @@ import { stackCommand } from "./commands/stack";
 import { statusCommand } from "./commands/status";
 import { harnessCommand } from "./commands/harness";
 import { shellCommand } from "./commands/shell";
-import { sessionsCommand } from "./commands/sessions";
+import { printSessionsHelp, sessionsCommand } from "./commands/sessions";
 import { acpCommand } from "./commands/acp";
 import { appCommand } from "./commands/app";
 import { busCommand } from "./commands/bus";
@@ -279,8 +279,8 @@ export const USAGE_BODY = `Usage:
   keryx setup [init|refresh|repair]            Print the Metaproject preparation guide (does not run it)
   keryx shell [-c|--continue] [-r|--resume [id]] [--provider <p>] [--model <m>] [--base-url <url>] [--agent|--chat] [--tui|--no-tui]
                                                Start TUI agent shell (sessions are per-project)
-  keryx sessions list|fork <id>|export <id>|path
-                                               List / branch / export sessions for the current project
+  keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>
+                                               List / branch / export sessions for the current project; sync, pull, share and forget use the Team Hub
   keryx acp [--provider <p>] [--model <m>] [--base-url <url>] [--data-dir <dir>]
                                                Agent Client Protocol agent server over stdio
   keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build
@@ -711,6 +711,10 @@ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = 
   ["learn", (rest) => rest[0] === "probe" ? console.log(PROBE_HELP) : printLearnHelp()],
   ["review", printReviewHelpFor],
   ["skills", printSkillsHelpFor],
+  // `pull`, `share` and `forget` do not read `--help`, so `sessions` cannot be a HELP_SAFE_VERBS
+  // entry (only a bare `--help` reaches the handler there, `sessions pull --help` would not).
+  ["sessions", () => printSessionsHelp()],
+  ["session", () => printSessionsHelp()],
 ]);
 
 /**

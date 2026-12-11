@@ -13,9 +13,15 @@ import { fail, HubFailure, hubMutate, hubRead, object, returnLegacyFlow, sha256,
 import { deliverRevision, inspectGitPublication } from "./git-delivery";
 import { openHubStore } from "./store";
 import { webAssets } from "./web";
+import { hasProjectAccess } from "./session-sync/authorization";
+import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREFIX, SESSION_SYNC_LIMIT_ENV, type SessionSyncLimits } from "./session-sync/contract";
+import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
+import { createHubPush, isPresenceSeconds, PUSH_PRESENCE_SECONDS_RULE, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
+import { parseEndpointHosts } from "./push/endpoint-policy";
+import { createSessionSyncHttp } from "./session-sync/http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
-export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets> };
-const MAX_BODY = 32 * 1024 * 1024;
+export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets>; sessionSync?: Partial<SessionSyncLimits>; push?: Partial<PushConfig>; pushDependencies?: PushDependencies };
+const MAX_BODY = HUB_MAX_REQUEST_BYTES;
 function json(value: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers); h.set("Content-Type", "application/json; charset=utf-8"); h.set("Cache-Control", "no-store");
   h.set("X-Content-Type-Options", "nosniff"); return new Response(JSON.stringify(value), { status, headers: h });
@@ -44,7 +50,20 @@ async function readJson(request: Request, maxBytes = MAX_BODY): Promise<unknown>
   } finally { reader.releaseLock(); }
   try { return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown; } catch { fail(400, "invalid-json", "Invalid JSON body"); }
 }
+/** A principal confined to a project list (a narrowed personal token) cannot write the project collection itself: a new project is outside every list. */
+function denyConfinedProjectWrite(actor: Principal, path: string[], method: string): void {
+  if (actor.projectIds !== undefined && path.length === 1 && path[0] === "projects" && method !== "GET") fail(403, "project-scope-denied", "A project-scoped principal cannot create projects");
+}
+function sessionSyncLimits(config: HubServerConfig): SessionSyncLimits {
+  const limits = { ...DEFAULT_SESSION_SYNC_LIMITS, ...config.sessionSync };
+  for (const key of Object.keys(DEFAULT_SESSION_SYNC_LIMITS) as (keyof SessionSyncLimits)[])
+    if (!Number.isSafeInteger(limits[key]) || limits[key] < 1) throw new Error(`${SESSION_SYNC_LIMIT_ENV[key]} must be a positive integer`);
+  if (limits.maxRequestBytes > HUB_MAX_REQUEST_BYTES) throw new Error(`${SESSION_SYNC_LIMIT_ENV.maxRequestBytes} must not exceed ${HUB_MAX_REQUEST_BYTES}`);
+  return limits;
+}
 function validateConfig(config: HubServerConfig) {
+  sessionSyncLimits(config);
+  validatePushConfig(config.push);
   remoteBudgets(config.remoteBudgets);
   if(config.workManagement?.repositories!==undefined)validateWorkRepositories(config.workManagement.repositories);
   const tokens = [config.operatorToken, config.agentToken, ...(config.reviewerToken ? [config.reviewerToken] : [])];
@@ -75,14 +94,25 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   function bearerIdentity(request: Request): Principal {
     const authorization = request.headers.get("authorization");
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-    const actor = token && principalForToken(token, config); if (!actor) fail(401, "unauthorized", "Invalid credentials");
+    const actor = token && (principalForToken(token, config) ?? personalTokenPrincipal(token)); if (!actor) fail(401, "unauthorized", "Invalid credentials");
     return actor;
   }
-  function accessPrincipal(identity: VerifiedAccessIdentity): Principal {
+  /** A `kxp_` token acts as its owner: the principal is rebuilt like a browser sign-in, so the role is read live. */
+  function personalTokenPrincipal(value: string): Principal | undefined {
+    if (!value.startsWith(PERSONAL_TOKEN_PREFIX)) return undefined;
+    const stored = store.personalTokens.resolve(value);
+    if (!stored || stored.revokedAt !== undefined) return undefined;
+    const person = accessPrincipal({ issuer: stored.issuer, subject: stored.subject, email: stored.email, expiresAt: Number.MAX_SAFE_INTEGER });
+    store.personalTokens.recordUse(stored, now());
+    return stored.projectIds ? { ...person, projectIds: [...stored.projectIds] } : person;
+  }
+  /** One reading of the roles file. */
+  function accessRoles(): ReturnType<typeof readAccessRoles> {
     if (!config.cloudflareAccess) fail(401, "unauthorized", "Authentication required");
-    let roles;
-    try { roles = readAccessRoles(config.cloudflareAccess.rolesFile); }
+    try { return readAccessRoles(config.cloudflareAccess.rolesFile); }
     catch { fail(503, "access-unavailable", "Cloudflare Access role mapping is unavailable"); }
+  }
+  function accessPrincipal(identity: VerifiedAccessIdentity, roles = accessRoles()): Principal {
     const role = roles.get(identity.email);
     if (!role) fail(403, "access-denied", "Your Cloudflare identity is not authorized for Hub");
     return { id: `cloudflare:${sha256(JSON.stringify([identity.issuer, identity.subject]))}`, kind: "human", role, email: identity.email, issuer: identity.issuer, subject: identity.subject };
@@ -115,7 +145,23 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     ...workRepositories.map(repository => repository.github?.token ?? ''),
     request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '', sessionKey(request) ?? '',
   ];
-  const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
+  const push = createHubPush({ keys: store.push.keys, subscriptions: store.push.subscriptions, config: resolvePushConfig(config.push), publicOrigin: config.publicOrigin, dependencies: config.pushDependencies, authenticate, serialized, readJson, respond: json, now,
+    // A push goes to whoever may control the session now: the roles file is read again for every trigger, as for a personal
+    // token, and once per trigger, not once per person. A file that cannot be read fails every lookup of that trigger.
+    principals: () => {
+      let roles: ReturnType<typeof readAccessRoles> | undefined, failure: unknown;
+      try { roles = accessRoles(); } catch (error) { failure = error; }
+      return (owner) => {
+        if (!roles) throw failure;
+        return accessPrincipal({ issuer: owner.issuer, subject: owner.subject, email: owner.email, expiresAt: Number.MAX_SAFE_INTEGER }, roles);
+      };
+    },
+    canOpenProject: (actor, projectId) => store.project(projectId) !== undefined && hasProjectAccess(actor, projectId) });
+  const remote = createRemoteControl({ store, managedExecution:createWorkExecution(store), serialized, checkOrigin,
+    observers: { now,
+      liveShells: { transition: (event) => push.trigger({ type: event.type, kind: "shell", projectId: event.projectId, id: event.shellId }, event.onlyFor), localActivity: (event) => push.locallyActive(event.shellId), throttled: () => push.throttled() },
+      sessionTransition: (event) => { push.trigger({ type: event.type, kind: "session", projectId: event.projectId, id: event.sessionId }); }, sessionThrottled: () => push.throttled() },
+    workManagementEnabled:workEnabled,...(config.observeRemoteTransport?{observeTransport:config.observeRemoteTransport}:{}),
     transportAllowed(request) { const origin = new URL(config.publicOrigin ?? request.url); return origin.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(origin.hostname); },
     async human(request) { const identity = await authenticate(request); if (!identity.cookie || identity.actor.kind !== "human") fail(403, "human-session-required", "Current human browser session required"); const key = sessionKey(request); if (!key) fail(401, "unauthorized", "Session required"); return { actor: identity.actor, sessionDigest: sha256(key) }; },
     authorityValid(auth, projectId, readOnly = false) {
@@ -133,6 +179,21 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   const work = createWorkHttp({ store, enabled: workEnabled, repositories: workRepositories,
     ...(config.workManagement?.observerFetch ? {observerFetch:config.workManagement.observerFetch} : {}),
     protectedValues, authenticate, checkOrigin, serialized, now });
+  const syncedSessions = createSessionSyncHttp({ store, authenticate, checkOrigin, serialized, now, respond: json, limits: sessionSyncLimits(config), stopped: () => closed });
+  syncedSessions.sweepRetentionAtStart();
+  /** The retention sweeps that are running; `settle` waits for them. */
+  const sweeps = new Set<Promise<void>>();
+  /** One retention sweep without waiting for it; it also deletes the session lines that wait to be purged. */
+  const sweepSyncedSessions = (): void => {
+    if (closed) return;
+    const sweep: Promise<void> = syncedSessions.sweepRetention()
+      .then(() => undefined, (error: unknown) => console.error("Hub retention sweep failed", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => sweeps.delete(sweep));
+    sweeps.add(sweep);
+  };
+  const retentionTimer = setInterval(sweepSyncedSessions, 60 * 60 * 1000);
+  retentionTimer.unref();
+  const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
   async function externalDelivery(request: Request, path: string[], body: unknown, key: string, digest: string): Promise<Response> {
     const actor = (await authenticate(request)).actor;
@@ -172,7 +233,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     if (!url.pathname.startsWith("/hub/v1/")) {
       if (request.method !== "GET") fail(404, "not-found", "Route not found");
       const asset = webAssets[url.pathname]; if (!asset) fail(404, "not-found", "Route not found");
-      return new Response(asset.body, { headers: { "Content-Type": asset.contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'", "Referrer-Policy": "no-referrer" } });
+      return new Response(asset.encoding === "base64" ? Buffer.from(asset.body, "base64") : asset.body, { headers: { "Content-Type": asset.contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'", "Referrer-Policy": "no-referrer" } });
     }
     let path: string[];
     try { path = url.pathname.slice("/hub/v1/".length).split("/").map(decodeURIComponent); } catch { fail(400, "invalid-path", "Malformed URL path"); }
@@ -234,6 +295,8 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       });
       fail(405, "method-not-allowed", "Unsupported method");
     }
+    const personalTokensResponse = await personalTokens.handle(request, path, identity); if (personalTokensResponse) return personalTokensResponse;
+    const pushResponse = await push.handle(request, path, identity); if (pushResponse) return pushResponse;
     if (path.length === 1 && path[0] === "preferences") {
       if (!identity.cookie || identity.actor.kind !== "human" || !identity.actor.issuer || !identity.actor.subject)
         fail(403, "individual-account-required", "Personal settings require an individual sign-in");
@@ -252,8 +315,12 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       }));
     }
     if (path[0] === 'projects' && path[2] === 'delivery-jobs') deliveries.authorize(identity.actor,path[1]!);
+    // Synced-session routes answer a project outside the principal's scope with project-scope-denied, agents included.
+    if (syncedSessions.owns(path) && path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
     authorizeAgentRequest(identity.actor, path, request.method);
+    denyConfinedProjectWrite(identity.actor, path, request.method);
     if (path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
+    const syncedSessionsResponse = await syncedSessions.handle(request, path, identity); if (syncedSessionsResponse) return syncedSessionsResponse;
     const isProjectDeletion = path.length === 3 && path[0] === "projects" && path[2] === "deletion";
     if (isProjectDeletion) {
       if (identity.actor.kind !== "human" || identity.actor.role !== "operator" || identity.actor.readOnly)
@@ -318,6 +385,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     return serialized(async () => {
       const currentIdentity = await authenticate(request);
       authorizeAgentRequest(currentIdentity.actor, path, request.method);
+      denyConfinedProjectWrite(currentIdentity.actor, path, request.method);
       if (currentIdentity.actor.projectIds && path[1] && !currentIdentity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
       if (isReviewReturn) {
         if (currentIdentity.actor.kind!=='human' || !['operator','reviewer'].includes(currentIdentity.actor.role)) fail(403,'human-required','This review action requires an authorized human');
@@ -335,7 +403,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       if (isProjectDeletion) {
         if (currentIdentity.actor.kind !== "human" || currentIdentity.actor.role !== "operator" || currentIdentity.actor.readOnly)
           fail(403, "operator-required", "Project deletion requires an operator");
-        return store.writeTransaction(state => {
+        const deleted = store.writeTransaction(state => {
           const replay = state.replays[replayKey];
           if (replay) {
             if (replay.digest !== bodyDigest) fail(409, "idempotency-conflict", "Idempotency key was already used for another payload");
@@ -359,6 +427,9 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
           state.replays[replayKey] = { digest: bodyDigest, body: result, status: 200 };
           return json(result);
         });
+        // The delete removes a bounded number of session lines in its transaction; the rest must not wait for the hourly sweep.
+        if (store.sessionSync.hasPendingPurge()) sweepSyncedSessions();
+        return deleted;
       }
       const state = store.load(); const replay = state.replays[replayKey];
       if (replay) { if (replay.digest !== bodyDigest) fail(409, "idempotency-conflict", "Idempotency key was already used for another payload"); return json(replay.body, replay.status); }
@@ -380,8 +451,9 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     websocket: remote.websocket,
     closeTransports() { remote.close(); },
     transportsClosed() { return remote.transportsClosed(); },
-    async settle() { await mutationQueue.settle(); await deliveries.settle(); await mutationQueue.settle(); },
-    close() { if (!closed) { closed = true; mutationQueue.close(); work.close(); remote.close(); store.close(); } },
+    async settle() { await mutationQueue.settle(); await deliveries.settle(); await push.settle(); await Promise.all(sweeps); await mutationQueue.settle(); },
+    close() { if (!closed) { closed = true; clearInterval(retentionTimer); push.stop(); mutationQueue.close(); work.close(); remote.close(); store.close(); } },
+    push,
   };
   return application;
 }
@@ -399,33 +471,56 @@ export function loadHubConfig(env: Record<string, string | undefined> = process.
   if (env.KERYX_HUB_ACCESS_ENABLED !== undefined && env.KERYX_HUB_ACCESS_ENABLED !== "true" && env.KERYX_HUB_ACCESS_ENABLED !== "false") throw new Error("Invalid KERYX_HUB_ACCESS_ENABLED; expected true or false");
   if (env.KERYX_HUB_ACCESS_ENABLED === "true") config.cloudflareAccess = { issuer: env.KERYX_HUB_ACCESS_ISSUER ?? "", audience: env.KERYX_HUB_ACCESS_AUDIENCE ?? "", rolesFile: env.KERYX_HUB_ACCESS_ROLES_FILE ?? "" };
   if (env.KERYX_HUB_ACCESS_SESSION_SECONDS !== undefined) config.accessSessionSeconds = Number(env.KERYX_HUB_ACCESS_SESSION_SECONDS);
+  if (env.KERYX_HUB_PUSH_ENABLED !== undefined && env.KERYX_HUB_PUSH_ENABLED !== "true" && env.KERYX_HUB_PUSH_ENABLED !== "false") throw new Error("Invalid KERYX_HUB_PUSH_ENABLED; expected true or false");
+  const presenceRaw = env.KERYX_HUB_PUSH_PRESENCE_SECONDS; const presenceSeconds = Number(presenceRaw);
+  if (presenceRaw !== undefined && (presenceRaw.trim() === "" || !isPresenceSeconds(presenceSeconds))) throw new Error(`Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected ${PUSH_PRESENCE_SECONDS_RULE}`);
+  let endpointHosts: string[];
+  try { endpointHosts = parseEndpointHosts(env.KERYX_HUB_PUSH_ENDPOINT_HOSTS ?? ""); } catch (error) { throw new Error("Invalid KERYX_HUB_PUSH_ENDPOINT_HOSTS; expected comma-separated host names or *.suffix entries", { cause: error }); }
+  config.push = resolvePushConfig({ enabled: env.KERYX_HUB_PUSH_ENABLED !== "false", ...(presenceRaw === undefined ? {} : { presenceSeconds }), endpointHosts });
+  const sessionSyncOverrides: Partial<SessionSyncLimits> = {};
+  for (const key of Object.keys(SESSION_SYNC_LIMIT_ENV) as (keyof SessionSyncLimits)[]) {
+    const raw = env[SESSION_SYNC_LIMIT_ENV[key]];
+    if (raw === undefined) continue;
+    const value = Number(raw);
+    if (raw.trim() === "" || !Number.isSafeInteger(value) || value < 1) throw new Error(`Invalid ${SESSION_SYNC_LIMIT_ENV[key]}; expected a positive integer`);
+    sessionSyncOverrides[key] = value;
+  }
+  if (Object.keys(sessionSyncOverrides).length > 0) config.sessionSync = sessionSyncOverrides;
   validateConfig(config); return config;
+}
+/**
+ * Serves an application and makes the server's `stop` the Hub's stop: the
+ * transports are closed, the pushes dropped, the Hub's own work settled and
+ * the store closed. A failure to start is the caller's to clean up.
+ */
+export function serveHub(app: HubApplication, config: Pick<HubServerConfig, "host" | "port">) {
+  const server = Bun.serve<RemoteSocketData>({ websocket: app.websocket!, hostname: config.host ?? "127.0.0.1", port: config.port ?? 8787, maxRequestBodySize: MAX_BODY, fetch: (request, server) => new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, server) : app.fetch(request) });
+  const stop = server.stop.bind(server);
+  let stopCompletion: Promise<void> | undefined;
+  server.stop = (...args: Parameters<typeof stop>) => stopCompletion ??= (async () => {
+    app.closeTransports?.();
+    // A push is a hint and is never retried: what waits for a push service is dropped here, so a stop never waits for one.
+    app.push?.stop();
+    const nativeStop = stop(...args);
+    if (Bun.version === "1.3.14" && args[0] === true) {
+      // Bun 1.3.14 can retain a phantom pendingWebSockets counter after its close callback.
+      // Complete only after the actual tracked transports are CLOSED and all authority work is drained.
+      const quiescent = async () => {
+        const deadline = Date.now() + 1500;
+        while (Date.now() < deadline) {
+          if (server.pendingRequests === 0 && app.transportsClosed?.()) { await app.settle?.(); return; }
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("Hub shutdown could not establish transport and authority quiescence");
+      };
+      void nativeStop.catch((error: unknown) => console.error("Hub native shutdown failed", error instanceof Error ? error.name : "UnknownError"));
+      await Promise.race([nativeStop, quiescent()]);
+    } else await nativeStop;
+    await app.settle?.(); app.close();
+  })();
+  return server;
 }
 export function startHub(config: HubServerConfig = loadHubConfig()) {
   const app = createHubApplication(config);
-  try {
-    const server = Bun.serve<RemoteSocketData>({ websocket: app.websocket!, hostname: config.host ?? "127.0.0.1", port: config.port ?? 8787, maxRequestBodySize: MAX_BODY, fetch: (request, server) => new URL(request.url).pathname.endsWith("/socket") && app.upgrade ? app.upgrade(request, server) : app.fetch(request) });
-    const stop = server.stop.bind(server);
-    let stopCompletion: Promise<void> | undefined;
-    server.stop = (...args: Parameters<typeof stop>) => stopCompletion ??= (async () => {
-      app.closeTransports?.();
-      const nativeStop = stop(...args);
-      if (Bun.version === "1.3.14" && args[0] === true) {
-        // Bun 1.3.14 can retain a phantom pendingWebSockets counter after its close callback.
-        // Complete only after the actual tracked transports are CLOSED and all authority work is drained.
-        const quiescent = async () => {
-          const deadline = Date.now() + 1500;
-          while (Date.now() < deadline) {
-            if (server.pendingRequests === 0 && app.transportsClosed?.()) { await app.settle?.(); return; }
-            await new Promise<void>((resolve) => setTimeout(resolve, 10));
-          }
-          throw new Error("Hub shutdown could not establish transport and authority quiescence");
-        };
-        void nativeStop.catch((error: unknown) => console.error("Hub native shutdown failed", error instanceof Error ? error.name : "UnknownError"));
-        await Promise.race([nativeStop, quiescent()]);
-      } else await nativeStop;
-      await app.settle?.(); app.close();
-    })();
-    return server;
-  } catch (error) { app.close(); throw error; }
+  try { return serveHub(app, config); } catch (error) { app.close(); throw error; }
 }

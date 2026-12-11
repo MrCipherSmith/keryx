@@ -196,6 +196,8 @@ In the interactive `keryx shell` terminal UI, at the root of that checkout, run:
 Sharing requires exactly one matching enrolled checkout. The terminal reports
 when it connects. In the Hub, select the mapped project, open **Sessions**,
 select the shell under **Running shells**, and choose **Claim control** to write.
+Only the shell's author can claim control (see
+[Who may control a shared session](#who-may-control-a-shared-session)).
 New messages go into that same shell and use its conversation history. The chat
 toolbar offers `/` for `/help`, `/status`, `/usage`, and `/models`, a model
 picker for the active provider, and measured turn and session usage. Changing
@@ -215,6 +217,76 @@ people with read access to the mapped project. Disconnecting from the browser
 leaves the shell running. Use `/remote-control hub status` to check sharing and
 `/remote-control hub off` to remove the shell and its shared history from the
 Hub. Exiting the shell or switching its conversation also ends sharing.
+
+## Share a Desktop session
+
+A session in Keryx Desktop can be shared with the Hub the same way. Sharing is
+off by default and is per session. Use the **Share session to Team Hub** switch in the session
+header, or type `/remote-control hub on` in the session. `/remote-control hub
+off` stops it and `/remote-control hub status` reports it. Sharing also ends
+when the session is released or the app's agent process stops. The Hub can end
+a share too: the machine is unenrolled, access is removed, or another process
+takes the lease. The switch then returns to Off, with no reason shown, and you
+must turn it on again.
+
+The requirements are the same as for the terminal: `keryx serve` set up, the
+machine enrolled, and the session's folder allowed as exactly one enrolled
+checkout with valid machine credentials.
+
+Desktop shows one of four states: off, connecting, shared or connection lost. A
+lost connection never blocks or fails a turn, and the share reconnects by
+itself. That holds only for a lost connection: when the Hub ends the share
+(see above), it does not come back until you turn the switch on again. While a
+switch command waits for keryx, the label reads Connecting or Stopping. If keryx
+does not answer in 15 seconds the switch stays pending and takes no second
+command until keryx reports the state, or for up to a minute.
+
+In the Hub web UI everyone who can open the project can read the transcript as
+it streams. The session's author (see
+[Who may control a shared session](#who-may-control-a-shared-session)) can also:
+
+- send a message. It is plain text and never a slash command. The turn always
+  runs with approvals required, whatever permission mode the Desktop session is
+  in. While the turn is live, Desktop marks the message **Via Team Hub**; the
+  mark is not kept when the session is reloaded;
+- stop the running turn;
+- answer an approval with **Allow once** or **Deny**.
+
+Only two kinds of approval can be answered from the Hub, as in the terminal: a
+shell command and a patch. The whole unchanged action must fit on the card and
+contain no secret, and the call must not be destructive or touch credentials.
+Every other approval, and every question, is answered in Desktop, and the Hub
+shows that the session is waiting. Whichever side answers first wins; the other
+card closes.
+
+Model selection and command invocation from the Hub are available only for
+terminal shares, not for Desktop sessions.
+
+Privacy is the same as for the terminal share: reasoning text is never sent,
+shared text passes the same redaction and size limits, and the Hub keeps a
+bounded temporary copy and never runs the agent.
+
+### Who may control a shared session
+
+Only the **author** of a shared shell or Desktop session can control it from the
+Hub: claim control, send a message, stop a turn and answer an approval. Other
+people with access to the project read only.
+
+- When the shared session has a stored copy on the Hub
+  ([session sync](team-hub-session-sync.md)), its author is the owner of that
+  copy.
+- Otherwise the author is the person who created the machine's pairing code.
+  Create it while signed in as the person who will control the machine.
+- When the stored copy belongs to someone other than the person who paired the
+  machine, nobody can control the session from the Hub
+  (`session-author-mismatch`).
+- A machine paired before the session sync release has no recorded pairing
+  person; control is refused with `machine-pairing-required` until it is
+  [paired again](../team-hub-deployment.md#pairing-and-re-pairing-machines).
+- A sign-in with the shared operator token counts as one person: every holder
+  of the token is the same author.
+
+A notification that asks for an action goes to the author only.
 
 ## 3. Start a session from the web
 

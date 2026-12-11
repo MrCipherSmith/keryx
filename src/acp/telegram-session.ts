@@ -51,7 +51,9 @@ export interface TelegramBindingDependencies {
   held(sessionId: string): { project: string; lease: object } | undefined;
   /** Checks that this exact hold still owns its lease. */
   owns(sessionId: string, lease: object): boolean;
-  create(input: { sessionId: string; project: string; topicName?: string; owner: { kind: "desktop"; incarnation: string; generation: string }; onLine: (text: string, meta: InboundMeta) => Promise<void>; onStatus: (status: ClientStatus) => void; onChannelRevoked: (cutoverId: string) => boolean }): TelegramBindingClient;
+  create(input: { sessionId: string; project: string; topicName?: string; owner: { kind: "desktop"; incarnation: string; generation: string }; onLine: (text: string, meta: InboundMeta) => Promise<void>; onStatus: (status: ClientStatus) => void; onChannelRevoked: (cutoverId: string) => boolean; hubLink: () => string | undefined }): TelegramBindingClient;
+  /** The address of a session in the Hub web application, when its history is stored on a Hub. Asked again each time the client reports it. */
+  hubLink?(sessionId: string): string | undefined;
   onStop(sessionId: string, generation: string): boolean;
   isBusy?(sessionId: string): boolean;
   onInput(input: { sessionId: string; generation: string; text: string; actorId: number; updateId: number }): Promise<"accepted" | "busy" | "refused">;
@@ -99,6 +101,7 @@ export class TelegramSessionBindings {
       onLine: (text, meta) => this.receive(sessionId, generation, text, meta),
       onStatus: (status) => this.connectionChanged(sessionId, generation, status),
       onChannelRevoked: () => this.revoke(sessionId, generation),
+      hubLink: () => this.deps.hubLink?.(sessionId),
     });
     const binding: Binding = {
       lease: held.lease, generation, client, state: { sessionId, state: "attaching" }, seen: new Set(),

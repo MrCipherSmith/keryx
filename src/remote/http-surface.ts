@@ -70,6 +70,7 @@ import {
   MIN_APPROVAL_TIMEOUT_MS,
   parseApprovalCallback,
   parseChoiceCallback,
+  parseHubLink,
   approvalCallbackData,
   CHANNELS_ROUTE_METHODS,
   type ChannelsRoute,
@@ -174,6 +175,15 @@ export async function readJsonBody(request: Request): Promise<BodyResult> {
 
 function invalid(message: string): Response {
   return fail(400, "invalid-request", message);
+}
+
+/**
+ * What a shell said about the session's Hub link. An absent key says nothing (an older shell). A
+ * value that is not a library address reads as "none": the link is an optional extra, so it never
+ * fails the registration or the heartbeat that carries it, and the raw value goes no further.
+ */
+function statedHubLink(body: Record<string, unknown>): { hubLink?: string | null } {
+  return Object.hasOwn(body, "hubLink") ? { hubLink: parseHubLink(body.hubLink) ?? null } : {};
 }
 
 function parseLastEventId(request: Request): number | undefined {
@@ -643,7 +653,7 @@ export class RemoteHttpSurface {
     }
     if (value.owner !== undefined && !isDesktopOwner(value.owner)) return "invalid owner";
     if (value.expectedThreadId !== undefined && (!Number.isSafeInteger(value.expectedThreadId) || typeof value.expectedThreadId !== "number" || value.expectedThreadId <= 0 || value.owner === undefined)) return "invalid expectedThreadId";
-    return { sessionId: value.sessionId, project, ...(name === undefined ? {} : { name }), ...(value.owner === undefined ? {} : { owner: value.owner }), ...(value.expectedThreadId === undefined ? {} : { expectedThreadId: value.expectedThreadId as number }) };
+    return { sessionId: value.sessionId, project, ...(name === undefined ? {} : { name }), ...(value.owner === undefined ? {} : { owner: value.owner }), ...(value.expectedThreadId === undefined ? {} : { expectedThreadId: value.expectedThreadId as number }), ...statedHubLink(value) };
   }
 
   /** Parse once with the normal byte limit, then bind the request to the current owner. */
@@ -666,7 +676,7 @@ export class RemoteHttpSurface {
     if (!isSessionId(body.value.sessionId)) {
       return { ok: false, response: invalid("sessionId must be 1 to 64 characters of letters, digits, '-' and '_'.") };
     }
-    return { ok: true, body: { sessionId: body.value.sessionId, ...(isDesktopOwner(body.value.owner) ? { owner: body.value.owner } : {}) } };
+    return { ok: true, body: { sessionId: body.value.sessionId, ...(isDesktopOwner(body.value.owner) ? { owner: body.value.owner } : {}), ...statedHubLink(body.value) } };
   }
 
   private async deregister(hub: RemoteHub, request: Request): Promise<Response> {
@@ -689,7 +699,7 @@ export class RemoteHttpSurface {
     if (!parsed.ok) {
       return parsed.response;
     }
-    const result = await hub.heartbeat(parsed.body.sessionId, parsed.body.owner);
+    const result = await hub.heartbeat(parsed.body.sessionId, parsed.body.owner, parsed.body.hubLink);
     if (result.ok) {
       return ok({ name: result.name, threadId: result.threadId });
     }

@@ -1,0 +1,81 @@
+{
+  "task_id": "task-6",
+  "task_name": "Restore core: store fields, line conversion, download with checks, binding and repository checks, session creation, integration test",
+  "task_type": "mixed",
+  "status": "success",
+  "description": "Store: SessionSummary.restoredFrom (type, readSummaryFile allowlist with field-by-field validation, createSession option, readSessionRestoredFrom, clearRestoreNotePending) and the line flags restored / outputWithheld on NormalizedMessage and TranscriptLine (serializeJsonl, readJsonl). restore-lines.ts: uploaded line to NormalizedMessage by allowlist, refusing invalid lines with index and reason. restore.ts: restoreHubSession (the nine steps of plan.md, every dependency injected, discriminated result, no throw for refusals) and the pure compareRepository. Upload serializer: a line carrying outputWithheld is uploaded with it. Tests written first: store, serializer, restore-lines, restore (real in-process Hub, transport faults and hooks), restore-integration (two installations, fixture session through the real uploader).",
+  "files_modified": [
+    "src/harness/provider/types.ts",
+    "src/session/store.ts",
+    "src/session/store.test.ts",
+    "src/session/sync/index.ts",
+    "src/session/sync/upload-serializer.ts",
+    "src/session/sync/upload-serializer.test.ts"
+  ],
+  "files_created": [
+    "src/session/sync/restore-lines.ts",
+    "src/session/sync/restore-lines.test.ts",
+    "src/session/sync/restore.ts",
+    "src/session/sync/restore.test.ts",
+    "src/session/sync/restore-integration.test.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint on the 11 changed files, exit 0; the project has no biome config, its lint script is eslint)",
+  "type_check_result": "pass (bun run typecheck)",
+  "test_result": "pass: 132 passed, 4 todo, 0 failed across restore-lines, restore, restore-integration, sync-integration, upload-serializer, import-policy.live; 38 passed, 0 failed for bun test src/session/store; config-dir readers/writers guards 45 passed. The whole suite was not run (dispatch constraint).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all at module level: AC1 (restore-integration.test.ts), AC4 module half (restore.test.ts; the --into flag and the terminal question are T9), AC8 (restore.test.ts)",
+  "skill_drift": "none",
+  "assumptions": [
+    "repositoryMismatch.recorded and .current are the normalized remotes (host/path); current is an empty string when the target checkout has no remote, as the Hub stores an unknown value.",
+    "A restoredFrom record with a missing or mistyped required field reads as absent as a whole; a malformed repositoryMismatch or notePending is dropped alone.",
+    "withheldOutputs counts archive lines only: the context is a window of the archive.",
+    "The binding's sync mode (off, manual, auto) does not matter to a restore; only being connected to the same Hub address and project does. Hub addresses are compared without trailing slashes.",
+    "When the Hub answers context-not-found the session record must state the empty-context digest, otherwise the restore is refused as digest-mismatch.",
+    "A session directory holds the store's history checkpoint directory preservation/ beside the four files; it is written by persistHistory itself and is counted as the store's own files, not as rewind data.",
+    "An error that is neither a refusal nor a Hub or transport failure (a defect, or a throw of the confirmation callback) is thrown, not turned into a refusal.",
+    "An uploaded line with an empty toolCalls list is refused as malformed: the upload form never writes one, and accepting it would change the line's digest silently."
+  ],
+  "behavior_changes": [
+    {
+      "description": "New refusal messages of restoreHubSession (not-connected, binding-unreadable, different-project, upload-in-progress, changed-during-download, digest-mismatch, invalid-line, repository-mismatch-declined, write-failed) are worded here; T9 prints them. Hub and transport failures reuse the T5 messages unchanged.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": ["Return only the reason and let each caller word its own message"]
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The collapse record prune builds lists its fields by name, so a collapsed restored exchange loses restored and outputWithheld; every other rebuild site (prune clear and withoutReplay, bounded-request clip and withoutReplay, observation-pack) spreads the message and keeps both. The dropped flags are harmless for T8's conversion (the record has no tool calls) but the record is then uploaded without outputWithheld.",
+      "where": "src/session/prune.ts pruneToolOutputs (record literal)"
+    },
+    {
+      "what": "A restored session re-serializes to the Hub digests only for lines the store can round-trip: the store always writes kind \"message\", writes source only on user lines and terminalContinuation only on user lines. An uploaded line without kind (written before the field existed), with kind \"compaction\", or with source/terminalContinuation on another role restores correctly but hashes differently afterwards, so a later sync of the restored session would send a replace rather than an append. The fixture session and store-written sessions are not affected.",
+      "where": "src/session/store.ts serializeJsonl vs src/session/sync/upload-serializer.ts toUploadLine"
+    },
+    {
+      "what": "The recorded and current remotes come from the Hub record and from git, and are put into the refusal message and the confirmation question as they are; a caller that prints them to a terminal should strip control characters.",
+      "where": "src/session/sync/restore.ts (repository-mismatch-declined message), for T9/T11"
+    }
+  ],
+  "not_touched": [
+    { "path": "src/session/sync/sender.test-support.ts", "reason": "no shared helper was needed; the new tests use the existing syncWorld, syncWire, workspace, addGuest and turns" },
+    { "path": "src/session/store.callers.test.ts", "reason": "no caller of the store changed; the new cases are in store.test.ts" }
+  ],
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/api-contracts.mdc", "sha256": "c91f5f7754344619a124ea58b921b28053b3632abafb902c134ee104c770f145", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" }
+  ],
+  "notes": "Red run before the implementation: `bun test src/session/sync/restore-lines.test.ts src/session/sync/restore.test.ts src/session/sync/restore-integration.test.ts` failed with `Cannot find module './restore'` / `'./restore-lines'`; `bun test src/session/store.test.ts src/session/sync/upload-serializer.test.ts` failed with `Export named 'clearRestoreNotePending' not found` and the serializer case `a line that carries outputWithheld is uploaded with it` (expect toEqual). With store, restore-lines and restore in place and the serializer still unchanged, the AC1 test failed on its assertion `expect(again.archive.prefixDigest).toBe(hubBefore.session.prefixDigest)` (restore-integration.test.ts:159), and passed once the serializer sent outputWithheld. Mutation checks run and reverted: skipping the target binding check failed 4 AC4 tests, skipping the context digest check failed its test, skipping the second-look comparison failed its test. persistHistory redaction: the restored fixture session and a session built from four inputs one redaction pass does not settle both re-serialize to the Hub's prefix and context digests, so a line at the serializer's fixed point is not changed by the store's second pass in these cases; this is shown by test, not proven for every input. Async rule 1: context and archive are read one after the other on purpose (plan.md orders them). Not verified: the whole test suite; any consumer outside the targeted tests that enumerates NormalizedMessage or summary keys."
+}

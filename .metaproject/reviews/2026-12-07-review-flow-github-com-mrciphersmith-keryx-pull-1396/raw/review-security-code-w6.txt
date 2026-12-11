@@ -1,0 +1,47 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 6, slice-10: the session sync notice subscription in src/tui/tui-shell.ts and the regenerated output/hub-remote-sessions/native-command-coverage.json. No security finding. The one new sink (a Hub-influenced status line printed into the full-screen shell transcript) is escaped by terminalSafe before it is printed, carries no token, and is display-only. The JSON change is content digests only.",
+  "findings": [],
+  "slices": ["slice-10"],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Security Review — wave 6 (slice-10)
+
+### Scope
+- Branch: `feat-/hss-p2b-uploader-30adea`
+- Merge-base: `9f6f352d7c9bce7a15f48690f20457d272c58ffa`, head `9870d1f3f4e46dc2bacd802eaacacc708a390aa5`
+- Scope mode: diff, supplied slice (slice-10, read in full)
+- Changed files reviewed: 2 (`src/tui/tui-shell.ts`, `output/hub-remote-sessions/native-command-coverage.json`)
+
+### Summary
+- Blockers: 0, Major: 0, Minor: 0, Info: 0
+
+### What was checked and why it is clean
+- **Terminal injection through the new notice sink** (`subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\n`); })`). The line can carry text a Hub wrote (`error.message` of a refused request, stored as the outbox entry's `lastError.message` or the stop record's message). Traced to `sessionSyncStatusText` in `src/session/sync/status.ts`, which returns `terminalSafe(...).text`; `src/lib/terminal-safe.ts` escapes every Cc/Cf/Zl/Zp/default-ignorable code point, including ESC, CR and LF. The other branch is the constant `SESSION_SYNC_SENT_LINE`. No raw Hub text reaches the terminal.
+- **Token in the notice.** The line is built from a state, a reason code, the recorded message and the NAME of the token variable. In `src/session/sync/hub-client.ts` the Hub's message and the transport error detail go through `scrubDetail`, which cuts the token out and bounds the length to 300 characters; the original error is not kept as `cause`. No path puts the token value into the line.
+- **Notice text reaching the model.** `onSystem` in `src/tui/tui-shell.ts` only appends a dim or error chunk to the transcript; it is not added to the conversation, so Hub-written text is not a prompt-injection channel here.
+- **Cross-session disclosure.** The subscription filters on `change.sessionDir !== sessionDir()`, so the shell prints only about the session it has open; the subscription is ended in `finally`.
+- **`native-command-coverage.json`.** The diff is 80 `sources/1/sha256` values and 269 `receiptDigest` values: SHA-256 content digests of command sources, no credential, token, host name or personal data.
+
+### Clean areas
+Injection (SQL, command, SSTI, eval), auth/authz, IDOR, input validation, secrets, cryptography, CSRF, path traversal, open redirect, React and NestJS patterns: nothing in this slice touches them beyond the points above.
+
+### Not verified
+- No test was run (exec budget 0); the round's listed tests had not finished when the brief was written.
+- The full-screen shell was not opened; the reading of the sink is from the code only.
+- `terminalSafe` and `scrubDetail` were read at their definitions; whether every writer of `lastError.message` and of the stop record goes through the Hub client's scrubbed messages belongs to the slices that carry `uploader.ts`, `sender.ts` and `outbox.ts`, not to this wave, and was not enumerated here.
+
+### Routing audit
+- graph_used: no (not-relevant: the payload's `layers` block already listed the affected files; the two call sites were found by search)
+- wiki_used: no (not-relevant: the sink's intent is stated in the diff comment)
+- ctx_used: yes (`keryx ctx rg` for the callers of `subscribeSessionSyncNotices` and for the shell state)
+- raw_rg_used: no

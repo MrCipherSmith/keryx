@@ -1313,9 +1313,15 @@ describe("SLATE-5 — shell.ts runAgentRepl close-trigger wiring (source-text au
     // reset lands between the close call and this reassignment).
     const newBlock = replBody.slice(newBlockStart, newBlockStart + 1300);
     const closeIndex = newBlock.indexOf(closeCall);
-    const reassignIndex = newBlock.indexOf("slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };");
+    // The fresh ref is made where `/new` and `/sessions` both adopt the opened session, which `/new` calls
+    // after the close.
+    const adoptIndex = newBlock.indexOf("await adoptSwitchedSession(opened,");
     expect(closeIndex).toBeGreaterThanOrEqual(0);
-    expect(reassignIndex).toBeGreaterThan(closeIndex);
+    expect(adoptIndex).toBeGreaterThan(closeIndex);
+    const adoptStart = replBody.indexOf("const adoptSwitchedSession = async (");
+    const adoptBody = replBody.slice(adoptStart, replBody.indexOf("const releaseLease = ", adoptStart));
+    expect(adoptStart).toBeGreaterThanOrEqual(0);
+    expect(adoptBody).toContain("slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };");
   });
 
   test("the initial SlateSessionRef is constructed from the opened session (undefined when sessions are off)", () => {

@@ -6,6 +6,10 @@ import { deliveryJobs } from "./delivery-jobs";
 import { fail } from "./domain";
 import { Database } from "bun:sqlite";
 import { migrateWork, workRepository } from "./work/storage";
+import { personalTokenRepository } from "./session-sync/personal-tokens";
+import { sessionSyncRepository } from "./session-sync/storage";
+import { pushKeyRepository } from "./push/keys";
+import { pushSubscriptionRepository } from "./push/subscriptions";
 import { REMOTE_TABLES, migrateRemote, syncProjectReferences, remoteRepository, type RemoteRepository } from "./remote-v2/storage";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -50,6 +54,8 @@ export function openHubStore(dataDir: string,budgets:Partial<RemoteBudgets>={}) 
       return updatePreferences.get(actorId, patch.theme ?? null, patch.language ?? null)!;
     },
   };
+  let personalTokens!: ReturnType<typeof personalTokenRepository>, sessionSync!: ReturnType<typeof sessionSyncRepository>, push!: { keys: ReturnType<typeof pushKeyRepository>; subscriptions: ReturnType<typeof pushSubscriptionRepository> };
+  try { personalTokens = personalTokenRepository(db); sessionSync = sessionSyncRepository(db); push = { keys: pushKeyRepository(db), subscriptions: pushSubscriptionRepository(db) }; } catch (error) { db.close(); throw error; }
   const remote = remoteRepository(db,budgetConfig);
   const work = workRepository(db);
   const deliveries = deliveryJobs(db);
@@ -245,14 +251,16 @@ export function openHubStore(dataDir: string,budgets:Partial<RemoteBudgets>={}) 
     const retained = [state.documents, state.flows, state.proposals, state.revisions, state.evidence, state.deliveries, state.documentChanges]
       .some(records => records.some(record => record.projectId === projectId)) ||
       ["hub_work_records", "hub_work_documents", "hub_delivery_jobs"].some(table => exists(`SELECT 1 FROM ${table} WHERE project_id=? LIMIT 1`)) ||
-      REMOTE_TABLES.some(table => table !== "remote_project_ref" && exists(`SELECT 1 FROM ${table} WHERE projectId=? LIMIT 1`));
+      REMOTE_TABLES.some(table => table !== "remote_project_ref" && exists(`SELECT 1 FROM ${table} WHERE projectId=? LIMIT 1`)) ||
+      sessionSync.hasLiveSession(projectId);
     if (retained && blockers.length === 0) blockers.push("retained-history");
     return blockers;
   };
   const removeEmptyProject = (state: HubState, projectId: string) => {
     db.query("DELETE FROM remote_project_ref WHERE id=?").run(projectId);
+    sessionSync.purgeProject(projectId);
     state.projects = state.projects.filter(project => project.id !== projectId);
   };
-  return { load, save, preferences, projectDeletionBlockers, removeEmptyProject, remote, work, deliveries, legacyReview, project, session, workLegacyContext, workTransaction, writeTransaction, backup, subscribe(listener: (state: HubState, previous: HubState) => void) { listeners.add(listener); return () => listeners.delete(listener); }, close() { if (!closed) { closed = true; listeners.clear(); db.close(); } } };
+  return { load, save, preferences, personalTokens, sessionSync, push, projectDeletionBlockers, removeEmptyProject, remote, work, deliveries, legacyReview, project, session, workLegacyContext, workTransaction, writeTransaction, backup, subscribe(listener: (state: HubState, previous: HubState) => void) { listeners.add(listener); return () => listeners.delete(listener); }, close() { if (!closed) { closed = true; listeners.clear(); db.close(); } } };
 }
 export type HubStore = ReturnType<typeof openHubStore>;

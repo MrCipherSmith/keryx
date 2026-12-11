@@ -1,21 +1,31 @@
 import type { AcpClientRequestOutcome } from "./client-requests";
 import type { AcpPermissionOption, AcpRequestPermissionResponse } from "./protocol";
 import type { PressedApproval } from "../remote/client";
-import { ProjectedDecision } from "./telegram-decision";
+import type { LiveShellDecision } from "../remote-control/live-shell";
+import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
 
-/** Race projections of the same host-vetted, one-shot permission request. */
-export async function raceTelegramApproval(options: {
+/**
+ * Race projections of the same host-vetted, one-shot permission request: the desktop's own request, and
+ * a Telegram topic and/or a shared Hub session when the caller projects it there. A remote answer can
+ * claim only the `allow_once` or the `reject_once` option; the first valid claim settles the decision.
+ */
+export async function raceProjectedApproval(options: {
   desktop: () => Promise<AcpClientRequestOutcome>;
   cancelDesktop: () => void;
-  project: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
-  current: (source: "desktop" | "telegram") => boolean;
+  /** Telegram projection. Its signal aborts when the decision settles any other way. */
+  project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
+  /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
+  projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
+  current: (source: DecisionSource) => boolean;
   turnSignal: AbortSignal;
   choices: readonly AcpPermissionOption[];
-  timeoutMs: number;
+  /** Absent: the decision waits as long as the desktop request does. */
+  timeoutMs?: number;
   now?: () => number;
 }): Promise<AcpRequestPermissionResponse | undefined> {
   if (options.turnSignal.aborted) return undefined;
   const projection = new AbortController();
+  const hubProjection = new AbortController();
   const isResponse = (value: unknown): value is AcpRequestPermissionResponse => {
     if (typeof value !== "object" || value === null) return false;
     const outcome = (value as { outcome?: unknown }).outcome;
@@ -25,17 +35,26 @@ export async function raceTelegramApproval(options: {
   };
   const now = options.now ?? Date.now;
   const decision = new ProjectedDecision<AcpRequestPermissionResponse>({
-    deadline: now() + options.timeoutMs,
+    deadline: options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : now() + options.timeoutMs,
     now,
     current: options.current,
     validate: isResponse,
     onSettled: (outcome) => {
+      hubProjection.abort();
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
+        // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
+        // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
+        // No tool is projected to both today (server.ts, the call of this race), so only the desktop's is sent.
         projection.abort(outcome.kind === "answered" && outcome.source === "desktop" ? "shell" : "cancelled");
       }
       if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
     },
   });
+  /** The one option a remote answer may select; no other option kind is reachable remotely. */
+  const remoteChoice = (allow: boolean): AcpRequestPermissionResponse | undefined => {
+    const choice = options.choices.find((item) => item.kind === (allow ? "allow_once" : "reject_once"));
+    return choice === undefined ? undefined : { outcome: { outcome: "selected", optionId: choice.optionId } };
+  };
   const abort = (): void => decision.cancel();
   options.turnSignal.addEventListener("abort", abort, { once: true });
   if (options.turnSignal.aborted) {
@@ -47,11 +66,15 @@ export async function raceTelegramApproval(options: {
   void desktop.then((outcome) => {
     if (outcome.kind !== "result" || !decision.claim("desktop", outcome.result)) decision.cancel();
   }, () => decision.cancel());
-  options.project(projection.signal, (answer) => {
+  options.project?.(projection.signal, (answer) => {
     if (!Number.isSafeInteger(answer.fromId) || (answer.fromId ?? 0) <= 0 || (answer.decision !== "allow" && answer.decision !== "deny")) return false;
-    const kind = answer.decision === "allow" ? "allow_once" : "reject_once";
-    const choice = options.choices.find((item) => item.kind === kind);
-    return choice !== undefined && decision.claim("telegram", { outcome: { outcome: "selected", optionId: choice.optionId } });
+    const response = remoteChoice(answer.decision === "allow");
+    return response !== undefined && decision.claim("telegram", response);
+  });
+  options.projectHub?.(hubProjection.signal, (answer) => {
+    if (answer !== "allow" && answer !== "deny") return false;
+    const response = remoteChoice(answer === "allow");
+    return response !== undefined && decision.claim("hub", response);
   });
   const result = await decision.result;
   options.turnSignal.removeEventListener("abort", abort);

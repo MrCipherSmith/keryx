@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "maxBytes": 150000,
+  "waveBytes": 150000,
+  "source": "diff",
+  "slices": [
+    {
+      "id": "slice-01",
+      "path": "slice-01.diff",
+      "bytes": 107641,
+      "contentHash": "296ddfafc15bec26361e45b78617901addf7ab2205cc474ff1438b24472ba384",
+      "files": [
+        ".metaproject/data/gdgraph/.provenance.json",
+        ".metaproject/data/gdgraph/artifacts/summary.md",
+        "apps/hub-web/src/features/context.tsx",
+        "apps/hub-web/src/i18n/context.en.ts",
+        "apps/hub-web/src/i18n/context.ru.ts",
+        "apps/hub-web/tests/context.case.tsx",
+        "docs/docs/cli-reference.md",
+        "docs/requirements/hub-context-watch/usage.md",
+        "docs/requirements/hub-mcp/specification.md",
+        "docs/requirements/hub-session-sync/specification.md",
+        "docs/requirements/hub-work-management/openapi.json",
+        "docs/requirements/team-hub-prototype/connector.md",
+        "docs/requirements/team-hub-prototype/specification.md",
+        "src/commands/hub-import-scan.test.ts",
+        "src/commands/hub-import-scan.ts",
+        "src/commands/hub.ts"
+      ],
+      "domain": ".metaproject, .metaproject [docs], apps +4 more",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-layout",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices",
+        "review-ui-ux"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.5,
+        "why": [
+          "source code: apps/hub-web/src/features/context.tsx, apps/hub-web/src/i18n/context.en.ts, apps/hub-web/src/i18n/context.ru.ts (+2)",
+          "schema: docs/requirements/hub-work-management/openapi.json"
+        ]
+      }
+    },
+    {
+      "id": "slice-02",
+      "path": "slice-02.diff",
+      "bytes": 127517,
+      "contentHash": "9263f2c8db3a58ee309874505e88f25fab08b0b62597baba3bd9462dd06dbe88",
+      "files": [
+        "src/hub/client-command.test.ts",
+        "src/hub/connector.test.ts",
+        "src/hub/context-watch.test.ts",
+        "src/hub/document-kinds.test.ts",
+        "src/hub/server.test.ts",
+        "src/hub/work/openapi.test.ts",
+        "src/hub/client-command.ts",
+        "src/hub/client-main.ts",
+        "src/hub/connector.ts",
+        "src/hub/context-sync.ts",
+        "src/hub/contracts.ts",
+        "src/hub/document-kinds.ts",
+        "src/hub/domain.ts",
+        "src/hub/mcp-tools.ts",
+        "src/hub/work/client.ts",
+        "src/hub/work/openapi.ts",
+        "src/standard/command-registry.coverage.test.ts"
+      ],
+      "domain": "src/hub [test], src/hub, src/standard [test]",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.5,
+        "why": [
+          "source code: src/hub/client-command.ts, src/hub/client-main.ts, src/hub/connector.ts (+6)",
+          "schema: src/hub/contracts.ts"
+        ]
+      }
+    }
+  ],
+  "omissions": [
+    {
+      "path": "src/hub/web-assets.generated.ts",
+      "reason": "generated",
+      "detail": "generated: filename ends with \".generated.ts\"",
+      "bytes": 0
+    },
+    {
+      "path": ".metaproject/data/gdgraph/artifacts/module-map.json",
+      "reason": "large-json",
+      "detail": "large json document (174456 bytes of diff)",
+      "bytes": 174456
+    },
+    {
+      "path": ".metaproject/data/wiki/freshness-queue.jsonl",
+      "reason": "data-ledger",
+      "detail": "data ledger: tabular or line-delimited data, not code",
+      "bytes": 22227
+    }
+  ],
+  "totals": {
+    "slices": 2,
+    "bytes": 235158,
+    "files": 33,
+    "omittedFiles": 3,
+    "omittedBytes": 196683,
+    "droppedBlocks": 0
+  },
+  "host": "claude-code"
+}

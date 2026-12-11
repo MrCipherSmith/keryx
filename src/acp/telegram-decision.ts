@@ -1,6 +1,9 @@
+/** Who may answer a projected operation: the desktop client, a Telegram topic, or a shared Hub session. */
+export type DecisionSource = "desktop" | "telegram" | "hub";
+
 /** A single decision shared by projections of one pending ACP operation. */
 export type DecisionOutcome<T> =
-  | { kind: "answered"; source: "desktop" | "telegram"; value: T }
+  | { kind: "answered"; source: DecisionSource; value: T }
   | { kind: "expired" | "cancelled" };
 
 /**
@@ -11,20 +14,24 @@ export class ProjectedDecision<T> {
   readonly result: Promise<DecisionOutcome<T>>;
   private resolve!: (outcome: DecisionOutcome<T>) => void;
   private settled = false;
-  private readonly timer: ReturnType<typeof setTimeout>;
+  private readonly timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly options: {
+    /** `Infinity`: the decision never expires by itself, like a desktop-only ask. */
     deadline: number;
-    current: (source: "desktop" | "telegram") => boolean;
+    current: (source: DecisionSource) => boolean;
     validate: (value: unknown) => value is T;
     onSettled: (outcome: DecisionOutcome<T>) => void;
     now?: () => number;
   }) {
     this.result = new Promise((resolve) => { this.resolve = resolve; });
-    this.timer = setTimeout(() => this.finish({ kind: "expired" }), Math.max(0, options.deadline - this.now()));
+    // A timer cannot hold an infinite delay: it would fire at once.
+    this.timer = Number.isFinite(options.deadline)
+      ? setTimeout(() => this.finish({ kind: "expired" }), Math.max(0, options.deadline - this.now()))
+      : undefined;
   }
 
-  claim(source: "desktop" | "telegram", value: unknown): boolean {
+  claim(source: DecisionSource, value: unknown): boolean {
     if (this.settled) return false;
     if (this.now() >= this.options.deadline) {
       this.finish({ kind: "expired" });

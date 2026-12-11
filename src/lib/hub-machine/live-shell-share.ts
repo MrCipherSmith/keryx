@@ -2,17 +2,8 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import type { NormalizedMessage } from "../../harness/provider/types";
 import { HISTORY_SECRET_PLACEHOLDER, qualifyingHistory } from "../../remote/history";
-import {
-  canShowExactApproval,
-  liveShellContextHeader,
-  liveShellLimits,
-  liveShellStreamHeader,
-  type LiveShellCommand,
-  type LiveShellContext,
-  type LiveShellDecision,
-  type LiveShellMessage,
-  type LiveShellUpdate,
-} from "../../remote-control/live-shell";
+import { canShowExactApproval, liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand, type LiveShellContext, type LiveShellDecision, type LiveShellMessage, type LiveShellUpdate } from "../../remote-control/live-shell";
+import { liveShellTurnOriginHeader, type LiveShellOriginUpdate, type LiveShellTurnOrigin } from "../../remote-control/live-shell-origin";
 import { parseClosedJson } from "../../remote-control/protocol";
 import { looksLikeSecret, redactSensitiveText } from "../../security/service";
 import { keryxConfigDir } from "../config-dir";
@@ -20,6 +11,12 @@ import { hubAccessHeaders } from "./access";
 import { readBoundedResponse } from "./client";
 import { listEnrollments, readMachineSecret } from "./config";
 import { MachineError, machineFailure } from "./errors";
+
+/**
+ * The stored copy of a live session on a Hub: where it lives and which session it is. The host reads it
+ * from the session's sync state; this port keeps its own shape, so the share needs nothing from there.
+ */
+export type LiveShellStoredCopy = { hubUrl: string; hubProjectId: string; hubSessionId: string };
 
 export interface LiveShellHost {
   sessionId(): string;
@@ -34,18 +31,38 @@ export interface LiveShellHost {
   invoke?(name: string): { output?: string } | false | Promise<{ output?: string } | false>;
   selectModel?(candidateId: string): boolean | Promise<boolean>;
   answerApproval?(approvalId: string, decision: LiveShellDecision): boolean;
+  /**
+   * What started the current turn, when the host knows: a person at the terminal (`operator`) or nothing a person
+   * did there (`automatic`). When the host does not say, a turn this share started from a Hub message is `automatic`
+   * and any other turn is left to the Hub to infer. A throwing reader counts as not saying.
+   */
+  turnOrigin?(): LiveShellTurnOrigin | undefined;
+  /** The session's stored copy on a Hub, if it has one. A throwing reader counts as none. */
+  storedCopy?(): LiveShellStoredCopy | undefined;
+  /** Title shown in Hub; defaults to `Keryx shell · <first 8 of session id>`. */
+  title?(): string;
+  /** Called only when the share state changes. A throwing observer never stops polling. */
+  onState?(state: LiveShellShareState): void;
 }
+
+export type LiveShellShareState = "connecting" | "shared" | "lost" | "off";
+
+// The approval policy lives in ./approval-policy. This re-export is kept only for src/acp/hub-share.ts, which still reads it
+// from this module; import the policy from ./approval-policy in new code.
+export { hubApprovalAnswerable, hubApprovalKindEligible } from "./approval-policy";
 
 type Registration = {
   url: string;
+  /** The enrollment's Hub address. Absent: no stored copy is ever reported. */
+  hubUrl?: string;
   headers: Record<string, string>;
   projectId: string;
   checkoutId: string;
 };
 
-function registrationFor(cwd: string, shellId: string): Registration {
+function registrationFor(cwd: string, shellId: string, configDir: string): Registration {
   const actualCwd = realpathSync(cwd);
-  const matches = listEnrollments(keryxConfigDir()).flatMap((enrollment) =>
+  const matches = listEnrollments(configDir).flatMap((enrollment) =>
     enrollment.mappings.filter((mapping) => mapping.cwd === actualCwd).map((mapping) => ({ enrollment, mapping })),
   );
   if (matches.length !== 1) {
@@ -54,11 +71,37 @@ function registrationFor(cwd: string, shellId: string): Registration {
   const { enrollment, mapping } = matches[0]!;
   return {
     url: `${enrollment.hubUrl}/hub/v2/machines/${encodeURIComponent(enrollment.machineId)}/live-shells/${shellId}`,
+    hubUrl: enrollment.hubUrl,
     headers: { ...hubAccessHeaders(enrollment.hubUrl), Authorization: `Bearer ${readMachineSecret(enrollment)}` },
     projectId: mapping.projectId,
     checkoutId: mapping.checkoutId,
   };
 }
+
+/** A Hub address in the form two spellings of it share: origin, then the path without trailing slashes. Absent when it does not parse. */
+function hubAddressKey(address: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return undefined;
+  }
+  // An opaque origin serialises as "null" for every such address, so it identifies none of them.
+  return url.origin === "null" ? undefined : `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
+}
+
+/**
+ * Whether two spellings name one Hub. The enrollment keeps a URL origin, the sync state keeps what the
+ * user typed when binding, so host case, an explicit default port and a trailing slash must not matter.
+ * An address that does not parse matches nothing.
+ */
+function sameHubAddress(left: string, right: string): boolean {
+  const key = hubAddressKey(left);
+  return key !== undefined && key === hubAddressKey(right);
+}
+
+/** Refused stored-copy identifiers one share remembers; past this it reports none rather than forget one and ask again. */
+const refusedSyncedLimit = 64;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -170,6 +213,20 @@ export class LiveShellShare {
   #connected = false;
   #supportsContext = false;
   #supportsStream = false;
+  /** The Hub announced it accepts `syncedSessionId`. */
+  #supportsSynced = false;
+  /** Identifiers the Hub refused with a 400: none of them is sent again during this opt-in; another one is. */
+  readonly #syncedRefused = new Set<string>();
+  /** The Hub announced it accepts `turnOrigin`. */
+  #supportsTurnOrigin = false;
+  /**
+   * A Hub message was submitted and the turn it starts has not been seen yet; `before` is the turn that ran then,
+   * if any. The next other turn a poll sees is that message's turn. A poll that sees the shell idle ends the wait:
+   * the turn, if any, already came and went.
+   */
+  #hubTurnAwaited: { before: string | undefined } | undefined;
+  /** The turn a Hub message started, once a poll saw it. */
+  #hubTurnId: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
@@ -178,21 +235,42 @@ export class LiveShellShare {
   #lastHistory = "";
   #lastFullAt = 0;
   #lastFailure: string | undefined;
+  #state: LiveShellShareState = "connecting";
+
+  readonly #pollMs: number;
 
   constructor(
     private readonly host: LiveShellHost,
     private readonly registration: Registration,
+    options: { pollMs?: number | undefined } = {},
   ) {
     this.#sessionId = host.sessionId();
+    this.#pollMs = options.pollMs ?? pollMs;
   }
 
-  static open(cwd: string, host: LiveShellHost): LiveShellShare {
+  /** `pollMs` is a test seam: production keeps the default interval. */
+  static open(
+    cwd: string,
+    host: LiveShellHost,
+    options: { configDir?: string | undefined; pollMs?: number | undefined } = {},
+  ): LiveShellShare {
     const id = randomUUID();
-    return new LiveShellShare(host, registrationFor(cwd, id));
+    return new LiveShellShare(host, registrationFor(cwd, id, options.configDir ?? keryxConfigDir()), { pollMs: options.pollMs });
   }
 
   get active(): boolean { return this.#active && this.host.sessionId() === this.#sessionId; }
   get connected(): boolean { return this.active && this.#connected; }
+  get state(): LiveShellShareState { return this.#state; }
+
+  #setState(next: LiveShellShareState): void {
+    if (this.#state === next) return;
+    this.#state = next;
+    try {
+      this.host.onState?.(next);
+    } catch {
+      // An observer must not break polling.
+    }
+  }
 
   start(): void {
     if (!this.#active || this.#inFlight !== undefined || this.#timer !== undefined) return;
@@ -200,17 +278,20 @@ export class LiveShellShare {
     this.#inFlight = this.#poll().catch((cause: unknown) => {
       if (!this.active) return;
       this.#connected = false;
+      this.#setState("lost");
       const { code } = machineFailure(cause, "hub-unreachable");
       if (this.#lastFailure !== code) this.host.notice(`◇ Hub sharing could not connect (${code}).`);
       this.#lastFailure = code;
     }).finally(() => {
       this.#inFlight = undefined;
-      if (!this.active) return;
+      // The host no longer owns the session and the poll failed: retire the share here, as a poll that
+      // succeeds does, or nothing would ever report `off` or tell the Hub.
+      if (!this.active) { if (this.#active) void this.close(); return; }
       const streaming = this.#supportsStream && this.host.turnId() !== undefined && this.host.preview?.();
       this.#timer = setTimeout(() => {
         this.#timer = undefined;
         this.start();
-      }, streaming ? streamPollMs : pollMs);
+      }, streaming ? Math.min(streamPollMs, this.#pollMs) : this.#pollMs);
       this.#timer.unref?.();
     });
   }
@@ -218,16 +299,63 @@ export class LiveShellShare {
   close(): Promise<void> {
     if (this.#closing !== undefined) return this.#closing;
     this.#active = false;
+    this.#setState("off");
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#closing = this.#detach();
     return this.#closing;
   }
 
+  #title(): string {
+    const custom = this.host.title?.();
+    return custom !== undefined
+      ? sharedText(custom, liveShellLimits.titleBytes)
+      : `Keryx shell · ${this.#sessionId.slice(0, 8)}`;
+  }
+
+  /** The stored copy's Hub session id, only for a Hub that announced support and a copy that belongs to this registration. */
+  #syncedSessionId(): string | undefined {
+    if (!this.#supportsSynced || this.#syncedRefused.size >= refusedSyncedLimit) return undefined;
+    const { hubUrl, projectId } = this.registration;
+    if (hubUrl === undefined) return undefined;
+    let copy: LiveShellStoredCopy | undefined;
+    try {
+      copy = this.host.storedCopy?.();
+    } catch {
+      return undefined;
+    }
+    return copy !== undefined && copy.hubProjectId === projectId &&
+      !this.#syncedRefused.has(copy.hubSessionId) && sameHubAddress(copy.hubUrl, hubUrl)
+      ? copy.hubSessionId
+      : undefined;
+  }
+
+  /** What started the turn `turnId` names, as far as this share or its host knows. Tracks the Hub's turn on every poll. */
+  #turnOrigin(turnId: string | undefined, busy: boolean): LiveShellTurnOrigin | undefined {
+    const awaited = this.#hubTurnAwaited;
+    if (awaited !== undefined && turnId !== undefined && turnId !== awaited.before) {
+      this.#hubTurnId = turnId;
+      this.#hubTurnAwaited = undefined;
+    } else if (awaited !== undefined && !busy && turnId === undefined) {
+      this.#hubTurnAwaited = undefined;
+    }
+    if (turnId === undefined) return undefined;
+    let origin: LiveShellTurnOrigin | undefined;
+    try {
+      origin = this.host.turnOrigin?.();
+    } catch {
+      origin = undefined;
+    }
+    if (origin === "operator" || origin === "automatic") return origin;
+    return turnId === this.#hubTurnId ? "automatic" : undefined;
+  }
+
   async #poll(): Promise<void> {
     const { url, headers, projectId, checkoutId } = this.registration;
     const turnId = this.host.turnId();
     const busy = this.host.isBusy();
+    const knownOrigin = this.#turnOrigin(turnId, busy);
+    const turnOrigin = this.#supportsTurnOrigin ? knownOrigin : undefined;
     const rawPreview = this.#supportsStream && busy && turnId !== undefined ? this.host.preview?.() : undefined;
     const preview = rawPreview ? sharedPreview(rawPreview) : undefined;
     const messages = liveShellHistory(this.host.history(), turnId !== undefined);
@@ -237,13 +365,16 @@ export class LiveShellShare {
     const ack = this.#ack;
     const context = this.#supportsContext ? this.host.inspect?.() : undefined;
     const wireAck = ack && !this.#supportsContext ? { id: ack.id, status: ack.status } : ack;
-    const update: LiveShellUpdate = {
-      projectId, checkoutId, title: `Keryx shell · ${this.#sessionId.slice(0, 8)}`, busy,
+    const syncedSessionId = this.#syncedSessionId();
+    const update: LiveShellOriginUpdate = {
+      projectId, checkoutId, title: this.#title(), busy,
       ...(turnId !== undefined ? { turnId } : {}),
+      ...(turnOrigin !== undefined ? { turnOrigin } : {}),
       ...(preview ? { preview } : {}),
       ...(publish ? { messages } : {}),
       ...(context !== undefined ? { context: sharedContext(context) } : {}),
       ...(wireAck !== undefined ? { ack: wireAck } : {}),
+      ...(syncedSessionId !== undefined ? { syncedSessionId } : {}),
     };
     const response = await fetch(url, {
       method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(update),
@@ -257,6 +388,12 @@ export class LiveShellShare {
         this.#supportsContext = false;
       }
       if (response.status === 400 && preview !== undefined) this.#supportsStream = false;
+      // A Hub that no longer takes the origin (a downgrade behind the same address) announces support again if it does.
+      if (response.status === 400 && turnOrigin !== undefined) this.#supportsTurnOrigin = false;
+      // Blame the stored-copy identifier only when no other optional field rode along: the Hub answers 400 for
+      // any malformed part, and those siblings were just dropped above, so the next poll isolates the identifier.
+      const otherOptional = context !== undefined || wireAck?.output !== undefined || preview !== undefined || turnOrigin !== undefined;
+      if (response.status === 400 && syncedSessionId !== undefined && !otherOptional) this.#syncedRefused.add(syncedSessionId);
       if ([401, 403, 404, 410].includes(response.status) && this.active) {
         this.host.notice(`◇ Hub sharing ended (HTTP ${response.status}).`);
         void this.close();
@@ -275,8 +412,11 @@ export class LiveShellShare {
     }
     if (!this.#connected) this.host.notice("◇ This shell is available in Team Hub. Use /remote-control hub off to disconnect it.");
     this.#connected = true;
+    this.#setState("shared");
     this.#supportsContext = supportsContext;
     this.#supportsStream = response.headers.get(liveShellStreamHeader) === "1";
+    this.#supportsSynced = response.headers.get(liveShellSyncedHeader) === "1";
+    this.#supportsTurnOrigin = response.headers.get(liveShellTurnOriginHeader) === "1";
     this.#lastFailure = undefined;
     if (publish) {
       this.#lastHistory = snapshot;
@@ -324,8 +464,13 @@ export class LiveShellShare {
 
   async #apply(command: LiveShellCommand): Promise<{ output?: string } | false> {
     switch (command.kind) {
-      case "message":
-        return !this.host.isBusy() && this.host.submit(command.text) ? {} : false;
+      case "message": {
+        if (this.host.isBusy()) return false;
+        const before = this.host.turnId();
+        if (!this.host.submit(command.text)) return false;
+        this.#hubTurnAwaited = { before };
+        return {};
+      }
       case "stop":
         return this.host.turnId() === command.turnId && this.host.stop(command.turnId) ? {} : false;
       case "invoke":

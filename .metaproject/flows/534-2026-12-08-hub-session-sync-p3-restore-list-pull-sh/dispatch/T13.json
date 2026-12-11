@@ -1,0 +1,90 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T13",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "keryx hub status states who can read synced history",
+    "description": "Specification section 6 and AC-26 require `keryx hub status` to state that synced history is stored unencrypted at the application level and who can read it. Finish line: (1) In src/hub/client-command.ts the status branch, for a connected checkout, prints one JSON document that holds `url`, `projectId` and `checkoutId` exactly as today plus one new key `syncedHistory` whose value is one English sentence stating: synced session history is private to its author by default; a session shared with the project can be read by everyone with access to the project, agents and shared tokens included; it is stored on the Hub without application-level encryption; whoever runs the Hub can read all of it. Keep the meaning consistent with the web wording (apps/hub-web/src/i18n/library.en.ts `access` and common.en.ts `dataAccess.statements`, which you read but do not change) and with the sentence `keryx hub session-sync manual|auto` already prints (client-command.ts near line 59); define the sentence once as an exported constant in src/hub (so the standalone Team Hub client, which ships src/hub alone, has it) and reuse wording, not a second paraphrase, where the session-sync command states the same facts — do not change what that command prints. (2) `HubConnector.status()` in src/hub/connector.ts is NOT changed (src/hub/session-sync-mode.test.ts pins that it does not depend on the mode); the statement is added by the command. (3) The unconnected output stays the single line it is today; standard error stays empty; the command still makes no request and reads no token; `status --json` and other flags stay refused as today. (4) src/hub/status.test.ts is updated first (red): the parsed stdout equals the three keys plus `syncedHistory`; the sentence contains the four facts (assert on the distinguishing phrases: private to its author by default, shared with the project, without application-level encryption, and that the party running the Hub can read it); the statement is identical with session sync off, manual and auto; the existing assertions that the output holds no secret and that stderr is empty are kept — note the existing test asserts the output does not contain the word \"private\" as a stand-in for a secret value: read why, and keep its intent (the token value and the token variable's value never appear) while allowing the word in the statement. (5) A test pins that the statement's facts are the ones the Hub implements by reusing, not duplicating, the facts: add to the failure-message constant or a short comment in src/hub/data-access-statement.test.ts the name of the new constant's file so that a change of behaviour points at it too (keep that test's assertions unchanged). (6) docs/docs/cli-reference.md section `## hub`: the `status` paragraph names the new key and the sentence about `status` output being unchanged by the mode stays true; adjust the wording that says status prints only three keys. Also check src/hub/client-main.ts / STANDALONE help text still describes status correctly (help line: local binding; no network or credentials).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC11: (spec AC-26, client half) `keryx hub status` in a connected checkout states that synced session history is private to its author by default, that a session shared with the project is readable by everyone with access to the project, that it is stored on the Hub without application-level encryption and that whoever runs the Hub can read it; its standard output stays one JSON document holding `url`, `projectId` and `checkoutId` unchanged; it makes no request and needs no token; the statement does not depend on the session sync mode. [verify: exec `bun test src/hub/status.test.ts src/hub/session-sync-mode.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T13.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/hub/client-command.ts",
+    "src/hub/connector.ts",
+    "src/hub/status.test.ts",
+    "src/hub/session-sync-mode.test.ts",
+    "src/hub/data-access-statement.test.ts",
+    "apps/hub-web/src/i18n/library.en.ts",
+    "apps/hub-web/src/i18n/common.en.ts",
+    "docs/docs/cli-reference.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T13.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/hub/client-command.ts, a new small file under src/hub for the statement constant if you prefer one, src/hub/status.test.ts, src/hub/session-sync-mode.test.ts (only if an assertion about status output needs the new key), src/hub/data-access-statement.test.ts (failure-message pointer only), docs/docs/cli-reference.md (the hub section only). Do not change apps/hub-web.",
+    "Targeted tests: bun test src/hub/status.test.ts src/hub/session-sync-mode.test.ts src/hub/data-access-statement.test.ts src/cli-reference-coverage.test.ts scripts/package-team-hub.test.ts src/lib/import-policy.live.test.ts",
+    "If a new file is added under src/hub, check scripts/package-team-hub.test.ts and the team-hub distribution allowlist it reads: a file the standalone client needs must be in the packaged closure, and the test must stay green."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T06:53:09.452Z",
+    "created_by": "flow-orchestrator"
+  }
+}

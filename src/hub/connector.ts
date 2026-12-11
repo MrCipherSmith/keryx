@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat as statFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, relative } from "node:path";
 import { revisionOperand } from "../lib/git-revision";
 import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
-import type { CodeRevision, Delivery, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
+import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
+import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
+import { FileLockBusyError, FileLockLostError, removeIf, withFileLock, type FileLock, type FileLockOptions } from "./binding-lock";
 import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
 export type HubBinding = {
     url: string;
@@ -14,7 +16,41 @@ export type HubBinding = {
     gitCommonDir?: string;
     lastRevisionId?: string;
     lastAppliedRevisionId?: string;
+    /** Whether this checkout's interactive sessions sync to the Hub; absent means `off`. Read it with `readSessionSyncMode`. */
+    sessionSync?: SessionSyncMode;
 };
+/** The environment variable a binding reads the token from when it names none. */
+export const DEFAULT_HUB_TOKEN_ENV = "KERYX_HUB_TOKEN";
+/** Whether a value is a valid environment variable name. */
+export function isEnvName(value: unknown): value is string {
+    return typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+}
+/** `off` sends nothing, `manual` sends on command, `auto` sends after every completed turn. */
+export type SessionSyncMode = "off" | "manual" | "auto";
+/** Revisions kept beside the binding until its next write. */
+type PendingRevisions = Pick<HubBinding, "lastRevisionId" | "lastAppliedRevisionId">;
+/** The mode a stored binding value names; anything that is not exactly `manual` or `auto` is `off`, so a damaged value never enables sync. */
+export function readSessionSyncMode(value: unknown): SessionSyncMode {
+    return value === "manual" || value === "auto" ? value : "off";
+}
+type ImportDocument = { path: string; kind: HubDocumentKind; content: string };
+/**
+ * Secret scan of one document about to be uploaded: the policy ids it matched, empty when clean. Injected, because the Team Hub
+ * package ships `src/hub` alone and holds no security module.
+ */
+export type HubDocumentScanner = (document: ImportDocument) => Promise<{ policies: string[] }>;
+/** A document an import did not upload. Carries the path and policy ids only, never content or a matched value. */
+export type HubWithheldDocument = { path: string; kind: HubDocumentKind; reason: "secret-finding" | "scan-failed"; policies: string[] };
+export type HubImportResult = { imported: number; proposals: number; withheld: HubWithheldDocument[] };
+/** A Hub answer outside 2xx: its HTTP status and the error code of its body, when it sent one. */
+export class HubRequestError extends Error {
+    constructor(readonly status: number, readonly code: string | undefined, message: string) {
+        super(message);
+        this.name = "HubRequestError";
+    }
+}
+/** Roots no other root contains: walking each once reaches every nested root's files exactly once. */
+const OUTERMOST_IMPORT_ROOTS = HUB_IMPORT_ROOTS.map(entry => entry.root).filter(root => !HUB_IMPORT_ROOTS.some(other => root.startsWith(`${other.root}/`)));
 type HubConnectionStatus =
     | { ok: true; connection: Pick<HubBinding, "url" | "projectId" | "checkoutId"> | null }
     | { ok: false; error: "unreadable-binding" | "invalid-binding" };
@@ -30,6 +66,10 @@ type Options = {
     checkoutIndex?: boolean;
     /** Extra headers on the context read only (an edge service token); held in memory, never written to the binding or cache. */
     accessHeaders?: Readonly<Record<string, string>>;
+    /** Required by `importDocuments`: without it no document leaves the checkout. */
+    scanDocument?: HubDocumentScanner;
+    /** How long a binding write waits for another process's write, and when a lock left behind is taken over; the defaults suit every caller but a test. */
+    bindingLock?: FileLockOptions;
 };
 const digest = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 async function atomic(path: string, value: unknown) {
@@ -88,8 +128,42 @@ export class HubConnector {
         this.bindingPath = join(this.cwd, ".metaproject", "hub.json");
         this.trustedBindingPath = join(options.cacheRoot ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "keryx", "hub"), "bindings", `${digest(this.cwd)}.json`);
     }
+    /** The stored binding, with the revisions a command reached but could not yet write into it (see `rememberRevisions`). */
     async binding(): Promise<HubBinding> {
-        return JSON.parse(await readFile(this.trustedBindingPath, "utf8"));
+        const stored = JSON.parse(await readFile(this.trustedBindingPath, "utf8")) as HubBinding;
+        return { ...stored, ...(await this.pendingRevisions())?.value };
+    }
+    private get pendingPath(): string {
+        return `${this.trustedBindingPath}.pending`;
+    }
+    private async pendingRevisions(): Promise<{ content: string; value: PendingRevisions } | undefined> {
+        let content: string;
+        try {
+            content = await readFile(this.pendingPath, "utf8");
+        }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+            throw e;
+        }
+        const value: PendingRevisions = {};
+        try {
+            const parsed = JSON.parse(content) as Record<string, unknown>;
+            if (typeof parsed.lastRevisionId === "string") value.lastRevisionId = parsed.lastRevisionId;
+            if (typeof parsed.lastAppliedRevisionId === "string") value.lastAppliedRevisionId = parsed.lastAppliedRevisionId;
+        }
+        catch {
+            // Written in one atomic step, so a text that does not parse is damage: it names no revision.
+        }
+        return { content, value };
+    }
+    /**
+     * Keeps a revision the command already reached (posted to the Hub, or applied to the checkout) when the binding
+     * could not be written because another keryx process held its lock for the whole wait. The work cannot be undone
+     * and must not be repeated, so the value goes into a small file beside the binding, written in one atomic step
+     * with no lock. Every read of the binding sees it, and the next write of the binding folds it in and removes it.
+     */
+    private async rememberRevisions(reached: PendingRevisions): Promise<void> {
+        await atomic(this.pendingPath, { ...(await this.pendingRevisions())?.value, ...reached });
     }
     async status(): Promise<HubConnectionStatus> {
         let contents: string;
@@ -119,15 +193,73 @@ export class HubConnector {
             return { ok: false, error: "invalid-binding" };
         }
     }
-    private async saveBinding(binding: HubBinding): Promise<void> {
+    /** The session sync mode of the trusted binding; `off` when there is no binding or it cannot be read or is invalid. Never throws. */
+    async sessionSyncMode(): Promise<SessionSyncMode> {
+        try {
+            const status = await this.status();
+            if (!status.ok || !status.connection)
+                return "off";
+            return readSessionSyncMode((await this.binding()).sessionSync);
+        }
+        catch {
+            return "off";
+        }
+    }
+    /** Stores the mode in both binding copies and keeps every other field; refuses a checkout that is not connected. */
+    async setSessionSyncMode(mode: SessionSyncMode): Promise<HubBinding> {
+        const status = await this.status();
+        if (!status.ok)
+            throw Error(status.error === "unreadable-binding" ? "Cannot read Hub connection binding." : "Invalid Hub connection binding.");
+        if (!status.connection)
+            throw Error("This checkout is not connected to Team Hub; run keryx hub connect first.");
+        // A notice names the token variable, so an unusable stored name refuses the change before anything is written.
+        return this.updateBinding(current => {
+            if (mode !== "off" && !isEnvName(current.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV))
+                throw Error("The stored Hub token variable name is not a valid environment variable name; reconnect with keryx hub connect --token-env <NAME>.");
+            return { sessionSync: mode };
+        });
+    }
+    /**
+     * Every write of the binding goes through here: the stored binding is read, changed and written to both copies while this
+     * process holds the binding's lock file, so two keryx processes on one checkout never write over each other's field.
+     */
+    private lockedBinding<T>(work: (lock: FileLock) => Promise<T>): Promise<T> {
+        return withFileLock(`${this.trustedBindingPath}.lock`, work, this.options.bindingLock);
+    }
+    /**
+     * Re-reads the stored binding right before writing and changes only the fields `change` returns, so a field another command
+     * wrote while this one waited on the network (the session sync mode above all) is not rolled back to an older value.
+     */
+    private updateBinding(change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        return this.lockedBinding(lock => this.changeBinding(lock, change));
+    }
+    /** The read-change-write of `updateBinding`. Called with the binding lock held. */
+    private async changeBinding(lock: FileLock, change: (current: HubBinding) => Partial<HubBinding>): Promise<HubBinding> {
+        return this.saveBinding(lock, async () => {
+            const current = await this.binding();
+            return { ...current, ...change(current) };
+        });
+    }
+    /**
+     * Builds the binding and writes both copies. Called with the binding lock held, and checks that it still is:
+     * a process that was paused past the lock's stale age must not write over its successor.
+     * Revisions kept beside the binding are part of what `build` reads; once written they are removed, unless a
+     * newer value was kept meanwhile.
+     */
+    private async saveBinding(lock: FileLock, build: () => Promise<HubBinding>): Promise<HubBinding> {
+        const pending = await this.pendingRevisions();
+        const binding = await build();
         const meta = await exists(dirname(this.bindingPath));
         if (meta?.isSymbolicLink())
             throw Error("Metaproject directory cannot be a symlink");
+        await lock.assertHeld();
         await atomic(this.trustedBindingPath, binding);
         await atomic(this.bindingPath, binding);
+        if (pending) await removeIf(this.pendingPath, file => file.content === pending.content);
+        return binding;
     }
     private token(binding?: HubBinding): string {
-        const token = this.options.token ?? process.env[this.options.tokenEnv ?? binding?.tokenEnv ?? "KERYX_HUB_TOKEN"];
+        const token = this.options.token ?? process.env[this.options.tokenEnv ?? binding?.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV];
         if (!token)
             throw Error("Hub token environment variable is empty");
         return token;
@@ -141,11 +273,12 @@ export class HubConnector {
         });
         const result = await response.json() as T & {
             error?: {
+                code?: unknown;
                 message: string;
             };
         };
         if (!response.ok)
-            throw Error(`Hub ${response.status}: ${result.error?.message ?? "request failed"}`);
+            throw new HubRequestError(response.status, typeof result.error?.code === "string" ? result.error.code : undefined, `Hub ${response.status}: ${result.error?.message ?? "request failed"}`);
         return result;
     }
     async connect(url: string, projectId: string): Promise<HubBinding> {
@@ -157,68 +290,72 @@ export class HubConnector {
             throw Error("Remote Hub requires HTTPS");
         if (!/^[A-Za-z0-9._-]+$/.test(projectId) || hasControls(projectId, true))
             throw Error("Invalid project ID");
-        let old: HubBinding | undefined;
-        try {
-            old = await this.binding();
-        }
-        catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-                throw e;
-        }
-        if (old && (old.projectId !== projectId || old.url !== url.replace(/\/$/, "")))
-            throw Error("Checkout already bound to another Hub/project");
-        const binding: HubBinding = {
-            url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? "KERYX_HUB_TOKEN"
+        // Session sync reads the stored name later and refuses one that is not a name; refuse it here, where it is given.
+        if (this.options.tokenEnv !== undefined && !isEnvName(this.options.tokenEnv))
+            throw Error("Invalid --token-env: an environment variable name has letters, digits and underscores and does not start with a digit");
+        const target = url.replace(/\/$/, "");
+        const stored = async (): Promise<HubBinding | undefined> => {
+            let found: HubBinding | undefined;
+            try {
+                found = await this.binding();
+            }
+            catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+                    throw e;
+            }
+            if (found && (found.projectId !== projectId || found.url !== target))
+                throw Error("Checkout already bound to another Hub/project");
+            return found;
         };
-        await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, binding);
+        const old = await stored();
+        // A repeated connect names the token variable only when it changes it.
+        const tokenEnv = this.options.tokenEnv ?? old?.tokenEnv ?? DEFAULT_HUB_TOKEN_ENV;
+        const checkoutId = old?.checkoutId ?? randomUUID();
+        await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, { url: target, projectId, checkoutId, tokenEnv });
+        let gitCommonDir: string | undefined;
         try {
-            binding.gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+            gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
         }
         catch {
             // Documentation-only checkouts do not require Git metadata.
         }
-        await this.saveBinding(binding);
-        return binding;
+        return this.lockedBinding(lock => this.saveBinding(lock, async () => {
+            // Built on what the stored binding holds now, not on what it held before the request above: the session sync
+            // mode, the revisions and a checkout id another connect stored meanwhile are kept, not listed field by field.
+            const current = await stored();
+            return {
+                ...current, url: target, projectId, checkoutId: current?.checkoutId ?? checkoutId,
+                tokenEnv: this.options.tokenEnv ?? current?.tokenEnv ?? tokenEnv, ...(gitCommonDir === undefined ? {} : { gitCommonDir })
+            };
+        }));
     }
     private cache(binding: HubBinding) {
         return join(this.options.cacheRoot ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "keryx", "hub"), digest(`${binding.url}/${binding.projectId}`));
     }
-    async importDocuments(): Promise<{
-        imported: number;
-        proposals: number;
-    }> {
+    /** Uploads the documents below the import roots that pass the secret scan; `imported` counts uploaded documents only. */
+    async importDocuments(): Promise<HubImportResult> {
+        const scanDocument = this.options.scanDocument;
+        if (!scanDocument)
+            throw Error("Hub import needs the secret scan of the full Keryx installation; no document was read or sent");
         const binding = await this.binding();
-        const documents: {
-            path: string;
-            kind: "wiki" | "spec";
-            content: string;
-        }[] = [];
-        for (const root of ["openspec/specs", "openspec/changes", ".metaproject/wiki"]) {
-            const walk = async (path: string): Promise<void> => {
-                const stat = await exists(join(this.cwd, path));
-                if (!stat)
-                    return;
-                if (stat.isSymbolicLink())
-                    throw Error("Import symlinks are unsupported");
-                const canonical = await realpath(join(this.cwd, path));
-                if (relative(await realpath(this.cwd), canonical).startsWith(".."))
-                    throw Error("Import root escapes checkout");
-                if (stat.isDirectory()) {
-                    for (const name of (await readdir(join(this.cwd, path))).sort())
-                        await walk(`${path}/${name}`);
-                }
-                else if (stat.isFile() && path.endsWith(".md")) {
-                    safeHubPath(path);
-                    if (stat.size > 1024 * 1024)
-                        throw Error("Document exceeds 1 MiB");
-                    if (documents.length >= 10000)
-                        throw Error("Import exceeds 10000 documents");
-                    documents.push({
-                        path, kind: root.startsWith("openspec") ? "spec" : "wiki", content: await readFile(join(this.cwd, path), "utf8")
-                    });
-                }
-            };
-            await walk(root);
+        const collected = await this.collectImportDocuments();
+        const documents: ImportDocument[] = [];
+        const withheld: HubWithheldDocument[] = [];
+        // Every document is scanned before the first request, one at a time: the scan is CPU work, not I/O to fan out.
+        for (const document of collected) {
+            let policies: string[];
+            try {
+                policies = [...(await scanDocument(document)).policies];
+            }
+            catch {
+                // An unscanned document is never uploaded; the failure is reported per document, without the scanner's own text.
+                withheld.push({ path: document.path, kind: document.kind, reason: "scan-failed", policies: [] });
+                continue;
+            }
+            if (policies.length)
+                withheld.push({ path: document.path, kind: document.kind, reason: "secret-finding", policies });
+            else
+                documents.push(document);
         }
         let project = await this.request<Project>(`/projects/${binding.projectId}`);
         let proposals = 0;
@@ -243,11 +380,58 @@ export class HubConnector {
             }
             const response = await this.request<ImportResponse>(`/projects/${binding.projectId}/import`, {
                 expectedVersion: project.version, sourceRevision, documents: batch
+            }).catch((error: unknown) => {
+                // A Hub on an earlier build knows fewer kinds. Mixed versions are not supported: no fallback upload, the Hub is updated first.
+                if (error instanceof HubRequestError && error.code === "invalid-kind")
+                    throw Error(`The Hub does not accept this client's document kinds (${HUB_DOCUMENT_KINDS.join(", ")}); update the Hub before importing`, { cause: error });
+                throw error;
             });
             project = response.project;
             proposals += response.proposals.length;
         }
-        return { imported: documents.length, proposals };
+        return { imported: documents.length, proposals, withheld };
+    }
+    private async collectImportDocuments(): Promise<ImportDocument[]> {
+        const documents: ImportDocument[] = [];
+        // Resolved once per import: the checkout does not move while it is walked.
+        const checkout = await realpath(this.cwd);
+        const assertContained = async (file: string) => {
+            if (relative(checkout, await realpath(file)).startsWith(".."))
+                throw Error("Import root escapes checkout");
+        };
+        const walk = async (path: string): Promise<void> => {
+            const file = join(this.cwd, path);
+            const stat = await exists(file);
+            if (!stat)
+                return;
+            if (stat.isSymbolicLink()) {
+                // A link is never followed or read. One that no kind would import (a helper file beside a skill) is passed over;
+                // one whose path would be imported, and any link to a directory, would silently drop documents, so it is refused.
+                if (!importKindForPath(path)?.accepted && !(await statFile(file).then(linked => linked.isDirectory(), () => false)))
+                    return;
+                throw Error(`Import symlinks are unsupported: ${path}`);
+            }
+            if (stat.isDirectory()) {
+                await assertContained(file);
+                for (const name of (await readdir(file)).sort())
+                    await walk(`${path}/${name}`);
+                return;
+            }
+            // Kind and extension first: most files below a root are not documents and need no further I/O.
+            const target = stat.isFile() ? importKindForPath(path) : undefined;
+            if (!target?.accepted)
+                return;
+            await assertContained(file);
+            safeHubPath(path);
+            if (stat.size > 1024 * 1024)
+                throw Error(`Document exceeds 1 MiB: ${path}`);
+            if (documents.length >= 10000)
+                throw Error(`Import exceeds 10000 documents; the limit was reached at ${path}`);
+            documents.push({ path, kind: target.kind, content: await readFile(file, "utf8") });
+        };
+        for (const root of OUTERMOST_IMPORT_ROOTS)
+            await walk(root);
+        return documents;
     }
     private async validateMetaIndex(): Promise<void> {
         const meta = await exists(dirname(this.bindingPath));
@@ -316,7 +500,8 @@ export class HubConnector {
         const before = (await exists(index)) ? await readFile(index, "utf8") : "# Metaproject Index\n";
         const begin = "<!-- keryx:hub:begin -->";
         const end = "<!-- keryx:hub:end -->";
-        const block = `${begin}\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nHub context is canonical; imported pages are unreviewed until human approval.\n${end}`;
+        // The kinds line follows the closed list; a block written before it existed differs in text and is replaced in place below.
+        const block = `${begin}\n## Team Hub context\nProject: ${binding.projectId}; checkout: ${binding.checkoutId}. Canonical documents cache: ${join(cacheDir, "context.json")}\nThe cache holds shared documents of these kinds: ${HUB_DOCUMENT_KINDS.join(", ")}.\nHub context is canonical; imported pages are unreviewed until human approval.\n${end}`;
         let text: string;
         if (before.includes(begin)) {
             const first = before.indexOf(begin), last = before.indexOf(end, first);
@@ -355,7 +540,15 @@ export class HubConnector {
         const revision = await this.request<CodeRevision>(`/projects/${binding.projectId}/revisions`, {
             baseRevisionId: base?.id ?? null, gitBaseSha: base?.gitBaseSha ?? String(await hubGit(this.cwd, ["rev-parse", "HEAD"])).trim(), message, changes
         });
-        await this.saveBinding({ ...binding, lastRevisionId: revision.id });
+        try {
+            await this.updateBinding(() => ({ lastRevisionId: revision.id }));
+        }
+        catch (error) {
+            // The revision exists on the Hub whatever happens here, so it is not lost and not posted twice: it is kept
+            // beside the binding, and the next submit is compared with it.
+            if (!(error instanceof FileLockBusyError || error instanceof FileLockLostError)) throw error;
+            await this.rememberRevisions({ lastRevisionId: revision.id });
+        }
         return revision;
     }
     async fetchDelivery(deliveryId: string): Promise<{
@@ -518,6 +711,9 @@ export class HubConnector {
         }
         const gitPath = String(await hubGit(this.cwd, ["rev-parse", "--git-path", "hub-checkpoints"])).trim();
         const checkpoint = join(resolve(this.cwd, gitPath), randomUUID());
+        // The binding lock is taken before the first file is touched and held until the applied revision is recorded:
+        // a binding another process holds refuses the pull here, with the checkout as it was, not after every file is written.
+        return this.lockedBinding(async lock => {
         await mkdir(checkpoint, { recursive: true, mode: 0o700 });
         const journal = {
             status: "prepared", revisionId: target, files: current.filter(f => changes.some(c => c.path === f.path)), changes
@@ -535,7 +731,15 @@ export class HubConnector {
                 }
             }
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "applied" });
-            await this.saveBinding({ ...binding, lastAppliedRevisionId: target });
+            try {
+                await this.changeBinding(lock, () => ({ lastAppliedRevisionId: target }));
+            }
+            catch (error) {
+                // Every file is applied. A lock lost while this process was paused refuses the binding write, not the pull:
+                // the applied revision is kept beside the binding instead of being reported as a half-applied pull.
+                if (!(error instanceof FileLockLostError)) throw error;
+                await this.rememberRevisions({ lastAppliedRevisionId: target });
+            }
         }
         catch (error) {
             await atomic(join(checkpoint, "journal.json"), { ...journal, status: "partial-apply-recovery-required" });
@@ -544,5 +748,6 @@ export class HubConnector {
         return {
             revisionId: target, changes, applied: true, checkpoint
         };
+        });
     }
 }

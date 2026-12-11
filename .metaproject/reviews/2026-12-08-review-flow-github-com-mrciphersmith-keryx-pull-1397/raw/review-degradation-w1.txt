@@ -1,0 +1,89 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": ["slice-02"],
+  "summary": "Slice-02 holds only records of flow 532 (7 dispatch inputs, flow.json, 7 resolved-context files, 5 worker results); it contains no product code. I judged them as records: each checkable claim was read against the code at the head. No blocker or major. Three findings, all about the records themselves: two worker results still state a pre-fix state the head contradicts (minor), three results carry a timestamp later than the commit that contains them (minor), and two finished tasks have no result file (info).\n\nVerified clean (claim in the record -> what I read at the head):\n- results/T12.json 'ApiError carries a read-only optional detail; existing arguments keep working': apps/hub-web/src/api/client.ts constructor has a 4th optional `public readonly detail?`; slice-03 hunk of client.ts shows `value = known ?? {}`, so code and message are computed as on base for every reply. Search of apps/hub-web/src for `new ApiError(`: every other construction site passes three arguments and is unaffected. Search for `.detail`: one reader, features/session-library/api.ts (tombstoneOf). No site serialises or logs an error object (search for JSON.stringify(error), console.*, spread of error: none), so the kept error body does not reach a browser store.\n- results/T12.json 'the second request is removed; the tombstone shape is validated': api.ts has no readTombstone; readSession makes one getJson and tombstoneOf checks every field before use, returning null otherwise.\n- results/T13.json 'the three reads use networkMode always; application-wide defaults not changed': hooks.ts spreads ATTEMPT_OFFLINE into useSyncedSessionList, useSyncedSession and useSessionArchive; App.tsx queryClient still has only retry, refetchOnWindowFocus and staleTime (slice-03 hunk, the line T13's F-003 names). Search for networkMode over apps/hub-web/src: only hooks.ts.\n- results/T13.json 'visibility change and delete are plain requests, not query-library mutations': owner-controls.tsx awaits setSessionVisibility / deleteSession directly, no useMutation; every failure calls cache.reread.\n- results/T6.json decisions 5, 7, 12 and the 15 s timeout: hooks.ts (sessionChanged writes the reply and re-reads the list with refetchType all; reread invalidates session and list; listedSessions keeps the first occurrence), api.ts isDefiniteRefusal (4xx only), client.ts AbortSignal.timeout(15000).\n- results/T9.json stylesheet fix and touch size: session-library.css has `.session-library [role=\"status\"]` with overflow-wrap: anywhere, and min-height: 44px in the touch block.\n- Test counts: T13's 565 tests / 65 files equals the round's own run (verify-tests-to-run-1.txt). flow.json baseBranch docs/hub-session-sync agrees with journal.md ('base moved', f6c2e822a) and the PR base.\n\nConsumers: the brief lists 40 of 74 importers and says the cap dropped 34, none traced by the graph. I did not open the 40 files one by one. For the one changed shared export that existing code consumes with a changed shape (ApiError and the request path of client.ts) I enumerated by search over apps/hub-web/src instead (construction sites and readers of `detail`), which covers capped and uncapped importers under src alike but not apps/hub-web/tests. Consumers of navigation.ts, App.tsx, i18n/index.ts and the common catalogs were not traced in this dispatch: their diff is in slice-03, which this dispatch did not assign. The code graph was not queried or rebuilt; the brief's list was used as given.\n\nNot verified: nothing was run (exec budget 0). T6's own red/green and mutation counts, T9/T13 browser measurements and the scratch-directory artifacts they cite were not checked; those paths are outside the repository. Decisions 6, 8, 9, 10, 13, 14, 15 of results/T6.json (transcript, navigation, focus) were not read against the code here.\n\nRouting audit: graph_used: no (consumer list supplied by the brief; not rebuilt), wiki_used: not-relevant (records checked against code, no domain question), ctx_used: yes (keryx ctx rg / keryx ctx run), raw_rg_used: no.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+      "line": null,
+      "quote": "The 410 time and cause need a second GET (see decision 1).",
+      "problem": "Two worker results in the committed package state a condition the head no longer has, and nothing in the files themselves says they were superseded. results/T6.json: AC4 evidence says the deleted state needs a second GET, changed_files lists api.ts with a 'tombstone read', decision 1 describes readTombstone, AC10 is 'partial' and project_context_applied cites 'AbortSignal.timeout on the extra request'. At the head api.ts has no second request and no readTombstone (T12 removed it) and localization.case.ts lists the library catalogs. results/T9.json: status DONE_WITH_CONCERNS, every cell 'steps 1-16 passed, 17 failed', AC9 'partial', 'The script exits 1', and F-001 says 'When the connection returns the list loads by itself'; at the head the reads use networkMode always (hooks.ts ATTEMPT_OFFLINE), step 17 is reported passing by results/T13.json, and the list no longer loads by itself on reconnect. flow.json marks both tasks disposition 'completed' with empty evidenceRefs, so the only link from these results to their correction is the prose of journal.md.",
+      "impact": "A reader, or a later flow or review step that takes results/T6.json or results/T9.json as the state of the work, reads a second request per deleted session, a partial AC10, a failing browser step and an auto-reload on reconnect, none of which is true of the code under review. The cost is on whoever audits the package; the product code is not affected.",
+      "suggested_fix": "Leave the results as written and add the supersession where a reader of the file meets it: a note in each result (or evidenceRefs / a superseded-by field on T6 and T9 in flow.json through the flow CLI) naming T12 for the tombstone read and AC10, and T13 for step 17 and the reconnect behaviour.",
+      "evidence": "Read on head: results/T6.json (summary_markdown decision 1, acceptance AC4 and AC10, changed_files, project_context_applied), results/T9.json (status, acceptance AC9, metrics.cells, findings F-001), results/T12.json, results/T13.json, journal.md. Read on head: apps/hub-web/src/features/session-library/api.ts (readSession: one getJson, tombstoneOf(error) from error.detail; no readTombstone), hooks.ts (ATTEMPT_OFFLINE = { networkMode: \"always\" } in three hooks). The files do not exist on base (new package), so the comparison is record against head code, not base against head. Refute attempt: journal.md does record both corrections ('fix task T12', 'T9 closes with this: its step 17 now passes'), which is why this is minor and not higher.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "flow-532-results-stale-vs-head",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "base-diff",
+      "class_scope": {
+        "sites": [
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json (second GET, readTombstone, AC10 partial)",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json (step 17 failed, exit 1, AC9 partial, list loads by itself on reconnect)"
+        ],
+        "enumeration_method": "Read all five files under results/ in slice-02 and compared each statement about code with api.ts, hooks.ts, client.ts, owner-controls.tsx and session-library.css at the head; T10, T12 and T13 hold no statement the head contradicts."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+      "line": null,
+      "quote": "\"timestamp_utc\": \"2026-12-08T04:35:00Z\"",
+      "problem": "Three results carry a timestamp_utc later than the commit that contains them. The head commit f8ed34b3c ('chore(flow): flow 532 package') is dated 2026-12-08T08:11:23+04:00, that is 04:11:23Z, and flow.json updatedAt is 04:11:23.704Z. results/T6.json says 04:35:00Z, although flow.json and journal.md record T6 done at 03:34:17Z and T12, which fixes T6's concerns, started at 03:34:47Z. results/T13.json and results/T9.json both say 04:20:00Z, although both tasks are recorded done at 04:11:23Z.",
+      "impact": "Ordered by these fields the package says T6 finished after T12, T13 and the head commit, the reverse of what happened; a timeline or duration built from results is wrong. Only the records are affected.",
+      "suggested_fix": "Have the orchestrator stamp results from its own clock when it accepts them (or drop the worker-written field), and correct the three values to the acceptance times flow.json already holds.",
+      "evidence": "Read on head: results/T6.json, results/T13.json, results/T9.json (timestamp_utc), flow.json history (task-done T6 03:34:17.321Z, T13 04:11:23.376Z, T9 04:11:23.704Z; updatedAt 04:11:23.704Z), journal.md. Ran `git log -3 --format='%H %cI %s' f8ed34b3c823`: head committed 2026-12-08T08:11:23+04:00. The files are new in this change, so there is no base side to quote. Refute attempt: a time zone reading does not explain it, the fields end in Z and the flow's own times are UTC and earlier.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "flow-532-results-timestamp-after-commit",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff",
+      "class_scope": {
+        "sites": [
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json (04:35:00Z)",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T13.json (04:20:00Z)",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json (04:20:00Z)"
+        ],
+        "enumeration_method": "Read every file under results/ in slice-02 for a timestamp field: T10.json and T12.json carry none; the three listed do, and all three are later than the head commit."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+      "line": null,
+      "quote": "\"title\": \"Lane A: Hub test of the browser path (private by default, owner-only actions, storage outlives a live share)\",",
+      "problem": "T5 and T7 were dispatched with output_contract schema subagent-result (dispatch/T5.json, dispatch/T7.json) and flow.json marks both done with disposition 'completed', but the package holds no results/T5.json and no results/T7.json; results/ has T6, T9, T10, T12 and T13 only. What survives of them is the journal's summary: '9 tests, 143 expects', 'six mutations of authorization.ts and the live-shell route', mutation M7 not caught, two tests not mutation-checked, the Hub pins not mutation-checked. The pull request text rests its 'Private by default, server-side' and 'not mutation-checked' statements on these two tasks.",
+      "impact": "The list of mutations T5 was required to report ('report which mutations you ran') cannot be read from the package, so the claim that each assertion of web-library.http.test.ts can fail is supported by one journal sentence. Whether the flow tooling expects a result file per dispatch I did not establish, hence info.",
+      "suggested_fix": "If the two subagent results still exist, add them to results/ as the other five were; if not, say in journal.md that they were not kept and list the six mutations there.",
+      "evidence": "Listed .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results and dispatch at the head (results: T10, T12, T13, T6, T9; dispatch: T10, T12, T13, T5, T6, T7, T9). Read flow.json tasks T5 and T7, dispatch/T5.json and dispatch/T7.json (output_contract), journal.md sections 'T5 accepted' and 'T7 accepted'. T8 also has no result, but it is recorded as orchestrator verification with no dispatch.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "dedupe_key": "flow-532-results-missing-t5-t7",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+Summary: slice-02 is records only. The claims the records make about the code (ApiError detail, one request for a deleted session, networkMode always on the three library reads, plain-request owner actions, the status-line stylesheet rule, the 565-test count) hold at the head. The defects are in the records: results/T6.json and results/T9.json still describe the state before fix tasks T12 and T13, three results are stamped later than the commit that holds them, and T5 and T7 have no result file. Nothing was run; the 40 listed consumers were not opened one by one, the ApiError change was enumerated by search instead, and consumers of navigation.ts, App.tsx and the i18n modules were left to the slice-03 dispatch.

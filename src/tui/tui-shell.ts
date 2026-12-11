@@ -7,6 +7,14 @@ import { requestSessionInterrupt } from "../session/commands/session-control";
 import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
+import { emitSessionSyncSignal } from "../session/sync/signal";
+import { hubApprovalAnswerable, hubApprovalKindEligible } from "../lib/hub-machine/approval-policy";
+import { cachedByFile } from "../lib/file-keyed-cache";
+import { hubSessionLink } from "../session/sync/hub-link";
+import { SESSION_SYNC_STATE_FILE } from "../session/sync/state";
+import { storedCopyOf } from "../session/sync/stored-copy";
+import { sessionSyncNoticesSlot } from "../session/sync/status";
+import { attachFullScreenSyncNotices } from "./session-sync-notices";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -51,6 +59,8 @@ import { executeReasoningCommand } from "../session/commands/reasoning";
 // whenever there is no TTY, the package is absent, or the renderer fails to init.
 import { describeAutomaticReviewMode } from "../commands/automatic-review";
 import type { AgentDeps, AgentIO } from "../commands/agent";
+import { beginRewindableTurn } from "../commands/rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import {
   agentContextWindow,
   describeReasoningEffortSource,
@@ -60,6 +70,7 @@ import {
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "../commands/agent";
 import { runModelTurn } from "../harness/provider/single-turn";
 import { buildNextStepPrompt, NextStepSuggestionGate, sanitizeNextStepSuggestion } from "./next-step-suggestion";
@@ -98,7 +109,6 @@ import { describeApprovalForTopic, mirrorUndeliveredNote, operatorCardTooLongFor
 import type { LiveShellShare } from "../lib/hub-machine/live-shell-share";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellUsage } from "../remote-control/live-shell";
 import { menuDecisionHost, menuToolInput, publishMenuDecision } from "../lib/menu-decisions";
-import { looksLikeSecret, redactSensitiveText } from "../security/service";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { exportCallerSession } from "../lib/caller-session";
 import { MAX_APPROVAL_TIMEOUT_MS } from "../remote/protocol";
@@ -119,6 +129,7 @@ import {
 import {
   isRemoteControlCommand,
   commandEchoText,
+  hubShareMessages,
   hubShareUsage,
   labelTelegramLine,
   mountRemotePanel,
@@ -458,6 +469,13 @@ import { createHerdrCoreReporter, createStatusWriter, type HerdrCoreAttention } 
 import { ASK_USER_CANCEL, type AskUserAnswer } from "../harness/tool/builtin/ask-user-tool";
 import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showComposerChoiceDetailed, type ChoiceOption, type ComposerChoiceRequest, type ComposerChoiceResult } from "./composer-choice";
 import { mountFilterList } from "./filter-list";
+import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
+import { chooseSessionWithHub } from "./hub-session-switch";
+import { shellTurnOrigin } from "./hub-turn-origin";
+import type { LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
+import { hubRestoreModelCheck } from "../commands/hub-restore-model";
+import { mountSessionSwitcherList } from "./session-switcher-list";
+import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
 import { createShellChrome, createShellRenderer, selectThemeColors, SIDEBAR_TEXT_WIDTH, type ShellChrome } from "./shell-chrome";
 import { createSidebarGeometry, type SidebarGeometry } from "./sidebar-geometry";
 import { shellInnerColumns } from "./shell-frame";
@@ -4209,6 +4227,8 @@ export type PickModelOptions = {
 // that file's header) — imported at the top of this file now, alongside the
 // rest of this module's imports.
 
+// The session switcher's rows. Its list is `mountSessionSwitcherList` in
+// `./session-switcher-list`, a copy of the shared filter list with the session-row rules.
 interface SessionPickerOption {
   value: string;
   label: string;
@@ -4286,55 +4306,87 @@ export function pickSessionInTui(
   sessions: SessionSummary[],
   leaseState?: LeaseStateLookup,
   signal?: AbortSignal,
+  /**
+   * The "From Hub" group shown after the local rows (flow 534); a chosen row is read back with `pickedSession`.
+   * Given as a promise, the switcher opens at once with a row that says the list is loading, and takes the group
+   * in when it settles. The full-screen overlay (a bare renderer) shows a group only when it is given loaded.
+   */
+  hubGroup?: HubPickerGroup | Promise<HubPickerGroup>,
 ): Promise<string | undefined> {
   if (signal?.aborted === true) return Promise.resolve(undefined);
   const chrome = isModalChrome(rOrChrome) ? rOrChrome : undefined;
   const r = chrome !== undefined ? (chrome.renderer as Renderer) : (rOrChrome as Renderer);
-  const all: SessionPickerOption[] = sessionPickerOptions(sessions, leaseState);
-  const listSpec = {
-    idPrefix: "sp",
-    items: all,
-    toOption: (row: SessionPickerOption) => ({ name: row.label, description: row.description }),
-    matches: (row: SessionPickerOption, q: string) => row.search.includes(q),
-    emptyLabel: "(no match)",
-    filterHint: (filter: string, shown: number) => `filter: ${filter}  (${shown})`,
-    showDescription: true,
-  };
+  const local = sessionPickerOptions(sessions, leaseState);
+  const awaitedGroup = hubGroup instanceof Promise ? hubGroup : undefined;
+  const all: SessionPickerOption[] = mergeHubPickerOptions(local, awaitedGroup !== undefined ? (chrome !== undefined ? HUB_GROUP_PENDING : undefined) : (hubGroup as HubPickerGroup | undefined));
   // A row with its description line takes two rows.
   const ROWS_PER_SESSION = 2;
 
   if (chrome !== undefined) {
     return new Promise((resolve) => {
       let chosen: string | undefined;
+      let closed = false;
+      let replacing = false;
+      let handle: ModalHandle | undefined;
+      let list: ReturnType<typeof mountSessionSwitcherList> | undefined;
       const abort = (): void => { chosen = undefined; handle?.close(); };
-      const handle = openModal(otui, chrome, {
-        title: "Session Switcher",
-        tabs: [{ id: "sessions", label: "Sessions" }],
-        footer: [
-          { key: "↑/↓", label: "select" },
-          { key: "Enter", label: "open" },
-          { key: "esc", label: "cancel" },
-        ],
-        contentRows: 1 + Math.max(1, all.length) * ROWS_PER_SESSION,
-        renderTab: (_tabId, body, ctx) => {
-          const list = mountFilterList(otui, r, body as Box, {
-            ...listSpec,
-            idleHint: "type to filter · title, id, date",
-            width: "100%",
-            height: adaptiveSelectHeight(all.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
-            onPick: (row) => {
-              chosen = row?.value;
-              handle?.close();
-            },
-          });
-          return onKeypress(r, list.onKey);
-        },
-        onClose: () => { signal?.removeEventListener("abort", abort); resolve(chosen); },
-      });
+      const mount = (rows: SessionPickerOption[]): void => {
+        handle = openModal(otui, chrome, {
+          title: "Session Switcher",
+          tabs: [{ id: "sessions", label: "Sessions" }],
+          footer: [
+            { key: "↑/↓", label: "select" },
+            { key: "Enter", label: "open" },
+            { key: "esc", label: "cancel" },
+          ],
+          contentRows: 1 + Math.max(1, rows.length) * ROWS_PER_SESSION,
+          renderTab: (_tabId, body, ctx) => {
+            const view = list?.view();
+            list = mountSessionSwitcherList(otui, r, body as Box, {
+              idPrefix: "sp",
+              rows,
+              idleHint: "type to filter · title, id, date",
+              width: "100%",
+              height: adaptiveSelectHeight(rows.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
+              ...(view !== undefined ? { view } : {}),
+              onPick: (row) => {
+                chosen = row?.value;
+                handle?.close();
+              },
+            });
+            return onKeypress(r, list.onKey);
+          },
+          onClose: () => {
+            if (replacing) return;
+            closed = true;
+            signal?.removeEventListener("abort", abort);
+            resolve(chosen);
+          },
+        });
+      };
+      const show = (rows: SessionPickerOption[]): void => {
+        // Opening over the open switcher replaces it in place, sized for the new rows; its close is not the person's.
+        // The mark is dropped even when the mount throws: left set, no later close would ever answer.
+        replacing = true;
+        try {
+          mount(rows);
+        } finally {
+          replacing = false;
+        }
+      };
+      show(all);
       if (handle === undefined) {
         resolve(undefined);
-      } else signal?.addEventListener("abort", abort, { once: true });
+        return;
+      }
+      signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted === true) abort();
+      void awaitedGroup?.then((group) => {
+        // Closed, stopped or torn down while the Hub was asked: nothing is painted.
+        if (closed || signal?.aborted === true || r.isDestroyed) return;
+        // Whatever the answer, the switcher stays: with nothing to choose it shows why, and the person closes it.
+        show(mergeHubPickerOptions(local, group));
+      });
     });
   }
 
@@ -4353,8 +4405,9 @@ export function pickSessionInTui(
       r.root.remove(box);
       resolve(row?.value);
     };
-    const list = mountFilterList(otui, r, box, {
-      ...listSpec,
+    const list = mountSessionSwitcherList(otui, r, box, {
+      idPrefix: "sp",
+      rows: all,
       idleHint: "type to filter · ↑/↓ Enter · Esc to cancel",
       width: "100%",
       height: 14,
@@ -6452,7 +6505,7 @@ export async function launchTuiAgentShell(opts: {
         const before = pendingApprovalCall;
         pendingApprovalCall = describePendingCall(tool, inputJson);
         const localApproval: HubApproval = {
-          id: crypto.randomUUID(), tool, summary: "The terminal is waiting for an approval.",
+          id: crypto.randomUUID(), tool, summary: hubShareMessages("terminal").localApproval,
           reason: approvalCauseLine(causeOfMeta(tool, meta)), canAnswer: false,
         };
         terminalApprovals.add(localApproval);
@@ -6507,10 +6560,7 @@ export async function launchTuiAgentShell(opts: {
         let presented: typeof hubApprovalDock;
         // Share decisions only when Hub can show the entire, unchanged action.
         const canAnswer = eligible && race === undefined && turnId !== undefined &&
-          meta?.alwaysAsk !== true && meta?.untrustedOrigin !== true &&
-          summary.trim().length > 0 && Buffer.byteLength(summary) <= liveShellLimits.approvalSummaryBytes &&
-          !/[\p{Cc}\p{Cf}]/u.test(summary.replace(/[\r\n\t]/g, "")) &&
-          !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
+          hubApprovalAnswerable(summary, { alwaysAsk: meta?.alwaysAsk, untrustedOrigin: meta?.untrustedOrigin });
         return {
           onSelectReady: (select: (id: string) => boolean) => {
             const share = hubShare;
@@ -6683,7 +6733,9 @@ export async function launchTuiAgentShell(opts: {
         chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
         setMainAgent("blocked", "approval", { kind: "permission", text: "apply_patch: review the diff" });
         addCauseLine(tool, meta);
-        const hub = hubControls(patch, "allow", meta !== undefined && !meta.destructive && !meta.credentials && !meta.publishLease);
+        const hub = hubControls(patch, "allow", meta !== undefined && hubApprovalKindEligible("patch", {
+          destructive: meta.destructive, credentials: meta.credentials, publishLease: meta.publishLease,
+        }) === true);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
             registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
@@ -6953,8 +7005,10 @@ export async function launchTuiAgentShell(opts: {
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
       addCauseLine(tool, meta);
       const hub = hubControls(cmd, "once", SHELL_TOOL_NAMES.has(tool) && meta !== undefined &&
-        !destructive && !ev.credentials && !ev.sacReviewConfirmation && !ev.publishLease &&
-        ev.hcLaunch === undefined && ev.foreignRoot === undefined);
+        hubApprovalKindEligible("shell", {
+          destructive, credentials: ev.credentials, publishLease: ev.publishLease, humanConfirmation: ev.sacReviewConfirmation,
+          hcLaunch: ev.hcLaunch !== undefined, foreignRoot: ev.foreignRoot !== undefined,
+        }) === true);
       const choice = await chrome.withOverlay(() =>
         pickShellApproval(
           otui,
@@ -7427,7 +7481,8 @@ export async function launchTuiAgentShell(opts: {
       permissionMode: () => "ask",
       mcpGrantsApply: () => false,
     };
-    let hubTurn: { token: ForegroundOperationToken; id: string; preview: string } | undefined;
+    // `origin`: what started the turn, for a Hub that asks (`shellTurnOrigin`).
+    let hubTurn: { token: ForegroundOperationToken; id: string; preview: string; origin: LiveShellTurnOrigin } | undefined;
     const currentHubTurn = (): string | undefined =>
       hubTurn !== undefined && foregroundOperation.accepts(hubTurn.token) ? hubTurn.id : undefined;
 
@@ -7435,6 +7490,17 @@ export async function launchTuiAgentShell(opts: {
     // paint/save; `!` satisfies TS2454 (assignments inside nested closures are
     // invisible to control-flow analysis).
     let liveSession!: SessionHandle;
+    // Session sync notices for the open session. Subscribed once the shell takes input; until then a switch has nothing to refresh.
+    const sessionSyncNotices = sessionSyncNoticesSlot();
+    // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+    const turnMark = sessionTurnMarker();
+    // The Hub copy of the open session, asked on a timer by the Hub share and the remote-control heartbeat. Its
+    // record changes only when an upload writes it (this process or `keryx sessions sync` in another), so it is
+    // read again only when the record's file changed, or the open session did.
+    const storedCopyOfOpenSession = cachedByFile(
+      () => joinPath(liveSession.dir, SESSION_SYNC_STATE_FILE),
+      () => storedCopyOf(liveSession.dir),
+    );
     let history: NormalizedMessage[] = [];
     let archive: NormalizedMessage[] = [];
     const nativeHistory = (): readonly NormalizedMessage[] => archive.length > 0 ? archive : history;
@@ -7578,6 +7644,12 @@ export async function launchTuiAgentShell(opts: {
       resetOperatorDenials();
       history = opened.history;
       archive = opened.archive.length > 0 ? [...opened.archive] : [...opened.history];
+      // A history that enters this running shell may carry the shell's own control nonce (it leaves the
+      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model. A scrubbed
+      // line differs from the stored one: the next checkpoint rewrites it, and a synced session is then sent
+      // whole again (a replace upload). That is the price of never storing a line the shell would trust.
+      history = scrubControlNonceFromHistory(history, deps.controlNonce);
+      archive = scrubControlNonceFromHistory(archive, deps.controlNonce);
       nextArchiveIndex = history.length;
       refreshRewindSidebar();
       // Flow 273 (specification §6.2, AC8): every path that lands here — the
@@ -7585,21 +7657,29 @@ export async function launchTuiAgentShell(opts: {
       // session switch. Undefined before the bus has joined (every startup
       // call), so this is a safe no-op until then.
       void liveBus?.setSession(opened.handle.summary.id).catch(() => {}); // review r1 F10: setSession never throws, but never trust that from the call site either
+      // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
+      sessionSyncNotices.sessionChanged();
     };
 
     const pickRecentSession = async (signal?: AbortSignal): Promise<SessionSummary | undefined> => {
       const rows = listSessions(sessionCwd);
-      if (rows.length === 0) {
-        io.onSystem?.("No saved sessions in this project.\n");
-        return undefined;
-      }
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-      const pickId = await chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal));
-      if (signal?.aborted === true) return undefined;
-      input.focus();
-      if (pickId === undefined) {
-        return undefined;
-      }
+      // Flow 534 (hub-session-sync specification 5.4.2): the switcher opens at once with the local rows, and the
+      // "From Hub" group joins it when the Hub answers; a chosen Hub row is restored as a new local session first.
+      // Nothing is awaited before the switcher is up, and `signal` ends the wait and the restore (`hub-session-switch.ts`).
+      const pickId = await chooseSessionWithHub({
+        checkout: hubPickerCheckout(sessionCwd),
+        localCount: rows.length,
+        ...(signal !== undefined ? { signal } : {}),
+        openSwitcher: (hubGroup) => chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal, hubGroup)),
+        guard: chrome.withOverlay,
+        askRepositoryMismatch: async (question) =>
+          (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
+        isModelConfigured: hubRestoreModelCheck(),
+        focusComposer: () => { input.focus(); },
+        notify: (text) => { io.onSystem?.(text); },
+      });
+      if (pickId === undefined) return undefined;
       const found = findSession(sessionCwd, pickId);
       if (found === undefined) {
         io.onSystem?.("Session not found in this project.\n");
@@ -8078,6 +8158,7 @@ export async function launchTuiAgentShell(opts: {
         }
       },
       release: () => {
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
         detachSlateSession(slateSession);
         if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
         leaveBusThenRelease({ leaveBus: () => liveBus?.leave(), releaseLease: () => sessionLease.release() });
@@ -8174,6 +8255,8 @@ export async function launchTuiAgentShell(opts: {
         flushSessionCheckpoint();
         await closeSlateSession(slateSession, mintTimestampAttemptId);
         assertCanSwitch();
+        // Last: nothing above can refuse the switch any more, and the outgoing session gets no later turn (`/new`, `/clear`, resume).
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
       });
       sessionLease.hold(opened.lease);
       return opened;
@@ -8221,6 +8304,7 @@ export async function launchTuiAgentShell(opts: {
       if (note !== undefined && note.length > 0) {
         io.onSystem?.(`${note}\n`);
       }
+      sessionSyncNotices.sessionChanged();
       return true;
     };
 
@@ -11130,7 +11214,10 @@ export async function launchTuiAgentShell(opts: {
       sessions.clear();
       deps.resetSubagentBudget?.();
       const operation = foregroundOperation.begin();
-      const sharedTurn = { token: operation, id: crypto.randomUUID(), preview: "" };
+      const sharedTurn = {
+        token: operation, id: crypto.randomUUID(), preview: "",
+        origin: shellTurnOrigin({ origin, source, agentShaped }),
+      };
       hubTurn = sharedTurn;
       // Flow 376: a turn that came from Telegram has its reply, its approvals and its run
       // time limit handled by the bridge; every other turn resets that state.
@@ -11407,9 +11494,29 @@ export async function launchTuiAgentShell(opts: {
           if (foregroundOperation.accepts(operation)) onContextCompaction(result);
         } };
         guardCollector.reset(line);
-        syncArchive();
-        rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: line });
         const foregroundIo = createForegroundAgentIoFacade(foregroundOperation, operation, io, telegramTurn ? telegramTurnIo : fromHub ? hubTurnIo : {});
+        // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first
+        // turn keeps the note. The note is asked for with the origin and the session the turn below is given, and
+        // through the facade of this operation, so a turn that is no longer the accepted one reports nothing. The
+        // first turn of a restored session waits here for the state of the checkout: a turn stopped during that
+        // wait is not run and gets no point.
+        const turnStopped = (): boolean => turnSignal.aborted || !foregroundOperation.accepts(operation);
+        if (!turnStopped()) {
+          await beginRewindableTurn({
+            io: foregroundIo, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: line,
+            cancelled: turnStopped,
+            turn: {
+              ...(agentShaped ? { origin: "agent-message" as const } : origin === "operator" ? {} : { origin }),
+              ...(slateSession !== undefined ? { slateSession } : {}),
+            },
+          });
+        }
+        if (!foregroundOperation.accepts(operation)) {
+          foregroundOperation.settle(operation);
+          if (!foregroundOperation.isDisposed) stopBusy();
+          return;
+        }
+        if (!turnSignal.aborted) turnMark.open(liveSession.dir);
         const onToolCall = foregroundIo.onToolCall;
         foregroundIo.onToolCall = (name, input) => {
           sharedTurn.preview = "";
@@ -11453,13 +11560,17 @@ export async function launchTuiAgentShell(opts: {
         turnUsageSlot.clear(turnUsageSink);
         const accepted = settleForegroundOperation(foregroundOperation, operation);
         if (!accepted) {
+          turnMark.close();
           if (!foregroundOperation.isDisposed) stopBusy();
           return;
         }
         // Flow 376: the reply of a Telegram-originated turn goes back to the topic
         // (a no-op for any other turn). Cancelled and failed turns say so there.
         void remoteQueue.turnSettled({ failed: turnFailed, aborted: turnSignal.aborted });
-        if (foregroundOperation.isDisposed) return;
+        if (foregroundOperation.isDisposed) {
+          turnMark.close();
+          return;
+        }
         refreshRewindSidebar();
         const worked = formatDuration(Date.now() - startedAt);
         stopBusy();
@@ -11529,6 +11640,9 @@ export async function launchTuiAgentShell(opts: {
         } catch {
           // best-effort persist
         }
+        // The settled turn is on disk: from here its files may be copied.
+        turnMark.close();
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "turn-completed", handle: liveSession, surface: "shell-tui", interactive: true });
         transcript.add(
           new otui.TextRenderable(r, { id: `w${uid++}`, content: otui.t`${dimChunk(otui, `worked for ${worked}`)}`, marginTop: 1 }),
         );
@@ -11824,19 +11938,20 @@ export async function launchTuiAgentShell(opts: {
     };
     const handleHubShare = async (action: HubShareAction): Promise<void> => {
       const notice = (message: string): void => { if (!destroyed) io.onSystem?.(`${message}\n`); };
+      const hubText = hubShareMessages("terminal");
       if (action === "usage") { notice(hubShareUsage); return; }
       if (action === "off") {
         void closeHubShare();
-        notice("◇ Hub sharing is off. This shell is still running.");
+        notice(hubText.turnedOff);
         return;
       }
       const connecting = startingHubShare !== undefined || hubShare?.active === true;
       if (action === "status" || connecting) {
-        notice(hubShare?.connected === true ? "◇ Hub sharing is on." : connecting ? "◇ Connecting to Team Hub…" : "◇ Hub sharing is off.");
+        notice(hubShare?.connected === true ? hubText.on : connecting ? hubText.connecting : hubText.off);
         return;
       }
       if (!sessionLease.canPersist()) {
-        notice("◇ This shell no longer owns the session. Reopen it before sharing with Team Hub.");
+        notice(hubText.leaseLost);
         return;
       }
       const pending = new AbortController();
@@ -11847,10 +11962,12 @@ export async function launchTuiAgentShell(opts: {
         hubModels = undefined;
         const share = transport.LiveShellShare.open(sessionCwd, {
           sessionId: () => liveSession.summary.id,
+          storedCopy: storedCopyOfOpenSession,
           history: nativeHistory,
           preview: () => currentHubTurn() !== undefined && !foregroundOperation.signal.aborted ? hubTurn?.preview : undefined,
           isBusy: hubShellBusy,
           turnId: currentHubTurn,
+          turnOrigin: () => (currentHubTurn() !== undefined ? hubTurn?.origin : undefined),
           submit: (text) => {
             if (destroyed || sessionTransferInProgress || !sessionLease.canPersist()) return false;
             runLine(text, "operator", "hub");
@@ -11906,9 +12023,9 @@ export async function launchTuiAgentShell(opts: {
         });
         hubShare = share;
         share.start();
-        notice("◇ Connecting to Team Hub and sharing this shell's recent messages…");
+        notice(hubText.starting);
       } catch {
-        if (!pending.signal.aborted) notice("◇ Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.");
+        if (!pending.signal.aborted) notice(hubText.notEnrolled);
       } finally {
         if (startingHubShare === pending) startingHubShare = undefined;
       }
@@ -11917,6 +12034,7 @@ export async function launchTuiAgentShell(opts: {
       host: {
         sessionId: () => liveSession.summary.id,
         project: () => sessionCwd,
+        hubLink: () => hubSessionLink(storedCopyOfOpenSession()),
         isBusy: shellIsBusy,
         // The streaming loop writes the assistant message in place while a turn runs: only then is
         // the newest answer in `history` unfinished. A queued line or another holder of the lease
@@ -12125,7 +12243,15 @@ export async function launchTuiAgentShell(opts: {
       runLine(initialPrompt, "operator", undefined, true);
     }
 
-    await done;
+    // Session sync notices for the open session, printed the way the Hub live-share notices are. Subscribing prints
+    // the problem that session already has, so one recorded during the startup picker is not lost.
+    attachFullScreenSyncNotices({
+      slot: sessionSyncNotices,
+      sessionDir: () => liveSession.dir,
+      print: (text) => { io.onSystem?.(text); },
+      destroyed: () => destroyed,
+    });
+    try { await done; } finally { sessionSyncNotices.detach(); }
     return true;
   } catch {
     return false;

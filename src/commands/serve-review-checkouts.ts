@@ -64,6 +64,16 @@ export function createServeReviewCheckouts(options: ServeReviewCheckoutsOptions 
   let running: Promise<ReviewCheckoutsReport[]> | undefined;
   // Aborted by `stop`: removing one checkout with its dependencies takes minutes, and a stop must not wait for all.
   const stopping = new AbortController();
+  // A serve that finds the day's pass claimed says so once per project and day: the pass looks again every few minutes.
+  const announced = new Set<string>();
+  const announceWaiting = (reports: ReviewCheckoutsReport[]): void => {
+    for (const report of reports) {
+      const key = `${report.root}\0${report.day}`;
+      if (report.action !== "waiting" || announced.has(key)) continue;
+      announced.add(key);
+      options.onNotice?.(`review checkouts of ${report.root}: today's pass is already claimed by another serve`);
+    }
+  };
 
   const pass = (): Promise<ReviewCheckoutsReport[]> =>
     runReviewCheckoutsPass({
@@ -81,6 +91,10 @@ export function createServeReviewCheckouts(options: ServeReviewCheckoutsOptions 
       // One pass at a time: a slow removal must not be started twice by the next interval.
       if (running !== undefined) return running;
       const current = pass()
+        .then((reports) => {
+          announceWaiting(reports);
+          return reports;
+        })
         .catch((): ReviewCheckoutsReport[] => [])
         .finally(() => {
           running = undefined;

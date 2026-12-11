@@ -120,13 +120,16 @@ describe("keryx serve starts the review checkouts job", () => {
     const procs = [startServe(), startServe()];
     const outs = procs.map((proc) => collect(proc.stdout));
     const all = (): string => outs.map((out) => out.text()).join("");
-    const passes = (): number => all().split("review checkouts of ").length - 1;
+    // A pass that ran reports its result; a serve that lost the day's claim says so instead, and that is the signal that
+    // it has looked and did not run a second pass.
+    const passes = (): number => all().split(/review checkouts of \S+: removed /).length - 1;
+    const declined = (): number => all().split("today's pass is already claimed by another serve").length - 1;
     const bothUp = (): boolean => outs.every((out) => out.text().includes("listening on http://"));
     try {
-      await waitFor(() => passes() > 0 && bothUp(), all);
-      // Both are up and one has reported: give the other the time a second pass would need to show itself.
-      await Bun.sleep(2_000);
+      // Both are up, one ran the pass and the other reported that it lost the claim: nothing is left to wait for.
+      await waitFor(() => passes() + declined() >= 2 && bothUp(), all);
       expect(passes()).toBe(1);
+      expect(declined()).toBe(1);
       expect(all()).toContain(": removed 1");
       expect(existsSync(checkout)).toBe(false);
       expect(await readReviewCheckoutsLast(project)).toMatchObject({ ok: true, removed: 1, failed: 0 });

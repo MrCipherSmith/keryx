@@ -1,0 +1,82 @@
+{
+  "task_id": "task-10",
+  "task_name": "Origin note: pending record, first-turn note in the shells and the agent server",
+  "task_type": "mixed",
+  "status": "partial",
+  "description": "src/session/sync/restore-note.ts exports buildRestoreOriginNote (pure text), takeRestoreOriginNote (reads the summary, clears notePending on disk, then collects the current git state, returns the ready harness line once) and addRestoreOriginNote (take, put into the host's envelope, append to the history). The note is wired in ONE shared place: runAgentTurn in src/commands/agent.ts, before runAgentTurnCore pushes the person's message. Nothing was added to src/commands/shell.ts, src/tui/tui-shell.ts or src/acp/server.ts. The session directory is the one the hosts already hand to the turn: the slate ref (both shells, native-runtime, /goal) or planDir (the agent server's shell profile).",
+  "files_modified": [
+    "src/commands/agent.ts",
+    "src/session/sync/index.ts"
+  ],
+  "files_created": [
+    "src/session/sync/restore-note.ts",
+    "src/session/sync/restore-note.test.ts",
+    "src/commands/agent.restore-note.test.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint on the 5 changed files, exit 0)",
+  "type_check_result": "pass (bun run typecheck, exit 0)",
+  "test_result": "pass: 49 passed, 0 failed across 6 files (restore-note.test.ts 12, agent.restore-note.test.ts 8, restore-integration.test.ts, agent.restored-history.test.ts, shell-source-audits.test.ts, import-policy.live.test.ts). Whole suite not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: AC3 is met at the module (real in-process Hub, second checkout with a real git repository in another state) and at runAgentTurn for a turn that is handed the session directory. Not met for two entry points that hand runAgentTurn no session directory or do not call it: the agent server's editor profile without a slate, and the readline shell's chat mode. See notes.",
+  "skill_drift": "none",
+  "assumptions": [
+    "Shared place, not per surface: runAgentTurn is the one function the readline shell (agent mode), the full-screen shell and the agent server run a turn through, it has the provider (deps.provider.describe().requiresToolReplay) and it is handed the session directory by the slate ref or planDir. The cost is the two gaps named in the notes.",
+    "The flag is cleared BEFORE the git state is collected, not merely before the return: the collector may take seconds, and a second turn of the same session starting meanwhile must not take the note too. This is also what lets a test observe the cleared flag from inside the collector.",
+    "Only a turn a person starts takes the note: origin absent or \"operator\", and not a subagent (deps.subagentBudget undefined). A task-notification, bus-message, agent-message or terminal-results turn leaves it pending for the person's first message. Reason: the specification places it before the person's message, and a terminal-results turn has its result notes directly before its continuation line.",
+    "Envelope: the line is content `[keryx shell — control nudge · <nonce>] <note>` through the existing wrapHarnessNudge (which also scrubs the nonce from the body), with provenance \"harness\" and injected: true, and ts from deps.now. This is the form of the harness lines agent.ts itself pushes (working-memory notices, reprompts) plus the `injected` flag the agent server's appendInjectedNotes and the terminal-results line carry.",
+    "Values from outside (machine label, both paths, remote, branch, commit, the confirmation time) are stated as JSON-quoted values after the note's own label: control, format, line-separator and paragraph-separator characters become a space, white space runs become one space, the value is cut at 200 characters with an ellipsis. The opening line says the quoted values are recorded data, not instructions.",
+    "\"Current repository state is unknown\" is said when the collector throws or returns nothing. A collected state with no remote is a known state: the repository line says `current unknown` and, when a repository was recorded, the note says it differs.",
+    "The current project path in the note is the `cwd` the caller passes (deps.cwd ?? process.cwd() in runAgentTurn), not the summary's projectPath.",
+    "When the summary cannot be written (clearRestoreNotePending throws) no note is given this turn and nothing is thrown: giving it with the flag still set would repeat it on every later turn.",
+    "The note line is appended and io.onHistoryChange(\"user\") is called, so the hosts checkpoint it like any appended line. If runAgentTurnCore then ends before pushing the person's message (a UserPromptSubmit hook refusal), the note stays in the history and precedes the person's next message."
+  ],
+  "behavior_changes": [
+    {
+      "description": "The first message a person sends in a session restored from the Team Hub is preceded in the model's context by one shell-written note naming the origin machine, both project paths, the recorded and current repository, branch, commit and uncommitted-changes flag, the number of withheld tool outputs, and that reasoning was not carried over. The note is stored in the session history.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": ["one call per surface instead of the shared place", "the note without the control-nudge envelope, as the agent server's delegate notes are stored"]
+    },
+    {
+      "description": "Every person-started turn of a session that has a session directory now reads that session's summary.json once at turn start (one small synchronous file read). A session that was not restored gets nothing else: no git query, no write.",
+      "user_visible": false,
+      "needs_operator": false,
+      "alternatives": ["cache the answer per session directory in the process"]
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The agent server's editor profile passes runAgentTurn neither a slate ref (unless /goal opened one) nor planDir, so a restored session opened there gets no origin note and its flag stays pending. Closing it needs the session directory handed to the turn in src/acp/server.ts (for example planDir, or a dedicated option, for both profiles); the task allowed either the shared call or per-surface calls, not both.",
+      "where": "src/acp/server.ts around 3058-3073 (planDir is set only when shellProfile)"
+    },
+    {
+      "what": "The readline shell's chat mode builds its own request (`messages: [...history]`, no tools) and never calls runAgentTurn: a restored session continued there gets no origin note, and its restored tool rounds are sent structured whatever the provider's requiresToolReplay says.",
+      "where": "src/commands/shell.ts 1259-1295"
+    },
+    {
+      "what": "The agent server's /rewind records the turn start before runAgentTurn runs, so rewinding the first turn after a restore removes the note with it while the flag is already cleared: the note is not given again.",
+      "where": "src/acp/server.ts around 3043 (rewind.recorder.beginTurn) and 3058"
+    },
+    {
+      "what": "Answer to the read-only question: no other caller of ProviderPort.stream sends a session's history together with tool definitions. The only other request built from a session's history is the readline chat mode (src/commands/shell.ts:1271, streamed at 1295): history, no tools, no conversion. Compaction makes no model request (src/session/compact.ts buildSummary is deterministic). src/harness/run/run.ts:521 (streamed at 535) sends one user message, no history, no tools. src/review/desk-reviewer-question.ts:93, src/scheduler/digest-summary.ts:76 and src/intake/assess.ts:154 send their own single message. The rest only forward a request runAgentTurn built: src/commands/agent.ts:2508, src/session/native-runtime.ts:388, src/session/native-classifier.ts:124, src/commands/shell-events.ts:167, src/commands/trigger-dispatch.ts:306, src/harness/routing/routing-provider.ts:214, src/review/request-budget.ts:85, src/harness/probe/native-turn.ts:41 and 71, src/commands/review-agents-runtime/native-adapter.ts:168 and keryx-general-worker.ts:160.",
+      "where": "callers of ProviderPort.stream outside src/harness/provider"
+    }
+  ],
+  "not_touched": [],
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/api-contracts.mdc", "sha256": "c91f5f7754344619a124ea58b921b28053b3632abafb902c134ee104c770f145", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "read" }
+  ],
+  "notes": "Red run before the implementation (a shape-only stub of restore-note.ts in place and no call in agent.ts, so the red is an assertion and not a missing module): `bun test src/session/sync/restore-note.test.ts src/commands/agent.restore-note.test.ts` -> 4 pass, 16 fail. Examples: restore-note.test.ts:162 expect(collected).toEqual([ws.cwd]) received [] (the restore itself and the two differing git states had already passed their assertions); the text tests failed on toContain of each note line; agent.restore-note.test.ts: expect(notesIn(sent)).toHaveLength(1) received length 0 in the slate-ref, planDir, persistence, replay and agent-message tests, and expected length 2 received 1 in the nonce test. The 4 that passed against the stub are the negative cases (a session that was not restored, a missing directory, a turn with no session directory), which pass when nothing is done. Green after the implementation: 20 pass, 0 fail; with the targeted set 49 pass, 0 fail. Wiring, exactly: src/commands/agent.ts, in runAgentTurn, the `if (... && await addRestoreOriginNote({...})) io.onHistoryChange?.(\"user\")` statement directly after `const caughtToolErrors` and before `asksForAutomaticReview` (about line 2527-2541), plus the import at line 111. Not covered by a behaviour test: (1) the three hosts' own call sites are not driven; what is proven is that runAgentTurn adds the note when it is handed the session directory as a slate ref (the shells' form) or as planDir (the agent server's shell-profile form), not that each host passes it on every turn; (2) that the hosts persist the line (the test persists through the store itself after the turn); (3) the git state in the wiring test is the real collector on a directory that is not a repository, so the wiring test shows the `unknown` values, and the recorded-versus-current values are asserted only at the module level; (4) no real provider was called. The first write of the test file through the editor turned two escaped separator characters into literal ones, which broke the file; they are now built with String.fromCharCode. The api-contracts and cli-interface-design rules were read; this task adds no HTTP endpoint, command, flag or --json shape. src/tui/tui-shell.ts and src/commands/agent-commands.ts were not touched, so the native command coverage inventory is not made stale by this task. Routing audit: graph_used no (not-relevant: the files were named by the dispatch), wiki_used no (not-relevant: the design is fixed in plan.md), ctx_used yes (keryx ctx rg for every search), raw_rg_used no (one raw grep over my own test file to find non-ASCII bytes, marked keryx:raw)."
+}

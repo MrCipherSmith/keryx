@@ -1,0 +1,27 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-layout",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "LY-001",
+      "severity": "info",
+      "file": "apps/desktop/src/styles.css",
+      "quote": ".session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }",
+      "title": "Unverified: the new nowrap title-bar label at the narrowest window width",
+      "problem": "The label ('Sync pending' ... 'Sync stopped') is a nowrap, non-shrinking flex item placed after .hub-share in .titlebar-session-controls (inside .titlebar-left, min-width:0 in a minmax(0,1fr) grid track). The title (.titlebar-title: flex:1; min-width:0; ellipsis) absorbs shrink first, so the likely outcome is a shorter title, not a clipped label. Whether the left cluster (sidebar toggle, Telegram, Team Hub switch + state, sync label, title) still fits at the narrowest window the desktop client allows was not measured.",
+      "measurement": "UNVERIFIED. No real layout engine run: this dispatch is read-only with exec_budget_s 0, and SideTabs.dom.test.tsx / sessionSync.test.ts run under a DOM stub (renderToStaticMarkup, class strings), which measure nothing. Would settle it: mount AppShell with a failing sync state and Team Hub switch in the real-CSS tier at the minimum Tauri window width, read the bounding boxes of .session-sync-state and .titlebar-title.",
+      "why_it_matters": "If the cluster does not fit, the problem state ('Sync failing'/'Sync blocked') could be pushed out or the title collapse to the ellipsis only.",
+      "fix": "None until measured. If it collapses at a supported width, let the label shrink (min-width:0; overflow:hidden; text-overflow:ellipsis) like .hub-share, keeping the tooltip as the full text."
+    }
+  ]
+}
+
+## Summary
+
+Layout-relevant surface of slice-03 is small: one inline status span in the desktop title bar (SessionSyncStatus.tsx, 2 CSS rules in styles.css, one render line in SessionView.tsx). The CSS reuses the sibling hub-share tokens (--fs-sm, --fg-subtle, --warn); there are no physical-direction properties, gradients or transforms, so no RTL mirroring issue, and the label strings are fixed English constants, same as the neighbouring Team Hub state, so no locale-geometry divergence is introduced. Everything else in the slice (reducer, sessionSync.ts, tests, docs, flow resolved JSON) has no rendered geometry and is out of this lens; the flow JSON files contain no secrets or personal data. The slice was read through the end of the CLI reference and the start of the user guide; the rest of the user guide is prose with no layout content.
+
+Counts: blocker 0, major 0, minor 0, info 1 (unmeasured; nothing could be measured in this read-only run).

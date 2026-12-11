@@ -1,0 +1,64 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-02 holds only records of flow 532 (dispatch/T5-T13.json, flow.json, resolved/*.json, results/T6, T9, T10, T12, T13.json); it holds no source file, so there is no layer, dependency-direction, module-boundary or DIP site in it to rate. The records were judged as records: every structural claim in them that I could check against the code at head f8ed34b3c holds. No architecture finding.",
+  "findings": [],
+  "slices": ["slice-02"],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, supplied slice `slice-02` only (read in full)
+- Stack detected: none in this slice (JSON flow records); the code they describe is React with a query library, generic TS
+
+### Summary
+The slice is the flow package's dispatch inputs, resolved-context lists, worker results and `flow.json`. None of it is code, and none of it states an architectural decision the code contradicts.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 0  |  info: 0
+
+### Record claims checked against the code at head
+- `results/T13.json`: "ATTEMPT_OFFLINE = { networkMode: \"always\" } spread into useSyncedSessionList, useSyncedSession and useSessionArchive" — holds: `apps/hub-web/src/features/session-library/hooks.ts` line 20 and the three hooks; no other query in that file.
+- `results/T13.json`: the visibility change and delete are "plain requests, not query-library mutations" — holds: no `useMutation` under `apps/hub-web/src/features/session-library/`; `setSessionVisibility` and `deleteSession` in `api.ts` call `postJson` / `deleteJson` directly.
+- `results/T13.json` F-003: the query client in `apps/hub-web/src/app/App.tsx` line 149 sets no `networkMode` — holds for line 149 (`export const queryClient = new QueryClient({`); the only `networkMode` match in the three paths searched is the library's hooks.
+- `results/T12.json`: `ApiError` carries a read-only optional `detail`; the tombstone is read from the first 410 reply and validated; the second request is removed — holds: `apps/hub-web/src/api/client.ts` line 8, `tombstoneOf` in `api.ts` lines 54-62, and no `readTombstone` remains in the feature.
+- `results/T6.json` describes the earlier state (a second GET, `readTombstone`); `results/T12.json` and `flow.json` (T12 added 03:34:46, done 03:37:03) record its replacement, so it is a superseded record, not a contradiction.
+- `flow.json` marks T5 and T7 done with no `results/T5.json` or `results/T7.json` in the package; `journal.md` records both as accepted (lines 21 and 34). Not an architecture matter; noted only so the absence is not read as unexamined.
+
+### Layer Violations
+None detected (no code in the slice).
+
+### Dependency Direction
+None detected (no code in the slice).
+
+### Module Boundary Violations
+None detected (no code in the slice).
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A in this slice.
+
+### Not verified
+- The feature's source files (`apps/hub-web/src/features/session-library/**`, `client.ts`, `App.tsx`, `navigation.ts`) are in other slices; I read `hooks.ts` and `api.ts` only to check the records' claims and did not review them under this lens here.
+- `git log` was not read: the shell hook refused the raw form and the check was not needed for any claim above.
+- `.metaproject/rules/stacks/react/code-style-patterns.mdc`, which the skill cites for the frontend layer rule, does not exist in this checkout; `.metaproject/rules/project/activity/` does not exist either, so `.metaproject/rules/activity/review.mdc` was the review rule read.
+- The payload's `layers` block is empty; no graph, wiki or memory command was run.
+
+Routing audit: graph_used: no (not-relevant, slice is flow records); wiki_used: no (not-relevant); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

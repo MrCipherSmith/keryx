@@ -906,7 +906,33 @@ export interface AcpUsageCost {
   readonly _meta?: AcpMeta;
 }
 
+/**
+ * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: the state of a session's
+ * opt-in live share to the Team Hub, sent on every change. `off` until `/remote-control hub on`.
+ */
+export const KERYX_HUB_SHARE_UPDATE = "_keryx/hub_share";
+/**
+ * Shell profile: a turn started by a message from the Team Hub begins (`started`, followed by the
+ * message as a `user_message_chunk`) and ends (`finished`). `turnId` pairs the two.
+ */
+export const KERYX_HUB_SHARE_TURN_UPDATE = "_keryx/hub_share/turn";
+/**
+ * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: how the copy of a session's
+ * history to the Team Hub stands, sent when it changes and again after a load. `reason` is a short code,
+ * `message` one line for a person; neither ever holds a token or a line of history.
+ */
+export const KERYX_SESSION_SYNC_UPDATE = "_keryx/session_sync";
+/** What a `_keryx/session_sync` update carries. The states are those of `sessionSyncStatus` (src/session/sync/status.ts). */
+export interface AcpSessionSyncState {
+  readonly state: "none" | "pending" | "synced" | "retrying" | "failing" | "blocked" | "stopped";
+  readonly reason?: string;
+  readonly message?: string;
+}
+
 export type AcpSessionUpdate =
+  | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
+  | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
+  | { readonly sessionUpdate: typeof KERYX_SESSION_SYNC_UPDATE; readonly sessionSync: AcpSessionSyncState }
   | { readonly sessionUpdate: "_keryx/telegram/decision"; readonly requestId: string; readonly phase: "closed" }
   | { readonly sessionUpdate: "_keryx/telegram/delivery"; readonly status: "unconfirmed" }
   | { readonly sessionUpdate: "_keryx/telegram/turn"; readonly source: "telegram"; readonly phase: "started" | "finished"; readonly actorId: number; readonly updateId: number; readonly generation: string }

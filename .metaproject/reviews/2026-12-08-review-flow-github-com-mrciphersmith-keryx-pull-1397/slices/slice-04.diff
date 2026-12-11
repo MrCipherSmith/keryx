@@ -1,0 +1,2054 @@
+--- apps/hub-web/tests/browser-support.mjs
+@@ 1,32 @@
+ /**
+  * Helpers for the real-browser scripts of this package: the browser library, the deterministic two-process serve
+  * fixture (src/lib/hub-machine/trial.test-support.ts), a private operator sign-in, Hub record polling and the layout
+  * probes. Nothing here prints a token, a cookie or an Authorization header, and none goes into what a script writes as
+  * evidence. The session cookie of a sign-in lives in the browser context it was made for and nowhere else.
+  */
++import { Buffer } from "node:buffer";
+ import { spawn, spawnSync } from "node:child_process";
+-import { randomUUID } from "node:crypto";
+-import { readFileSync, rmSync } from "node:fs";
++import { X509Certificate, createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
++import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+ import { createRequire } from "node:module";
++import { tmpdir } from "node:os";
+ import path from "node:path";
+ 
+ export const root = path.resolve(import.meta.dirname, "../../..");
+ export const viewports = { 320: { width: 320, height: 568 }, 375: { width: 375, height: 812 }, desktop: { width: 1366, height: 900 } };
+ /** The reply of the fixture's deterministic provider once a turn's tool has run. */
+ export const TRIAL_REPLY = "Deterministic native trial completed. No vendor model was called.";
+ /** The fixture's provider reads the ordinal from this prefix and picks the tool from the words after it. */
+ export const trialTurn = (ordinal, text) => `keryx-trial-turn-${ordinal}: ${text}`;
+ /** The command line of a supervised child carries the fixture's process id, the machine and the turn ordinal. */
+ export const supervisedMarker = (fixturePid, machine, ordinal) => `keryx-trial-supervised-${fixturePid}-${machine}-${ordinal}`;
+ 
+ const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+ const bun = process.versions.bun ? process.execPath : "bun";
+ 
+ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+ 
+ /** `--name=value` arguments as a map; a bare `--name` maps to an empty string. */
+ export function parseOptions(argv) {
+   return new Map(argv.map((arg) => {
+     const at = arg.indexOf("=");
+
+--- apps/hub-web/tests/browser-support.mjs
+@@ 51,134 @@
+     if (Date.now() > deadline) throw new Error(`timeout: ${label}: ${JSON.stringify(value)?.slice(0, 300)}`);
+     await sleep(150);
+   }
+ }
+ 
+ const processTable = (columns) => spawnSync("ps", ["-axo", columns]).stdout.toString().split("\n");
+ export const processesWith = (text) => processTable("pid=,command=").filter((line) => line.includes(text));
+ function killGroups(text) {
+   for (const line of processTable("pgid=,command=").filter((entry) => entry.includes(text))) {
+     try {
+       process.kill(-Number(line.trim().split(/\s+/)[0]), "SIGKILL");
+     } catch {
+       /* The group is already gone. */
+     }
+   }
+ }
+ 
+ /**
+  * Starts the fixture as its own process and resolves with what it printed when ready, its pid and a `stop`.
+  * A fixture that is not ready in time is ended before the rejection, so a failed start leaves no process behind.
+- * `command` and `readyMs` exist for the check of that path; a script calls it without arguments.
++ * `command` and `readyMs` exist for the check of that path; a script calls it without arguments. `readyKind` is the
++ * `kind` of the JSON line the process prints when it is ready.
+  */
+-export async function startFixture({ command = [bun, "--no-env-file", "--config=/dev/null", path.join(root, "src/lib/hub-machine/trial.test-support.ts")], readyMs = 90000 } = {}) {
++export async function startFixture({ command = [bun, "--no-env-file", "--config=/dev/null", path.join(root, "src/lib/hub-machine/trial.test-support.ts")], readyMs = 90000, readyKind = "trial-ready" } = {}) {
+   const child = spawn(command[0], command.slice(1), { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: gitEnv });
+   let buffer = "";
+-  child.stderr.resume();
++  // The end of what the fixture wrote to stderr: the reason of a start that failed.
++  let complaint = "";
++  child.stderr.on("data", (chunk) => { complaint = (complaint + chunk.toString()).slice(-600); });
+   const ready = await new Promise((resolve, reject) => {
+     let late = false;
+     const timer = setTimeout(() => {
+       late = true;
+       // The fixture removes its own processes and files on SIGTERM; SIGKILL is for one that does not answer.
+       child.kill("SIGTERM");
+       setTimeout(() => child.kill("SIGKILL"), 10000).unref();
+     }, readyMs);
+     child.stdout.on("data", (chunk) => {
+       buffer += chunk.toString();
+       for (const line of buffer.split("\n")) {
+         if (!line.startsWith("{")) continue;
+         try {
+           const value = JSON.parse(line);
+-          if (value.kind === "trial-ready") {
++          if (value.kind === readyKind) {
+             clearTimeout(timer);
+             resolve(value);
+           }
+         } catch {
+           /* An incomplete line; the next chunk completes it. */
+         }
+       }
+     });
+     child.on("exit", (code) => {
+       clearTimeout(timer);
+-      reject(new Error(late ? `fixture-not-ready after ${readyMs / 1000} s; its process was ended` : `fixture exited with code ${code} before it was ready`));
++      reject(new Error(late ? `fixture-not-ready after ${readyMs / 1000} s; its process was ended` : `fixture exited with code ${code} before it was ready${complaint ? `: ${complaint.trim()}` : ""}`));
+     });
+   });
+   const exited = new Promise((resolve) => child.on("exit", resolve));
+   return {
+     ...ready,
+     pid: child.pid,
+     async stop() {
+       const failures = await releaseEach([
+-        ["supervised children", () => { for (const target of ready.targets) killGroups(supervisedMarker(child.pid, target.machine, "")); }],
++        ["supervised children", () => { for (const target of ready.targets ?? []) killGroups(supervisedMarker(child.pid, target.machine, "")); }],
+         ["fixture process", async () => {
+           child.kill("SIGTERM");
+           const forced = setTimeout(() => child.kill("SIGKILL"), 30000);
+           await exited;
+           clearTimeout(forced);
+         }],
+         ["fixture files", () => rmSync(ready.root, { recursive: true, force: true })],
+       ]);
+       if (failures.length) throw new Error(failures.join("; "));
+     },
+   };
+ }
+ 
+ /**
+  * Runs every release in order, each on its own: one that throws does not keep the next from running.
+  * Resolves with one line per failure, empty when everything was released.
+  */
+ export async function releaseEach(releases) {
+   const failures = [];
+   for (const [what, release] of releases) {
+
+--- apps/hub-web/tests/browser-support.mjs
+@@ 150,196 @@
+ 
+ /** Hub records over the signed-in context: `read(route)` and `write(route, body)` return parsed JSON or throw with the status. */
+ export function hubRecords(context, origin) {
+   return {
+     async read(route) {
+       const response = await context.request.get(origin + route);
+       if (!response.ok()) throw new Error(`Hub GET ${route} answered ${response.status()}`);
+       return response.json();
+     },
+     async write(route, body) {
+       const response = await context.request.post(origin + route, { data: body, headers: { Origin: origin, "Idempotency-Key": randomUUID() } });
+       if (!response.ok()) throw new Error(`Hub POST ${route} answered ${response.status()}`);
+       return response.json();
+     },
+   };
+ }
+ 
+ /** The message catalogs of one language, so a script finds controls by the words the application shows. */
+ export async function dictionaries(lang) {
+   const load = async (name) => (await import(path.join(root, `apps/hub-web/src/i18n/${name}.${lang}.ts`))).default;
+-  return { remote: await load("remote"), common: await load("common") };
++  const [remote, common, library] = await Promise.all([load("remote"), load("common"), load("library")]);
++  return { remote, common, library };
+ }
+ 
++/** A catalog sentence with its `{{name}}` places filled, as the application shows it. */
++export const phrase = (template, values) => template.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name]));
++
+ /**
+  * The layout of the current screen: the document width against the viewport, every button, link, field, label and
+  * heading that leaves the viewport sideways without a horizontally scrollable ancestor, and every button whose text
+  * is clipped.
+  */
+ export function layoutProbe(page) {
+   return page.evaluate(() => {
+     const width = window.innerWidth;
+     const scrollable = (element) => {
+       for (let node = element.parentElement; node; node = node.parentElement) {
+         if (["auto", "scroll"].includes(window.getComputedStyle(node).overflowX) && node.scrollWidth > node.clientWidth) return true;
+       }
+       return false;
+     };
+     const name = (element) => `${element.tagName.toLowerCase()} ${(element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 40)}`;
+     const shown = (element) => {
+       const box = element.getBoundingClientRect();
+       const style = window.getComputedStyle(element);
+       return box.width > 1 && box.height > 1 && style.visibility !== "hidden";
+     };
+
+--- apps/hub-web/tests/browser-support.mjs
+@@ 198,434 @@
+       .filter((element) => {
+         if (!shown(element)) return false;
+         const box = element.getBoundingClientRect();
+         return (box.right > width + 1 || box.left < -1) && !scrollable(element);
+       })
+       .map(name);
+     const clipped = [...document.querySelectorAll("button,[role=button],[role=tab]")]
+       .filter((element) => shown(element) && element.scrollWidth > element.clientWidth + 1)
+       .map(name);
+     return { documentWidth: document.documentElement.scrollWidth, viewport: width, outside: outside.slice(0, 8), clipped: clipped.slice(0, 8) };
+   });
+ }
+ 
+ /** The box of the control a pointer would hit, in CSS pixels, after it has been scrolled into view. */
+ export async function targetBox(locator) {
+   await locator.scrollIntoViewIfNeeded();
+   const box = await locator.boundingBox();
+   if (!box) throw new Error("the control has no box: it is not rendered");
+   return { width: Math.round(box.width * 100) / 100, height: Math.round(box.height * 100) / 100 };
+ }
++
++/**
++ * The touch size, in CSS pixels, that the global stylesheet gives `.hub-button` under its phone-or-coarse-pointer
++ * condition. Read from the stylesheet so a script measures against the value the application sets, not a copy of it.
++ */
++export function touchSizeOfStylesheet() {
++  const css = readFileSync(path.join(root, "apps/hub-web/src/styles.css"), "utf8");
++  const rule = /@media \(max-width: 767px\), \(pointer: coarse\) \{[^@]*?\.hub-button[^{]*\{([^}]*)\}/.exec(css);
++  const sizes = rule && ["min-width", "min-height"].map((property) => new RegExp(`${property}:\\s*(\\d+)px`).exec(rule[1])?.[1]);
++  if (!sizes || !sizes[0] || sizes[0] !== sizes[1]) throw new Error("styles.css sets no single touch size for .hub-button under (max-width: 767px), (pointer: coarse)");
++  return Number(sizes[0]);
++}
++
++/** Every rendered button, link, form control and fold summary inside `region`, with its box in CSS pixels. */
++export function controlSizes(page, region) {
++  return page.evaluate((selector) => {
++    const round = (value) => Math.round(value * 100) / 100;
++    return [...document.querySelectorAll(selector)]
++      .flatMap((area) => [...area.querySelectorAll("button,a[href],input,select,textarea,summary,[role=button],[role=link]")])
++      .filter((element) => element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== "hidden")
++      .map((element) => {
++        const box = element.getBoundingClientRect();
++        return { control: `${element.tagName.toLowerCase()} ${(element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 40)}`, width: round(box.width), height: round(box.height) };
++      });
++  }, region);
++}
++
++// The session-library fixture: a Hub process with per-person sign-in, synced sessions of two people, and an edge in
++// front of it. The Hub accepts per-person sign-in only behind an HTTPS public origin and only with an assertion signed
++// by its identity provider, so the fixture process holds a signing key, answers the Hub's key request from it instead
++// of from the provider's network address, and runs a TLS edge that adds the owner's assertion to every request, as
++// the access edge of a deployment does. No key, assertion, cookie or token leaves that process.
++
++/** The origin the browser opens; `libraryBrowserArgs` points it at the fixture's edge on loopback. */
++export const LIBRARY_ORIGIN = "https://hub.example";
++/** Lines of the long session: more than two archive pages of the page. */
++export const LIBRARY_ARCHIVE_LINES = 450;
++/** Stored texts a script looks for in the transcript of the long session. */
++export const LIBRARY_TEXT = {
++  first: "Find where the transcript layout of the session library is defined.",
++  unbroken: `transcript_layout_${"0123456789abcdef".repeat(40)}`,
++  toolName: "read_file",
++  toolArguments: JSON.stringify({ path: `apps/hub-web/src/features/${"session-library-".repeat(20)}layout.css` }),
++  toolOutput: `/* ${"minified-rule;".repeat(60)} */`,
++  withheld: "First lines of an output whose rest stayed on the machine.",
++  compaction: "Earlier turns were summarised: the layout work started in the session library.",
++  last: `Last line of the archive, number ${LIBRARY_ARCHIVE_LINES}.`,
++};
++const LIBRARY_FIXTURE_FLAG = "--session-library-fixture";
++const LIBRARY_READY = "library-ready";
++const LIBRARY_PEOPLE = { owner: "owner@example.com", member: "member@example.com" };
++// The Hub accepts only an issuer of this form; nothing is ever sent to it.
++const LIBRARY_ISSUER = "https://team.cloudflareaccess.com";
++const LIBRARY_AUDIENCE = "session-library-fixture";
++
++/** Starts the session-library fixture as its own process; resolves as `startFixture` does. */
++export function startLibraryFixture() {
++  return startFixture({ command: [bun, "--no-env-file", "--config=/dev/null", import.meta.filename, LIBRARY_FIXTURE_FLAG], readyKind: LIBRARY_READY });
++}
++
++/** Browser arguments that put the fixture's origin on its loopback edge and accept that edge's certificate and no other. */
++export function libraryBrowserArgs(fixture) {
++  return [`--host-resolver-rules=MAP ${new URL(fixture.origin).hostname}:443 127.0.0.1:${fixture.edgePort}`, `--ignore-certificate-errors-spki-list=${fixture.certificateKeyDigest}`];
++}
++
++/** The lines of the long session: every shape the transcript shows, then plain turns up to LIBRARY_ARCHIVE_LINES. */
++function longArchive() {
++  const at = (minute) => new Date(Date.UTC(2026, 11, 6, 10, minute)).toISOString();
++  const shapes = [
++    { role: "user", content: LIBRARY_TEXT.first, ts: at(0) },
++    { role: "assistant", content: "", toolCalls: [{ id: "call-1", name: LIBRARY_TEXT.toolName, arguments: LIBRARY_TEXT.toolArguments }], ts: at(1) },
++    { role: "tool", toolCallId: "call-1", content: LIBRARY_TEXT.toolOutput, ts: at(2) },
++    { role: "tool", toolCallId: "call-2", content: LIBRARY_TEXT.withheld, outputWithheld: true, ts: at(3) },
++    { role: "assistant", content: `The layout is in one stylesheet, ${LIBRARY_TEXT.unbroken}.\n\n\`\`\`css\n.session-library-transcript .session-message-content, .session-library-transcript .markdown { min-width: 0; overflow-wrap: anywhere; }\n\`\`\`\n`, ts: at(4) },
++    { role: "user", content: `Check ${LIBRARY_TEXT.unbroken.toUpperCase()} as well.`, ts: at(5) },
++    { role: "system", kind: "compaction", content: LIBRARY_TEXT.compaction, ts: at(6) },
++    { type: "fixture-note", payload: { reason: "a line of a shape the page does not know", detail: "x".repeat(300) } },
++  ];
++  const plain = Array.from({ length: LIBRARY_ARCHIVE_LINES - shapes.length - 1 }, (_, index) => ({
++    role: index % 2 === 0 ? "user" : "assistant",
++    content: `Plain turn ${shapes.length + index + 1} of the long archive.`,
++    ts: at(7 + index),
++  }));
++  return [...shapes, ...plain, { role: "assistant", content: LIBRARY_TEXT.last, ts: at(7 + plain.length) }];
++}
++
++/** A certificate for `host` that only this fixture holds, and the digest of its public key for the browser. */
++function edgeCertificate(directory, host) {
++  const keyFile = path.join(directory, "edge-key.pem");
++  const certFile = path.join(directory, "edge-cert.pem");
++  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyFile, "-out", certFile, "-days", "2", "-subj", `/CN=${host}`, "-addext", `subjectAltName=DNS:${host}`], { stdio: ["ignore", "ignore", "pipe"], timeout: 30000 });
++  if (made.status !== 0) throw new Error(`openssl made no certificate for the fixture edge (status ${made.status}): ${String(made.error ?? made.stderr).slice(-300)}`);
++  const cert = readFileSync(certFile, "utf8");
++  const keyDigest = createHash("sha256").update(new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" })).digest("base64");
++  return { cert, key: readFileSync(keyFile, "utf8"), keyDigest };
++}
++
++/** The fixture process: runs until SIGTERM or SIGINT, then stops the edge and the Hub and removes its files. */
++async function runLibraryFixture() {
++  const { startHub } = await import(path.join(root, "src/hub/server.ts"));
++  const sync = await import(path.join(root, "src/hub/session-sync/contract.ts"));
++  const { serve } = await import("bun");
++  const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "keryx-library-fixture-"));
++  let hub;
++  let edge;
++  const release = async () => {
++    try {
++      await edge?.stop(true);
++      await hub?.stop(true);
++    } finally {
++      rmSync(directory, { recursive: true, force: true });
++    }
++  };
++  try {
++    const signing = generateKeyPairSync("rsa", { modulusLength: 2048 });
++    const assertion = (subject, email) => {
++      const claims = { iss: LIBRARY_ISSUER, aud: [LIBRARY_AUDIENCE], sub: subject, email, exp: Math.floor(Date.now() / 1000) + 7200 };
++      const unsigned = [{ alg: "RS256", kid: "key" }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
++      return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), signing.privateKey).toString("base64url")}`;
++    };
++    const rolesFile = path.join(directory, "roles.json");
++    writeFileSync(rolesFile, JSON.stringify(Object.values(LIBRARY_PEOPLE).map((email) => ({ email, role: "operator" }))));
++    hub = startHub({
++      host: "127.0.0.1",
++      port: 0,
++      dataDir: path.join(directory, "hub"),
++      operatorToken: `library-operator-${randomBytes(32).toString("base64url")}`,
++      agentToken: `library-agent-${randomBytes(32).toString("base64url")}`,
++      publicOrigin: LIBRARY_ORIGIN,
++      cloudflareAccess: { issuer: LIBRARY_ISSUER, audience: LIBRARY_AUDIENCE, rolesFile },
++      accessDependencies: { fetch: async () => Response.json({ keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "key", alg: "RS256" }] }) },
++    });
++    const hubOrigin = hub.url.origin;
++    const call = async (route, { method = "GET", headers = {}, body } = {}) => {
++      const response = await fetch(hubOrigin + route, {
++        method,
++        headers: { ...headers, ...(method === "GET" ? {} : { "Idempotency-Key": randomUUID() }), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
++        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
++        signal: AbortSignal.timeout(10000),
++      });
++      if (!response.ok) throw new Error(`library fixture: ${method} ${route} answered ${response.status}`);
++      return response;
++    };
++    /** One person: the assertion their edge would add, their browser sign-in, and a personal token to sync with. */
++    const person = async (subject, email) => {
++      const jwt = assertion(subject, email);
++      const edgeHeaders = { Origin: LIBRARY_ORIGIN, "Cf-Access-Jwt-Assertion": jwt };
++      const signedIn = await call("/hub/v1/session/cloudflare", { method: "POST", headers: edgeHeaders, body: {} });
++      const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0];
++      if (!cookie) throw new Error("library fixture: the per-person sign-in set no session cookie");
++      const created = await (await call(sync.personalTokensPath(), { method: "POST", headers: { ...edgeHeaders, Cookie: cookie }, body: { name: "library fixture" } })).json();
++      return { jwt, browser: { ...edgeHeaders, Cookie: cookie }, bearer: { Authorization: `Bearer ${created.value}` } };
++    };
++    const [owner, member] = await Promise.all([person("library-owner", LIBRARY_PEOPLE.owner), person("library-member", LIBRARY_PEOPLE.member)]);
++    const projectName = "Session library fixture";
++    const project = await (await call("/hub/v1/projects", { method: "POST", headers: owner.browser, body: { name: projectName } })).json();
++
++    /** Seeds one session through the sync routes as a shell does: create, then one append of all its lines. */
++    const seed = async (who, ownedBy, title, visibility, lines) => {
++      const installationId = `installation-${ownedBy}`;
++      const meta = {
++        title,
++        provider: "fixture",
++        model: "fixture-model",
++        createdAt: "2026-12-06T10:00:00.000Z",
++        updatedAt: "2026-12-06T18:00:00.000Z",
++        messageCounts: { user: lines.filter((line) => line.role === "user").length, assistant: lines.filter((line) => line.role === "assistant").length },
++        compactionCount: lines.filter((line) => line.kind === "compaction").length,
++        git: { remote: "https://git.example/team/keryx.git", branch: "feature/session-library-browser-run", head: "c".repeat(40), dirty: false },
++      };
++      const created = await (await call(sync.syncedSessionsPath(project.id), { method: "POST", headers: who.bearer, body: { installationId, localSessionId: randomUUID(), machineLabel: `${ownedBy} laptop`, projectPath: "/work/keryx", meta, visibility } })).json();
++      const append = { operationId: randomUUID(), installationId, expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: sync.EMPTY_ARCHIVE_DIGEST, lines, resultPrefixDigest: lines.reduce((digest, line) => sync.extendPrefixDigest(digest, line), sync.EMPTY_ARCHIVE_DIGEST) };
++      await call(sync.syncedSessionAppendPath(project.id, created.session.id), { method: "POST", headers: who.bearer, body: append });
++      return { id: created.session.id, title, visibility, ownedBy, lines: lines.length };
++    };
++    const short = (topic) => [{ role: "user", content: `A question about ${topic}.`, ts: "2026-12-06T11:00:00.000Z" }, { role: "assistant", content: `An answer about ${topic}.`, ts: "2026-12-06T11:01:00.000Z" }];
++    // One after another: the Hub lists by sync time, and each session gets its own.
++    const sessions = {
++      long: await seed(owner, "owner", "Long private session with_an_unbroken_identifier_that_is_wider_than_a_phone_screen_0123456789", "private", longArchive()),
++      shared: await seed(owner, "owner", "Session the owner shared with the project", "project", short("sharing")),
++      doomed: await seed(owner, "owner", "Session the owner deletes, with_an_unbroken_identifier_that_is_wider_than_a_phone_screen_9876543210", "private", short("deleting")),
++      member: await seed(member, "member", "Session another person shared", "project", short("reading another person's session")),
++      memberPrivate: await seed(member, "member", "Session another person kept private", "private", short("privacy")),
++    };
++
++    const tls = edgeCertificate(directory, new URL(LIBRARY_ORIGIN).hostname);
++    edge = serve({
++      hostname: "127.0.0.1",
++      port: 0,
++      tls: { cert: tls.cert, key: tls.key },
++      fetch(request) {
++        const url = new URL(request.url);
++        const headers = new Headers(request.headers);
++        headers.delete("host");
++        // What the browser sent under this name is dropped: the edge alone says who the person is.
++        headers.set("Cf-Access-Jwt-Assertion", owner.jwt);
++        // No timeout of its own: the application holds some requests open, and the browser's own cancel ends this one.
++        return fetch(hubOrigin + url.pathname + url.search, { method: request.method, headers, body: request.body, redirect: "manual", decompress: false, signal: request.signal });
++      },
++    });
++    console.log(JSON.stringify({ kind: LIBRARY_READY, root: directory, origin: LIBRARY_ORIGIN, edgePort: edge.port, certificateKeyDigest: tls.keyDigest, projectId: project.id, projectName, people: LIBRARY_PEOPLE, sessions }));
++  } catch (error) {
++    await release();
++    throw error;
++  }
++  let stopping = false;
++  const stop = () => {
++    if (stopping) return;
++    stopping = true;
++    void release().then(() => process.exit(0), () => process.exit(1));
++  };
++  process.on("SIGINT", stop);
++  process.on("SIGTERM", stop);
++  await new Promise(() => {});
++}
++
++if (import.meta.main && process.argv.includes(LIBRARY_FIXTURE_FLAG)) await runLibraryFixture();
+
+--- apps/hub-web/tests/client.case.ts
+@@ 8,59 @@
+   const mocked=vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({ok:true}));
+   expect(await getJson('/projects')).toEqual({ok:true});
+   const [url,init]=mocked.mock.calls[0]!;expect(url).toBe('/hub/v1/projects');expect(init?.credentials).toBe('same-origin');expect(new Headers(init?.headers).get('X-Requested-With')).toBe('XMLHttpRequest');
+  });
+  test('unknown POST outcome preserves operation key, changed payload and success get new keys',async()=>{
+   const keys:string[]=[];let failure=true;
+   vi.spyOn(globalThis,'fetch').mockImplementation(async(_url,init)=>{keys.push(new Headers(init?.headers).get('Idempotency-Key')!);if(failure)throw new TypeError('offline');return Response.json({ok:true});});
+   await expect(postJson('/projects',{name:'A'})).rejects.toMatchObject({code:'network-error'});
+   failure=false;await postJson('/projects',{name:'A'});await postJson('/projects',{name:'A'});await postJson('/projects',{name:'B'});
+   expect(keys[0]).toBe(keys[1]);expect(keys[2]).not.toBe(keys[1]);expect(keys[3]).not.toBe(keys[2]);
+  });
+  test('session reset rejects late successful private responses',async()=>{
+   let finish!:(r:Response)=>void;vi.spyOn(globalThis,'fetch').mockImplementation(()=>new Promise(r=>{finish=r;}));
+   const pending=getJson('/projects');resetClient();finish(Response.json({projects:['old secret']}));await expect(pending).rejects.toMatchObject({name:'AbortError'});
+  });
+  test('401 and revoked role trigger loss; ordinary 403 does not',async()=>{
+   const lost=vi.fn();setAuthLossHandler(lost);
+   for(const [status,code] of [[401,'unauthorized'],[403,'access-denied'],[403,'human-required']] as const){vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({error:{code,message:'No'}},{status}));await expect(getJson('/projects')).rejects.toBeInstanceOf(ApiError);}
+   expect(lost).toHaveBeenCalledTimes(2);
+  });
++ test('a refused reply keeps its error object next to the code and the message',async()=>{
++  const tombstone={id:'s1',deleted:true};
++  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({error:{code:'session-deleted',message:'Gone',tombstone}},{status:410}));
++  const error=await getJson('/projects').catch((caught:unknown)=>caught);
++  expect(error).toBeInstanceOf(ApiError);
++  expect(error).toMatchObject({status:410,code:'session-deleted',message:'Gone',detail:{tombstone}});
++ });
++ test('a refused reply without an error object leaves the detail empty and old constructor calls work',async()=>{
++  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({nope:true},{status:400}));
++  const error=await getJson('/projects').catch((caught:unknown)=>caught);
++  expect(error).toMatchObject({status:400,code:'request-failed'});expect((error as ApiError).detail).toBeUndefined();
++  expect(new ApiError(404,'not-found','No').detail).toBeUndefined();
++ });
+  test('expired Access HTML is not parsed or rendered as content',async()=>{
+   vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response('<script>evil</script>',{status:401,headers:{'Content-Type':'text/html'}}));
+   await expect(getJson('/projects')).rejects.toMatchObject({status:401});
+  });
+  test('HTML proxy failures preserve identity while HTML authentication failures clear it',async()=>{
+   const lost=vi.fn();setAuthLossHandler(lost);const mocked=vi.spyOn(globalThis,'fetch');
+   mocked.mockResolvedValueOnce(new Response('<html>proxy unavailable</html>',{status:502,headers:{'Content-Type':'text/html'}}));
+   await expect(getJson('/projects')).rejects.toMatchObject({status:502,code:'invalid-response'});expect(lost).not.toHaveBeenCalled();
+   mocked.mockResolvedValueOnce(new Response('<html>Access login</html>',{status:401,headers:{'Content-Type':'text/html'}}));
+   await expect(getJson('/projects')).rejects.toMatchObject({status:401});expect(lost).toHaveBeenCalledTimes(1);
+  });
+  test('operation capacity fails closed and preserves prior uncertain retry identity',async()=>{
+   const keys:string[]=[];const mocked=vi.spyOn(globalThis,'fetch').mockImplementation(async(_url,init)=>{keys.push(new Headers(init?.headers).get('Idempotency-Key')!);throw new TypeError('offline');});
+   for(let index=0;index<100;index++)await expect(postJson('/projects',{name:String(index)})).rejects.toMatchObject({code:'network-error'});
+   await expect(postJson('/projects',{name:'over capacity'})).rejects.toMatchObject({code:'pending-operation-limit'});expect(mocked).toHaveBeenCalledTimes(100);
+   await expect(postJson('/projects',{name:'0'})).rejects.toMatchObject({code:'network-error'});expect(keys.at(-1)).toBe(keys[0]);
+  });
+  test('private drafts clear centrally' ,()=>{useDraftStore.getState().put('p1',{text:'private',version:1});expect(useDraftStore.getState().drafts.p1).toBeDefined();useDraftStore.getState().clearAll();expect(useDraftStore.getState().drafts).toEqual({});});
+ });
+
+--- apps/hub-web/tests/data-access.case.tsx
+@@ 59,135 @@
+       expect(trigger).toHaveFocus();
+     });
+ 
+   test('states who can read, names the server operator, and follows a locale switch while open', async () => {
+     render(<App />);
+     fireEvent.click(await screen.findByRole('button', { name: 'Who can read session data' }));
+     const dialog = screen.getByRole('dialog');
+     expect(dialog).toHaveTextContent('operator or reviewer role');
+     expect(dialog).toHaveTextContent('Whoever runs the Hub server');
+     expect(dialog).toHaveTextContent('listed under “Sessions”');
+     expect(dialog).toHaveTextContent('database and backups');
+     await act(() => i18n.changeLanguage('ru'));
+     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Тот, кто запускает сервер Hub'));
+     expect(screen.getByRole('dialog')).toHaveTextContent('из раздела «Сессии»');
+     expect(screen.getByRole('dialog')).toHaveTextContent('подтверждения');
+     expect(screen.getByRole('dialog')).not.toHaveTextContent('одобрен');
+     expect(screen.getByRole('dialog')).toHaveAccessibleName('Кто может читать данные сессий');
+     await act(() => i18n.changeLanguage('en'));
+   });
+ 
++  for (const language of ['en', 'ru'] as const)
++    test(`states who can read synced session history in ${language}`, async () => {
++      await act(() => i18n.changeLanguage(language));
++      const text = catalogs[language].statements;
++      // The same keys in both languages, and no sentence without a key.
++      expect(Object.keys(commonEn.dataAccess.statements).sort()).toEqual([...dataAccessStatements].sort());
++      expect(Object.keys(commonRu.dataAccess.statements).sort()).toEqual([...dataAccessStatements].sort());
++      expect(dataAccessStatements).toEqual(expect.arrayContaining(['syncedStored', 'syncedPrivate', 'syncedProject', 'syncedHost']));
++      render(<App />);
++      const trigger = await screen.findByRole('button', { name: catalogs[language].open });
++      fireEvent.click(trigger);
++      const dialog = screen.getByRole('dialog', { name: catalogs[language].title });
++      for (const key of ['syncedStored', 'syncedPrivate', 'syncedProject', 'syncedHost'] as const) {
++        expect(text[key]).toBeTruthy();
++        expect(dialog).toHaveTextContent(text[key]);
++      }
++    });
++
++  test('the synced history sentences say what is stored, who reads private and project sessions, and the host', () => {
++    const en = commonEn.dataAccess;
++    expect(en.lead).toContain('session library');
++    expect(en.statements.syncedStored).toMatch(/without .*encryption/);
++    expect(en.statements.syncedPrivate).toMatch(/only (by )?its owner|only the owner/);
++    expect(en.statements.syncedProject).toMatch(/shared access token/);
++    expect(en.statements.syncedProject).toMatch(/agent/);
++    expect(en.statements.syncedHost).toMatch(/Whoever runs the Hub/);
++    // The agents sentence stays true: no read of Sessions or running shells, a read of a project-visible stored session.
++    expect(en.statements.agents).toMatch(/cannot read/);
++    expect(en.statements.agents).toMatch(/visible to the project/);
++    const ru = commonRu.dataAccess;
++    expect(ru.lead).toContain('библиотек');
++    expect(ru.statements.syncedStored).toMatch(/шифрован/);
++    expect(ru.statements.syncedPrivate).toMatch(/только владелец/);
++    expect(ru.statements.syncedProject).toMatch(/агент/);
++    expect(ru.statements.agents).toMatch(/видимую проекту/);
++  });
++
+   test('is reachable from the Hub-wide machines screen, with no project selected', async () => {
+     navigate({ projectId: null, tab: 'machines' }, true);
+     render(<App />);
+     const { dialog } = await openStatement();
+     expect(dialog).toHaveTextContent(commonEn.dataAccess.statements.readers);
+     expect(screen.queryByTitle(project.name)).not.toBeInTheDocument();
+   });
+ 
+   test('is reachable from a screen of a project', async () => {
+     serve([project]);
+     navigate({ projectId: project.id, tab: 'documents' }, true);
+     render(<App />);
+     // The screen is the project's: its name is the header crumb, it is the current project of the navigation, and Documents is the current page.
+     const named = await screen.findAllByTitle(project.name);
+     expect(named.some((element) => element.closest('.workspace-breadcrumb'))).toBe(true);
+     expect(named.find((element) => element.closest('.sidebar-projects'))).toHaveAttribute('aria-current', 'true');
+     expect(screen.getByRole('button', { name: commonEn.nav.documents })).toHaveAttribute('aria-current', 'page');
+     const { dialog } = await openStatement();
+     expect(dialog).toHaveTextContent(commonEn.dataAccess.statements.readers);
+   });
+
+--- apps/hub-web/tests/localization.case.ts
+@@ 1,9 @@
+ import { describe,expect,test } from 'vitest';
+ import commonEn from '../src/i18n/common.en';import commonRu from '../src/i18n/common.ru';
+ import workflowEn from '../src/i18n/workflow.en';import workflowRu from '../src/i18n/workflow.ru';
+ import remoteEn from '../src/i18n/remote.en';import remoteRu from '../src/i18n/remote.ru';
+ import contextEn from '../src/i18n/context.en';import contextRu from '../src/i18n/context.ru';
+ import tokensEn from '../src/i18n/tokens.en';import tokensRu from '../src/i18n/tokens.ru';
++import libraryEn from '../src/i18n/library.en';import libraryRu from '../src/i18n/library.ru';
+ function leaves(value:unknown,prefix=''):Record<string,string>{if(typeof value==='string')return{[prefix]:value};if(typeof value!=='object'||value===null)throw new Error('Unsupported locale value');return Object.assign({},...Object.entries(value).map(([key,item])=>leaves(item,prefix?prefix+'.'+key:key)));}
+-describe('complete bilingual message catalogs',()=>{for(const[name,en,ru]of [['common',commonEn,commonRu],['workflow',workflowEn,workflowRu],['context',contextEn,contextRu],['remote',remoteEn,remoteRu],['tokens',tokensEn,tokensRu]] as const)test(name+' has identical nonempty keys and interpolation contracts',()=>{const english=leaves(en),russian=leaves(ru);expect(Object.keys(english).sort()).toEqual(Object.keys(russian).sort());for(const[key,value]of Object.entries(english)){expect(value.trim()).not.toBe('');expect(russian[key]?.trim()).not.toBe('');const variables=(text:string)=>[...text.matchAll(/\{\{\s*([^}]+)\s*\}\}/g)].map(match=>match[1]!.trim()).sort();expect(variables(value)).toEqual(variables(russian[key]!));}});});
++describe('complete bilingual message catalogs',()=>{for(const[name,en,ru]of [['common',commonEn,commonRu],['workflow',workflowEn,workflowRu],['context',contextEn,contextRu],['remote',remoteEn,remoteRu],['tokens',tokensEn,tokensRu],['library',libraryEn,libraryRu]] as const)test(name+' has identical nonempty keys and interpolation contracts',()=>{const english=leaves(en),russian=leaves(ru);expect(Object.keys(english).sort()).toEqual(Object.keys(russian).sort());for(const[key,value]of Object.entries(english)){expect(value.trim()).not.toBe('');expect(russian[key]?.trim()).not.toBe('');const variables=(text:string)=>[...text.matchAll(/\{\{\s*([^}]+)\s*\}\}/g)].map(match=>match[1]!.trim()).sort();expect(variables(value)).toEqual(variables(russian[key]!));}});});
+
+--- apps/hub-web/tests/mobile-pwa.e2e.mjs
+@@ 1,244 @@
+ /**
+  * Real-browser test of the installable application and of the live remote-session views at phone width, against the
+  * embedded web build and the deterministic two-process serve fixture. Not a Vitest case; run it with Bun:
+  *
+  *   KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs [--cells=en-375,en-320,ru-375,en-desktop] [--out=<dir>] [--shots=<dir>]
+  *
+  * Cells are <language>-<size>: en or ru, and 320 (320x568, touch), 375 (375x812, touch) or desktop (1366x900); the
+- * default is en-375. Each cell gets its own fixture and browser profile and runs the same ten steps; a control is
++ * default is en-375. Each cell gets its own fixtures and browser profiles and runs the same seventeen steps (the last
++ * seven are the session library, on a second Hub process with per-person sign-in); a control is
+  * found by the words of the cell's language. Every step is checked against Hub records, files and processes of the
+  * fixture machine, not only against the page. The script prints one JSON line per cell and exits non-zero when any
+  * assertion fails.
+  *
+  * Evidence and screenshots go to --out / --shots; without --out a new temporary directory is made and its path is
+  * printed. Nothing printed, and nothing in the evidence file or the screenshots, holds a token, a cookie or an
+  * Authorization header. The session cookie exists only in the temporary browser profile of a cell, and that profile
+  * is removed when the cell ends.
+  */
+ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ 
+ import {
++  LIBRARY_ARCHIVE_LINES,
++  LIBRARY_TEXT,
+   TRIAL_REPLY,
++  controlSizes,
+   dictionaries,
+   hubRecords,
+   layoutProbe,
++  libraryBrowserArgs,
+   loadBrowserLibrary,
+   parseOptions,
++  phrase,
+   processesWith,
+   releaseEach,
+   signIn,
+   startFixture,
++  startLibraryFixture,
+   supervisedMarker,
+   targetBox,
++  touchSizeOfStylesheet,
+   trialTurn,
+   until,
+   viewports,
+ } from "./browser-support.mjs";
+ 
+ const MIN_TARGET = 44;
++/** The touch size the library's controls are measured against: the one the global stylesheet sets. */
++const TOUCH_SIZE = touchSizeOfStylesheet();
++/** Lines the library asks per archive page (ARCHIVE_PAGE_SIZE in src/features/session-library/api.ts). */
++const ARCHIVE_PAGE = 200;
+ /** The least width at which the project name in the header still tells projects apart. */
+ const MIN_PROJECT_NAME = 60;
+ const PROFILE = "remote-restricted";
+ /** The navigation toggle is labelled in the component, not in a catalog (apps/hub-web/src/app/App.tsx). */
+ const OPEN_NAVIGATION = { en: "Open navigation", ru: "Открыть навигацию" };
+ /** A document long enough to scroll its reader on every viewport of this script. */
+ const LONG_DOCUMENT = {
+   path: "wiki/reader-layout.md",
+   title: "Reader layout document",
+   content: "# Reader layout document\n\n" + Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of a document that is long enough to scroll its reader on a phone.`).join("\n\n") + "\n",
+ };
+ const options = parseOptions(process.argv.slice(2));
+ // A directory of this run alone: a fixed name in the shared temporary directory could be another user's, or a link.
+ const outDir = options.get("--out") ? path.resolve(options.get("--out")) : mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-"));
+ const shotsDir = path.resolve(options.get("--shots") || path.join(outDir, "shots"));
+ const cellIds = (options.get("--cells") || "en-375").split(",").filter(Boolean);
+ const library = loadBrowserLibrary();
+ console.error(`evidence directory: ${outDir}`);
+ 
+ const STEPS = [
+   [1, "Installable: no installability error, a parsed manifest, the service worker activated at scope /"],
+   [2, "The session list of the project shows the session with its state"],
+   [3, "The session opens and the transcript shows the operator turn and the assistant reply in order"],
+   [4, "A message is sent from the composer and the turn completes"],
+   [5, "A running turn is stopped from the page: the run ends cancelled and the supervised child is gone"],
+   [6, "An approval is allowed once and the patch is applied exactly once"],
+   [7, "An approval is denied and no file appears"],
+   [8, "The data access statement opens from the header and closes"],
+   [9, "Caches hold only shell paths, nothing under /hub/ and no session text of this run"],
+   [10, "Offline, a reload still renders the application shell; back online the application works"],
++  [11, "Session library: with a per-person sign-in the tab opens from the navigation and lists the sessions the person may see"],
++  [12, "Session library: an open session shows every line shape, pages its archive with Show more and has no composer"],
++  [13, "Session library: the owner shares a session through the confirmation and makes it private again, and the list follows"],
++  [14, "Session library: the owner deletes a session through the confirmation and its row is gone"],
++  [15, "Session library: another person's session has no visibility control and no delete"],
++  [16, "Session library: no cache entry is under /hub/ and no browser store holds a session"],
++  [17, "Session library: opened offline it shows the connection error with Retry, and Retry loads the list once online"],
+ ];
+ 
+ class StepFailure extends Error {}
+ 
+ async function runCell(id) {
+   const [lang, size] = id.split("-");
+   const viewport = viewports[size];
+   if (!Object.hasOwn(OPEN_NAVIGATION, lang) || !viewport) throw new Error(`unknown cell ${id}: expected <en|ru>-<320|375|desktop>, for example en-375`);
+   const narrow = size !== "desktop";
+-  const { remote: L, common: C } = await dictionaries(lang);
+-  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: {}, consoleErrors: [], refusals: [], notReleased: [] };
++  const { remote: L, common: C, library: Lib } = await dictionaries(lang);
++  const cell = { cell: id, viewport, startedAt: new Date().toISOString(), steps: [], targets: [], smallestTarget: null, measured: { library: {} }, consoleErrors: [], refusals: [], notReleased: [] };
+   const steps = new Map(STEPS.map(([n, title]) => [n, { step: n, title, status: "not-run", assertions: [], screenshots: [] }]));
+   cell.steps = [...steps.values()];
+   let current = steps.get(1);
+ 
+   /** A hard assertion: its failure ends the cell, because later steps build on it. */
+   const check = (name, ok, detail) => {
+     current.assertions.push({ name, ok: !!ok, ...(detail === undefined ? {} : { detail }) });
+     if (!ok) throw new StepFailure(`step ${current.step}: ${name}`);
+   };
+   /** A layout or size assertion: its failure fails the step and the cell, and the behaviour is still exercised. */
+   const expect = (name, ok, detail) => {
+     current.assertions.push({ name, ok: !!ok, ...(detail === undefined ? {} : { detail }) });
+   };
+ 
+   // Acquired inside the try, one after another: whatever was acquired when a later step throws is released below.
+   let fixture;
+   let profileDir;
+   let context;
++  let libraryFixture;
++  let libraryProfileDir;
++  let libraryContext;
++  /** The page the helpers below act on and the failure screenshot is taken of: the first Hub's, then the library Hub's. */
++  let activePage;
+   cell.browser = { version: null, channel: library.channel ?? null };
+   try {
+     fixture = await startFixture();
+     profileDir = mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-profile-"));
++    const device = { viewport, ...(narrow ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) };
+     // A persistent profile: the browser's installability check refuses a private (incognito) context outright.
+-    context = await library.chromium.launchPersistentContext(profileDir, {
+-      ...library.launchOptions,
+-      viewport,
+-      ...(narrow ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
+-    });
++    context = await library.chromium.launchPersistentContext(profileDir, { ...library.launchOptions, ...device });
+     await signIn(context, fixture);
+     // The interface language is the cell's precondition; the application reads it from its own preference key.
+-    await context.addInitScript((locale) => window.localStorage.setItem("keryx.hub.locale", locale), lang);
++    const setLocale = (locale) => window.localStorage.setItem("keryx.hub.locale", locale);
++    await context.addInitScript(setLocale, lang);
+     const hub = hubRecords(context, fixture.origin);
+     const [machine] = fixture.targets;
+     const projectPath = `/hub/v2/projects/${fixture.projectId}`;
+     const page = context.pages()[0] ?? (await context.newPage());
+-    page.on("pageerror", (error) => cell.consoleErrors.push(String(error).slice(0, 200)));
+-    page.on("console", (message) => {
+-      if (message.type() === "error") cell.consoleErrors.push(message.text().slice(0, 200));
+-    });
+     const anonymous = (url) => new URL(url).pathname.replace(/[0-9a-f-]{36}|[0-9a-f]{64}/g, ":id");
+-    page.on("response", (response) => {
+-      if (response.status() >= 400) cell.refusals.push({ path: anonymous(response.url()), method: response.request().method(), status: response.status() });
+-    });
++    const watch = (watched) => {
++      watched.on("pageerror", (error) => cell.consoleErrors.push(String(error).slice(0, 200)));
++      watched.on("console", (message) => {
++        if (message.type() === "error") cell.consoleErrors.push(message.text().slice(0, 200));
++      });
++      watched.on("response", (response) => {
++        if (response.status() >= 400) cell.refusals.push({ path: anonymous(response.url()), method: response.request().method(), status: response.status() });
++      });
++    };
++    watch(page);
++    activePage = page;
+ 
+     /** Every pointer and keyboard action goes through here: the control is measured before it is used. */
+     const measured = async (locator, label) => {
+       await locator.waitFor({ state: "visible", timeout: 20000 });
+       const box = await targetBox(locator);
+       const target = { label, step: current.step, ...box };
+       cell.targets.push(target);
+       if (!cell.smallestTarget || Math.min(box.width, box.height) < Math.min(cell.smallestTarget.width, cell.smallestTarget.height)) cell.smallestTarget = target;
+       if (narrow) expect(`touch target "${label}" is at least ${MIN_TARGET} by ${MIN_TARGET} CSS pixels`, box.width >= MIN_TARGET && box.height >= MIN_TARGET, box);
+     };
+     const ui = {
+       async click(locator, label) {
+         await measured(locator, label);
+         await locator.click();
+       },
+       async fill(locator, label, text) {
+         await measured(locator, label);
+         await locator.fill(text);
+       },
+     };
+-    const screen = async (name) => {
+-      const layout = await layoutProbe(page);
++    /** `fullPage: false` is for a page too tall for one picture (a long transcript): only what the screen shows is saved. */
++    const screen = async (name, { fullPage = true } = {}) => {
++      const layout = await layoutProbe(activePage);
+       expect(`${name}: the document does not scroll sideways`, layout.documentWidth <= viewport.width, { documentWidth: layout.documentWidth, viewport: viewport.width, innerWidth: layout.viewport });
+       expect(`${name}: no control, label or heading leaves the viewport`, layout.outside.length === 0, layout.outside);
+       expect(`${name}: no button text is clipped`, layout.clipped.length === 0, layout.clipped);
+       mkdirSync(shotsDir, { recursive: true });
+       const file = path.join(shotsDir, `${id}-step${String(current.step).padStart(2, "0")}-${name}.png`);
+-      await page.screenshot({ path: file, fullPage: true });
++      if (fullPage) {
++        await activePage.screenshot({ path: file, fullPage: true });
++        current.screenshots.push(file);
++      }
+       // The full page shows every control; the second picture is what the screen shows at this moment.
+       const seen = file.replace(/\.png$/, "-screen.png");
+-      await page.screenshot({ path: seen });
+-      current.screenshots.push(file, seen);
++      await activePage.screenshot({ path: seen });
++      current.screenshots.push(seen);
+     };
+     const begin = (n) => {
+       if (current.status === "running") current.status = current.assertions.every((a) => a.ok) ? "passed" : "failed";
+       current = steps.get(n);
+       current.status = "running";
+       console.error(`[${id}] step ${n}: ${current.title}`);
+     };
+ 
+     // Hub records and machine effects.
+     const sessionTitle = `Phone session ${id}`;
+     let sessionId = "";
+     const sessionRecord = () => hub.read(`${projectPath}/sessions/${sessionId}`);
+     const sessionRuns = async () => (await hub.read(`${projectPath}/runs`)).runs.filter((run) => run.sessionId === sessionId);
+     const runRecord = (runId) => hub.read(`${projectPath}/runs/${runId}`);
+     const runReaches = (runId, done, label, ms = 40000) => until(() => runRecord(runId), done, ms, `run ${label}`);
+     const TERMINAL = ["succeeded", "failed", "cancelled", "rejected", "lost"];
+     const hookCount = (tool) => {
+       const log = path.join(machine.cwd, ".metaproject", "trial-hook-events.jsonl");
+       return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((line) => line.includes(`"keryxToolName":"${tool}"`)).length : 0;
+     };
+     /** Every file of the checkout with its content, apart from version control and tool state. */
+     const checkoutFiles = () => readdirSync(machine.cwd, { recursive: true, withFileTypes: true })
+       .filter((entry) => entry.isFile())
+       .map((entry) => path.relative(machine.cwd, path.join(entry.parentPath, entry.name)))
+       .filter((file) => !/^\.(git|metaproject)(\/|$)/.test(file))
+       .sort()
+       .map((file) => file + "\n" + readFileSync(path.join(machine.cwd, file), "utf8"));
+     const turns = [];
+ 
+     // Page controls of the current views.
+     const sidebar = page.locator("#hub-sidebar");
+     const openMenu = async () => {
+-      const toggle = page.getByRole("button", { name: OPEN_NAVIGATION[lang], exact: true });
++      const toggle = activePage.getByRole("button", { name: OPEN_NAVIGATION[lang], exact: true });
+       if (narrow && (await toggle.getAttribute("aria-expanded")) !== "true") await ui.click(toggle, OPEN_NAVIGATION[lang]);
+     };
+     const goTo = async (label) => {
+       await openMenu();
+-      await ui.click(sidebar.getByRole("navigation", { name: C.appName }).getByRole("button", { name: label, exact: true }), `navigation: ${label}`);
++      await ui.click(activePage.locator("#hub-sidebar").getByRole("navigation", { name: C.appName }).getByRole("button", { name: label, exact: true }), `navigation: ${label}`);
+     };
+     const sessionCard = page.locator("section.hub-panel").filter({ has: page.getByRole("heading", { name: sessionTitle, exact: true }) });
+     const workbench = page.locator(".session-workbench");
+     const composer = page.locator(".session-composer");
+     const editor = composer.locator("textarea").first();
+     const sendButton = composer.getByRole("button", { name: L.send, exact: true });
+     const stopButton = composer.getByRole("button", { name: L.chatStop, exact: true });
+     const approvalDock = page.locator(".chat-approval-slot");
+     const thread = page.locator(".session-thread");
+ 
+     const openSessionFromList = async () => {
+       await sessionCard.waitFor({ timeout: 20000 });
+       await ui.click(sessionCard.getByRole("button", { name: L.chatOpen, exact: true }), L.chatOpen);
+       await workbench.getByRole("heading", { level: 1, name: sessionTitle, exact: true }).waitFor({ timeout: 20000 });
+     };
+     /** Types a turn and sends it; resolves with the Hub run it started. */
+     const send = async (words) => {
+       const text = trialTurn(turns.length + 1, words);
+       turns.push(text);
+       await until(sessionRecord, (record) => record.state === "idle" && record.activeRunId === null, 40000, "session idle before the next turn");
+
+--- apps/hub-web/tests/mobile-pwa.e2e.mjs
+@@ 483,834 @@
+     check("the statement lists every reader, the operator of the server among them", Object.values(C.dataAccess.statements).every((sentence) => statementText.includes(sentence)));
+     const dialogBox = await statement.boundingBox();
+     expect("the statement panel is inside the viewport", dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= viewport.width + 1, dialogBox);
+     await screen("data-access-open");
+     await ui.click(statement.getByRole("button", { name: C.dataAccess.close, exact: true }), `${C.dataAccess.close} (data access statement)`);
+     await statement.waitFor({ state: "hidden", timeout: 10000 });
+     check("the statement closed and focus returned to its control", await statementTrigger.evaluate((element) => element === document.activeElement && element.getAttribute("aria-expanded") === "false"));
+     await screen("data-access-closed");
+ 
+     // Step 9: what the caches hold after the flows.
+     begin(9);
+     const needles = [...turns, TRIAL_REPLY, sessionTitle];
+     const served = await (await context.request.get(fixture.origin + "/sw.js")).text();
+     const shellSource = /^const SHELL = (\[.*\]);$/m.exec(served);
+     check("the served /sw.js carries its shell list", !!shellSource);
+     const shellEntries = JSON.parse(shellSource[1]);
+     check("the shell list pairs each path with a content digest", shellEntries.length > 1 && shellEntries.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && entry[0].startsWith("/") && /^[0-9a-f]{64}$/.test(entry[1])), shellEntries.length);
+     const shell = shellEntries.map(([entryPath]) => entryPath);
+     const shellDigests = Object.fromEntries(shellEntries);
+     check("the shell list names the page and its assets", shell.includes("/") && new Set(shell).size === shell.length, shell.length);
+-    const readCaches = () => page.evaluate(async (texts) => {
++    const readCaches = (wanted, from = page) => from.evaluate(async (texts) => {
+       const entries = [];
+       for (const name of await window.caches.keys()) {
+         const cache = await window.caches.open(name);
+         for (const request of await cache.keys()) {
+           const url = new URL(request.url);
+           const bytes = await (await cache.match(request)).arrayBuffer();
+           const body = new window.TextDecoder().decode(bytes);
+           const digest = Array.from(new Uint8Array(await window.crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+           entries.push({ cache: name, origin: url.origin === window.location.origin, path: url.pathname + url.search, digest, found: texts.filter((text) => body.includes(text)).length });
+         }
+       }
+       return entries;
+-    }, needles);
++    }, wanted);
+     const checkCaches = async (when) => {
+-      const entries = await readCaches();
++      const entries = await readCaches(needles);
+       check(`${when}: one cache holds the whole shell`, new Set(entries.map((entry) => entry.cache)).size === 1 && entries.length === shell.length, { caches: [...new Set(entries.map((entry) => entry.cache))].length, entries: entries.length, shell: shell.length });
+       check(`${when}: every cache entry is a path of the shell list`, entries.every((entry) => entry.origin && shell.includes(entry.path)), entries.filter((entry) => !entry.origin || !shell.includes(entry.path)).map((entry) => entry.path));
+       check(`${when}: every cached body has the content digest the worker script names for its path`, entries.every((entry) => entry.digest === shellDigests[entry.path]), entries.filter((entry) => entry.digest !== shellDigests[entry.path]).map((entry) => entry.path));
+       check(`${when}: no cache entry is under /hub/`, entries.every((entry) => !entry.path.startsWith("/hub/")));
+       check(`${when}: no cached body contains a turn text, the assistant reply or the session title`, entries.every((entry) => entry.found === 0), entries.filter((entry) => entry.found).map((entry) => entry.path));
+       return entries.length;
+     };
+     check("the session text of this run reached the page", needles.every((text) => text.length > 10) && (await thread.textContent()).includes(turns[0]));
+     cell.cacheEntries = await checkCaches("after the flows");
+ 
+     // Step 10: offline and back.
+     begin(10);
+     await context.setOffline(true);
+     await page.reload({ waitUntil: "load" });
+     await page.locator(".brand").first().waitFor({ timeout: 20000 });
+     await page.getByRole("heading", { level: 1, name: C.auth.title }).waitFor({ timeout: 20000 });
+     check("offline, the application shell renders from the cache", await page.evaluate(() => window.navigator.onLine === false && document.styleSheets.length > 0 && document.getElementById("root").childElementCount > 0));
+     check("offline, the application shows its connection error", await page.getByText(C.errors["network-error"]).isVisible());
+     const offlineText = await page.locator("body").textContent();
+     check("offline, no session data is shown", needles.every((text) => !offlineText.includes(text)));
+     mkdirSync(shotsDir, { recursive: true });
+     const offlineShot = path.join(shotsDir, `${id}-step10-offline.png`);
+     await page.screenshot({ path: offlineShot, fullPage: true });
+     current.screenshots.push(offlineShot);
+     await context.setOffline(false);
+     await page.reload({ waitUntil: "load" });
+     await workbench.getByRole("heading", { level: 1, name: sessionTitle, exact: true }).waitFor({ timeout: 30000 });
+     await thread.getByText(turns[0]).first().waitFor({ timeout: 30000 });
+     check("back online, the page shows the session from Hub again", (await sessionRecord()).sessionId === sessionId);
+     check("back online, the worker still controls the page", await page.evaluate(() => window.navigator.serviceWorker.controller !== null));
+     await checkCaches("after the offline reload");
++
++    // Steps 11 to 17: the session library. Only a person can own a synced session, and the fixture above signs in with
++    // a shared token, so these steps run against a second Hub process that has per-person sign-in: the page is signed
++    // in as the owner of three of its sessions, and a second person owns two more.
++    begin(11);
++    libraryFixture = await startLibraryFixture();
++    libraryProfileDir = mkdtempSync(path.join(tmpdir(), "keryx-mobile-pwa-library-profile-"));
++    libraryContext = await library.chromium.launchPersistentContext(libraryProfileDir, { ...library.launchOptions, ...device, args: libraryBrowserArgs(libraryFixture) });
++    await libraryContext.addInitScript(setLocale, lang);
++    const view = libraryContext.pages()[0] ?? (await libraryContext.newPage());
++    watch(view);
++    activePage = view;
++    const S = libraryFixture.sessions;
++    const collection = `/hub/v1/projects/${libraryFixture.projectId}/synced-sessions`;
++    /** What the Hub answers the signed-in person for a route, asked from the page as the application asks. */
++    const stored = (route) => view.evaluate(async (target) => {
++      const response = await window.fetch(target, { headers: { "X-Requested-With": "XMLHttpRequest" }, cache: "no-store" });
++      return { status: response.status, body: await response.json() };
++    }, route);
++    const visibilityOnHub = async (session) => (await stored(`${collection}/${session.id}`)).body.session?.visibility;
++    const region = view.locator(".session-library");
++    const openSession = view.locator(".session-library-session");
++    const rows = view.locator(".session-library-row");
++    const rowOf = (session) => view.getByTestId(`synced-session-${session.id}`);
++    const rowVisibility = (session) => rowOf(session).locator(".session-library-visibility").textContent();
++    const transcript = view.locator(".session-library-transcript");
++    const lines = transcript.locator("li.session-message");
++    const controls = openSession.locator(".session-library-controls");
++    const choice = (visibility) => controls.getByRole("group", { name: Lib.visibilityLabel }).getByRole("button", { name: Lib.visibilityChoice[visibility], exact: true });
++    const confirmation = controls.locator(".session-library-confirm");
++    const sessionAnnouncer = view.getByTestId("synced-session-announcer");
++    const listHeading = region.getByRole("heading", { level: 1, name: Lib.title, exact: true });
++    const openFromList = async (session, label) => {
++      await ui.click(rowOf(session).locator(".session-library-open"), label);
++      await openSession.getByRole("heading", { level: 1, name: session.title, exact: true }).waitFor({ timeout: 20000 });
++    };
++    const backToList = async () => {
++      await ui.click(openSession.getByRole("button", { name: Lib.back }), Lib.back);
++      await listHeading.waitFor({ timeout: 20000 });
++    };
++    /** No field to write in and no send control anywhere in the open session. */
++    const composerParts = async () => ({
++      composer: await view.locator(".session-composer").count(),
++      fields: await openSession.locator("textarea, input, select, [contenteditable]:not([contenteditable=false])").count(),
++      send: await openSession.getByRole("button", { name: L.send, exact: true }).count(),
++    });
++    /** A library screen: no horizontal scroll of the document, every control at the touch size, then the pictures. */
++    const libraryScreen = async (name, options) => {
++      const scroll = await view.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
++      expect(`${name}: the document has no horizontal scroll (scrollWidth <= clientWidth)`, scroll.scrollWidth <= scroll.clientWidth, scroll);
++      const sizes = await controlSizes(view, ".session-library");
++      const small = sizes.filter((size) => size.width < TOUCH_SIZE || size.height < TOUCH_SIZE);
++      cell.measured.library[name] = { ...scroll, controls: sizes.length, smallestWidth: Math.min(...sizes.map((size) => size.width)), smallestHeight: Math.min(...sizes.map((size) => size.height)), touchSize: TOUCH_SIZE };
++      expect(`${name}: the library shows controls to measure`, sizes.length > 0, sizes.length);
++      if (narrow) expect(`${name}: every button, link, form control and fold of the library is at least ${TOUCH_SIZE} by ${TOUCH_SIZE} CSS pixels`, small.length === 0, small.slice(0, 8));
++      await screen(name, options);
++    };
++
++    await view.goto(libraryFixture.origin + "/");
++    await view.locator("#hub-sidebar").waitFor({ state: "attached", timeout: 30000 });
++    const principal = (await stored("/hub/v1/session")).body.principal;
++    check("the page is signed in as one person, not with a shared token", principal?.kind === "human" && !!principal.subject && principal.email === libraryFixture.people.owner, { kind: principal?.kind, role: principal?.role, perPerson: !!principal?.subject });
++    // The worker is waited for here so that what step 16 reads from Cache Storage is what an installed worker stored.
++    await until(
++      () => view.evaluate(async () => (await window.navigator.serviceWorker.getRegistrations()).map((registration) => registration.active?.state ?? "not active")),
++      (states) => states.length === 1 && states[0] === "activated",
++      30000,
++      "the service worker of the library Hub is activated",
++    );
++    await openMenu();
++    await ui.click(view.locator("#hub-sidebar .sidebar-projects").getByRole("button", { name: libraryFixture.projectName, exact: true }), "library project in the navigation");
++    await goTo(Lib.nav);
++    await listHeading.waitFor({ timeout: 20000 });
++    await rowOf(S.long).waitFor({ timeout: 20000 });
++    const readRows = () => rows.evaluateAll((items) => items.map((item) => ({
++      id: item.dataset.testid.replace("synced-session-", ""),
++      title: item.querySelector(".session-library-open").textContent,
++      yours: item.querySelector(".session-library-badge")?.textContent ?? null,
++      visibility: item.querySelector(".session-library-visibility").textContent,
++    })));
++    const listedOnHub = async () => (await stored(`${collection}?limit=50`)).body.sessions.map((session) => session.id);
++    const firstRows = await readRows();
++    const visible = [S.long, S.shared, S.doomed, S.member];
++    check("the list shows exactly the sessions the Hub lists for this person, in the Hub's order", JSON.stringify(firstRows.map((row) => row.id)) === JSON.stringify(await listedOnHub()), firstRows.map((row) => row.title));
++    check("the list holds the person's private and shared sessions and the other person's shared one", firstRows.length === visible.length && visible.every((session) => firstRows.some((row) => row.id === session.id && row.title === session.title)), firstRows.length);
++    check("another person's private session is not listed", !firstRows.some((row) => row.id === S.memberPrivate.id) && !(await region.textContent()).includes(S.memberPrivate.title));
++    check("each row names who can read the session and marks the person's own", visible.every((session) => {
++      const row = firstRows.find((entry) => entry.id === session.id);
++      return row.visibility === Lib.visibilityShown[session.visibility] && row.yours === (session.ownedBy === "owner" ? Lib.yours : null);
++    }), firstRows.map((row) => [row.visibility, row.yours]));
++    check("a per-person sign-in is not told that it is a shared one", !(await region.textContent()).includes(Lib.sharedSignIn));
++    await libraryScreen("library-list");
++
++    // Step 12: the long session.
++    begin(12);
++    await openFromList(S.long, "session row in the library");
++    const address = new URL(view.url()).searchParams;
++    check("the address names the library view and the stored session", address.get("view") === "library" && address.get("synced") === S.long.id, { view: address.get("view") });
++    await until(() => lines.count(), (count) => count >= ARCHIVE_PAGE, 20000, "the first archive page is shown");
++    check(`the first archive page shows ${ARCHIVE_PAGE} lines of the ${LIBRARY_ARCHIVE_LINES} the Hub holds`, (await lines.count()) === ARCHIVE_PAGE && (await stored(`${collection}/${S.long.id}`)).body.session.nextSeq === LIBRARY_ARCHIVE_LINES, await lines.count());
++    check("the open transcript has no composer", Object.values(await composerParts()).every((count) => count === 0), await composerParts());
++    await libraryScreen("library-session-opened", { fullPage: false });
++    const headings = (text) => transcript.locator(".session-message-header strong", { hasText: text });
++    const fold = (label) => transcript.locator("details.session-library-fold").filter({ has: view.locator("summary", { hasText: label }) });
++    const transcriptText = await transcript.textContent();
++    check("the transcript starts with the first stored line", (await lines.first().textContent()).includes(LIBRARY_TEXT.first));
++    check("long unbroken text of a user and of an assistant line is shown whole", transcriptText.includes(LIBRARY_TEXT.unbroken) && transcriptText.includes(LIBRARY_TEXT.unbroken.toUpperCase()));
++    const callFold = fold(phrase(Lib.toolCall, { name: LIBRARY_TEXT.toolName }));
++    check("the tool call is shown as a fold named for its tool", (await callFold.count()) === 1, await callFold.count());
++    const outputFolds = fold(Lib.toolOutput);
++    check("both tool results are shown, each with its output folded", (await headings(Lib.toolResult).count()) === 2 && (await outputFolds.count()) === 2, { headings: await headings(Lib.toolResult).count(), folds: await outputFolds.count() });
++    const withheld = transcript.locator(".session-library-withheld");
++    check("the withheld output says that the rest stayed on the origin machine", (await withheld.count()) === 1 && (await withheld.textContent()) === Lib.outputWithheld, await withheld.count());
++    check("the compaction line is shown as a summary of earlier history", (await headings(Lib.compaction).count()) === 1 && transcriptText.includes(LIBRARY_TEXT.compaction), await headings(Lib.compaction).count());
++    check("a line of an unknown shape is kept as folded text", (await fold(Lib.unknownLine).count()) === 1, await fold(Lib.unknownLine).count());
++    await transcript.getByRole("heading", { level: 2, name: Lib.transcript, exact: true }).scrollIntoViewIfNeeded();
++    await libraryScreen("library-transcript", { fullPage: false });
++    await ui.click(callFold.locator("summary"), "tool call fold");
++    check("the opened tool call shows its arguments", (await callFold.locator("pre").textContent()) === LIBRARY_TEXT.toolArguments && (await callFold.locator("pre").isVisible()));
++    await ui.click(outputFolds.first().locator("summary"), "tool output fold");
++    check("the opened tool result shows its output", (await outputFolds.first().locator("pre").textContent()) === LIBRARY_TEXT.toolOutput && (await outputFolds.first().locator("pre").isVisible()));
++    await libraryScreen("library-transcript-folds-open", { fullPage: false });
++    const moreLines = transcript.getByRole("button", { name: Lib.showMoreLines, exact: true });
++    await ui.click(moreLines, Lib.showMoreLines);
++    await until(() => lines.count(), (count) => count > ARCHIVE_PAGE, 20000, "Show more added the second archive page");
++    check("Show more loads the next archive page below the first", (await lines.count()) === 2 * ARCHIVE_PAGE && (await lines.first().textContent()).includes(LIBRARY_TEXT.first), await lines.count());
++    await ui.click(moreLines, Lib.showMoreLines);
++    await until(() => lines.count(), (count) => count > 2 * ARCHIVE_PAGE, 20000, "Show more added the last archive page");
++    check("the last page ends with the last stored line, and Show more is gone", (await lines.count()) === LIBRARY_ARCHIVE_LINES && (await lines.last().textContent()).includes(LIBRARY_TEXT.last) && (await moreLines.count()) === 0, { lines: await lines.count(), showMore: await moreLines.count() });
++    await libraryScreen("library-transcript-end", { fullPage: false });
++
++    // Step 13: who can read the session.
++    begin(13);
++    const pressed = async () => ({ private: await choice("private").getAttribute("aria-pressed"), project: await choice("project").getAttribute("aria-pressed") });
++    check("the session starts private, on the page and on the Hub", (await pressed()).private === "true" && (await pressed()).project === "false" && (await visibilityOnHub(S.long)) === "private", await pressed());
++    await ui.click(choice("project"), Lib.visibilityChoice.project);
++    await confirmation.waitFor({ timeout: 10000 });
++    check("sharing asks first and names the session and who will read it", (await confirmation.locator("p").textContent()) === phrase(Lib.shareConfirm, { title: S.long.title }));
++    check("nothing is shared before the confirmation", (await visibilityOnHub(S.long)) === "private");
++    await libraryScreen("library-share-confirmation", { fullPage: false });
++    await ui.click(confirmation.getByRole("button", { name: Lib.cancel, exact: true }), `${Lib.cancel} (sharing)`);
++    await confirmation.waitFor({ state: "detached", timeout: 10000 });
++    check("a cancelled confirmation shares nothing", (await visibilityOnHub(S.long)) === "private" && (await pressed()).private === "true");
++    await ui.click(choice("project"), Lib.visibilityChoice.project);
++    await ui.click(confirmation.getByRole("button", { name: Lib.shareConfirmAction, exact: true }), Lib.shareConfirmAction);
++    await until(() => sessionAnnouncer.textContent(), (text) => text === phrase(Lib.visibilityChanged.project, { title: S.long.title }), 20000, "the page says the session is shared");
++    check("the Hub records the session as shared with the project", (await visibilityOnHub(S.long)) === "project");
++    check("the control and the facts of the open session show the new visibility", (await pressed()).project === "true" && (await pressed()).private === "false" && (await openSession.locator(".hub-page-heading .session-library-visibility").textContent()) === Lib.visibilityShown.project && (await confirmation.count()) === 0, await pressed());
++    await libraryScreen("library-session-shared", { fullPage: false });
++    await backToList();
++    await until(() => rowVisibility(S.long), (text) => text === Lib.visibilityShown.project, 20000, "the list shows the session as shared");
++    check("the list shows the session as shared with the project", (await rowVisibility(S.long)) === Lib.visibilityShown.project);
++    await libraryScreen("library-list-after-sharing");
++    await openFromList(S.long, "session row in the library");
++    await ui.click(choice("private"), Lib.visibilityChoice.private);
++    await until(() => sessionAnnouncer.textContent(), (text) => text === phrase(Lib.visibilityChanged.private, { title: S.long.title }), 20000, "the page says only the owner can read the session");
++    check("making a session private asks nothing and the Hub records it", (await confirmation.count()) === 0 && (await visibilityOnHub(S.long)) === "private" && (await pressed()).private === "true", await pressed());
++    await backToList();
++    await until(() => rowVisibility(S.long), (text) => text === Lib.visibilityShown.private, 20000, "the list shows the session as private");
++    check("the list shows the session as private again", (await rowVisibility(S.long)) === Lib.visibilityShown.private);
++    await libraryScreen("library-list-private-again");
++
++    // Step 14: delete.
++    begin(14);
++    await openFromList(S.doomed, "row of the session to delete");
++    await ui.click(controls.getByRole("button", { name: Lib.delete, exact: true }), Lib.delete);
++    await confirmation.waitFor({ timeout: 10000 });
++    check("deleting asks first and says what is removed and what stays", (await confirmation.locator("p").textContent()) === phrase(Lib.deleteConfirm, { title: S.doomed.title }));
++    check("nothing is deleted before the confirmation", (await stored(`${collection}/${S.doomed.id}`)).status === 200);
++    await libraryScreen("library-delete-confirmation", { fullPage: false });
++    await ui.click(confirmation.getByRole("button", { name: Lib.deleteConfirmAction, exact: true }), Lib.deleteConfirmAction);
++    await listHeading.waitFor({ timeout: 20000 });
++    await until(() => view.getByTestId("session-library-announcer").textContent(), (text) => text === phrase(Lib.deletedNotice, { title: S.doomed.title }), 20000, "the list says the session was deleted");
++    await until(() => rowOf(S.doomed).count(), (count) => count === 0, 20000, "the row of the deleted session is gone");
++    const deleted = await stored(`${collection}/${S.doomed.id}`);
++    check("the Hub holds a tombstone of the owner's delete in place of the session", deleted.status === 410 && deleted.body.error?.code === "session-deleted" && deleted.body.error.tombstone?.deletedBy === "owner", { status: deleted.status, code: deleted.body.error?.code });
++    const rowsAfterDelete = await readRows();
++    check("the row is gone and the other three sessions are still listed, as on the Hub", rowsAfterDelete.length === 3 && !rowsAfterDelete.some((row) => row.id === S.doomed.id) && JSON.stringify(rowsAfterDelete.map((row) => row.id)) === JSON.stringify(await listedOnHub()), rowsAfterDelete.map((row) => row.title));
++    await libraryScreen("library-list-after-delete");
++
++    // Step 15: a session of another person.
++    begin(15);
++    await openFromList(S.member, "row of another person's session");
++    await until(() => lines.count(), (count) => count === S.member.lines, 20000, "the transcript of the other person's session is shown");
++    check("the session names its owner, who is not the signed-in person", (await openSession.locator(".hub-page-heading .session-library-facts").textContent()).includes(phrase(Lib.owner, { owner: libraryFixture.people.member })));
++    const ownerParts = {
++      panel: await controls.count(),
++      heading: await openSession.getByRole("heading", { name: Lib.controlsTitle, exact: true }).count(),
++      visibility: await openSession.getByRole("group", { name: Lib.visibilityLabel }).count(),
++      choices: await openSession.getByRole("button", { name: new RegExp(`^(${Lib.visibilityChoice.private}|${Lib.visibilityChoice.project})$`) }).count(),
++      delete: await openSession.getByRole("button", { name: Lib.delete, exact: true }).count(),
++    };
++    check("another person's session shows no visibility control and no delete", Object.values(ownerParts).every((count) => count === 0), ownerParts);
++    check("another person's session has no composer either", Object.values(await composerParts()).every((count) => count === 0), await composerParts());
++    await libraryScreen("library-other-persons-session");
++    await backToList();
++
++    // Step 16: what the browser keeps of the library.
++    begin(16);
++    const libraryTexts = [...Object.values(S).flatMap((session) => [session.id, session.title]), LIBRARY_TEXT.first, LIBRARY_TEXT.unbroken, LIBRARY_TEXT.compaction, LIBRARY_TEXT.last];
++    const libraryCaches = await readCaches(libraryTexts, view);
++    check("the installed worker filled a cache, so the next two assertions read real entries", libraryCaches.length > 1 && libraryCaches.some((entry) => entry.path === "/"), libraryCaches.length);
++    check("no cache entry is under /hub/", libraryCaches.every((entry) => entry.origin && !entry.path.startsWith("/hub/")), libraryCaches.filter((entry) => !entry.origin || entry.path.startsWith("/hub/")).map((entry) => entry.path));
++    check("no cached body holds a session id, a session title or a stored line", libraryCaches.every((entry) => entry.found === 0), libraryCaches.filter((entry) => entry.found).map((entry) => entry.path));
++    const stores = await view.evaluate(async (texts) => {
++      const dump = (storage) => Object.keys(storage).map((key) => key + "\n" + storage.getItem(key)).join("\n");
++      const kept = dump(window.localStorage) + "\n" + dump(window.sessionStorage);
++      return { localKeys: Object.keys(window.localStorage), sessionKeys: Object.keys(window.sessionStorage), found: texts.filter((text) => kept.includes(text)).length, databases: (await window.indexedDB.databases()).map((database) => database.name) };
++    }, libraryTexts);
++    check("localStorage and sessionStorage hold nothing of a session", stores.found === 0, { localKeys: stores.localKeys, sessionKeys: stores.sessionKeys });
++    check("the page opened no IndexedDB database", stores.databases.length === 0, stores.databases);
++    cell.measured.library.stores = { cacheEntries: libraryCaches.length, localKeys: stores.localKeys, sessionKeys: stores.sessionKeys, databases: stores.databases };
++
++    // Step 17: the library opened without a connection. The shell is loaded first, with no library data in the page.
++    begin(17);
++    await view.goto(`${libraryFixture.origin}/?project=${libraryFixture.projectId}`);
++    await view.locator(".project-overview").waitFor({ timeout: 30000 });
++    await libraryContext.setOffline(true);
++    await goTo(Lib.nav);
++    await listHeading.waitFor({ timeout: 20000 });
++    const retry = region.getByRole("button", { name: C.retry, exact: true });
++    const offered = await retry.waitFor({ timeout: 15000 }).then(() => true, () => false);
++    const libraryOfflineText = (await region.textContent()) ?? "";
++    expect("offline, the library says the sessions could not be loaded, names the connection error and offers Retry", offered && libraryOfflineText.includes(Lib.loadFailed) && libraryOfflineText.includes(C.errors["network-error"]), { retryOffered: offered, loadFailed: libraryOfflineText.includes(Lib.loadFailed), connectionError: libraryOfflineText.includes(C.errors["network-error"]), loading: libraryOfflineText.includes(C.loading), online: await view.evaluate(() => window.navigator.onLine) });
++    check("offline, no session is shown", (await rows.count()) === 0 && Object.values(S).every((session) => !libraryOfflineText.includes(session.title)), await rows.count());
++    await libraryScreen("library-offline");
++    if (offered) await measured(retry, C.retry);
++    const listRequests = [];
++    view.on("request", (request) => {
++      if (new URL(request.url()).pathname === collection) listRequests.push(Date.now());
++    });
++    await libraryContext.setOffline(false);
++    // The page may read the list again by itself once it is back online, which takes Retry away before it is pressed.
++    const pressedAt = offered && (await retry.click({ timeout: 5000 }).then(() => Date.now(), () => null));
++    await rowOf(S.long).waitFor({ timeout: 20000 });
++    cell.measured.library.backOnline = { retryPressed: !!pressedAt, listRequests: listRequests.length, requestsAfterRetry: pressedAt ? listRequests.filter((at) => at >= pressedAt - 50).length : 0 };
++    expect("back online, Retry was pressed and the list was asked for again", !!pressedAt && listRequests.length > 0, cell.measured.library.backOnline);
++    check("back online, the list is loaded and the error is gone", (await rows.count()) === 3 && (await retry.count()) === 0, { rows: await rows.count(), retry: await retry.count() });
++    await libraryScreen("library-online-again");
+     current.status = current.assertions.every((a) => a.ok) ? "passed" : "failed";
+   } catch (error) {
+     current.status = "failed";
+     current.error = String(error instanceof Error ? error.message : error).slice(0, 1200);
+     if (!(error instanceof StepFailure)) current.assertions.push({ name: "the step ran to its end", ok: false, detail: current.error });
+     try {
+       mkdirSync(shotsDir, { recursive: true });
+       const file = path.join(shotsDir, `${id}-step${String(current.step).padStart(2, "0")}-FAILED.png`);
+-      const page = context?.pages()[0];
+-      if (page) {
+-        await page.screenshot({ path: file, fullPage: true });
++      if (activePage) {
++        // Of the library only what the screen showed: a long transcript is too tall for one picture.
++        await activePage.screenshot({ path: file, fullPage: !libraryContext });
+         current.screenshots.push(file);
+       }
+     } catch {
+       /* The page is gone; the error above is the evidence. */
+     }
+   } finally {
+     // Each on its own: a browser that fails to close must not leave the fixture running or the profile, which holds
+     // the session cookie, on disk.
+     cell.notReleased = await releaseEach([
+       ["the browser context", async () => { await context?.close(); }],
+       ["the fixture", async () => { await fixture?.stop(); }],
+       ["the browser profile", () => { if (profileDir) rmSync(profileDir, { recursive: true, force: true }); }],
++      ["the library browser context", async () => { await libraryContext?.close(); }],
++      ["the library fixture", async () => { await libraryFixture?.stop(); }],
++      ["the library browser profile", () => { if (libraryProfileDir) rmSync(libraryProfileDir, { recursive: true, force: true }); }],
+     ]);
+     for (const line of cell.notReleased) console.error(`[${id}] ${line}`);
+     cell.endedAt = new Date().toISOString();
+   }
+   for (const step of cell.steps) if (step.status === "not-run") step.error = "not reached: an earlier step failed";
+   cell.passed = cell.steps.every((step) => step.status === "passed") && cell.notReleased.length === 0;
+   return cell;
+ }
+ 
+ const run = { startedAt: new Date().toISOString(), cells: [] };
+ for (const id of cellIds) {
+   const cell = await runCell(id);
+   run.cells.push(cell);
+   console.log(JSON.stringify({
+     cell: id,
+     passed: cell.passed,
+     steps: cell.steps.map((step) => [step.step, step.status, ...(step.status === "passed" ? [] : [step.error ?? step.assertions.filter((a) => !a.ok).map((a) => a.name).join("; ")])]),
+     smallestTarget: cell.smallestTarget,
+     measured: cell.measured,
+     cacheEntries: cell.cacheEntries ?? null,
+
+--- apps/hub-web/tests/navigation.case.tsx
+@@ 1,85 @@
+ import { act,render,screen } from '@testing-library/react';
+ import { beforeEach,expect,test } from 'vitest';
+-import { navigate,resetNavigation,useLocation } from '../src/app/navigation';
++import { navigate,resetNavigation,tabs,useLocation } from '../src/app/navigation';
+ function Probe(){const route=useLocation();return <output>{JSON.stringify(route)}</output>;}
+ beforeEach(resetNavigation);
+ test('query parameters preserve project/entity and browser navigation updates the view',()=>{render(<Probe/>);act(()=>navigate({projectId:'p1',tab:'flows',flowId:'f1'}));expect(window.location.search).toContain('project=p1');expect(window.location.search).toContain('flow=f1');expect(screen.getByRole('status')).toHaveTextContent('f1');act(()=>{window.history.replaceState({},'','/?project=p2&view=documents&document=d2');window.dispatchEvent(new PopStateEvent('popstate'));});expect(screen.getByRole('status')).toHaveTextContent('p2');expect(screen.getByRole('status')).toHaveTextContent('d2');});
+ test('changing projects clears the previous selected entity',()=>{act(()=>navigate({projectId:'p1',tab:'flows'}));act(()=>navigate({flowId:'f1'}));act(()=>navigate({projectId:'p2'}));expect(window.location.search).not.toContain('f1');});
+ 
+ test('a connected shell has a shareable URL and browser history restores the selected chat', () => {
+   render(<Probe />);
+   act(() => navigate({ projectId: 'p1', tab: 'sessions' }));
+   const listUrl = window.location.href;
+   act(() => navigate({ liveShellId: 'shell-1' }));
+   const chatUrl = window.location.href;
+   expect(new URL(chatUrl).searchParams.get('shell')).toBe('shell-1');
+   expect(screen.getByRole('status')).toHaveTextContent('"liveShellId":"shell-1"');
+   for (const url of [listUrl, chatUrl]) {
+     act(() => {
+       window.history.replaceState({}, '', url);
+       window.dispatchEvent(new PopStateEvent('popstate'));
+     });
+     expect(screen.getByRole('status').textContent?.includes('liveShellId')).toBe(url === chatUrl);
+   }
+   act(() => navigate({ sessionId: 'session-1' }));
+   expect(window.location.search).toContain('session=session-1');
+   expect(window.location.search).not.toContain('shell=');
+   act(() => navigate({ projectId: 'p2' }));
+   expect(window.location.search).not.toContain('shell=');
+ });
++
++test('the session library tab follows the live sessions tab', () => {
++  expect(tabs.indexOf('library')).toBe(tabs.indexOf('sessions') + 1);
++});
++
++test('an open synced session has its own address, restored by browser history, and is never read as a live session', () => {
++  render(<Probe />);
++  act(() => navigate({ projectId: 'p1', tab: 'library' }));
++  const listUrl = window.location.href;
++  expect(new URL(listUrl).searchParams.get('view')).toBe('library');
++  act(() => navigate({ syncedSessionId: 'hub-session-1' }));
++  const openUrl = window.location.href;
++  expect(new URL(openUrl).search).toBe('?project=p1&view=library&synced=hub-session-1');
++  expect(screen.getByRole('status')).toHaveTextContent('"syncedSessionId":"hub-session-1"');
++  expect(screen.getByRole('status')).not.toHaveTextContent('"sessionId"');
++  for (const url of [listUrl, openUrl]) {
++    act(() => {
++      window.history.replaceState({}, '', url);
++      window.dispatchEvent(new PopStateEvent('popstate'));
++    });
++    expect(screen.getByRole('status')).toHaveTextContent('"tab":"library"');
++    expect(screen.getByRole('status').textContent?.includes('syncedSessionId')).toBe(url === openUrl);
++  }
++});
++
++test('the synced parameter is read only on the library tab of a project, and a live session id is not a stored one', () => {
++  render(<Probe />);
++  for (const search of ['?project=p1&view=sessions&synced=hub-session-1', '?view=library&synced=hub-session-1', '?project=p1&synced=hub-session-1']) {
++    act(() => {
++      window.history.replaceState({}, '', '/' + search);
++      window.dispatchEvent(new PopStateEvent('popstate'));
++    });
++    expect(screen.getByRole('status')).not.toHaveTextContent('syncedSessionId');
++  }
++  act(() => {
++    window.history.replaceState({}, '', '/?project=p1&view=library&session=live-1');
++    window.dispatchEvent(new PopStateEvent('popstate'));
++  });
++  expect(screen.getByRole('status')).not.toHaveTextContent('syncedSessionId');
++  expect(screen.getByRole('status')).toHaveTextContent('"sessionId":"live-1"');
++});
++
++test('leaving the library tab or changing the project drops the open synced session', () => {
++  act(() => navigate({ projectId: 'p1', tab: 'library', syncedSessionId: 'hub-session-1' }));
++  expect(window.location.search).toContain('synced=hub-session-1');
++  act(() => navigate({ tab: 'sessions' }));
++  expect(window.location.search).not.toContain('synced=');
++  act(() => navigate({ tab: 'library' }));
++  expect(window.location.search).not.toContain('synced=');
++  act(() => navigate({ syncedSessionId: 'hub-session-2' }));
++  act(() => navigate({ projectId: 'p2' }));
++  expect(window.location.search).toBe('?project=p2&view=library');
++  act(() => navigate({ syncedSessionId: 'hub-session-3' }));
++  act(() => resetNavigation());
++  expect(window.location.search).toBe('');
++});
+
+--- apps/hub-web/tests/session-library-storage.case.tsx
+@@ 1,96 @@
++import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, beforeEach, expect, test, vi } from "vitest";
++import i18n from "../src/i18n";
++import { resetClient } from "../src/api/client";
++import { useDraftStore } from "../src/state/drafts";
++import { failure, fakeHub, mountLibrary, owner, session } from "./session-library-support";
++
++// Values that exist only in the seeded session, so finding one of them anywhere outside memory is a leak.
++const marks = {
++  id: "s-marked-7c1e",
++  title: "Marked title 5b2f",
++  line: "marked line text 9d40",
++  argument: "marked-argument-3a11",
++  machine: "marked-machine-e6c8",
++  ownerLabel: "marked-owner@example.test",
++};
++const marked = session(marks.id, {
++  title: marks.title,
++  ownerLabel: marks.ownerLabel,
++  origin: { installationId: "install-1", localSessionId: "local-1", machineLabel: marks.machine, projectPath: "/work/project" },
++});
++const leaks = (text: string) => Object.values(marks).filter((mark) => text.includes(mark));
++
++let indexedOpen: ReturnType<typeof vi.fn>;
++let cachesOpen: ReturnType<typeof vi.fn>;
++let cachePut: ReturnType<typeof vi.fn>;
++
++beforeEach(async () => {
++  resetClient();
++  localStorage.clear();
++  sessionStorage.clear();
++  await act(() => i18n.changeLanguage("en"));
++  // jsdom has neither store. A stub that records every use shows whether the page reached for one.
++  indexedOpen = vi.fn(() => ({}));
++  cachePut = vi.fn(async () => undefined);
++  cachesOpen = vi.fn(async () => ({ put: cachePut, add: cachePut, addAll: cachePut }));
++  vi.stubGlobal("indexedDB", { open: indexedOpen });
++  vi.stubGlobal("caches", { open: cachesOpen });
++});
++afterEach(() => vi.unstubAllGlobals());
++
++test("listing, opening, changing visibility and deleting write nothing of the session to any browser store", async () => {
++  const setItem = vi.spyOn(Storage.prototype, "setItem");
++  const hub = fakeHub({
++    sessions: [marked, session("s-other", { title: "Other session" })],
++    lines: {
++      [marks.id]: [
++        { role: "user", content: marks.line },
++        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "read_file", arguments: marks.argument }] },
++      ],
++    },
++  });
++  mountLibrary(owner);
++
++  fireEvent.click(await screen.findByRole("button", { name: marks.title }));
++  expect(await screen.findByText(marks.line)).toBeInTheDocument();
++
++  const group = await screen.findByRole("group", { name: "Who can read this session" });
++  fireEvent.click(within(group).getByRole("button", { name: "Project" }));
++  fireEvent.click(screen.getByRole("button", { name: "Share with the project" }));
++  await waitFor(() => expect(within(group).getByRole("button", { name: "Project" })).toHaveAttribute("aria-pressed", "true"));
++
++  fireEvent.click(screen.getByRole("button", { name: "Delete from the Hub" }));
++  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
++  await screen.findByRole("button", { name: "Other session" });
++  await waitFor(() => expect(screen.queryByRole("button", { name: marks.title })).not.toBeInTheDocument());
++
++  // The four steps really happened against the Hub routes.
++  expect(hub.count("GET", /synced-sessions\?/)).toBeGreaterThan(0);
++  expect(hub.count("GET", /\/archive\?/)).toBe(1);
++  expect(hub.count("POST", /\/visibility$/)).toBe(1);
++  expect(hub.count("DELETE", /./)).toBe(1);
++
++  expect(leaks(JSON.stringify(setItem.mock.calls))).toEqual([]);
++  expect(leaks(JSON.stringify({ ...localStorage }))).toEqual([]);
++  expect(leaks(JSON.stringify({ ...sessionStorage }))).toEqual([]);
++  expect(Object.keys({ ...sessionStorage })).toEqual([]);
++  expect(Object.keys({ ...localStorage }).filter((key) => key !== "keryx.hub.locale")).toEqual([]);
++  expect(indexedOpen).not.toHaveBeenCalled();
++  expect(cachesOpen).not.toHaveBeenCalled();
++  expect(cachePut).not.toHaveBeenCalled();
++  expect(leaks(JSON.stringify(useDraftStore.getState().drafts))).toEqual([]);
++});
++
++test("a failed load uses no store either, and the address holds nothing of the session but its id", async () => {
++  const setItem = vi.spyOn(Storage.prototype, "setItem");
++  const hub = fakeHub({ sessions: [marked] });
++  hub.intercept = (call) => (call.url.includes("/archive") ? failure("internal-error", 500) : undefined);
++  const page = mountLibrary(owner);
++  fireEvent.click(await screen.findByRole("button", { name: marks.title }));
++  await screen.findByText(/The transcript could not be loaded/);
++  expect(page.location()).toEqual({ projectId: "p1", tab: "library", syncedSessionId: marks.id });
++  expect(leaks(JSON.stringify(setItem.mock.calls))).toEqual([]);
++  expect(indexedOpen).not.toHaveBeenCalled();
++  expect(cachesOpen).not.toHaveBeenCalled();
++});
+
+--- apps/hub-web/tests/session-library-support.tsx
+@@ 1,221 @@
++import { act, render } from "@testing-library/react";
++import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { vi } from "vitest";
++import type {
++  SessionLine,
++  SessionTombstone,
++  SyncedSession,
++} from "../../../src/hub/session-sync/contract";
++import { HubContext, type HubContextValue } from "../src/app/hub-context";
++import type { HubLocation } from "../src/app/navigation";
++import { SessionLibraryView } from "../src/features/session-library/view";
++
++export const owner = {
++  id: "cloudflare:owner",
++  kind: "human" as const,
++  role: "operator" as const,
++  email: "owner@example.test",
++  issuer: "https://team.example.test",
++  subject: "owner-subject",
++};
++export const colleague = {
++  id: "cloudflare:colleague",
++  kind: "human" as const,
++  role: "operator" as const,
++  email: "colleague@example.test",
++  issuer: "https://team.example.test",
++  subject: "colleague-subject",
++};
++export const shared = { id: "human:operator", kind: "human" as const, role: "operator" as const };
++
++export function session(id: string, extra: Partial<SyncedSession> = {}): SyncedSession {
++  return {
++    id,
++    projectId: "p1",
++    ownerId: owner.id,
++    ownerLabel: owner.email,
++    visibility: "private",
++    origin: {
++      installationId: "install-1",
++      localSessionId: "local-" + id,
++      machineLabel: "work-laptop",
++      projectPath: "/work/project",
++    },
++    title: "Session " + id,
++    provider: "provider",
++    model: "model-1",
++    createdAt: "2026-12-01T09:00:00.000Z",
++    updatedAt: "2026-12-01T09:30:00.000Z",
++    messageCounts: {},
++    compactionCount: 0,
++    git: { remote: "origin", branch: "main", head: "0123abcdef0123abcdef", dirty: false },
++    generation: 1,
++    nextSeq: 0,
++    prefixDigest: "digest",
++    contextVersion: 1,
++    contextDigest: "digest",
++    uploadComplete: true,
++    createdOnHubAt: "2026-12-01T09:31:00.000Z",
++    syncedAt: "2026-12-01T10:00:00.000Z",
++    ...extra,
++  };
++}
++
++export function reply(value: unknown, status = 200) {
++  return Response.json(value, { status });
++}
++export function failure(code: string, status: number, extra: Record<string, unknown> = {}) {
++  return reply({ error: { code, message: "refused", ...extra } }, status);
++}
++
++type Call = { method: string; url: string; body?: unknown };
++type Intercept = (call: Call) => Response | Promise<Response> | undefined;
++
++/**
++ * The synced-session routes of one Hub, in memory, behind `fetch`. It answers what the Hub lists for
++ * the caller: the test seeds exactly the sessions that caller may see. `intercept` replaces one answer.
++ */
++export function fakeHub(seed: {
++  sessions?: SyncedSession[];
++  lines?: Record<string, SessionLine[]>;
++  tombstones?: SessionTombstone[];
++  listPage?: number;
++}) {
++  const hub = {
++    sessions: [...(seed.sessions ?? [])],
++    lines: { ...(seed.lines ?? {}) } as Record<string, SessionLine[]>,
++    tombstones: [...(seed.tombstones ?? [])],
++    calls: [] as Call[],
++    intercept: undefined as Intercept | undefined,
++    count(method: string, pattern: RegExp) {
++      return hub.calls.filter((call) => call.method === method && pattern.test(call.url)).length;
++    },
++  };
++  const answer = (call: Call): Response => {
++    const url = new URL(call.url, "https://hub.invalid");
++    const match = url.pathname.match(/^\/hub\/v1\/projects\/([^/]+)\/synced-sessions(?:\/([^/]+))?(?:\/(archive|visibility))?$/);
++    if (!match) return failure("not-found", 404);
++    const projectId = decodeURIComponent(match[1]!);
++    const id = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
++    if (id === undefined) {
++      const all = hub.sessions.filter((item) => item.projectId === projectId);
++      const size = Math.min(Number(url.searchParams.get("limit") ?? 100), seed.listPage ?? 500);
++      const from = Number(url.searchParams.get("cursor") ?? 0);
++      const page = all.slice(from, from + size);
++      return reply({ sessions: page, ...(from + size < all.length ? { nextCursor: String(from + size) } : {}) });
++    }
++    const tombstone = hub.tombstones.find((item) => item.id === id && item.projectId === projectId);
++    const found = hub.sessions.find((item) => item.id === id && item.projectId === projectId);
++    if (call.method === "DELETE" && match[3] === undefined) {
++      if (tombstone) return reply({ tombstone });
++      if (!found) return failure("not-found", 404);
++      const made: SessionTombstone = {
++        id,
++        projectId,
++        ownerId: found.ownerId,
++        deleted: true,
++        deletedAt: "2026-12-05T12:00:00.000Z",
++        deletedBy: "owner",
++      };
++      hub.sessions = hub.sessions.filter((item) => item !== found);
++      hub.tombstones.push(made);
++      return reply({ tombstone: made });
++    }
++    if (tombstone) return failure("session-deleted", 410, { tombstone });
++    if (!found) return failure("not-found", 404);
++    if (match[3] === "visibility" && call.method === "POST") {
++      const next = { ...found, visibility: (call.body as { visibility: SyncedSession["visibility"] }).visibility };
++      hub.sessions = hub.sessions.map((item) => (item === found ? next : item));
++      return reply({ session: next });
++    }
++    if (match[3] === "archive") {
++      const all = hub.lines[id] ?? [];
++      const fromSeq = Number(url.searchParams.get("fromSeq") ?? 0);
++      const limit = Number(url.searchParams.get("limit") ?? 500);
++      const lines = all.slice(fromSeq, fromSeq + limit).map((line, index) => ({ seq: fromSeq + index, line }));
++      const nextSeq = fromSeq + lines.length;
++      return reply({ generation: found.generation, fromSeq, lines, nextSeq, hasMore: nextSeq < all.length });
++    }
++    return reply({ session: found });
++  };
++  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
++    const call: Call = {
++      method: init?.method ?? "GET",
++      url: String(input),
++      ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) as unknown } : {}),
++    };
++    hub.calls.push(call);
++    return (await hub.intercept?.(call)) ?? answer(call);
++  });
++  return Object.assign(hub, { spy, answer });
++}
++
++/**
++ * The browser loses its connection, as a mounted page sees it: `navigator.onLine` turns false, the
++ * window hears `offline`, and every request fails the way fetch does without a network. Returns the
++ * way back online. The requests still count in `hub.calls`: they were attempted.
++ */
++export function goOffline(hub: { intercept: Intercept | undefined }) {
++  const onLine = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
++  const answered = hub.intercept;
++  hub.intercept = () => {
++    throw new TypeError("Failed to fetch");
++  };
++  act(() => void window.dispatchEvent(new Event("offline")));
++  if (onlineManager.isOnline()) throw new Error("no mounted page heard the offline event: mount the library before going offline");
++  return () => {
++    onLine.mockReturnValue(true);
++    hub.intercept = answered;
++    act(() => void window.dispatchEvent(new Event("online")));
++  };
++}
++
++/** The query library keeps the connection state for the whole test file; a test that went offline must not leave it so. */
++export function restoreConnection() {
++  onlineManager.setOnline(true);
++}
++
++/** A reply the test releases later. */
++export function deferred() {
++  let release: (response: Response) => void = () => undefined;
++  const promise = new Promise<Response>((resolve) => {
++    release = resolve;
++  });
++  return { promise, release: (response: Response) => release(response) };
++}
++
++/**
++ * Mounts the library with a location the page can change, as the application shell does: the view is
++ * remounted when the project changes, and `navigate` re-renders it with the patched location.
++ */
++export function mountLibrary(
++  principal: HubContextValue["principal"],
++  start: Partial<HubLocation> = {},
++  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
++) {
++  let location: HubLocation = { projectId: "p1", tab: "library", ...start };
++  const navigate = (patch: Partial<HubLocation>) => {
++    location = { ...location, ...patch };
++    act(() => view.rerender(tree()));
++  };
++  const tree = () => (
++    <QueryClientProvider client={client}>
++      <HubContext.Provider
++        value={{
++          projectId: location.projectId,
++          principal,
++          scopeKey: 1,
++          location,
++          navigate,
++          refresh: async () => undefined,
++        }}
++      >
++        <div key={location.projectId}>
++          <SessionLibraryView />
++        </div>
++      </HubContext.Provider>
++    </QueryClientProvider>
++  );
++  const view = render(tree());
++  return { view, client, navigate, location: () => location };
++}
+
+--- apps/hub-web/tests/session-library-transcript.case.tsx
+@@ 1,440 @@
++import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
++import i18n from "../src/i18n";
++import { formatDate } from "../src/i18n/format";
++import { resetClient } from "../src/api/client";
++import { toTranscriptEntries } from "../src/features/session-library/transcript-model";
++import type { SessionLine } from "../../../src/hub/session-sync/contract";
++import {
++  colleague,
++  deferred,
++  failure,
++  fakeHub,
++  goOffline,
++  mountLibrary,
++  owner,
++  reply,
++  restoreConnection,
++  session,
++} from "./session-library-support";
++
++const lines: SessionLine[] = [
++  { role: "system", content: "You are a coding agent.", provenance: "trusted" },
++  { role: "user", content: "Rename the parser module", ts: "2026-12-01T09:00:00.000Z" },
++  {
++    role: "assistant",
++    content: "I will look at the **module** first.",
++    toolCalls: [{ id: "call-1", name: "read_file", arguments: '{"path":"src/parser.ts"}' }],
++  },
++  { role: "tool", content: "export function parse() {}", toolCallId: "call-1", outputWithheld: true },
++  { role: "tool", content: "ENOENT: no such file", toolCallId: "call-2", isError: true },
++  { role: "system", content: "Earlier the user asked for a rename.", kind: "compaction" },
++  { speaker: "nobody", text: "a line from a later client" },
++];
++const open = session("s-open", {
++  title: "Rename the parser",
++  ownerId: colleague.id,
++  ownerLabel: colleague.email,
++  visibility: "project",
++});
++const transcript = () => screen.getByRole("region", { name: "Transcript" });
++const numbered = (count: number, from = 0): SessionLine[] =>
++  Array.from({ length: count }, (_, index) => ({ role: "user", content: "line " + (from + index) }));
++
++beforeEach(async () => {
++  resetClient();
++  localStorage.clear();
++  await act(() => i18n.changeLanguage("en"));
++});
++afterEach(restoreConnection);
++
++describe("stored lines to transcript entries", () => {
++  const entries = toTranscriptEntries(3, lines.map((line, seq) => ({ seq, line })));
++
++  test("every line becomes one entry, in order, with an id that holds its generation and position", () => {
++    expect(entries.map((entry) => entry.id)).toEqual(["g3:0", "g3:1", "g3:2", "g3:3", "g3:4", "g3:5", "g3:6"]);
++    expect(entries.map((entry) => entry.kind)).toEqual([
++      "message",
++      "message",
++      "message",
++      "tool-result",
++      "tool-result",
++      "message",
++      "unknown",
++    ]);
++  });
++
++  test("a message keeps its role, text, time and tool calls", () => {
++    expect(entries[1]).toEqual({
++      kind: "message",
++      id: "g3:1",
++      seq: 1,
++      role: "user",
++      text: "Rename the parser module",
++      ts: "2026-12-01T09:00:00.000Z",
++      compaction: false,
++      outputWithheld: false,
++      toolCalls: [],
++    });
++    expect(entries[2]).toMatchObject({
++      role: "assistant",
++      toolCalls: [{ id: "call-1", name: "read_file", arguments: '{"path":"src/parser.ts"}' }],
++    });
++  });
++
++  test("a tool result carries its error flag and whether its output was withheld", () => {
++    expect(entries[3]).toEqual({
++      kind: "tool-result",
++      id: "g3:3",
++      seq: 3,
++      text: "export function parse() {}",
++      toolCallId: "call-1",
++      isError: false,
++      outputWithheld: true,
++    });
++    expect(entries[4]).toMatchObject({ kind: "tool-result", isError: true, outputWithheld: false });
++  });
++
++  test("a compaction line is a message marked as a summary", () => {
++    expect(entries[5]).toMatchObject({ kind: "message", role: "system", compaction: true });
++  });
++
++  test("a line outside the known shape is kept whole as JSON text, never dropped", () => {
++    expect(entries[6]).toEqual({
++      kind: "unknown",
++      id: "g3:6",
++      seq: 6,
++      json: JSON.stringify({ speaker: "nobody", text: "a line from a later client" }, null, 2),
++    });
++    const odd = toTranscriptEntries(1, [
++      { seq: 0, line: { role: "narrator", content: "unknown role" } },
++      { seq: 1, line: { role: "user", content: 42 } },
++      { seq: 2, line: { role: "assistant", content: "bad calls", toolCalls: "read_file" } },
++      { seq: 3, line: { role: "assistant", content: "bad call", toolCalls: [{ id: "c", name: 7 }] } },
++      { seq: 4, line: {} },
++    ]);
++    expect(odd.map((entry) => entry.kind)).toEqual(["unknown", "unknown", "unknown", "unknown", "unknown"]);
++    expect(odd).toHaveLength(5);
++  });
++
++  test("a tool call without argument text is kept with empty arguments, and an empty input gives no entry", () => {
++    const [entry] = toTranscriptEntries(1, [
++      { seq: 0, line: { role: "assistant", content: "", toolCalls: [{ id: "c", name: "list_files" }] } },
++    ]);
++    expect(entry).toMatchObject({ kind: "message", toolCalls: [{ id: "c", name: "list_files", arguments: "" }] });
++    expect(toTranscriptEntries(1, [])).toEqual([]);
++  });
++});
++
++describe("session library: the transcript of an open session", () => {
++  test("shows the stored history read-only: no composer and no control that changes it", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": lines } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    expect(await screen.findByRole("heading", { level: 1, name: "Rename the parser" })).toBeInTheDocument();
++    expect(await screen.findByText("Rename the parser module")).toBeInTheDocument();
++    expect(screen.getByText(/This is the copy stored on the Hub\. It is read-only\./)).toBeInTheDocument();
++    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
++    expect(document.querySelector("form, textarea, input, select, [contenteditable]")).toBeNull();
++    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["← Back to the session library"]);
++    expect(hub.calls.map((call) => call.method + " " + call.url)).toEqual([
++      "GET /hub/v1/projects/p1/synced-sessions/s-open",
++      "GET /hub/v1/projects/p1/synced-sessions/s-open/archive?fromSeq=0&limit=200",
++    ]);
++    expect(hub.calls.every((call) => call.method === "GET")).toBe(true);
++  });
++
++  test("shows who owns the session, its visibility, origin machine, synced time and git state", async () => {
++    fakeHub({ sessions: [open], lines: { "s-open": lines } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    expect(await screen.findByText("Owner: colleague@example.test")).toBeInTheDocument();
++    expect(screen.getByText("Shared with the project")).toBeInTheDocument();
++    expect(screen.getByText("Machine: work-laptop")).toBeInTheDocument();
++    expect(screen.getByText("Synced " + formatDate(open.syncedAt, "en"))).toBeInTheDocument();
++    expect(screen.getByText("main @ 0123abc")).toBeInTheDocument();
++  });
++
++  test("labels roles, folds tool arguments and tool results, and states withheld output, summaries and unknown lines", async () => {
++    fakeHub({ sessions: [open], lines: { "s-open": lines } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("Rename the parser module");
++    const items = within(transcript()).getAllByRole("listitem");
++    expect(items).toHaveLength(7);
++    expect(within(items[0]!).getByText("System")).toBeInTheDocument();
++    expect(within(items[0]!).getByText("You are a coding agent.")).toBeInTheDocument();
++    expect(within(items[1]!).getByText("User")).toBeInTheDocument();
++
++    expect(within(items[2]!).getByText("Assistant")).toBeInTheDocument();
++    expect(within(items[2]!).getByText("module").tagName).toBe("STRONG");
++    const call = within(items[2]!).getByText("Tool call: read_file");
++    const args = call.closest("details")!;
++    expect(args.open).toBe(false);
++    expect(args.textContent).toContain('{"path":"src/parser.ts"}');
++
++    expect(within(items[3]!).getByText("Tool result")).toBeInTheDocument();
++    const output = within(items[3]!).getByText("export function parse() {}").closest("details")!;
++    expect(output.open).toBe(false);
++    expect(within(items[3]!).getByText("The full output stayed on the origin machine.")).toBeInTheDocument();
++    expect(output).not.toContainElement(within(items[3]!).getByText("The full output stayed on the origin machine."));
++    expect(within(items[2]!).queryByText("The full output stayed on the origin machine.")).not.toBeInTheDocument();
++
++    expect(within(items[4]!).getByText("Tool error")).toBeInTheDocument();
++    expect(within(items[4]!).queryByText("The full output stayed on the origin machine.")).not.toBeInTheDocument();
++
++    expect(within(items[5]!).getByText("Summary of earlier history")).toBeInTheDocument();
++    expect(within(items[5]!).getByText("Earlier the user asked for a rename.")).toBeInTheDocument();
++
++    const unknown = within(items[6]!).getByText("Line of unknown shape").closest("details")!;
++    expect(unknown.open).toBe(false);
++    expect(unknown.textContent).toContain('"speaker": "nobody"');
++    expect(unknown.textContent).toContain("a line from a later client");
++  });
++
++  test("a link in stored text that is not http or https is not a link on the page", async () => {
++    fakeHub({
++      sessions: [open],
++      lines: { "s-open": [{ role: "assistant", content: "[run](javascript:alert(1)) and [docs](https://docs.example.test/a)" }] },
++    });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    const safe = await screen.findByRole("link", { name: "docs" });
++    expect(safe).toHaveAttribute("href", "https://docs.example.test/a");
++    expect(safe).toHaveAttribute("rel", "noopener noreferrer");
++    expect(screen.queryByRole("link", { name: "run" })).not.toBeInTheDocument();
++    expect(screen.getByText("run")).toBeInTheDocument();
++  });
++
++  test("further archive pages load on request from the next sequence number and are appended", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(450) } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("line 199");
++    expect(screen.queryByText("line 200")).not.toBeInTheDocument();
++    const gate = deferred();
++    hub.intercept = (call) => (call.url.includes("fromSeq=200") ? gate.promise : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    expect(await screen.findByRole("button", { name: "Loading…" })).toBeDisabled();
++    expect(screen.getByText("line 0")).toBeInTheDocument();
++    hub.intercept = undefined;
++    await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
++    await screen.findByText("line 399");
++    expect(screen.getByText("line 0")).toBeInTheDocument();
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    await screen.findByText("line 449");
++    expect(within(transcript()).getAllByRole("listitem")).toHaveLength(450);
++    expect(screen.queryByRole("button", { name: "Show more lines" })).not.toBeInTheDocument();
++    expect(hub.calls.filter((call) => call.url.includes("/archive")).map((call) => call.url.split("?")[1])).toEqual([
++      "fromSeq=0&limit=200",
++      "fromSeq=200&limit=200",
++      "fromSeq=400&limit=200",
++    ]);
++  });
++
++  test("a failed archive page keeps the lines already shown, and retry asks the same sequence number", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(250) } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("line 199");
++    hub.intercept = (call) => (call.url.includes("fromSeq=200") ? failure("internal-error", 500) : undefined);
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    const error = await screen.findByText(/More of the transcript could not be loaded\..*\(internal-error\)/);
++    expect(screen.getByText("line 0")).toBeInTheDocument();
++    expect(within(transcript()).getAllByRole("listitem")).toHaveLength(200);
++    const control = screen.getByRole("button", { name: "Show more lines" });
++    expect(error.parentElement).toContainElement(control);
++    hub.intercept = undefined;
++    fireEvent.click(control);
++    await screen.findByText("line 249");
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++    expect(hub.calls.filter((call) => call.url.includes("fromSeq=200")).length).toBe(2);
++    expect(hub.count("GET", /synced-sessions\/s-open$/)).toBe(1);
++  });
++
++  test("offline, a further archive page fails beside its control with the lines kept; again while still offline, and loads once online", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(250) } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("line 199");
++    const backOnline = goOffline(hub);
++    const pageReads = () => hub.calls.filter((call) => call.url.includes("fromSeq=200")).length;
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    expect(await screen.findByText(/More of the transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(within(transcript()).getAllByRole("listitem")).toHaveLength(200);
++    expect(pageReads()).toBe(1);
++
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    await waitFor(() => expect(pageReads()).toBe(2));
++    await waitFor(() => expect(screen.getByRole("button", { name: "Show more lines" })).toBeEnabled());
++    expect(screen.getByText(/More of the transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++
++    backOnline();
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    await screen.findByText("line 249");
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++    expect(screen.getByText("line 0")).toBeInTheDocument();
++  });
++
++  test("offline, the first archive page of a session that is already read shows the connection error with Retry", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(2) } });
++    const page = mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("line 1");
++    const backOnline = goOffline(hub);
++    // The transcript's own reload drops the loaded pages and reads from the first line again.
++    await act(() => page.client.resetQueries({ queryKey: [1, "synced-session-archive", "p1", "s-open"] }));
++    expect(await screen.findByText(/The transcript could not be loaded\..*\(network-error\)/)).toBeInTheDocument();
++    expect(screen.queryByText("line 1")).not.toBeInTheDocument();
++    backOnline();
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    expect(await screen.findByText("line 1")).toBeInTheDocument();
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++  });
++
++  test("a failed first archive page shows the cause under the session and retries", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(2) } });
++    hub.intercept = (call) => (call.url.includes("/archive") ? failure("hub-busy", 503) : undefined);
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    expect(await screen.findByText(/The transcript could not be loaded\..*\(hub-busy\)/)).toBeInTheDocument();
++    expect(screen.getByRole("heading", { level: 1, name: "Rename the parser" })).toBeInTheDocument();
++    hub.intercept = undefined;
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    expect(await screen.findByText("line 1")).toBeInTheDocument();
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++  });
++
++  test("an archive failure leaves the owner's controls usable", async () => {
++    const mine = session("s-mine", { title: "Mine" });
++    const hub = fakeHub({ sessions: [mine] });
++    hub.intercept = (call) => (call.url.includes("/archive") ? failure("internal-error", 500) : undefined);
++    mountLibrary(owner, { syncedSessionId: "s-mine" });
++    await screen.findByText(/The transcript could not be loaded/);
++    const group = screen.getByRole("group", { name: "Who can read this session" });
++    fireEvent.click(within(group).getByRole("button", { name: "Project" }));
++    fireEvent.click(screen.getByRole("button", { name: "Share with the project" }));
++    await waitFor(() => expect(within(group).getByRole("button", { name: "Project" })).toHaveAttribute("aria-pressed", "true"));
++    expect(screen.getByRole("button", { name: "Delete from the Hub" })).toBeEnabled();
++  });
++
++  test("an empty archive says the Hub holds no lines yet, and an unfinished upload is announced", async () => {
++    fakeHub({ sessions: [session("s-open", { title: "Rename the parser", uploadComplete: false })] });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    expect(await screen.findByText("The Hub holds no lines of this session yet.")).toBeInTheDocument();
++    expect(screen.getByText(/The upload of this session is still in progress/)).toBeInTheDocument();
++  });
++
++  test("a finished upload carries no upload notice", async () => {
++    fakeHub({ sessions: [open], lines: { "s-open": numbered(1) } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("line 0");
++    expect(screen.queryByText(/still in progress/)).not.toBeInTheDocument();
++  });
++
++  test("a later page of another generation is not mixed in: the page offers to reload the transcript", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(250) } });
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    await screen.findByText("line 199");
++    hub.sessions = [{ ...open, generation: 2 }];
++    hub.lines["s-open"] = numbered(260, 1000);
++    fireEvent.click(screen.getByRole("button", { name: "Show more lines" }));
++    expect(await screen.findByText(/uploaded again while you were reading/)).toBeInTheDocument();
++    expect(screen.queryByText("line 1200")).not.toBeInTheDocument();
++    expect(screen.getByText("line 0")).toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: "Show more lines" })).not.toBeInTheDocument();
++    fireEvent.click(screen.getByRole("button", { name: "Reload the transcript" }));
++    expect(await screen.findByText("line 1000")).toBeInTheDocument();
++    expect(screen.queryByText("line 0")).not.toBeInTheDocument();
++    expect(screen.queryByText(/uploaded again while you were reading/)).not.toBeInTheDocument();
++  });
++});
++
++describe("session library: a session that cannot be shown", () => {
++  test("a session that is missing or not shared says so and retry re-fetches", async () => {
++    const hub = fakeHub({ sessions: [] });
++    mountLibrary(colleague, { syncedSessionId: "s-gone" });
++    expect(await screen.findByText(/This session was not found or is not shared with you\./)).toBeInTheDocument();
++    expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Delete|Only me/ })).not.toBeInTheDocument();
++    expect(hub.count("GET", /archive/)).toBe(0);
++    hub.sessions = [session("s-gone", { title: "Shared after all", visibility: "project" })];
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    expect(await screen.findByRole("heading", { level: 1, name: "Shared after all" })).toBeInTheDocument();
++    expect(screen.queryByText(/not found or is not shared/)).not.toBeInTheDocument();
++  });
++
++  for (const [deletedBy, text] of [
++    ["owner", /^You deleted this session from the Hub on /],
++    ["retention", /^The Hub's retention rule deleted this session on /],
++  ] as const)
++    test(`a session deleted by ${deletedBy}, opened by its owner, shows when and by whom, with no control and no transcript`, async () => {
++      const deletedAt = "2026-12-04T16:20:00.000Z";
++      const hub = fakeHub({
++        tombstones: [{ id: "s-dead", projectId: "p1", ownerId: owner.id, deleted: true, deletedAt, deletedBy }],
++      });
++      mountLibrary(owner, { syncedSessionId: "s-dead" });
++      const notice = await screen.findByText(text);
++      expect(notice.textContent).toContain(formatDate(deletedAt, "en"));
++      expect(hub.count("GET", /s-dead$/)).toBe(1);
++      expect(screen.getByText(/The session on your machine is not affected\./)).toBeInTheDocument();
++      expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
++      expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
++      expect(screen.queryByRole("region", { name: "Transcript" })).not.toBeInTheDocument();
++      expect(hub.count("GET", /archive/)).toBe(0);
++      expect(screen.getByRole("button", { name: "Back to the session library" })).toBeInTheDocument();
++    });
++
++  for (const [name, extra] of [
++    ["no tombstone", {}],
++    ["a tombstone of the wrong shape", { tombstone: { id: "s-dead", deleted: false, deletedAt: 5 } }],
++  ] as const)
++    test(`a deleted session whose reply carries ${name} still says it was deleted, from one request`, async () => {
++      const hub = fakeHub({});
++      hub.intercept = () => failure("session-deleted", 410, extra);
++      mountLibrary(owner, { syncedSessionId: "s-dead" });
++      expect(await screen.findByText("This session was deleted from the Hub.")).toBeInTheDocument();
++      expect(hub.count("GET", /s-dead$/)).toBe(1);
++      expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
++    });
++
++  test("a deleted session whose tombstone cannot be read still says it was deleted", async () => {
++    const hub = fakeHub({});
++    hub.intercept = () => failure("session-deleted", 410);
++    mountLibrary(owner, { syncedSessionId: "s-dead" });
++    expect(await screen.findByText("This session was deleted from the Hub.")).toBeInTheDocument();
++    expect(screen.queryByRole("button", { name: /Delete|Retry/ })).not.toBeInTheDocument();
++  });
++
++  test("a failed first load of a session names the cause and retry re-fetches", async () => {
++    const hub = fakeHub({ sessions: [open], lines: { "s-open": numbered(1) } });
++    hub.intercept = () => failure("internal-error", 500);
++    mountLibrary(owner, { syncedSessionId: "s-open" });
++    expect(await screen.findByText(/The session could not be loaded\..*\(internal-error\)/)).toBeInTheDocument();
++    expect(screen.queryByRole("group", { name: "Who can read this session" })).not.toBeInTheDocument();
++    const gate = deferred();
++    hub.intercept = () => gate.promise;
++    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
++    await waitFor(() => expect(hub.count("GET", /s-open$/)).toBe(2));
++    expect(screen.getByText(/The session could not be loaded\..*\(internal-error\)/)).toBeInTheDocument();
++    hub.intercept = undefined;
++    await act(async () => gate.release(hub.answer(hub.calls.at(-1)!)));
++    expect(await screen.findByText("line 0")).toBeInTheDocument();
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++  });
++
++  test("choosing another session drops the reply and the error of the one left behind", async () => {
++    const slow = session("s-slow", { title: "Slow session", visibility: "project" });
++    const hub = fakeHub({ sessions: [slow, open], lines: { "s-open": numbered(1), "s-slow": [{ role: "user", content: "slow line" }] } });
++    const gate = deferred();
++    hub.intercept = (call) => (/s-slow$/.test(call.url) ? gate.promise : undefined);
++    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
++    const page = mountLibrary(owner, { syncedSessionId: "s-slow" });
++    await waitFor(() => expect(hub.count("GET", /s-slow$/)).toBe(1));
++    page.navigate({ syncedSessionId: "s-open" });
++    await screen.findByText("line 0");
++    await act(async () => gate.release(reply({ session: slow })));
++    expect(screen.getByRole("heading", { level: 1, name: "Rename the parser" })).toBeInTheDocument();
++    expect(screen.queryByText("Slow session")).not.toBeInTheDocument();
++    expect(screen.queryByText("slow line")).not.toBeInTheDocument();
++    expect(errors).not.toHaveBeenCalled();
++
++    hub.intercept = (call) => (/s-slow/.test(call.url) ? failure("internal-error", 500) : undefined);
++    page.navigate({ syncedSessionId: "s-slow" });
++    await screen.findByText(/The session could not be loaded/);
++    page.navigate({ syncedSessionId: "s-open" });
++    expect(await screen.findByText("line 0")).toBeInTheDocument();
++    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
++  });
++});

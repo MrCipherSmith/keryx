@@ -1,0 +1,100 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "slices": [
+    { "id": "slice-04", "coverage": "src/lib/hub-machine/live-shell-share.ts and src/tui/* hunks read in full; output/hub-remote-sessions/native-command-coverage.json is a list of sha256/receipt digest pins, scanned for non-digest lines (none), not reviewed line by line" }
+  ],
+  "summary": "Wave 4 (transport and terminal). The terminal's behaviour is unchanged: the extracted `hubApprovalAnswerable` and `hubApprovalKindEligible` are the old inline expressions term for term (the rule refs are set by the same import that creates the first share, so they cannot be undefined while a share exists), the notices are the same strings, the default title and poll intervals are the same values. The new state machine is correct on the paths the plan's matrix names (connecting -> shared/lost, lost -> shared, any -> off on close or 401/403/404/410, no state after off). One path leaves the state stale: a poll that fails after the host's session id changed neither reports nor closes, which the desktop host now relies on for lease loss.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/lib/hub-machine/live-shell-share.ts",
+      "line": null,
+      "quote": "if (!this.active) return;\n      this.#connected = false;\n      this.#setState(\"lost\");",
+      "problem": "In `start()`, when the poll rejects (network error, timeout, any non-2xx other than a handled 401/403/404/410, and those four too once `this.active` is false) while `this.active` is already false because `host.sessionId()` changed, the `catch` returns before `#setState`, and the `finally` returns before scheduling the next timer. Nothing calls `close()`: `#active` stays true, the state stays `shared` or `lost`, no DELETE is sent and `onState(\"off\")` never fires. Only the success path of `#poll` and the next `start()` call close an inactive share, and there is no next `start()`. The desktop host signals lease loss exactly this way (`sessionId: () => (owned() ? sessionId : \"\")`, with the comment that the transport retires it at the next poll).",
+      "impact": "Trigger: a shared desktop session loses its lease (another keryx instance takes the session over) while the Hub request in flight fails; with a Hub that times out, a request is in flight about 4 s of every 5.5 s. Outcome: the entry stays in `AcpHubShares.#entries`, the client is never told `off` and keeps showing `shared` or `lost` for a session that is no longer shared, `/remote-control hub on` and `hub status` answer `on`/`Connecting…` instead of the lease-lost sentence, and nothing recovers until `hub off` or a session release. This contradicts the plan's matrix cell `lost x lease lost -> off` and the plan's 'closed on lease loss'. In the terminal the same stall predates this change and is not observable there (`hubShare.active` is false, so status reads off and a new `hub on` is accepted), which is why it is the new observer that makes it a defect.",
+      "suggested_fix": "Close an inactive share on the failure path as the success path does: in the `catch` and in the `finally` of `start()`, replace the bare `if (!this.active) return;` with `if (!this.active) { if (this.#active) void this.close(); return; }` (the `#active` test keeps an explicit `close()` from re-entering; `close()` is idempotent anyway). Add a transport test: host session id changes while the server answers 503, expect `onState` to end in `off` and one DELETE. Terminal behaviour stays the same apart from the DELETE it should already send.",
+      "evidence": "src/lib/hub-machine/live-shell-share.ts:262-282 (`start()`: catch at :266, finally at :274), :346-349 (the only close of an inactive share inside `#poll`, success path), :334 (`&& this.active` guard sends an inactive 4xx to the catch); src/acp/hub-share.ts `#host` `sessionId`/`onState` (entry deleted only on `off`) and `on()` (`#entries.has` short-circuits to `status`); src/acp/server.ts has no other close on lease loss (hubShares is used at on/off/status, resend, present, teardownSession, closeAll). The existing 'lease loss' test in src/acp/hub-share.test.ts covers only a Hub that answers 200. Not executed (exec_budget_s: 0); derived by reading. Both `if (!this.active) return;` lines are unchanged context in the slice: the transport shape is pre-existing, the dependence on it is new.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "live-share-inactive-failed-poll-never-closes",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/lib/hub-machine/live-shell-share.ts:266 (catch of start(): returns without close)",
+          "src/lib/hub-machine/live-shell-share.ts:274 (finally of start(): returns without rescheduling or close)",
+          "src/lib/hub-machine/live-shell-share.ts:264 (start(): inactive -> close, correct)",
+          "src/lib/hub-machine/live-shell-share.ts:346 (#poll success path: inactive -> close, correct)",
+          "src/acp/hub-share.ts #host.sessionId (consumer that relies on the retire, affected)",
+          "src/tui/tui-shell.ts LiveShellShare.open host (consumer, same stall, not observable)"
+        ],
+        "enumeration_method": "keryx ctx rg -F 'if (!this.active)' over src/lib/hub-machine/live-shell-share.ts (four inactive checks: two close, two return), then keryx ctx rg for `LiveShellShare.open` callers (src/acp/hub-share.ts, src/tui/tui-shell.ts)."
+      }
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p6a-desktop-share-38935a`
+- Merge-base: `b3842000058d480b5498c8f73312d3456941d05e`, head `284766ac7fd1774a981595418f7df3efc566cb85`
+- Scope mode: diff, `slices/slice-04.diff`; `src/lib/hub-machine/live-shell-share.ts` read whole at the head, `src/tui/tui-shell.ts` by range, `src/commands/shell-approval.ts` for the floors
+- Spec compliance gate: ran against AC7 and the plan's state x event matrix
+- Not run: no tests or commands beyond read-only search (exec_budget_s: 0)
+
+### Summary
+The refactor is behaviour-preserving for the terminal. The observable state added to the transport misses one transition, an inactive share whose poll fails, and the desktop host depends on that transition for lease loss.
+
+### Stats
+- blocker: 0 | major: 1 | minor: 0 | info: 0
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+None detected.
+
+### Async & Concurrency
+- [F-001] major: a share that became inactive during a failing poll is never closed, so the state never reaches `off`.
+
+### Error Handling
+None detected.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+None detected.
+
+### Traced and found correct
+- Terminal eligibility before and after: patch `!destructive && !credentials && !publishLease`; shell adds `!sacReviewConfirmation && hcLaunch === undefined && foreignRoot === undefined`; summary rule (alwaysAsk, untrustedOrigin, non-empty, byte limit, no control/format characters, no secret, redaction is identity) is the same expression. All flags are booleans produced by `evaluateShellApproval`, so `=== true` and `!x` agree.
+- `#setState` fires once per change, swallows a throwing observer, and cannot fire after `off` (both the success path and the catch test `active` first; `close()` is idempotent through `#closing`).
+- `Math.min(streamPollMs, this.#pollMs)` equals `streamPollMs` at the default interval; `#title()` falls back to the old literal; `configDir` defaults to `keryxConfigDir()`.
+
+### Suggested Patches
+```diff
+     this.#inFlight = this.#poll().catch((cause: unknown) => {
+-      if (!this.active) return;
++      if (!this.active) { if (this.#active) void this.close(); return; }
+       this.#connected = false;
+       this.#setState("lost");
+```
+```diff
+       this.#inFlight = undefined;
+-      if (!this.active) return;
++      if (!this.active) { if (this.#active) void this.close(); return; }
+       const streaming = this.#supportsStream && this.host.turnId() !== undefined && this.host.preview?.();
+```
+Note for the patch: `close()` awaits `#inFlight` in `#detach`; calling it from the `catch` is safe because the awaited promise is the one whose handlers are running and it settles when they return, but calling it only from the `finally` (after `#inFlight = undefined`) is the simpler single site.

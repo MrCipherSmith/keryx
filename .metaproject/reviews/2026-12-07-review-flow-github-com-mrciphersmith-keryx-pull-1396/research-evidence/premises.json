@@ -1,0 +1,486 @@
+[
+  {
+    "judge": "review-premise",
+    "model": "claude-opus-5-5",
+    "premises": [
+      {
+        "finding_id": "F-001",
+        "verdict": "upheld",
+        "reasoning": "src/lib/group-subcommands.ts:289-290 lists no `sync` and the range does not touch that file; a documented command the router refuses is a defect, and the base specification (section 7, AC-27) requires the command. No signal of intent."
+      },
+      {
+        "finding_id": "F-002",
+        "verdict": "upheld",
+        "reasoning": "A label that reads Synced while unsent turns exist contradicts what the guide says the label shows. The only texts describing the label are added by the range itself, so nothing prior makes the stale state a choice."
+      },
+      {
+        "finding_id": "F-003",
+        "verdict": "upheld",
+        "reasoning": "Every hub command keys the binding by the current directory (src/hub/client-command.ts:102), so the lookup itself is the existing design; the defect is that the new sender reads the checkout root, and the command answers `off` where sync runs. The note that says a subdirectory connection is not found (specification 7.1) is added by the range and cannot ratify it."
+      },
+      {
+        "finding_id": "F-004",
+        "verdict": "upheld",
+        "reasoning": "The unlocked save predates the range (blame 5e6e33e7f), but what it can lose changed: the range puts a privacy setting into the object the older writers rewrite from a stale copy. No lock, comment or rule says the mode may be reverted."
+      },
+      {
+        "finding_id": "F-005",
+        "verdict": "upheld",
+        "reasoning": "The base specification 5.2 step 1 says the client records the session at exit and returns; the 3 second wait is stated only in section 7.1 and in tests the range adds. An abandoned attempt that writes no backoff, so every later exit waits again, has no stated reason."
+      },
+      {
+        "finding_id": "F-006",
+        "verdict": "upheld",
+        "reasoning": "A notice spent on no listener leaves the open session's problem unreported; the agent-server sibling (`resend`) reads the current state on load, so the fix makes the shells consistent with it. The guide wording that could narrow the promise is added by the range."
+      },
+      {
+        "finding_id": "F-007",
+        "verdict": "upheld",
+        "reasoning": "Same site and premise as F-004: the pre-existing stale write-back now carries the session sync mode. No intent signal; re-read-and-patch is the accepted remedy for a lost update."
+      },
+      {
+        "finding_id": "F-008",
+        "verdict": "upheld",
+        "reasoning": "The only signal of intent is the outbox header's single-writer statement, added by the range and contradicted by its own process model (one sender per process plus the command). The base specification 3.2 makes the outbox per installation, so several processes sharing it is the designed case."
+      },
+      {
+        "finding_id": "F-009",
+        "verdict": "upheld",
+        "reasoning": "The command writes the mode under the current directory and the sender reads the checkout root; the two keys disagree and the chosen mode silently has no effect. The suggested fixes keep the hub commands consistent with one another."
+      },
+      {
+        "finding_id": "F-010",
+        "verdict": "upheld",
+        "reasoning": "Same premise as F-006 from another reviewer: a change-only feed with process-wide dedupe and no read at session open. The doc comment of the subscription and the agent-server sibling both state the wider intent."
+      },
+      {
+        "finding_id": "F-011",
+        "verdict": "upheld",
+        "reasoning": "Re-folding the whole prefix digest per step on the interactive process's main thread has no stated reason, and folding forward from the acknowledged digest is the ordinary incremental form. Severity is the reviewer's reasoned estimate and is not re-graded here."
+      },
+      {
+        "finding_id": "F-012",
+        "verdict": "upheld",
+        "reasoning": "The base specification 3.2 and 5.2 make the outbox per installation and have one background sender take it, so draining other checkouts is intended; nothing there allows sending a token to a Hub other than the one whose checkout the process runs in. A security exposure, upheld as reported."
+      },
+      {
+        "finding_id": "F-013",
+        "verdict": "upheld",
+        "reasoning": "Base specification section 4 and AC-28 say unattended sessions never sync in any mode. No production code writes the summary's `runMode` (only the type and parser in src/session/store.ts:54, 382), so the send-time guard reads a marker nobody sets."
+      },
+      {
+        "finding_id": "F-014",
+        "verdict": "upheld",
+        "reasoning": "The separate client implementation predates the range (876a2cb31), but the stated reason for keeping it ('does not import the Hub') and the protocol.md note are added by the range, and sibling modules in the same directory do import the contract. The finding's second fix (state the real reason, keep the vectors) stands either way."
+      },
+      {
+        "finding_id": "F-015",
+        "verdict": "upheld",
+        "reasoning": "A fourth copy of the default variable name and name pattern is a DRY defect; the three older copies are debt, not a reason, and no comment says the copies are meant to stay apart."
+      },
+      {
+        "finding_id": "F-016",
+        "verdict": "upheld",
+        "reasoning": "A test that calls the observer by hand where production never does cannot fail on the behaviour its name claims. No convention in the repository argues for that shape."
+      },
+      {
+        "finding_id": "F-017",
+        "verdict": "upheld",
+        "reasoning": "The readline `finally` in the same file closes MCP first and flushes last, so the suggested order makes the two exits consistent. The test that pins the order is added by the range and does not record the cleanup."
+      },
+      {
+        "finding_id": "F-018",
+        "verdict": "upheld",
+        "reasoning": "Base specification section 4 limits sync to interactive sessions and 5.2 step 1 says the exit returns; a `--print` run or a fall-through start that waits on the network has no prior signal behind it, and the start-site comment claims the opposite."
+      },
+      {
+        "finding_id": "F-019",
+        "verdict": "upheld",
+        "reasoning": "The base specification 5.2 step 5 asks for the state in the session list, not for a blank ten-column field in checkouts that never sync. The suggested fix still meets the specification."
+      },
+      {
+        "finding_id": "F-020",
+        "verdict": "upheld",
+        "reasoning": "Two declarations of one deadline, both added by the range, in a file that already imports from the other. No reason given for the copy."
+      },
+      {
+        "finding_id": "F-021",
+        "verdict": "upheld",
+        "reasoning": "The test's name claims the standalone client's rewrite and it runs a copy of the expressions instead. Nothing marks the copy as deliberate."
+      },
+      {
+        "finding_id": "F-022",
+        "verdict": "upheld",
+        "reasoning": "The copies are all new in the range and tied by nothing; the contract module both sides already import is the natural home. No signal that the bounds were meant to be restated."
+      },
+      {
+        "finding_id": "F-023",
+        "verdict": "upheld",
+        "reasoning": "The four comments are at the quoted sites (outbox.ts:23, :35; shell.ts:4145; uploader.ts:27) and each states something the code does not do; a comment that misdescribes a retry rule or a writer set is a defect by any clean-code reading."
+      },
+      {
+        "finding_id": "F-024",
+        "verdict": "upheld",
+        "reasoning": "Same premise as F-019 from the same reviewer: the column costs every non-syncing user ten title columns. No intent signal outside the range."
+      },
+      {
+        "finding_id": "F-025",
+        "verdict": "upheld",
+        "reasoning": "A sibling title-bar label uses the same span-with-title shape (apps/desktop/src/session/HubShareControl.tsx:37), but its tooltip is a static description; here the tooltip is the only place the reason and the remedy of a problem state appear. Content reachable only on pointer hover is against WCAG 2.1 SC 2.1.1 and 1.4.13."
+      },
+      {
+        "finding_id": "F-026",
+        "verdict": "upheld",
+        "reasoning": "The tooltip shows terminal wording with literal backticks and repeats the label's state. No signal that the shared wording was chosen for the GUI; the finding itself offers accepting it as one outcome, which is the fixer's or the owner's call, not grounds to hold."
+      },
+      {
+        "finding_id": "F-027",
+        "verdict": "challenged",
+        "intent_signals": [
+          {
+            "ref": "apps/desktop/src/session/Composer.dom.test.tsx:147",
+            "says": "an older test pins a whole stylesheet rule, spacing included: `@container composer (max-width: \\d+px) { .composer-hint { display: none; } }`"
+          },
+          {
+            "ref": "apps/desktop/src/session/terminalRunCard.dom.test.tsx:346",
+            "says": "older test asserts on stylesheet text: `.run-card {`, then the tokens inside the rule (`var(--border)`, `color: var(--fg-muted)`) and no hex colour"
+          },
+          {
+            "ref": "apps/desktop/src/reviews/model.test.ts:52",
+            "says": "older test pins the declarations of `.review-workspace-block` (display, flex-direction, gap token) in the stylesheet"
+          }
+        ],
+        "reasoning": "Asserting on the stylesheet's text, including which tokens a rule uses, is an established test shape in the desktop app (eight test files, all older than this range). The new test follows it; its two assertions are stricter in spacing than most siblings but not than Composer's. Dropping it, or checking only class names, would make this site differ from its siblings.",
+        "question": "The desktop app's tests pin stylesheet rules as text in eight older files. Keep the new sync-label test in that shape, or loosen it?",
+        "options": [
+          "dismiss — keep the test, it follows the app's stylesheet tests",
+          "uphold — loosen it to class names or a token regex"
+        ]
+      },
+      {
+        "finding_id": "F-028",
+        "verdict": "upheld",
+        "reasoning": "The three `expect(...).rejects` at sessions.sync.test.ts:179 and shell-session-sync.test.ts:92, :128 are not awaited; Bun's and Jest's own documentation require awaiting or returning a `.rejects` assertion. Whether Bun waits for it anyway was not run and stays the verifier's question."
+      },
+      {
+        "finding_id": "F-029",
+        "verdict": "upheld",
+        "reasoning": "A narrower statement of F-004 and F-007 at the new writer. No lock exists for the other writers to share (saveBinding, connector.ts:174-180, takes none), so of the finding's two fixes only the note or a shared re-read applies; the premise itself stands."
+      },
+      {
+        "finding_id": "F-030",
+        "verdict": "upheld",
+        "reasoning": "The base specification section 7 asks for a per-session result, which a stop after a Hub-wide refusal still gives (the rest reported as not attempted). Nothing says each queued session must be attempted and counted against a Hub that already refused."
+      },
+      {
+        "finding_id": "F-031",
+        "verdict": "upheld",
+        "reasoning": "The order is pinned on purpose, but by a test the range adds, which cannot ratify the range. The base specification 5.2 step 1 says the exit records and returns; holding the lease, the job sweep and MCP close behind a network wait has no prior reason."
+      },
+      {
+        "finding_id": "F-032",
+        "verdict": "challenged",
+        "intent_signals": [
+          {
+            "ref": "5e6e33e7f",
+            "says": "saveBinding and its write order (trusted copy, then the `.metaproject/hub.json` copy) predate the range; `git blame -L 174,180 src/hub/connector.ts` shows no line of it changed here"
+          },
+          {
+            "ref": "src/hub/connector.ts:121",
+            "says": "binding() reads only the trusted copy; status() at :126 does too"
+          },
+          {
+            "ref": "src/hub/connector.ts:578",
+            "says": "the only other mentions of `.metaproject/hub.json` in src skip it in a file list and a git-status filter; no code reads it back as a binding"
+          }
+        ],
+        "reasoning": "The trusted copy is the only one any code reads, and it is already written first, so after an interrupted save the authoritative copy is the newer one. The finding names no trigger or outcome, and its second fix (mirror first) would make the authoritative copy the older one after a crash. The code is not changed by this range.",
+        "question": "The checkout's `.metaproject/hub.json` is a mirror no code reads; the trusted copy is written first. Leave the two writes as they are, or act on this?",
+        "options": [
+          "dismiss — the trusted copy is authoritative and already written first",
+          "uphold — add a comment naming the trusted copy authoritative"
+        ]
+      },
+      {
+        "finding_id": "F-033",
+        "verdict": "upheld",
+        "reasoning": "Another process holding the lock means the session is being sent, not that an attempt failed; counting it toward `failing` and a 15 minute delay reports a problem that does not exist. The note listing it under `retrying` (specification 7.1) is added by the range and does not cover the attempt count."
+      }
+    ]
+  },
+  {
+    "judge": "review-premise",
+    "model": "claude-opus-5-5",
+    "premises": [
+      {
+        "finding_id": "F-034",
+        "verdict": "upheld",
+        "reasoning": "withTransportRetry (uploader.ts:166-174) resends at once and the drain has no per-Hub failure memory; no comment, spec line or sibling marks the zero delay as chosen. Pausing between resends is ordinary retry practice."
+      },
+      {
+        "finding_id": "F-035",
+        "verdict": "owner-decision",
+        "intent_signals": [
+          {
+            "ref": "docs/requirements/hub-session-sync/specification.md:144",
+            "says": "base requirement (d965db711, before this range): after a bounded number of attempts the session is marked sync failing with the last error; \"the outbox entry stays\""
+          }
+        ],
+        "reasoning": "The fact stands: an entry for a removed or unreadable session is kept and retried at the capped interval for ever. But the owner's specification, written before this change, says a failing entry stays; dropping it for a missing directory or by age changes that rule, which is a product choice. The double outbox listing per drain is a separate small cost inside the same finding.",
+        "question": "The specification says a failing outbox entry stays. Should an entry whose session directory is gone (or that has failed for N days) be dropped instead?",
+        "options": [
+          "dismiss — keep every failing entry, as specification 5.2 says",
+          "uphold — drop the entry when the session directory no longer exists, keep the rest",
+          "uphold — drop on a missing directory and also cap the age of a failing entry"
+        ]
+      },
+      {
+        "finding_id": "F-036",
+        "verdict": "upheld",
+        "reasoning": "Specification 5.2 requires comparing the acknowledged prefix digest, not recomputing it from line 0 on every step and request; nothing at the site marks the repeated work as chosen. The suggested cache keeps the check."
+      },
+      {
+        "finding_id": "F-037",
+        "verdict": "upheld",
+        "reasoning": "T10.json line 9 asks for a retrying line and line 69 says the shells print none; both lines come from this range, so neither ratifies the other. A planning-record note, as the reviewer reports it."
+      },
+      {
+        "finding_id": "F-038",
+        "verdict": "upheld",
+        "reasoning": "The write side caps the delay, the read side trusts a stored absolute time; no comment or spec line accepts an unbounded wait after a clock change."
+      },
+      {
+        "finding_id": "F-039",
+        "verdict": "upheld",
+        "reasoning": "The doc comment promises never to throw while recordOutcome runs outside the guard; a stated contract the code does not keep, with no signal that the gap is intended."
+      },
+      {
+        "finding_id": "F-040",
+        "verdict": "upheld",
+        "reasoning": "The comment says a failing entry stops retrying; the code (sender.ts:281) and specification 7.1 retry it at the capped interval. A wrong comment, nothing argues for it."
+      },
+      {
+        "finding_id": "F-041",
+        "verdict": "upheld",
+        "reasoning": "A tail copy per call where an index loop does the same; no reason given at the site for the slice."
+      },
+      {
+        "finding_id": "F-042",
+        "verdict": "upheld",
+        "reasoning": "The digest check is required by specification 5.2, but nothing requires redoing the whole serialization when the files did not change; the finding asks for an early exit, not for dropping the check."
+      },
+      {
+        "finding_id": "F-043",
+        "verdict": "upheld",
+        "reasoning": "The only signals that the table is scoped to specification section 11 (the flow criteria file, the PR body heading) come from this change itself, so they do not settle it; five frozen criteria have no row."
+      },
+      {
+        "finding_id": "F-044",
+        "verdict": "owner-decision",
+        "intent_signals": [
+          {
+            "ref": ".metaproject/flows/475-2026-10-25-review-engine-speedup-r3/flow.json",
+            "says": "an earlier committed flow record carries the same GitHub noreply address in its AC confirmations (20 occurrences); 240 committed flow files do"
+          },
+          {
+            "ref": ".metaproject/flows/308-2026-09-25-keryx-review-conform-check-a-pr-a-review/flow.json",
+            "says": "same address, 49 occurrences, written by the flow CLI on confirm and sign"
+          },
+          {
+            "ref": ".metaproject/rules/process/agent-conduct.mdc:56",
+            "says": "no personal data (names, emails, phone numbers of real people) in commits"
+          }
+        ],
+        "practice_sources": [
+          {
+            "name": "GitHub Docs — Setting your commit email address",
+            "says": "the users.noreply.github.com address exists to keep the personal address private; it already appears in the public commit metadata of the repository"
+          }
+        ],
+        "reasoning": "The flow CLI writes the checkout's git user.email into every confirmation, and every earlier flow in the repository carries the same noreply alias. The conduct rule forbids e-mail addresses of real people; whether a GitHub privacy alias, already public in each commit, counts is the owner's reading of his own rule, and changing it for one flow would differ from 240 sibling files.",
+        "question": "Flow 531's record holds the GitHub noreply address 36 times, as every earlier flow record does. Is that acceptable in this public repository?",
+        "options": [
+          "dismiss — a noreply alias is not personal data; keep it as in the other flows",
+          "uphold — rewrite this flow's record with --signed-by and no address",
+          "dismiss here — and change the flow CLI in a separate task so that no record stores an address"
+        ]
+      },
+      {
+        "finding_id": "F-045",
+        "verdict": "upheld",
+        "reasoning": "The desktop-client specification, untouched by this range, documents each shell-profile extension in its own subsection (3.9.1 to 3.9.5c); a new extension with none breaks that practice."
+      },
+      {
+        "finding_id": "F-046",
+        "verdict": "upheld",
+        "reasoning": "Same site as F-045 from the protocol side: docs/requirements/keryx-desktop-client/specification.md:986 documents the sibling _keryx/hub_share and nothing documents _keryx/session_sync."
+      },
+      {
+        "finding_id": "F-047",
+        "verdict": "upheld",
+        "reasoning": "The page lists the sessions subcommands as a table of commands; a new subcommand and a new column are missing from it, and nothing marks that table as a sample."
+      },
+      {
+        "finding_id": "F-048",
+        "verdict": "challenged",
+        "intent_signals": [
+          {
+            "ref": "src/commands/shell-lease.test.ts:134",
+            "says": "an earlier test tags its suites with the flow's own criteria (\"(AC10)\", \"(AC3, readline)\"), not with a specification's numbers"
+          },
+          {
+            "ref": "src/commands/agent.test.ts",
+            "says": "one of about 360 test files outside this change that carry (ACn) tags of the flow that wrote them"
+          }
+        ],
+        "reasoning": "The labels are the frozen criteria of flow 531 (AC9 manual, AC10 unattended, AC7 deletion, AC13 token, AC14 outbox), which is how the repository tags tests everywhere. They are not wrong numbers; the PR body table is the one place using specification numbers. Relabelling these files to specification numbers would make them differ from every sibling test.",
+        "question": "The test titles carry flow 531's criterion numbers, as tests across the repository do; the PR body uses specification section 11 numbers. Keep the flow numbers?",
+        "options": [
+          "dismiss — flow numbering is the repository convention",
+          "uphold — add the specification number beside the flow one in these tests"
+        ]
+      },
+      {
+        "finding_id": "F-049",
+        "verdict": "challenged",
+        "intent_signals": [
+          {
+            "ref": "src/commands/shell-lease.test.ts:134",
+            "says": "an earlier test tags its suites with the flow's own criteria (\"(AC10)\"), not with a specification's numbers"
+          },
+          {
+            "ref": "src/commands/agent.test.ts",
+            "says": "one of about 360 test files outside this change that carry (ACn) tags of the flow that wrote them"
+          }
+        ],
+        "reasoning": "Every label the finding lists matches flow 531's frozen criteria (AC17 two installations, AC13 token, AC6 database bytes, AC7 deletion, AC11 checkpoint, AC9 manual, AC10 run kinds, AC14 outbox and resume). That is the repository's tagging convention; the mismatch is with the PR body table, which uses the specification's numbers.",
+        "question": "The integration test titles carry flow 531's criterion numbers, as tests across the repository do. Keep them, or renumber to specification section 11?",
+        "options": [
+          "dismiss — flow numbering is the repository convention",
+          "uphold — add the specification number beside the flow one in these tests"
+        ]
+      },
+      {
+        "finding_id": "F-050",
+        "verdict": "challenged",
+        "intent_signals": [
+          {
+            "ref": "src/commands/shell-lease.test.ts:134",
+            "says": "an earlier test tags its suites with the flow's own criteria (\"(AC10)\"), not with a specification's numbers"
+          },
+          {
+            "ref": "src/commands/agent.test.ts",
+            "says": "one of about 360 test files outside this change that carry (ACn) tags of the flow that wrote them"
+          }
+        ],
+        "reasoning": "The headers 'Limits (AC8)', 'Deletion (AC7)', 'Sync disabled by the administrator (AC9)', 'Chunked uploads (AC14)' and 'Tokens (AC13)' are the numbers of flow 531's frozen criteria, the convention of the repository's tests. They are not stale; they answer to another list than the PR body table.",
+        "question": "The uploader test headers carry flow 531's criterion numbers, as tests across the repository do. Keep them, or renumber to specification section 11?",
+        "options": [
+          "dismiss — flow numbering is the repository convention",
+          "uphold — add the specification number beside the flow one in these tests"
+        ]
+      },
+      {
+        "finding_id": "F-051",
+        "verdict": "upheld",
+        "reasoning": "The command accepts a binding the sender refuses and prints the stored field unchecked; the sender's own ENV_NAME check shows the project's rule for this field. No signal that the command is meant to be looser."
+      },
+      {
+        "finding_id": "F-052",
+        "verdict": "upheld",
+        "reasoning": "The file header states a rule the tombstone fields do not follow, and a Hub string reaches a persisted message with no bound; nothing marks the gap as accepted."
+      },
+      {
+        "finding_id": "F-053",
+        "verdict": "upheld",
+        "reasoning": "Reading a whole answer with no cap on small metadata routes is hardening the reviewer reports as such; no comment or spec line accepts an unbounded read."
+      },
+      {
+        "finding_id": "F-054",
+        "verdict": "upheld",
+        "reasoning": "sameSessionSync compares three fields and the test separates two; a clause no fixture distinguishes is an ordinary test gap."
+      },
+      {
+        "finding_id": "F-055",
+        "verdict": "upheld",
+        "reasoning": "An equality of two lookups that may both be null does not prove adjacency; nothing in the test asserts the share control is drawn."
+      },
+      {
+        "finding_id": "F-056",
+        "verdict": "upheld",
+        "reasoning": "The one earlier stylesheet test (apps/desktop/src/session/terminalRunCard.dom.test.tsx:346) asserts only that the selector exists; pinning whole declaration text is stricter than the sibling and nothing explains it."
+      },
+      {
+        "finding_id": "F-057",
+        "verdict": "upheld",
+        "reasoning": "The shell wiring got a seam and a test in this change, the agent-server wiring got neither; no signal that the difference is chosen."
+      },
+      {
+        "finding_id": "F-058",
+        "verdict": "upheld",
+        "reasoning": "A rejects matcher returns a promise and must be awaited (Bun and Jest documentation); an unawaited one does not fail the test it sits in."
+      },
+      {
+        "finding_id": "F-059",
+        "verdict": "upheld",
+        "reasoning": "The comment claims non-interactive runs print no notice and no fixture separates the gate from its absence; an unpinned claim."
+      },
+      {
+        "finding_id": "F-060",
+        "verdict": "upheld",
+        "reasoning": "A guard no test can tell from its absence; the finding leaves both ways open (drop it or pin it) and nothing at the site says which was meant."
+      },
+      {
+        "finding_id": "F-061",
+        "verdict": "upheld",
+        "reasoning": "Only absence is asserted, so the block passes when the failing path is never entered; the neighbouring off-switch test does count resolver calls, which shows the means are at hand."
+      },
+      {
+        "finding_id": "F-062",
+        "verdict": "upheld",
+        "reasoning": "The comment at sender.test.ts:725 explains the assertion, but it comes from this change and cannot ratify itself; the assertion reads the ambient environment, which a developer's own export changes."
+      },
+      {
+        "finding_id": "F-063",
+        "verdict": "upheld",
+        "reasoning": "Literals that repeat private constants of the unit; note uploader.ts:147 now reads LOCK_STALE_MS = 60_000, so the finding's '5 minutes' should be rechecked by whoever fixes it. No signal that the copy is intended."
+      },
+      {
+        "finding_id": "F-064",
+        "verdict": "upheld",
+        "reasoning": "The sibling share control puts only a fixed description in its title (HubShareControl.tsx:37) and shows a failure in a banner (HubShareNotice, line 49); a remedy reachable by hover alone is weaker than the sibling, and WCAG 1.4.13 and 2.1.1 point the same way."
+      },
+      {
+        "finding_id": "F-065",
+        "verdict": "challenged",
+        "intent_signals": [
+          {
+            "ref": "apps/desktop/src/session/HubShareControl.tsx:37",
+            "says": "the neighbouring state label, written before this change, is a span with role=\"status\" and a title for every state"
+          },
+          {
+            "ref": "apps/desktop/src/metaproject/MetaprojectTree.tsx:301",
+            "says": "the client uses role=\"status\" for routine states such as Loading, not only for problems"
+          }
+        ],
+        "practice_sources": [
+          {
+            "name": "WAI-ARIA 1.2 — status role",
+            "says": "advisory information that is not important enough to justify an alert; a polite live region, which is the role meant for a state label"
+          }
+        ],
+        "reasoning": "The state label follows the pattern of the control it sits beside and of the client's other state texts. Making it a live region for four states and plain text for two would differ from the sibling. The announcement after each turn is not verified with a screen reader, as the finding itself says.",
+        "question": "The sync label is a polite status for every state, like the Team Hub share label beside it. Keep that, or announce only the problem states?",
+        "options": [
+          "dismiss — keep role=status on every state, as the sibling does",
+          "uphold — announce only retrying, failing, blocked and stopped"
+        ]
+      },
+      {
+        "finding_id": "F-066",
+        "verdict": "upheld",
+        "reasoning": "The label text is new in this change and no requirement fixes its wording; two adjacent Hub states with no name on the second is a plain clarity point with nothing against it."
+      }
+    ]
+  }
+]

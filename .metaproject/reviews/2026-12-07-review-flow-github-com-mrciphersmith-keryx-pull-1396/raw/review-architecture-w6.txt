@@ -1,0 +1,13 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-architecture","status":"DONE","findings":[],"slices":["slice-10"]}
+
+Summary (review-architecture, wave 6, slice-10):
+
+- src/tui/tui-shell.ts: the change adds one import from ../session/sync/status and wraps `await done` in try/finally with subscribeSessionSyncNotices. The dependency direction is the same as the neighbouring `emitSessionSyncSignal` import (tui shell -> session/sync), so no layer violation. The unsubscribe runs in `finally`, so the subscription does not outlive the shell; the notice line is guarded by `destroyed`. The line is printed through `io.onSystem`, as the other live-share notices are. Nothing to report.
+- output/hub-remote-sessions/native-command-coverage.json: a machine-written pin refresh (source sha256 and receipt digests), consistent with touching command sources. Not an architecture matter.
+- Not verified: the round's test output was not available when the brief was written, and I ran nothing. I did not re-derive the digest values.
+
+Findings: 0 blocker, 0 major, 0 minor, 0 info.

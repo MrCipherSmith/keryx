@@ -1,5 +1,5 @@
 # Keryx Desktop Client — Specification
-Version: 0.3.2
+Version: 0.3.3
 
 ## 1. Identity
 
@@ -1029,6 +1029,95 @@ compaction and the run-id check below all use.
     return to a released session, a keryx restart) keeps the cards of the
     window's live runs that can still change (§4.4, session reload);
     otherwise a delivered run's card comes from its stored note.
+
+#### 3.9.5c Hub share — `_keryx/hub_share`
+
+The extension `_keryx/hub_share` lets a client read the live share of a
+`shell`-profile session to the Team Hub. It is off by default. The switch is not
+part of the extension: a client turns the share on or off with the command
+`remote-control hub on|off` (and reads it with `hub status`) through
+`_keryx/command`, the same as typing `/remote-control hub on`. A client that
+offers the switch needs both extensions. Two session updates report the state:
+
+- `_keryx/hub_share` with `{ hubShare: { state } }`, where `state` is `off`,
+  `connecting`, `shared` or `lost`;
+- `_keryx/hub_share/turn` with `{ phase: "started" | "finished", turnId }`,
+  sent around a turn that a Hub message started.
+
+A lost Hub connection never fails a turn. The user guide is
+[Share a Desktop session](../../docs/guides/team-hub-remote-sessions.md#share-a-desktop-session).
+
+#### 3.9.5d Session sync state — `_keryx/session_sync`
+
+The extension `_keryx/session_sync` lets a client show how the copy of a
+`shell`-profile session on the Team Hub stands
+([hub-session-sync](../hub-session-sync/specification.md)). It is read-only: the
+mode is set with `keryx hub session-sync`, and the client has no control for it.
+One session update reports the state:
+
+- `_keryx/session_sync` with `{ sessionSync: { state, reason?, message? } }`,
+  where `state` is `none`, `pending`, `synced`, `retrying`, `failing`, `blocked`
+  or `stopped`, `reason` is a short code and `message` one line for a person.
+  Neither field ever holds a token or a line of history.
+
+It is sent when the state of a held session changes (a turn was queued, an
+upload finished or failed) and again after `session/load`, when the session has
+a state other than `none`. The `editor` profile sends none and runs no sync
+client. The desktop app shows the state as a label that starts with `Hub sync`;
+a `retrying`, `failing`, `blocked` or `stopped` label is focusable and carries
+`message` (or the reason code when keryx sent no message) as its description. A client that does not know the update ignores it.
+
+#### 3.9.5e Sessions on the Hub — `_keryx/hub_sessions`, `_keryx/hub_session_pull`
+
+Two `shell`-profile requests let a client list the sessions stored on the Team
+Hub for a project and restore one of them
+([hub-session-sync](../hub-session-sync/specification.md)). The client talks to
+keryx only; keryx talks to the Hub with the same library `keryx sessions list
+--hub` and `keryx sessions pull` use. The `editor` profile serves neither
+(`-32601`) and does not advertise them.
+
+- `_keryx/hub_sessions` with `{ cwd }` (an absolute path) answers
+  `{ sessions: [...], truncated? }` or `{ unavailable: { reason, message } }`.
+  keryx reads at most two pages of 100 sessions; `truncated: true` says the Hub
+  holds more. A row is
+  `{ id, title, ownerLabel, visibility, machineLabel, projectPath, syncedAt,
+  git: { remote, branch, head, dirty }, lineCount, fromThisInstallation,
+  localSessionId? }`. `visibility` is `private` or `project`; `localSessionId`
+  is present only with `fromThisInstallation: true`. The list holds what the
+  token's owner may read: their own sessions and those shared with the
+  project. `unavailable` covers a project that is not connected to a Hub, a
+  missing or rejected token and a Hub that cannot be reached; it is an answer,
+  not an error.
+- `_keryx/hub_session_pull` with `{ cwd, hubSessionId,
+  confirmRepositoryMismatch? }` answers one of `{ sessionId }` (the new local
+  session, restored into `cwd`), `{ confirm: { recorded, current } }` or
+  `{ refused: { reason, message } }`. `confirm` means the session was recorded
+  in another repository than the project's and nothing was created; `current`
+  is `null` when the project is not a checkout of a known repository. The
+  client asks the person and, on a yes only, sends the request again with
+  `confirmRepositoryMismatch: true`. A session the caller may not read and one
+  that does not exist are refused with the same `not-found` answer.
+
+A parameter of the wrong shape is `-32602`. No answer, error or log line holds
+a token. `reason` is a short code and `message` one line for a person. A
+binding that cannot be read is reason `binding-unreadable`. The client may stop
+either request with the notification `$/cancel_request { requestId }`; a request
+stopped that way, or still running when the connection ends, is answered
+`unavailable` or `refused` with reason `cancelled`.
+
+The desktop app shows these as a `From Hub` group at the end of the session
+sidebar's active view, only when keryx advertises both requests. It asks for
+the list when the connection or the project changes and on Refresh, and shows
+one line while loading, when the Hub holds no sessions, and when the list is
+unavailable (keryx's `message`). A row carries the title, the owner, the
+machine the session was written on, the time of the last sync and a `shared`
+marker for `project` visibility. A Hub session uploaded by this installation
+whose local session is in the sidebar is not listed a second time. Choosing a
+row restores it, with the row shown busy and no second restore beside it, then
+reads the local list again and opens the returned session. A `confirm` answer
+opens a dialog naming both repositories; Cancel restores nothing. A refusal is
+shown at the row. An answer that arrives after the project or the connection
+changed is dropped.
 
 #### 3.9.6 Advertising
 

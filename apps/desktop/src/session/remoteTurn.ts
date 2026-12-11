@@ -1,0 +1,54 @@
+// A turn the window did not send: keryx started it for a message typed in Telegram or in the Team Hub.
+// It is told when the turn starts and ends (there is no `session/prompt` reply), and the session is busy
+// in between, as for a turn of its own.
+
+import type { SessionUpdate } from "../acp/types";
+import { HUB_SHARE_TURN } from "./hubShare";
+import { readTelegramTurn, TELEGRAM_TURN, type TelegramTurn } from "./telegramSession";
+
+export type RemoteTurn = ({ source: "telegram" } & TelegramTurn) | { source: "hub"; turnId: string };
+
+export interface RemoteTurnEvent {
+  phase: "started" | "finished";
+  turn: RemoteTurn;
+}
+
+/** The start or end of a remote turn an update announces; null for any other update or a malformed one. */
+export function readRemoteTurn(update: SessionUpdate): RemoteTurnEvent | null {
+  const fields = update as { [key: string]: unknown };
+  if (update.sessionUpdate === TELEGRAM_TURN) {
+    const turn = readTelegramTurn(fields);
+    return turn && { phase: turn.phase, turn: { source: "telegram", generation: turn.generation, updateId: turn.updateId } };
+  }
+  if (update.sessionUpdate !== HUB_SHARE_TURN) return null;
+  const { phase, turnId } = fields;
+  if ((phase !== "started" && phase !== "finished") || typeof turnId !== "string" || !turnId) return null;
+  return { phase, turn: { source: "hub", turnId } };
+}
+
+/** A `finished` ends only the turn its `started` named. */
+export function sameRemoteTurn(a: RemoteTurn, b: RemoteTurn): boolean {
+  if (a.source === "telegram") return b.source === "telegram" && a.generation === b.generation && a.updateId === b.updateId;
+  return b.source === "hub" && a.turnId === b.turnId;
+}
+
+/** One mark per source: a new source is a compile error here until it has its own wording. */
+const SOURCE_MARK: Readonly<Record<RemoteTurn["source"], string>> = {
+  telegram: "Via Telegram",
+  hub: "Via Team Hub",
+};
+
+/** Whether a value keryx stored with a message names a source this window has a mark for. */
+export function isRemoteSource(value: unknown): value is RemoteTurn["source"] {
+  return typeof value === "string" && Object.hasOwn(SOURCE_MARK, value);
+}
+
+/** The mark of a message another side sent; none for no source or one this window does not know. */
+export function sourceMark(source: string | undefined): string | null {
+  return source !== undefined && Object.hasOwn(SOURCE_MARK, source) ? SOURCE_MARK[source as RemoteTurn["source"]] : null;
+}
+
+/** The message id of the text that started the turn, when keryx sent none. */
+export function remoteTurnMessageId(turn: RemoteTurn): string {
+  return turn.source === "telegram" ? `telegram:${turn.generation}:${turn.updateId}` : `hub:${turn.turnId}`;
+}

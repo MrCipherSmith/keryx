@@ -1,0 +1,225 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-testing-practices",
+  "summary": "slice-05 read in full: apps/hub-web/tests/session-library.case.tsx, the added half of src/hub/data-access-statement.test.ts, src/hub/session-sync/web-library.http.test.ts and the documentation hunks. The suites mock at the network boundary (`fetch` for the web tests, a real Hub application for the Hub tests), wait on states and not on delays, and most negative assertions have a positive artifact beside them. Six minor findings, all about what a test claims against what it sends: a refusal fixture the Hub cannot produce, a test whose title names a request it never makes, a state check that cannot see a wrongly applied change, an owner read the statement pin never performs, the 5xx half of the unknown-result rule with no assertion, and a failure message that names half of the texts. No blocker, no major. Mutation pass not run: allowed_tools is read-only with exec_budget_s 0; eight mutant_candidates are listed and none has a result.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "W3-F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "line": null,
+      "quote": "      hub.intercept = (call) => (call.method === \"POST\" ? failure(code, status) : undefined);",
+      "problem": "The loop `a visibility change refused with ${code} keeps the old value and shows its own message beside the control` refuses only the POST. The re-read that the page starts after every failed change (`cache.reread(session.id)` in owner-controls.tsx) is answered by the fake Hub with the live session. For three of the four codes the Hub cannot answer like that: `session-deleted`, `not-found` and `project-scope-denied` are decided before the action is looked at, so the read of the same session is refused with the same code. The test then asserts a page state that follows a re-read the Hub never gives: `Project` still pressed, `Only me` enabled, focus back on it.",
+      "impact": "For `session-deleted` the real sequence is: POST 410, re-read 410, `readSession` returns the deleted state, `SyncedSessionView` takes `OwnerControls` off the page, and the alert the test looks for leaves with it. That sequence has no test for a visibility change, and the case reads as coverage of it. For `not-found` and `project-scope-denied` the load error that appears beside the kept controls is not pinned.",
+      "suggested_fix": "Make the fake Hub's state say what the code says, and drop the intercept for these cases: before the click, move the session to `hub.tombstones` (`session-deleted`) or remove it from `hub.sessions` (`not-found`); `fakeHub` already answers 410 and 404 for both the POST and the read. Then assert what the page shows after the re-read (the deleted notice and no controls; the `missing` notice with Retry). Keep the intercept form for `not-owner` only.",
+      "evidence": "Producer: src/hub/session-sync/authorization.ts, `decideSessionAccess`: `if (!hasProjectAccess(principal, projectId)) return refuse(403, \"project-scope-denied\");`, `if (target.kind === \"none\") return refuse(404, \"not-found\");`, `return action === \"delete\" ? ALLOW : refuse(410, \"session-deleted\");` (the owner of a tombstone gets 410 for `read` and for `visibility` alike). Consumer: apps/hub-web/src/features/session-library/session-view.tsx renders `OwnerControls` only under `live`, and `live` is undefined once `read.data.state` is `deleted`. Read at head f8ed34b3c. Lens table: a fixture that pins a value the producer cannot emit is `minor`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "session-library.case:visibility-refusal:reread-answers-live",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "W3-F-002",
+      "severity": "minor",
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "line": null,
+      "quote": "  test(\"a deleted session is gone for the other person and is not revived by their refused delete\", async () => {",
+      "problem": "The title names two behaviours and the body exercises one. After the owner's delete the test lists and reads as the other person (`get`, `archive`, `context`, each 404). It never sends the other person's DELETE, and it never checks afterwards that the session is still deleted for the owner.",
+      "impact": "\"Not revived by their refused delete\" is counted as covered under AC5 and nothing sends that request. A change to the tombstone branch of the delete route for a non-owner would leave this test green.",
+      "suggested_fix": "Add the missing half: `expect(code(await route(otherWeb, \"delete\", id))).toBe(\"404 not-found\")`, then `expect(code(await route(ownerWeb, \"get\", id))).toBe(\"410 session-deleted\")` and `expect(await listed(ownerWeb, id)).toBe(false)`. Or shorten the title to what the body does.",
+      "evidence": "The test body at the head: `seed(\"project\")`, the owner's DELETE, `listed(otherWeb, id)` false, and the loop `for (const name of [\"get\", \"archive\", \"context\"] as const)`. No call with `\"delete\"` or `\"visibility\"` by `otherWeb`. The expected answer of the missing request is in src/hub/session-sync/authorization.ts: `if (target.kind === \"tombstone\") { if (!owner) return refuse(404, \"not-found\");`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "web-library.http:deleted-not-revived:delete-never-sent",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "W3-F-003",
+      "severity": "minor",
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "line": null,
+      "quote": "  const body = name === \"visibility\" ? ({ visibility: \"project\" } satisfies SetVisibilityRequest) : undefined;",
+      "problem": "The helper's comment says the visibility request \"always asks for the opposite of \\\"private\\\" so a wrongly allowed call would change state\". That holds for a private session only. Two tests send it to a session that is already `project` and then use `ownerView(id)` as the proof that \"neither refused call changed anything\": `once the owner shares it the other person can list and read it, and still cannot change or delete it` and `project-visible: both list and read it, and neither may change or delete it`. A wrongly applied `project` on a `project` session leaves `ownerView` at `{ visibility: \"project\", archiveLines: 2 }`.",
+      "impact": "In those two tests the state check sees a wrongly applied delete and cannot see a wrongly applied visibility change. The `403 not-owner` status assertion still stands, so only the second line of defence is empty, for three actors (another person, the bootstrap browser session, the agent token).",
+      "suggested_fix": "Give `route` the wanted value, or derive it: ask for `private` when the session under test is `project`. `ownerView` then fails if the refused call was applied.",
+      "evidence": "The helper `route` and its comment; `expect(await ownerView(id)).toEqual({ visibility: \"project\", archiveLines: 2 });` in both tests, each after `route(<non-owner>, \"visibility\", id)` on a session seeded or set to `project`. Lens table: a fixture whose shape contradicts the scenario it names is `minor`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "web-library.http:route-visibility:same-value-on-project-session",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "W3-F-004",
+      "severity": "minor",
+      "file": "src/hub/data-access-statement.test.ts",
+      "line": null,
+      "quote": "  test(\"a private synced session is read by its owner only: another person, a shared token and an agent get 404\", () =>",
+      "problem": "The pin for the sentence \"a private synced session can be read only by its owner\" makes fifteen reads and every one expects 404 and the absence of the marker. The owner is not among `READERS` and never reads the private session, so the half \"is read by its owner\" is not pinned in this file, and the test has no positive read of that session at all.",
+      "impact": "A Hub that answered 404 for a private session to everyone, the owner included, keeps this pin green while the sentence in both catalogs is false. Specification section 7.2 and AC7 name this file as the place where each sentence is pinned. The owner's read is covered for the cookie path in web-library.http.test.ts, so the behaviour is not untested; this tripwire is.",
+      "suggested_fix": "Expose the owner's headers from `withSyncedHub` and add, in the same test, the three reads by the owner: status 200, and for `archive` and `context` the text contains `hub.marker`.",
+      "evidence": "`const READERS: readonly Reader[] = [\"another person\", \"shared operator token\", \"shared reviewer token\", \"bootstrap agent\", \"named agent\"];`; the body asserts `expect([reader, route, response.status]).toEqual([reader, route, 404]);` and `expect(text).not.toContain(hub.marker);` only. `ownerHeaders` is used for seeding and is not passed to `run`. Lens table: a test that asserts only falsy state, with no positive artifact, is `minor`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "data-access-statement:private-owner-only:owner-never-reads",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "W3-F-005",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "line": null,
+      "quote": "    [\"hub-busy\", 503, /The Hub is busy\\. Try again in a moment\\. \\(hub-busy\\)/],",
+      "problem": "The pull request states the rule \"a `5xx` or a network failure is shown as result unknown; a `4xx` is a refusal\". The code is `isDefiniteRefusal` in api.ts (`error.status >= 400 && error.status < 500`). Every assertion that the unknown-result sentence appears uses a thrown `TypeError` (lost in transit, offline). The only change answered with a 5xx is this delete case, and it asserts the lead and the message, not the sentence. The three delete refusals also never assert that the sentence is absent for a 4xx; only the visibility loop does.",
+      "impact": "The upper bound of `isDefiniteRefusal` has no assertion: a 503 reply to a delete or a visibility change may or may not say that the result is unknown and the suite does not tell. The next edit to that function is unprotected for the 5xx half of the rule.",
+      "suggested_fix": "In the delete loop, assert per case: for `hub-busy` `expect(alert.textContent).toMatch(/did not confirm the request, so the result is unknown/)`, for the two 4xx codes `not.toMatch(/did not confirm/)`. Add one 5xx case to the visibility loop the same way.",
+      "evidence": "`keryx ctx rg \"did not confirm|isDefiniteRefusal|uncertain\" apps/hub-web/tests apps/hub-web/src`: in tests/session-library.case.tsx the sentence is asserted present in four tests, each with `throw new TypeError(\"network down\")` or `goOffline`, and asserted absent once, in the visibility loop (all four codes 4xx). No test of the library asserts it for an `ApiError` with status 500 or above. Not a mutation result: the mutant is M7 below and was not run. Rated by tdd-workflow.mdc, Review severities: a branch with no test is `minor`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "session-library.case:isDefiniteRefusal:5xx-unknown-not-asserted",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "W3-F-006",
+      "severity": "minor",
+      "file": "src/hub/data-access-statement.test.ts",
+      "line": null,
+      "quote": "    withSyncedHub((hub) => pinned(\"A private synced session answers not-found to everyone but its owner, whatever the credential.\", async () => {",
+      "problem": "The three new pins go through `pinned`, whose failure text tells the author to correct `dataAccess.statements` in `apps/hub-web/src/i18n/common.en.ts` and `common.ru.ts`. The same facts are also stated in the `library` catalogs added by this change: `access` (shown above the list) and `shareConfirm` in `library.en.ts` and `library.ru.ts`. The message does not name them.",
+      "impact": "When one of these facts changes on purpose, the tripwire sends the author to two of the four files. The sentence above the session list and the sharing confirmation stay as they were, and no test compares them with the Hub.",
+      "suggested_fix": "Give the synced pins their own text, or let `pinned` take the list of texts that depend on the fact, and name `access` and `shareConfirm` of `apps/hub-web/src/i18n/library.en.ts` and `library.ru.ts` beside `dataAccess.statements`.",
+      "evidence": "`const STATEMENT = \"The data access statement of the web application relies on this fact. If the change is intended, correct `dataAccess.statements` in \" + \"apps/hub-web/src/i18n/common.en.ts and apps/hub-web/src/i18n/common.ru.ts first, then this test.\";` in the same file. apps/hub-web/src/i18n/library.en.ts: `access: \"Synced history is stored on this Hub without application-level encryption. A private session can be read by its owner; a project session by everyone with access to the project, agents and shared tokens included; whoever runs the Hub can read all of it.\"`. docs/requirements/hub-session-sync/specification.md section 7.2: \"The page repeats above the list, and the data access panel states ... The sentences are pinned against the Hub's behaviour in `src/hub/data-access-statement.test.ts`.\"",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "data-access-statement:pinned-message:library-catalogs-not-named",
+      "location_class": "in-diff"
+    }
+  ],
+  "mutant_candidates": [
+    {
+      "id": "M7",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "anchor": "  return error instanceof ApiError && error.status >= 400 && error.status < 500;",
+      "replacement": "  return error instanceof ApiError && error.status >= 400;",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M8",
+      "file": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+      "anchor": "    if (wanted === session.visibility) return;",
+      "replacement": "",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M9",
+      "file": "apps/hub-web/src/features/session-library/session-view.tsx",
+      "anchor": "          {live.ownerId === principal.id ? (",
+      "replacement": "          {true ? (",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M10",
+      "file": "apps/hub-web/src/features/session-library/list.tsx",
+      "anchor": "                  {session.ownerId === principal.id ? <span className=\"session-library-badge\">{t(\"yours\")}</span> : null}",
+      "replacement": "                  {true ? <span className=\"session-library-badge\">{t(\"yours\")}</span> : null}",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M11",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "anchor": "    .filter((session) => (seen.has(session.id) ? false : (seen.add(session.id), true)));",
+      "replacement": "    .filter(() => true);",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M12",
+      "file": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+      "anchor": "      if (shown) onDeleted();",
+      "replacement": "      onDeleted();",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M13",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "anchor": "      if (active && active !== document.body && !area?.contains(active)) return;",
+      "replacement": "",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M14",
+      "file": "apps/hub-web/src/features/session-library/list.tsx",
+      "anchor": "  const loadError = useStickyError(list.isFetchNextPageError ? null : list.error, list.isSuccess);",
+      "replacement": "  const loadError = useStickyError(list.error, list.isSuccess);",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    }
+  ],
+  "follow_ups": [
+    "Run mutant_candidates M7-M14 through `keryx review mutate` against tests/session-library.case.tsx: none was run here (read-only dispatch, exec_budget_s 0). M7 is the gate behind W3-F-005; M13 is the focus guard of `useFocusAfterRender` (`within`), for which I found no test that moves focus elsewhere before a reply lands."
+  ],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 6, "info": 0 }
+}
+```
+
+## Summary
+
+**Scope.** slice-05, read in full: `apps/hub-web/tests/session-library.case.tsx` (45 tests), the added part of `src/hub/data-access-statement.test.ts` (3 tests), `src/hub/session-sync/web-library.http.test.ts` (9 tests) and the documentation hunks. To judge the tests I also read `tests/session-library-support.tsx`, the seven source files of `apps/hub-web/src/features/session-library/` the tests drive, `library.en.ts`, `src/hub/session-sync/authorization.ts`, part of `http.ts` and the Hub test harness.
+
+**Mutation pass: skipped.** `allowed_tools` is read-only and `exec_budget_s` is 0. Cap: 0 of 8 candidates run, 8 not reached. The slice adds no production gate; the candidates are the gates its tests are the nearest suite for.
+
+| mutation | result |
+|---|---|
+| M7 drop the `< 500` bound of `isDefiniteRefusal` | not run |
+| M8 delete the same-value return of `choose` | not run |
+| M9 show `OwnerControls` to everyone | not run |
+| M10 show the "Yours" badge on every row | not run |
+| M11 drop the duplicate filter of `listedSessions` | not run |
+| M12 call `onDeleted` after the view was left | not run |
+| M13 delete the `within` focus guard | not run |
+| M14 show a failed next page as a failed list | not run |
+
+**Findings (6 minor)**
+
+- W3-F-001 `tests/session-library.case.tsx`: the visibility refusal loop answers the re-read with a live session for `session-deleted`, `not-found` and `project-scope-denied`; the Hub refuses the read with the same code, so the asserted page state does not occur.
+- W3-F-002 `web-library.http.test.ts`: "not revived by their refused delete" never sends that delete.
+- W3-F-003 `web-library.http.test.ts`: the refused visibility request asks for `project` on a session that is already `project`, so `ownerView` cannot see a wrongly applied change in two tests.
+- W3-F-004 `data-access-statement.test.ts`: the "read by its owner only" pin never reads as the owner; all fifteen assertions are 404.
+- W3-F-005 `tests/session-library.case.tsx`: no assertion that a 5xx reply to a change says "result unknown"; the one 503 case checks the message only.
+- W3-F-006 `data-access-statement.test.ts`: the failure text of the new pins names the `common` catalogs and not the `library` ones that repeat the same facts.
+
+**Checked and holding**
+
+- Network boundary only: the web tests replace `fetch` and render the real view, hooks and query client; the Hub tests call the real application. No internal module is mocked.
+- No sleep or fixed delay. `await act(async () => undefined)` in the same-value test is a flush, and the 3000 ms timer in `onlineMachine` is a timeout guard on an awaited frame.
+- `Bun.serve` on a loopback port for the machine socket follows the existing Hub tests (12 test files under `src/hub` do the same). `readFileSync("src/…css")` relative to the package directory follows `session-workspace.case.tsx` and `breadcrumb.case.tsx`.
+- The list cursor: the fake uses `"2"`, the Hub issues base64url (`encodeListCursor` in storage.ts), so neither needs escaping and the fixture hides nothing there.
+- The 9 tests the pull request counts for `web-library.http.test.ts` are 6 + 2 + 1 at the head. The round's test output is green; its 4 `todo` are in `src/session/sync/upload-serializer.test.ts`, which this pull request does not change.
+- Not reported again, as told: the reply-after-unmount test, the duplicate tombstone test, the missing T5 and T7 records. The sibling test `a reply or an error of the old project does not follow into the new one` has the same shape and belongs to that first finding.
+
+**Notes, not findings**
+
+- The AC6 test ends a live shell that has no tie to the seeded session (random `shellId`, no session id in the share). It pins that the two stores are independent, which is what the pull request and specification 7.2 say AC-32 rests on.
+- `a request without the person's cookie…` accepts 401 or 403 and would pass for any path; the pull request already lists it as not mutation-checked.
+- The header comment of `data-access-statement.test.ts` still says that what is stored was "checked by reading the code and [is] not pinned"; the new third test pins it for synced history.
+
+**Not verified**
+
+- No test, build or mutant was run by me.
+- `.metaproject/rules/stacks/playwright/playwright-testing.mdc` and `.metaproject/rules/project/activity/review.mdc` do not exist in this checkout; the bundled `rules/activity/review.mdc` was used. No browser test file is in this slice.
+- The documentation hunks were read for claims about tests only; their prose was not rated.
+- `http.ts` and `storage.ts` of the Hub were read in part (the refusal table, the cursor). W3-F-001 rests on `authorization.ts`, read in full.
+
+Routing audit: graph_used: not-relevant (the payload's `layers` block names the files; `affected` is empty for test files); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`, `keryx ctx run`); raw_rg_used: no.

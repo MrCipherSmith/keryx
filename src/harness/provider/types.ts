@@ -329,6 +329,19 @@ export interface NormalizedMessage {
    */
   terminalContinuation?: true;
   /**
+   * Flow 534: `true` on a line that came from a session restored from the Team Hub. Such a line
+   * was uploaded without its reasoning, so it never carries provider replay data, which is what
+   * tells it from a line this machine wrote. Store-only like `slateFrame`: persisted, never sent
+   * to a provider, and never uploaded.
+   */
+  restored?: true;
+  /**
+   * Flow 534: tool only; `true` when the result's spilled output stayed on the machine the
+   * session was written on, so the text is all there is and no file holds the rest. Set by a
+   * restore; store-only, and uploaded again so the line keeps the form the Hub holds.
+   */
+  outputWithheld?: true;
+  /**
    * ISO timestamp of when this message first entered history (set at the
    * `history.push(...)` call site, not at whatever checkpoint later flushes
    * it to disk). Optional and store-only bookkeeping: no request builder
@@ -437,6 +450,16 @@ export interface ProviderDescriptorSummary {
 export interface ProviderDescription {
   capabilities: ProviderCapabilities;
   descriptor: ProviderDescriptorSummary;
+  /**
+   * Flow 534: `true` when the remote API refuses a request that carries tools if an earlier
+   * assistant turn with tool calls comes without the replay data that turn was answered with.
+   * A session restored from the Team Hub has no replay data on any line, so for such a provider
+   * the restored tool rounds are sent as plain text (`simplifyRestoredToolRounds` in
+   * `src/session/restored-history.ts`). Absent means the provider either has no replay data or
+   * accepts a history without it. It is not one of the capability flags: it states a rule of the
+   * remote API, not something the adapter can do.
+   */
+  requiresToolReplay?: true;
 }
 
 /** Options passed to a single attempt-scoped `stream()` invocation. */

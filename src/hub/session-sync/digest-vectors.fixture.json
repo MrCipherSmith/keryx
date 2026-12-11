@@ -1,0 +1,135 @@
+{
+  "description": "Digest vectors shared by the client canonical module and the Hub contract. Expected values are fixed data: compute them once, never at test time.",
+  "cases": [
+    {
+      "name": "empty list: the two seeds",
+      "lines": [],
+      "expected": {
+        "lines": [],
+        "archiveDigest": "e20a7998f893c43b430019dcc66e3f7bcf9a9edb75c1d8778fe8b67b90f3a80c",
+        "contextDigest": "79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79"
+      }
+    },
+    {
+      "name": "top-level ts is left out",
+      "lines": [
+        {"role":"user","content":"hello","ts":"2026-01-01T00:00:00.000Z","kind":"message"}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"hello\",\"kind\":\"message\",\"role\":\"user\"}","lineDigest":"5c92f3c2574938a3804e07525db5490850aebc03ac073717e7d60dfacdd5fd42","archivePrefixDigest":"d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9"}
+        ],
+        "archiveDigest": "d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9",
+        "contextDigest": "10e4e8556efc6e6fee6a92f781be5f0e191fa8be8efd121e75bb4f6f8b4dcc0c"
+      }
+    },
+    {
+      "name": "the same line without ts has the same digest",
+      "lines": [
+        {"role":"user","content":"hello","kind":"message"}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"hello\",\"kind\":\"message\",\"role\":\"user\"}","lineDigest":"5c92f3c2574938a3804e07525db5490850aebc03ac073717e7d60dfacdd5fd42","archivePrefixDigest":"d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9"}
+        ],
+        "archiveDigest": "d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9",
+        "contextDigest": "10e4e8556efc6e6fee6a92f781be5f0e191fa8be8efd121e75bb4f6f8b4dcc0c"
+      }
+    },
+    {
+      "name": "nested ts is kept",
+      "lines": [
+        {"role":"tool","content":"out","ts":"2026-01-01T00:00:00.000Z","meta":{"ts":"inner-1"}}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"out\",\"meta\":{\"ts\":\"inner-1\"},\"role\":\"tool\"}","lineDigest":"84153c35dfff0ec4102a07f41ce2029f11d1bd9abd6eab1b01ce91cef6bd98e6","archivePrefixDigest":"09b8e9f2b7203938d4d623b67f535a59a7cd94c31d19a292a021ab83e3c69f08"}
+        ],
+        "archiveDigest": "09b8e9f2b7203938d4d623b67f535a59a7cd94c31d19a292a021ab83e3c69f08",
+        "contextDigest": "9ae939e3c1518ffcd59221a653737be5414cf314a61870a42df973e02130d429"
+      }
+    },
+    {
+      "name": "unsorted keys at two depths",
+      "lines": [
+        {"role":"assistant","content":"x","zeta":{"b":2,"a":{"y":1,"x":0}},"alpha":1}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"alpha\":1,\"content\":\"x\",\"role\":\"assistant\",\"zeta\":{\"a\":{\"x\":0,\"y\":1},\"b\":2}}","lineDigest":"7378d208910f8ad447ea444680b62b4470406d9ccb5fd19e9be6a084d8953847","archivePrefixDigest":"807ce284fae0759d9fdd36e735c98675d1428a0aee65f63c78c5455ba1764ea9"}
+        ],
+        "archiveDigest": "807ce284fae0759d9fdd36e735c98675d1428a0aee65f63c78c5455ba1764ea9",
+        "contextDigest": "3afe02cbf112f4c511d4facfbfc2964630538ba53b232a2f327986dafab32302"
+      }
+    },
+    {
+      "name": "array order matters",
+      "lines": [
+        {"role":"assistant","content":"","items":[{"id":"b"},{"id":"a"}],"nested":[[2,1],[3]]},
+        {"role":"assistant","content":"","items":[{"id":"a"},{"id":"b"}],"nested":[[1,2],[3]]}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"\",\"items\":[{\"id\":\"b\"},{\"id\":\"a\"}],\"nested\":[[2,1],[3]],\"role\":\"assistant\"}","lineDigest":"62f38f7865c4c317ce1e1eba4bc8c724b71ce74233d2688d8ea516948af169d6","archivePrefixDigest":"9f8371b27e3de6d488ad169e5ce671ee65ec351b330cd2e289c06629b26d91e8"},
+          {"canonical":"{\"content\":\"\",\"items\":[{\"id\":\"a\"},{\"id\":\"b\"}],\"nested\":[[1,2],[3]],\"role\":\"assistant\"}","lineDigest":"00ae5cd51cb74a6ec8150380dd011db5cf9c9f37dea077eadc478d3a552c519f","archivePrefixDigest":"d18a043b0be44787519b3f7c7f08f22bbd8c9dd982cebb67b6eda069b71138cd"}
+        ],
+        "archiveDigest": "d18a043b0be44787519b3f7c7f08f22bbd8c9dd982cebb67b6eda069b71138cd",
+        "contextDigest": "65864fdbd4ddda40e2eee4b71d581707cd1f02ba0d0c34ef34ad33d1bd586505"
+      }
+    },
+    {
+      "name": "an own __proto__ key is an ordinary sorted key",
+      "lines": [
+        {"role":"user","content":"p","__proto__":{"polluted":true,"a":1},"b":2}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"__proto__\":{\"a\":1,\"polluted\":true},\"b\":2,\"content\":\"p\",\"role\":\"user\"}","lineDigest":"cd7dee7f35575763c2420603c60ae8a46d93f19d79c851c375064b4449de4111","archivePrefixDigest":"7235727c3dd7d9750de2a5d6819a360f3e535e5a10e488243e069c6cb4e33c87"}
+        ],
+        "archiveDigest": "7235727c3dd7d9750de2a5d6819a360f3e535e5a10e488243e069c6cb4e33c87",
+        "contextDigest": "412c09f0963a7763e7b90f7ae6a97d44c33a27b57162b49efceea5480c3203f8"
+      }
+    },
+    {
+      "name": "non-ASCII text and an astral-plane character",
+      "lines": [
+        {"role":"user","content":"caf\u00e9 \u041f\u0440\u0438\u0432\u0435\u0442 \u65e5\u672c\u8a9e \ud83d\ude80 done"}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"café Привет 日本語 🚀 done\",\"role\":\"user\"}","lineDigest":"16e79bfa52bee9a41ca8a433f49f18c92ebec686bc736631b0869b8687a88541","archivePrefixDigest":"e756c3fc01cefebb66c62cee029f6fad64f15f94fd4d4698f8f12b42c1a0f789"}
+        ],
+        "archiveDigest": "e756c3fc01cefebb66c62cee029f6fad64f15f94fd4d4698f8f12b42c1a0f789",
+        "contextDigest": "ccd52575dbefa42cf4b0ee2dd8dd79b05c5443fd70da587601aa87d5177b2b9e"
+      }
+    },
+    {
+      "name": "numbers: negative zero and floats",
+      "lines": [
+        {"role":"tool","content":"n","values":[-0,0,1.5,0.1,-2.25,1e21,123456789.125,1e-7]}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"n\",\"role\":\"tool\",\"values\":[0,0,1.5,0.1,-2.25,1e+21,123456789.125,1e-7]}","lineDigest":"0a118513c1bb3e048f2cbe0eab40a81c266ec01de7a2136b2d5bc8f9db691d75","archivePrefixDigest":"c5e612db84e37bce4835321e97af462c7f09a7602cbba8cf0b46765e8324e495"}
+        ],
+        "archiveDigest": "c5e612db84e37bce4835321e97af462c7f09a7602cbba8cf0b46765e8324e495",
+        "contextDigest": "2789b31163707df3983c8533d96ad15e0a24a204f1a6db31b2babef9396ac06a"
+      }
+    },
+    {
+      "name": "tool-call shaped assistant line",
+      "lines": [
+        {"role":"assistant","content":"","ts":"2026-02-02T02:02:02.000Z","kind":"message","provenance":"model","toolCalls":[{"id":"call_1","name":"read_file","arguments":"{\"path\":\"a.txt\"}"},{"id":"call_2","name":"run","arguments":"{}"}]},
+        {"role":"tool","content":"ok","toolCallId":"call_1","isError":true,"trailStep":2}
+      ],
+      "expected": {
+        "lines": [
+          {"canonical":"{\"content\":\"\",\"kind\":\"message\",\"provenance\":\"model\",\"role\":\"assistant\",\"toolCalls\":[{\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\",\"id\":\"call_1\",\"name\":\"read_file\"},{\"arguments\":\"{}\",\"id\":\"call_2\",\"name\":\"run\"}]}","lineDigest":"a74f2a11694868478ea669e3746f888118a02a0712a691e64c0f335ea3c7a89e","archivePrefixDigest":"8c594c46bfb68d809d41e3c4bd8a31b50c844a6d8b9df45bde9c887f24207608"},
+          {"canonical":"{\"content\":\"ok\",\"isError\":true,\"role\":\"tool\",\"toolCallId\":\"call_1\",\"trailStep\":2}","lineDigest":"a3441e618cc437c1381b3800fb5677cb8d99c7f561cffd0e0d4375593c2f3ab9","archivePrefixDigest":"7d2c09a99179806fae5e3702c50a5b769b1995f4921bb2c569f07a3c3b32e557"}
+        ],
+        "archiveDigest": "7d2c09a99179806fae5e3702c50a5b769b1995f4921bb2c569f07a3c3b32e557",
+        "contextDigest": "4cb05cad17347218e4a28f021ab167402410434b544f958d0a25f9b0aee718aa"
+      }
+    }
+  ]
+}

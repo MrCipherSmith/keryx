@@ -200,3 +200,103 @@ describe("Team Hub authenticated durable API", () => {
     const revisions = await json<{ revisions: CodeRevision[] }>(await request(`/projects/${p.id}/revisions`)); expect(revisions.revisions).toHaveLength(0);
   });
 });
+
+describe("Team Hub shared document kinds", () => {
+  const send = (p: Project, documents: { path: string; kind: string; content: string }[], sourceRevision = "local-source-kinds") =>
+    request(`/projects/${p.id}/import`, { method: "POST", token: agentToken, body: { expectedVersion: p.version, sourceRevision, documents } });
+  const errorCode = async (response: Response) => ((await response.json()) as { error: { code: string } }).error.code;
+  const newKinds = [
+    { path: ".metaproject/memory/lessons/cache.md", kind: "memory", content: "# Lesson\nKeep the cache." },
+    { path: ".metaproject/rules/core/style.mdc", kind: "rule", content: "# Rule\nOne statement per line." },
+    { path: ".metaproject/skills/review/SKILL.md", kind: "skill", content: "# Skill\nReview the change." },
+    { path: ".metaproject/wiki/decisions/adr-1.md", kind: "decision", content: "# Decision\nKinds are fixed at first import." },
+  ];
+
+  test("imports one document of each new kind and serves them with their kinds in context", async () => {
+    const p = await project();
+    const result = await json<ImportResponse>(await send(p, newKinds));
+    expect(result.documents.map((d) => [d.path, d.kind, d.version, d.approval])).toEqual(newKinds.map((d) => [d.path, d.kind, 1, "unreviewed"]));
+    expect(result.proposals).toEqual([]);
+    const context = await json<{ fullSnapshot: boolean; manifest: { path: string; kind: string }[]; documents: HubDocument[] }>(await request(`/projects/${p.id}/context`, { token: agentToken }));
+    expect(context.fullSnapshot).toBe(true);
+    expect(context.manifest.map((d) => [d.path, d.kind]).sort()).toEqual(newKinds.map((d) => [d.path, d.kind]).sort());
+    expect(context.documents.map((d) => [d.path, d.kind, d.content]).sort()).toEqual(newKinds.map((d) => [d.path, d.kind, d.content]).sort());
+  });
+
+  test("rejects an unknown document kind with 400 invalid-kind and stores nothing", async () => {
+    const p = await project();
+    for (const kind of ["code", "Wiki", "", ["wiki"], null]) {
+      const response = await request(`/projects/${p.id}/import`, { method: "POST", token: agentToken, body: { expectedVersion: p.version, sourceRevision: "local-source-kinds", documents: [newKinds[0], { path: "src/main.md", kind, content: "# Not a shared kind" }] } });
+      expect(response.status).toBe(400);
+      expect(await errorCode(response)).toBe("invalid-kind");
+    }
+    const docs = await json<{ documents: HubDocument[] }>(await request(`/projects/${p.id}/documents`));
+    expect(docs.documents).toEqual([]);
+  });
+
+  test("a data directory holding only wiki and spec documents reopens, serves, and re-imports unchanged", async () => {
+    const p = await project();
+    const first = await imported(p);
+    app.close(); app = createHubApplication(config);
+    const docs = await json<{ documents: HubDocument[] }>(await request(`/projects/${p.id}/documents`, { token: reviewerToken }));
+    expect(docs.documents.map((d) => [d.id, d.kind, d.version, d.contentDigest]).sort()).toEqual(first.documents.map((d) => [d.id, d.kind, 1, d.contentDigest]).sort());
+    const before = await json<{ revision: number; manifest: { id: string; kind: string; version: number }[]; documents: HubDocument[] }>(await request(`/projects/${p.id}/context`, { token: agentToken }));
+    expect(before.manifest.map((d) => d.kind).sort()).toEqual(["spec", "wiki"]);
+    expect(before.documents).toHaveLength(2);
+    const again = await json<ImportResponse>(await send(first.project, first.documents.map(({ path, kind, content }) => ({ path, kind, content })), "local-source-1"));
+    expect(again.proposals).toEqual([]);
+    expect(again.documents.map((d) => [d.id, d.kind, d.version, d.contentDigest])).toEqual(first.documents.map((d) => [d.id, d.kind, 1, d.contentDigest]));
+    const after = await json<typeof before>(await request(`/projects/${p.id}/context`, { token: agentToken }));
+    expect(after.revision).toBe(before.revision);
+    expect(after.manifest).toEqual(before.manifest);
+    const wiki = first.documents.find((d) => d.kind === "wiki")!;
+    const changed = await json<ImportResponse>(await send(again.project, [{ path: wiki.path, kind: "wiki", content: "# Architecture\nChanged locally." }], "local-source-2"));
+    expect(changed.proposals).toHaveLength(1);
+    expect(changed.proposals[0]).toMatchObject({ documentId: wiki.id, baseVersion: 1, status: "pending", content: "# Architecture\nChanged locally." });
+    const stored = await json<HubDocument>(await request(`/projects/${p.id}/documents/${wiki.id}`));
+    expect([stored.kind, stored.version, stored.content]).toEqual(["wiki", 1, wiki.content]);
+  });
+
+  test("a decision page already stored as wiki keeps its kind and version on re-import as decision", async () => {
+    const p = await project();
+    const path = ".metaproject/wiki/decisions/x.md"; const content = "# Decision X\nStored before kinds grew.";
+    const first = await json<ImportResponse>(await send(p, [{ path, kind: "wiki", content }]));
+    const original = first.documents[0]!;
+    app.close(); app = createHubApplication(config);
+    const context = await json<{ revision: number }>(await request(`/projects/${p.id}/context`));
+    const same = await send(first.project, [{ path, kind: "decision", content }], "local-source-2");
+    expect(same.status).toBe(200);
+    const unchanged = await json<ImportResponse>(same);
+    expect(unchanged.proposals).toEqual([]);
+    expect(unchanged.documents.map((d) => [d.id, d.kind, d.version, d.contentDigest])).toEqual([[original.id, "wiki", 1, original.contentDigest]]);
+    const differs = await send(unchanged.project, [{ path, kind: "decision", content: "# Decision X\nRevised." }], "local-source-3");
+    expect(differs.status).toBe(200);
+    const revised = await json<ImportResponse>(differs);
+    expect(revised.proposals).toHaveLength(1);
+    expect(revised.proposals[0]).toMatchObject({ documentId: original.id, baseVersion: 1, status: "pending", content: "# Decision X\nRevised." });
+    expect(revised.documents.map((d) => [d.id, d.kind, d.version])).toEqual([[original.id, "wiki", 1]]);
+    const stored = await json<HubDocument>(await request(`/projects/${p.id}/documents/${original.id}`));
+    expect([stored.kind, stored.version, stored.content]).toEqual(["wiki", 1, content]);
+    expect((await json<{ revision: number }>(await request(`/projects/${p.id}/context`))).revision).toBe(context.revision);
+  });
+
+  test("any other kind change still fails 409 kind-conflict and leaves the document alone", async () => {
+    const p = await project();
+    const stored = [
+      { path: ".metaproject/wiki/decisions/y.md", kind: "decision", content: "# Decision Y" },
+      { path: ".metaproject/wiki/architecture.md", kind: "wiki", content: "# Architecture" },
+      { path: ".metaproject/rules/core/style.md", kind: "rule", content: "# Rule" },
+    ];
+    const first = await json<ImportResponse>(await send(p, stored));
+    // A wiki page outside the decisions folder is not the pre-existing decision page the exception is for.
+    for (const [path, kind] of [[stored[0]!.path, "wiki"], [stored[1]!.path, "spec"], [stored[1]!.path, "memory"], [stored[1]!.path, "decision"], [stored[2]!.path, "decision"], [stored[2]!.path, "skill"]] as const) {
+      const response = await send(first.project, [{ path, kind, content: "# Reclassified" }], "local-source-2");
+      expect(response.status).toBe(409);
+      expect(await errorCode(response)).toBe("kind-conflict");
+    }
+    const docs = await json<{ documents: HubDocument[] }>(await request(`/projects/${p.id}/documents`));
+    expect(docs.documents.map((d) => [d.path, d.kind, d.version, d.content])).toEqual(stored.map((d) => [d.path, d.kind, 1, d.content]));
+    const proposals = await json<{ proposals: Proposal[] }>(await request(`/projects/${p.id}/proposals`));
+    expect(proposals.proposals).toEqual([]);
+  });
+});

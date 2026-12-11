@@ -92,6 +92,16 @@ describe("switching", () => {
     expect(r.planSwitch("c")).toBe("load");
   });
 
+  test("a failed load forgets the Team Hub share state keryx sent for it, so a later answer is judged on its own", () => {
+    const r = holding();
+    r.beginLoad("c");
+    r.hubShares.set("c", "shared");
+    r.hubShares.set("a", "shared");
+    r.loadFailed("c");
+    expect(r.hubShares.has("c")).toBeFalse();
+    expect(r.hubShares.get("a")).toBe("shared"); // a held session's state stays
+  });
+
   test("a reset forgets what keryx held but keeps the shown session for a restart", () => {
     const r = holding();
     r.turns.set("a", "turn");
@@ -210,7 +220,8 @@ describe("admitting keryx's requests", () => {
 describe("child channel: a child's request and a wake turn (§2.4, §6.3)", () => {
   const childAsk = (sessionId: string) => ({
     sessionId,
-    toolCall: { toolCallId: "child-run-1-1", title: "@claude-1: run ls", rawInput: { child: "claude-1", agent: "claude-cli", request: { command: "ls" } } },
+    toolCall: { toolCallId: "child-run-1-1", title: "@claude-1: run ls", rawInput: { child: "claude-1", agent: "claude-cli", request: { command: "ls" } },
+      _meta: { keryx: { child: { name: "claude-1", runId: "run-1", agent: "claude-cli" } } } },
     options: [],
   });
 
@@ -227,6 +238,9 @@ describe("child channel: a child's request and a wake turn (§2.4, §6.3)", () =
   test("a request whose rawInput names no child still needs a turn", () => {
     const r = holding();
     expect(r.admit({ sessionId: "a", toolCall: { toolCallId: "t", rawInput: { child: " " } } })).toBeNull();
+    // A model-chosen `rawInput.child` without keryx's `_meta.keryx.child` marker is not a child's request.
+    const { _meta: _unused, ...spoofed } = childAsk("a").toolCall;
+    expect(r.admit({ sessionId: "a", toolCall: spoofed })).toBeNull();
     expect(r.admit({ sessionId: "a", toolCall: { toolCallId: "t", rawInput: { command: "ls" } } })).toBeNull();
   });
 

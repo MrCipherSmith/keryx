@@ -30,6 +30,7 @@ import {
   runAgentTurn,
   sanitizeNudgeToolName,
   scrubControlNonce,
+  scrubControlNonceFromHistory,
   toolCallHash,
 } from "./agent";
 import type { AgentDeps, AgentIO } from "./agent";
@@ -1030,6 +1031,24 @@ test("flow 347 T17: a task notification echoing the session nonce has it replace
 test("flow 347 T17: scrubControlNonce replaces every occurrence and is identity otherwise", () => {
   expect(scrubControlNonce("a N1 b N1", "N1")).toBe("a [nonce] b [nonce]");
   expect(scrubControlNonce("plain", "N1")).toBe("plain");
+});
+
+test("SEC-W29-001: a history entering a running shell is scrubbed in tool-call arguments as well as in content", () => {
+  const untouched = { role: "user" as const, content: "plain" };
+  const scrubbed = scrubControlNonceFromHistory(
+    [
+      untouched,
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "c1", name: "shell_exec", arguments: '{"command":"echo N1"}' }] },
+      { role: "tool" as const, content: "said N1", toolCallId: "c1" },
+    ],
+    "N1",
+  );
+  expect(JSON.stringify(scrubbed)).not.toContain("N1");
+  expect(scrubbed[1]?.toolCalls?.[0]).toEqual({ id: "c1", name: "shell_exec", arguments: '{"command":"echo [nonce]"}' });
+  expect(scrubbed[2]?.content).toBe("said [nonce]");
+  // A line without the nonce is the same object, and no nonce means nothing to scrub.
+  expect(scrubbed[0]).toBe(untouched);
+  expect(scrubControlNonceFromHistory([untouched], undefined)).toEqual([untouched]);
 });
 
 test("runAgentTurn accepts a completed report containing action stems", async () => {

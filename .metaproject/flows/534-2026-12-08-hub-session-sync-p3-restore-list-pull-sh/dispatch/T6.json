@@ -1,0 +1,100 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T6",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Restore core: store fields, line conversion, download with checks, binding and repository checks, session creation, integration test",
+    "description": "Restore creates a NEW local session from a session stored on the Team Hub (specification.md sections 5.4 and 5.5, protocol.md for the wire). The design is fixed in plan.md sections 'Store changes', 'Restore sequence' and 'Decisions taken where the specification was silent' — read them; they bind you. Task T5 already added `HubSyncClient.listSessions/setVisibility/deleteSession` and src/session/sync/hub-library.ts with the mapping of Hub and transport errors to reasons: reuse that mapping, do not write a second one. Finish line: (1) Store (src/session/store.ts and src/harness/provider/types.ts): `SessionSummary.restoredFrom?` as plan.md names it, added to the type and to the `readSummaryFile` allowlist with field-by-field validation (a malformed value reads as absent, it never makes the summary unreadable), preserved by `persistHistory`, `renameSession` and every other summary write; a `restoredFrom` option on `createSession`; an exported function that clears `restoredFrom.notePending` (used by a later task) without touching history files. Two line flags `restored?: true` and `outputWithheld?: true` on `NormalizedMessage` and `TranscriptLine`, written by `serializeJsonl` and read by `readJsonl`, surviving a load-then-persist round trip; check the places that rebuild a message object from another (src/session/prune.ts `withoutReplay` and collapse, src/session/bounded-request.ts, compaction) keep or deliberately drop them and say which. Existing store tests stay green. (2) src/session/sync/restore-lines.ts: uploaded line (a `SessionLine`, i.e. unknown JSON) to `NormalizedMessage` by an explicit allowlist that mirrors `UploadLine` in upload-serializer.ts; it sets `restored: true` on every line, keeps `outputWithheld`, keeps `ts`, never sets `spillPath`, `reasoning` or `slateFrame`, and rejects (returns an error naming the line index and the reason, never skips) a line with an unknown role, a non-string content, malformed tool calls, or a `reasoning`/`spillPath` key. (3) src/session/sync/restore.ts exports `restoreHubSession(input)` implementing the nine steps of plan.md 'Restore sequence' with every dependency injected: source checkout path, target checkout path, data directory, binding resolver (`SessionSyncBindingResolver` from sender.ts), environment, fetch, clock, `collectGitState`, and `confirmRepositoryMismatch(question) => Promise<boolean>`. It returns a discriminated result: restored `{ session summary, sessionDir, hubSession: {id, generation, seq}, contextLines, archiveLines, withheldOutputs, comparison }` or refused `{ reason, message }` with reasons at least: not-connected, binding-unreadable, different-project, upload-in-progress, changed-during-download, digest-mismatch, invalid-line, repository-mismatch-declined, write-failed, plus the reasons of the T5 mapping for Hub and transport failures. It never throws for these. Also export the pure comparison `compareRepository(recorded: SyncedSessionGit, current: CheckoutGitState | undefined)` returning for each of repository, branch, commit and uncommitted-changes the recorded and current value and whether the repository differs under decision 2 of plan.md. The created session gets a new random identifier, the Hub title, provider and model, `restoredFrom` with `notePending: true`, the withheld-output count, and `repositoryMismatch { recorded, current, confirmedAt }` when the person confirmed. The session is written through `createSession` and `persistHistory` only (the normal write path); `persistHistory` redacts again — confirm with a test that a line already at the upload serializer's fixed point is not changed by it (the digest equality of AC1 depends on it) and report plainly if it can change. No slate, no rewind data, no tool-output directory, no sync state is created. (4) Tests, written first and seen red. src/session/sync/restore.test.ts (may use the real in-process Hub through the wire wrapper `syncWire`, which can inject faults and hooks between requests): refusal before any request when the source or the target checkout is not connected, when the binding is unreadable, when the target is bound to another project or another Hub address (assert zero requests and no session directory in the target); upload-in-progress; the session changing between the first and the last read (use a wire hook to upload more lines mid-download) answers changed-during-download; an archive or context line altered in transit answers digest-mismatch; a deleted session, an unknown session and a private session of another person; the Hub not answering; an invalid line; a repository mismatch calls the confirmation with both repositories, a refusal leaves no session directory, a confirmation is recorded in the summary with its time; equal repositories and an unknown recorded repository do not ask; a failed write removes the half-made session directory; the token value appears in no message. src/session/sync/restore-integration.test.ts: two installations (separate data directories, different checkout paths, see sync-integration.test.ts) and one real in-process Hub; installation 1 uploads the fixture session `buildSyncFixtureSession` (it has tool calls, a spilled output, reasoning, a slate) through the real uploader; installation 2 restores it; assert everything AC1 lists — new identifier, `serializeSessionForUpload` of the restored session yields a context digest and an archive prefix digest equal to the Hub record's `contextDigest` and `prefixDigest`, the restored directory holds only the store's own files (list the directory and compare with an explicit expected set; no slate.json, no rewind data, no tool-output, no sync-state.json), the summary records Hub address, Hub session identifier, generation and seq, the Hub session record, archive pages and context are deep-equal before and after, and every file of the original local session is byte-equal before and after. Also assert none of the fixture's `forbidden` strings is in any file of the restored session directory. Also a case for a session with several archive pages (force small pages with the archive `limit` or enough lines) and the `context-not-found` case of plan.md.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC1: (spec AC-8) A session uploaded by one installation to a real in-process Hub is restored by a second installation with its own data directory and a different checkout path: a new local session with a new identifier exists in the target checkout, the context digest and the archive prefix digest of the restored session computed by the upload serializer equal the Hub's `contextDigest` and `prefixDigest`, the restored session directory holds no slate, no rewind data, no tool-output file and no sync state, the summary records the Hub address, Hub session identifier, generation and `seq`, and the Hub session record, its archive and context and the files of the original local session are byte-equal before and after. [verify: exec `bun test src/session/sync/restore-integration.test.ts`]",
+    "AC4: (spec AC-11) A restore whose target checkout is connected to another Hub address or another Hub project, or is not connected, is refused before any history is downloaded and creates no local session; a restore whose recorded repository differs from the target checkout's repository creates no local session unless the person confirms, the question names both repositories, a refusal leaves nothing behind, and a confirmation is recorded in the summary of the restored session with its time. [verify: exec `bun test src/session/sync/restore.test.ts src/commands/sessions-hub.test.ts`]",
+    "AC8: A restore that cannot complete leaves no local session and reports a reason: the Hub does not answer, the session is deleted, the upload of the session is still in progress, the generation or the counters change between the first and the last read, or the downloaded archive or context does not match the digest the Hub states. [verify: exec `bun test src/session/sync/restore.test.ts` · sensitive: failure-scenario]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T6.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/requirements/hub-session-sync/protocol.md",
+    "src/hub/session-sync/contract.ts",
+    "src/session/store.ts",
+    "src/harness/provider/types.ts",
+    "src/session/sync/upload-serializer.ts",
+    "src/session/sync/canonical.ts",
+    "src/session/sync/hub-client.ts",
+    "src/session/sync/hub-library.ts",
+    "src/session/sync/sender.ts",
+    "src/session/sync/git-state.ts",
+    "src/session/sync/sender.test-support.ts",
+    "src/session/sync/sync-integration.test.ts",
+    "src/session/sync/fixture.test-support.ts",
+    "src/session/prune.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T6.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/session/store.ts, src/harness/provider/types.ts (the two line flags only), src/session/sync/restore-lines.ts (new), src/session/sync/restore.ts (new), their tests src/session/sync/restore-lines.test.ts, restore.test.ts, restore-integration.test.ts (new), src/session/sync/index.ts, the store's existing test files where a new field needs a case, src/session/sync/sender.test-support.ts for shared test helpers. Also src/session/sync/upload-serializer.ts and its test for ONE behaviour: a line that carries `outputWithheld: true` (with or without a `spillPath`) is uploaded with `outputWithheld: true`, and `restored` is never uploaded; nothing else in the serializer changes. Do NOT change src/session/sync/upload-plan.ts (task T7 owns it) and nothing under src/hub.",
+    "Targeted tests: bun test src/session/sync/restore-lines.test.ts src/session/sync/restore.test.ts src/session/sync/restore-integration.test.ts src/session/sync/sync-integration.test.ts src/session/sync/upload-serializer.test.ts src/lib/import-policy.live.test.ts && bun test src/session/store",
+    "AC4's command-level half (the `--into` flag and the terminal question) and AC1's `sessions pull` output are task T9; here you prove the module.",
+    "The upload serializer must send `outputWithheld: true` for a restored line that carries the flag, otherwise the restored session does not re-serialize to the Hub digests; that one serializer change is yours (see the files you may change) with a test in upload-serializer.test.ts. With it, AC1's digest equality must hold for the whole fixture session, withheld line included; if it still does not, find out why and report the cause instead of weakening the assertion."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T06:59:31.241Z",
+    "created_by": "flow-orchestrator"
+  }
+}

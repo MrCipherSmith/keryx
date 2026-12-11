@@ -18,6 +18,36 @@ export function parseHubShareCommand(line: string): HubShareAction | undefined {
   return "usage";
 }
 
+/**
+ * What a surface says about its Hub share. One wording for the terminal and the desktop's agent server:
+ * the terminal shares a shell, the desktop a session.
+ */
+export function hubShareMessages(surface: "terminal" | "desktop"): {
+  readonly turnedOff: string;
+  readonly on: string;
+  readonly connecting: string;
+  readonly off: string;
+  readonly leaseLost: string;
+  readonly starting: string;
+  readonly notEnrolled: string;
+  /** The summary Hub shows for an approval it may not answer. */
+  readonly localApproval: string;
+} {
+  const noun = surface === "terminal" ? "shell" : "session";
+  return {
+    turnedOff: `◇ Hub sharing is off. This ${noun} is still running.`,
+    on: "◇ Hub sharing is on.",
+    connecting: "◇ Connecting to Team Hub…",
+    off: "◇ Hub sharing is off.",
+    leaseLost: surface === "terminal"
+      ? "◇ This shell no longer owns the session. Reopen it before sharing with Team Hub."
+      : "◇ This connection no longer owns the session. Reopen it before sharing with Team Hub.",
+    starting: `◇ Connecting to Team Hub and sharing this ${noun}'s recent messages…`,
+    notEnrolled: "◇ Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.",
+    localApproval: `The ${surface} is waiting for an approval.`,
+  };
+}
+
 /** The label a line from Telegram carries in the transcript echo and the queue. */
 export const TG_LABEL = TG_SOURCE;
 /** The echo marker for a Telegram line (the user's own lines keep `❯`). */

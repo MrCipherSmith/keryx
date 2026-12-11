@@ -1,0 +1,57 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice-03 holds the flow-531 machine-written resolved JSON, the desktop sync indicator (sessionSync.ts, SessionSyncStatus.tsx, reducer, SessionView, CSS, tests) and the docs/spec updates. No layer, dependency-direction or module-boundary violation found. The desktop module copies the ACP wire constants instead of importing them from src/acp/protocol.ts, as the hub-share module already does; its state set and field names match AcpSessionSyncState in src/acp/protocol.ts and the sender in src/acp/session-sync-status.ts. Not run: tests (read-only round).",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "line": null,
+      "quote": "Session sync copies the history of your interactive Keryx sessions to a Team",
+      "problem": "The user guide, the cli-reference rows and the mkdocs/index entries describe session sync as available behaviour with no 'not released' note, while the spec and README of this same change say P2b is implemented in a pull request into the package branch, not merged and not released.",
+      "impact": "If docs/docs is published from a branch that ships before the feature is released, readers get instructions for commands that do not exist in their build. Not a structural defect; it depends on how docs are published.",
+      "suggested_fix": "Confirm docs/docs is only published at release, or add the same 'not released' delivery-state line the requirements docs carry.",
+      "evidence": "docs/requirements/hub-session-sync/specification.md section 5.2 delivery-state paragraph versus docs/docs/guides/team-hub-session-sync.md, which has no such paragraph.",
+      "confidence": "low",
+      "reviewer": "review-architecture",
+      "publication": "question"
+    }
+  ],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Architecture Review (wave 2, slice-03)
+
+### Summary
+The desktop side adds a read-only status element fed by `_keryx/session_sync` updates. Layering matches the existing hub-share pattern: wire parsing in `session/sessionSync.ts`, per-session state in the reducer (`ConvState.sessionSync`, cleared in `releaseConversation`, projected by `shownView`), rendering in `SessionSyncStatus.tsx` which takes a narrow `SessionSyncSource` interface, mounted beside `HubShareControl` in `SessionView`. The component holds no logic beyond a guard; derived text lives in pure functions. No finding above info.
+
+### Checked
+- Wire contract: states `none|pending|synced|retrying|failing|blocked|stopped`, optional `reason` and `message` equal `AcpSessionSyncState` (src/acp/protocol.ts) and `wire()` in src/acp/session-sync-status.ts. The extension name is the same constant on both sides. Copying the constants instead of importing is the established desktop rule (the wire is the contract), noted in the file header.
+- Per-session state: stored per `ConvState`, shown by `shownView`, dropped on release or lost connection; `resend` on load restores it. Covered by reducer tests.
+- Dependency direction: the desktop module imports only `../acp/types`; nothing reaches into src/ internals.
+- Flow 531 resolved JSON (T6-T11): machine-written inputs, no secrets or personal data seen.
+- Docs and spec: statements about the sync states, modes and exit codes agree with each other within the slice; the code behind `keryx sessions sync` and `hub session-sync` is in other waves and was not verified here.
+
+### Not verified
+- Test results (not run).
+- Behaviour of src/session/sync/* and src/commands/* against the doc claims (other slices).
+
+### Layer Violations
+None detected.
+### Dependency Direction
+None detected.
+### Module Boundary Violations
+None detected.
+### Design Pattern Misuse
+None detected.
+### Dependency Inversion
+None detected.
+### Framework-Specific
+React: no component-level logic or raw-observable concern; MobX not used.

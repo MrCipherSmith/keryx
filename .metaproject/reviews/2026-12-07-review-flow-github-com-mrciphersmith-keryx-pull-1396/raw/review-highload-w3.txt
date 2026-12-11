@@ -1,0 +1,71 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "Wave 3 (slice-04: ACP sync indicator, `keryx sessions sync`, `sessions list` SYNC column, shell/acp sender start and exit flush). No blocker or major. Per-session uploads are serialised by the uploader's file lock (src/session/sync/uploader.ts, withFileLockAsync), the sender's timers are unref'd, the status-feed listeners are unsubscribed on connection end and on shell release, and every exit path that starts a sender flushes it with a bounded deadline and stops it. Three low-severity observations remain.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/commands/sessions-sync.ts",
+      "line": null,
+      "quote": "const { outcome } = await syncSession(upload, binding, target, id !== undefined ? { retryStopped: true } : {});",
+      "problem": "The bare `keryx sessions sync` walks every queued session of the project strictly one after another and does not stop on an outcome that is the same for all of them (a Hub that does not answer, a token the Hub rejects, sync disabled for the Hub).",
+      "impact": "Trigger: N sessions are queued and the Hub is unreachable or rejects the token; one command run costs N sequential requests, each as slow as the transport timeout, and each failure advances that entry's attempt count and backoff, so one run can move every queued session to `failing`. Bounded by one run and by the person who typed it, hence minor.",
+      "suggested_fix": "After a `blocked` outcome whose reason does not depend on the session (token-rejected, sync-disabled-hub, sync-disabled-project, personal-identity-required) or after a `failed` transport outcome, stop the loop and report the remaining sessions as not attempted, the way the sender can short-circuit on a global block.",
+      "evidence": "The loop `for (const target of targets) { const { outcome } = await syncSession(...) ... results.push(...) }` has no early exit; `targets` comes from `queuedTargets`, which lists the whole outbox of the project. The per-attempt bookkeeping is in syncSession (another slice); not re-verified here.",
+      "confidence": "medium",
+      "reviewer": "review-highload"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "preserve: preserveThenFlushSessionSync(() => finalizerBox.current?.(), sessionSync),",
+      "problem": "On SIGINT/SIGTERM/SIGHUP in the readline shell the bounded session-sync flush (up to 3 s) now runs inside `preserve`, which `makeSignalShutdown` awaits before `release()` (bus leave, lease release) and before the background-job sweep and MCP close.",
+      "impact": "Trigger: a signal while the Hub is slow and an upload is in flight. The session lease, the bus presence and the tracked background jobs' process groups stay up to 3 s longer than before; a supervisor whose stop grace is shorter than finalizer + 3 s + cleanup kills the shell with SIGKILL before the job sweep, leaving job process groups and MCP children behind. A second signal after `forceGraceMs` (1 s) still forces the exit, so an interactive Ctrl-C is not stuck.",
+      "suggested_fix": "Either run the flush concurrently with the job sweep and MCP close (they are independent), or cap it lower on the signal path than the normal-exit 3 s.",
+      "evidence": "makeSignalShutdown: `try { await parts.preserve(); } catch { failed = true; }` then `release()`, then `Promise.allSettled([sweepAll(), closeMcp()])`; the new test 'the flush runs after the finalizer and before the session is released' pins this order on purpose, so it is a design choice whose cost is the delayed sweep, not a defect in the test.",
+      "confidence": "medium",
+      "reviewer": "review-highload"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/session/sync/status.ts",
+      "line": null,
+      "quote": "const shown = new Map<string, Shown>();",
+      "problem": "The status feed's `shown` map gets one record per session directory the process ever reported an upload outcome for, and is never pruned (only a test reset clears it).",
+      "impact": "Trigger: a long-lived `keryx acp` process (desktop client) that uploads many sessions over days. Growth is one small record per session, bounded by the number of sessions in the data directory, so no exhaustion is shown; noted for the owner of the feed.",
+      "suggested_fix": "None needed now; prune the entry when a session is released from the connection, or cap the map, if sessions per process ever become unbounded.",
+      "evidence": "src/session/sync/status.ts: `shown.set(sessionDir, {...})` in noteSessionSyncOutcome, `shown.clear()` only in resetSessionSyncStatusFeed. The file is in another slice; read for context.",
+      "confidence": "high",
+      "reviewer": "review-highload"
+    }
+  ],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+## High-Load Review
+
+Scope: PR 1396, base 9f6f352d7, head 9870d1f3f, diff mode, slice-04 (src/acp/*, src/commands/acp.ts, sessions.ts, sessions-sync.ts, shell.ts and their tests). Load profile: not provided; triggers used are concurrent shells/ACP processes sharing one data directory and one outbox, N queued sessions, and a slow or unreachable Hub. No tests were run (exec budget 0); the round's tests-to-run result was not available.
+
+Summary: no blocker or major. Stats: blocker 0 | major 0 | minor 2 | info 1.
+
+Findings by group:
+- CLI / Multi-Session: F-001 (bare `sessions sync` loops all queued sessions without a short-circuit), F-002 (signal shutdown flush delays lease release and the job sweep).
+- Concurrency & Races: None detected. Several processes (shells, acp, the command) drain the same outbox, but each upload takes a per-session lock in the data directory (`sessionSyncLockPath`, `withFileLockAsync`, stale takeover, heartbeat) and a busy session returns a retryable `failed("busy")`.
+- Resources: F-003 (info). Sender timers are unref'd, the flush deadline timer is cancelled in `finally`, the sender's own `AbortController` ends requests in flight on `stop`, and the status-feed subscription is released on connection end (`sessionSyncUpdates?.close()`) and on shell release (`stopSessionSyncNotices()`).
+- Caching, Lock Contention, Async / Queues: None detected.
+- Retry / Timeout: no retry loop was added in this slice; the sender's retry cadence comes from the outbox backoff (other slices).
+- Idempotency: None detected in this slice; the `session/load` resend is a status update only and sends nothing to the Hub.
+
+Clean Areas: Part A, C, D, E, G (this slice adds no shared in-process mutable state beyond the feed's `shown` map, no cache, no transaction and no queue of its own); Part 0 start/stop pairing on every exit path of `shellCommand` (full-screen return, full-screen throw, fall-through to readline with a single stop after the readline session's own flush) and of `acpCommand` (finally block).
+
+Not verified: the uploader's request timeout and the outbox backoff constants (other slices); the TUI process's own SIGTERM handling (outside this diff).

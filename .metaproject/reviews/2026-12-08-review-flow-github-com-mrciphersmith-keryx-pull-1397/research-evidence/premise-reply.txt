@@ -1,0 +1,78 @@
+STATUS: DONE
+
+```json keryx:premises
+{
+  "judge": "review-premise",
+  "model": "claude-opus-5-5",
+  "premises": [
+    { "finding_id": "R1-001", "verdict": "upheld", "reasoning": "No prior signal of intent: features/remote.tsx exports three views only, every other consumer goes through that facade, and CONTRACTS.md (unchanged text) asks feature-local styles for a feature prefix. The reuse is chosen by this branch, which cannot ratify itself; the suggested shared module makes the system more consistent." },
+    { "finding_id": "R1-005", "verdict": "upheld", "reasoning": "The results are point-in-time worker records, but no rule read here says a superseded result needs no pointer; the fix leaves the results as written and only adds the link, which a senior reviewer would accept." },
+    { "finding_id": "R1-006", "verdict": "upheld", "reasoning": "Timestamps later than the commit that holds them are a plain record error; no intent signal or practice speaks for them." },
+    { "finding_id": "R1-008", "verdict": "upheld", "reasoning": "Every other project-scoped key in apps/hub-web/src is [scopeKey, projectId, ...] (workflow.tsx, project-overview.tsx, context.tsx, remote-hooks.ts), as CONTRACTS.md line 5 says. The only signal for the second shape is the paragraph this PR adds to CONTRACTS.md, which is the change ratifying itself; hooks.ts gives another cause (networkMode) for the no-re-read outcome. Either suggested fix is sound." },
+    { "finding_id": "R1-009", "verdict": "upheld", "reasoning": "session-view.tsx:46 derives `live` from read.data without looking at the error, so a 404 on re-read shows the 'missing' notice above the cached facts and transcript. The plan's own matrix treats 'missing (404)' as a state of the open session, not as an error beside kept data, and 'lose nothing already shown' (AC4) is written for failed loads; nothing shows the contradiction was chosen." },
+    { "finding_id": "R1-010", "verdict": "upheld", "reasoning": "hooks.ts:136 keeps the request armed while the target is absent and list.tsx:28 asks without a `within` area, although the hook's own comment says a late reply must not take focus from a control the person moved to. The code misses its stated intent." },
+    { "finding_id": "R1-013", "verdict": "upheld", "reasoning": "A test hygiene defect with a clear mechanism; the sibling tests in the same file narrow the intercept, so the fix makes the file more consistent." },
+    { "finding_id": "R1-015", "verdict": "upheld", "reasoning": "hooks.ts:92 and :98 write with setQueryData and no cancelQueries while reread (hooks.ts:105) leaves a fetch of the same key running and owner-controls.tsx releases the controls at once. Cancelling the in-flight read before a manual write is the query library's documented pattern, so practice supports the finding. The verifier confirmed the visibility leg and found the delete leg not reachable as written; that narrows the scope, it is not a premise ground to lower the severity." },
+    { "finding_id": "R1-019", "verdict": "upheld", "reasoning": "plan.md says three, the code and every other record say four; a record inconsistency with no intent behind it." },
+    { "finding_id": "R1-020", "verdict": "upheld", "reasoning": "tasks.md states that task definitions live in it and its hand-written ownership table stops at T11, while T12 and T13 changed shared files; nothing marks the omission as chosen." },
+    { "finding_id": "R1-023", "verdict": "upheld", "reasoning": "One creation time on seven dispatches, contradicted by flow.json for each, is a record error; no signal of intent." },
+    { "finding_id": "R1-024", "verdict": "upheld", "reasoning": "The dispatches name the subagent-result schema and two results do not follow it while three siblings do; the fix (reshape or journal the free-form acceptance) raises consistency." },
+    { "finding_id": "R1-028", "verdict": "upheld", "reasoning": "browser-support.mjs:84 states the intent ('The fixture removes its own processes and files on SIGTERM') and line 430 installs the handler only after the ready line, so the timeout's signal can never meet it. The pre-existing trial fixture has the same order, but the stated intent shows that order is a shared mistake, not a choice." },
+    { "finding_id": "R1-029", "verdict": "upheld", "reasoning": "The title promises a refused delete by the other person and the body sends none; either suggested fix is sound." },
+    { "finding_id": "R1-030", "verdict": "upheld", "reasoning": "The helper's own comment gives the intent ('so a wrongly allowed call would change state') and the two shared-session tests defeat it; the code misses its stated purpose." },
+    { "finding_id": "R1-031", "verdict": "upheld", "reasoning": "The PR's AC-32 decision (storage independent of live shares, no link between the two) is a product decision this finding does not dispute; it asks only that the test title and the AC6 record say what the test proves. That stands." },
+    { "finding_id": "R1-032", "verdict": "upheld", "reasoning": "Specification 7.2 names both places as pinned by this file and the failure message points to one of them; no intent signal for the omission." },
+    { "finding_id": "R1-033", "verdict": "upheld", "reasoning": "hooks.ts:35-36 gives a reason the Hub's keyset order (newest syncedAt first, later pages strictly below the cursor) does not produce. A defensive de-duplication is accepted practice and the finding allows keeping it; what it asks to correct is the stated reason and the test title." },
+    { "finding_id": "R1-034", "verdict": "upheld", "reasoning": "The whole-list re-map on every page is as described and nothing marks it as chosen; the fix starts with a measurement, which is sound. Severity is the reviewer's call." },
+    { "finding_id": "R1-036", "verdict": "upheld", "reasoning": "formatDate is the shared formatter CONTRACTS.md names and it predates this PR; the PR adds the first per-line caller on a list of unbounded length. The suggested cache in i18n/format.ts serves every caller and removes no consistency." },
+    { "finding_id": "R1-037", "verdict": "upheld", "reasoning": "The archive query takes the client defaults with no stated reason, and a sibling (remote/live-shells.tsx:145) already sets its own retention; the fix follows that precedent." },
+    {
+      "finding_id": "R1-038",
+      "verdict": "challenged",
+      "intent_signals": [
+        { "ref": "apps/hub-web/src/features/remote/shared.tsx:13", "says": "pre-existing sibling TechnicalDetails renders its JSON inside <details><summary> always mounted, no toggle state" },
+        { "ref": "apps/hub-web/src/features/remote/session-run-context.tsx:181", "says": "pre-existing sibling tool log of the live session is a plain <details className=\"session-tool-log\"> with its content mounted" }
+      ],
+      "practice_sources": [
+        { "name": "HTML Standard — 4.11.1 The details element, and Rendering 15.6 The details and summary elements", "says": "the content of a closed details stays in the document; its slot is rendered with content-visibility: hidden, so it is not laid out or painted, and find-in-page can reveal it (ancestor details revealing algorithm)" }
+      ],
+      "reasoning": "The fact is true: the text is mounted while the fold is closed. But that is how a details element is meant to be used and how every sibling fold in the application does it; the browser already skips layout and paint of closed content. The suggested fix (mount on toggle) would make this fold differ from its siblings and take the folded text out of find-in-page, for a cost the finding says was not measured.",
+      "question": "Folded tool output stays in the page while closed, as the standard details element and the application's other folds do. Keep it, or mount the text only while a fold is open (losing find-in-page inside closed folds)?",
+      "options": ["dismiss — keep the folded text mounted, as details is designed and the sibling folds do", "uphold — mount the text only while the fold is open"]
+    },
+    { "finding_id": "R1-039", "verdict": "upheld", "reasoning": "The PR edits the delivery-state paragraph and leaves beside it a P2b sentence its own base commit (the merge of #1396) makes false; no intent behind it." },
+    { "finding_id": "R1-040", "verdict": "upheld", "reasoning": "The flow's journal records the merge of P2b and context.md and description.md still give the open pull request as a reason; a record inconsistency." },
+    { "finding_id": "R1-041", "verdict": "upheld", "reasoning": "The PR's Open section states the `keryx hub status` sentence is not delivered, so 'the rest of AC-26' in the plan and the body contradicts the PR's own statement and leaves the sentence without an owner phase." },
+    { "finding_id": "R1-043", "verdict": "upheld", "reasoning": "The body names four added sentences and the diff also re-words the `lead` and the security-relevant `agents` sentence; the description understates the change." },
+    { "finding_id": "R1-045", "verdict": "upheld", "reasoning": "The header says the storage fact is not pinned and the diff adds a test that pins it for synced history; a stale comment the change itself made false." },
+    { "finding_id": "R1-049", "verdict": "upheld", "reasoning": "A test that asserts only absent state with no proof the request was sent; the worker's own result records that it cannot fail against an empty page." },
+    { "finding_id": "R1-051", "verdict": "upheld", "reasoning": "mobile-pwa.e2e.mjs:786 asserts less than step 17 names, and the comment at :782 expects a self-read that hooks.ts:17-18 and the PR decision rule out. The lax assertion is introduced by this branch and contradicts its own decision, so it is no signal against the finding." },
+    { "finding_id": "R1-054", "verdict": "upheld", "reasoning": "The fixture answers the re-read in a way authorization.ts cannot for three of the four codes, so the asserted page state is one the Hub never produces; the fake Hub already supports the honest form." },
+    { "finding_id": "R1-055", "verdict": "upheld", "reasoning": "The sentence has two halves and the pin proves only the negative one; AC7 and specification 7.2 name this file as the place where each fact is pinned." },
+    { "finding_id": "R1-056", "verdict": "upheld", "reasoning": "The 5xx half of the rule the PR states has no assertion on the 'result unknown' sentence; an untested branch of api.ts isDefiniteRefusal." },
+    { "finding_id": "R1-057", "verdict": "upheld", "reasoning": "The marker is lost as a side effect of display: flex, with no list-style: none or marker rule saying it was meant. Siblings that hide the marker do so explicitly for button-like menus (styles.css:698-699, 782-783; session-workspace.css:631-632), while the sibling transcript fold keeps it (session-workspace.css:484); the fix restores consistency." },
+    { "finding_id": "R1-058", "verdict": "upheld", "reasoning": "Sibling groups do carry aria-label alone, but with self-describing options; here the unlabeled choice decides who can read a private session and 'Project' does not say so. The fix (visible label wired by aria-labelledby) is standard practice." },
+    { "finding_id": "R1-059", "verdict": "upheld", "reasoning": "The PR makes the offline read fail visibly on purpose and the person then gets a sentence written for a write; libraryErrorMessage already prefers a library sentence, so the fix follows the feature's own mechanism." },
+    { "finding_id": "R1-060", "verdict": "upheld", "reasoning": "Recomputed from styles.css:12 and :14: #61756b on #edf2ef is about 4.35:1, under WCAG 1.4.3's 4.5:1 for 11 px text. Other sites use the same pair, which does not make it pass." }
+  ]
+}
+```
+
+## Summary
+
+36 findings judged (2 major, 34 minor): 35 upheld, 0 downgraded, 1 challenged, 0 owner-decision.
+
+Held:
+
+- **R1-038** (minor, review-performance) — challenged. Question: folded tool output stays in the page while closed, as the standard details element and the application's other folds do; keep it, or mount the text only while a fold is open (losing find-in-page inside closed folds)? Behind it: sibling folds that predate this PR mount their content the same way (`apps/hub-web/src/features/remote/shared.tsx:13` TechnicalDetails, `apps/hub-web/src/features/remote/session-run-context.tsx:181` tool log); the HTML Standard keeps closed details content in the document and renders it with `content-visibility: hidden`, so it is not laid out or painted; the finding's cost was not measured.
+
+Notes on the two majors:
+
+- **R1-009** upheld: the plan's own state matrix has "missing (404)" as a state of the open session; nothing shows that the cached transcript under the "not found or not shared" notice was chosen.
+- **R1-015** upheld: the verifier's result stands (visibility leg confirmed by reading, delete leg not reachable as written, interleaving not observed). That narrows what a fix must cover; it gives no intent or practice ground to lower the severity.
+
+Not done / not verified:
+
+- Nothing was executed. Sites were read at head f8ed34b3c; `git log <base>..<head>` for the whole branch was not read (a shell hook refused the raw form). "Introduced by this branch" rests on the feature directory, the flow package and the CONTRACTS.md paragraph being new in this PR, as the findings and the PR description state.
+- The wording of the HTML Standard cited for R1-038 is from memory, not fetched in this run.
+- For the test and record findings (R1-005, 006, 013, 019, 020, 023, 024, 029 to 032, 039 to 045, 049, 054 to 056) I read the governing records (plan.md, acceptance-criteria.md, tasks.md, journal entries, pr-context.md) and not every quoted test body; their premises were judged on intent and practice, their facts are the reviewers'.

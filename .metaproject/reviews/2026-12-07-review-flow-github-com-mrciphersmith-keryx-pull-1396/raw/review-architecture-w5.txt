@@ -1,0 +1,86 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Wave 5 (slice-09, src/session/sync: canonical, hub-client, outbox, sender, state, status, upload-plan, upload-serializer, uploader). Layering is sound: the pure plan (upload-plan.ts) is apart from the I/O (uploader.ts), the typed Hub client holds no upload logic, storage (outbox, state) holds no network code, and the sender takes its Hub binding, fetch, clock, timers and environment as injected dependencies with production defaults. No import cycle: src/hub does not import src/session (checked with keryx ctx rg), and the Hub contract module imports only node:crypto. Two minor duplications and one info note; no blocker or major.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/session/sync/canonical.ts",
+      "line": null,
+      "quote": "export const EMPTY_PREFIX_DIGEST: string = sha256Hex(\"keryx-synced-session-archive-v1\");",
+      "problem": "The protocol's digest definition (canonical line, line digest, prefix digest chaining, the two seed strings) is written twice: once in src/hub/session-sync/contract.ts (canonicalLine, lineDigest, extendPrefixDigest) and again here. The header of canonical.ts justifies this with 'This module does not import the Hub', but hub-client.ts and upload-plan.ts in the same directory already import the Hub's contract module, which depends on node:crypto alone. The stated reason for the copy therefore does not hold, and the two copies are kept equal only by digest-vectors.fixture.json and a test on each side.",
+      "impact": "A change to the protocol's digest (a new seed, a new canonical rule) has to be made in two places; a divergence is caught by the vectors test, not by the compiler. Cost lands on the next editor of the protocol, not on a current behaviour.",
+      "suggested_fix": "Either reuse the contract's functions from canonical.ts (the session-side variant works on the already-computed canonical string, so it can call `extendPrefixDigestWith` and export the two seeds from the contract), or correct the header to say why the copy is kept (for example, that the contract may move to a package of its own) and keep the vectors test as the guard.",
+      "evidence": "canonical.ts header lines 13-19 of the diff; contract.ts exports canonicalLine, lineDigest, extendPrefixDigestWith, extendPrefixDigest (src/hub/session-sync/contract.ts:388-400, found with keryx ctx rg); hub-client.ts and upload-plan.ts import from '../../hub/session-sync/contract'.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "dedupe_key": "arch:canonical-duplicates-hub-contract"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "const DEFAULT_TOKEN_ENV = \"KERYX_HUB_TOKEN\";",
+      "problem": "hubBindingResolver re-derives the token variable of a binding: the default name and the name pattern `/^[A-Za-z_][A-Za-z0-9_]*$/` are written again here, beside `HubConnector`, which owns the binding. The same default and pattern already sit in src/hub/connector.ts (lines 182 and 224), src/hub/mcp-bridge.ts (15-16) and src/hub/work/cli.ts (111-112); this makes a fourth set.",
+      "impact": "A change to the default variable or to what a valid name is must be made in four places; one that is missed makes session sync read a different variable than `keryx hub connect` and the MCP bridge do, and the person sees 'token missing' with the right variable set.",
+      "suggested_fix": "Export one `resolveTokenEnvName(binding)` (default plus validation) from src/hub/connector.ts, next to `readSessionSyncMode`, and call it here.",
+      "evidence": "keryx ctx rg 'KERYX_HUB_TOKEN|tokenEnv|A-Za-z_\\]\\[A-Za-z0-9_' src/hub: connector.ts:182,224; mcp-bridge.ts:15-16; work/cli.ts:111-112. Sender site: `ENV_NAME` and `DEFAULT_TOKEN_ENV` in the diff.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "arch:token-env-resolution-duplicated"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/session/sync/index.ts",
+      "line": null,
+      "quote": "export * from \"./sender\";",
+      "problem": "The barrel of the session-sync module now re-exports sender.ts, which imports `HubConnector` from src/hub/connector. A consumer that wants only the local bookkeeping (state, outbox, status, signal) and imports the barrel now loads the Hub connector and its filesystem and network dependencies. The direction (session depends on hub) has no cycle: src/hub has no import of src/session.",
+      "impact": "Not a violation of a named rule; noted because the barrel's header says the network code is `hub-client` and `uploader`, while `sender` also reaches the Hub through the connector.",
+      "suggested_fix": "None required. If startup cost or a later cycle matters, let callers import the leaf files, or take `hubBindingResolver` into its own file so the barrel's heavy dependency is opt-in.",
+      "evidence": "index.ts and the imports of sender.ts in the diff; keryx ctx rg 'from \"(\\.\\./)+session' src/hub (non-test) found no match.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "dedupe_key": "arch:barrel-pulls-hub-connector",
+      "publication": "omit"
+    }
+  ],
+  "slices": ["slice-09"],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+## Architecture Review
+
+### Summary
+Slice-09 adds the client side of session sync under src/session/sync. The structure holds: a pure planner (upload-plan.ts) with no I/O, an I/O orchestrator (uploader.ts) that returns typed outcomes, a typed Hub client with one method per route, storage modules (outbox.ts, state.ts) with no network code, and a sender whose Hub binding, fetch, clock, timers and environment are injected. No layer violation, no cycle, no module-boundary breach found.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 1
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+None detected. src/session/sync depends on src/hub/session-sync/contract (imports only node:crypto) and src/hub/connector; src/hub does not import src/session (keryx ctx rg, non-test files). See F-003 for the barrel note.
+
+### Module Boundary Violations
+F-001 (digest definition duplicated from the Hub contract), F-002 (token variable resolution duplicated from the Hub connector).
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected. Network, clock, timers, environment and binding resolver are injected with production defaults (`sessionSyncUploadDeps`, `SessionSyncTimers`, `SessionSyncBindingResolver`).
+
+### Framework-Specific
+N/A.
+
+### Not verified
+Test output of the round's tests was not available when the brief was written. I did not read the files outside slice-09 except to check the two cited duplications and import direction in src/hub. The `layers` block of the payload was not consulted beyond those searches.

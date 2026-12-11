@@ -1,0 +1,104 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "Wave 3 (slice-03, agent server src/acp/*). The share's own lifecycle is sound under the interleavings asked about: `hub on` twice in flight is refused by `#opening`, an `off`/release during the transport import aborts the open, release is bounded at 2 s and its timer is cleared, a redelivered Hub command is answered from the transport's `#seen`, two pending approvals are told apart by per-ask ids and settle through one `ProjectedDecision`, and no projection outlives its ask. One major: a Hub message can be admitted beside a desktop prompt, because `handleSessionPrompt` still awaits between its busy check and taking the turn slot and the Hub adds a third, timer-driven entrant to that window. One minor and one info follow. Not verified: nothing was executed (exec budget 0); the test tail of the slice after src/acp/hub-share.test.ts was not read.",
+  "slices": [
+    { "id": "slice-03", "coverage": "All production sections read in full (agent-io.ts, hub-share.ts, profile.ts, protocol.ts, server.ts, shell-command-runners.ts, telegram-approval.ts, telegram-decision.ts) plus hub-share.network.test.ts and hub-share.test.ts. Not read: the test sections after slice line 2459 (shell-profile.test.ts, telegram-approval.test.ts, live-shell-share.test.ts)." }
+  ],
+  "findings": [
+    {
+      "id": "HL-W3-001",
+      "severity": "major",
+      "file": "src/acp/hub-share.ts",
+      "line": 223,
+      "quote": "const busy = (): boolean => deps.turn(sessionId) !== undefined || deps.opening(sessionId) || entry.starting;",
+      "pattern": "Concurrency A4 — check-then-act on the turn slot",
+      "problem": "The Hub's busy test reads `activeTurns` (through `deps.turn`), but a client `session/prompt` that has passed `refuseIfBusy` has not registered in `activeTurns` yet: `handleSessionPrompt` awaits `loadLinkedProjectsPromptBlock` (src/acp/server.ts:2815) before `activeTurns.set(sessionId, turn)` (src/acp/server.ts:2863). A Hub message whose poll reply is handled in that window sees `busy() === false`, sets `entry.starting` and calls `handleSessionPrompt` itself, which also passes `refuseIfBusy`. The mirror order holds too: `entry.starting` hides a Hub turn from other Hub messages only, so a client prompt arriving while the Hub message is in the same await is admitted as well. The journal records the await as pre-existing and unchanged; this change adds an entrant whose timing is a poll timer, not the client's wire order, and its own guard does not cover the window.",
+      "impact": "Trigger: a desktop prompt and a Hub message for the same shared session land within the admission await. The window is one microtask when the linked-projects block is cached or absent, and real I/O (`summarizeLinkedProjects`) on the first turn for a project root with a linked-projects list or after that list changes. Outcome: two `runAgentTurn` calls run over the same in-place `state.history` and both call `persistHistory`; the second `activeTurns.set` overwrites the first, so `session/cancel` and a Hub Stop reach only the newer turn and the older turn's permission asks cannot be cancelled. The file's own doc on `refuseIfBusy` names the result: the turns interleave writes into one transcript and persist each other's partial state. The Hub is also told `applied` for a message whose turn is then the corrupted one. Rated major because the corrupting await is pre-existing; if the orchestrator rates by outcome alone it is canonical shape 2.",
+      "suggested_fix": "Close the window at its one site rather than per entrant: take the turn slot before the first await in `handleSessionPrompt`. Either hoist `await loadLinkedProjectsPromptBlock(state.resolvedRoot)` to after `activeTurns.set(sessionId, turn)` (build `deps.systemInstruction` inside the `try`, where the slot is already held and the `finally` releases it), or register the session in a synchronous `admitting` set at `refuseIfBusy` and have `refuseIfBusy`, the Telegram `onInput` check and `deps.turn`/`busy()` read it. Then correct the comment at server.ts:2714 that says the prologue has no await. Add a test that sends a Hub message while a client prompt is parked in admission and expects exactly one turn.",
+      "evidence": "src/acp/server.ts:2720 `refuseIfBusy(...)`; :2815 `linkedProjects: await loadLinkedProjectsPromptBlock(state.resolvedRoot),`; :2863 `activeTurns.set(sessionId, turn);`; :3033 `runAgentTurn(io, deps, state.history, userLine, ...)`; :3059 `persistHistory(state.handle, state.history, ...)`; doc at :1227-1236. src/acp/hub-share.ts submit: `if (!current() || deps.stopping() || busy()) return false; entry.starting = true; void deps.submit(sessionId, text)`. git blame dates the await 2026-11-26 (8e621098d), before this branch. Read, not executed.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "location_class": "in-diff",
+      "dedupe_key": "acp-prompt-admission-await-before-turn-slot",
+      "class_scope": {
+        "sites": [
+          "src/acp/server.ts:2720 (refuseIfBusy in handleSessionPrompt: the check)",
+          "src/acp/server.ts:2815 (the await between check and slot: the only writer with one)",
+          "src/acp/server.ts:2863 (activeTurns.set for a model turn)",
+          "src/acp/hub-share.ts:223 (Hub entrant: busy() via deps.turn, new in this change)",
+          "src/acp/server.ts:443 (Telegram entrant: activeTurns.has || opening.has, pre-existing)",
+          "src/acp/server.ts:2648 (_keryx/command busy check, pre-existing; /compact and /rewind then take a slot at :2658)",
+          "src/acp/server.ts:2764 (slash-command slot: set before any await, correct)",
+          "src/acp/server.ts:2658 (command slot: set synchronously inside withSessionWork, correct)",
+          "src/acp/server.ts:895 (slot set, not on the prompt path; not traced)"
+        ],
+        "enumeration_method": "keryx ctx rg \"activeTurns\\.set\\(|activeTurns\\.has\\(\" src/acp/server.ts --all (12 matches), then read each writer from its busy check to its set for an await in between; plus the one new reader in src/acp/hub-share.ts (`deps.turn`)."
+      }
+    },
+    {
+      "id": "HL-W3-002",
+      "severity": "minor",
+      "file": "src/acp/hub-share.ts",
+      "line": 107,
+      "quote": "if (this.#entries.has(sessionId) || this.#opening.has(sessionId)) return this.status(sessionId);",
+      "pattern": "Concurrency A4 — check-then-act on an aborted open",
+      "problem": "An `on` that arrives while an earlier `on` is still loading the transport and has already been aborted by `off` finds the session in `#opening` and answers `Connecting to Team Hub…`, but the open it is counting on returns `off` when the import resolves. `#opening` holds the aborted marker until that `finally` runs, and nothing retries.",
+      "impact": "Trigger: `hub on`, `hub off`, `hub on` for one session inside the first transport import of the connection. Outcome: the last command was `on`, its answer says connecting, and the share stays off with no `_keryx/hub_share` update; the operator has to switch it on again. No data is shared or lost.",
+      "suggested_fix": "Treat an aborted marker as absent: in `on()`, when `#opening.get(sessionId)?.aborted === true`, replace it with a fresh pending marker and continue instead of returning the status (the first `on` already returns `off` on its own marker, and its `finally` should delete only its own marker: `if (this.#opening.get(sessionId) === pending) this.#opening.delete(sessionId)`).",
+      "evidence": "`release()` sets `opening.aborted = true` and keeps the map entry; `on()` deletes it only in its own `finally`; `status()` answers `connecting` whenever `#opening.has(sessionId)`. Read, not executed.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "HL-W3-003",
+      "severity": "info",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "const hubRelease = hubShares.release(sessionId);",
+      "pattern": "Part 0 — long-running server, per-session state",
+      "problem": "The idle cap does not count a live share as use. A shared session that waits for a Hub message is idle by `sessionIsBusy`, so opening a session past `MAX_HELD_SESSIONS` (8) releases the least recently used one and its share with it; a later `session/load` reports `off` and needs a new opt-in. The journal lists the idle-cap release closing the share as untested, not as a decision.",
+      "impact": "No failure mode under a demonstrated trigger beyond the documented cap; a question for the owner: should a session with an active share be exempt from the idle cap, or should the Hub be told why the session went away?",
+      "suggested_fix": "If the release is intended, say so in docs/hub-share; otherwise have `sessionIsBusy` return true while `hubShares.state(sessionId) !== \"off\"`.",
+      "evidence": "src/acp/server.ts:1039-1043 `sessionIsBusy` reads `activeTurns`, `sessionWork` and running jobs only; `enforceIdleCap` calls `teardownSession`, which calls `hubShares.release`.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "location_class": "in-diff",
+      "publication": "question"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 1 }
+}
+```
+
+## High-Load Review — wave 3
+
+Scope: branch `feat-/hss-p6a-desktop-share-38935a`, base `b3842000`, head `284766ac7`, diff mode, slice-03 (`src/acp/*`). Load profile: not provided; triggers used are one connection holding up to 8 sessions, each with at most one share polling every 1.5 s (0.5 s while streaming), and two operators (desktop and Hub) acting on one session.
+
+Summary: the share's lifecycle holds under the races named in the dispatch. The one real defect is the admission window in `handleSessionPrompt`, which this change exposes to a new entrant. Stats: blocker 0 | major 1 | minor 1 | info 1.
+
+Findings
+- CLI / Multi-Session: [HL-W3-003] info — idle cap releases a shared idle session.
+- Concurrency & Races: [HL-W3-001] major — Hub message admitted beside a desktop prompt. [HL-W3-002] minor — `on` during an aborted open answers connecting and stays off.
+- Resources: None detected.
+- Caching: None detected.
+- Lock Contention: None detected.
+- Async / Queues: None detected.
+- Retry / Timeout / Circuit Breaker: None detected.
+- Idempotency & Distributed Invariants: None detected.
+
+Clean areas (reviewed, no finding)
+- Hub command delivered twice or redelivered after a lost ack: deduplicated per share by the transport's `#seen`; a new opt-in gets a new shell id, so nothing crosses shares. An approval answered twice is rejected the second time (the ask's id is gone from `entry.approvals`).
+- Two pending approvals: each has its own id; `presented()` shows the oldest answerable one and `answerApproval` matches on that id; a subagent's ask is never answerable.
+- Desktop versus Hub answer: one `ProjectedDecision`, first valid claim wins, the loser gets `false`; the Hub projection's signal aborts on every settle and `hub.close()` runs in `finally`.
+- `hub on` twice in flight: second call returns the status; release during the import aborts the open.
+- Release: 2 s bound, timer cleared and unref'd, never rejects; `closeAll` after the per-session teardowns is a no-op over an empty map.
+- Unbounded state: `#entries` and `#opening` are deleted on every exit path; `entry.approvals` is bounded by open asks; `hubPreview` is capped by `appendHubPreview`.
+- Hub down: `notice` is a no-op, state goes `lost` once (deduplicated), the turn path never awaits the share.
+
+Routing audit: graph_used: no (not-relevant: the dispatch named the slices and files); wiki_used: no (not-relevant: requirements read from the flow package); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

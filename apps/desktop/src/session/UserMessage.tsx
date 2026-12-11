@@ -6,6 +6,8 @@ import { copyText } from "../lib/format";
 import { ReviewLaunchReceipt } from "../review/ReviewTranscript";
 import { reviewLaunchReceipt } from "../review/reviewTurn";
 import { AttachmentImage } from "./AttachmentImage";
+import type { MessageSource } from "./reducer";
+import { sourceMark } from "./remoteTurn";
 import { replayHasFlattenedContext, type UserPromptContext } from "./userPrompt";
 
 const NO_IMAGES: readonly string[] = [];
@@ -15,7 +17,7 @@ const CANNOT_RESEND = "Cannot resend";
 export const UserMessage = memo(function UserMessage({ message: text, context, onEdit, editBlocked, failed, itemId, source }: {
   message: string;
   failed?: boolean;
-  source?: "telegram" | undefined;
+  source?: MessageSource | undefined;
   /** The transcript item this row shows: an edit names it, so only its "not sent" flag clears. */
   itemId?: number;
   context?: UserPromptContext;
@@ -48,7 +50,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
   return (
     <div ref={row} tabIndex={-1} className="turn-user with-actions">
       <div className={`user-msg${draft === null ? "" : " is-editing"}`}>
-        {source === "telegram" && <div className="sent-image-label">Via Telegram</div>}
+        {sourceMark(source) && <div className="sent-image-label">{sourceMark(source)}</div>}
         {paths.length ? <div className="sent-images">{paths.map((path, i) => <AttachmentImage key={`${i}:${path}`} path={path} alt="Attached image" />)}</div> : null}
         {context?.local.map((item) => <div className="sent-image-label" key={item.path} title={item.path}>{item.kind === "folder" ? "Folder" : "File"}: {item.label}</div>)}
         {pickedLabel ? <div className="sent-image-label">{pickedLabel}</div> : null}

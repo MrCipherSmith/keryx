@@ -1,0 +1,54 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "528",
+  "dispatch_id": "528-T5",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Shared document kinds, Hub validation, cache validation, MCP text",
+    "description": "Grow the Team Hub document kind set from wiki|spec to wiki|spec|memory|rule|skill|decision on the server and in the client cache validation. (1) Create src/hub/document-kinds.ts: the closed kind list HUB_DOCUMENT_KINDS, a type guard isHubDocumentKind(value: unknown), and the import roots table HUB_IMPORT_ROOTS (root path, kind, accepted file extensions) plus a function importKindForPath(path) that returns the kind of the LONGEST matching root together with whether the file extension is accepted, exactly as plan.md step 2 lists the roots: openspec/specs and openspec/changes -> spec (.md); .metaproject/wiki/decisions -> decision (.md); .metaproject/wiki -> wiki (.md); .metaproject/memory -> memory (.md); .metaproject/rules -> rule (.md, .mdc); .metaproject/skills/project-rules -> rule (.md, .mdc); .metaproject/skills -> skill (.md); .metaproject/project-skills -> skill (.md). This module must import nothing outside src/hub (the Hub is shipped as an allowlisted source archive, scripts/package-team-hub.ts) — it needs no imports at all. The connector walk is NOT part of this task (T6 uses the table). (2) src/hub/contracts.ts: add ONE exported type HubDocumentKind (the six-member union) and use it for `kind` in HubDocument, ImportRequest and ContextResponse; touch nothing else in that file — another lane edits it in parallel. (3) src/hub/domain.ts import handler: accept every kind through isHubDocumentKind (error code invalid-kind stays, message lists the kinds); keep kind-conflict for a changed kind EXCEPT: an existing document of kind wiki receiving an incoming kind decision keeps the existing document and its kind (no conflict, no rewrite, no version change); a content difference still becomes a proposal as today. (4) src/hub/context-sync.ts: the `entries` validator accepts a kind through isHubDocumentKind instead of the two literals; merge logic unchanged. (5) src/hub/mcp-tools.ts: the descriptions of hub_list_documents, hub_get_document and hub_get_context name the six kinds instead of 'wiki/spec'. (6) src/hub/work/openapi.ts schemas.DocumentVersion kind enum and src/hub/work/client.ts WorkDocumentVersion kind type take the six kinds; src/hub/work/openapi.test.ts compares against docs/requirements/hub-work-management/openapi.json — find how that published file is regenerated (look in the test and in scripts/) and regenerate it, do not hand-edit if a generator exists. (7) Tests, written before the code they cover and seen failing first: in src/hub/server.test.ts — import of one document of each new kind succeeds and GET /context returns them with their kinds; an unknown kind is rejected 400 invalid-kind; a Hub data directory that already holds only wiki and spec documents (create it with the existing import, close the app, reopen it on the same dataDir) still serves /documents and /context, accepts the same import again without change, and still creates a proposal for a changed wiki document; an existing wiki document at .metaproject/wiki/decisions/x.md re-imported as kind decision returns 200, keeps kind wiki and version 1, and creates a proposal only when the content differs; any other kind change still fails 409 kind-conflict. In src/hub/context-watch.test.ts or a new src/hub/context-sync.test.ts — mergeContext accepts a response whose manifest and documents carry the new kinds and throws HubSyncError invalid-context for an unknown kind. A unit test for importKindForPath covering every root, the longest-root rule (.metaproject/wiki/decisions/a.md -> decision; .metaproject/skills/project-rules/README.md -> rule), extension handling (.mdc accepted only for rule) and paths outside every root.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "- AC6: A Hub state that holds only `wiki` and `spec` documents loads, serves context and accepts a re-import unchanged, and a decision page already stored as `wiki` keeps that kind on re-import instead of failing with `kind-conflict`. [verify: exec `bun test src/hub/server.test.ts`]",
+    "- AC7: The Hub rejects an unknown document kind on import and the client cache rejects one in a context response. [verify: exec `bun test src/hub/server.test.ts src/hub/context-watch.test.ts`]",
+    "- AC10: `bun run typecheck` passes. [verify: exec `bun run typecheck`]"
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/resolved/T5.implement.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "src/hub/contracts.ts",
+    "src/hub/domain.ts",
+    "src/hub/context-sync.ts",
+    "src/hub/mcp-tools.ts",
+    "src/hub/server.test.ts",
+    "src/hub/context-watch.test.ts",
+    "src/hub/work/openapi.ts",
+    "src/hub/work/openapi.test.ts",
+    "src/hub/work/client.ts",
+    "src/hub/work/storage.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root> Before the first write run `cd <worktree-root> && pwd && git branch --show-current` (expected branch feat-/hss-p7-metaproject-kinds-0fe1cf); run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Scope fence: do not touch Hub authentication, tokens, synced-session storage or routes, src/session, src/commands/shell.ts, src/tui, src/acp, src/hub/connector.ts, apps/hub-web. In src/hub/contracts.ts change only the document kind typing.",
+    "A PreToolUse hook refuses raw cat/head/tail/find/grep/rg in Bash: read files with the Read tool, search with `keryx ctx rg \"<pattern>\" <path>`, run long commands as `keryx ctx run -- <cmd>`.",
+    "Run only targeted tests: `bun test src/hub/server.test.ts src/hub/context-watch.test.ts src/hub/work/openapi.test.ts` plus any test file you add, and `bun run typecheck`. Do not run the whole suite.",
+    "The repository is public: no real domains, tokens, personal data or names of external products in code, tests or docs. Fixture credentials must be obviously synthetic.",
+    "Match the surrounding code style of each file (src/hub is dense, single-line style); no new dependencies."
+  ],
+  "allowed_actions": ["read", "write", "run-command", "git"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-06T22:10:00Z", "created_by": "flow-orchestrator" }
+}

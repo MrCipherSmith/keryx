@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "files": [
+    "apps/hub-web/tests/browser-support.mjs",
+    "apps/hub-web/tests/client.case.ts",
+    "apps/hub-web/tests/data-access.case.tsx",
+    "apps/hub-web/tests/localization.case.ts",
+    "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+    "apps/hub-web/tests/navigation.case.tsx",
+    "apps/hub-web/tests/session-library-storage.case.tsx",
+    "apps/hub-web/tests/session-library-support.tsx",
+    "apps/hub-web/tests/session-library-transcript.case.tsx"
+  ],
+  "prHead": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+  "graphCommit": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+  "maxBytes": 8192,
+  "affected": {
+    "depth": 2,
+    "files": [
+      "apps/hub-web/tests/session-library.case.tsx"
+    ]
+  },
+  "symbols": [
+    {
+      "file": "apps/hub-web/tests/data-access.case.tsx",
+      "name": "reply",
+      "kind": "function",
+      "line": 14,
+      "callers": [
+        "apps/hub-web/tests/data-access.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/data-access.case.tsx",
+      "name": "serve",
+      "kind": "function",
+      "line": 16,
+      "callers": [
+        "apps/hub-web/tests/data-access.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/data-access.case.tsx",
+      "name": "openStatement",
+      "kind": "function",
+      "line": 20,
+      "callers": [
+        "apps/hub-web/tests/data-access.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/localization.case.ts",
+      "name": "leaves",
+      "kind": "function",
+      "line": 8,
+      "callers": [
+        "apps/hub-web/tests/localization.case.ts",
+        "leaves (apps/hub-web/tests/localization.case.ts:8)"
+      ],
+      "callees": [
+        "leaves (apps/hub-web/tests/localization.case.ts:8)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/tests/localization.case.ts",
+      "name": "variables",
+      "kind": "function",
+      "line": 9,
+      "callers": [
+        "apps/hub-web/tests/localization.case.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/navigation.case.tsx",
+      "name": "Probe",
+      "kind": "function",
+      "line": 4,
+      "callers": [],
+      "callees": [
+        "useLocation (apps/hub-web/src/app/navigation.ts:143)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-storage.case.tsx",
+      "name": "leaks",
+      "kind": "function",
+      "line": 22,
+      "callers": [
+        "apps/hub-web/tests/session-library-storage.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "name": "session",
+      "kind": "function",
+      "line": 31,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "name": "reply",
+      "kind": "function",
+      "line": 64,
+      "callers": [
+        "failure (apps/hub-web/tests/session-library-support.tsx:67)",
+        "fakeHub (apps/hub-web/tests/session-library-support.tsx:78)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "name": "failure",
+      "kind": "function",
+      "line": 67,
+      "callers": [
+        "fakeHub (apps/hub-web/tests/session-library-support.tsx:78)"
+      ],
+      "callees": [
+        "reply (apps/hub-web/tests/session-library-support.tsx:64)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "name": "fakeHub",
+      "kind": "function",
+      "line": 78,
+      "callers": [],
+      "callees": [
+        "answer (apps/hub-web/tests/session-library-support.tsx:94)",
+        "failure (apps/hub-web/tests/session-library-support.tsx:67)",
+        "reply (apps/hub-web/tests/session-library-support.tsx:64)"
+      ]
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "name": "count",
+      "kind": "method",
+      "line": 90,
+      "callers": [],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "name": "answer",
+      "kind": "function",
+      "line": 94,
+      "callers": [
+        "fakeHub (apps/hub-web/tests/session-library-support.tsx:78)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "name": "transcript",
+      "kind": "function",
+      "line": 40,
+      "callers": [
+        "apps/hub-web/tests/session-library-transcript.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "name": "numbered",
+      "kind": "function",
+      "line": 41,
+      "callers": [
+        "apps/hub-web/tests/session-library-transcript.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "name": "pageReads",
+      "kind": "function",
+      "line": 254,
+      "callers": [
+        "apps/hub-web/tests/session-library-transcript.case.tsx"
+      ],
+      "callees": []
+    }
+  ],
+  "relatedTests": [
+    "apps/hub-web/tests/browser-support.mjs",
+    "apps/hub-web/tests/client.case.ts",
+    "apps/hub-web/tests/data-access.case.tsx",
+    "apps/hub-web/tests/localization.case.ts",
+    "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+    "apps/hub-web/tests/navigation.case.tsx",
+    "apps/hub-web/tests/session-library-storage.case.tsx",
+    "apps/hub-web/tests/session-library-support.tsx",
+    "apps/hub-web/tests/session-library-transcript.case.tsx",
+    "apps/hub-web/tests/session-library.case.tsx"
+  ],
+  "wiki": [],
+  "memory": [],
+  "truncated": [],
+  "unavailable": []
+}

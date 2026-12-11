@@ -1,0 +1,39 @@
+{
+ "reviewer": "review-logic",
+ "wave": 1,
+ "waves": 5,
+ "slices": [
+  "slice-01"
+ ],
+ "slicePaths": [
+  {
+   "id": "slice-01",
+   "path": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e/.metaproject/reviews/2026-12-08-review-flow-github-com-mrciphersmith-keryx-pull-1397/slices/slice-01.diff",
+   "bytes": 36006
+  }
+ ],
+ "result": "raw/review-logic-w1.txt",
+ "tier": "middle",
+ "tierReason": "Reviewer skill declares this tier.",
+ "modelClass": "standard",
+ "declaredTier": "standard",
+ "definition": ".metaproject/skills/gdskills/review/review-logic/SKILL.md",
+ "model": {
+  "tier": "standard",
+  "tier_reasons": [
+   "base:standard",
+   "resolve:ranking-refused"
+  ],
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "tier_resolution": "session-fallback",
+  "model_discovery": {
+   "provider": "anthropic",
+   "candidates": [],
+   "ranked": [],
+   "session_rank": null,
+   "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+  },
+  "routed": true
+ }
+}

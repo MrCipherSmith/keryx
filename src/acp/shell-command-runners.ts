@@ -44,7 +44,7 @@ import {
   renderReviewReadinessText,
   readlineReviewsText,
 } from "../tui/reviews-inspector-text";
-import { readlineRemoteControlText } from "../tui/remote-control-text";
+import { hubShareUsage, parseHubShareCommand, readlineRemoteControlText } from "../tui/remote-control-text";
 import { loadChannelsSnapshot, readlineChannelsText } from "../tui/channels-text";
 import { readlineIntakeText } from "../tui/intake-text";
 import { defaultExternalDiffDeps, externalDiffSlashText } from "../tui/external-diff-text";
@@ -135,6 +135,8 @@ export interface ShellCommandHost {
   goalStarted(prompt: string): void;
   /** `/delegate`: this session's external runs, with the approval and the fleet events the server owns. */
   externalRuns(): SessionExternalRuns;
+  /** `/remote-control hub on|off|status`: this session's live share to the Team Hub. Absent: this profile does not share. */
+  readonly hubShare?: { on(): Promise<string>; off(): string; status(): string } | undefined;
   /** Test seam for `/schedule`: the timer host, clock and credential checks `runScheduleSlashCommand` takes. Production leaves it unset. */
   readonly scheduleOverrides?: Omit<Partial<ScheduleSlashDeps>, "cwd" | "defaults" | "print" | "confirm"> | undefined;
 }
@@ -408,7 +410,13 @@ const RUNNERS: Readonly<Record<string, Runner>> = {
     const sub = await reviewSubText(host.cwd, args);
     return sub === undefined ? undefined : text(sub);
   },
-  "remote-control": async (_host, args) => text(readlineRemoteControlText(`/remote-control ${args}`.trim())),
+  "remote-control": async (host, args) => {
+    const line = `/remote-control ${args}`.trim();
+    const hub = host.hubShare === undefined ? undefined : parseHubShareCommand(line);
+    if (hub === undefined || host.hubShare === undefined) return text(readlineRemoteControlText(line));
+    if (hub === "usage") return text(`${hubShareUsage}\n`);
+    return text(`${hub === "on" ? await host.hubShare.on() : hub === "off" ? host.hubShare.off() : host.hubShare.status()}\n`);
+  },
   channels: async (_host, args) =>
     text(readlineChannelsText(`/channels ${args}`.trim(), await loadChannelsSnapshot(new ChannelsClient()))),
   intake: async (host, args) => text(await readlineIntakeText(`/intake ${args}`.trim(), { root: host.cwd })),

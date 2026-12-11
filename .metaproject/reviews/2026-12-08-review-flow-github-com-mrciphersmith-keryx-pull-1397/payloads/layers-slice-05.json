@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "files": [
+    "apps/hub-web/tests/session-library.case.tsx",
+    "docs/docs/guides/team-hub-session-sync.md",
+    "docs/requirements/hub-session-sync/README.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "src/hub/data-access-statement.test.ts",
+    "src/hub/session-sync/web-library.http.test.ts"
+  ],
+  "prHead": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+  "graphCommit": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+  "maxBytes": 8192,
+  "affected": {
+    "depth": 2,
+    "files": []
+  },
+  "symbols": [
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "name": "row",
+      "kind": "function",
+      "line": 36,
+      "callers": [
+        "apps/hub-web/tests/session-library.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "name": "announcer",
+      "kind": "function",
+      "line": 37,
+      "callers": [
+        "apps/hub-web/tests/session-library.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "name": "group",
+      "kind": "function",
+      "line": 266,
+      "callers": [
+        "apps/hub-web/tests/session-library.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "name": "pressed",
+      "kind": "function",
+      "line": 267,
+      "callers": [
+        "apps/hub-web/tests/session-library.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "name": "retry",
+      "kind": "function",
+      "line": 581,
+      "callers": [
+        "apps/hub-web/tests/session-library.case.tsx"
+      ],
+      "callees": []
+    },
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "name": "leaves",
+      "kind": "function",
+      "line": 683,
+      "callers": [
+        "apps/hub-web/tests/session-library.case.tsx",
+        "leaves (apps/hub-web/tests/session-library.case.tsx:683)"
+      ],
+      "callees": [
+        "leaves (apps/hub-web/tests/session-library.case.tsx:683)"
+      ]
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "name": "pinned",
+      "kind": "function",
+      "line": 22,
+      "callers": [
+        "src/hub/data-access-statement.test.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "name": "fetch",
+      "kind": "method",
+      "line": 32,
+      "callers": [
+        "src/hub/data-access-statement.test.ts",
+        "withHub (src/hub/data-access-statement.test.ts:32)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "name": "withHub",
+      "kind": "function",
+      "line": 32,
+      "callers": [
+        "src/hub/data-access-statement.test.ts"
+      ],
+      "callees": [
+        "createHubApplication (src/hub/server.ts:79)",
+        "fetch (src/hub/data-access-statement.test.ts:32)"
+      ]
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "name": "signIn",
+      "kind": "function",
+      "line": 38,
+      "callers": [
+        "src/hub/data-access-statement.test.ts",
+        "withSyncedHub (src/hub/data-access-statement.test.ts:97)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "name": "digestOf",
+      "kind": "function",
+      "line": 90,
+      "callers": [
+        "withSyncedHub (src/hub/data-access-statement.test.ts:97)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "name": "withSyncedHub",
+      "kind": "function",
+      "line": 97,
+      "callers": [
+        "src/hub/data-access-statement.test.ts"
+      ],
+      "callees": [
+        "createSyncHarness (src/hub/session-sync/hub-harness.test-support.ts:57)",
+        "databaseBytes (src/hub/data-access-statement.test.ts:102)",
+        "digestOf (src/hub/data-access-statement.test.ts:90)",
+        "expect (apps/desktop/src/test/bun-test.d.ts:27)"
+      ]
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "name": "LIVE_PROJECT",
+      "kind": "function",
+      "line": 30,
+      "callers": [
+        "src/hub/session-sync/web-library.http.test.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "name": "browser",
+      "kind": "function",
+      "line": 44,
+      "callers": [
+        "seed (src/hub/session-sync/web-library.http.test.ts:79)",
+        "src/hub/session-sync/web-library.http.test.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "name": "cookieOf",
+      "kind": "function",
+      "line": 47,
+      "callers": [
+        "src/hub/session-sync/web-library.http.test.ts"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "name": "meta",
+      "kind": "function",
+      "line": 71,
+      "callers": [
+        "seed (src/hub/session-sync/web-library.http.test.ts:79)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "name": "line",
+      "kind": "function",
+      "line": 76,
+      "callers": [
+        "seed (src/hub/session-sync/web-library.http.test.ts:79)"
+      ],
+      "callees": []
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "name": "seed",
+      "kind": "function",
+      "line": 79,
+      "callers": [
+        "src/hub/session-sync/web-library.http.test.ts"
+      ],
+      "callees": [
+        "browser (src/hub/session-sync/web-library.http.test.ts:44)",
+        "expect (apps/desktop/src/test/bun-test.d.ts:27)",
+        "line (src/hub/session-sync/web-library.http.test.ts:76)",
+        "meta (src/hub/session-sync/web-library.http.test.ts:71)"
+      ]
+    }
+  ],
+  "relatedTests": [
+    "apps/hub-web/tests/session-library.case.tsx",
+    "src/hub/data-access-statement.test.ts",
+    "src/hub/session-sync/web-library.http.test.ts"
+  ],
+  "wiki": [],
+  "memory": [],
+  "truncated": [],
+  "unavailable": []
+}

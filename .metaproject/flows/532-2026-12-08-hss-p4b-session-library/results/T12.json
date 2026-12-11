@@ -1,0 +1,17 @@
+{
+  "status": "DONE",
+  "summary": "ApiError carries a read-only optional `detail` (parsed error object of a refused reply); the session library reads the tombstone from the first 410 reply, validates its shape, and the second request is removed. The localization case now covers the library catalogs.",
+  "changed_files": [
+    "apps/hub-web/src/api/client.ts",
+    "apps/hub-web/src/features/session-library/api.ts",
+    "apps/hub-web/tests/client.case.ts",
+    "apps/hub-web/tests/session-library-transcript.case.tsx",
+    "apps/hub-web/tests/localization.case.ts"
+  ],
+  "verification": {
+    "red": "client.case.ts: 2 new tests failed (no detail); session-library-transcript.case.tsx: 4 tests failed with 2 GET requests instead of 1; localization with the library.ru `empty` key temporarily removed failed on the key comparison (file restored byte-identical, git diff of src/i18n empty).",
+    "green": "whole web suite 65 files / 558 tests pass; eslint passes; typecheck only the known base error in src/review/board-badges.ts"
+  },
+  "project_context_applied": ["implement.mdc", "ts-js-node coding-style/patterns/security/testing", "tdd-workflow", "error-handling", "solid-principles", "security-baseline (tombstone shape validated before use)", "async-patterns (no extra request)"],
+  "not_verified": ["bun scripts/build-hub-web.ts --check (bundle is rebuilt by the orchestrator)"]
+}

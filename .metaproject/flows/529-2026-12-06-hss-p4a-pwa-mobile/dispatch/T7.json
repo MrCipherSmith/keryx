@@ -1,0 +1,96 @@
+{
+ "contract_version": "1.0.0",
+ "run_id": "529",
+ "dispatch_id": "529-T7",
+ "orchestrator": "flow-orchestrator",
+ "target_skill": "task-implementer",
+ "task": {
+  "title": "Mobile layouts of the live remote-session views and the 375 px browser test with installability and cache checks",
+  "description": "Write the browser test apps/hub-web/tests/mobile-pwa.e2e.mjs and fix the existing live remote-session views until it passes. The test is a Bun script in the style of apps/hub-web/tests/browser-journeys.e2e.mjs and runs against the embedded build and the two-process serve fixture (src/lib/hub-machine/trial.test-support.ts). That older script is STALE (its selectors predate the workspace redesign and every journey fails at the base commit): reuse its fixture start, login, Hub-record polling and fit() probe, but find the current controls yourself by reading the current views and by looking at screenshots; do not repair the old script. Put helpers both scripts could share in apps/hub-web/tests/browser-support.mjs and use them from the new script only. Cells: en-375 (375x812, the default) and en-desktop (1366x900), chosen with --cells=. Browser: the Playwright library at KERYX_PLAYWRIGHT_MODULE or its existing default path, launched with channel from KERYX_PLAYWRIGHT_CHANNEL when set. The script exits non-zero when any assertion fails, prints one JSON line per cell, writes evidence JSON and screenshots under the directory given by --out / --shots (defaults outside the repository tree are fine; never write a token, cookie or Authorization header). What each cell proves, each step checked against Hub records and not only against the page: (1) installability: a CDP session on the page reports no installability error (Page.getInstallabilityErrors is empty) and a parsed manifest without errors (Page.getAppManifest); the service worker is registered at scope / and reaches the activated state; (2) session list for the project shows the session with its state; (3) the session opens and the transcript shows the operator turn and the assistant reply in order; (4) a message is sent from the composer and the turn completes; (5) a running turn is stopped from the page and the Hub run record ends cancelled with the supervised child gone; (6) an approval is allowed once and the patch is applied exactly once; (7) an approval is denied and no file appears; (8) the data access statement opens from the header and closes; (9) afterwards the caches are enumerated in the page: every entry is a path of the shell list parsed from the served /sw.js, none is under /hub/, and no cached body contains the turn texts or the assistant reply of this run; (10) with the browser context set offline a reload still renders the application shell, and back online the app works. Layout assertions on every screen of steps 2 to 8: document scrollWidth does not exceed the viewport, no button, link, input, label or heading leaves the viewport unless it is inside a horizontally scrollable ancestor, no button text is clipped; and every control the test operates is measured before it is used and is at least 44 by 44 CSS pixels in the 375 cell (route every click, fill and select through one helper that measures first and records the smallest target seen). Then fix the views until the 375 cell passes: CSS in the existing narrow-width media queries of the files that own the views (apps/hub-web/src/styles.css, features/remote/session-workspace.css, machine-cards.css, session-run-context.css and siblings), touch-target sizing only at narrow width or for a coarse pointer so desktop rendering does not change; a markup change only where CSS cannot fix it, and then the smallest one. Look at the 375 screenshots yourself and fix what a person would call broken (overlap, clipped text, a control under another), not only what the probe flags. The desktop cell must pass the same behavioural steps with the layout probe and without the 44 px rule. The embedded build is what the browser test loads: run `bun run build:hub-web` after every source change before re-running the browser test. Done means AC4 and AC5 verify commands pass, the en-desktop cell passes, and `bun run check:hub-web` passes apart from the known typecheck error in src/review/board-badges.ts if it is still present. Add a short section to apps/hub-web/README.md on how to run the browser test and what it needs.",
+  "intent": "implement"
+ },
+ "acceptance_criteria": [
+  "- AC4: In a real browser against a running Hub the application passes the browser's installability check with no installability error, the service worker reaches the activated state, and after the live remote-session flows of AC5 have run every cache entry is a shell path with no entry under `/hub/` and no entry whose body contains session text of the run. [verify: exec `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs`]",
+  "- AC5: At a 375 px wide viewport a browser test completes on the existing live remote-session views: session list, transcript, send a message, stop a running turn, allow an approval once and deny an approval, each checked against Hub records; on every one of those screens the document does not scroll horizontally, no control or label leaves the viewport, and every control the test operates is at least 44 by 44 CSS pixels. [verify: exec `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs`]",
+  "- AC7: Desktop-width behaviour is unchanged: the existing web application test suite passes without a changed expectation for live remote sessions, live shell share or the context view, and the browser test of AC5 completes the same flows at a 1366 px wide viewport. [verify: exec `bun run check:hub-web && KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-desktop`]"
+ ],
+ "context_refs": [
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/context.md",
+   "kind": "context",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/plan.md",
+   "kind": "plan",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/acceptance-criteria.md",
+   "kind": "custom",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/resolved/T7.implement.json",
+   "kind": "custom",
+   "exists": true
+  }
+ ],
+ "files_to_read": [
+  "apps/hub-web/tests/browser-journeys.e2e.mjs",
+  "src/lib/hub-machine/trial.test-support.ts",
+  "apps/hub-web/src/app/App.tsx",
+  "apps/hub-web/src/app/data-access.tsx",
+  "apps/hub-web/src/styles.css",
+  "apps/hub-web/src/features/remote/sessions.tsx",
+  "apps/hub-web/src/features/remote/session-workspace.tsx",
+  "apps/hub-web/src/features/remote/session-workspace.css",
+  "apps/hub-web/src/features/remote/chat-composer.tsx",
+  "apps/hub-web/src/features/remote/session-transcript.tsx",
+  "apps/hub-web/src/features/remote/work.tsx",
+  "apps/hub-web/src/features/remote/shared.tsx",
+  "apps/hub-web/src/features/remote/runs.tsx",
+  "apps/hub-web/src/features/remote/machine-cards.css",
+  "apps/hub-web/src/i18n/remote.en.ts",
+  "apps/hub-web/src/i18n/common.en.ts",
+  "apps/hub-web/public/sw.js",
+  "apps/hub-web/src/register-service-worker.ts",
+  "apps/hub-web/DESIGN.md",
+  "apps/hub-web/README.md"
+ ],
+ "constraints": [
+  "Never edit flow.json.",
+  "Never edit frozen acceptance criteria.",
+  "resolved_context_file: .metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/resolved/T7.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+  "Return a subagent-result; first line must be STATUS:.",
+  "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+  "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+  "Root: <worktree-root> Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+  "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+  "Public repository: no secrets, no personal data, and never name an external product, vendor or project in code, comments, docs or test names.",
+  "Code search goes through `keryx ctx rg`; a shell hook refuses bare grep, rg, cat, head, tail, sed, find and heredocs that start with cat. Read files with your file-read tool and write files with your file-write tool.",
+  "Add no dependency. Use the runtime's and the browser's own capabilities.",
+  "You are the only worker in this checkout now. Commits 15efbd878 (data access statement) and 0dc1a686e (manifest, icons, service worker) are already on the branch; build on them and do not rework them. If the browser run shows a real defect in the service worker or the registration, fix it in apps/hub-web/public/sw.js or src/register-service-worker.ts, keep src/hub/web-pwa.test.ts green, and say so in behavior_changes.",
+  "Do not edit src/hub/server.ts, src/hub/contracts.ts, src/session/sync/, or the fixture src/lib/hub-machine/trial.test-support.ts. Do not edit apps/hub-web/tests/browser-journeys.e2e.mjs.",
+  "No parallel mobile screens and no new components for a phone: the existing views are fixed in place. Existing Vitest expectations for live remote sessions, live shell share and the context view must not change; if one fails, the change that broke it is wrong.",
+  "Run the browser test in the foreground with a generous timeout or in the background; one cell takes a few minutes. Screenshots and evidence go to a directory under <scratchpad>/t7 while you iterate.",
+  "Commit src/hub/web-assets.generated.ts is regenerated by `bun run build:hub-web`; list it in changed_files. Do not list files under .metaproject/data in changed_files."
+ ],
+ "allowed_actions": [
+  "read",
+  "write",
+  "run-command",
+  "git"
+ ],
+ "output_contract": {
+  "schema": "subagent-result",
+  "artifact_path": ".metaproject/flows/529-2026-12-06-hss-p4a-pwa-mobile/journal.md"
+ },
+ "budget": {
+  "max_output_tokens": null
+ },
+ "provenance": {
+  "created_at": "2026-12-06T23:45:36.367Z",
+  "created_by": "flow-orchestrator"
+ }
+}

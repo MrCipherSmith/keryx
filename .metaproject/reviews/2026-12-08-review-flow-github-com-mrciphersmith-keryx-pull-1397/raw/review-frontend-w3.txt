@@ -1,0 +1,75 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "slice-04 holds only test code of apps/hub-web (Vitest cases, the test support module, the browser script and its helpers). Read in full. Under the frontend lens (React component patterns, state boundaries, TypeScript safety) it carries no defect: no blocker, major or minor. One info observation about a query key written out by hand in a test. The application uses TanStack Query and a zustand draft store, not MobX, so the MobX laws have no site in this slice.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "line": null,
+      "quote": "await act(() => page.client.resetQueries({ queryKey: [1, \"synced-session-archive\", \"p1\", \"s-open\"] }));",
+      "problem": "The test writes the archive query key out by hand instead of building it with `libraryKeys.archive(scopeKey, projectId, sessionId)` from `src/features/session-library/api.ts`, which is the one place the feature defines that key (`[scopeKey, \"synced-session-archive\", projectId, sessionId] as const`).",
+      "impact": "None at the head: the two shapes are equal and the test passes. If the key shape changes, `resetQueries` here matches nothing and the test fails at its next assertion (`The transcript could not be loaded` is never shown), so the drift is loud, not silent. It is a second copy of a private shape, nothing more.",
+      "suggested_fix": "Optional: import `libraryKeys` and call `libraryKeys.archive(1, \"p1\", \"s-open\")`. No change is required.",
+      "evidence": "apps/hub-web/src/features/session-library/api.ts:32 defines the key; apps/hub-web/src/features/session-library/hooks.ts:58 is its production reader; apps/hub-web/tests/session-library-support.tsx passes `scopeKey: 1` in `mountLibrary`. Enumerated with `keryx ctx rg \"libraryKeys|synced-session-archive\" apps/hub-web`: this is the only hand-written copy.",
+      "confidence": "high",
+      "reviewer": "review-frontend",
+      "dedupe_key": "hub-web-tests-hand-written-archive-query-key",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Frontend Review
+
+### Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, supplied slice (slice-04), read in full
+- Changed files reviewed: 9 (`apps/hub-web/tests/`: `browser-support.mjs`, `client.case.ts`, `data-access.case.tsx`, `localization.case.ts`, `mobile-pwa.e2e.mjs`, `navigation.case.tsx`, `session-library-storage.case.tsx`, `session-library-support.tsx`, `session-library-transcript.case.tsx`)
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 1
+
+### Findings
+
+#### [F-001] A test writes the archive query key by hand
+- **Severity**: info
+- **File**: apps/hub-web/tests/session-library-transcript.case.tsx (`resetQueries({ queryKey: [1, "synced-session-archive", "p1", "s-open"] })`)
+- **Rule**: none rates it; canonical rubric, an observation with no concrete bug
+- **Problem**: a second copy of the key shape that `libraryKeys.archive` in `src/features/session-library/api.ts:32` owns.
+- **Why it matters**: nothing breaks at the head; a later change of the key makes this test fail loudly, not pass blindly.
+- **Fix**: optional, `libraryKeys.archive(1, "p1", "s-open")`.
+
+### Clean Areas
+- **Components in the slice** (`Probe` in `navigation.case.tsx`, the tree of `mountLibrary`): hooks called at the top level, the provider value matches `HubContextValue` (`apps/hub-web/src/app/hub-context.tsx:4`), `key={location.projectId}` remounts the view on a project change as the comment says. No API call in a component.
+- **State boundaries**: tests drive the feature through the rendered view and the query client; no test reaches into component state. The zustand draft store is read only to assert it holds nothing of a session.
+- **MobX laws 1, 2, 4, 5**: no MobX store, observable or class member in the slice. Not applicable, not skipped.
+- **TypeScript safety**: no `any`. The `!` uses (`match[1]!` after a successful match of a pattern whose first group is mandatory, `items[n]!` after `toHaveLength(7)`, `mock.calls[0]!`, `hub.calls.at(-1)!` after a call was awaited) each sit behind a check that proves the value, in test code; no named input reaches a missing value. The casts in `fakeHub` (`call.body as { visibility … }`, `JSON.parse(...) as unknown`) are on the fake's own request bodies.
+- **Mock lifetime**: `apps/hub-web/vitest.config.ts` sets `restoreMocks: true`, so the `fetch`, `Storage.prototype.setItem`, `navigator.onLine` and `console.error` spies do not leak between tests; `afterEach(restoreConnection)` resets the query library's connection state, which `restoreMocks` does not cover.
+- **Accessibility as the tests query it**: controls are found by role and accessible name (`group`, `region`, `heading` with level, `aria-pressed`), which holds the components to those names.
+
+### Not verified, and limits of this pass
+- No test, build or typecheck was run (exec budget 0). The statement that the slice is green rests on `research-evidence/verify-tests-to-run-1.txt`, which I did not re-run.
+- The production files of the feature (`src/features/session-library/*.tsx`, `api.ts`, `hooks.ts`) are in other slices. I read `hooks.ts` and one line of `api.ts` only to check F-001 and the provider value; I did not review them.
+- `mobile-pwa.e2e.mjs` and `browser-support.mjs` are plain JavaScript run under Bun against a real browser; I read them for frontend patterns only. Their fixture process, TLS edge and sign-in assertion belong to the security and testing lenses.
+- I read `review-frontend/SKILL.md`, `rules/activity/review.mdc`, the finding schema and the `ts-js-node/coding-style.mdc` severity table. I did not read `review-orchestrator/SKILL.md` § Severity or `SKILL.detail.md` § Counterpart verification in full: this result has no blocker or major and makes no claim about another service.
+- Payload `layers`: `wiki` and `memory` are empty; no layer command was needed.
+
+Routing audit: graph_used: no (the payload's `layers` block supplied the affected files and symbols; no further graph question arose). wiki_used: not-relevant (test-only slice, no intent question). ctx_used: yes (`keryx ctx rg`, `keryx ctx read`). raw_rg_used: no.

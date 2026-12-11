@@ -1,0 +1,116 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "532",
+  "dispatch_id": "532-T6",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "Session library built in apps/hub-web: tab `library` after `sessions` with the `synced` URL parameter, list with pages of 50, read-only transcript with archive pages of 200, owner-only visibility control and delete, `library` namespace in English and Russian, own stylesheet. 69 new tests (40, 23 and 2 in the three session-library files, 4 added to navigation); whole web client suite 65 files / 553 tests green, lint clean, typecheck shows only the base error in src/review/board-badges.ts. Concerns: one test helper file outside the literal path list, a second request to read the tombstone because the API client drops it, the library catalogs are not in tests/localization.case.ts (outside my paths), the generated bundle is stale by design, nothing was run in a real browser.",
+  "summary_markdown": "## Runs\n\n- RED 1 (before any source): `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx tests/session-library-transcript.case.tsx tests/session-library-storage.case.tsx tests/navigation.case.tsx` -> the three library files failed to load (`Failed to resolve import ../src/features/session-library/view` and `.../transcript-model`), navigation 3 failed / 4 passed (tab missing: `expected -1 to be 9`; `synced` not written to the address).\n- RED 2 (navigation and catalogs real, `view.tsx` returning null and `toTranscriptEntries` returning []): 55 failed / 11 passed of 66. Every list, control, transcript, model and storage test failed on a missing element or a wrong value. The 11 that passed: the 8 navigation tests, the 3 catalog tests (catalogs were already written), and `a reply that lands after the page was left writes nothing...`, which is a negative guard and cannot fail against an empty page.\n- GREEN: same command -> 4 files, 66 passed. After the later additions: `bun run --cwd apps/hub-web test` -> 65 files, 553 passed, 0 failed.\n- `bun run --cwd apps/hub-web lint` -> clean. `bun run --cwd apps/hub-web typecheck` -> one error, `../../src/review/board-badges.ts(62,5) TS2698`, the base one; my files add none.\n- `bun test src/hub/web-pwa.test.ts` -> 50 pass, 0 fail (not changed by this task).\n- `bun scripts/build-hub-web.ts --check` -> `Frontend assets are stale`, expected: the dispatch forbids rebuilding.\n\n## Tests written after their code, checked by mutation\n\nSix tests were added after the implementation existed (duplicate row across pages, the application-shell tab, two stylesheet tests, list updated before its re-read, failed re-read keeps rows), and the error-stays-during-retry assertions were added to two existing tests. None of these was seen red first. Instead 22 source mutations were run, one at a time, each restored: all 22 were killed. Two survived on the first pass (row not removed from the cached list after delete; new visibility not written to the cached list) because the list re-read hid them; the test `the list shows a change and a delete at once, before its own re-read has answered` was added and kills both.\n\n## Matrix coverage\n\nList: loading x project change, loading x unmount, loaded x project change, loaded x show more (busy, rows keep place), empty (and the shared sign-in sentence), first load failed x project change, first load failed x retry (error stays while the retry runs), next page failed x retry / show more (same cursor) - each has a test in tests/session-library.case.tsx.\n\nOpen session: loading x other session (stale reply dropped), loading x controls absent, loaded owner x visibility (success, four refusals, lost reply applied and not applied), loaded owner x delete (success, three refusals, lost reply applied and not applied, answered after leaving), loaded owner / not owner x show more, not owner x no control, missing 404 x retry, deleted 410 (owner and retention, and an unreadable tombstone), first load failed x other session and x retry, archive page failed x retry (same fromSeq) and x controls unaffected - each has a test in session-library.case.tsx or session-library-transcript.case.tsx.\n\nNot covered: `loaded x back` beyond focus return (no state to lose); the cell `deleted (410) x back`; a delete refused with `session-deleted` (the visibility refusal with that code is covered); real layout at 375 and 320 px (jsdom has no layout: the stylesheet rules are pinned instead).\n\n## Decisions where plan.md did not decide (behavior_changes)\n\n1. Tombstone read. `ApiError` keeps only code and message, so the tombstone of a 410 is read by one more GET of the same route from the feature (`readTombstone` in api.ts), after the client handled the first reply. Alternative, cleaner, outside my paths: let `ApiError` in src/api/client.ts carry the error body. If the second read fails the page says the session was deleted without time and cause.\n2. Error to show during a retry. A retry of a load that never succeeded clears the query error; the page keeps the last error until a load succeeds (`useStickyError`). Alternative: show the loading state during a retry.\n3. A lost visibility reply that the re-read shows as applied clears the error and announces the change (as personal tokens do for a revoke). Alternative: keep the error until the next action.\n4. A lost delete reply that the re-read shows as applied turns the open page into the deleted state; the person goes back themselves. Alternative: return to the list automatically.\n5. After a refused or unknown result the session and the list are re-read, the list also while it is off screen (`refetchType: all`). After a confirmed result only the list is re-read; the open session takes the reply.\n6. A page of another generation is not mixed into the transcript: the page says the session was uploaded again and offers `Reload the transcript`. Alternative: silently restart, or mix (wrong history).\n7. A session the Hub returns on two list pages is shown once, where it first appeared.\n8. A line is `unknown` (folded JSON) when role or content is missing or of another type, and also when `toolCalls` is present in a shape that cannot be shown as calls. Alternative: show the message and drop the bad calls.\n9. Assistant text is rendered as Markdown with only http and https links kept; user, system and tool text is plain wrapped text.\n10. The transcript box of the reused ChatTranscript has its inner scroll removed in the library (the page scrolls); folded blocks scroll inside themselves above 24rem.\n11. Visibility is shown as `Private` / `Shared with the project` in the list and the header; the control's choices are `Only me` / `Project` as plan decision 5 says.\n12. A 5xx reply to a visibility change or delete is treated as an unknown result (as personal tokens do), a 4xx as a definite refusal.\n13. Open session field name in HubLocation: `syncedSessionId`; it is read only with `view=library` and a project, and dropped by navigate() when the tab is not `library`.\n14. Icon of the tab: `Archive` from lucide-react.\n15. Focus: opening a session focuses its heading; back focuses the row that was open; after delete the list's status region; after a refusal the control that was used.\n\n## Outside the listed paths\n\n- Written: `apps/hub-web/tests/session-library-support.tsx` (fake Hub and mount helper shared by the three test files). It does not match `tests/session-library*.case.tsx`; a `.case.tsx` name would make vitest run it as an empty test file.\n- Not written, needed: add `['library',libraryEn,libraryRu]` to `apps/hub-web/tests/localization.case.ts`. Until then AC10's own command does not look at the library catalogs; the same comparison runs in tests/session-library.case.tsx (`session library: texts`).\n- Not done, by constraint: `src/hub/web-assets.generated.ts` rebuild; README / CONTRACTS; the mobile browser test.\n\n## Not verified\n\n- No real browser: layout at 375 / 320 px, horizontal scroll, touch sizes as rendered, focus as a browser moves it, the lazy chunk and stylesheet in a built bundle.\n- No real Hub: all requests go to an in-memory fake of the five routes written from protocol.md; cookie, origin and the real 410 body are not exercised here (lane A covers the Hub side).\n- `.metaproject/data/gdgraph/*` and `wiki/freshness-queue.jsonl` show as modified in the checkout; I did not edit them.\n\ntests_written: 69\ntests_passing: 69\ntests_failing: 0\ncoverage_notes: AC1, AC3, list and action cells of AC4 in session-library.case.tsx; AC2 and transcript cells of AC4 in session-library-transcript.case.tsx; AC8 in session-library-storage.case.tsx; AC10 key parity in session-library.case.tsx.",
+  "acceptance": [
+    {
+      "criterion": "AC1",
+      "status": "met",
+      "evidence": "tests/session-library.case.tsx `session library: the list`: exact rows in the Hub's order with title, owner, visibility, machine, synced time, branch and short commit, `Yours`; pages of 50 with cursor; 40 tests in the file pass."
+    },
+    {
+      "criterion": "AC2",
+      "status": "met",
+      "evidence": "tests/session-library-transcript.case.tsx: read-only (no form, textbox or control besides Back), roles, folded tool calls and results, withheld output, compaction summary, unknown line as folded JSON, archive pages from nextSeq; 23 tests pass."
+    },
+    {
+      "criterion": "AC3",
+      "status": "met",
+      "evidence": "tests/session-library.case.tsx `owner controls`: controls only for ownerId === principal.id (other person and shared sign-in have none), POST .../visibility and DELETE route asserted with body, new state in the open session and in the list."
+    },
+    {
+      "criterion": "AC4",
+      "status": "met",
+      "evidence": "First load failed with retry, next page failed with rows kept, 404, 410 with time and cause, refused visibility change and delete, lost replies with re-read: tests in both files. The 410 time and cause need a second GET (see decision 1)."
+    },
+    {
+      "criterion": "AC8",
+      "status": "met",
+      "evidence": "tests/session-library-storage.case.tsx: Storage.prototype.setItem, indexedDB.open and caches.open spied through list, open, visibility change and delete; three mutations that write to sessionStorage, localStorage and the Cache API are killed. `bun test src/hub/web-pwa.test.ts`: 50 pass."
+    },
+    {
+      "criterion": "AC10",
+      "status": "partial",
+      "evidence": "Key and variable parity of library.en / library.ru is tested in tests/session-library.case.tsx. tests/localization.case.ts (AC10's command) does not list the library namespace: the file is outside my paths. `bun scripts/build-hub-web.ts --check` reports stale assets until the orchestrator rebuilds."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+      "kind": "implementation-report",
+      "exists": true
+    }
+  ],
+  "changed_files": [
+    { "path": "apps/hub-web/src/app/navigation.ts", "change": "modified: tab `library` after `sessions`, `syncedSessionId` read from and written to `synced`" },
+    { "path": "apps/hub-web/src/app/App.tsx", "change": "modified: lazy view, icon, label from the library namespace, nav click clears the open synced session" },
+    { "path": "apps/hub-web/src/i18n/index.ts", "change": "modified: registers the `library` namespace" },
+    { "path": "apps/hub-web/src/i18n/library.en.ts", "change": "created" },
+    { "path": "apps/hub-web/src/i18n/library.ru.ts", "change": "created" },
+    { "path": "apps/hub-web/src/features/session-library/view.tsx", "change": "created: list or open session by the address" },
+    { "path": "apps/hub-web/src/features/session-library/list.tsx", "change": "created: list view" },
+    { "path": "apps/hub-web/src/features/session-library/session-view.tsx", "change": "created: open-session view" },
+    { "path": "apps/hub-web/src/features/session-library/owner-controls.tsx", "change": "created: visibility control and delete" },
+    { "path": "apps/hub-web/src/features/session-library/transcript.tsx", "change": "created: read-only transcript on ChatTranscript and Markdown" },
+    { "path": "apps/hub-web/src/features/session-library/transcript-model.ts", "change": "created: pure mapping from stored lines to transcript entries" },
+    { "path": "apps/hub-web/src/features/session-library/facts.tsx", "change": "created: session facts shared by the list and the open session" },
+    { "path": "apps/hub-web/src/features/session-library/hooks.ts", "change": "created: data hooks, cache writes, sticky error, focus after render" },
+    { "path": "apps/hub-web/src/features/session-library/api.ts", "change": "created: routes, query keys, requests, tombstone read, error messages" },
+    { "path": "apps/hub-web/src/features/session-library/session-library.css", "change": "created: feature stylesheet with the touch-size block" },
+    { "path": "apps/hub-web/tests/session-library.case.tsx", "change": "created: 40 tests" },
+    { "path": "apps/hub-web/tests/session-library-transcript.case.tsx", "change": "created: 23 tests" },
+    { "path": "apps/hub-web/tests/session-library-storage.case.tsx", "change": "created: 2 tests" },
+    { "path": "apps/hub-web/tests/session-library-support.tsx", "change": "created: test helper, outside the literal path list (see summary)" },
+    { "path": "apps/hub-web/tests/navigation.case.tsx", "change": "modified: 4 tests for the tab and the `synced` parameter" }
+  ],
+  "findings": [],
+  "questions": [
+    {
+      "id": "Q1",
+      "question": "Should ApiError in apps/hub-web/src/api/client.ts carry the error body, so the tombstone of a 410 is read from the first reply instead of a second GET?",
+      "why": "The client file is outside this task's paths. The second request works and is tested, but it costs one more round trip per opened deleted session and repeats a small part of the client's request code.",
+      "options": [
+        { "id": "keep", "label": "Keep the second GET in the feature" },
+        { "id": "client", "label": "Extend ApiError with the error detail and drop readTombstone", "recommended": true }
+      ],
+      "can_be_resolved_by_agent": true
+    },
+    {
+      "id": "Q2",
+      "question": "Add the library catalogs to apps/hub-web/tests/localization.case.ts?",
+      "why": "AC10 names that file as its check and it is outside this task's paths; the same comparison currently runs only in tests/session-library.case.tsx.",
+      "options": [
+        { "id": "add", "label": "Add ['library',libraryEn,libraryRu] to the list in localization.case.ts", "recommended": true },
+        { "id": "leave", "label": "Leave the comparison in session-library.case.tsx only" }
+      ],
+      "can_be_resolved_by_agent": true
+    }
+  ],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "retries": 0,
+    "tests_written": 69,
+    "tests_passing": 69,
+    "tests_failing": 0,
+    "suite": { "files": 65, "tests": 553, "failed": 0 },
+    "mutations": { "run": 22, "killed": 22 },
+    "project_context_applied": [
+      { "path": ".metaproject/rules/activity/implement.mdc", "applied": "tests first, red recorded twice, scope kept to the listed paths with the one exception named" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "applied": "no any, unknown narrowed by guards (tombstoneOf, toEntry), type-only imports of the contract, named exports, void on discarded promises" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "applied": "external payload validated at the boundary (tombstone body, stored lines), discriminated result SessionRead for the expected deleted state, AbortSignal.timeout on the extra request" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "applied": "stored text is never evaluated or injected as HTML; only http and https links survive in Markdown; ids are encoded into routes" },
+      { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "applied": "vitest as the project runs it, fetch mocked at the network boundary, no timers or sleeps, each test seeds its own Hub" },
+      { "path": ".metaproject/rules/core/tdd-workflow.mdc", "applied": "red before green; tests added later checked by mutation and reported as such; nothing skipped" },
+      { "path": ".metaproject/rules/core/error-handling.mdc", "applied": "every failure is shown with its cause; the one catch with a fallback (tombstone read) says why and rethrows on abort" },
+      { "path": ".metaproject/rules/core/solid-principles.mdc", "applied": "requests (api.ts), pure mapping (transcript-model.ts), data hooks and views are separate; the transform is a pure helper" },
+      { "path": ".metaproject/rules/core/security-baseline.mdc", "anchor": "file:apps/hub-web/src/features/session-library/view.tsx", "summary": "External input is validated at the boundary and no secret is logged or stored.", "applied": "nothing of a session goes to a browser store or a log; test data uses example.test addresses only" },
+      { "path": ".metaproject/rules/core/async-patterns.mdc", "anchor": "content:apps/hub-web/src/app/App.tsx", "summary": "Every external call has a timeout and rejections are handled.", "applied": "all requests go through the client's 15 s timeout or carry their own; archive and list are read page by page, never all at once" }
+    ],
+    "routing_audit": { "graph_used": "not-relevant: the dispatch named every file", "wiki_used": "not-relevant: behaviour came from plan.md, specification.md and protocol.md", "ctx_used": "yes", "raw_rg_used": "no" }
+  },
+  "timestamp_utc": "2026-12-08T04:35:00Z"
+}
