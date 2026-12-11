@@ -277,3 +277,14 @@ test("a tool's output is shown once, and a diff it printed is coloured", async (
   expect(body?.querySelector("pre.out-pre")).toBeNull();
   expect(Array.from(body?.querySelectorAll(".tool-label") ?? []).map((l) => l.textContent)).not.toContain("Output");
 });
+
+test("a disabled Edit button says why: a turn is running", async () => {
+  await act(() => root.render(createElement(Transcript, {
+    items: [{ kind: "user", id: 1, text: "original message" }],
+    busy: true, replaying: false, empty: null,
+    editBlocked: "keryx is working — you can edit and resend when it finishes",
+  })));
+  const edit = host.querySelector<HTMLButtonElement>('[aria-label="Edit message"]');
+  expect(edit?.disabled).toBe(true);
+  expect(edit?.title).toBe("keryx is working — you can edit and resend when it finishes");
+});

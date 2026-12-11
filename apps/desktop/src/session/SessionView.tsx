@@ -488,6 +488,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           onRunCommand={(line, o) => run(line, o)}
           prLinks={prLinks}
           onEditMessage={disabledReason === null && !state.busy ? editMessage : undefined}
+          editBlocked={state.busy ? "keryx is working — you can edit and resend when it finishes" : disabledReason ?? undefined}
           subagents={state.subagents}
           onShowSubagent={showSubagent}
           replaying={state.replaying || (state.sessionId === null && state.opening)}

@@ -9,7 +9,7 @@ import { highlightToHtml } from "./highlight";
 import { diffLines, diffStats, looksLikeUnifiedDiff } from "./unifiedDiff";
 import { emptyCache, renderStreaming, type RenderTokens, type StreamFrame } from "./markdownStream";
 import { isShellLang, runButtonTitle, runInTerminal, runnableCommand } from "../panels/panelBus";
-import { localImage } from "../platform/commands";
+import { localImage, openExternal } from "../platform/commands";
 import { clickedImageLink, decorateImageLinks, loadCached, openImagePreview } from "./imagePreview";
 
 marked.setOptions({ gfm: true, breaks: false });
@@ -91,6 +91,24 @@ export const DesktopImagePreviews = createContext(true);
 /** Prevent native WebView navigation; only explicitly handled links can open a browser. */
 function blockLinks(e: React.MouseEvent<HTMLElement>) {
   if ((e.target as HTMLElement).closest("a")) e.preventDefault();
+}
+
+/**
+ * The web address a click on `target` asks for, or null. A message's link opens in the system browser and
+ * only when it is http(s): a path, a fragment or any other scheme stays text that looks like a link.
+ */
+export function externalHref(target: EventTarget | null): string | null {
+  const href = target instanceof Element ? target.closest("a")?.getAttribute("href") : null;
+  return href && /^https?:\/\//i.test(href) ? href : null;
+}
+
+const openInBrowser = (url: string) => void openExternal(url).catch(() => {});
+
+/** A link in a message shows no address anywhere else: say where it goes before it is clicked. */
+function nameLinkTarget(e: React.MouseEvent<HTMLElement>) {
+  const link = e.target instanceof Element ? e.target.closest("a") : null;
+  const href = externalHref(link);
+  if (link && href && !link.title) link.title = href;
 }
 
 function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null, local: boolean) {
@@ -271,7 +289,15 @@ function showFinal(el: HTMLElement, v: View, html: string): void {
 /** A message whose text has not changed for this long is final: render it whole, in one pass. */
 const SETTLE_MS = 250;
 
-export const Markdown = memo(function Markdown({ text, className, prLinks }: { text: string; className?: string; prLinks?: PrLinks }) {
+interface MarkdownProps {
+  text: string;
+  className?: string;
+  prLinks?: PrLinks;
+  /** What a click on a web link does; the system browser unless a test or a host says otherwise. */
+  onOpenLink?: (url: string) => void;
+}
+
+export const Markdown = memo(function Markdown({ text, className, prLinks, onOpenLink = openInBrowser }: MarkdownProps) {
   const ref = useRef<HTMLDivElement>(null);
   const runSession = useContext(RunSessionContext);
   const local = useContext(DesktopImagePreviews);
@@ -397,12 +423,17 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
   };
 
   return <>
-    <div ref={ref} tabIndex={-1} className={`md${className ? ` ${className}` : ""}`} onAuxClick={blockLinks}
+    <div ref={ref} tabIndex={-1} className={`md${className ? ` ${className}` : ""}`} onAuxClick={blockLinks} onMouseOver={nameLinkTarget}
       onClick={(e) => {
         const url = githubPrUrl((e.target as HTMLElement).closest("a")?.getAttribute("href") ?? null);
+        const href = externalHref(e.target);
         if (prLinks && url) {
           e.preventDefault();
           prLinks.openExternal(url);
+        } else if (href) {
+          // Any other web link: an issue, a commit, documentation. The web view itself never navigates.
+          e.preventDefault();
+          onOpenLink(href);
         } else onClick(e, runSession, local);
       }}
       onContextMenu={(e) => { if (showPrMenu(e.target)) e.preventDefault(); else blockLinks(e); }}
@@ -418,8 +449,13 @@ export const Markdown = memo(function Markdown({ text, className, prLinks }: { t
   </>;
 });
 
-export const InlineMarkdown = memo(function InlineMarkdown({ text }: { text: string }) {
+export const InlineMarkdown = memo(function InlineMarkdown({ text, onOpenLink = openInBrowser }: { text: string; onOpenLink?: (url: string) => void }) {
   const html = useMemo(() => renderInline(text), [text]);
   // Same guard as Markdown: a link must never navigate the web view, from a click or its context menu.
-  return <span className="md-inline" onClick={blockLinks} onAuxClick={blockLinks} onContextMenu={blockLinks} dangerouslySetInnerHTML={{ __html: html }} />;
+  const open = (e: React.MouseEvent<HTMLElement>) => {
+    const href = externalHref(e.target);
+    blockLinks(e);
+    if (href) onOpenLink(href);
+  };
+  return <span className="md-inline" onClick={open} onMouseOver={nameLinkTarget} onAuxClick={blockLinks} onContextMenu={blockLinks} dangerouslySetInnerHTML={{ __html: html }} />;
 });

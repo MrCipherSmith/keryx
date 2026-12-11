@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop: a web link in a message now opens in your browser. Only links to pull requests did; any other link (an issue, a commit, documentation) looked like a link and did nothing. The pointer shows which links open, and hovering one shows its address. Not yet checked in the running application.
+- Desktop: the Edit button of a sent message says why it is off while keryx is working or the session is not ready, instead of only looking dimmed.
+
 ## [0.4.76] - 2026-12-11
 
 **Keryx Desktop 0.2.40** bundles Keryx CLI 0.4.76.

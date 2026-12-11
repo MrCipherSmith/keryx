@@ -13,6 +13,7 @@ See it: `bun run dev:kit` draws the whole kit with the app's real stylesheets at
 5. **A state keeps its look under the pointer.** A pressed, selected or coloured control must not fall back to the hover look. Each kit rule for a state covers its `:hover` too.
 6. **An icon alone has a name.** `IconButton` and `RoundButton` take a required `label`. A tooltip is not a name.
 7. **Tone carries meaning, and the words say it too.** `neutral`, `info`, `ok`, `warn`, `danger` mean the same thing in a `Badge`, a `Banner`, a dialog and a toast. Nothing is said by colour alone.
+8. **What looks like a link opens, and says where.** A web link opens in the system browser, shows the pointer and names its address on hover. Text that cannot open (a path, a fragment) must not get the pointer. The web view itself never navigates.
 
 ## Tokens
 

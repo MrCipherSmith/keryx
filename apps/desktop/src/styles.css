@@ -288,7 +288,9 @@ button { font: inherit; }
 .turn-user:first-child { margin-top: 0; }
 .turn-user.with-actions { flex-direction: column; align-items: flex-end; gap: 4px; }
 .user-msg-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.user-msg-edit { display: grid; gap: var(--sp-2); width: min(420px, 100%); }
+/* The bubble hugs its text; while the message is edited it takes the room an editor needs. */
+.user-msg.is-editing { width: min(520px, 85%); }
+.user-msg-edit { display: grid; gap: var(--sp-2); width: 100%; }
 .user-msg-edit textarea { color: var(--fg); background: var(--bg-canvas); width: 100%; min-width: 0; resize: vertical; }
 .sent-images { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .sent-images:not(:last-child) { margin-bottom: var(--sp-2); }
@@ -618,6 +620,8 @@ button { font: inherit; }
 .md code { font-size: 0.88em; background: var(--code-bg); padding: 1px 4px; border-radius: var(--r-sm); border: 1px solid var(--border); }
 .md pre code { background: none; padding: 0; border: 0; font-size: calc(12px * var(--text-scale)); }
 .md a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: default; }
+/* A web link opens in the system browser and says so with the pointer; a path or a fragment opens nothing. */
+.md a[href^="http"], .md-inline a[href^="http"] { cursor: pointer; }
 .md blockquote { border-left: 3px solid var(--border-strong); padding-left: var(--sp-3); color: var(--fg-muted); }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; overflow-wrap: normal; word-break: normal; }
 .md th, .md td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; min-width: 6em; overflow-wrap: normal; word-break: normal; }

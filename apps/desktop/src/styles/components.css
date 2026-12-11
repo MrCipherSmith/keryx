@@ -41,6 +41,8 @@
 .icon-btn:active:not(:disabled) { background: var(--bg-active); }
 .icon-btn:disabled { opacity: 0.4; }
 .icon-btn-sm { width: 22px; height: 22px; }
+/* A control that is off says so under the pointer too: dimming alone is easy to miss on a thin icon. */
+.btn:disabled, .icon-btn:disabled, .round-btn:disabled { cursor: not-allowed; }
 
 /* The round icon button (components/RoundButton.tsx). Its box is fixed here and nowhere else: no rule
    outside this block sets its size, padding, border or radius, so every round button is the same circle

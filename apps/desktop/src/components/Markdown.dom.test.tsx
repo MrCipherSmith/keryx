@@ -180,11 +180,13 @@ test("hostile markup beside a PR reference never keeps an event-handler attribut
   expect(attrs.some((name) => name.toLowerCase().startsWith("on"))).toBe(false);
 });
 
-test("without a repository only explicit GitHub PR links can open", async () => {
+test("without a repository only explicit GitHub PR links open as pull requests; a lookalike is an ordinary web link", async () => {
   const opened: string[] = [];
+  const web: string[] = [];
   await act(() => root.render(createElement(Markdown, {
     text: "Bare PR #5. [real PR](https://github.com/owner/repo/pull/6) and [other](https://github.com.example/owner/repo/pull/7).",
     prLinks: { openExternal: (url: string) => { opened.push(url); } },
+    onOpenLink: (url: string) => { web.push(url); },
   })));
   const md = host.querySelector(".md");
   expect(md?.textContent).toContain("Bare PR #5.");
@@ -196,6 +198,36 @@ test("without a repository only explicit GitHub PR links can open", async () => 
     expect(click.defaultPrevented).toBe(true);
   }
   expect(opened).toEqual(["https://github.com/owner/repo/pull/6"]);
+  expect(web).toEqual(["https://github.com.example/owner/repo/pull/7"]);
+});
+
+test("a web link in a message opens in the browser, shows where it goes, and never navigates the web view", async () => {
+  const web: string[] = [];
+  const pulls: string[] = [];
+  await act(() => root.render(createElement(Markdown, {
+    text: "Closed [#6382](https://github.com/owner/repo/issues/6382). See [the docs](https://example.test/guide?a=1#top), [a file](src/app.ts), [a section](#usage) and [mail](mailto:someone@example.test).",
+    prLinks: { repository: "owner/repo", openExternal: (url: string) => { pulls.push(url); } },
+    onOpenLink: (url: string) => { web.push(url); },
+  })));
+  const links = Array.from(host.querySelectorAll<HTMLAnchorElement>(".md a"));
+  expect(links.map((a) => a.textContent)).toEqual(["#6382", "the docs", "a file", "a section", "mail"]);
+  for (const link of links) {
+    await act(() => { link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(() => { link.dispatchEvent(click); });
+    // Whatever the link is, the web view stays where it is.
+    expect(click.defaultPrevented).toBe(true);
+  }
+  // An issue is not a pull request: it opens as a web link, with the address as written.
+  expect(web).toEqual(["https://github.com/owner/repo/issues/6382", "https://example.test/guide?a=1#top"]);
+  expect(pulls).toEqual([]);
+  // Hovering names the destination of a web link; a path or a fragment gets no promise of opening.
+  expect(links.map((a) => a.title)).toEqual(["https://github.com/owner/repo/issues/6382", "https://example.test/guide?a=1#top", "", "", ""]);
+});
+
+test("the pointer cursor is promised only to links that open", async () => {
+  const css = ((await import("../styles.css", { with: { type: "text" } })) as unknown as { default: string }).default;
+  expect(css).toContain('.md a[href^="http"], .md-inline a[href^="http"] { cursor: pointer; }');
 });
 
 test("a rendered code block shows the escape marker and Copy writes the raw text", async () => {
