@@ -176,6 +176,16 @@
   color: var(--hub-warning, #915a16);
   margin-top: 7px;
 }
+.machine-closed-sessions > summary {
+  border-top: 1px solid var(--hub-border, #dce5df);
+  font-size: 11px;
+  padding: 11px 16px;
+  color: var(--hub-muted, #65766d);
+  cursor: pointer;
+}
+.machine-closed-sessions > ul {
+  border-top: 1px solid var(--hub-border, #dce5df);
+}
 .machine-checkouts,
 .machine-management {
   border-top: 1px solid var(--hub-border, #dce5df);

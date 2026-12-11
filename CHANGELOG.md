@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Team Hub web: a card on the **Machines** page lists sessions that need recovery or are busy first, folds closed sessions into a collapsed group with their count, and shows the session controller as **You** or a shortened id, with the full id on hover. Sessions still opening stay listed, at the bottom.
+
 ## [0.5.0] - 2026-12-11
 
 **Keryx Desktop 0.2.42** bundles Keryx CLI 0.5.0.
