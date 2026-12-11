@@ -3,6 +3,7 @@
 // a certain refusal, and the duplicate marker is looked up among the viewer's reviews of the pull request.
 
 import { githubPostReview } from "../flow/tracker/github";
+import { githubEnv } from "../lib/github-env-scope";
 import { parseGhJson } from "./pr-comments";
 import type { HeadInPull, PostResult, ReviewEvent } from "./publish";
 
@@ -14,13 +15,41 @@ export function pullRequestPath(url: string): { repo: string; number: number } |
   return match ? { repo: match[1]!, number: Number(match[2]) } : undefined;
 }
 
-type GhRun = (args: string[], stdin?: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+export type GhRun = (args: string[], stdin?: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
 
-const runGh: GhRun = async (args, stdin) => {
-  const proc = Bun.spawn(["gh", ...args], { stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  return { stdout, stderr, exitCode };
-};
+/** Runners this module made itself: they spawn the real `gh`, so a missing `gh` is checked and a bare ref falls back. */
+const realRunners = new WeakSet<GhRun>();
+
+/**
+ * A runner for the real `gh`, with `env` when given. An agent session's own process does not take the project's
+ * selected GitHub account (only `keryx review …` commands do), so a publish from a session card ran with whichever
+ * account `gh` had active globally: another account got HTTP 404 from a private repository it cannot see.
+ */
+export function ghRunner(env?: NodeJS.ProcessEnv): GhRun {
+  const run: GhRun = async (args, stdin) => {
+    // An explicit environment wins; else the enclosing project card's (../lib/github-env-scope.ts); else this process's.
+    const use = env ?? githubEnv();
+    const proc = Bun.spawn(["gh", ...args], { stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe",
+      ...(use === undefined ? {} : { env: use as Record<string, string> }) });
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { stdout, stderr, exitCode };
+  };
+  realRunners.add(run);
+  return run;
+}
+
+const runGh: GhRun = ghRunner();
+
+/** The account `gh` answers as with this runner, for a refusal's message; undefined when it cannot be read. */
+async function viewerOf(gh: GhRun): Promise<string | undefined> {
+  try {
+    const result = await gh(["api", "--hostname", "github.com", "user", "--jq", ".login"]);
+    const login = result.stdout.trim();
+    return result.exitCode === 0 && /^[A-Za-z0-9-]{1,39}$/.test(login) ? login : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -30,7 +59,7 @@ export async function githubPostPullReview(ref: string, event: ReviewEvent, body
   const pr = pullRequestPath(ref);
   // A ref the reviews API cannot address (a number, a branch, another GitHub host) posts as before flow 521, unpinned.
   if (pr === undefined) return gh === runGh ? githubPostReview(ref, event, body) : { ok: false, detail: `not a GitHub pull request URL: ${ref}` };
-  if (gh === runGh && !Bun.which("gh")) return { ok: false, detail: "gh is not installed" };
+  if (realRunners.has(gh) && !Bun.which("gh")) return { ok: false, detail: "gh is not installed" };
   const payload = JSON.stringify({ event, body, ...(commitId === undefined ? {} : { commit_id: commitId }) });
   let result: Awaited<ReturnType<GhRun>>;
   try {
@@ -42,8 +71,14 @@ export async function githubPostPullReview(ref: string, event: ReviewEvent, body
   if (result.exitCode !== 0) {
     // GitHub answered with a refusal only when gh reports a 4xx status; anything else may have landed.
     const status = /\(HTTP (4\d\d)\)/.exec(result.stderr)?.[1];
-    const detail = status === undefined ? `gh exited ${result.exitCode}` : `HTTP ${status}`;
-    return status === undefined ? { ok: false, detail, uncertain: true } : { ok: false, detail };
+    if (status === undefined) return { ok: false, detail: `gh exited ${result.exitCode}`, uncertain: true };
+    // GitHub answers 404, not 403, to an account that cannot see a private repository: name the account it answered as,
+    // so "HTTP 404" is not read as a missing pull request.
+    if (status === "404") {
+      const login = await viewerOf(gh);
+      return { ok: false, detail: `HTTP 404: GitHub answered as ${login === undefined ? "an account keryx could not read" : `@${login}`}, which cannot see ${pr.repo} or its pull request ${pr.number}. Select the project's account in Settings → Integrations and publish again.` };
+    }
+    return { ok: false, detail: `HTTP ${status}` };
   }
   let posted: Record<string, unknown> | undefined;
   try {
@@ -63,7 +98,7 @@ export async function githubPostPullReview(ref: string, event: ReviewEvent, body
  */
 export async function githubFindPublished(ref: string, marker: string, gh: GhRun = runGh): Promise<string | undefined | null> {
   const pr = pullRequestPath(ref);
-  if (pr === undefined || (gh === runGh && !Bun.which("gh"))) return null;
+  if (pr === undefined || (realRunners.has(gh) && !Bun.which("gh"))) return null;
   try {
     const viewer = await gh(["api", "--hostname", "github.com", "user", "--jq", ".login"]);
     const login = viewer.stdout.trim().toLowerCase();

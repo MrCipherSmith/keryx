@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { createPortal } from "react-dom";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -159,9 +161,9 @@ export function ModelTier({ label, picked, models, open, setOpen, onChange, read
   return <section className="review-launch-tier" aria-label={label + " models"}>
     <header className="review-launch-tier-head">
       <strong>{label}</strong>
-      {!readOnly && <button ref={trigger} className="btn btn-sm" type="button" aria-label={`Add model to ${label} tier`}
+      {!readOnly && <Button ref={trigger} size="sm" type="button" aria-label={`Add model to ${label} tier`}
         aria-expanded={open} aria-controls={id} disabled={!choices.length || picked.length >= maxModels}
-        onClick={() => open ? close() : setOpen(true)}><Icon name="plus" size={13} /> Add model</button>}
+        onClick={() => open ? close() : setOpen(true)}><Icon name="plus" size={13} /> Add model</Button>}
     </header>
     <div id={id} hidden={!open}>{open && <ModelPicker tier={label} choices={choices} onClose={close}
       onSelect={({ provider, model }) => { close(); onChange([...picked, { provider, model }]); }} />}</div>
@@ -171,8 +173,8 @@ export function ModelTier({ label, picked, models, open, setOpen, onChange, read
       return <li key={key}>
         <span className="review-pool-model" title={option.model}>{title}</span>
         <span className="review-pool-provider" title={option.provider}>{option.provider}</span>
-        {!readOnly && <button className="icon-btn icon-btn-sm" type="button" aria-label={`Remove ${option.provider} ${title} from ${label}`}
-          onClick={() => onChange(picked.filter(model => modelKey(model) !== key))}><Icon name="x" size={13} /></button>}
+        {!readOnly && <IconButton size="sm" type="button" label={`Remove ${option.provider} ${title} from ${label}`}
+          onClick={() => onChange(picked.filter(model => modelKey(model) !== key))}><Icon name="x" size={13} /></IconButton>}
       </li>;
     })}</ul> : emptyLabel && <p className="field-hint">{emptyLabel}</p>}
   </section>;
@@ -290,9 +292,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   }
   const cancel = () => onClose("cancel");
   return createPortal(<div className="review-launch-overlay"><Dialog title="Run review" icon="pr" width={680} onClose={applying ? null : cancel} footer={<>
-    <button type="button" className="btn btn-sm" disabled={applying} onClick={cancel}>Cancel</button>
-    <button type="button" className="btn btn-sm btn-primary" disabled={applying || !valid || card?.state !== "open" || !card?.baseSha || !card?.headSha}
-      onClick={() => void apply()}>{applying ? "Starting review…" : "Start review"}</button>
+    <Button type="button" size="sm" disabled={applying} onClick={cancel}>Cancel</Button>
+    <Button type="button" size="sm" variant="primary" disabled={applying || !valid || card?.state !== "open" || !card?.baseSha || !card?.headSha}
+      onClick={() => void apply()}>{applying ? "Starting review…" : "Start review"}</Button>
   </>}>
     <fieldset className="review-launch-body" data-review-board-dialog disabled={applying}>
       <section className="review-launch-section">
@@ -303,10 +305,10 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
             onChange={e => {
               setHint(e.currentTarget.value); setLookup(null); setTarget(null); setNumber(""); setReadError(""); setApplyError("");
             }} />
-          <button type="submit" className="icon-btn review-launch-find-button" aria-label="Find pull request" title="Find pull request"><Icon name="search" size={16} /></button>
+          <IconButton type="submit" className="review-launch-find-button" label="Find pull request" title="Find pull request"><Icon name="search" size={16} /></IconButton>
         </form>
         {lookup && !snapshot && !readError && <Spinner label="Finding pull requests" />}
-        {readError && <p className="inline-banner tone-warn" role="alert">{readError}</p>}
+        {readError && <Banner tone="warn" as="p" role="alert">{readError}</Banner>}
         {snapshot && <>
           <label htmlFor={id + "-pr"}>{snapshot.repo} · {snapshot.viewer}</label>
           {cards.length ? <select className="select-compact" aria-label="Pull request" id={id + "-pr"} value={number}
@@ -366,9 +368,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
             : "Automatic posting requires full coverage from the review orchestrator."}
         </small>
       </section>
-      {!modelsValid && <p role="alert" className="inline-banner tone-warn">Unavailable model selection · {[...new Set(unavailableModels)].join(", ")}. Remove or replace these models before starting.</p>}
-      {card && (!card.baseSha || !card.headSha) && <p role="alert" className="inline-banner tone-warn">The PR revision is unavailable. Find the pull request again.</p>}
-      {applyError && <p className="inline-banner tone-warn" role="alert">{applyError}</p>}
+      {!modelsValid && <Banner role="alert" tone="warn" as="p">Unavailable model selection · {[...new Set(unavailableModels)].join(", ")}. Remove or replace these models before starting.</Banner>}
+      {card && (!card.baseSha || !card.headSha) && <Banner role="alert" tone="warn" as="p">The PR revision is unavailable. Find the pull request again.</Banner>}
+      {applyError && <Banner tone="warn" as="p" role="alert">{applyError}</Banner>}
     </fieldset>
   </Dialog></div>, document.body);
 }

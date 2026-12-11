@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { COMMAND_METHOD, parseCommandLine } from "../acp/commands";
 import type { CommandResult, CommandView, ViewRow } from "../acp/types";
@@ -61,15 +63,15 @@ export function RunsTab({ sessionId, api, schedule, onSchedule }: { sessionId: s
     <div className="runs-tab" data-runs-tab>
       <div className="runs-bar">
         {schedule ? (
-          <button className="btn btn-sm btn-ghost" onClick={() => onSchedule(null)} title="Show the runs of every schedule">
+          <Button size="sm" variant="ghost" onClick={() => onSchedule(null)} title="Show the runs of every schedule">
             {schedule} · show all
-          </button>
+          </Button>
         ) : (
           <span className="field-hint">All schedules</span>
         )}
-        <button className="icon-btn icon-btn-sm" onClick={() => void load()} disabled={loading} aria-label="Refresh runs" title="Refresh">
+        <IconButton size="sm" onClick={() => void load()} disabled={loading} label="Refresh runs" title="Refresh">
           {loading ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
-        </button>
+        </IconButton>
       </div>
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {!loading && rows.length === 0 && !error ? <p className="field-hint activity-empty">{view?.body?.trim() || "No runs yet."}</p> : null}
@@ -93,7 +95,7 @@ function RunRow({ row, onOpen }: { row: ViewRow; onOpen: (command: string) => vo
         <span className="activity-label">{row.label}</span>
         {row.detail ? <span className="activity-detail">{row.detail}</span> : null}
       </span>
-      {row.status ? <span className={`badge ${bad ? "badge-warn" : "badge-ok"}`}>{row.status}</span> : null}
+      {row.status ? <Badge className={`${bad ? "badge-warn" : "badge-ok"}`}>{row.status}</Badge> : null}
     </button>
   );
 }
@@ -128,12 +130,12 @@ function RunDetail({ send, command, label, onBack }: { send: (line: string) => P
   return (
     <div className="runs-tab" data-run-detail>
       <div className="runs-bar">
-        <button className="btn btn-sm btn-ghost providers-back" onClick={onBack}>
+        <Button size="sm" variant="ghost" className="providers-back" onClick={onBack}>
           <Icon name="chevronRight" size={12} className="flip" /> All runs
-        </button>
-        <button className="icon-btn icon-btn-sm" onClick={() => void load()} disabled={loading} aria-label="Refresh run" title="Refresh">
+        </Button>
+        <IconButton size="sm" onClick={() => void load()} disabled={loading} label="Refresh run" title="Refresh">
           {loading ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
-        </button>
+        </IconButton>
       </div>
       <div className="subagent-title">
         <strong className="truncate">{view?.title ?? label}</strong>
@@ -159,7 +161,7 @@ function RunSection({ id, row, tail }: { id: string; row: ViewRow; tail?: boolea
     <section className="run-section" data-run-section={id}>
       <div className="run-section-head">
         <span className="truncate">{row.label}</span>
-        {row.status === "truncated" ? <span className="badge badge-warn">last 64 KB only</span> : null}
+        {row.status === "truncated" ? <Badge tone="warn">last 64 KB only</Badge> : null}
       </div>
       {missing ? (
         <p className="field-hint">{text}</p>

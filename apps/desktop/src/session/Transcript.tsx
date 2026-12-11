@@ -1,3 +1,4 @@
+import { Badge } from "../components/Status";
 import { Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { BrandMark } from "../components/BrandMark";
 import type { ToolCallContent, ToolKind } from "../acp/types";
@@ -181,11 +182,11 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
           {primary && !title.includes(primary.value) ? <span className="tool-target">{primary.value}</span> : null}
         </span>
         {item.autoApproved ? (
-          <span className="badge badge-ok" title="Allowed by the session's permission mode without asking">
+          <Badge tone="ok" title="Allowed by the session's permission mode without asking">
             auto-approved
-          </span>
+          </Badge>
         ) : null}
-        {item.status === "failed" ? <span className="badge badge-danger">failed</span> : null}
+        {item.status === "failed" ? <Badge tone="danger">failed</Badge> : null}
         {dur !== null && dur >= 0 ? <span className="tool-dur">{formatDuration(dur)}</span> : null}
         {hasBody ? <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="tool-chev" /> : <span className="tool-chev" />}
       </button>
@@ -383,6 +384,8 @@ interface Props {
   /** Runs a command line a card's view sends; returns when its result is shown. */
   onRunCommand?: (line: string, opts: { display?: string; replaceId: number }) => void | Promise<unknown>;
   onEditMessage?: (text: string, context?: UserPromptContext, replaces?: number) => boolean;
+  /** Why `onEditMessage` is absent, for the disabled Edit button to say. */
+  editBlocked?: string | undefined;
   prLinks?: PrLinks;
   busy: boolean;
   replaying: boolean;
@@ -409,7 +412,7 @@ export function Transcript(props: Props) {
   );
 }
 
-function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, prLinks, subagents, onShowSubagent }: Props) {
+function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, editBlocked, prLinks, subagents, onShowSubagent }: Props) {
   const spawned = useMemo(() => {
     const m = new Map<string, string>();
     for (const a of subagents ?? []) if (a.parentToolCallId && !m.has(a.parentToolCallId)) m.set(a.parentToolCallId, a.id);
@@ -482,7 +485,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   const renderBlock = (b: (typeof blocks)[number]) => {
     switch (b.type) {
               case "user":
-          return <UserMessage key={b.item.id} message={b.item.text} context={hideLocalAttachments ? undefined : b.item.context} failed={b.item.failed} itemId={b.item.id} source={b.item.source} onEdit={onEditMessage} />;
+          return <UserMessage key={b.item.id} message={b.item.text} context={hideLocalAttachments ? undefined : b.item.context} failed={b.item.failed} itemId={b.item.id} source={b.item.source} onEdit={onEditMessage} editBlocked={editBlocked} />;
               case "agent":
                 return (
                   <AgentMessage key={b.item.id} first={b.first} text={b.item.text} prLinks={prLinks}

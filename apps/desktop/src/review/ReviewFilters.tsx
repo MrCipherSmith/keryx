@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useMemo, useState } from "react";
 import { Dialog } from "../components/ui";
 import { CI_LABEL, DECISION_LABEL, EMPTY_FILTERS, QUICK_FILTERS, REVIEW_PERIODS, STATE_LABEL, type Dimension, type Filters, type QuickFilter } from "./model";
@@ -52,10 +53,10 @@ export function ReviewFilters({ cards, filters, onClose, onApply }: Props) {
   }
   return <Dialog title="Filter pull requests" icon="checklist" width={640} onClose={onClose}
     footer={<>
-      <button className="btn" onClick={() => setDraft(EMPTY_FILTERS)}>Reset filters</button>
+      <Button onClick={() => setDraft(EMPTY_FILTERS)}>Reset filters</Button>
       <div className="grow" />
-      <button className="btn" onClick={onClose}>Cancel</button>
-      <button className="btn btn-primary" onClick={() => onApply(draft)}>Apply filters</button>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" onClick={() => onApply(draft)}>Apply filters</Button>
     </>}>
     <p className="review-filter-hint">Leave a group unchecked to include all values.</p>
     <div className="review-filter-groups">

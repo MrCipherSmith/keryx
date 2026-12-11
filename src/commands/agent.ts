@@ -6310,7 +6310,7 @@ async function executeCallUnbounded(
   // Flow 295 (F8): set only in the write branch below, after the operator's yes.
   let confirmationToken: string | undefined;
   // Flow 456: where the operator answered an operator-confirmed card (`InteractiveToolContext.confirmationVia`).
-  let confirmationVia: "local" | "remote" | undefined;
+  let confirmationVia: "local" | "remote" | "auto" | undefined;
   let confirmationPressedBy: number | undefined;
   let confirmationPressedAt: string | undefined;
   if (tool.confirmation !== undefined && risk !== "write") {
@@ -6385,13 +6385,14 @@ async function executeCallUnbounded(
     });
     const gated = composeWithHook(call.name, rawDecision, hookResult, hookInteractive);
     // The untrusted-content latch must not stall a long trust-mode review on routine local commands.
-    // Flow 426 AC1: the routine table also lifts it in review-auto, where the wrapper above answers the ask.
+    // Flow 426 AC1: the routine table also lifts it in review-auto, where the wrapper above answers the ask, and in the
+    // `auto` mode, whose own approver then judges the call as it judges any other: Auto asked less than Trust here.
     const untrustedGate =
       untrustedOrigin &&
       !(
         !gated.hookAsked &&
         isRoutine() &&
-        ((mode === "trust" && gated.decision === "auto") || reviewAutoActive())
+        ((mode === "trust" && gated.decision === "auto") || mode === "auto" || reviewAutoActive())
       );
     // Automatic review: the review's own CLI against its own package is the one
     // thing that stops asking. Every floor above and a hook's ask still ask.
@@ -6617,7 +6618,15 @@ async function executeCallUnbounded(
       !untrustedOrigin &&
       !gated.hookAsked &&
       review.approvesPatchTargets(extractFilePathsFromToolInput(input));
-    if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin)) {
+    // Auto mode answers a card whose effect stays in local review state (`autoModeGrant`): the operator chose Auto so the
+    // review decides these itself. It holds after untrusted content too: the card is built from the real state, not the
+    // model's words, and every GitHub write keeps its own card. A hook's ask still asks.
+    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && !gated.hookAsked;
+    if (autoModeCard) {
+      review?.record("automatic", call.name, "card answered by Auto mode");
+      onAutoApproved?.(call.name, call.input, { destructive, credentials });
+      confirmationVia = "auto";
+    } else if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin)) {
       review?.record(
         "automatic",
         call.name,
@@ -6682,8 +6691,8 @@ async function executeCallUnbounded(
     if (gated.decision === "deny") {
       return { output: gated.denyMessage ?? `tool "${call.name}" refused by a policy hook`, isError: true };
     }
-    // Flow 426 AC1: the session's own notes never wait on untrusted content in trust or review-auto.
-    const slateLift = !gated.hookAsked && isTrustRoutineTool(call.name) && (mode === "trust" || reviewAutoActive());
+    // Flow 426 AC1: the session's own notes never wait on untrusted content in trust, auto or review-auto.
+    const slateLift = !gated.hookAsked && isTrustRoutineTool(call.name) && (mode === "trust" || mode === "auto" || reviewAutoActive());
     const readUntrusted = untrustedOrigin && !slateLift;
     if (gated.decision === "ask" || readUntrusted) {
       const fingerprint = toolCallHash(call.name, call.input);

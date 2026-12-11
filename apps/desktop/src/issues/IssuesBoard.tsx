@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button } from "../components/Button";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayReason, issueKey, issueViewerKey, type IssueRef, type IssueViewer } from "../../../../src/integrations/issues-contract";
@@ -51,8 +53,8 @@ function AccountBoard(props: Props) {
   if (!viewer) return <section className="flows"><header className="flows-toolbar"><h1>Issues</h1></header>
     <div className="issues-notice" role={error ? "alert" : "status"}>
       <p>{error || (login ? "Loading GitHub account…" : "Select a GitHub account to load issues.")}</p>
-      {error && <button className="btn" onClick={() => setAttempt(n => n + 1)}>Retry</button>}
-      {(!login || error) && <button className="btn" onClick={props.onSettings}>GitHub accounts</button>}
+      {error && <Button onClick={() => setAttempt(n => n + 1)}>Retry</Button>}
+      {(!login || error) && <Button onClick={props.onSettings}>GitHub accounts</Button>}
     </div></section>;
   return <VerifiedBoard key={issueViewerKey(viewer)} {...props} viewer={viewer}
     verifyAgain={() => { setViewer(null); setAttempt(n => n + 1); }} />;
@@ -101,7 +103,7 @@ function VerifiedBoard({ viewer, verifyAgain, ...props }: Props & {viewer: Issue
     }}>
       <input aria-label="GitHub Project owner" placeholder="Owner" value={owner} required onChange={e => setOwner(e.target.value)} />
       <input aria-label="GitHub Project number" type="number" placeholder="Number" min={1} value={number} required onChange={e => setNumber(e.target.value)} />
-      <button className="btn btn-sm" type="submit">Open project</button>
+      <Button size="sm" type="submit">Open project</Button>
     </form>}
   </div>;
   const key = account + ".filters." + JSON.stringify([source, source === "project" ? target : null]);
@@ -122,8 +124,8 @@ function VerifiedBoard({ viewer, verifyAgain, ...props }: Props & {viewer: Issue
   }, [account]);
   if (denied) return <section className="flows"><header className="flows-toolbar"><h1>Issues</h1>{sourceControls}</header>
     <div role="alert" className="issues-notice">{denied}
-      <button className="btn btn-sm" onClick={verifyAgain}>Retry</button>
-      <button className="btn btn-sm" onClick={props.onSettings}>GitHub accounts</button>
+      <Button size="sm" onClick={verifyAgain}>Retry</Button>
+      <Button size="sm" onClick={props.onSettings}>GitHub accounts</Button>
     </div></section>;
   return <Collection key={key} {...props} source={source} target={target} prefsKey={key} viewer={viewer}
     sourceControls={sourceControls} clear={clear} remember={remember} fallback={fallback} />;
@@ -247,9 +249,8 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
     return <>
       <IssueWorkRow issue={issue} bound={boundTo(issueSubject(issue)).length} pending={pending} onAction={action => void act(action, issue.ref)} />
       {more && <div className="card-actions issue-actions">
-        {issue.work?.canResumePreparation && <button className="btn btn-sm"
-          aria-label={"Resume preparation for " + issueName(issue)} title="Resume preparation" disabled={pending}
-          onClick={() => void act("prepare-flow", issue.ref)}><Icon name="play" size={13} />Resume preparation</button>}
+        {issue.work?.canResumePreparation && <Button size="sm" aria-label={"Resume preparation for " + issueName(issue)} title="Resume preparation" disabled={pending}
+          onClick={() => void act("prepare-flow", issue.ref)}><Icon name="play" size={13} />Resume preparation</Button>}
         {project && <StatusMenu row={row} project={project} pending={readOnly || moving !== null} onMove={value => void move(row, value)} />}
       </div>}
     </>;
@@ -267,24 +268,24 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
         <div className="flows-heading"><h1 tabIndex={-1} ref={title}>Issues</h1>{snapshot && <span className="count-label">{snapshot.rows.length} loaded</span>}</div>
         {sourceControls}
         <input type="search" aria-label="Search issues" placeholder="Search by title or #number" value={filters.text} onChange={e => setFilters({ ...filters, text: e.target.value })} />
-        <button className="btn btn-sm issue-mine" aria-pressed={mine} title={"Issues assigned to " + viewer.login}
-          onClick={() => setFilters({ ...filters, assignee: mine ? "" : viewer.login })}><Icon name="user" size={14} />My issues</button>
-        <button className="btn btn-sm" onClick={() => setFilterDialog(true)}><Icon name="list" size={14} />Filters{activeFilters.length > 0 && " (" + activeFilters.length + ")"}</button>
+        <Button size="sm" className="issue-mine" aria-pressed={mine} title={"Issues assigned to " + viewer.login}
+          onClick={() => setFilters({ ...filters, assignee: mine ? "" : viewer.login })}><Icon name="user" size={14} />My issues</Button>
+        <Button size="sm" onClick={() => setFilterDialog(true)}><Icon name="list" size={14} />Filters{activeFilters.length > 0 && " (" + activeFilters.length + ")"}</Button>
         <div className="segmented" aria-label="Issue layout">{[false, true].map(asList => <button key={String(asList)} aria-pressed={list === asList}
           onClick={() => setPrefs(p => ({ ...p, list: asList }))}><Icon name={asList ? "list" : "board"} size={14} />{asList ? "List" : "Board"}</button>)}</div>
-        <button className="btn btn-sm" disabled={busy} onClick={() => { setDetailRead(n => n + 1); void load(); }}><Icon name="refresh" size={14} />Refresh</button>
+        <Button size="sm" disabled={busy} onClick={() => { setDetailRead(n => n + 1); void load(); }}><Icon name="refresh" size={14} />Refresh</Button>
       </header>
       {!isAccessError(error) && <div className="review-context"><strong>{snapshot?.viewer.host ?? "GitHub"} · {login}</strong>
         {project && <span>{project.title}</span>}{snapshot && <span>Read {snapshot.readAt.toLocaleTimeString()}</span>}
-        {activeFilters.map(([key, value]) => <button key={key} className="btn btn-sm" aria-label={"Remove " + key + " filter"} onClick={() => setFilters({ ...filters, [key]: defaultFilters[key as keyof Filters] })}>{key} · {value} ×</button>)}
+        {activeFilters.map(([key, value]) => <Button key={key} size="sm" aria-label={"Remove " + key + " filter"} onClick={() => setFilters({ ...filters, [key]: defaultFilters[key as keyof Filters] })}>{key} · {value} ×</Button>)}
       </div>}
       {error && (unavailable && fallback ? <div className="issues-notice" role="alert">
         <p>{displayReason(error)}</p>
         <p>This project's repository issues are not available here.
           {unavailable === "older" && " If this keryx is older than Desktop, update keryx or choose Bundled keryx in Settings → Desktop."}</p>
-        <button className="btn btn-sm" onClick={fallback}>Show issues assigned to me</button>
+        <Button size="sm" onClick={fallback}>Show issues assigned to me</Button>
       </div> : <div className="issues-notice" role="alert">{error} {snapshot && "Showing the last available snapshot."}
-        <button className="btn btn-sm" onClick={() => void load()}>Retry</button>
+        <Button size="sm" onClick={() => void load()}>Retry</Button>
       </div>)}
       {notice && <p className="issues-notice" role="status">{notice}</p>}
       {busy && <p className="issues-notice" role="status">Loading issues…</p>}
@@ -311,7 +312,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
             <button className="flow-card-main" onClick={e => show(r, e.currentTarget)}>
               <span className="flow-id">{issueName(r.issue)}</span><span className="flow-title">{r.issue.title}</span>
               <span className="flow-meta">
-                <span className="badge">{r.issue.state}</span>
+                <Badge>{r.issue.state}</Badge>
                 <span>{r.issue.assignees.join(", ") || "Unassigned"}</span>
               </span>
               {r.issue.labels.length > 0 && <span className="issue-labels" title={r.issue.labels.join(", ")}>{r.issue.labels.join(" · ")}</span>}
@@ -319,7 +320,7 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
             </button>{workActions(r)}</article>)}
           </div></section>;
       })}</div>)}
-      {snapshot?.nextCursor && <button className="btn issue-more" disabled={busy} onClick={() => void load(true)}>Load more issues</button>}
+      {snapshot?.nextCursor && <Button className="issue-more" disabled={busy} onClick={() => void load(true)}>Load more issues</Button>}
     </section>
     {selected && snapshot && <IssueDetail key={JSON.stringify([issueKey(selected.issue.ref), detailRead])} cwd={cwd} login={login} viewer={snapshot.viewer} row={selected.issue}
       request={request} mobile={mobile} onAccessLost={accessLost} close={close} actions={workActions(selected)}

@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import {
   metaprojectWikiGroupKey,
@@ -305,7 +306,7 @@ export function MetaprojectTree({ scope, label, model, selection, selected, onSe
           return (
             <li key={row.id} {...common} className="metaproject-tree-status metaproject-tree-error" onClick={onRowClick(row)}>
               <span role="status">Could not load. {row.message}</span>
-              <button type="button" className="btn btn-sm" tabIndex={-1} onClick={onRowClick(row)}>Retry</button>
+              <Button type="button" size="sm" tabIndex={-1} onClick={onRowClick(row)}>Retry</Button>
             </li>
           );
         }

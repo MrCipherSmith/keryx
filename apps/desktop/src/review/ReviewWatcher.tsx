@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog, Spinner } from "../components/ui";
@@ -95,11 +96,11 @@ export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = t
     onWatchingChange?.(watching ? target : null);
   }, [onWatchingChange, watching, target]);
   return <>
-    <button className="btn btn-sm" aria-haspopup="dialog" aria-label={'PR watcher · ' + label} title={'PR watcher · ' + label} onClick={() => {
+    <Button size="sm" aria-haspopup="dialog" aria-label={'PR watcher · ' + label} title={'PR watcher · ' + label} onClick={() => {
       setOpen(true); void request({ kind: "status" });
-    }}><Icon name="clock" size={14} /> <span className="toolbar-label">PR watcher</span> <span className="watcher-indicator">{label}</span></button>
+    }}><Icon name="clock" size={14} /> <span className="toolbar-label">PR watcher</span> <span className="watcher-indicator">{label}</span></Button>
     {active && open && createPortal(<Dialog title="PR watcher" icon="clock" width={500} onClose={() => setOpen(false)} focusRoot
-      footer={<button className="btn" onClick={() => setOpen(false)}>Close</button>}>
+      footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
       <div className="review-watcher" data-review-board-dialog>
         <p>{target ? <><strong>{target.repo}</strong> · {target.viewer}</> : "Local schedule for this project"}</p>
         {(!snapshot && !readError) && <span role="status"><Spinner /> Checking schedule…</span>}
@@ -129,13 +130,12 @@ export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = t
               <input type="number" className="input" min={1} max={1440} step={1} value={minutes}
                 onChange={e => setDraftMinutes(e.target.value)} disabled={working} />
             </label>}
-            {canConfigure && snapshot.state === "disabled" && <button className="btn btn-primary" disabled={!valid || working}
-              onClick={applyInterval}>Enable watcher</button>}
-            {canConfigure && running && (!snapshot.installed || value !== snapshot.intervalMinutes) && <button className="btn"
-              disabled={!valid || working} onClick={applyInterval}>{snapshot.installed ? "Save interval" : "Restore timer"}</button>}
-            {running && <button className="btn" disabled={working} onClick={() => void request({ kind: "pause" })}>Pause watcher</button>}
-            {canConfigure && snapshot.state === "paused" && <button className="btn btn-primary" disabled={working}
-              onClick={() => void request({ kind: "resume" })}>Resume watcher</button>}
+            {canConfigure && snapshot.state === "disabled" && <Button variant="primary" disabled={!valid || working}
+              onClick={applyInterval}>Enable watcher</Button>}
+            {canConfigure && running && (!snapshot.installed || value !== snapshot.intervalMinutes) && <Button disabled={!valid || working} onClick={applyInterval}>{snapshot.installed ? "Save interval" : "Restore timer"}</Button>}
+            {running && <Button disabled={working} onClick={() => void request({ kind: "pause" })}>Pause watcher</Button>}
+            {canConfigure && snapshot.state === "paused" && <Button variant="primary" disabled={working}
+              onClick={() => void request({ kind: "resume" })}>Resume watcher</Button>}
           </div>
           {!valid && canConfigure && <p role="alert">Enter a whole number from 1 to 1440 minutes.</p>}
           {actionError && <p className="watcher-notice" role="alert">{actionError}</p>}

@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
@@ -160,9 +161,9 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
               <Icon name="list" size={12} />
               <span className="truncate">{s.title}</span>
             </button>
-            <button className="icon-btn icon-btn-sm" onClick={() => closeStream(s.key)} aria-label={`Close ${s.title}`} title="Close tab (the task keeps running)">
+            <IconButton size="sm" onClick={() => closeStream(s.key)} label={`Close ${s.title}`} title="Close tab (the task keeps running)">
               <Icon name="x" size={11} />
-            </button>
+            </IconButton>
           </div>
         ))}
         {tabs.map((t) => (
@@ -171,14 +172,14 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
               <Icon name={t.owner === "agent" ? "sparkle" : "terminal"} size={12} />
               <span className="truncate">{t.title}</span>
             </button>
-            <button className="icon-btn icon-btn-sm" onClick={() => close(t.id)} aria-label={`Close ${t.title}`} title="Close tab">
+            <IconButton size="sm" onClick={() => close(t.id)} label={`Close ${t.title}`} title="Close tab">
               <Icon name="x" size={11} />
-            </button>
+            </IconButton>
           </div>
         ))}
-        <button className="icon-btn icon-btn-sm" onClick={() => void open().catch((e) => setError(errText(e)))} aria-label="New terminal" title="New terminal">
+        <IconButton size="sm" onClick={() => void open().catch((e) => setError(errText(e)))} label="New terminal" title="New terminal">
           <Icon name="plus" size={13} />
-        </button>
+        </IconButton>
       </div>
       <div className="term-body">
         {tabs.map((t) => (
@@ -199,9 +200,9 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
           </div>
         ) : loaded && tabs.length === 0 && streams.length === 0 ? (
           <div className="panel-empty">
-            <button className="btn btn-sm" onClick={() => void open().catch((e) => setError(errText(e)))}>
+            <Button size="sm" onClick={() => void open().catch((e) => setError(errText(e)))}>
               <Icon name="plus" size={13} /> New terminal
-            </button>
+            </Button>
           </div>
         ) : null}
       </div>

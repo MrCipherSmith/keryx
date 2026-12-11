@@ -1,3 +1,5 @@
+import { Badge, Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PublicationAnswer, PublicationRequest, PublicationSettings, PublicationState } from "../../../../src/review/desk-publication-types";
@@ -187,27 +189,27 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   // The current head comes from the latest preview: a preview in flight or out of date may name an intermediate head.
   const updateReason = updateDisabled ? "Another action of this review is still running. Update review is available when it finishes."
     : busy ? "The preview is updating." : previewStale ? "Refresh the preview to update this review." : undefined;
-  const publishButton = <button type="button" className={updateOffered ? "btn" : "btn btn-primary"}
+  const publishButton = <Button type="button" variant={updateOffered ? "default" : "primary"}
     disabled={!canUsePreview || !draft.canSubmit || unanswered > 0}
     onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings: outgoing(settings), digest: draft.digest }); }}>
-    {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : merged ? "Publish comment" : "Submit review"}</button>;
+    {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : merged ? "Publish comment" : "Submit review"}</Button>;
 
   return createPortal(<Dialog title="Publish to GitHub" width={780} focusRoot
     onClose={writing ? null : onClose} footer={
       <div className="review-publish-footer">
         {/* The two head-moved alternatives stay next to each other, so a wrapping footer keeps them on one row. */}
         {updateOffered && headMoved && onUpdateReview && <>
-          <button type="button" className="btn btn-primary" disabled={!!updateReason} title={updateReason}
+          <Button type="button" variant="primary" disabled={!!updateReason} title={updateReason}
             aria-describedby={updateReason && !busy ? updateReasonId : undefined}
-            onClick={() => { if (!updateReason) onUpdateReview(headMoved.currentHead); }}>Update review to <code>{shortSha(headMoved.currentHead)}</code></button>
+            onClick={() => { if (!updateReason) onUpdateReview(headMoved.currentHead); }}>Update review to <code>{shortSha(headMoved.currentHead)}</code></Button>
           {publishButton}
         </>}
-        <button type="button" className="btn" disabled={writing} onClick={onClose}>Close</button>
+        <Button type="button" disabled={writing} onClick={onClose}>Close</Button>
         {!posted && <>
-          {!draft?.skipped && <button type="button" className="btn" disabled={busy || !draft}
-            onClick={() => void send({ kind: "skip", id })}>Skip publication</button>}
-          <button type="button" className="btn" disabled={!canUsePreview}
-            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: outgoing(settings) }); }}>Save locally</button>
+          {!draft?.skipped && <Button type="button" disabled={busy || !draft}
+            onClick={() => void send({ kind: "skip", id })}>Skip publication</Button>}
+          <Button type="button" disabled={!canUsePreview}
+            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: outgoing(settings) }); }}>Save locally</Button>
           {!updateOffered && publishButton}
         </>}
       </div>
@@ -216,21 +218,21 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}
         {desktopRound !== undefined && ` · Desktop round ${desktopRound}`}</p>
       {draft?.skipped && <p className="review-detail-muted" role="status">Publication skipped. This review is saved locally.</p>}
-      {error && <div className="inline-banner tone-warn" role="alert">
+      {error && <Banner tone="warn" role="alert">
         <span>{error}</span>
-        {!draft && <button type="button" className="btn btn-sm" disabled={busy} onClick={refreshPreview}>Refresh preview</button>}
-      </div>}
+        {!draft && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}
+      </Banner>}
       {settings && draft && !posted && <>
-        {headMoved && <div id={headMovedNotice} className="inline-banner tone-warn review-publish-head-moved" role="status"><span>
+        {headMoved && <Banner id={headMovedNotice} tone="warn" className="review-publish-head-moved" role="status"><span>
           Reviewed commit <code title={headMoved.reviewedHead}>{shortSha(headMoved.reviewedHead)}</code>. The pull request has moved
           to <code title={headMoved.currentHead}>{shortSha(headMoved.currentHead)}</code> since. Publishing as is posts a Comment
           for the reviewed commit only. The verdict is Comment only, and inline comments are off because they cannot be
           placed on an earlier commit.
-        </span></div>}
-        {merged && <div id={headMovedNotice} className="inline-banner tone-warn review-publish-head-moved" role="status"><span>
+        </span></Banner>}
+        {merged && <Banner id={headMovedNotice} tone="warn" className="review-publish-head-moved" role="status"><span>
           This pull request was merged at the reviewed commit. The review is published as a Comment: Approve and Request
           changes are not available on a merged pull request.
-        </span></div>}
+        </span></Banner>}
         {/* While the preview updates, its progress line below already says so. */}
         {updateOffered && updateReason && !busy && <p id={updateReasonId} className="review-detail-muted">{updateReason}</p>}
         <div className="review-publish-settings">
@@ -270,35 +272,35 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
               <input type="radio" name={answerName} value={choice.id} checked={settings.answers[question.id] === choice.id}
                 onChange={() => update({ answers: { ...currentSettings.current?.answers, [question.id]: choice.id } })} />
               <span className="review-publish-choice">{choice.label}
-                {choice.id === question.recommendation && <> <span className="badge">Recommended</span></>}
+                {choice.id === question.recommendation && <> <Badge>Recommended</Badge></>}
               </span>
             </label>)}
           </fieldset>
           <div className="review-publish-navigation">
-            <button type="button" className="btn btn-sm" disabled={questionIndex === 0}
-              onClick={() => setQuestionIndex(index => index - 1)}>Previous question</button>
-            <button type="button" className="btn btn-sm" disabled={questionIndex >= questions.length - 1}
-              onClick={() => setQuestionIndex(index => index + 1)}>Next question</button>
+            <Button type="button" size="sm" disabled={questionIndex === 0}
+              onClick={() => setQuestionIndex(index => index - 1)}>Previous question</Button>
+            <Button type="button" size="sm" disabled={questionIndex >= questions.length - 1}
+              onClick={() => setQuestionIndex(index => index + 1)}>Next question</Button>
           </div>
         </section>}
       </>}
       {draft && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
         <div className="review-detail-meta review-publish-preview-header">
           <strong>General comment preview</strong><span>{draft.inlineCount} inline comments</span>
-          {draft.edited && <span className="badge" title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</span>}
+          {draft.edited && <Badge title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</Badge>}
           {!posted && settings?.general && editing === null && <>
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setEditing(draft.body)}>Edit</button>
-            {draft.edited && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => applyEdit(null)}>Reset to generated</button>}
+            <Button type="button" size="sm" disabled={busy} onClick={() => setEditing(draft.body)}>Edit</Button>
+            {draft.edited && <Button type="button" size="sm" disabled={busy} onClick={() => applyEdit(null)}>Reset to generated</Button>}
           </>}
-          {!posted && editing === null && <button type="button" className="btn btn-sm" disabled={busy} onClick={refreshPreview}>Refresh preview</button>}
+          {!posted && editing === null && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}
         </div>
         {editing !== null ? <div className="review-publish-editor">
           <textarea aria-label="Edit the general comment" value={editing} spellCheck
             onChange={event => setEditing(event.currentTarget.value)} />
           <small className="review-detail-muted">Markdown. This text replaces the generated general comment. It is checked again before it is published.</small>
           <div className="review-publish-navigation">
-            <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => applyEdit(editing)}>Apply</button>
-            <button type="button" className="btn btn-sm" onClick={() => setEditing(null)}>Cancel</button>
+            <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => applyEdit(editing)}>Apply</Button>
+            <Button type="button" size="sm" onClick={() => setEditing(null)}>Cancel</Button>
           </div>
         </div> : <Preview text={draft.body} />}
         {!!draft.inlineComments?.length && <details className="review-publish-inline" open={inlineOpen}

@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type IssueDetail as Detail, type IssueRef, type IssueViewer } from "../../../../src/integrations/issues-contract";
 import { errMessage } from "../lib/format";
@@ -60,19 +61,19 @@ export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessD
   };
   return <div className="issue-workspace issue-origin">
     {workError && <p role="alert">{workError}</p>}
-    {error && <p role="alert">{error} <button className="btn btn-sm" onClick={() => retry(n => n + 1)}>Retry</button></p>}
+    {error && <p role="alert">{error} <Button size="sm" onClick={() => retry(n => n + 1)}>Retry</Button></p>}
     {row && result && <IssueDetail cwd={cwd} login={login} viewer={result.viewer} row={row} request={request}
       close={close} onAccessLost={loseAccess} mobile={false} verifiedDetail={row} actions={<>
-        <button className="btn btn-sm" disabled={busy} onClick={() => void work("open-session")}>Open session</button>
+        <Button size="sm" disabled={busy} onClick={() => void work("open-session")}>Open session</Button>
         {"flowDir" in origin || (row.work && row.work.stage !== "none")
-          ? <button className="btn btn-sm" disabled={busy} onClick={() => void work("open-flow")}>Open Flow</button>
-          : <button className="btn btn-sm" disabled={busy} onClick={() => void work("prepare-flow")}>Prepare Flow</button>}
-        {row.work?.canResumePreparation && <button className="btn btn-sm" disabled={busy}
-          onClick={() => void work("prepare-flow")}>Resume preparation</button>}
+          ? <Button size="sm" disabled={busy} onClick={() => void work("open-flow")}>Open Flow</Button>
+          : <Button size="sm" disabled={busy} onClick={() => void work("prepare-flow")}>Prepare Flow</Button>}
+        {row.work?.canResumePreparation && <Button size="sm" disabled={busy}
+          onClick={() => void work("prepare-flow")}>Resume preparation</Button>}
       </>} />}
     {!row && <div className="issues-notice">
       {!error && <p role="status">{result ? "No linked issue was found." : "Loading source issue…"}</p>}
-      <button className="btn btn-sm" onClick={close}>Back to Issues</button>
+      <Button size="sm" onClick={close}>Back to Issues</Button>
     </div>}
   </div>;
 }

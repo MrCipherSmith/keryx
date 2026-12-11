@@ -142,11 +142,13 @@ test("the chip row never overflows: chips shrink and truncate, the hint drops fi
   expect(rule(".chip-btn")).toMatch(/flex:\s*0 1 auto/);
   expect(rule(".chip-model")).toMatch(/min-width:\s*0/);
   expect(rule(".send-btn")).toContain("margin-left: auto");
-  expect(rule(".send-btn")).toContain("flex: none");
-  expect(rule(".send-btn")).toMatch(/padding:\s*0/);
   expect(css).toMatch(/@container composer \(max-width: \d+px\) \{ \.composer-hint \{ display: none; \} \}/);
   // the shared .truncate class gives the ellipsis
   const comp = ((await import("../styles/components.css", { with: { type: "text" } })) as unknown as { default: string }).default;
+  // the send button's own box comes from the shared round button: it never shrinks and has no padding to outgrow
+  const round = comp.slice(comp.indexOf(".round-btn {"), comp.indexOf("}", comp.indexOf(".round-btn {")));
+  expect(round).toContain("flex: none");
+  expect(round).toMatch(/padding:\s*0/);
   expect(comp).toMatch(/\.truncate \{[^}]*text-overflow: ellipsis/);
 });
 

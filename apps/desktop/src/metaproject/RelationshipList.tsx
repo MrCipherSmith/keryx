@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button } from "../components/Button";
 import {
   METAPROJECT_EDGE_KINDS_V2,
   type MetaprojectEdge,
@@ -26,9 +28,9 @@ const KIND_BADGES: Record<MetaprojectNodeKind, { icon: IconName; tone: string }>
 /** A node kind as a text badge; the icon is decorative and the tint never carries meaning alone. */
 export function NodeKindBadge({ kind, icon = false }: { kind: MetaprojectNodeKind; icon?: boolean }) {
   const badge = KIND_BADGES[kind];
-  return <span className={`badge ${badge.tone} metaproject-kind-badge`}>
+  return <Badge className={`${badge.tone} metaproject-kind-badge`}>
     {icon && <Icon name={badge.icon} size={12} />}{NODE_KIND_LABELS[kind]}
-  </span>;
+  </Badge>;
 }
 
 export type RelationshipDirection = "incoming" | "outgoing";
@@ -118,11 +120,10 @@ function EvidenceDisclosure({ lines, label }: { lines: string[]; label: string }
   const [open, setOpen] = useState(false);
   if (!lines.length) return null;
   return <>
-    <button
-      type="button" className="btn btn-ghost btn-sm metaproject-rel-toggle"
-      aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}
+    <Button
+      type="button" variant="ghost" size="sm" className="metaproject-rel-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}
       title={open ? "Hide evidence" : "Show evidence"}
-    ><Icon name={open ? "chevronDown" : "chevronRight"} size={12} />{label}</button>
+><Icon name={open ? "chevronDown" : "chevronRight"} size={12} />{label}</Button>
     {open && <EvidenceLines id={id} lines={lines} />}
   </>;
 }
@@ -189,8 +190,8 @@ function SecondStepGroup({ rows, select }: { rows: SecondStepRelationship[]; sel
             {origins.map(origin => <span key={origin} className="tag metaproject-rel-origin">{origin}</span>)}
           </p>
           <div className="metaproject-rel-ends">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => select(from.id)} title={from.path}>Open {from.title}</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => select(to.id)} title={to.path}>Open {to.title}</button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => select(from.id)} title={from.path}>Open {from.title}</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => select(to.id)} title={to.path}>Open {to.title}</Button>
             <EvidenceDisclosure lines={lines} label={examplesLabel(lines.length)} />
           </div>
         </li>;

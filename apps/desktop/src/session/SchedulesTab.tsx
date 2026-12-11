@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useState } from "react";
 import { COMMAND_METHOD, parseCommandLine } from "../acp/commands";
 import type { CommandResult, CommandView, ViewAction } from "../acp/types";
@@ -132,9 +134,9 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
   if (adding?.form) {
     return (
       <div className="schedules-tab" data-schedules-form>
-        <button className="btn btn-sm btn-ghost providers-back" onClick={() => setAdding(null)}>
+        <Button size="sm" variant="ghost" className="providers-back" onClick={() => setAdding(null)}>
           <Icon name="chevronRight" size={12} className="flip" /> All schedules
-        </button>
+        </Button>
         <div className="command-view-title">{adding.title}</div>
         {adding.body ? <pre className="out-pre command-out">{adding.body}</pre> : null}
         <ViewFormPanel form={adding.form} disabled={busy} onSubmit={(line) => void submitForm(line)} />
@@ -148,12 +150,12 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
   return (
     <div className="schedules-tab">
       <div className="schedules-bar">
-        <button className="btn btn-sm btn-primary" onClick={() => void openForm()} disabled={busy}>
+        <Button size="sm" variant="primary" onClick={() => void openForm()} disabled={busy}>
           Add schedule
-        </button>
-        <button className="icon-btn icon-btn-sm" onClick={() => void load()} disabled={loading || busy} aria-label="Refresh schedules" title="Refresh">
+        </Button>
+        <IconButton size="sm" onClick={() => void load()} disabled={loading || busy} label="Refresh schedules" title="Refresh">
           {loading ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
-        </button>
+        </IconButton>
       </div>
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {note && !error ? <div className="field-hint" role="status">{note}</div> : null}
@@ -163,19 +165,19 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
           <li key={r.id} className="schedule-row" data-schedule={r.id}>
             <div className="schedule-main">
               <span className="schedule-name truncate">{r.label}</span>
-              {r.status ? <span className={`badge ${r.status === "paused" ? "badge-warn" : "badge-ok"}`}>{r.status}</span> : null}
+              {r.status ? <Badge className={`${r.status === "paused" ? "badge-warn" : "badge-ok"}`}>{r.status}</Badge> : null}
             </div>
             {r.detail ? <div className="schedule-detail">{r.detail}</div> : null}
             <div className="schedule-actions">
               {onShowRuns ? (
-                <button className="btn btn-sm" onClick={() => onShowRuns(r.id)} data-schedule-runs={r.id}>
+                <Button size="sm" onClick={() => onShowRuns(r.id)} data-schedule-runs={r.id}>
                   Runs
-                </button>
+                </Button>
               ) : null}
               {(r.actions ?? []).map((a) => (
-                <button key={a.label + a.command} className="btn btn-sm" disabled={busy} onClick={() => act(a)}>
+                <Button key={a.label + a.command} size="sm" disabled={busy} onClick={() => act(a)}>
                   {a.label}
-                </button>
+                </Button>
               ))}
             </div>
           </li>
@@ -195,12 +197,12 @@ function ConfirmDialog({ pending, onAnswer }: { pending: Pending; onAnswer: (yes
       onClose={() => onAnswer(false)}
       footer={
         <>
-          <button className="btn" onClick={() => onAnswer(false)}>
+          <Button onClick={() => onAnswer(false)}>
             Cancel
-          </button>
-          <button className="btn btn-primary" data-autofocus onClick={() => onAnswer(true)}>
+          </Button>
+          <Button variant="primary" data-autofocus onClick={() => onAnswer(true)}>
             {pending.label}
-          </button>
+          </Button>
         </>
       }
     >

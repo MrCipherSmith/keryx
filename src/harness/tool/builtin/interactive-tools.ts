@@ -65,7 +65,7 @@ export interface InteractiveToolContext {
    * remote topic (the approval mirror or a Telegram-started turn), `local` when it came from this shell. Set
    * only together with {@link confirmationToken}; a tool that records the operator's decision labels it from here.
    */
-  confirmationVia?: "local" | "remote";
+  confirmationVia?: "local" | "remote" | "auto";
   /** Flow 464 (AC1): the Telegram user id that pressed the remote card, and when. Set only with `confirmationVia: "remote"`. */
   confirmationPressedBy?: number;
   confirmationPressedAt?: string;
@@ -122,6 +122,12 @@ export interface InteractiveTool {
   >;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
+  /**
+   * The session's `auto` permission mode answers this tool's card itself (`confirmationVia: "auto"`): the operator chose
+   * Auto for decisions of this kind. Only a card whose effect stays inside local review state carries it; a GitHub write
+   * never does. A hook's ask still asks.
+   */
+  autoModeGrant?: boolean;
   /**
    * A refusal the tool can state from the call's input and the session's state alone, before anyone is asked to
    * approve the call: the driver returns it as the call's result and does not ask. Undefined when the call may go

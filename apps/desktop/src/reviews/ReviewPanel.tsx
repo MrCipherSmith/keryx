@@ -1,3 +1,5 @@
+import { Banner } from "../components/Status";
+import { Button, IconButton } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewRound, ReviewSummary } from "../../../../src/review/review-entity";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -152,7 +154,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
   const facts = current && <SavedReviewFacts key={current.id} attempt={current} currentRange={card} onOpenOriginSession={onOpenOriginSession} />;
   const sessionResult = current?.source === "session" ? <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3>Latest review</h3>
-      <button type="button" className="btn review-icon-action" aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></button>
+      <Button type="button" className="review-icon-action" aria-label="Refresh runs" title="Refresh runs" onClick={onRefresh}><Icon name="refresh" /></Button>
     </header>
     {review.state === "time_expired" && <p className="review-detail-muted">The round reached its time limit. Start a new round to continue reviewing this pull request.</p>}
     <dl className="desk-run-facts">
@@ -173,10 +175,10 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       <div className="sheet-head-row">
         <span className="flow-id">{target.repo} #{review.number}</span>
         <span className="grow" />
-        {fix && onFixFindings && <button type="button" className="btn btn-sm" aria-label={`Fix findings of pull request #${review.number}`}
-          onClick={() => onFixFindings(fix.card, fixFindingsPrompt(review, target, fix), flow => fixFindingsPrompt(review, target, fix, flow))}>Fix findings</button>}
+        {fix && onFixFindings && <Button type="button" size="sm" aria-label={`Fix findings of pull request #${review.number}`}
+          onClick={() => onFixFindings(fix.card, fixFindingsPrompt(review, target, fix), flow => fixFindingsPrompt(review, target, fix, flow))}>Fix findings</Button>}
         {card && <ReviewBrowserLink className="btn review-icon-action review-pr-link" url={card.url} label="Open pull request" onOpen={openPullRequestLink}><Icon name="external" /></ReviewBrowserLink>}
-        <button ref={closeButton} className="icon-btn" onClick={onClose} aria-label="Close review"><Icon name="x" size={16} /></button>
+        <IconButton ref={closeButton} onClick={onClose} label="Close review"><Icon name="x" size={16} /></IconButton>
       </div>
       <h2 className="sheet-title">{reviewTitle(review)}</h2>
       <div className="review-detail-meta review-panel-facts">
@@ -192,22 +194,22 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       </div>
     </header>
     <div className="sheet-body review-detail-body">
-      {resumeError && <p role="alert" className="inline-banner tone-warn">{resumeError}</p>}
+      {resumeError && <Banner role="alert" tone="warn" as="p">{resumeError}</Banner>}
       {review.state === "interrupted" ? <>
-        <div className="inline-banner tone-warn" role="status">
+        <Banner tone="warn" role="status">
           <span>{card ? "Resume continues the saved round in its original session with its current permissions."
             : "This round was interrupted and its pull request could not be read. Refresh access before resuming."}</span>
-          {!card && <button type="button" className="btn btn-sm" onClick={onRefresh}>Refresh pull request access</button>}
-          {onResumeReview && card && <button type="button" className="btn btn-primary" disabled={resuming} onClick={() => void resume()}>
+          {!card && <Button type="button" size="sm" onClick={onRefresh}>Refresh pull request access</Button>}
+          {onResumeReview && card && <Button type="button" variant="primary" disabled={resuming} onClick={() => void resume()}>
             {resuming ? "Resuming…" : "Resume review"}
-          </button>}
-        </div>
-        {card && missingModels.length > 0 && <div className="inline-banner tone-warn">
+          </Button>}
+        </Banner>
+        {card && missingModels.length > 0 && <Banner tone="warn">
           <span>{unavailableReviewModelMessage(missingModels)}</span>
-          {onCheckReviewRouting && review.sessionId && <button type="button" className="btn btn-sm" onClick={() => {
+          {onCheckReviewRouting && review.sessionId && <Button type="button" size="sm" onClick={() => {
             void onCheckReviewRouting(review.sessionId!).catch(error => { if (mounted.current) setResumeError(errMessage(error)); });
-          }}>Check model routing</button>}
-        </div>}
+          }}>Check model routing</Button>}
+        </Banner>}
         <Rounds rounds={review.rounds} interruptedId={review.runId} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </> : card ? <ReviewWorkspace key={JSON.stringify([target.repositoryId, target.viewer, review.number, card.baseSha, card.headSha])} cwd={cwd} subject={subject} card={card}
         sessionReview={sessionResult && current ? { state: review.state, behind: isBehind(review.freshness), runId: current.id, result: sessionResult } : undefined}
@@ -217,10 +219,10 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onRefreshBoard={onRefresh} onLeave={onClose} onIntentConsumed={onIntentConsumed}>
         <Rounds rounds={review.rounds} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
       </ReviewWorkspace> : <>
-        <div className="inline-banner tone-warn" role="status">
+        <Banner tone="warn" role="status">
           <span>GitHub did not return this pull request, so its current range is unknown. Refresh the Reviews list to try again.</span>
-          <button className="btn btn-sm" onClick={onRefresh}>Refresh</button>
-        </div>
+          <Button size="sm" onClick={onRefresh}>Refresh</Button>
+        </Banner>
         <Rounds rounds={review.rounds} currentRange={card} onOpenOriginSession={onOpenOriginSession} />
         {sessionResult}
       </>}

@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { IssueFlowRef, IssueRef, IssueWorkspace } from "../../../../src/integrations/issues-contract";
 import { Dialog } from "../components/ui";
@@ -132,10 +133,10 @@ export function useIssueWork(host: Host, request = requestIssues) {
     void promise.catch(error => { if (!choice.signal.aborted) current.current.notifyError(errMessage(error)); });
   };
   const chooser = choice && <Dialog title={choice.projects ? "Choose the issue checkout" : "Choose the linked Flow"} icon="folderOpen" onClose={() => setChoice(null)}>
-    {choice.projects?.map(path => <button className="btn" key={path} onClick={() => select(path,choice.intent,true)}>{path}</button>)}
+    {choice.projects?.map(path => <Button key={path} onClick={() => select(path,choice.intent,true)}>{path}</Button>)}
     {choice.projects?.length === 0 && <><p>Open a checkout of {choice.intent.ref.owner}/{choice.intent.ref.repo} to work on this issue.</p>
-      <button className="btn" onClick={() => void chooseFolder("Choose the issue checkout").then(path => {if(path) select(path,choice.intent,true);})}>Choose folder…</button></>}
-    {choice.flows?.map(flow => <button className="btn" key={flow.cwd + "/" + flow.flowDir} onClick={() => select(flow.cwd,{...choice.intent,flowDir:flow.flowDir},true)}>{flow.flowDir} · {flow.status}</button>)}
+      <Button onClick={() => void chooseFolder("Choose the issue checkout").then(path => {if(path) select(path,choice.intent,true);})}>Choose folder…</Button></>}
+    {choice.flows?.map(flow => <Button key={flow.cwd + "/" + flow.flowDir} onClick={() => select(flow.cwd,{...choice.intent,flowDir:flow.flowDir},true)}>{flow.flowDir} · {flow.status}</Button>)}
   </Dialog>;
   return {run, chooser, setViewer};
 }

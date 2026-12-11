@@ -1,3 +1,5 @@
+import { Badge, Banner } from "../components/Status";
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { AskUserResult, PermissionOption, PermissionOutcome, PermissionReasons, ToolKind } from "../acp/types";
@@ -182,12 +184,12 @@ function OperatorCardDialog({ pending, queued, onAnswer, card }: PermissionDialo
       width={560}
       footer={
         <div className="approval-main">
-          <button className="btn" data-autofocus onClick={decline}>
+          <Button data-autofocus onClick={decline}>
             No <Kbd>esc</Kbd>
-          </button>
-          <button className="btn btn-primary" disabled={!allow} onClick={() => allow && onAnswer(pending, { outcome: "selected", optionId: allow.optionId })}>
+          </Button>
+          <Button variant="primary" disabled={!allow} onClick={() => allow && onAnswer(pending, { outcome: "selected", optionId: allow.optionId })}>
             Yes
-          </button>
+          </Button>
         </div>
       }
     >
@@ -293,9 +295,9 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
             <div className="approval-always">
               <span className="approval-always-label">For the rest of this session</span>
               {always.map((o) => (
-                <button key={o.optionId} className="btn btn-sm btn-ghost" onClick={() => answer(o)}>
+                <Button key={o.optionId} size="sm" variant="ghost" onClick={() => answer(o)}>
                   {label(o)}
-                </button>
+                </Button>
               ))}
             </div>
           ) : null}
@@ -306,22 +308,22 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
             {once
               .filter((o) => o.kind === "reject_once")
               .map((o) => (
-                <button key={o.optionId} className="btn" onClick={() => answer(o)}>
+                <Button key={o.optionId} onClick={() => answer(o)}>
                   {label(o)} <Kbd>esc</Kbd>
-                </button>
+                </Button>
               ))}
             {once
               .filter((o) => o.kind === "allow_once")
               .map((o) => (
-                <button key={o.optionId} className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={() => answer(o)}>
+                <Button key={o.optionId} variant={danger ? "danger" : "primary"} onClick={() => answer(o)}>
                   {label(o)} {unread ? null : <Kbd>↵</Kbd>}
-                </button>
+                </Button>
               ))}
             {once.length === 0
               ? options.map((o) => (
-                  <button key={o.optionId} className="btn" onClick={() => answer(o)}>
+                  <Button key={o.optionId} onClick={() => answer(o)}>
                     {label(o)}
-                  </button>
+                  </Button>
                 ))
               : null}
           </div>
@@ -334,19 +336,19 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
           <span className="approval-title">{visibleText(tc.title ?? tc.toolCallId)}</span>
         </div>
         {child ? (
-          <div className="inline-banner tone-info" data-child-request={child.child}>
+          <Banner tone="info" data-child-request={child.child}>
             <Icon name="shield" size={14} />
             <span>
               Asked by the child agent @{visibleText(child.child)}{child.agent ? ` (${visibleText(child.agent)})` : ""}, which works in its own worktree. Its text is the agent's output, not yours.
             </span>
-          </div>
+          </Banner>
         ) : null}
         {/* A child's request is always marked untrusted by keryx (its text is the agent's output); the child banner says so. */}
         {reasons.untrustedOrigin && !child ? (
-          <div className="inline-banner tone-info">
+          <Banner tone="info">
             <Icon name="shield" size={14} />
             <span>This call follows content from an untrusted source (a web page or tool output). Check what it does with care.</span>
-          </div>
+          </Banner>
         ) : null}
         {primary ? (
           <div className="approval-what">
@@ -451,12 +453,12 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
       width={540}
       footer={
         <>
-          <button className="btn" onClick={() => onAnswer(pending, { outcome: "cancelled" })}>
+          <Button onClick={() => onAnswer(pending, { outcome: "cancelled" })}>
             Decline <Kbd>esc</Kbd>
-          </button>
-          <button className={`btn ${meta?.irreversible ? "btn-danger" : "btn-primary"}`} onClick={submit} disabled={answers.length === 0}>
+          </Button>
+          <Button variant={meta?.irreversible ? "danger" : "primary"} onClick={submit} disabled={answers.length === 0}>
             Answer <Kbd>↵</Kbd>
-          </button>
+          </Button>
         </>
       }
     >
@@ -465,23 +467,23 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
       </p>
       {onSendToTelegram && req._meta?.keryx?.telegramProjectable === true ? (
         <div className="settings-actions">
-          <button type="button" className="btn" disabled={projection === "sending" || projection === "sent"} onClick={() => void sendToTelegram()}>
+          <Button type="button" disabled={projection === "sending" || projection === "sent"} onClick={() => void sendToTelegram()}>
             {projection === "sending" ? "Sending…" : projection === "sent" ? "Sent to Telegram" : "Send to Telegram"}
-          </button>
+          </Button>
           {projection === "failed" ? <span role="status">Telegram could not receive this question. You can answer here.</span> : null}
         </div>
       ) : null}
       {meta?.irreversible ? (
-        <div className="inline-banner tone-warn">
+        <Banner tone="warn">
           <Icon name="alert" size={14} />
           <span>Your answer leads to something that cannot be undone.</span>
-        </div>
+        </Banner>
       ) : null}
       {meta?.untrustedContent ? (
-        <div className="inline-banner tone-info">
+        <Banner tone="info">
           <Icon name="shield" size={14} />
           <span>This question includes content from an untrusted source (a web page or tool output). Read it with care.</span>
-        </div>
+        </Banner>
       ) : null}
       {options.length > 0 ? (
         <div className="choice-list" role={req.multiSelect ? "group" : "radiogroup"} aria-label="Options">
@@ -499,7 +501,7 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
                 <span>
                   <span className="choice-label">
                     <bdi className="is-prose">{visibleProse(o.label)}</bdi>
-                    {o.label === recommended ? <span className="badge badge-ok">Recommended</span> : null}
+                    {o.label === recommended ? <Badge tone="ok">Recommended</Badge> : null}
                   </span>
                   {o.description ? (
                     <span className="choice-help is-prose" dir="auto">
@@ -667,16 +669,16 @@ export function FatalDialog({
         footer={
           <>
             {fatal.kind === "incompatible" ? (
-              <button className="btn btn-ghost" onClick={onContinue}>
+              <Button variant="ghost" onClick={onContinue}>
                 Continue anyway
-              </button>
+              </Button>
             ) : null}
-            <button className="btn" onClick={host ? onRestart : onSettings}>
+            <Button onClick={host ? onRestart : onSettings}>
               {host ? "Reconnect" : "Choose another keryx…"}
-            </button>
-            <button className="btn btn-primary" data-autofocus onClick={onClose}>
+            </Button>
+            <Button variant="primary" data-autofocus onClick={onClose}>
               {host ? "Disconnect" : "Close project"}
-            </button>
+            </Button>
           </>
         }
       >
@@ -710,13 +712,13 @@ export function FatalDialog({
       onClose={onDismiss}
       footer={
         <>
-          <button className="btn" data-autofocus onClick={onDismiss}>
+          <Button data-autofocus onClick={onDismiss}>
             Dismiss
-          </button>
-          <button className="btn" onClick={onNewSession}>
+          </Button>
+          <Button onClick={onNewSession}>
             Start new session
-          </button>
-          <button className="btn btn-primary" onClick={onRetrySession}>Try again</button>
+          </Button>
+          <Button variant="primary" onClick={onRetrySession}>Try again</Button>
         </>
       }
     >

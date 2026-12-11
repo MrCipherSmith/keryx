@@ -1,6 +1,6 @@
 // Flow 521 T7: the session publish path's GitHub port, driven through a fake `gh`.
 import { describe, expect, test } from "bun:test";
-import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull, pullRequestPath } from "./session-publish-github";
+import { ghRunner, githubFindPublished, githubPostPullReview, githubReviewedHeadInPull, pullRequestPath } from "./session-publish-github";
 
 const PR = "https://github.com/org/repo/pull/12";
 type Call = { args: string[]; stdin?: string | undefined };
@@ -38,6 +38,25 @@ describe("session publish GitHub port", () => {
     expect(await githubPostPullReview(PR, "APPROVE", "b", undefined, fakeGh([{ exitCode: 1, stderr: "connection reset" }]).gh))
       .toEqual({ ok: false, detail: "gh exited 1", uncertain: true });
     expect((await githubPostPullReview(PR, "APPROVE", "b", undefined, fakeGh([new Error("spawn failed")]).gh)).uncertain).toBeUndefined();
+  });
+
+  test("a 404 names the account GitHub answered as, since a private repository answers 404 to an account that cannot see it", async () => {
+    const { calls, gh } = fakeGh([{ exitCode: 1, stderr: "gh: Not Found (HTTP 404)" }, { stdout: "other-account\n" }]);
+    const result = await githubPostPullReview(PR, "REQUEST_CHANGES", "b", undefined, gh);
+    expect(result.ok).toBe(false);
+    expect(result.uncertain).toBeUndefined();
+    expect(result.detail).toContain("HTTP 404");
+    expect(result.detail).toContain("@other-account");
+    expect(result.detail).toContain("cannot see org/repo");
+    expect(calls[1]!.args).toEqual(["api", "--hostname", "github.com", "user", "--jq", ".login"]);
+    const unread = await githubPostPullReview(PR, "COMMENT", "b", undefined, fakeGh([{ exitCode: 1, stderr: "(HTTP 404)" }, { exitCode: 1 }]).gh);
+    expect(unread.detail).toContain("an account keryx could not read");
+  });
+
+  test("ghRunner runs gh with the environment it is given", async () => {
+    const run = ghRunner({ ...process.env, PATH: "/nonexistent-keryx-path" } as NodeJS.ProcessEnv);
+    // With no gh on that PATH the spawn fails: the given environment, not this process's, was used.
+    await expect(run(["--version"])).rejects.toBeDefined();
   });
 
   test("the marker is found only in a review by the same viewer; an unreadable list says it cannot tell", async () => {

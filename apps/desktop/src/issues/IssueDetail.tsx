@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { issueKey, issueViewerKey, type IssueComment, type IssueDetail as Detail, type IssuePage, type IssueRef, type IssueSummary, type IssueViewer } from "../../../../src/integrations/issues-contract";
 import { Icon } from "../components/Icon";
@@ -101,9 +102,9 @@ export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessL
       onLostPointerCapture={() => { drag.current = null; }} />}
     <header className="sheet-head">
       <div className="sheet-head-row"><span className="flow-id">{issueName(row)}</span><span className="spacer" />
-        {!verifiedDetail && <><button className="icon-btn" aria-label="Previous issue" disabled={!onPrevious} onClick={onPrevious}><Icon name="arrowLeft" /></button>
-        <button className="icon-btn" aria-label="Next issue" disabled={!onNext} onClick={onNext}><Icon name="arrowRight" /></button></>}
-        <button ref={active} className="icon-btn" aria-label="Close issue" onClick={close}><Icon name="x" /></button>
+        {!verifiedDetail && <><IconButton label="Previous issue" disabled={!onPrevious} onClick={onPrevious}><Icon name="arrowLeft" /></IconButton>
+        <IconButton label="Next issue" disabled={!onNext} onClick={onNext}><Icon name="arrowRight" /></IconButton></>}
+        <IconButton ref={active} label="Close issue" onClick={close}><Icon name="x" /></IconButton>
       </div>
       <h2>{current.title}</h2><div className="issue-detail-actions">{actions}
         <a className="btn btn-sm" href={issue.url}>Open in GitHub <Icon name="external" size={14} /></a>
@@ -116,7 +117,7 @@ export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessL
         <dt>Labels</dt><dd>{current.labels.join(", ") || "No labels"}</dd><dt>Created</dt><dd>{new Date(current.createdAt).toLocaleString()}</dd>
         <dt>Updated</dt><dd>{new Date(current.updatedAt).toLocaleString()}</dd>
       </dl>
-      {error && <p role="alert">{error} <button className="btn btn-sm" onClick={() => setRetry(i => i + 1)}>Retry</button></p>}
+      {error && <p role="alert">{error} <Button size="sm" onClick={() => setRetry(i => i + 1)}>Retry</Button></p>}
       {detail ? <>
         <section><h3>Description</h3>{detail.body ? <IssueMarkdown body={detail.body} issue={issue} /> : <p>No description.</p>}</section>
         <section><h3>Comments <span className="count-label">{comments.length} loaded</span></h3>
@@ -126,8 +127,8 @@ export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessL
           {!busyComments && !commentError && !cursor && !comments.length && <p>No comments yet.</p>}
           {busyComments && <p role="status">Loading comments…</p>}
           {commentError && <p role="alert">{commentError}</p>}
-          {(commentError || cursor) && <button className="btn btn-sm" disabled={busyComments} onClick={() => void readComments(cursor, generation.current)}>
-            {commentError ? "Retry comments" : "Load more comments"}</button>}
+          {(commentError || cursor) && <Button size="sm" disabled={busyComments} onClick={() => void readComments(cursor, generation.current)}>
+            {commentError ? "Retry comments" : "Load more comments"}</Button>}
         </section>
       </> : !error && <p role="status">Loading issue…</p>}
     </div>

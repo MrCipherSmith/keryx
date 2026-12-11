@@ -5,9 +5,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.4.76] - 2026-12-11
+## [0.5.0] - 2026-12-11
 
-**Keryx Desktop 0.2.40** bundles Keryx CLI 0.4.76.
+**Keryx Desktop 0.2.42** bundles Keryx CLI 0.5.0.
 
 This release adds session sync to the Team Hub, more shared project knowledge and a phone client. All of it has been verified by automated tests and CI only: it has not yet been run against a deployed Hub, from a second machine, on a real phone or against a real push service, or with real Telegram.
 
@@ -37,6 +37,37 @@ This release adds session sync to the Team Hub, more shared project knowledge an
 - Desktop: a prompt sent while a turn started by a child agent's message was running was sent anyway and refused as busy, and queued prompts were lost the same way. That turn now counts as running. (#1450)
 - Desktop: an ordinary tool approval whose arguments held a `child` key could be shown as a child agent's request, which hid the untrusted-origin warning. Only the marker Keryx itself sets does that now. (#1450)
 - An external child run no longer fails because its result has a timestamp without a time zone offset. The strict date-time check applies to managed child contracts only. (#1452)
+
+## [0.4.77] - 2026-12-11
+
+**Keryx Desktop 0.2.41** bundles Keryx CLI 0.4.77.
+
+### Changed
+
+- An agent session in the `auto` permission mode (a Desktop review launched in Auto) no longer stops for the review's local decisions. `review_confirm_plan`, `review_chunks_answer`, `review_waive_coverage`, `review_waive_readiness`, `review_waive_mutation`, `review_override_reviewers`, `review_decide_premise` and `review_complete` are answered by the mode itself and recorded with `confirmedVia: "auto-mode"` and a quote ending in "(Auto mode)", so the record shows no person pressed them. `review_publish` and `review_comments_reply`, the GitHub writes, still ask in every mode, and so does a hook's ask. The `trust` and `ask` modes are unchanged.
+- In the `auto` mode a routine command or a working-memory note after untrusted content is no longer held by the untrusted-content latch, as in `trust` and review-auto; the mode's own approver judges it. A command outside the routine table, or chained to a risky one, still meets the latch.
+- In the `auto` mode `spawn_subagent` counts no children and no review waves: the turn has one pool of 24 hours of child runtime instead of 32 children per turn or wave and 80 minutes per pool. The run's own time budget and the operator's cancel are the limits; the depth cap stays. Other modes keep the counted caps.
+- The review-orchestrator skill tells an Auto review to take the recommended option at every question, to publish with `review_publish` (COMMENT, partial when readiness fails) only when the launch settings say `publish automatically`, and otherwise to leave the draft for Desktop without asking.
+- Desktop: buttons, banners and badges are drawn by shared components, so they keep one size and one look for each state; the composer's round buttons are now the same circle. `bun run dev:kit` shows every one of them in both themes and `apps/desktop/DESIGN.md` describes the design system. A control that is off shows the not-allowed cursor. Not yet looked at in the running application. (#1477)
+
+### Fixed
+
+- Desktop publication no longer refuses a review because the pull request's base branch moved forward. A review stayed bound to the base tip it ran on, so any later commit on the base branch blocked it with "The pull request is closed or its revision moved". When the head is unchanged and GitHub reports the current base ahead of the reviewed one, the review publishes as reviewed, inline comments included. A retargeted or rewritten base still refuses.
+- A review of a pull request that was merged at another commit than the reviewed one can now be published as a post-merge Comment. It is a general comment only, pinned to the merged head, and its first line names both commits. A pull request closed without a merge still refuses.
+- Desktop: a web link in a message now opens in your browser. Only links to pull requests did; any other link (an issue, a commit, documentation) looked like a link and did nothing. The pointer shows which links open, and hovering one shows its address. Not yet checked in the running application. (#1477)
+- Desktop: the Edit button of a sent message says why it is off while keryx is working or the session is not ready, instead of only looking dimmed. (#1477)
+
+## [0.4.76] - 2026-12-11
+
+**Keryx Desktop 0.2.40** bundles Keryx CLI 0.4.76.
+
+### Fixed
+
+- A review that runs every wave inside one turn (a Desktop or automatic review) no longer has its later reviewer waves refused once the first ones spent the turn's 80-minute subagent runtime pool: each review wave now reserves from a pool of its own. `keryx review next` prints the `review_wave` each dispatch passes (`reviewWave` in `--json`), so a round's waves are told apart; before, the skill named every reviewer of a round `round`, one wave. Ten review sessions between 2026-11-17 and 2026-12-10 met 48 such refusals. (#1473)
+- A Desktop review run in an agent session records its reviewers' token usage, read from the host's usage lines in the package's `raw/` replies; it recorded none before. The orchestrating session's own tokens are still not counted, so the usage is marked partial. (#1473)
+- A review published from an agent session (the `review_publish` card) went out under whichever account `gh` had active globally, not the project's selected GitHub account, so a private repository answered HTTP 404 and nothing was posted. The card, its readiness reads and `review_comments_reply` now run with the project's account, and a 404 names the account GitHub answered as. (#1473)
+- When an operator card fails after the operator's yes, the card only closed and the agent asked the same card again, so the operator saw the same form with no error. The agent is now told to give the operator the reason first and not to repeat the card until the cause is fixed. (#1473)
+- `review_waive_readiness` on a readiness item that already passes, or is already waived, now names the next step (`review_complete`, or the items still failing) instead of only refusing. (#1473)
 
 ## [0.4.75] - 2026-12-11
 

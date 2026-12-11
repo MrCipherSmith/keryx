@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useState } from "react";
 import { Dialog } from "../components/ui";
 import { defaultFilters, filterChoices, toggleChoice, UNASSIGNED, type Filters, type ProjectBoard } from "./model";
@@ -25,9 +26,9 @@ export function IssueFilters({ filters, project, people, apply, close }: {
     </fieldset>;
   };
   return <Dialog title="Filter issues" icon="list" onClose={close} width={540} footer={<>
-    <button className="btn" onClick={() => setDraft({ ...defaultFilters, text: draft.text })}>Reset filters</button>
-    <button className="btn" onClick={close}>Cancel</button>
-    <button className="btn btn-primary" onClick={() => apply(draft)}>Apply filters</button>
+    <Button onClick={() => setDraft({ ...defaultFilters, text: draft.text })}>Reset filters</Button>
+    <Button onClick={close}>Cancel</Button>
+    <Button variant="primary" onClick={() => apply(draft)}>Apply filters</Button>
   </>}>
     <div className="issue-filter-grid">
       <label>GitHub state<select value={draft.state} onChange={e => field("state", e.target.value)}>

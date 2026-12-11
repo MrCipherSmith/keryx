@@ -113,6 +113,30 @@ test("AC1: every table entry runs after untrusted content with zero prompts in r
   expect(ran).toEqual(ROUTINE_COMMANDS);
 });
 
+test("AC1: in the auto mode a table entry after untrusted content is not stopped by the untrusted-content latch", async () => {
+  const ran: string[] = [];
+  const asked: Asked[] = [];
+  for (let i = 0; i < ROUTINE_COMMANDS.length; i += 20) {
+    const turn = await run("auto", shellRounds(ROUTINE_COMMANDS.slice(i, i + 20), true), [fetchTool(), shellTool(ran)]);
+    asked.push(...turn.asked);
+  }
+  expect(asked.filter((entry) => entry.meta?.untrustedOrigin === true)).toEqual([]);
+  expect(ran).toEqual(ROUTINE_COMMANDS);
+  // The slate tools too.
+  const slateRan: string[] = [];
+  const slate = await run("auto", [callRound("f1", "fetch_page", "{}"), callRound("n1", "slate_note", "{}"), [...okReply]],
+    [fetchTool(), readNamed("slate_note", slateRan)], false, true);
+  expect(slate.asked).toEqual([]);
+  expect(slateRan).toEqual(["slate_note"]);
+});
+
+test("AC2: in the auto mode a command outside the table after untrusted content still meets the latch", async () => {
+  const ran: string[] = [];
+  const { asked } = await run("auto", shellRounds(["keryx flow status; echo hi"], true), [fetchTool(), shellTool(ran)]);
+  expect(asked.map((entry) => entry.meta?.untrustedOrigin)).toEqual([true]);
+  expect(ran).toEqual([]);
+});
+
 test("AC1: the slate note and trail tools run after untrusted content with zero prompts in trust and review-auto", async () => {
   const rounds = (): Script[] => [
     callRound("f1", "fetch_page", "{}"),

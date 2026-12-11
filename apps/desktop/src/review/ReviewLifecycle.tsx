@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DeskReviewAction, DeskReviewCheck, DeskRun, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
@@ -60,10 +61,10 @@ export function ReviewLifecycle({ run, working, command, load }: {
   return <div className="review-action-row" role="group" aria-label="Review outcome">
     {actions.map(item => {
       const label = actionLabel(run, item);
-      return <button className="btn review-icon-action" type="button" key={item} disabled={working}
+      return <Button className="review-icon-action" type="button" key={item} disabled={working}
         aria-label={label} title={label} aria-haspopup="dialog" onClick={() => setAction(item)}>
         <Icon name={item === "complete" && run.closure === "completed" ? "refresh" : actionIcons[item]} />
-      </button>;
+      </Button>;
     })}
     {action && createPortal(<ReviewDecision key={action} run={run} action={action} command={command} load={load}
       onClose={() => setAction(undefined)} />, document.body)}
@@ -124,12 +125,12 @@ function ReviewDecision({ run, action, command, load, onClose }: {
     finally { setWorking(false); pending.current = false; }
   }
   return <Dialog title={label} tone={action === "delete" ? "danger" : "default"} width={580} onClose={working ? null : onClose} footer={<>
-    <button className="btn btn-sm" disabled={working} onClick={onClose}>Cancel</button>
-    <button className={action === "delete" ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary"} disabled={!canSubmit}
-      onClick={() => void apply()}>{working ? "Saving…" : selected.length ? "Complete with exceptions" : label}</button>
+    <Button size="sm" disabled={working} onClick={onClose}>Cancel</Button>
+    <Button size="sm" variant={action === "delete" ? "danger" : "primary"} disabled={!canSubmit}
+      onClick={() => void apply()}>{working ? "Saving…" : selected.length ? "Complete with exceptions" : label}</Button>
   </>}>
     <p>{importedDelete ? "Remove the entry from Desktop history. The project’s review files stay on disk." : explanation[action]}</p>
-    {readError ? <p role="alert">{readError} <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Reload checks</button></p>
+    {readError ? <p role="alert">{readError} <Button size="sm" onClick={() => setRevision(value => value + 1)}>Reload checks</Button></p>
       : checks === undefined ? <Spinner label="Checking review readiness" />
       : checks.length > 0 && <fieldset className="review-decision-checks" disabled={working}>
         <legend>Open completion checks</legend>
@@ -145,6 +146,6 @@ function ReviewDecision({ run, action, command, load, onClose }: {
         onChange={event => { edited.current = true; setReason(event.currentTarget.value); }} />
     </label>
     {!!selected.length && <small>Use at least 8 characters to explain why the selected checks can be waived.</small>}
-    {error && <p role="alert">{error} {action === "complete" && <button className="btn btn-sm" onClick={() => setRevision(value => value + 1)}>Reload checks</button>}</p>}
+    {error && <p role="alert">{error} {action === "complete" && <Button size="sm" onClick={() => setRevision(value => value + 1)}>Reload checks</Button>}</p>}
   </Dialog>;
 }

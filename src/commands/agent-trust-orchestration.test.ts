@@ -365,12 +365,12 @@ test("Flow 441 F-046: the refusal memory is consulted for the command as the she
   expect(approvals).toEqual([]);
 });
 
-test("Flow 441 F-046: after untrusted content a routine command still asks in auto mode, where only trust and review-auto lift the latch", async () => {
+test("Flow 441 F-046: after untrusted content a routine command runs in auto mode too: trust, auto and review-auto lift the latch", async () => {
   const dir = await bareProject();
   const routine = `keryx review slice --out ${dir}/o`;
   const { approvals, ran } = await afterUntrustedIn("auto", dir, [routine]);
-  expect(approvals).toEqual([JSON.stringify({ command: routine })]);
-  expect(ran).toEqual([]);
+  expect(approvals).toEqual([]);
+  expect(ran).toEqual([routine]);
 });
 
 test("Flow 441 F-046: a routine command that the mode itself would ask for stays an untrusted ask after untrusted content", async () => {

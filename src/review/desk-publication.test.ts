@@ -175,6 +175,8 @@ test("partial approval, a changed base and a closed pull request cannot send a r
   expect(approval.blockedReason).toContain("cannot approve");
   await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: approval.settings, digest: approval.digest }))
     .rejects.toThrow("cannot approve");
+  // A retargeted or rewritten base: GitHub does not report it ahead of the reviewed base.
+  setCompare("diverged");
   for (const pull of [{ baseRefOid: "e".repeat(40), headRefOid: movedHead }, { state: "CLOSED", headRefOid: movedHead }, { state: "CLOSED" }]) {
     setPull(pull);
     const stale = await requestDeskPublication(project, key, { kind: "save", id, settings: { ...settings, verdictOverride: "comment" } });
@@ -605,13 +607,45 @@ test("a pull request merged at the reviewed commit publishes as a Comment only",
     `Reviewed commit \`${revision.headSha}\`. The pull request was merged at this commit before the review was published; this is a post-merge comment.`);
 });
 
-test("a pull request merged at another commit, or closed without a merge, stays unpublished", async () => {
-  for (const pull of [{ state: "MERGED", headRefOid: movedHead }, { state: "CLOSED" }]) {
-    setPull(pull);
-    const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
-    expect(preview.merged).toBeUndefined();
-    expect(preview.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
-  }
+test("a pull request merged at another commit publishes a general post-merge Comment pinned to the merged head", async () => {
+  setPull({ state: "MERGED", headRefOid: movedHead });
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, refresh: true,
+    settings: { ...answeredComment, inline: true } });
+  expect(preview.blockedReason).toBeUndefined();
+  expect(preview.merged).toBe(true);
+  expect(preview.settings).toMatchObject({ verdict: "comment", verdictOverride: "comment", inline: false });
+  expect(preview.inlineCount).toBe(0);
+  const published = await requestDeskPublication(project, key,
+    { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
+  expect(published.publishedUrl).toContain("#pullrequestreview-");
+  const sent = posted();
+  expect(sent).toMatchObject({ event: "COMMENT", commit_id: movedHead, comments: [] });
+  expect(sent.body.split("\n")[0]).toBe(`Reviewed commit \`${revision.headSha}\`. The pull request was merged at \`${movedHead}\` ` +
+    "before the review was published; this is a post-merge comment and does not cover the commits after the reviewed one.");
+});
+
+test("a pull request closed without a merge stays unpublished", async () => {
+  setPull({ state: "CLOSED" });
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
+  expect(preview.merged).toBeUndefined();
+  expect(preview.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
+});
+
+test("a base branch that only moved forward keeps the review current: it publishes as reviewed, inline comments included", async () => {
+  const advancedBase = "e".repeat(40);
+  setPull({ baseRefOid: advancedBase });
+  setCompare("ahead");
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, refresh: true,
+    settings: { ...answeredComment, inline: true, verdict: "changes", verdictOverride: "changes" } });
+  expect(preview.blockedReason).toBeUndefined();
+  expect(preview.headMoved).toBeUndefined();
+  expect(preview.merged).toBeUndefined();
+  expect(preview.inlineCount).toBeGreaterThan(0);
+  expect(reads("FIXTURE_COMPARE_READS")).toContain(`repos/${key.repo}/compare/${revision.baseSha}...${advancedBase}`);
+  const published = await requestDeskPublication(project, key,
+    { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
+  expect(published.publishedUrl).toContain("#pullrequestreview-");
+  expect(posted()).toMatchObject({ event: "REQUEST_CHANGES", commit_id: revision.headSha });
 });
 
 /** Round 2 of the same Review on `movedHead`, left in `state` (queued when only requested). */
@@ -673,6 +707,7 @@ for (const action of ["archive", "delete"] as const) {
 
 test("T16 B2: a superseded attempt on a closed pull request or a changed base gets the closed or moved reason", async () => {
   updateRound();
+  setCompare("diverged");
   for (const pull of [{ state: "CLOSED", headRefOid: movedHead }, { baseRefOid: "e".repeat(40), headRefOid: movedHead }]) {
     setPull(pull);
     const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
@@ -891,6 +926,24 @@ async function sessionAttempt(reviewId: string) {
     store.close();
   }
 }
+
+test("a session attempt carries the reviewer usage its package's raw replies state", async () => {
+  const pkg = path.join(project, ".metaproject", "reviews", "with-usage");
+  cpSync(path.join(directory, "package"), pkg, { recursive: true });
+  json(path.join(pkg, "manifest.json"), { ...JSON.parse(readFileSync(path.join(pkg, "manifest.json"), "utf8")), reviewId: "with-usage" });
+  mkdirSync(path.join(pkg, "raw"), { recursive: true });
+  writeFileSync(path.join(pkg, "raw", "review-logic-w1.txt"), 'STATUS: DONE\nKERYX_USAGE {"tokens_in":300,"tokens_out":20,"by":"host"}\n');
+  const registered = await registerSessionPackage({ cwd: project, packageDir: pkg, resolveKey: async () => key });
+  if (!("record" in registered)) throw new Error(registered.skipped);
+  const store = new DeskRunStore();
+  try {
+    const usage = store.byId(registered.record.attemptId)!.run.usage;
+    expect(usage).toMatchObject({ partial: true, coordinator: {}, total: { totalTokens: 320 } });
+    expect(usage?.reviewers).toHaveLength(1);
+  } finally {
+    store.close();
+  }
+});
 
 test("a package that takes the name of a removed one leaves the earlier finished attempt alone", async () => {
   // Round 1 of a pull request: finished, registered, waiting for a publication decision.

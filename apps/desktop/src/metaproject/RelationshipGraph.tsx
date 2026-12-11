@@ -1,3 +1,5 @@
+import { Badge } from "../components/Status";
+import { IconButton } from "../components/Button";
 import cytoscape from "cytoscape";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { MetaprojectNeighbors } from "../../../../src/integrations/metaproject-explorer-contract";
@@ -320,21 +322,21 @@ export function RelationshipGraph({ projection, busy = false, onSelect, onShowHi
           {layout.truncated && (
             <>
               <span> · </span>
-              <span className="badge badge-warn">limited</span>
+              <Badge tone="warn">limited</Badge>
             </>
           )}
         </p>
         {actions && <div className="metaproject-rgraph-actions">{actions}</div>}
         <div className="metaproject-rgraph-zoom" role="group" aria-label="Graph zoom">
-          <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(USER_ZOOM.step)}>
+          <IconButton type="button" label="Zoom in" title="Zoom in" onClick={() => zoomBy(USER_ZOOM.step)}>
             <Icon name="plus" size={14} />
-          </button>
-          <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / USER_ZOOM.step)}>
+          </IconButton>
+          <IconButton type="button" label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / USER_ZOOM.step)}>
             <span aria-hidden="true">−</span>
-          </button>
-          <button type="button" className="icon-btn" aria-label="Fit graph" title="Fit graph" onClick={fit}>
+          </IconButton>
+          <IconButton type="button" label="Fit graph" title="Fit graph" onClick={fit}>
             <Icon name="target" size={14} />
-          </button>
+          </IconButton>
         </div>
       </div>
       <div className="metaproject-rgraph-stage">

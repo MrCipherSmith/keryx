@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ROUTING_MAX_TIER_MODELS, ROUTING_TIER_IDS, type RoutingTier, type TierSettingsSnapshot } from "../../../../src/harness/routing/model-class";
 import { COMMAND_METHOD } from "../acp/commands";
@@ -221,13 +222,13 @@ export function RoutingSettings({ cwd, sessionId, models, rpc }: Props) {
         {error && <div role="alert">
           <p>{error}</p>
           {(!settings || error.includes("revision conflict")) &&
-            <button className="btn btn-sm" type="button" onClick={() => setReload(value => value + 1)}>Reload saved settings</button>}
+            <Button size="sm" type="button" onClick={() => setReload(value => value + 1)}>Reload saved settings</Button>}
         </div>}
       </div>
       {settings && <div className="settings-actions">
-        <button className="btn btn-primary" type="button" disabled={settings.saveBlocked || saving} onClick={() => void save()}>
+        <Button variant="primary" type="button" disabled={settings.saveBlocked || saving} onClick={() => void save()}>
           {saving ? "Saving…" : "Save routing"}
-        </button>
+        </Button>
       </div>}
     </section>}
   </>;
