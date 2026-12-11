@@ -16,6 +16,7 @@ export interface WatcherEvent {
     | "draft_changed"
     | "rebase"
     | "repair"
+    | "follow"
     | "decision"
     | "ci"
     | "updated";
@@ -49,6 +50,8 @@ export interface PrSubscription {
   number: number;
   topics: PrWatchTopic[];
   rebase?: true;
+  /** Keep the viewer's Keryx review current: the watcher opens an update round on every new head. */
+  follow?: true;
   repair?: PrRepairSettings;
   activity?: WatcherEvent[];
 }
