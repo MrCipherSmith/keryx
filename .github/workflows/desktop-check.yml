@@ -6,6 +6,7 @@ name: Desktop Check
 # keryx's run-result contract (flow 523) is in the paths too: the desktop keeps
 # copies of its limits, which apps/desktop/src/session/terminalRuns.test.ts
 # compares, so a keryx-only change to that contract runs the comparison.
+# So are the setup scenarios (flow 536): setupRun.test.ts pins the steps the Run menu's Setup entries run.
 on:
   push:
     branches: [main]
@@ -14,12 +15,14 @@ on:
       - ".github/workflows/desktop-check.yml"
       - "src/acp/terminal-result.ts"
       - "src/session/terminal-note.ts"
+      - "src/commands/setup-scenarios.ts"
   pull_request:
     paths:
       - "apps/desktop/**"
       - ".github/workflows/desktop-check.yml"
       - "src/acp/terminal-result.ts"
       - "src/session/terminal-note.ts"
+      - "src/commands/setup-scenarios.ts"
 
 permissions:
   contents: read

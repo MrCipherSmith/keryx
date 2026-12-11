@@ -604,6 +604,43 @@ its connections. The [Desktop Metaproject guide](guides/desktop-metaproject.md)
 walks through setup, optional symbol indexing, graph filters, keyboard
 navigation, and recovery when an index is stale or missing.
 
+### Run menu
+
+The **Run** button in the title bar runs keryx in the project, each run in its
+own terminal tab. The tab shows the output and the exit code, and a toast says
+whether the run finished or failed.
+
+**Setup** runs the required steps of one `keryx setup` scenario, in order, in
+one tab named `Setup · Init`, `Setup · Refresh` or `Setup · Repair`:
+
+- **Init** (from scratch): `keryx init --yes`, the graph build, then the
+  Standard and security policy checks.
+- **Refresh** (after a pull): `keryx update --skip-runtime --yes`,
+  `keryx sync --apply`, the wiki index, link and schema checks, then the
+  Standard check.
+- **Repair** (partial or stale): `keryx standard doctor`, `keryx status` and
+  `keryx modules status` first, then the same update and sync, then the wiki,
+  memory, flow, Standard and security policy checks.
+
+Each step prints a `▶ [i/n]` line before it runs. A failing step stops the
+run, and the tab names that step and its exit code. Repair's first three steps
+are diagnostics: when one exits non-zero, the run goes on, and the last line
+says how many reported findings. Init refuses to run when the project already
+has `.metaproject/index.md`, because it rewrites the scaffold; use Refresh or
+Repair there. Optional steps never run; `keryx setup <scenario>` lists them.
+
+The other entries run one command each:
+
+- **Project**: Init (`keryx init`), Update (`keryx update`), Graph build
+  (`keryx gdgraph build`) and Sync (`keryx sync --apply`).
+- **Check**: Status (`keryx status`), Doctor (`keryx doctor`) and Standard
+  doctor (`keryx standard doctor`).
+- **Wiki**: status, collect, index, validate, freshness and refresh. **Wiki
+  enrich…** opens its settings first.
+
+In browser dev mode, or before the window's keryx has started, an entry opens
+no tab and shows an error instead.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
