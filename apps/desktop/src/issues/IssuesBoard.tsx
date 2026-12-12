@@ -12,7 +12,9 @@ import { IssueFilters } from "./IssueFilters";
 import { IssueWorkRow } from "./IssueWorkRow";
 import { assignedToViewerOnly, DEFAULT_SOURCE, defaultFilters, groupForRow, issueGroups, issueName, issueSubject, issuePeople, readPreferences, SOURCES, STAGES, visibleRows,
   type Filters, type IssueSource, type ProjectBoard, type ProjectSource, type Row } from "./model";
-import { isAccessError, repositoryUnavailable, useIssueCollection } from "./useIssueCollection";
+import { isAccessError, repositoryUnavailable, useIssueCollection, type IssueCollectionParams } from "./useIssueCollection";
+import { useOptionalGitHubWorkspace } from "../github/workspace";
+import { useLayerIssueCollection } from "../github/issues";
 import "./IssuesBoard.css";
 
 interface Props extends WorkProps {
@@ -155,7 +157,14 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
   const alive = useRef(true);
   const activeMove = useRef(false);
   const activeWork = useRef(false);
-  const { snapshot, busy, error, load, invalidate, setSnapshot } = useIssueCollection(cwd, login, source, target, filters, viewer, clear, request);
+  // Inside a project window the GitHub layer holds the collection (kept between visits, read again on each show);
+  // outside one (the board's tests) the board reads it itself.
+  const params = useMemo<IssueCollectionParams>(() => ({ cwd, login, source, target, filters, viewer, request }),
+    [cwd, login, source, target, filters, viewer, request]);
+  const layer = useOptionalGitHubWorkspace()?.issues.board;
+  const own = useIssueCollection(layer ? null : params, clear);
+  const shared = useLayerIssueCollection(layer, params, clear);
+  const { snapshot, busy, error, load, invalidate, setSnapshot } = shared ?? own;
   const rows = useMemo(() => visibleRows(snapshot?.rows ?? [], filters), [snapshot, filters]);
   const boundTo = useMemo(() => boundSessionIndex(sessions), [sessions]);
   const unavailable = fallback && error ? repositoryUnavailable(error, !snapshot) : null;

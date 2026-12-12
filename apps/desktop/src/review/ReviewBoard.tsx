@@ -9,34 +9,32 @@ import { absoluteTime, errMessage } from "../lib/format";
 import type { FlowCard } from "../platform/commands";
 import { fetchReviewBadges, fetchReviewBoard, fetchReviewRepositories, type fetchReviewDetail } from "../platform/review";
 import { withRunBackoff } from "./runPolling";
-import { localBadge, type LocalBadge } from "../../../../src/review/board-badges";
 import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
-import { sameRange, type RunObserver } from "./useReviewRuns";
+import { sameRange } from "./useReviewRuns";
 import { reviewRun, subscribeSessionReview } from "../platform/reviewRuns";
-import type { reviewWatcher, ReviewWatcherKey } from "../platform/reviewWatcher";
+import { reviewWatcher } from "../platform/reviewWatcher";
 import { reviewRules } from "../platform/reviewRules";
 import { PrSubscriptionDialog } from "./PrSubscriptionDialog";
 import { ReviewWatcher } from "./ReviewWatcher";
 import { ReviewDetail, type ReviewIntent } from "./ReviewDetail";
 import { savedReviewAttempt } from "../reviews/model";
-import { readReplies, subscribeReviewReads } from "./reviewReadState";
-import type { ReviewDetailSnapshot } from "./ReviewDetailTypes";
-import { mentionsViewer } from "../../../../src/review/board-addressed-replies";
 import { ReviewFilters, filterSummary } from "./ReviewFilters";
 import { ReviewResults } from "./ReviewResults";
 import type { ReviewLaunchModel } from "./ReviewLaunchDialog";
 import type { PrWork } from "./PrWorkRow";
-import { badgeWithSessionActivity, prReviewAction, prSubject, prWorkIndex, reviewSlotState, sessionBadge, type PrFlowOffer } from "./prWork";
+import { badgeWithSessionActivity, prReviewAction, prSubject, prWorkIndex, reviewSlotState, type PrFlowOffer } from "./prWork";
 import type { SessionMark } from "../session/reducer";
 import type { SessionInfo } from "../acp/types";
 import { readReviewFilters, readReviewGrouping, reviewFilterKey, saveReviewFilters, saveReviewGrouping } from "./reviewFilterStorage";
 import {
-  EMPTY_FILTERS, GROUPING_LABEL, QUICK_FILTERS, filterReviews, needsViewerAttention, stateQuery, type Filters, type Grouping, type QuickFilter,
+  EMPTY_FILTERS, GROUPING_LABEL, QUICK_FILTERS, filterReviews, stateQuery, type Filters, type Grouping, type QuickFilter,
 } from "./model";
-import type { ReviewBoardSnapshot, ReviewCard } from "./types";
+import type { ReviewCard } from "./types";
 import { displayReason } from "../../../../src/integrations/issues-contract";
+import { useOptionalGitHubWorkspace } from "../github/workspace";
+import { DEFAULT_SCOPE, unreadIds, usePullRequestsLayer, type PullRequestsLayer, type PullsBoardView, type ReviewTabIndicator } from "../github/pulls";
 
-export type ReviewTabIndicator = "attention" | "watching" | null;
+export { badgesEqual, type ReviewTabIndicator } from "../github/pulls";
 
 interface Props {
   viewOnly?: boolean;
@@ -84,24 +82,6 @@ interface Props {
   rulesCommand?: typeof reviewRules;
 }
 
-interface ReadState {
-  scope: string;
-  snapshot: ReviewBoardSnapshot | null;
-  error: string;
-  loading: boolean;
-  /** The snapshot is a cached fallback from an earlier visit to this scope, not the result of the latest request. */
-  stale?: boolean;
-}
-
-export function badgesEqual(a: LocalBadge | undefined, b: LocalBadge | undefined) {
-  return !!a?.active === !!b?.active && !!a?.ready === !!b?.ready && a?.progress?.wave === b?.progress?.wave
-    && a?.sessionId === b?.sessionId && a?.runId === b?.runId && a?.source === b?.source
-    && a?.published?.verdict === b?.published?.verdict && !!a?.published === !!b?.published
-    && a?.awaitingAnswer === b?.awaitingAnswer && a?.publicationPending === b?.publicationPending
-    && a?.runState === b?.runState && a?.outdated?.headSha === b?.outdated?.headSha && a?.outdated?.state === b?.outdated?.state && a?.outdated?.round === b?.outdated?.round && a?.progress?.completed === b?.progress?.completed
-    && a?.progress?.finished === b?.progress?.finished && a?.progress?.planned === b?.progress?.planned;
-}
-
 const PORTALED_DIALOG_CONTENT = "[data-review-board-dialog]";
 /** Focus inside the workspace dialogs, the detail panel, or the Review rules and PR watcher dialogs portaled to the body. */
 function inBoardOverlay(el: Element | null) {
@@ -110,17 +90,6 @@ function inBoardOverlay(el: Element | null) {
   return !!el.closest('[role="dialog"]')?.querySelector(PORTALED_DIALOG_CONTENT);
 }
 
-function unreadIds(board: ReviewBoardSnapshot, card: ReviewCard) {
-  if (!card.addressedReplyIds?.length) return card.addressedReplyIds ?? [];
-  const readIds = readReplies(board.viewer, board.repositoryId, card.number, card.addressedReplyIds);
-  return card.addressedReplyIds.filter(id => !readIds.has(id));
-}
-const unreadCount = (board: ReviewBoardSnapshot, card: ReviewCard) => unreadIds(board, card).length;
-const attentionNumbers = (board: ReviewBoardSnapshot) =>
-  new Set(board.cards.filter(card => needsViewerAttention(card, board.viewer, unreadCount(board, card))).map(card => card.number));
-/** A load of this scope holds every open PR, so it replaces the carried attention set. */
-const holdsAllOpen = (state: string, period?: number) => !period && (state === "open" || state === "all");
-const DEFAULT_SCOPE = `${stateQuery(EMPTY_FILTERS.state)}/`;
 const NO_SESSIONS: readonly SessionInfo[] = [];
 const NO_OFFERS: readonly PrFlowOffer[] = [];
 
@@ -136,28 +105,40 @@ function withSavedReviewBadge(card: ReviewCard, attempt: ReviewAttemptSummary | 
   } };
 }
 
+/**
+ * The Pull requests board. Inside a project window it shows the GitHub layer's snapshot and reads through it; outside
+ * one (its own tests) it runs the same pull request layer itself from its props.
+ */
 export function ReviewBoard(props: Props) {
-  return <ProjectBoard key={JSON.stringify([props.cwd, props.expectedViewer?.toLowerCase()])} {...props} />;
+  const workspace = useOptionalGitHubWorkspace();
+  return workspace ? <LayerBoard {...props} layer={workspace} /> : <StandaloneBoard {...props} />;
 }
 
-function ProjectBoard(props: Props) {
-  const [repo, setRepo] = useState<string>();
-  return <RepositoryBoard key={JSON.stringify([props.cwd, repo])} {...props} repo={repo} selectRepo={setRepo} />;
+function StandaloneBoard(props: Props) {
+  const layer = usePullRequestsLayer({
+    cwd: props.cwd, expectedViewer: props.expectedViewer, load: props.load ?? fetchReviewBoard, viewOnly: !!props.viewOnly, enabled: true,
+    watcherCommand: props.watcherCommand ?? reviewWatcher, subscribeSessionReview, onWatcherPoll: props.onWatcherPoll,
+  });
+  return <LayerBoard {...props} layer={layer} />;
 }
 
-function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange, cwd, expectedViewer, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onWatcherPoll, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, watcherCommand, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, load = fetchReviewBoard, listRepositories = fetchReviewRepositories, repo, selectRepo }: Props & {
-  repo?: string;
-  selectRepo: (repo?: string) => void;
+// Remounts on the layer's key, as the board did on its project, account and repository.
+function LayerBoard(props: Props & { layer: PullRequestsLayer }) {
+  return <RepositoryBoard key={props.layer.pulls.board.key} {...props} />;
+}
+
+function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicatorChange, cwd, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, listRepositories = fetchReviewRepositories }: Props & {
+  layer: PullRequestsLayer;
 }) {
-  // Attention entries that outlive one snapshot; the set the tab shows is derived below from this and the shown snapshot.
+  const { pulls, watcher } = layer;
+  const { read, stale, repo, selectRepo, setScope, attachView, attention: attentionPrs, receiptVersion, target: watcherTarget,
+    indicator, accessLost, mergeBadges, identityIs } = pulls.board;
+  const { refresh } = pulls;
   const toast = useToast();
   const projectIdentity = useProjectLocation().identity ?? cwd;
-  const [carriedAttention, setCarriedAttention] = useState<ReadonlySet<number>>(() => new Set());
   const [subscriptionNumber, setSubscriptionNumber] = useState<number | null>(null);
   const [subscriptions, setSubscriptions] = useState<ReadonlySet<number>>(new Set());
-  const [watchingTarget, setWatchingTarget] = useState<ReviewWatcherKey | null>(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const snapshots = useRef(new Map<string, ReviewBoardSnapshot>());
   const [query, setQuery] = useState("");
   const [filtering, setFiltering] = useState(false);
   const [dismissedWarning, setDismissedWarning] = useState("");
@@ -166,30 +147,14 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
   const [view, setView] = useState<"board" | "list">("board");
   const [grouping, setGrouping] = useState<Grouping>("status");
   const [selected, setSelected] = useState<{ number: number; reviewIntent?: ReviewIntent } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const refresh = useCallback(() => setAttempt(n => n + 1), []);
   const [alternatives, setAlternatives] = useState<string[]>([]);
   const search = useRef<HTMLInputElement>(null);
-  const identity = useRef("");
   const filterKey = useRef<string>();
-  const sequence = useRef(0);
-  // The identity whose carried set was last replaced from a load that holds every open PR (open or all, no period).
-  const seeded = useRef("");
-  const [seedFor, setSeedFor] = useState<{ identity: string } | null>(null);
-  // A delayed GitHub refresh can carry older local run badges than a just-finished launch.
-  const pendingBadges = useRef<Map<number, Pick<ReviewCard, "baseSha" | "headSha" | "localReview">> | null>(null);
   const restoreFocus = useRef(false);
   const state = stateQuery(filters.state);
   const period = filters.updatedWithin;
   const scope = `${state}/${period ?? ""}`;
-  const [read, setRead] = useState<ReadState>({ scope, snapshot: null, error: "", loading: true });
-  const latest = useRef(read);
-  latest.current = read;
   const q = useDeferredValue(query);
-
-  useEffect(() => {
-    if (read.snapshot) snapshots.current.set(read.scope, read.snapshot);
-  }, [read]);
 
   const clearPrivateView = useCallback((resetState = false) => {
     setSubscriptions(new Set());
@@ -201,117 +166,14 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     setFiltering(false);
   }, []);
 
-  const updateRunSummary = useCallback<RunObserver>((key, revision, runs) => {
-    if (runs.review && (runs.review.unavailable || !sameRange(runs.review, revision))) return;
-    const currentBoard = latest.current.snapshot;
-    if (!currentBoard || key.repositoryId !== currentBoard.repositoryId || key.viewer !== currentBoard.viewer) return;
-    // Legacy desk-run reads have only the worker history. They cannot clear a durable session round.
-    const previous = currentBoard.cards.find(c => c.number === key.number && sameRange(c, revision))?.localReview;
-    const workerOnly = !runs.review && !runs.startedRunId;
-    if (workerOnly && sessionBadge(previous)) return;
-    const localReview = runs.review ? runs.review.localReview : localBadge(runs.runs, revision);
-    if (identity.current === JSON.stringify([key.repositoryId, key.viewer])) {
-      const pending = pendingBadges.current?.get(key.number);
-      if (!workerOnly || !pending || !sameRange(pending, revision) || !sessionBadge(pending.localReview)) {
-        pendingBadges.current?.set(key.number, { ...revision, localReview });
-      }
-    }
-    setRead(old => {
-      const board = old.snapshot;
-      if (!board || key.repositoryId !== board.repositoryId || key.viewer !== board.viewer) return old;
-      const card = board.cards.find(c => c.number === key.number);
-      if (!card || !sameRange(card, revision)) return old;
-      if (workerOnly && sessionBadge(card.localReview)) return old;
-      if (badgesEqual(card.localReview, localReview)) return old;
-      const updated = { ...card, localReview };
-      return { ...old, snapshot: { ...board, cards: board.cards.map(c => c === card ? updated : c) } };
-    });
-  }, []);
-
-  useEffect(() => viewOnly ? undefined : subscribeSessionReview((project, key, snapshot) => {
-    if (project !== cwd) return;
-    if (snapshot.review) {
-      updateRunSummary(key, snapshot.review, snapshot);
-      return;
-    }
-    const started = snapshot.runs.find(run => run.id === snapshot.startedRunId);
-    if (started) updateRunSummary(key, started, snapshot);
-  }), [cwd, updateRunSummary, viewOnly]);
-
-  const noteDiscussion = useCallback((detail: ReviewDetailSnapshot) => {
-    const ids = new Set<string>();
-    for (const message of [...detail.comments, ...detail.reviews]) {
-      if (!message.own && mentionsViewer(message.body, detail.viewer)) ids.add(message.id);
-    }
-    for (const thread of detail.threads) {
-      const ownThread = thread.messages[0]?.own;
-      for (const message of thread.messages) {
-        if (!message.own && (ownThread || mentionsViewer(message.body, detail.viewer))) ids.add(message.id);
-      }
-    }
-    setRead(old => {
-      const board = old.snapshot;
-      if (!board || board.viewer !== detail.viewer || board.repositoryId !== detail.repositoryId) return old;
-      const card = board.cards.find(c => c.number === detail.number);
-      if (!card || card.headSha !== detail.headSha) return old;
-      const addressedReplyIds = [...new Set([...(detail.warnings.length ? card.addressedReplyIds ?? [] : []), ...ids])];
-      if (JSON.stringify(card.addressedReplyIds ?? []) === JSON.stringify(addressedReplyIds)) return old;
-      return { ...old, snapshot: { ...board, cards: board.cards.map(c => c === card ? { ...c, addressedReplyIds } : c) } };
-    });
-  }, []);
-
-  const accessLost = useCallback((message: string) => {
-    // A list request started before a denied detail request cannot restore its private snapshot.
-    sequence.current++;
-    identity.current = "";
-    seeded.current = "";
-    filterKey.current = undefined;
-    snapshots.current.clear();
-    setCarriedAttention(new Set());
-    setSeedFor(null);
-    setWatchingTarget(null);
-    pendingBadges.current = null;
-    clearPrivateView();
-    setRead((old) => ({ ...old, error: message, snapshot: null, loading: false }));
-  }, [clearPrivateView]);
-
-  useEffect(() => {
-    const request = ++sequence.current;
-    const badges = new Map<number, Pick<ReviewCard, "baseSha" | "headSha" | "localReview">>();
-    pendingBadges.current = badges;
-    setRead(old => scope === old.scope && old.snapshot
-      ? { ...old, loading: true }
-      : { scope, snapshot: null, error: "", loading: true });
-    const controller = new AbortController();
-    const updatedSince = period && new Date(Date.now() - period * 86_400_000).toISOString();
-    void load(cwd, state, repo, controller.signal, expectedViewer, updatedSince).then((snapshot) => {
-      if (request !== sequence.current) return;
-      const nextIdentity = JSON.stringify([snapshot.repositoryId, snapshot.viewer]);
-      // The filters this load leaves in place: they decide whether a load of every open PR follows.
+  // What a load does to this board's UI, as it did in the load's callback; the store reads the board's scope.
+  const boardView = useMemo<PullsBoardView>(() => ({
+    loaded(loaded, identityChanged) {
       let nextFilters: Filters | undefined;
-      if (identity.current && identity.current !== nextIdentity) {
-        snapshots.current.clear();
+      if (identityChanged) {
         clearPrivateView(true);
         nextFilters = EMPTY_FILTERS;
-      } else if (badges.size) {
-        snapshot = { ...snapshot, cards: snapshot.cards.map(card => {
-          const update = badges.get(card.number);
-          return update && sameRange(card, update) ? { ...card, localReview: update.localReview } : card;
-        }) };
       }
-      // A card-only refresh has no discussion bodies. Carry known replies for unchanged PRs.
-      const previous = latest.current.snapshot;
-      if (previous?.repositoryId === snapshot.repositoryId && previous.viewer === snapshot.viewer) {
-        const replies = new Map(previous.cards.filter(c => c.addressedReplyIds?.length).map(c => [c.number, c]));
-        if (replies.size) {
-          snapshot = { ...snapshot, cards: snapshot.cards.map(c => {
-            const prior = replies.get(c.number);
-            return !c.addressedReplyIds && prior?.addressedReplyIds && sameRange(prior, c) && prior.updatedAt === c.updatedAt
-              ? { ...c, addressedReplyIds: prior.addressedReplyIds } : c;
-          }) };
-        }
-      }
-      const loaded = snapshot;
       const nextFilterKey = reviewFilterKey(projectIdentity, loaded.repositoryId, loaded.viewer);
       if (filterKey.current !== nextFilterKey) {
         filterKey.current = nextFilterKey;
@@ -319,62 +181,19 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
         setFilters(nextFilters);
         setGrouping(readReviewGrouping(nextFilterKey));
       }
-      // Closed/merged-only and period views can retire known requests, but cannot replace the open snapshot:
-      // a new identity seen there starts from nothing and gets one open load that only seeds the set.
-      if (holdsAllOpen(state, period)) {
-        seeded.current = nextIdentity;
-        setCarriedAttention(attentionNumbers(loaded));
-        setSeedFor(null);
-      } else {
-        if (identity.current !== nextIdentity) {
-          setCarriedAttention(new Set());
-          seeded.current = "";
-        }
-        // Filters reset to an open scope start that load now; a seed would repeat it.
-        if (nextFilters && holdsAllOpen(stateQuery(nextFilters.state), nextFilters.updatedWithin)) setSeedFor(null);
-        else if (seeded.current !== nextIdentity) setSeedFor(old => old?.identity === nextIdentity ? old : { identity: nextIdentity });
-      }
-      pendingBadges.current = null;
       setSelected(current => current && loaded.cards.some(c => c.number === current.number) ? current : null);
       if (!loaded.warnings.length) setDismissedWarning("");
-      identity.current = nextIdentity;
-      setRead({ scope, snapshot: loaded, error: "", loading: false });
-    }).catch((cause: unknown) => {
-      if (request !== sequence.current) return;
-      pendingBadges.current = null;
-      const message = errMessage(cause);
-      if (/^unavailable:/i.test(message)) {
-        setRead((old) => {
-          const kept = old.scope === scope ? old.snapshot : null;
-          return { scope, snapshot: kept ?? snapshots.current.get(scope) ?? null, stale: kept ? old.stale : true, error: message, loading: false };
-        });
-      } else {
-        accessLost(message);
-      }
-    });
-    return () => { sequence.current++; controller.abort(); };
-  }, [cwd, projectIdentity, expectedViewer, state, period, scope, repo, attempt, load, clearPrivateView, accessLost]);
-
-  useEffect(() => {
-    if (!seedFor) return;
-    let current = true;
-    const controller = new AbortController();
-    void load(cwd, "open", repo, controller.signal, expectedViewer).then((seed) => {
-      if (!current) return;
-      // An answer for the current, unseeded identity holds all its open PRs, whichever identity asked for it.
-      const key = JSON.stringify([seed.repositoryId, seed.viewer]);
-      if (identity.current === key && seeded.current !== key) {
-        seeded.current = key;
-        setCarriedAttention(attentionNumbers(seed));
-      }
-      // Set only while a seed is in flight: an unseeded identity's next load must be able to ask again.
-      setSeedFor(old => old === seedFor ? null : old);
-    }).catch(() => {
-      // The next successful load of an unseeded identity asks again; no retry from here.
-      if (current) setSeedFor(old => old === seedFor ? null : old);
-    });
-    return () => { current = false; controller.abort(); };
-  }, [seedFor, cwd, repo, expectedViewer, load]);
+      return nextFilters;
+    },
+    accessLost() {
+      filterKey.current = undefined;
+      clearPrivateView();
+    },
+  }), [projectIdentity, clearPrivateView]);
+  useLayoutEffect(() => attachView(boardView), [attachView, boardView]);
+  useLayoutEffect(() => { setScope(state, period); }, [setScope, state, period]);
+  // A detached board leaves the store on the default scope.
+  useLayoutEffect(() => () => setScope(stateQuery(EMPTY_FILTERS.state)), [setScope]);
 
   useEffect(() => {
     if (restoreFocus.current && !overlayOpen()) search.current?.focus();
@@ -418,8 +237,9 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
 
   useEffect(() => {
     if (viewOnly || !tabActive || !snapshot || selected !== null) return;
-    const { repo, repositoryId, viewer } = snapshot;
-    const active = snapshot.cards.filter(c => c.localReview?.active || c.localReview?.runState === "interrupted");
+    const shown = snapshot;
+    const { repo, repositoryId, viewer } = shown;
+    const active = shown.cards.filter(c => c.localReview?.active || c.localReview?.runState === "interrupted");
     if (!active.length) return;
     let cancelled = false;
     async function poll() {
@@ -427,23 +247,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
         try {
           const key = { repo, repositoryId, viewer };
           const result = await withRunBackoff(runCommand, key, true, () => loadBadges(cwd, key, active));
-          if (!cancelled && result) {
-            const latest = new Map(result.cards.map(card => [card.number, card]));
-            if (identity.current === JSON.stringify([repositoryId, viewer])) {
-              for (const badge of result.cards) pendingBadges.current?.set(badge.number, badge);
-            }
-            setRead(old => {
-              if (old.snapshot !== snapshot || !old.snapshot) return old;
-              let changed = false;
-              const cards = old.snapshot.cards.map(card => {
-                const badge = latest.get(card.number);
-                if (!badge || !sameRange(card, badge) || badgesEqual(card.localReview, badge.localReview)) return card;
-                changed = true;
-                return { ...card, localReview: badge.localReview };
-              });
-              return changed ? { ...old, snapshot: { ...old.snapshot, cards } } : old;
-            });
-          }
+          if (!cancelled && result) mergeBadges(shown, result.cards);
         } catch (cause) {
           const message = errMessage(cause);
           if (!cancelled && /^(access|configuration):/i.test(message)) accessLost(message);
@@ -453,7 +257,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     }
     let timer = window.setTimeout(poll, 6000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [accessLost, cwd, loadBadges, runCommand, selected, snapshot, tabActive, viewOnly]);
+  }, [accessLost, cwd, loadBadges, mergeBadges, runCommand, selected, snapshot, tabActive, viewOnly]);
   const needRepositories = read.scope === scope && !!read.error && !snapshot;
   useEffect(() => {
     if (!needRepositories) return;
@@ -463,7 +267,6 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     }).catch(() => { if (active) setAlternatives([]); });
     return () => { active = false; };
   }, [cwd, needRepositories, listRepositories]);
-  const [receiptVersion, setReceiptVersion] = useState(0);
   const viewer = snapshot?.viewer;
   const repositoryId = snapshot?.repositoryId;
   const savedForCard = useMemo(() => {
@@ -480,9 +283,6 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     };
   }, [reviewList, repositoryId, viewer]);
   const cardsWithReviews = useMemo(() => snapshot?.cards.map(card => withSavedReviewBadge(card, savedForCard(card))) ?? [], [snapshot, savedForCard]);
-  useEffect(() => {
-    if (viewer && repositoryId) return subscribeReviewReads(viewer, repositoryId, undefined, () => setReceiptVersion(n => n + 1));
-  }, [viewer, repositoryId]);
   const visible = useMemo(() => {
     if (!snapshot) return [];
     return filterReviews(cardsWithReviews, filters, q, snapshot.viewer).map(card => {
@@ -494,23 +294,6 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
       return ids.length === card.addressedReplyIds.length ? card : { ...card, addressedReplyIds: ids };
     });
   }, [snapshot, cardsWithReviews, filters, q, receiptVersion, sessionMarks]);
-  // Receipts and discussion notes change after the load that seeded the carried set, so the shown snapshot is judged here.
-  const attentionPrs = useMemo(() => {
-    const next = new Set(carriedAttention);
-    if (snapshot) {
-      for (const c of snapshot.cards) {
-        if (needsViewerAttention(c, snapshot.viewer, unreadCount(snapshot, c))) next.add(c.number);
-        else next.delete(c.number);
-      }
-    }
-    return next;
-  }, [carriedAttention, snapshot, receiptVersion]);
-  // Removals seen in the shown snapshot must survive a scope switch to a view that does not replace the set.
-  // A cached fallback may predate what later loads observed, so it never writes back.
-  const stale = !!read.stale;
-  useEffect(() => {
-    if (snapshot && !stale && (attentionPrs.size !== carriedAttention.size || [...attentionPrs].some(n => !carriedAttention.has(n)))) setCarriedAttention(attentionPrs);
-  }, [snapshot, stale, attentionPrs, carriedAttention]);
   const active = filterSummary(filters);
   const card = selected === null ? null : cardsWithReviews.find((c) => c.number === selected.number);
   const error = read.scope === scope ? read.error : "";
@@ -518,11 +301,6 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
   const warningKey = snapshot?.warnings.length
     ? JSON.stringify([snapshot.repositoryId, snapshot.viewer, [...snapshot.warnings].sort()]) : "";
   const showWarning = !!warningKey && warningKey !== dismissedWarning;
-  const watcherRepo = snapshot?.repo;
-  const watcherRepoId = snapshot?.repositoryId;
-  const watcherViewer = snapshot?.viewer;
-  const watcherTarget = useMemo(() => !viewOnly && watcherRepo && watcherRepoId && watcherViewer
-    ? { repo: watcherRepo, repositoryId: watcherRepoId, viewer: watcherViewer } : null, [viewOnly, watcherRepo, watcherRepoId, watcherViewer]);
   useEffect(() => {
     if (!tabActive || !watcherTarget) {
       setSubscriptionNumber(null);
@@ -535,9 +313,6 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     return () => { current = false; };
   }, [cwd, rulesCommand, tabActive, watcherTarget]);
 
-  const indicator: ReviewTabIndicator = attentionPrs.size ? "attention" :
-    watchingTarget && watcherTarget && watchingTarget.repositoryId === watcherTarget.repositoryId &&
-    watchingTarget.viewer === watcherTarget.viewer ? "watching" : null;
   useEffect(() => { onIndicatorChange?.(indicator, viewer); }, [indicator, viewer, onIndicatorChange]);
   useEffect(() => () => onIndicatorChange?.(null), [onIndicatorChange]);
 
@@ -587,7 +362,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
     if (card.localReview?.sessionId && card.localReview.active && action === "view" && onOpenReviewSession) {
       void onOpenReviewSession(card.localReview.sessionId).catch(() => {
         toast({ level: "error", title: "The originating review session is unavailable in this project" });
-        if (identity.current === JSON.stringify([boardRepositoryId, boardViewer])) {
+        if (identityIs(boardRepositoryId, boardViewer)) {
           openSaved({ kind: "view", baseSha: card.baseSha, headSha: card.headSha });
         }
       });
@@ -600,8 +375,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
       reviewTrigger.current = trigger;
       setSelected({ number: card.number, reviewIntent });
     } else openSaved(reviewIntent);
-  }, [onOpenInReviews, onOpenReviewSession, toast, boardRepo, boardRepositoryId, boardViewer]);
-  const watcherPolled = useCallback(() => { refresh(); onWatcherPoll?.(); }, [refresh, onWatcherPoll]);
+  }, [onOpenInReviews, onOpenReviewSession, toast, boardRepo, boardRepositoryId, boardViewer, identityIs]);
   useEffect(() => { onIdentityChange?.(watcherTarget); }, [watcherTarget, onIdentityChange]);
   // A focus request waits for a snapshot of its repository, then opens the PR's panel once per nonce.
   // Another repository of this board is selected first (the board remounts on it). A repository it cannot
@@ -666,7 +440,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
         <Icon name="checklist" size={14} /> <span className="toolbar-label">Filters</span>{active.length > 0 && <span className="filter-count">({active.length})</span>}
       </Button>
       <div className="grow" />
-      {!viewOnly && <ReviewWatcher key={JSON.stringify(watcherTarget)} cwd={cwd} target={watcherTarget} command={watcherCommand} active={tabActive} onPollCompleted={watcherPolled} onWatchingChange={setWatchingTarget} onAccessLost={accessLost} />}
+      {!viewOnly && <ReviewWatcher key={JSON.stringify(watcherTarget)} target={watcherTarget} watcher={watcher} active={tabActive} />}
       <div className="segmented" role="group" aria-label="Review view">
         {(["board", "list"] as const).map((mode) => <button key={mode} aria-pressed={view === mode}
           aria-label={mode === "board" ? "Board" : "List"} title={mode === "board" ? "Board" : "List"}
@@ -742,7 +516,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
       owned={snapshot?.cards.some(item => item.number === subscriptionNumber && item.state === "open" &&
         item.author.toLowerCase() === watcherTarget.viewer.toLowerCase()) ?? false}
       models={reviewModels} currentModel={currentRepairModel}
-      watching={watchingTarget !== null} onAccessLost={accessLost}
+      watching={watcher.watching} onAccessLost={accessLost}
       onSaved={numbers => setSubscriptions(new Set(numbers))} onClose={() => setSubscriptionNumber(null)} />}
     {tabActive && filtering && <ReviewFilters cards={snapshot?.cards ?? []} filters={filters} onClose={() => setFiltering(false)}
       onApply={(next) => { applyFilters(next); setFiltering(false); setSelected(null); }} />}
@@ -754,7 +528,7 @@ function RepositoryBoard({ active: tabActive = true, viewOnly, onIndicatorChange
       onOpenInReviews={onOpenInReviews && (() => onOpenInReviews({ repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer, number: card.number }))}
       projectFlows={flows} flow={panelFlow(card)} sessionMarks={sessionMarks}
       savedAttempt={savedForCard(card)} onOpenReviewSession={onOpenReviewSession}
-      load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={updateRunSummary} onDiscussionLoaded={noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />}
+      load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={pulls.noteRunSnapshot} onDiscussionLoaded={pulls.noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />}
   </div>;
 }
 
