@@ -12,7 +12,7 @@
 
 import { expect, test } from "bun:test";
 import { SETUP_SCENARIOS, setupScenario } from "../commands/setup-guide";
-import { runSetupSteps, selectSetupSteps, stepCommand, type SetupRunRequest } from "./setup-run";
+import { hasPlaceholder, runSetupSteps, selectSetupSteps, stepCommand, type SetupRunRequest } from "./setup-run";
 
 const ROOT = "/work/demo";
 
@@ -197,10 +197,12 @@ test("flow 536 AC15: a diagnostic that exits 127 stops Repair; exit 1 still cont
   expect(continueRun.lines.at(-1)).toContain(`${DIAGNOSTICS_LINE}: keryx standard doctor`);
 });
 
-test("SEC-002: stepCommand quotes shell syntax after keryx; real scenario commands stay plain", () => {
+test("SEC-002: stepCommand quotes shell syntax after keryx; runnable scenario commands stay plain", () => {
   expect(stepCommand("keryx status $(id)", "KERYX")).toBe("KERYX status '$(id)'");
+  expect(stepCommand("keryx integrate <editor>", "KERYX")).toBe("KERYX integrate '<editor>'");
   for (const scenario of SETUP_SCENARIOS) {
     for (const step of scenario.steps) {
+      if (hasPlaceholder(step.cli)) continue;
       expect(stepCommand(step.cli, "KERYX")).toBe(`KERYX${step.cli.replace(/^keryx/, "")}`);
     }
   }
