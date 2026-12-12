@@ -1,12 +1,16 @@
 // Metaproject setup guide (read-only).
 //
-// One source for `keryx setup` and the shell's `/setup` modal. It prints the
+// What `keryx setup` prints and the shell's `/setup` modal shows. It renders the
 // three scenarios an operator needs (from scratch, after a pull, and when
 // something is stale), marks every step required or optional with its reason,
-// and generates the prompt that asks a coding agent to run that scenario. The
-// prompt is built from the steps, so it cannot drift from the list. This module
-// never runs a command. The modal's Run button hands the prompt to an external
-// agent after an explicit confirmation; wiki prose enrichment is a later swarm
+// and ends with the prompt that asks a coding agent to run that scenario. The
+// prompt is built from the steps, so it cannot drift from the list.
+//
+// This module only prints, and `keryx setup` runs nothing. The steps are run
+// elsewhere: after an explicit confirmation, the modal's Run has keryx run them
+// itself, one background job per step (src/tui/setup-run.ts), and the Desktop
+// Run menu runs a scenario's required steps in a terminal tab
+// (apps/desktop/src/project/setupRun.ts). Wiki prose enrichment is a later swarm
 // step and is not claimed to exist here.
 
 import { existsSync, readdirSync } from "node:fs";

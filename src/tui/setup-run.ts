@@ -5,6 +5,10 @@
 // Stop rules: a failed required step stops the run; a failed optional step is reported and the
 // run goes on; a `keryx update` that stops on a version divergence ends the run and names both
 // flags without ever choosing one; killing a step's job (Background Jobs, /interrupt) ends the run.
+// A diagnostic step (`SetupStep.diagnostic`, a read such as `keryx standard doctor`) that exits
+// non-zero has reported findings, not failed: it is reported like a failed optional step, the run
+// goes on, and the finished line names it. A diagnostic step that cannot start, or whose job is
+// lost or killed, still stops or cancels the run like any other step.
 
 import type { SetupStep } from "../commands/setup-guide";
 import { MAX_TASK_IDLE_TIMEOUT_MS } from "../harness/tool/builtin/background-job-registry";
@@ -99,6 +103,7 @@ export async function runSetupSteps(
   for (const step of request.skipped) say(`◇ skipped, needs a value: ${step.cli}`);
   let ran = 0;
   const optionalFailed: string[] = [];
+  const diagnosticFindings: string[] = [];
   for (const [index, step] of request.steps.entries()) {
     const started = await jobs.start(stepCommand(step.cli, options.prefix), {
       phase: "background",
@@ -139,6 +144,12 @@ export async function runSetupSteps(
       return { status: "stopped", ran, step, reason: DIVERGENCE_REASON };
     }
     say(`✗ ${step.cli} (${detail})`);
+    // Only a job that ran and exited non-zero: a start failure or a lost job has no terminal
+    // `failed` status, so it falls through to the rules every other step follows.
+    if (step.diagnostic === true && terminal?.status === "failed") {
+      diagnosticFindings.push(step.cli);
+      continue;
+    }
     if (step.required) {
       say(`◇ setup ${request.scenarioTab} stopped at required step ${step.cli}: ${detail}`);
       return { status: "stopped", ran, step, reason: detail };
@@ -147,7 +158,8 @@ export async function runSetupSteps(
   }
   say(
     `◇ setup ${request.scenarioTab} finished: ${ran} step${ran === 1 ? "" : "s"} run` +
-      (optionalFailed.length > 0 ? `, optional steps that failed: ${optionalFailed.join(", ")}` : ""),
+      (optionalFailed.length > 0 ? `, optional steps that failed: ${optionalFailed.join(", ")}` : "") +
+      (diagnosticFindings.length > 0 ? `, diagnostics that reported findings: ${diagnosticFindings.join(", ")}` : ""),
   );
   return { status: "done", ran };
 }
