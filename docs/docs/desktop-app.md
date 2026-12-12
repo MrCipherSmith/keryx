@@ -425,10 +425,16 @@ then offers **Update and relaunch** when:
 - the keryx needs a newer app than this one (`minDesktopVersion`); this card
   comes back on every start until the app is updated.
 
-**Update and relaunch** starts `keryx app update --wait-pid <the app> --relaunch`
-and quits the app; the CLI waits for it to exit, swaps the bundle in place and
-opens the new app. If the update fails the old app is kept and reopened; the
-CLI's output is in `~/Library/Logs/dev.keryx.desktop/app-update.log`. No card
+**Update and relaunch** starts `keryx app update --wait-pid <the app> --relaunch`;
+the CLI downloads and verifies the release, the app quits, and the CLI swaps
+the bundle in place and opens the new app. With a keryx that reports
+`updateProtocol` 2 (`keryx app status --json`) the app stays open until the
+download is verified, and a failure up to that point is shown in the card
+instead of a relaunch. If your account cannot write the app's folder
+(`/Applications` outside the admin group), the CLI asks for your password in a
+dialog and installs through `sudo`; an older app gets the same dialog after it
+has quit. If the update fails the old app is kept and reopened; the CLI's
+output is in `~/Library/Logs/dev.keryx.desktop/app-update.log`. No card
 appears offline, with a keryx older than `keryx app`, or in a development
 build that does not run from `Keryx.app`.
 

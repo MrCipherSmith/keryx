@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { MIN_DESKTOP_VERSION } from "../acp/profile";
 import {
+  APP_UPDATE_PROTOCOL,
   appCommand,
   type AppCommandDeps,
   archLabels,
@@ -16,6 +17,7 @@ import {
   pickAsset,
   readBundleVersion,
   swapInto,
+  updatePids,
 } from "./app";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
@@ -220,8 +222,11 @@ describe("keryx app status", () => {
       keryxVersion: "9.9.9",
       minDesktopVersion: MIN_DESKTOP_VERSION,
       appTooOld: false,
+      updateProtocol: APP_UPDATE_PROTOCOL,
       error: null,
     });
+    // The desktop app passes --elevate/--ready-file only from protocol 2 on.
+    expect(APP_UPDATE_PROTOCOL).toBe(2);
 
     const pre = JSON.parse((await run(["status", "--json", "--pre", "--dir", dir], deps())).out);
     expect(pre.latest.version).toBe("0.4.0-beta.1");
@@ -374,9 +379,182 @@ describe("keryx app install / update", () => {
   test("other platforms and bad flags are refused", async () => {
     expect((await run(["install"], deps({ platform: "linux" }))).out).toContain("macOS only");
     expect((await run(["install", "--wait-pid", "x"], deps())).code).toBe(1);
+    expect((await run(["install", "--updater-pid", "0"], deps())).out).toContain("--updater-pid needs a process id");
+    expect((await run(["install", "--ready-file"], deps())).out).toContain("--ready-file needs a path");
     expect((await run(["install", "--bogus"], deps())).out).toContain("Unknown argument: --bogus");
     expect((await run(["frobnicate"], deps())).code).toBe(1);
     expect((await run(["--help"], deps())).out).toContain("keryx app install");
+  });
+
+  test("--ready-file appears once the new app is staged, before the wait for the app to quit", async () => {
+    const dir = tempDir("keryx-app-ready-");
+    makeApp(dir, "0.1.0");
+    releases = [desktopRelease("0.2.0")];
+    const ready = path.join(tempDir("keryx-app-signal-"), "app-update.ready");
+    let seen: string | undefined;
+    const { code } = await run(
+      ["update", "--dir", dir, "--wait-pid", "4242", "--ready-file", ready],
+      deps({
+        isPidAlive: () => {
+          seen ??= readFileSync(ready, "utf8");
+          return false;
+        },
+        sleep: async () => {},
+      }),
+    );
+    expect(code).toBe(0);
+    expect(seen).toBe("0.2.0\n");
+    expect(readBundleVersion(path.join(dir, "Keryx.app"))).toBe("0.2.0");
+  });
+
+  test("a failure before the swap leaves no --ready-file, so the app stays open", async () => {
+    const dir = tempDir("keryx-app-ready-bad-");
+    makeApp(dir, "0.1.0");
+    const release = desktopRelease("0.2.0");
+    release.files.SHA256SUMS = `${"f".repeat(64)}  Keryx_0.2.0_universal.app.tar.gz\n`;
+    releases = [release];
+    const ready = path.join(tempDir("keryx-app-signal-"), "app-update.ready");
+    const { code } = await run(["update", "--dir", dir, "--wait-pid", "4242", "--ready-file", ready], deps());
+    expect(code).toBe(1);
+    expect(existsSync(ready)).toBe(false);
+  });
+
+  test("after the app exits, its helper processes get a moment to follow it", async () => {
+    const dir = tempDir("keryx-app-helpers-");
+    makeApp(dir, "0.1.0");
+    releases = [desktopRelease("0.2.0")];
+    let checks = 0;
+    const waited = await run(
+      ["update", "--dir", dir, "--wait-pid", "4242"],
+      deps({
+        isPidAlive: () => false,
+        isAppRunning: () => {
+          checks += 1;
+          return checks <= 2;
+        },
+        sleep: async () => {},
+      }),
+    );
+    expect(waited.code).toBe(0);
+    // Two polls still see a helper, the third sees none, and the final check agrees.
+    expect(checks).toBe(4);
+    expect(readBundleVersion(path.join(dir, "Keryx.app"))).toBe("0.2.0");
+
+    // A helper that never exits is refused, and the installed app stays.
+    releases = [desktopRelease("0.3.0")];
+    const refused = await run(
+      ["update", "--dir", dir, "--wait-pid", "4242"],
+      deps({ isPidAlive: () => false, isAppRunning: () => true, sleep: async () => {}, waitPidTimeoutMs: -1 }),
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("Keryx.app is running");
+    expect(readBundleVersion(path.join(dir, "Keryx.app"))).toBe("0.2.0");
+  });
+});
+
+describe("keryx app install / update into a folder this user cannot write", () => {
+  function sudo(code: number): { calls: Array<{ args: readonly string[]; prompt: string }>; runElevated: NonNullable<AppCommandDeps["runElevated"]> } {
+    const calls: Array<{ args: readonly string[]; prompt: string }> = [];
+    return {
+      calls,
+      runElevated: async (args, prompt) => {
+        calls.push({ args, prompt });
+        return code;
+      },
+    };
+  }
+
+  test("the app's --wait-pid handover reruns the same update through sudo and reopens the app as the user", async () => {
+    const dir = tempDir("keryx-app-sudo-");
+    makeApp(dir, "0.1.0");
+    releases = [desktopRelease("0.2.0")];
+    const ready = path.join(tempDir("keryx-app-signal-"), "app-update.ready");
+    const s = sudo(0);
+    const d = deps({ canWrite: () => false, isRoot: () => false, runElevated: s.runElevated });
+    const { out, code } = await run(["update", "--dir", dir, "--wait-pid", "4242", "--relaunch", "--ready-file", ready], d);
+    expect(code).toBe(0);
+    expect(out).toContain(`No write access to ${dir}; asking for your password`);
+    // The sudo run gets the same request minus --relaunch, plus who started it.
+    expect(s.calls).toEqual([
+      {
+        args: ["update", "--dir", dir, "--wait-pid", "4242", "--ready-file", ready, "--updater-pid", String(process.pid)],
+        prompt: `Keryx needs your password to install version 0.2.0 into ${dir}.`,
+      },
+    ]);
+    // This unprivileged run downloads and replaces nothing; it only reopens the app.
+    expect(requests.some((r) => r.startsWith("/download/"))).toBe(false);
+    expect(readBundleVersion(path.join(dir, "Keryx.app"))).toBe("0.1.0");
+    expect(d.opened).toEqual([path.join(dir, "Keryx.app")]);
+  });
+
+  test("install --elevate passes --pre and --force through", async () => {
+    const dir = tempDir("keryx-app-sudo-");
+    releases = [desktopRelease("0.2.0-rc.1", { prerelease: true })];
+    const s = sudo(0);
+    const { code } = await run(["install", "--pre", "--force", "--elevate", "--dir", dir], deps({ canWrite: () => false, isRoot: () => false, runElevated: s.runElevated }));
+    expect(code).toBe(0);
+    expect(s.calls[0]?.args).toEqual(["install", "--dir", dir, "--pre", "--force", "--updater-pid", String(process.pid)]);
+  });
+
+  test("a cancelled or refused password keeps the old app and still reopens it", async () => {
+    const dir = tempDir("keryx-app-sudo-no-");
+    makeApp(dir, "0.1.0");
+    releases = [desktopRelease("0.2.0")];
+    const d = deps({ canWrite: () => false, isRoot: () => false, runElevated: sudo(1).runElevated });
+    const { out, code } = await run(["update", "--dir", dir, "--wait-pid", "4242", "--relaunch"], d);
+    expect(code).toBe(1);
+    expect(out).toContain("did not finish (exit 1)");
+    expect(readBundleVersion(path.join(dir, "Keryx.app"))).toBe("0.1.0");
+    expect(d.opened).toEqual([path.join(dir, "Keryx.app")]);
+  });
+
+  test("a terminal run without --elevate is pointed at sudo; root and the sudo run itself never ask again", async () => {
+    const dir = tempDir("keryx-app-sudo-hint-");
+    makeApp(dir, "0.1.0");
+    releases = [desktopRelease("0.2.0")];
+    const s = sudo(0);
+    const hint = await run(["update", "--dir", dir], deps({ canWrite: () => false, isRoot: () => false, runElevated: s.runElevated }));
+    expect(hint.code).toBe(1);
+    expect(hint.out).toContain("Run `sudo keryx app update`");
+    const nested = await run(["update", "--dir", dir, "--elevate", "--updater-pid", "77"], deps({ canWrite: () => false, isRoot: () => false, runElevated: s.runElevated }));
+    expect(nested.out).toContain("not writable, even as root");
+    const root = await run(["update", "--dir", dir, "--elevate"], deps({ canWrite: () => false, isRoot: () => true, runElevated: s.runElevated }));
+    expect(root.out).toContain("not writable, even as root");
+    expect(s.calls).toEqual([]);
+  });
+
+  test("an app that is already up to date asks for no password", async () => {
+    const dir = tempDir("keryx-app-sudo-noop-");
+    makeApp(dir, "0.2.0");
+    releases = [desktopRelease("0.2.0")];
+    const s = sudo(0);
+    const { out, code } = await run(["update", "--dir", dir, "--elevate"], deps({ canWrite: () => false, isRoot: () => false, runElevated: s.runElevated }));
+    expect(code).toBe(0);
+    expect(out).toContain("up to date");
+    expect(s.calls).toEqual([]);
+  });
+
+  test("the sudo run counts itself, sudo and the updater that started it as the update, not as the app", async () => {
+    const parents = new Map([[20, 10], [10, 5]]);
+    const parentOf = (pid: number) => parents.get(pid);
+    expect([...updatePids(undefined, parentOf, 30, 20)]).toEqual([30]);
+    // root keryx 30 ← sudo 20 ← updater 10
+    expect([...updatePids(10, parentOf, 30, 20)].sort()).toEqual([10, 20, 30]);
+    // sudo that execs the command: the updater is the direct parent
+    expect([...updatePids(20, parentOf, 30, 20)].sort()).toEqual([20, 30]);
+    // a chain that never reaches the claimed updater counts only this process
+    expect([...updatePids(99, parentOf, 30, 20)]).toEqual([30]);
+
+    const dir = tempDir("keryx-app-ignore-");
+    makeApp(dir, "0.1.0");
+    releases = [desktopRelease("0.2.0")];
+    let ignored: ReadonlySet<number> | undefined;
+    const { code } = await run(
+      ["update", "--dir", dir],
+      deps({ isAppRunning: (_app, ignore) => { ignored = ignore; return false; } }),
+    );
+    expect(code).toBe(0);
+    expect(ignored?.has(process.pid)).toBe(true);
   });
 });
 
