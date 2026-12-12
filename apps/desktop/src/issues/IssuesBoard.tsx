@@ -175,11 +175,13 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
   const selected = rows[selectedIndex] ?? (selection && snapshot?.nextCursor && visibleRows([selection], filters).length ? selection : null);
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // Preferences are saved once this board has shown a snapshot, also on the change that starts a new read (the
+  // collection shows nothing of the previous filters while it reads the new ones).
+  const shownOnce = useRef(false);
   useEffect(() => {
-    if (snapshot) {
-      save(prefsKey, JSON.stringify(prefs));
-      if (snapshot.project) remember(snapshot.project);
-    }
+    if (snapshot) shownOnce.current = true;
+    if (shownOnce.current) save(prefsKey, JSON.stringify(prefs));
+    if (snapshot?.project) remember(snapshot.project);
   }, [snapshot, prefsKey, prefs, remember]);
   useLayoutEffect(() => {
     const el = board.current;

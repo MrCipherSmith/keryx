@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { issueCollectionKey, useIssueCollection, type IssueCollectionParams, type IssuesSnapshot } from "../issues/useIssueCollection";
 import { useKeyedState } from "./keyedState";
 
@@ -27,7 +27,11 @@ export interface IssuesBoardHandle {
 
 /** `GitHubWorkspace.issues` (spec §7.3), with the board's handle as `board`. */
 export interface GitHubIssues {
-  /** The last snapshot read, kept between visits until a newer read replaces it. */
+  /**
+   * The last snapshot read, kept between visits until a newer read replaces it. Its `viewer` is authoritative: the
+   * collection is read with the login the Issues board chose, which need not be `viewers.board`, so a consumer compares
+   * `snapshot.viewer` with the login it shows before showing the rows.
+   */
   snapshot: IssuesSnapshot | null;
   loading: boolean;
   error: string | null;
@@ -74,7 +78,9 @@ export function useIssuesStore(accountKey: string): GitHubIssues {
   }, [restart, setKept, setParams]);
   const take = useCallback((next: IssueCollectionParams) => {
     const current = held.current.params;
-    if (current && issueCollectionKey(current) === issueCollectionKey(next)) return;
+    // Nothing held: an account change dropped the collection, and the board remounts and hands it back with `show`, one
+    // read as before the layer. Taking it here as well would read once more.
+    if (!current || issueCollectionKey(current) === issueCollectionKey(next)) return;
     setKept(null);
     setParams(next);
   }, [setKept, setParams]);
@@ -85,13 +91,14 @@ export function useIssuesStore(accountKey: string): GitHubIssues {
   const refresh = useCallback(() => void load(), [load]);
   const loadMore = useCallback(() => void load(true), [load]);
 
-  return {
-    snapshot: collection.snapshot ?? kept, loading: collection.busy, error: collection.error || null, refresh, loadMore,
-    board: {
-      key: collection.key, snapshot: collection.snapshot, loading: collection.busy, error: collection.error,
-      show, take, setDenied, load, invalidate, setSnapshot,
-    },
-  };
+  const { key, snapshot, busy, error } = collection;
+  const board = useMemo<IssuesBoardHandle>(() => ({
+    key, snapshot, loading: busy, error, show, take, setDenied, load, invalidate, setSnapshot,
+  }), [key, snapshot, busy, error, show, take, setDenied, load, invalidate, setSnapshot]);
+  const latestSnapshot = snapshot ?? kept;
+  const readError = error || null;
+  return useMemo(() => ({ snapshot: latestSnapshot, loading: busy, error: readError, refresh, loadMore, board }),
+    [latestSnapshot, busy, readError, refresh, loadMore, board]);
 }
 
 export interface IssueCollection {
@@ -118,13 +125,21 @@ export function useLayerIssueCollection(board: IssuesBoardHandle | undefined, pa
   const take = board?.take;
   useLayoutEffect(() => setDenied?.(denied), [setDenied, denied]);
   const [handed, setHanded] = useState(false);
+  const handedKey = useRef<string | null>(null);
+  // The first hand-over is a show, before the first paint: the board never paints a collection it did not ask for.
   useLayoutEffect(() => {
-    if (!show || !take) return;
-    if (handed) take(latest.current);
-    else show(latest.current);
+    if (!show || handedKey.current !== null) return;
+    handedKey.current = key;
+    show(latest.current);
     setHanded(true);
-    // `handed` only tells the first hand-over (a show) from later ones; its own change hands nothing over.
-  }, [show, take, key]);
+  }, [show, key]);
+  // A later change of what the board reads (a filter, a `#N` search) is handed over after paint: the keystroke paints
+  // before the window renders the layer's new collection. Until then the board shows nothing of the previous one.
+  useEffect(() => {
+    if (!take || handedKey.current === null || handedKey.current === key) return;
+    handedKey.current = key;
+    take(latest.current);
+  }, [take, key]);
   if (!board) return null;
   const mine = handed && board.key === key;
   return {

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
-import type { IssueViewer } from "../../../../src/integrations/issues-contract";
+import type { IssueRef, IssueViewer } from "../../../../src/integrations/issues-contract";
 import { defaultFilters } from "../issues/model";
 import type { IssueCollectionParams } from "../issues/useIssueCollection";
 import type { ProjectGitHubAccount } from "../platform/githubAccounts";
@@ -9,7 +9,7 @@ import type { ReviewWatcherAction, ReviewWatcherKey, ReviewWatcherSnapshot } fro
 import { markRepliesRead } from "../review/reviewReadState";
 import type { ReviewBoardSnapshot, ReviewCard } from "../review/types";
 import { registerDom, unregisterDom } from "../test/dom";
-import type { GitHubWorkspace, GitHubWorkspaceDeps } from "./workspace";
+import type { GitHubNavigation, GitHubWorkspace, GitHubWorkspaceDeps } from "./workspace";
 
 let root: Root;
 let host: HTMLElement;
@@ -66,7 +66,15 @@ function backend() {
   const state = {
     project: { eligible: true, configured: true, login: "ann" } as ProjectGitHubAccount,
     projectFailure: "",
+    /** What `gh` lists for the D7 read (`readGitHubAccounts`). */
     ghAccounts: [{ login: "ann", active: true }],
+    ghFailure: "",
+    /** This computer's accounts as the shared list (`listGitHubAccounts`) answers, for an SSH project. */
+    desktopAccounts: [{ login: "mac", active: true }],
+    /** The SSH host's accounts (`listSshGitHubAccounts`). */
+    hostAccounts: [{ login: "remote", active: true, state: "success" as const }],
+    repositories: ["remote/project"],
+    boardFailure: "",
     cards: [pr] as ReviewCard[],
     watcher: watcherOff,
     watcherFailure: "",
@@ -74,35 +82,60 @@ function backend() {
   const calls = {
     board: [] as Array<{ state: string; viewer: string | undefined }>,
     watcher: [] as Array<{ target: ReviewWatcherKey | null; action: ReviewWatcherAction["kind"] }>,
+    projectReads: 0,
     ghLists: 0,
+    ghReads: 0,
   };
-  let releaseList: (() => void) | undefined;
-  let holdList = false;
+  // Held calls wait here until the test releases them.
+  const holds = { gh: gate(), sharedList: gate(), discovery: gate(), actions: gate() };
   const deps: GitHubWorkspaceDeps = {
     projectRegister: async () => {},
     getProjectGitHubAccount: async () => {
+      calls.projectReads++;
       if (state.projectFailure) throw new Error(state.projectFailure);
       return { ...state.project };
     },
     listGitHubAccounts: async () => {
       calls.ghLists++;
-      if (holdList) await new Promise<void>(resolve => { releaseList = resolve; });
+      await holds.sharedList.wait();
+      return { accounts: state.desktopAccounts };
+    },
+    readGitHubAccounts: async () => {
+      calls.ghReads++;
+      await holds.gh.wait();
+      if (state.ghFailure) throw new Error(state.ghFailure);
       return { accounts: state.ghAccounts };
     },
-    listSshGitHubAccounts: async () => ({ accounts: [] }),
-    discoverSshGitHubRepositories: async () => [],
+    listSshGitHubAccounts: async () => ({ accounts: state.hostAccounts }),
+    discoverSshGitHubRepositories: async () => {
+      await holds.discovery.wait();
+      return state.repositories;
+    },
     fetchReviewBoard: async (_cwd, prState, _repo, _signal, viewer) => {
       calls.board.push({ state: prState, viewer });
+      if (state.boardFailure) throw new Error(state.boardFailure);
       return board(viewer ?? "ann", state.cards);
     },
     reviewWatcher: async (_cwd, target, action) => {
       calls.watcher.push({ target, action: action.kind });
+      if (action.kind !== "status") await holds.actions.wait();
       if (state.watcherFailure) throw new Error(state.watcherFailure);
       return state.watcher;
     },
     subscribeSessionReview: () => () => {},
   };
-  return { state, calls, deps, holdGhList: () => { holdList = true; }, releaseGhList: () => { holdList = false; releaseList?.(); } };
+  return { state, calls, deps, holds };
+}
+
+/** A switch for a fake call: closed, calls wait until `open`; open (the default), they go through. */
+function gate() {
+  let closed: Promise<void> | undefined;
+  let release = () => {};
+  return {
+    wait: () => closed ?? Promise.resolve(),
+    close: () => { closed = new Promise<void>(resolve => { release = () => { closed = undefined; resolve(); }; }); },
+    open: () => release(),
+  };
 }
 
 function Probe() {
@@ -110,9 +143,10 @@ function Probe() {
   return null;
 }
 
-async function mount(deps: GitHubWorkspaceDeps) {
+async function mount(deps: GitHubWorkspaceDeps, options: { host?: string; identity?: string; cwd?: string; navigation?: { current: GitHubNavigation | null } } = {}) {
+  const { host, identity = "/layer", cwd = "/layer", navigation } = options;
   await act(async () => {
-    root.render(createElement(Provider, { key: ++renderKey, identity: "/layer", cwd: "/layer", deps, children: createElement(Probe) }));
+    root.render(createElement(Provider, { key: ++renderKey, identity, cwd, host, deps, navigation, children: createElement(Probe) }));
   });
 }
 
@@ -169,7 +203,7 @@ test("with no board mounted, a watcher read with a new lastSuccessAt re-reads th
   const reads = github.calls.board.length;
 
   github.state.cards = [pr, requested("ann")];
-  github.state.watcher = { ...watching, lastSuccessAt: "2026-11-20T12:00:00Z" };
+  github.state.watcher = { ...watching, lastAttemptAt: "2026-11-20T12:00:00Z", lastSuccessAt: "2026-11-20T12:00:00Z" };
   await focusWindow();
   await waitFor("the refetched snapshot", () => layer().pullsIndicator === "attention");
   expect(github.calls.board.slice(reads)).toEqual([{ state: "open", viewer: "ann" }]);
@@ -331,12 +365,12 @@ test("account.state is loading until the first read and error after a failed fir
   seen = [];
   const unbound = backend();
   unbound.state.project = { eligible: true, configured: false, login: null };
-  unbound.holdGhList();
+  unbound.holds.gh.close();
   await mount(unbound.deps);
-  await waitFor("the project read", () => layer().account.project !== null && unbound.calls.ghLists === 1);
+  await waitFor("the project read", () => layer().account.project !== null && unbound.calls.ghReads === 1);
   expect(layer().account.state).toBe("loading");
   expect(layer()).toMatchObject({ connected: false, reason: null, reviewConnected: false, reviewReason: null });
-  await act(async () => { unbound.releaseGhList(); });
+  await act(async () => { unbound.holds.gh.open(); });
   await waitFor("gh's answer", () => layer().account.state === "ready");
   expect(layer()).toMatchObject({ connected: true, reason: null, reviewConnected: true, reviewReason: null, source: "project" });
 });
@@ -362,4 +396,298 @@ test("the issues snapshot is kept between visits and read again on each show, th
   await waitFor("the second visit's issues", () => layer().issues.board.snapshot !== null);
   expect(layer().issues.snapshot).toBe(layer().issues.board.snapshot);
   expect(layer().issues.snapshot).not.toBe(firstVisit);
+});
+
+const unbound: ProjectGitHubAccount = { eligible: true, configured: false, login: null };
+
+test("D7: a failed re-read keeps the held answer and connected, and reports in ghError, never in account.error", async () => {
+  const github = backend();
+  github.state.project = unbound;
+  await mount(github.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({ connected: true, reason: null, reviewConnected: true, reviewReason: null });
+
+  github.state.ghFailure = "unavailable: gh did not answer";
+  await act(async () => { layer().account.reload(); });
+  await waitFor("the failed re-read", () => layer().account.ghError !== "");
+  expect(github.calls.ghReads).toBe(2);
+  expect(layer().account.ghError).toBe("unavailable: gh did not answer");
+  expect(layer().account.error).toBe("");
+  expect(layer().account.state).toBe("ready");
+  expect(layer()).toMatchObject({ connected: true, reason: null, reviewConnected: true, reviewReason: null });
+});
+
+test("D7: a failed first read with no answer held gives account.state error, both gates closed without reasons", async () => {
+  const github = backend();
+  github.state.project = unbound;
+  github.state.ghFailure = "unavailable: gh did not answer";
+  await mount(github.deps);
+  await waitFor("the failed first read", () => layer().account.state === "error");
+  expect(layer()).toMatchObject({ connected: false, reason: null, reviewConnected: false, reviewReason: null });
+  expect(layer().account.project).toEqual(unbound);
+  expect(layer().account.error).toBe("");
+  expect(layer().account.ghError).toBe("unavailable: gh did not answer");
+});
+
+test("D7: a window focus does not read gh again while an answer is held; an explicit reload does", async () => {
+  const github = backend();
+  github.state.project = unbound;
+  await mount(github.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready");
+  expect(github.calls.ghReads).toBe(1);
+  const projectReads = github.calls.projectReads;
+  await focusWindow();
+  await waitFor("the focus's project read", () => github.calls.projectReads === projectReads + 1);
+  await settle();
+  expect(github.calls.ghReads).toBe(1);
+  await act(async () => { layer().account.reload(); });
+  await waitFor("the reload's gh read", () => github.calls.ghReads === 2);
+});
+
+test("D7: a bound project makes no gh call; one that loses its binding decision reads gh once on entering that case", async () => {
+  const github = backend();
+  await mount(github.deps);
+  await waitFor("ann's snapshot", readyForAnn);
+  await focusWindow();
+  await act(async () => { layer().account.reload(); });
+  await waitFor("the reload's project read", () => github.calls.projectReads >= 3);
+  await settle();
+  expect(github.calls.ghReads).toBe(0);
+
+  github.state.project = unbound;
+  const projectReads = github.calls.projectReads;
+  await focusWindow();
+  await waitFor("the unbound project read", () => github.calls.projectReads === projectReads + 1 && layer().account.project?.configured === false);
+  await waitFor("gh's answer", () => github.calls.ghReads === 1 && layer().account.state === "ready");
+  await focusWindow();
+  await waitFor("the next project read", () => github.calls.projectReads === projectReads + 2);
+  await settle();
+  expect(github.calls.ghReads).toBe(1);
+});
+
+test("D7: gh with no active account gives no-account", async () => {
+  const github = backend();
+  github.state.project = unbound;
+  github.state.ghAccounts = [{ login: "ann", active: false }, { login: "bob", active: false }];
+  await mount(github.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({ connected: false, reason: "no-account", reviewConnected: false, reviewReason: "no-account" });
+});
+
+test("D7 reads gh with its own request: another reader's list in flight neither answers it nor holds it", async () => {
+  const github = backend();
+  github.state.project = unbound;
+  github.holds.sharedList.close();
+  // Another reader of this computer's accounts (Settings → Integrations, Issues) has a list in flight.
+  const other = github.deps.listGitHubAccounts();
+  await mount(github.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready");
+  expect(github.calls.ghLists).toBe(1);
+  expect(github.calls.ghReads).toBe(1);
+  expect(layer().connected).toBe(true);
+  github.holds.sharedList.open();
+  await act(async () => { await other; });
+});
+
+test("applyResult drops an action in flight and settles it, and a new poll it carries refetches once", async () => {
+  const github = backend();
+  github.state.watcher = watching;
+  await mount(github.deps);
+  await waitFor("ann's snapshot and watcher state", readyForAnn);
+  const reads = github.calls.board.length;
+  const events: string[] = [];
+  const observer = {
+    started: () => { events.push("started"); }, succeeded: () => { events.push("succeeded"); },
+    failed: (message: string) => { events.push("failed " + message); }, settled: () => { events.push("settled"); },
+  };
+  github.holds.actions.close();
+  let action: Promise<void> = Promise.resolve();
+  await act(async () => { action = layer().watcher.request({ kind: "pause" }, observer); });
+  expect(events).toEqual(["started"]);
+
+  const applied: ReviewWatcherSnapshot = { ...watching, lastAttemptAt: "2026-11-20T12:00:00Z", lastSuccessAt: "2026-11-20T12:00:00Z" };
+  await act(async () => { layer().watcher.applyResult(applied); });
+  expect(events).toEqual(["started", "settled"]);
+  expect(layer().watcher.status).toEqual(applied);
+  await waitFor("the poll's refetch", () => github.calls.board.length === reads + 1);
+  expect(layer().watcher.polls).toBe(1);
+
+  // The dropped action's late answer changes nothing and settles nothing again.
+  github.state.watcher = { ...watching, state: "paused", installed: false };
+  await act(async () => { github.holds.actions.open(); await action; });
+  await settle();
+  expect(events).toEqual(["started", "settled"]);
+  expect(layer().watcher.status).toEqual(applied);
+  expect(layer().watcher.polls).toBe(1);
+});
+
+const T0 = "2026-11-20T11:00:00Z";
+const T1 = "2026-11-20T12:00:00Z";
+
+test("a target's first status read that already carries the host's last poll refetches nothing; a later poll refetches once", async () => {
+  const github = backend();
+  github.state.watcher = { ...watching, lastAttemptAt: T0, lastSuccessAt: T0 };
+  await mount(github.deps);
+  await waitFor("ann's snapshot and watcher state", readyForAnn);
+  await settle();
+  expect(layer().watcher.polls).toBe(0);
+  const reads = github.calls.board.length;
+
+  github.state.project = { eligible: true, configured: true, login: "bob" };
+  await act(async () => { layer().account.reload(); });
+  await waitFor("bob's watcher state", () => layer().viewers.board === "bob" && layer().watcher.status !== null
+    && github.calls.watcher.at(-1)?.target?.viewer === "bob");
+  await settle();
+  expect(layer().watcher.polls).toBe(0);
+  expect(github.calls.board.slice(reads)).toEqual([{ state: "open", viewer: "bob" }]);
+
+  github.state.watcher = { ...watching, lastAttemptAt: T1, lastSuccessAt: T1 };
+  await focusWindow();
+  await waitFor("the refetch", () => layer().watcher.polls === 1);
+  await settle();
+  expect(github.calls.board.slice(reads)).toEqual([{ state: "open", viewer: "bob" }, { state: "open", viewer: "bob" }]);
+});
+
+test("status reads without a target, or with the system timer unloaded, never refetch", async () => {
+  const statusRead = async (github: ReturnType<typeof backend>) => {
+    const before = github.calls.watcher.length;
+    await focusWindow();
+    await waitFor("the status read", () => github.calls.watcher.length === before + 1);
+    await settle();
+  };
+
+  const offline = backend();
+  offline.state.boardFailure = "unavailable: offline";
+  offline.state.watcher = { ...watching, lastAttemptAt: T0, lastSuccessAt: T0 };
+  await mount(offline.deps);
+  await waitFor("the failed read and the watcher state", () => layer().viewers.board === "ann" && layer().pulls.error !== null
+    && layer().watcher.status !== null);
+  const offlineReads = offline.calls.board.length;
+  offline.state.watcher = { ...watching, lastAttemptAt: T1, lastSuccessAt: T1 };
+  await statusRead(offline);
+  expect(offline.calls.watcher.at(-1)?.target).toBeNull();
+  expect(layer().watcher.polls).toBe(0);
+  expect(offline.calls.board.length).toBe(offlineReads);
+
+  const unloaded = backend();
+  unloaded.state.watcher = { ...watching, installed: false, lastAttemptAt: T0, lastSuccessAt: T0 };
+  await mount(unloaded.deps);
+  await waitFor("ann's snapshot and watcher state", readyForAnn);
+  const unloadedReads = unloaded.calls.board.length;
+  unloaded.state.watcher = { ...watching, installed: false, lastAttemptAt: T1, lastSuccessAt: T1 };
+  await statusRead(unloaded);
+  expect(unloaded.calls.watcher.at(-1)?.target?.viewer).toBe("ann");
+  expect(layer().watcher.polls).toBe(0);
+  expect(unloaded.calls.board.length).toBe(unloadedReads);
+});
+
+test("take after an account change reads nothing: the board's remount hands the collection back with show, one read", async () => {
+  const github = backend();
+  await mount(github.deps);
+  await waitFor("ann's snapshot", readyForAnn);
+  const issues = issueBackend();
+  await act(async () => { layer().issues.board.show(issues.params("ann")); });
+  await waitFor("the issues", () => layer().issues.board.snapshot !== null);
+  expect(issues.reads).toEqual(["ann"]);
+
+  github.state.project = { eligible: true, configured: true, login: "bob" };
+  await act(async () => { layer().account.reload(); });
+  await waitFor("bob's account", () => layer().viewers.board === "bob");
+  // The board still mounted for that commit hands over what it reads: nothing is read.
+  await act(async () => { layer().issues.board.take(issues.params("ann")); });
+  await settle();
+  expect(issues.reads).toEqual(["ann"]);
+  // Its remount shows the collection: one read.
+  await act(async () => { layer().issues.board.show(issues.params("ann")); });
+  await waitFor("the remount's issues", () => layer().issues.board.snapshot !== null);
+  expect(issues.reads).toEqual(["ann", "ann"]);
+});
+
+const sshIdentity = "ssh:qa-host:/srv/project";
+const hostBinding: ProjectGitHubAccount = { eligible: false, configured: true, login: "remote" };
+async function mountSsh(github: ReturnType<typeof backend>, source?: "local" | "remote") {
+  if (source) localStorage.setItem("keryx.desktop.sshGitHub." + sshIdentity, JSON.stringify({ source }));
+  github.state.project = hostBinding;
+  await mount(github.deps, { host: "qa-host", identity: sshIdentity, cwd: "/srv/project" });
+}
+
+test("SSH through this computer: account.state waits for this computer's accounts and the repository discovery", async () => {
+  const github = backend();
+  github.holds.discovery.close();
+  await mountSsh(github);
+  await waitFor("the project and this computer's accounts", () => layer().account.project !== null
+    && layer().account.browsing?.accounts !== null && github.calls.ghLists === 1);
+  expect(layer().account.state).toBe("loading");
+  expect(layer()).toMatchObject({ connected: false, reason: null, reviewConnected: false, reviewReason: null });
+  await act(async () => { github.holds.discovery.open(); });
+  await waitFor("ready", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({
+    source: "this-computer", viewers: { board: "mac", review: "remote" },
+    connected: true, reason: null, reviewConnected: true, reviewReason: null,
+  });
+  expect(layer().account.localGitHub).toEqual({ login: "mac", repository: "remote/project" });
+  expect(github.calls.ghReads).toBe(0);
+});
+
+test("SSH through this computer: the two gates differ without the host account or without this computer's repository", async () => {
+  const noHost = backend();
+  noHost.state.hostAccounts = [];
+  await mountSsh(noHost);
+  await waitFor("ready", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({
+    source: "this-computer", viewers: { board: "mac", review: null },
+    connected: true, reason: null, reviewConnected: false, reviewReason: "ssh-host-unavailable",
+  });
+
+  const noRepository = backend();
+  noRepository.state.repositories = [];
+  await mountSsh(noRepository);
+  await waitFor("ready", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({
+    source: "this-computer", viewers: { board: "mac", review: "remote" },
+    connected: false, reason: "ssh-browsing-unavailable", reviewConnected: true, reviewReason: null,
+  });
+  expect(layer().account.localGitHub).toBeUndefined();
+});
+
+test("SSH with the host account as source: both logins are the host's, and both gates close together without it", async () => {
+  const github = backend();
+  await mountSsh(github, "remote");
+  await waitFor("ready", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({
+    source: "ssh-host", viewers: { board: "remote", review: "remote" },
+    connected: true, reason: null, reviewConnected: true, reviewReason: null,
+  });
+
+  const noHost = backend();
+  noHost.state.hostAccounts = [];
+  await mountSsh(noHost, "remote");
+  await waitFor("ready", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({
+    source: "ssh-host", viewers: { board: null, review: null },
+    connected: false, reason: "ssh-host-unavailable", reviewConnected: false, reviewReason: "ssh-host-unavailable",
+  });
+});
+
+test("open and openBoard reach the window's navigation", async () => {
+  const calls: unknown[] = [];
+  const navigation: { current: GitHubNavigation | null } = { current: {
+    openPullRequest: (repo, number) => { calls.push(["pr", repo, number]); },
+    openIssue: ref => { calls.push(["issue", ref]); },
+    openIssueOrigin: origin => { calls.push(["issue-origin", origin]); },
+    openBoard: kind => { calls.push(["board", kind]); },
+    openLocalIntegrations: () => { calls.push(["integrations"]); },
+  } };
+  await mount(backend().deps, { navigation });
+  const ref: IssueRef = { host: "github.com", nodeId: "I_a", repositoryId: "R_a", owner: "org", repo: "repo", number: 3, url: "https://github.com/org/repo/issues/3" };
+  layer().open({ kind: "pr", repo: "org/repo", number: 12 });
+  layer().open({ kind: "issue", ref });
+  layer().open({ kind: "issue-origin", origin: { sessionId: "session-1" } });
+  layer().open({ kind: "issue-origin", origin: { flowDir: "505-review" } });
+  layer().openBoard("pulls");
+  layer().openBoard("issues");
+  expect(calls).toEqual([
+    ["pr", "org/repo", 12], ["issue", ref], ["issue-origin", { sessionId: "session-1" }], ["issue-origin", { flowDir: "505-review" }],
+    ["board", "pulls"], ["board", "issues"],
+  ]);
 });

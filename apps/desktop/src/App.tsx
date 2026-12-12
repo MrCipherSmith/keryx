@@ -979,7 +979,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         ) : null)}
       </div>
       <div className="view" hidden={view !== "review"}>
-        {browseBlocked || (!localBrowsing && reviewDisconnected ? (
+        {browseBlocked || (!github.pulls.board.enabled ? (
           <EmptyState title="GitHub is not connected" icon="pr">
             <Button onClick={openProjectSettings}>Choose an account</Button>
           </EmptyState>

@@ -1,8 +1,8 @@
-import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import type { IssueRef } from "../../../../src/integrations/issues-contract";
 import type { IssueOriginRequest } from "../issues/IssueOriginDetail";
 import {
-  discoverSshGitHubRepositories, getProjectGitHubAccount, listGitHubAccounts, listSshGitHubAccounts,
+  discoverSshGitHubRepositories, getProjectGitHubAccount, listGitHubAccounts, listSshGitHubAccounts, readGitHubAccounts,
   type LocalGitHubRead, type ProjectGitHubAccount, type SshGitHubAccounts,
 } from "../platform/githubAccounts";
 import { projectRegister } from "../platform/projects";
@@ -51,6 +51,8 @@ export interface GitHubAccount {
   localGitHub?: LocalGitHubRead;
   /** Extra: this computer's login for an SSH project (the title's account button). */
   desktopLogin?: string;
+  /** Extra: why the last D7 read of `gh`'s accounts failed ("" when it did not). Never shown as `error`. */
+  ghError: string;
 }
 
 /** Spec §7.3. Fields marked "Extra" in the nested types are beyond the spec, for today's screens. */
@@ -73,7 +75,10 @@ export interface GitHubWorkspace {
   openBoard(kind: "pulls" | "issues"): void;
 }
 
-/** Every platform call the layer makes; tests inject fakes (bun module mocks would outlive a test file). */
+/**
+ * The platform calls the layer makes itself; tests inject fakes (bun module mocks would outlive a test file). The issue
+ * reads are not here: the Issues board hands the layer the request it reads with (`IssueCollectionParams.request`).
+ */
 export interface GitHubWorkspaceDeps extends GitHubAccountDeps {
   fetchReviewBoard: typeof fetchReviewBoard;
   reviewWatcher: typeof reviewWatcher;
@@ -81,7 +86,7 @@ export interface GitHubWorkspaceDeps extends GitHubAccountDeps {
 }
 
 export const GITHUB_WORKSPACE_DEPS: GitHubWorkspaceDeps = {
-  projectRegister, getProjectGitHubAccount, listGitHubAccounts, listSshGitHubAccounts, discoverSshGitHubRepositories,
+  projectRegister, getProjectGitHubAccount, listGitHubAccounts, readGitHubAccounts, listSshGitHubAccounts, discoverSshGitHubRepositories,
   fetchReviewBoard, reviewWatcher, subscribeSessionReview,
 };
 
@@ -127,9 +132,11 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   const openLocalIntegrations = useCallback(() => routes.current?.current?.openLocalIntegrations(), []);
   const account = useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegrations: openLocalIntegrations });
   const { localGitHub, localBrowsing, project } = account;
-  const viewers = { board: account.boardViewer ?? null, review: account.reviewViewer ?? null };
-  const gates = githubGates({
-    state: account.state, source: account.source, project, ghActive: account.ghActive, reviewViewer: viewers.review, localGitHub: !!localGitHub,
+  const board = account.boardViewer ?? null;
+  const review = account.reviewViewer ?? null;
+  const viewers = useMemo(() => ({ board, review }), [board, review]);
+  const { connected, reason, reviewConnected, reviewReason } = githubGates({
+    state: account.state, source: account.source, project, ghActive: account.ghActive, reviewViewer: review, localGitHub: !!localGitHub,
   });
   // Where the Pull requests board is mounted today (App.tsx:1070–1082 at 925cff9fa), and so reads.
   const pullsEnabled = localBrowsing ? !!localGitHub : host ? !!account.reviewViewer : !(project?.configured && !project.login);
@@ -140,7 +147,8 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
     cwd, expectedViewer: account.boardViewer, localGitHub, load, viewOnly: localBrowsing, enabled: pullsEnabled,
     watcherCommand: deps.reviewWatcher, subscribeSessionReview: deps.subscribeSessionReview,
   });
-  const issues = useIssuesStore(JSON.stringify([cwd, viewers.board]));
+  // Keyed like the pull request store: a change of account or of the repository read through this computer drops it.
+  const issues = useIssuesStore(JSON.stringify([cwd, board, localGitHub ?? null]));
   const open = useCallback((item: GitHubItemRef) => {
     const handlers = routes.current?.current;
     if (!handlers) return;
@@ -150,19 +158,14 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   }, []);
   const openBoard = useCallback((kind: "pulls" | "issues") => routes.current?.current?.openBoard(kind), []);
 
-  return {
-    ...gates,
-    account: {
-      state: account.state, project, error: account.error, ssh: account.ssh, browsing: account.browsing, reload: account.reload,
-      applySaved: account.applySaved, localBrowsing, localGitHub, desktopLogin: account.desktopLogin,
-    },
-    viewers,
-    source: account.source,
-    ...layer,
-    issues,
-    open,
-    openBoard,
-  };
+  const { state, error, ssh, browsing, reload, applySaved, desktopLogin, ghError, source } = account;
+  const accountValue = useMemo<GitHubAccount>(() => ({
+    state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError,
+  }), [state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError]);
+  const { pulls, watcher, pullsIndicator } = layer;
+  return useMemo<GitHubWorkspace>(() => ({
+    connected, reason, reviewConnected, reviewReason, account: accountValue, viewers, source, pulls, watcher, pullsIndicator, issues, open, openBoard,
+  }), [connected, reason, reviewConnected, reviewReason, accountValue, viewers, source, pulls, watcher, pullsIndicator, issues, open, openBoard]);
 }
 
 /** Provides one window's layer to `children`. `ProjectWindow` calls the hook itself, as it reads the account too. */

@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import type { IssueRef } from "../../../../src/integrations/issues-contract";
+import type { DeskRevision, DeskRunKey, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
+import type { IssueOriginRequest } from "../issues/IssueOriginDetail";
+import type { ProjectGitHubAccount, SshGitHubAccounts } from "../platform/githubAccounts";
+import type { SshGitHubBrowsing } from "../project/GitHubSettings";
+import type { ReviewDetailSnapshot } from "../review/ReviewDetailTypes";
+import type { ReviewBoardSnapshot } from "../review/types";
 import { githubGates, type GitHubGateInput, type GitHubGates } from "./gates";
+import type { GitHubItemRef, GitHubListContext, GitHubReason, GitHubWorkspace, IssuesSnapshot, ReviewTabIndicator, WatcherStatus } from "./workspace";
 
 const ready = (input: Partial<GitHubGateInput>): GitHubGateInput => ({
   state: "ready", source: "project", project: null, ghActive: false, reviewViewer: null, localGitHub: false, ...input,
@@ -71,7 +79,10 @@ describe("GitHub gates (spec §7.2 table)", () => {
   }
 
   test("the two SSH 'this computer' rows are the only ones where the gates differ", () => {
-    const differing = rows.filter(({ expected }) => expected.connected !== expected.reviewConnected).map(({ row }) => row);
+    const differing = rows.filter(({ input }) => {
+      const computed = githubGates(input);
+      return computed.connected !== computed.reviewConnected;
+    }).map(({ row }) => row);
     expect(differing).toEqual([
       "SSH, this computer, localGitHub without reviewViewer",
       "SSH, this computer, reviewViewer without localGitHub",
@@ -101,4 +112,58 @@ describe("GitHub gates while the account is not ready (spec §7.2 account.state)
       }
     });
   }
+});
+
+/**
+ * Spec §7.3, field for field. `GitHubWorkspace` must be assignable to it, so the typecheck fails when a field is missing
+ * or its type no longer fits; extra fields of the layer are allowed.
+ */
+interface SpecGitHubWorkspace {
+  connected: boolean;
+  reason: GitHubReason | null;
+  reviewConnected: boolean;
+  reviewReason: GitHubReason | null;
+  account: {
+    state: "loading" | "ready" | "error";
+    project: ProjectGitHubAccount | null;
+    error: string;
+    ssh?: SshGitHubAccounts;
+    browsing?: SshGitHubBrowsing;
+    reload(): void;
+  };
+  viewers: { board: string | null; review: string | null };
+  source: "project" | "ssh-host" | "this-computer";
+  pulls: {
+    snapshot: ReviewBoardSnapshot | null; loading: boolean; error: string | null;
+    refresh(): void;
+    noteDiscussion(detail: ReviewDetailSnapshot): void;
+    noteRunSnapshot(key: DeskRunKey, revision: DeskRevision, snapshot: DeskRunSnapshot): void;
+  };
+  watcher: {
+    status: WatcherStatus | null;
+    reload(): void;
+    setDialogOpen(open: boolean): void;
+    applyResult(status: WatcherStatus): void;
+  };
+  pullsIndicator: ReviewTabIndicator | null;
+  issues: { snapshot: IssuesSnapshot | null; loading: boolean; error: string | null; refresh(): void; loadMore(): void };
+  open(item: GitHubItemRef, list?: GitHubListContext): void;
+  openBoard(kind: "pulls" | "issues"): void;
+}
+type SpecItemRef =
+  | { kind: "pr"; repo: string; number: number }
+  | { kind: "issue"; ref: IssueRef }
+  | { kind: "issue-origin"; origin: IssueOriginRequest };
+type SpecReason = "no-repository" | "skipped" | "no-account" | "ssh-host-unavailable" | "ssh-browsing-unavailable";
+
+// Compile-time checks: each line fails the typecheck when the layer's type drifts from the spec.
+export const workspaceHasSpecShape = (workspace: GitHubWorkspace): SpecGitHubWorkspace => workspace;
+export const itemRefMatchesSpec = (item: GitHubItemRef): SpecItemRef => item;
+export const specItemRefIsAccepted = (item: SpecItemRef): GitHubItemRef => item;
+export const reasonMatchesSpec = (reason: GitHubReason): SpecReason => reason;
+export const specReasonIsAccepted = (reason: SpecReason): GitHubReason => reason;
+
+test("the §7.3 shape checks are compiled in (the typecheck is what fails on a drift)", () => {
+  expect(typeof workspaceHasSpecShape).toBe("function");
+  expect(typeof itemRefMatchesSpec).toBe("function");
 });
