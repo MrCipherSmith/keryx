@@ -11,12 +11,12 @@
   "title": "Desktop Run menu: Metaproject setup scenarios (Init, Refresh, Repair) and frequent setup commands",
   "status": "in-progress",
   "createdAt": "2026-12-11T21:03:58.259Z",
-  "updatedAt": "2026-12-12T21:27:27.016Z",
+  "updatedAt": "2026-12-12T21:40:45.248Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:733a1820df8ddb0936cae9f91a1e569a8b1557f62ab57085af4626335215a84c",
+  "acChecksum": "sha256:b37670ec0914f885273a612ae0aea6bd2880e1cf81a8fad8214d167f8f59a01c",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -507,6 +507,11 @@
       "at": "2026-12-12T21:27:27.016Z",
       "event": "task-done",
       "detail": "T13: Fix round 1 of review PR 1489: exit-before-reply toast, 126/127 stop, stale stop-rule text, SEC-002, shared keryx path, tests"
+    },
+    {
+      "at": "2026-12-12T21:40:45.248Z",
+      "event": "ac-updated",
+      "detail": "AC15: \"A diagnostic step whose process cannot be started or run (exit 126 or 127) stops the run in both the Desktop script and the shell /setup Run, like any other failed required step; a diagnostic step that exits 1 to 125 still reports findings and the run goes on. [verify: exec `cd apps/desktop && bun test src/project/setupRun.test.ts && cd .. && bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]\" -> \"A diagnostic step whose process cannot be started or run (exit 126 or 127) stops the run in both the Desktop script and the shell /setup Run, like any other failed required step; a diagnostic step that exits 1 to 125 still reports findings and the run goes on. [verify: exec `(cd apps/desktop && bun test src/project/setupRun.test.ts) && bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]\" (AC15 verify used cd apps/desktop && … && cd .. && bun test src/tui/setup-run.test.ts; after cd .. the cwd is apps/, so verify-exec-files resolves apps/src/tui/setup-run.test.ts and Core tests 1/4 fails. Use a subshell for the desktop half so the root test path stays at the repo root.)"
     }
   ],
   "origin": {
@@ -577,7 +582,7 @@
     },
     "AC15": {
       "kind": "exec",
-      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts && cd .. && bun test src/tui/setup-run.test.ts",
+      "check": "(cd apps/desktop && bun test src/project/setupRun.test.ts) && bun test src/tui/setup-run.test.ts",
       "sensitivity": "failure-scenario"
     }
   }
