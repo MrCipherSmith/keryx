@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:08:19.943Z",
-  "updatedAt": "2026-12-12T19:58:26.615Z",
+  "updatedAt": "2026-12-12T20:09:03.327Z",
   "source": {
     "type": "description",
     "ref": null
@@ -175,6 +175,27 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Fix round 3: say in the gallery Dialog note that a danger tone also colours the title and text (round 3 architecture F-201)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T20:07:53.977Z",
+            "outcome": "started",
+            "detail": "fix round 3, one-sentence note edit, fresh narrow agent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -265,6 +286,21 @@
       "at": "2026-12-12T19:58:26.615Z",
       "event": "task-done",
       "detail": "T8: Fix round 2: gallery Dialog tone stages and FULL selectors pinned against the DOM (review round 2 minors)"
+    },
+    {
+      "at": "2026-12-12T20:07:53.721Z",
+      "event": "task-added",
+      "detail": "T9: Fix round 3: say in the gallery Dialog note that a danger tone also colours the title and text (round 3 architecture F-201)"
+    },
+    {
+      "at": "2026-12-12T20:07:53.977Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — fix round 3, one-sentence note edit, fresh narrow agent"
+    },
+    {
+      "at": "2026-12-12T20:09:03.327Z",
+      "event": "task-done",
+      "detail": "T9: Fix round 3: say in the gallery Dialog note that a danger tone also colours the title and text (round 3 architecture F-201)"
     }
   ],
   "acKinds": {
